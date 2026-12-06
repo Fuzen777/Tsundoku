@@ -16,6 +16,7 @@ pub mod click_n_load;
 pub mod clipboard;
 pub mod data_folder;
 pub mod database;
+pub mod debug_log;
 pub mod downloads;
 pub mod epub;
 pub mod fanbox_account;

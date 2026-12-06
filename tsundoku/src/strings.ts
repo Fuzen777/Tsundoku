@@ -1925,6 +1925,28 @@ export const strings = {
     dataFolderHint: "Settings, the history, the tools and each download's log.",
     openDataFolder: "Open Folder",
     dataFolderOpenFailed: "Couldn't open the data folder.",
+    debugLog: "Debug Log",
+    debugLogHint:
+      "Writes what happens to each link and download, with the time, to find why one failed. Passwords are never written.",
+    debugLogModes: {
+      off: "Off",
+      on: "On",
+      advanced: "Advanced",
+    },
+    debugLogModeHints: {
+      off: "Nothing is written.",
+      on: "Writes one log for 7 days, then turns off.",
+      advanced: "Always on: a new log every 7 days, keeping the one before.",
+    },
+    /** While On writes its log: its last day, in the reader's format. */
+    debugLogOnUntil: (lastDay: string) => `On until ${lastDay}, then it turns off.`,
+    /** While Advanced writes its log: the first and last days of the log being written, in the reader's format. */
+    debugLogAdvanced: (firstDay: string, lastDay: string) =>
+      `This log covers ${firstDay} to ${lastDay}. The one before it is kept too.`,
+    openDebugLog: "Open Log",
+    showDebugLog: "Show in Folder",
+    debugLogSaveFailed: "Couldn't change the debug log.",
+    debugLogOpenFailed: "Couldn't open the debug log.",
     openDownloadFolder: "Open Folder",
     downloadFolderOpenFailed: "Couldn't open the download folder.",
     backup: "Back Up and Restore",

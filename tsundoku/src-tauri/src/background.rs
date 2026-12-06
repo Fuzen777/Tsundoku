@@ -19,6 +19,7 @@ use tauri_plugin_global_shortcut::{
 };
 use tauri_plugin_notification::NotificationExt;
 use tsundoku_core::data_folder;
+use tsundoku_core::debug_log::{self, Area};
 use tsundoku_core::downloads::{
     DownloadError, DownloadQueue, QueueItem, RunEvent, WholeQueueAction, notices,
 };
@@ -553,6 +554,18 @@ fn add_copied_links(app: &AppHandle) {
 
 /// Adds links sent from outside the window, the clipboard shortcut's or a browser's, and says what came of it.
 fn add_sent(app: &AppHandle, links: &[String], from_browser: bool) {
+    debug_log::write(
+        Area::Adding,
+        format_args!(
+            "{} sent {} links",
+            if from_browser {
+                "A browser"
+            } else {
+                "The clipboard shortcut"
+            },
+            links.len()
+        ),
+    );
     if links.is_empty() {
         let why = if from_browser {
             text::NO_LINKS_SENT

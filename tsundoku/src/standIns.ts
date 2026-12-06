@@ -3,6 +3,7 @@ import type { PixivAccount } from "./bindings/PixivAccount"
 import type { PixivWarningStatus } from "./bindings/PixivWarningStatus"
 import type { AddingSettings } from "./bindings/AddingSettings"
 import type { AppInfo } from "./bindings/AppInfo"
+import type { DebugLogStatus } from "./bindings/DebugLogStatus"
 import type { AppearanceSettings } from "./bindings/AppearanceSettings"
 import type { BackgroundSettings } from "./bindings/BackgroundSettings"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
@@ -710,6 +711,12 @@ export const standIns = {
   } satisfies PixivWarningStatus,
   backgroundOptions: { keepInTray: true, startWithWindows: false } satisfies BackgroundSettings,
   watchedOptions: { newItemsStart: "unticked" } satisfies WatchedSettings,
+  debugLog: {
+    mode: "advanced",
+    firstDay: "2026-12-06",
+    lastDay: "2026-12-12",
+    hasLog: true,
+  } satisfies DebugLogStatus,
   appearanceOptions: {
     theme: "auto",
     accent: "indigo",

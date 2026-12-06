@@ -187,11 +187,13 @@ fn settings_to_back_up(settings: &Settings) -> Vec<u8> {
 }
 
 /// A backup's settings, with what's about this PC kept from `current`: the tools' setup, Start with Windows,
-/// whose entry among Windows' startup apps is only changed when the setting is saved, and the version that ran last. A portable copy's download
+/// whose entry among Windows' startup apps is only changed when the setting is saved, the debug log, which is about
+/// what happens on this PC, and the version that ran last. A portable copy's download
 /// folder beside it ("Downloads") goes back to the default in a copy that isn't portable.
 fn settings_to_restore(mut restored: Settings, current: &Settings, portable: bool) -> Settings {
     restored.tools = current.tools.clone();
     restored.background.start_with_windows = current.background.start_with_windows;
+    restored.debug_log = current.debug_log.clone();
     // What's New follows the version that ran here, not the one the backup was made with.
     restored.last_run_version = current.last_run_version.clone();
     let folder_beside_app = restored

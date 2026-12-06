@@ -426,6 +426,11 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 
 ## Settings and Upkeep
 
+**85. Debug Log** · 0.2.50 · Claude tried, in a test copy with a copy of your data: Off, On and Advanced with their lines and saved choice, pasted links (read, couldn't be read, the same video twice), links as from a dropped file (one left without a word as nothing to download), a link on the preview card, and the start line after a restart; it didn't click Open Log or Show in Folder, which open windows on your screen
+- [ ] Settings → About → Debug Log → On. Add the links that failed when added together but worked one by one, the way you added them then. Open Log → each link's lines say where it came from, how it was read and what came of it; a link that left Pending without a word says why. Send Claude the lines of a link that failed.
+- [ ] Show in Folder → File Explorer (or your folder app) opens `logs\debug` in the data folder with the log selected.
+- [ ] Advanced → the line under it gives the log's 7 days; it stays on after a restart, and a week later a new log begins beside the previous one.
+
 **62. Settings' sections in the sidebar** · 0.1.88, 0.1.95
 - [ ] Open Settings and click About, then Tools, then Downloads in the sidebar: only Settings scrolls. The window itself never moves: the add bar and the sidebar stay put, with no empty band at the bottom (it did before, worst with About).
 - Checked in the browser preview: Settings sits at the bottom and moves up under Rules only while open, with its sections under it; the pills are gone; the mark follows the wheel; a short window scrolls the sidebar; Test a Link's rule number and the empty queue's Set Up still work. The window never scrolled in the browser, even before the fix, so only the real app can show it.

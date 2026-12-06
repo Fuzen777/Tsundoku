@@ -27,6 +27,7 @@ use ts_rs::TS;
 use self::store::PendingStore;
 use crate::cancel::CancelToken;
 use crate::database::Database;
+use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, DownloadQueue};
 use crate::history::History;
 use crate::listing::{self, ListingKind};
@@ -249,6 +250,21 @@ enum LinkOrigin {
     Page,
 }
 
+impl LinkOrigin {
+    /// Where a link came from, as the debug log says it.
+    fn described(self, start_when_read: StartWhenRead) -> &'static str {
+        match (self, start_when_read) {
+            (Self::Added, StartWhenRead::IfRightAway) => {
+                "sent by the clipboard shortcut or a browser"
+            }
+            (Self::Added, _) => "added in the window",
+            (Self::Copied, _) => "copied, caught by the clipboard watcher",
+            (Self::File, _) => "from a dropped file",
+            (Self::Page, _) => "sent by a Click'n'Load button, or found in a downloaded post",
+        }
+    }
+}
+
 /// How long the pending-changed notices wait after one before sending the next, so a burst of changes (thousands of
 /// links added or read) sends a few, each with the list as it is then. Longer for a long list, which takes longer to
 /// put together and to show.
@@ -371,7 +387,17 @@ impl PendingLinks {
         let new: Vec<String> = links
             .iter()
             .filter(|link| {
-                !self.queue.has_link(link) && !self.history.has_link(link).unwrap_or(false)
+                let known =
+                    self.queue.has_link(link) || self.history.has_link(link).unwrap_or(false);
+                if known {
+                    debug_log::write(
+                        Area::Pending,
+                        format_args!(
+                            "{link} copied, left out: in Downloads or the history already"
+                        ),
+                    );
+                }
+                !known
             })
             .cloned()
             .collect();
@@ -430,6 +456,13 @@ impl PendingLinks {
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
+                debug_log::write(
+                    Area::Pending,
+                    format_args!(
+                        "#{id} {} added in the window, waits to be picked from",
+                        entry.link
+                    ),
+                );
                 state.entries.push(entry);
                 id
             }
@@ -488,12 +521,21 @@ impl PendingLinks {
                 .collect();
             let added_at = seconds_since_epoch();
             let mut new = Vec::new();
+            let how = origin.described(start_when_read);
             for text in links {
                 let Some(link) = metadata::normalize_link(text) else {
+                    debug_log::write(
+                        Area::Pending,
+                        format_args!("{text} {how}, left out: not a link"),
+                    );
                     continue;
                 };
                 if !here.insert(link.clone()) {
                     outcome.already_pending += 1;
+                    debug_log::write(
+                        Area::Pending,
+                        format_args!("{link} {how}, left out: in Pending already"),
+                    );
                     continue;
                 }
                 new.push(Entry {
@@ -513,6 +555,12 @@ impl PendingLinks {
             }
             self.store.insert_all(&mut new)?;
             outcome.added = new.len() as u32;
+            for entry in &new {
+                debug_log::write(
+                    Area::Pending,
+                    format_args!("#{} {} {how}", entry.id, entry.link),
+                );
+            }
             state.entries.append(&mut new);
         }
         if outcome.added > 0 {
@@ -542,6 +590,12 @@ impl PendingLinks {
             state.entries = kept;
             state.removed = removed;
             count = state.removed.len();
+            for entry in &state.removed {
+                debug_log::write(
+                    Area::Pending,
+                    format_args!("#{} {} removed", entry.id, entry.link),
+                );
+            }
         }
         self.notify();
         Ok(count)
@@ -577,6 +631,10 @@ impl PendingLinks {
                     first_error.get_or_insert(error);
                     continue;
                 }
+                debug_log::write(
+                    Area::Pending,
+                    format_args!("#{} {} put back by Undo", entry.id, entry.link),
+                );
                 let index = state.entries.partition_point(|other| other.id < entry.id);
                 state.entries.insert(index, entry);
                 restored += 1;
@@ -602,6 +660,13 @@ impl PendingLinks {
             entry.error = None;
             entry.password = Some(password);
             self.store.update(entry)?;
+            debug_log::write(
+                Area::Pending,
+                format_args!(
+                    "#{id} {} unlocked with a password typed on its row",
+                    entry.link
+                ),
+            );
         }
         self.wake.notify_all();
         self.notify();
@@ -619,6 +684,10 @@ impl PendingLinks {
             entry.state = PendingState::Waiting;
             entry.error = None;
             self.store.update(entry)?;
+            debug_log::write(
+                Area::Pending,
+                format_args!("#{id} {} to be read again (Try Again)", entry.link),
+            );
         }
         self.wake.notify_all();
         self.notify();
@@ -639,7 +708,11 @@ impl PendingLinks {
                 return Ok(());
             };
             self.store.delete(id)?;
-            state.entries.remove(index);
+            let entry = state.entries.remove(index);
+            debug_log::write(
+                Area::Pending,
+                format_args!("#{id} {} picked from, leaves Pending", entry.link),
+            );
         }
         self.notify();
         Ok(())
@@ -783,6 +856,10 @@ impl PendingLinks {
                         }
                     }
                     PendingState::Waiting | PendingState::Reading => {
+                        debug_log::write(
+                            Area::Pending,
+                            format_args!("#{} {} started, starts once read", entry.id, entry.link),
+                        );
                         entry.start_when_read = StartWhenRead::Yes;
                         entry.preset_id.get_or_insert_with(|| preset_id.to_owned());
                         if let Err(error) = self.store.update(entry) {
@@ -839,8 +916,35 @@ impl PendingLinks {
                 .add_in(video, &preset.id, overwrite, folder, rule_id, password)
         };
         match added {
-            Ok(_) | Err(DownloadError::AlreadyQueued) => Ok(()),
-            Err(error) => Err(error),
+            Ok(item) => {
+                debug_log::write(
+                    Area::Pending,
+                    format_args!(
+                        "#{} {} sent to Downloads as #{}",
+                        entry.id, entry.link, item.id
+                    ),
+                );
+                Ok(())
+            }
+            Err(DownloadError::AlreadyQueued) => {
+                debug_log::write(
+                    Area::Pending,
+                    format_args!("#{} {} in Downloads already", entry.id, entry.link),
+                );
+                Ok(())
+            }
+            Err(error) => {
+                debug_log::write(
+                    Area::Pending,
+                    format_args!(
+                        "#{} {} couldn't go to Downloads: {}",
+                        entry.id,
+                        entry.link,
+                        debug_log::described(&error)
+                    ),
+                );
+                Err(error)
+            }
         }
     }
 
@@ -954,6 +1058,19 @@ impl PendingLinks {
     /// tried with the ones Tsundoku knows before it asks (`passwords::read_trying`); one that opens it is kept for
     /// its site's next links while Save Past Passwords is on.
     fn read(&self, turn: &Turn) {
+        debug_log::write(
+            Area::Pending,
+            format_args!(
+                "#{} {} reading{}",
+                turn.id,
+                turn.link,
+                if turn.origin == LinkOrigin::Added {
+                    ""
+                } else {
+                    " (only on sites the tools know, as for a link not added in the window)"
+                }
+            ),
+        );
         let read = passwords::read_trying(
             turn.password.clone(),
             turn.typed,
@@ -974,6 +1091,29 @@ impl PendingLinks {
         };
         if let Some(password) = &opened {
             self.queue.passwords().remember(&turn.link, password);
+        }
+        match &outcome {
+            Ok(fetched) => debug_log::write(
+                Area::Pending,
+                format_args!(
+                    "#{} read: {}{}",
+                    turn.id,
+                    debug_log::described_video(&fetched.video),
+                    if opened.is_some() {
+                        ", opened with a password Tsundoku knows"
+                    } else {
+                        ""
+                    }
+                ),
+            ),
+            Err(error) => debug_log::write(
+                Area::Pending,
+                format_args!(
+                    "#{} couldn't read it: {}",
+                    turn.id,
+                    debug_log::described(error)
+                ),
+            ),
         }
         match &outcome {
             Err(PreviewError::TooManyRequests { .. }) => {
@@ -998,28 +1138,46 @@ impl PendingLinks {
             }
             // Removed while it was read.
             if turn.cancel.is_cancelled() {
+                debug_log::write(
+                    Area::Pending,
+                    format_args!("#{} removed while it was read", turn.id),
+                );
                 return;
             }
             let Some(index) = state.entries.iter().position(|entry| entry.id == turn.id) else {
                 return;
             };
+            // Why it leaves, when it does.
             let leaves = match &outcome {
                 Ok(fetched) => {
-                    let duplicate = state.entries.iter().any(|other| {
+                    let duplicate = state.entries.iter().find(|other| {
                         other.id != turn.id
                             && other
                                 .fetched
                                 .as_ref()
                                 .is_some_and(|known| same_video(&known.video, &fetched.video))
                     });
-                    duplicate || self.leaves_once_read(turn.origin, &outcome, &turn.link)
+                    match duplicate {
+                        Some(other) => Some(format!("#{} is the same", other.id)),
+                        None => self
+                            .leaves_once_read(turn.origin, &outcome, &turn.link)
+                            .then(|| "in Downloads or the history already".to_owned()),
+                    }
                 }
                 Err(PreviewError::Playlist) => {
-                    listing_here_already(&state.entries, turn.id, &turn.link)
+                    listing_here_already(&state.entries, turn.id, &turn.link).then(|| {
+                        "its channel, playlist or account is in Pending already".to_owned()
+                    })
                 }
-                Err(_) => self.leaves_once_read(turn.origin, &outcome, &turn.link),
+                Err(_) => self
+                    .leaves_once_read(turn.origin, &outcome, &turn.link)
+                    .then(|| "nothing to download".to_owned()),
             };
-            if leaves {
+            if let Some(reason) = leaves {
+                debug_log::write(
+                    Area::Pending,
+                    format_args!("#{} leaves Pending without a word: {reason}", turn.id),
+                );
                 state.entries.remove(index);
                 let _ = self.store.delete(turn.id);
                 drop(state);
@@ -1045,6 +1203,12 @@ impl PendingLinks {
                     };
                     let started = starts && self.start_once_read(entry);
                     entry.start_when_read = StartWhenRead::No;
+                    if !started {
+                        debug_log::write(
+                            Area::Pending,
+                            format_args!("#{} ready, waits to be started", turn.id),
+                        );
+                    }
                     if started {
                         state.entries.remove(index);
                         let _ = self.store.delete(turn.id);
@@ -1057,6 +1221,22 @@ impl PendingLinks {
                 }
                 Err(error) => {
                     let entry = &mut state.entries[index];
+                    debug_log::write(
+                        Area::Pending,
+                        format_args!(
+                            "#{} {}",
+                            turn.id,
+                            match error {
+                                PreviewError::Cancelled =>
+                                    "waits to be read the next time Tsundoku starts",
+                                PreviewError::TooManyRequests { .. } =>
+                                    "waits to be read again once its site's wait is over",
+                                PreviewError::PasswordNeeded { .. } => "waits for a password",
+                                PreviewError::Playlist => "waits to be picked from",
+                                _ => "stays, saying it couldn't be read",
+                            }
+                        ),
+                    );
                     // Only removing a link cancels its read, so this is the app closing: read it next time. A site
                     // that asked to slow down is read again once its wait ends.
                     if matches!(
@@ -1123,6 +1303,13 @@ impl PendingLinks {
             .flatten()
             .is_some();
         if downloaded_before {
+            debug_log::write(
+                Area::Pending,
+                format_args!(
+                    "#{} {} doesn't start by itself: downloaded before",
+                    entry.id, entry.link
+                ),
+            );
             return false;
         }
         self.enqueue(entry, None, entry.preset_id.as_deref())

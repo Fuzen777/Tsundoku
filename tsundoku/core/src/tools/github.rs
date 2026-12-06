@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use super::ToolError;
 use super::catalog::ReleaseSource;
 use crate::cancel::CancelToken;
+use crate::debug_log;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The longest wait for an answer or for the next part of a download.
@@ -88,12 +89,12 @@ impl GitHub {
             .client
             .get(&url)
             .header(ACCEPT, "application/vnd.github+json");
-        let response = checked(request.send().map_err(network_error)?)?;
+        let response = checked(debug_log::send(request).map_err(network_error)?)?;
         response.json().map_err(network_error)
     }
 
     pub fn text(&self, url: &str) -> Result<String, ToolError> {
-        let response = checked(self.client.get(url).send().map_err(network_error)?)?;
+        let response = checked(debug_log::send(self.client.get(url)).map_err(network_error)?)?;
         response.text().map_err(network_error)
     }
 
@@ -106,7 +107,7 @@ impl GitHub {
         cancel: &CancelToken,
         mut on_progress: impl FnMut(u64, Option<u64>),
     ) -> Result<String, ToolError> {
-        let mut response = checked(self.client.get(url).send().map_err(network_error)?)?;
+        let mut response = checked(debug_log::send(self.client.get(url)).map_err(network_error)?)?;
         let total = response.content_length();
         let mut file = File::create(destination)?;
         let mut hasher = Sha256::new();

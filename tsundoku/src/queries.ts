@@ -20,6 +20,7 @@ import {
   getAppInfo,
   getAppearanceOptions,
   getBackgroundOptions,
+  getDebugLogStatus,
   getDefaultDownloadFolder,
   getDownloadDestination,
   getDownloadFiles,
@@ -58,6 +59,7 @@ import {
   saveAddingOptions,
   saveAppearanceOptions,
   saveBackgroundOptions,
+  saveDebugLogMode,
   saveDownloadOptions,
   saveListArrangements,
   savePickerLayouts,
@@ -71,6 +73,7 @@ import { ruleLabel } from "./views/rules/ruleLabels"
 import type { AddingSettings } from "./bindings/AddingSettings"
 import type { AppearanceSettings } from "./bindings/AppearanceSettings"
 import type { BackgroundSettings } from "./bindings/BackgroundSettings"
+import type { DebugLogMode } from "./bindings/DebugLogMode"
 import type { Destination } from "./bindings/Destination"
 import type { DownloadSettings } from "./bindings/DownloadSettings"
 import type { FolderFrom } from "./bindings/FolderFrom"
@@ -655,6 +658,25 @@ export function useSaveWatchedOptions() {
     }
   }
   return { options, save, error }
+}
+
+/**
+ * Settings → About → Debug Log: where it stands, read again whenever About shows, since On turns itself off once its
+ * log's 7 days are over. Saving a choice gives its error, Windows' reason, when the settings couldn't be saved.
+ */
+export function useDebugLog() {
+  const queryClient = useQueryClient()
+  const { data: status } = useQuery({ queryKey: queryKeys.debugLog, queryFn: getDebugLogStatus, staleTime: 0 })
+  const [error, setError] = useState<string | null>(null)
+  const save = async (mode: DebugLogMode) => {
+    setError(null)
+    try {
+      queryClient.setQueryData(queryKeys.debugLog, await saveDebugLogMode(mode))
+    } catch (caught) {
+      setError(String(caught))
+    }
+  }
+  return { status, save, error }
 }
 
 /** Light, dark or Windows' theme. main.tsx reads it before the first render, so it's always there. */

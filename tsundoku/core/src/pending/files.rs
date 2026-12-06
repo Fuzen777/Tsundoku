@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::links_in;
+use crate::debug_log::{self, Area};
 
 /// The largest file read: a bookmarks export with a few thousand bookmarks and their icons fits.
 pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
@@ -83,6 +84,10 @@ pub fn links_in_file(name: &str, bytes: &[u8]) -> Result<Vec<String>, LinkFileEr
         LinkFileKind::Bookmarks => anchor_links(&text),
         LinkFileKind::Shortcut => shortcut_links(&text),
     };
+    debug_log::write(
+        Area::Adding,
+        format_args!("{} links found in the file {name}", links.len()),
+    );
     if links.is_empty() {
         return Err(LinkFileError::NoLinks {
             name: name.to_owned(),

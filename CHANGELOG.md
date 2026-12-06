@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.50 · 2026-12-06
+
+### Added
+
+- **Debug Log**: Settings → About has Debug Log, Off, On or Advanced, which writes what happens to each link and download to a log, a line each with the time, to find why a link failed among many. It records each link added and where it came from, what was left out before Pending and why, each read and the tool's own answer (in Pending and on the preview card), what Pending did with each link (including the links that leave without a word, and why), each download starting, finishing, failing or waiting again, watched sources' checks, every yt-dlp, gallery-dl and ffmpeg run, and Tsundoku's own web requests. Passwords are never written. On writes one log for 7 days, then turns itself off; Advanced never turns off, starting a new log every 7 days and keeping the one before. Open Log opens the latest log, and Show in Folder shows it.
+
 ## 0.2.49 · 2026-12-06
 
 ### Changed

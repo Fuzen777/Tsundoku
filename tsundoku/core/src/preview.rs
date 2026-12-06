@@ -12,6 +12,7 @@ use ts_rs::TS;
 use crate::browsers;
 use crate::cancel::CancelToken;
 use crate::database::Database;
+use crate::debug_log::{self, Area};
 use crate::downloads::DownloadQueue;
 use crate::gallery::{self, GalleryTools};
 use crate::history::{History, PastDownload};
@@ -157,6 +158,17 @@ impl PreviewService {
         }
         self.cancel_more();
         self.cancel_counting();
+        debug_log::write(
+            Area::Preview,
+            format_args!(
+                "{link} reading{}",
+                if typed {
+                    " with the password typed on the card"
+                } else {
+                    ""
+                }
+            ),
+        );
         let fetched = match queue.site_wait(&link) {
             Some(_) => Err(PreviewError::too_many_requests(String::new())),
             None => {
@@ -194,6 +206,26 @@ impl PreviewService {
                 .ok_or(PreviewError::ListingPaused { site }),
             other => other,
         };
+        match &fetched {
+            Ok(Found::One(fetched)) => debug_log::write(
+                Area::Preview,
+                format_args!(
+                    "{link} read: {}",
+                    debug_log::described_video(&fetched.video)
+                ),
+            ),
+            Ok(Found::Listing(listing)) => debug_log::write(
+                Area::Preview,
+                format_args!(
+                    "{link} read: a channel, playlist or account, {} items listed",
+                    listing.items.len()
+                ),
+            ),
+            Err(error) => debug_log::write(
+                Area::Preview,
+                format_args!("{link} couldn't read it: {}", debug_log::described(error)),
+            ),
+        }
         {
             let mut current = lock(&self.current);
             if current.as_ref().is_some_and(|token| token.is_same(&cancel)) {
@@ -714,10 +746,19 @@ impl Followed {
 /// been pasted.
 fn follow(link: &str, cancel: &CancelToken) -> Result<Followed, PreviewError> {
     let short_link = short_links::resolve(link, cancel).transpose()?;
+    if let Some(short_link) = &short_link {
+        debug_log::write(
+            Area::Web,
+            format_args!("Short link {link} leads to {}", short_link.target),
+        );
+    }
     let link = short_link
         .as_ref()
         .map_or(link, |short_link| short_link.target.as_str());
     let mirror = mirrors::resolve(link, cancel).transpose()?;
+    if let Some(mirror) = &mirror {
+        debug_log::write(Area::Web, format_args!("Mirror page {link} gives {mirror}"));
+    }
     Ok(Followed {
         link: mirror.unwrap_or_else(|| link.to_owned()),
         short_link,

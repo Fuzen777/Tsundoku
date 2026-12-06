@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use super::runner::{JobOutcome, JobSpec, make_folders, open_log, seconds_since_epoch, write_log};
 use super::{DownloadError, DownloadProgress, DownloadStage};
 use crate::cancel::CancelToken;
+use crate::debug_log;
 use crate::hosts::check::{BrowserCheck, CheckPage};
 use crate::hosts::windowed::Caught;
 use crate::hosts::{self, Address, FileCheck, FileSource, Host, Page, RemoteFile, mega};
@@ -737,7 +738,7 @@ fn send(
         if offset > 0 {
             request = request.header(RANGE, format!("bytes={offset}-"));
         }
-        match request.send() {
+        match debug_log::send(request) {
             Ok(response) => return Ok(hosts::checked(host.name(), response)?),
             Err(error) if (error.is_connect() || error.is_timeout()) && tries < CONNECT_RETRIES => {
                 tries += 1;

@@ -40,6 +40,7 @@ use reqwest::header::{
 use reqwest::{ResponseBuilderExt, StatusCode};
 
 use crate::cancel::CancelToken;
+use crate::debug_log;
 use crate::metadata::{FileContents, PreviewError, SharedFile, VideoInfo};
 use crate::passwords::Password;
 use crate::rules::safe_folder_name;
@@ -648,7 +649,7 @@ pub(crate) trait SendChecked {
 
 impl SendChecked for RequestBuilder {
     fn send_checked(self, site: &str) -> Result<Response, PreviewError> {
-        checked(site, self.send().map_err(network_error)?)
+        checked(site, debug_log::send(self).map_err(network_error)?)
     }
 }
 

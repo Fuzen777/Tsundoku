@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tsundoku_core::click_n_load::{
     ClickNLoadListener, ClickNLoadStatus, PORT, Receiver, ReceiverState, Senders, StartError,
 };
+use tsundoku_core::debug_log::{self, Area};
 use tsundoku_core::pending::PendingLinks;
 
 use crate::background;
@@ -123,6 +124,10 @@ struct Listener {
 
 impl ClickNLoadListener for Listener {
     fn received(&self, site: &str, links: &[String]) -> bool {
+        debug_log::write(
+            Area::Adding,
+            format_args!("{site}'s Click'n'Load button sent {} links", links.len()),
+        );
         match self.app.state::<Arc<PendingLinks>>().add_from_page(links) {
             Ok(added) => {
                 background::page_sent(&self.app, site, added.added);
@@ -133,9 +138,11 @@ impl ClickNLoadListener for Listener {
     }
 
     fn refused(&self, host: Option<&str>) {
-        eprintln!(
-            "Click'n'Load: refused links from {}",
-            host.unwrap_or("a page that didn't say where it was")
+        let host = host.unwrap_or("a page that didn't say where it was");
+        eprintln!("Click'n'Load: refused links from {host}");
+        debug_log::write(
+            Area::Adding,
+            format_args!("Click'n'Load: refused links from {host}"),
         );
     }
 }

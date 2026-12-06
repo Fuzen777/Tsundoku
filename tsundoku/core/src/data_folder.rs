@@ -122,6 +122,11 @@ impl DataPaths {
         self.root.join("logs")
     }
 
+    /// The debug log's logs (`debug_log`), one for each 7 days it was on.
+    pub fn debug_logs_folder(&self) -> PathBuf {
+        self.logs_folder().join("debug")
+    }
+
     /// The automatic backups a restore makes of what it replaces, and the files of a backup while it's made or read.
     pub fn backups_folder(&self) -> PathBuf {
         self.root.join("backups")

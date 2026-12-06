@@ -1,8 +1,10 @@
 //! The one place that starts external programs (yt-dlp, ffmpeg, Deno, gallery-dl). Each starts without a console window
 //! and, on Windows, inside a job object, so ending it also ends every process it started (yt-dlp's ffmpeg) and nothing
 //! outlives the app. Its output is read line by line as it comes. Every run is counted while it lasts, so a tool's
-//! folder is never replaced under a program running from it (`unless_running_from`).
+//! folder is never replaced under a program running from it (`unless_running_from`). While the debug log is on, each
+//! run writes a line when it starts and one when it ends, with its last error lines when it failed (`RunLog`).
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -13,6 +15,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::cancel::CancelToken;
+use crate::debug_log::{self, Area};
+use crate::passwords;
 use crate::sync::lock;
 
 /// How often a running program is checked for cancellation, its time limit and its end.
@@ -170,6 +174,25 @@ pub fn run(
     timeout: Option<Duration>,
     mut on_line: impl FnMut(OutputLine),
 ) -> Result<ExitStatus, RunError> {
+    let mut logged = RunLog::start(command);
+    let outcome = run_to_end(command, cancel, timeout, |line| {
+        if let Some(logged) = &mut logged {
+            logged.saw(&line);
+        }
+        on_line(line);
+    });
+    if let Some(logged) = logged {
+        logged.end(&outcome);
+    }
+    outcome
+}
+
+fn run_to_end(
+    command: &ProgramCommand,
+    cancel: &CancelToken,
+    timeout: Option<Duration>,
+    mut on_line: impl FnMut(OutputLine),
+) -> Result<ExitStatus, RunError> {
     let started = Instant::now();
     // Dropped last, once the program and everything it started have ended.
     let _running = RunningProgram::register(&command.program);
@@ -212,6 +235,106 @@ pub fn run(
         Some(reason) => Err(reason),
         None => Ok(status),
     }
+}
+
+/// A run as the debug log tells it: its program's name, when it started, and its last lines of errors.
+struct RunLog {
+    name: String,
+    started: Instant,
+    errors: VecDeque<String>,
+}
+
+impl RunLog {
+    /// How many of a run's last error lines the debug log keeps.
+    const ERROR_LINES: usize = 12;
+
+    /// Writes that `command` starts, with its arguments (passwords blanked out), while the debug log is on.
+    fn start(command: &ProgramCommand) -> Option<Self> {
+        if !debug_log::writing() {
+            return None;
+        }
+        let name = command.program.file_stem().map_or_else(
+            || command.program.display().to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
+        let arguments: Vec<String> = command
+            .args
+            .iter()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        debug_log::write(
+            Area::Tool,
+            format_args!("{name} started: {}", shown_arguments(&arguments)),
+        );
+        Some(Self {
+            name,
+            started: Instant::now(),
+            errors: VecDeque::new(),
+        })
+    }
+
+    fn saw(&mut self, line: &OutputLine) {
+        if let OutputLine::Stderr(text) = line {
+            if self.errors.len() == Self::ERROR_LINES {
+                self.errors.pop_front();
+            }
+            self.errors.push_back(text.clone());
+        }
+    }
+
+    /// Writes how the run ended and how long it took. A run that failed adds its last error lines; one that worked,
+    /// its warnings and errors among them.
+    fn end(self, outcome: &Result<ExitStatus, RunError>) {
+        let seconds = self.started.elapsed().as_secs_f64();
+        let (how, failed) = match outcome {
+            Ok(status) if status.success() => ("ended".to_owned(), false),
+            Ok(status) => (
+                status.code().map_or_else(
+                    || "ended".to_owned(),
+                    |code| format!("failed with code {code}"),
+                ),
+                true,
+            ),
+            Err(error) => (format!("stopped: {error}"), true),
+        };
+        let errors: Vec<&str> = self
+            .errors
+            .iter()
+            .map(String::as_str)
+            .filter(|line| failed || line.starts_with("WARNING") || line.starts_with("ERROR"))
+            .collect();
+        let shown = if errors.is_empty() {
+            String::new()
+        } else {
+            format!("\n{}", errors.join("\n"))
+        };
+        debug_log::write(
+            Area::Tool,
+            format_args!("{} {how} after {seconds:.1} s{shown}", self.name),
+        );
+    }
+}
+
+/// A run's arguments for the debug log, with any password blanked out: yt-dlp's video password
+/// (`passwords::hidden_in_arguments`), and its account's or Adobe Pass's, which a preset's extra arguments could give.
+fn shown_arguments(arguments: &[String]) -> String {
+    const PASSWORD_OPTIONS: [&str; 4] = ["--password", "-p", "--ap-password", "--twofactor"];
+    let mut hidden = Vec::with_capacity(arguments.len());
+    let mut hide_next = false;
+    for argument in arguments {
+        if hide_next {
+            hidden.push(passwords::PASSWORD_PLACEHOLDER.to_owned());
+            hide_next = false;
+        } else if let Some((option, _)) = argument.split_once('=')
+            && PASSWORD_OPTIONS.contains(&option)
+        {
+            hidden.push(format!("{option}={}", passwords::PASSWORD_PLACEHOLDER));
+        } else {
+            hide_next = PASSWORD_OPTIONS.contains(&argument.as_str());
+            hidden.push(argument.clone());
+        }
+    }
+    passwords::hidden_in_arguments(&hidden)
 }
 
 /// Runs a program to its end and returns everything it wrote. Ends it after `timeout`.
@@ -446,6 +569,30 @@ mod tests {
 
     fn cmd(script: &str) -> ProgramCommand {
         ProgramCommand::new("cmd.exe").args(["/d", "/c", script])
+    }
+
+    #[test]
+    fn the_debug_log_never_shows_a_password_in_arguments() {
+        let arguments: Vec<String> = [
+            "--video-password",
+            "secret1",
+            "--password=secret2",
+            "-p",
+            "secret3",
+            "--ap-password",
+            "secret4",
+            "--username",
+            "someone",
+            "https://vimeo.com/1",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let shown = shown_arguments(&arguments);
+        assert_eq!(
+            shown,
+            "--video-password <password> --password=<password> -p <password> --ap-password <password> \
+             --username someone https://vimeo.com/1"
+        );
     }
 
     #[test]

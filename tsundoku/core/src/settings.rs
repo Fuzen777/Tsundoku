@@ -10,6 +10,7 @@ use ts_rs::TS;
 
 use crate::atomic_file::write_atomically;
 use crate::data_folder;
+use crate::debug_log::DebugLogSettings;
 use crate::history::{HistoryGroup, HistorySort};
 use crate::post_names;
 use crate::presets::PresetsSettings;
@@ -40,6 +41,9 @@ pub struct Settings {
     /// A choice from a newer version, which this one can't read, only resets Settings → Watched.
     #[serde(deserialize_with = "default_if_unreadable")]
     pub watched: WatchedSettings,
+    /// A choice from a newer version, which this one can't read, turns the debug log off.
+    #[serde(deserialize_with = "default_if_unreadable")]
+    pub debug_log: DebugLogSettings,
     /// The version that ran last, so the first start on a newer one can say what changed (`changelog::whats_new`).
     pub last_run_version: Option<String>,
 }

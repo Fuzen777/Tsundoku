@@ -20,6 +20,7 @@ import { AddingSection } from "./settings/AddingSection"
 import { AppearanceSection } from "./settings/AppearanceSection"
 import { ArchivesSection } from "./settings/ArchivesSection"
 import { BackgroundSection } from "./settings/BackgroundSection"
+import { DebugLogRow } from "./settings/DebugLogRow"
 import { PasswordsSection } from "./settings/PasswordsSection"
 import { BackupRow } from "./settings/BackupRow"
 import { CookiesSection, DownloadsSection, PacingSection, PostsSection } from "./settings/DownloadsSection"
@@ -158,6 +159,7 @@ function AboutSection() {
         {openFolderError !== null && (
           <StatusMessage tone="danger" message={strings.settings.dataFolderOpenFailed} detail={openFolderError} />
         )}
+        <DebugLogRow />
         <BackupRow />
       </Card>
     </Section>

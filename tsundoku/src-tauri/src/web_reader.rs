@@ -4,7 +4,8 @@
 //! opened or downloaded) loads a small page of the site's own, then asks for each address with a `fetch` from that
 //! page, sending its cookies as the site's own script does (WebView2's DevTools call `Runtime.evaluate`, awaiting the
 //! answer), and is destroyed once they're answered. Tsundoku never presses anything there and never reads a page's
-//! layout: only the answers to the addresses it asks.
+//! layout: only the answers to the addresses it asks. While the debug log is on, each page opened and each address
+//! asked is written there, with the site's status or why it failed; never an answer's body.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use tauri::webview::{NewWindowResponse, PageLoadEvent, PermissionResponse};
 use tauri::{AppHandle, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tsundoku_core::debug_log::{self, Area};
 
 /// Each reader window's number, after its kind's label.
 static NEXT_WINDOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -67,6 +69,23 @@ impl PageReader {
 
     /// Opens the reader's window on its page, replacing one left open, and waits for the page to load.
     pub fn open(&self) -> Result<WebviewWindow, String> {
+        let started = Instant::now();
+        let opened = self.open_page();
+        let seconds = started.elapsed().as_secs_f64();
+        match &opened {
+            Ok(_) => debug_log::write(
+                Area::Window,
+                format_args!("Opened {} after {seconds:.1} s", self.page),
+            ),
+            Err(error) => debug_log::write(
+                Area::Window,
+                format_args!("Couldn't open {} after {seconds:.1} s: {error}", self.page),
+            ),
+        }
+        opened
+    }
+
+    fn open_page(&self) -> Result<WebviewWindow, String> {
         // A label of its own each time: a window destroyed a moment before keeps its label until Tauri lets it go, so
         // building another under it fails ("already exists").
         let label = format!(
@@ -270,6 +289,23 @@ pub fn api_answer(answer: PageAnswer) -> tsundoku_core::hosts::ApiAnswer {
 
 /// Asks the page of a reader's window (`PageReader::open`) for one address and gives the site's answer.
 pub fn ask(window: &WebviewWindow, address: &str) -> Result<PageAnswer, String> {
+    let started = Instant::now();
+    let answer = ask_page(window, address);
+    let seconds = started.elapsed().as_secs_f64();
+    match &answer {
+        Ok(answer) => debug_log::write(
+            Area::Window,
+            format_args!("GET {address}: {} after {seconds:.1} s", answer.status),
+        ),
+        Err(error) => debug_log::write(
+            Area::Window,
+            format_args!("GET {address}: failed after {seconds:.1} s: {error}"),
+        ),
+    }
+    answer
+}
+
+fn ask_page(window: &WebviewWindow, address: &str) -> Result<PageAnswer, String> {
     let (answered, answer) = mpsc::channel::<Result<String, String>>();
     let expression = script(address);
     window

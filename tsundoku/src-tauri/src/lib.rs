@@ -6,6 +6,7 @@ mod background;
 mod backup;
 mod check_window;
 mod click_n_load;
+mod debug_logs;
 mod downloads;
 mod history;
 mod pending;
@@ -32,6 +33,7 @@ use tauri_plugin_window_state::StateFlags;
 use tsundoku_core::app_info::AppInfo;
 use tsundoku_core::data_folder::{self, BuildKind, DataPaths};
 use tsundoku_core::database::Database;
+use tsundoku_core::debug_log::{self, Area, DebugLog};
 use tsundoku_core::downloads::{DownloadQueue, QueueServices, ToolRunner};
 use tsundoku_core::history::History;
 use tsundoku_core::pending::{PendingLinks, PendingServices};
@@ -143,6 +145,28 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         (paths.accounts_folder(), paths.accounts_browser_folder());
 
     let settings = Arc::new(SettingsStore::open(paths.settings_file())?);
+    // Settings → About → Debug Log, which every part of the app writes to while it's on.
+    let debug_logs = Arc::new(DebugLog::new(
+        paths.debug_logs_folder(),
+        settings.get().debug_log,
+    ));
+    debug_log::start(Arc::clone(&debug_logs));
+    app.manage(debug_logs);
+    if debug_log::writing() {
+        debug_log::write(
+            Area::App,
+            format_args!(
+                "Tsundoku {}{} started on {}",
+                app.package_info().version,
+                if data_folder::portable_folder().is_some() {
+                    " (portable)"
+                } else {
+                    ""
+                },
+                tsundoku_core::system::windows_version()
+            ),
+        );
+    }
     let database = Arc::new(Database::open(&paths.database_file())?);
     // For Back Up and Restore, which copy the history out of it and back in.
     app.manage(Arc::clone(&database));
@@ -362,6 +386,10 @@ pub fn run() {
             app_info,
             open_data_folder,
             open_download_folder,
+            debug_logs::debug_log_status,
+            debug_logs::save_debug_log_mode,
+            debug_logs::open_debug_log,
+            debug_logs::show_debug_log,
             backup::save_backup,
             backup::restore_backup,
             click_n_load::click_n_load_status,

@@ -36,6 +36,7 @@ pub use self::window_offer::{JobOffer, OFFER_WAIT, WindowAnswer, WindowOffer, Wi
 use crate::browsers;
 use crate::cancel::CancelToken;
 use crate::database::Database;
+use crate::debug_log::{self, Area};
 use crate::history::{History, NewDownload, SavedFile};
 use crate::listing::ListingKind;
 use crate::metadata::{PreviewError, VideoInfo};
@@ -641,6 +642,7 @@ impl DownloadQueue {
             archive_password: None,
         };
         item.id = self.store.insert(&item)?;
+        log_added(&item);
         lock(&self.state).items.push(item.clone());
         Ok(item)
     }
@@ -777,6 +779,7 @@ impl DownloadQueue {
             archive_password: None,
         };
         item.id = self.store.insert(&item)?;
+        log_added(&item);
         lock(&self.state).items.push(item.clone());
         Ok(item)
     }
@@ -915,6 +918,13 @@ impl DownloadQueue {
 
     /// Resume and Retry, for one download or all of them.
     fn put_back_in_line(&self, item: &mut QueueItem) -> Result<(), DownloadError> {
+        debug_log::write(
+            Area::Downloads,
+            format_args!(
+                "#{} {} back in line (Resume or Try Again)",
+                item.id, item.video.url
+            ),
+        );
         item.state = QueueState::Waiting;
         item.error = None;
         // A fresh start: the automatic retries begin again, and a wait they set is dropped.
@@ -1405,6 +1415,10 @@ impl DownloadQueue {
                 }
                 item.state = QueueState::Running;
                 item.progress = Some(DownloadProgress::at(DownloadStage::Starting));
+                debug_log::write(
+                    Area::Downloads,
+                    format_args!("#{} {} starts", item.id, item.video.url),
+                );
                 if let Err(error) = self.store.update(item) {
                     item.state = QueueState::Failed;
                     item.error = Some(error);
@@ -1605,7 +1619,19 @@ impl DownloadQueue {
         let downloaded = running.as_ref().is_some_and(|running| running.downloaded);
         let end_request = running.and_then(|running| running.end_request);
         let stopped = end_request.is_some() || outcome == JobOutcome::Cancelled;
+        // Why the run failed, for the debug log, which says it with where that left the download.
+        let failure = match &outcome {
+            JobOutcome::Failed(error) if debug_log::writing() => Some(debug_log::described(error)),
+            JobOutcome::NeedsCheck(_) => {
+                Some("its site showed a check only a person can pass".to_owned())
+            }
+            _ => None,
+        };
         if end_request == Some(EndRequest::Cancel) {
+            debug_log::write(
+                Area::Downloads,
+                format_args!("#{} {} removed while it ran", job.id, job.url),
+            );
             // The files go first, so once the item is gone, they are too.
             remove_folder(&job.temp_folder);
             state.items.retain(|item| item.id != job.id);
@@ -1707,6 +1733,7 @@ impl DownloadQueue {
                     }
                 }
             }
+            log_finished(item, failure.as_deref());
             let _ = self.store.update(item);
             drop(state);
         }
@@ -1843,6 +1870,55 @@ fn temp_folder(item: &QueueItem) -> PathBuf {
 /// Best effort: a folder that can't be deleted (a file still open in another app) only wastes space.
 fn remove_folder(folder: &Path) {
     let _ = fs::remove_dir_all(folder);
+}
+
+/// Writes in the debug log that a download joined the queue: what it is, and the folder and preset it starts with.
+fn log_added(item: &QueueItem) {
+    if !debug_log::writing() {
+        return;
+    }
+    debug_log::write(
+        Area::Downloads,
+        format_args!(
+            "#{} {} added: {}, into {}{}",
+            item.id,
+            item.video.url,
+            debug_log::described_video(&item.video),
+            item.folder,
+            item.preset
+                .as_ref()
+                .map(|preset| format!(" with the preset {}", preset.name))
+                .unwrap_or_default()
+        ),
+    );
+}
+
+/// Writes in the debug log where a run left a download: done with its files, failed and why, stopped, or waiting to
+/// run again, after `failure` (the run's error) when it failed.
+fn log_finished(item: &QueueItem, failure: Option<&str>) {
+    if !debug_log::writing() {
+        return;
+    }
+    let how = match item.state {
+        QueueState::Done => item.result.as_ref().map_or_else(
+            || "done".to_owned(),
+            |result| format!("done: {}", debug_log::described(result)),
+        ),
+        QueueState::Failed => item.error.as_ref().map_or_else(
+            || "failed".to_owned(),
+            |error| format!("failed: {}", debug_log::described(error)),
+        ),
+        QueueState::Stopped => "stopped".to_owned(),
+        QueueState::Waiting => match failure {
+            Some(failure) => format!("waits to run again, after: {failure}"),
+            None => "waits to run again".to_owned(),
+        },
+        QueueState::Running => "still running".to_owned(),
+    };
+    debug_log::write(
+        Area::Downloads,
+        format_args!("#{} {} {how}", item.id, item.video.url),
+    );
 }
 
 fn prune_logs(logs_folder: &Path, lifetime: Duration) {

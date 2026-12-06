@@ -38,6 +38,7 @@ use ts_rs::TS;
 
 use crate::cancel::CancelToken;
 use crate::database::Database;
+use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, DownloadQueue, QueuePick, QueueSource, SourceChoices};
 use crate::history::{History, PastDownload};
 use crate::listing::{self, Listing, ListingKind};
@@ -770,6 +771,7 @@ impl WatchedSources {
         let Ok(Some(source)) = self.store.source(id) else {
             return;
         };
+        debug_log::write(Area::Watched, format_args!("Checking {}", source.url));
         let outcome = self.known_items(id).and_then(|known| {
             let is_known = |item: &listing::ListedItem| self.is_known(&known, item);
             // Where the check can stop: past what it knows, as `keep_new` takes it. A playlist is read whole.
@@ -802,6 +804,17 @@ impl WatchedSources {
                 Err(error) => Err(error),
             }
         });
+        match &outcome {
+            Ok(()) => debug_log::write(Area::Watched, format_args!("Checked {}", source.url)),
+            Err(error) => debug_log::write(
+                Area::Watched,
+                format_args!(
+                    "Couldn't check {}: {}",
+                    source.url,
+                    debug_log::described(error)
+                ),
+            ),
+        }
         let _ = self
             .store
             .set_checked(id, now_seconds(), outcome.err().as_ref());
@@ -840,6 +853,15 @@ impl WatchedSources {
         };
         let now = now_seconds();
         let mut seen = HashSet::new();
+        debug_log::write(
+            Area::Watched,
+            format_args!(
+                "{} lists {} items, {} of them new",
+                source.url,
+                found.items.len(),
+                new.len()
+            ),
+        );
         let items: Vec<StoredItem> = new
             .into_iter()
             .filter(|item| seen.insert(ItemKey::of(&item.video)))

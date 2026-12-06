@@ -8,6 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::PendingLinks;
+use crate::debug_log::{self, Area};
 use crate::hosts::Host;
 use crate::metadata;
 
@@ -75,6 +76,7 @@ impl Watcher {
             return None;
         }
         let links = copied_links(&text);
+        log_left_out(&text);
         self.last_text = Some(text);
         (!links.is_empty()).then_some(links)
     }
@@ -99,6 +101,48 @@ pub fn copied_links(text: &str) -> Vec<String> {
         }
     }
     links
+}
+
+/// Writes in the debug log what a copy holding links had left out: all of it, when it holds anything besides links
+/// (only counted, since it may be anything the person copied), else its direct links to a file. A copy without links
+/// says nothing.
+fn log_left_out(text: &str) {
+    if !debug_log::writing() {
+        return;
+    }
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .map(|word| {
+            word.trim_start_matches(['<', '"', '\''])
+                .trim_end_matches(['>', '"', '\''])
+        })
+        .collect();
+    let links: Vec<String> = words
+        .iter()
+        .filter(|word| has_web_scheme(word))
+        .filter_map(|word| metadata::normalize_link(word))
+        .collect();
+    if links.is_empty() {
+        return;
+    }
+    if links.len() < words.len() {
+        debug_log::write(
+            Area::Adding,
+            format_args!(
+                "A copy of {} links was left alone: it holds {} other words, and only a copy of nothing but links is \
+                 taken",
+                links.len(),
+                words.len() - links.len()
+            ),
+        );
+        return;
+    }
+    for link in links.iter().filter(|link| is_file_link(link)) {
+        debug_log::write(
+            Area::Adding,
+            format_args!("{link} copied, left out: a direct link to a file"),
+        );
+    }
 }
 
 /// Whether a word starts with "http://" or "https://", in any case: a copied word without it isn't taken for a link.

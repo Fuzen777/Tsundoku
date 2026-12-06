@@ -10,6 +10,8 @@ import type { AddingSettings } from "./bindings/AddingSettings"
 import type { AppInfo } from "./bindings/AppInfo"
 import type { AppearanceSettings } from "./bindings/AppearanceSettings"
 import type { BackgroundSettings } from "./bindings/BackgroundSettings"
+import type { DebugLogMode } from "./bindings/DebugLogMode"
+import type { DebugLogStatus } from "./bindings/DebugLogStatus"
 import type { ButtonPlace } from "./bindings/ButtonPlace"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
 import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
@@ -115,6 +117,7 @@ export const queryKeys = {
   backgroundOptions: ["background-options"],
   watchedOptions: ["watched-options"],
   appearanceOptions: ["appearance-options"],
+  debugLog: ["debug-log"],
   defaultDownloadFolder: ["default-download-folder"],
   supportedSites: ["supported-sites"],
   appUpdate: ["app-update"],
@@ -171,6 +174,31 @@ export function getAppInfo(): Promise<AppInfo> {
 export async function openDataFolder(): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("open_data_folder")
+}
+
+/** Settings → About → Debug Log: whether it's written, and the days of the log being written. */
+export function getDebugLogStatus(): Promise<DebugLogStatus> {
+  if (!isTauri()) return Promise.resolve(standIns.debugLog)
+  return invoke<DebugLogStatus>("debug_log_status")
+}
+
+/** Turns the debug log off, on or to Advanced, and resolves to where it stands now. Rejects with the reason as a
+ * string when the settings can't be saved. */
+export function saveDebugLogMode(mode: DebugLogMode): Promise<DebugLogStatus> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<DebugLogStatus>("save_debug_log_mode", { mode })
+}
+
+/** Opens the latest debug log in the default text editor. Rejects with the reason as a string. */
+export async function openDebugLog(): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("open_debug_log")
+}
+
+/** Shows the latest debug log in its folder, or opens the folder when there's none yet. Rejects with Windows' reason. */
+export async function showDebugLog(): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("show_debug_log")
 }
 
 /** Opens the download folder in File Explorer, making it if it isn't there yet. Rejects with Windows' reason. */
