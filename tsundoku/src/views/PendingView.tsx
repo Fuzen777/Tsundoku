@@ -273,7 +273,7 @@ export function PendingView() {
   }
 
   const watchSwitch = (
-    <span title={strings.pending.watchClipboardHint} className="mr-2 text-fg-secondary">
+    <span data-tooltip={strings.pending.watchClipboardHint} className="mr-2 text-fg-secondary">
       <Checkbox
         label={strings.pending.watchClipboard}
         checked={watching}
@@ -295,7 +295,7 @@ export function PendingView() {
           size="sm"
           variant="ghost"
           disabled={busy}
-          title={strings.shortcuts.withKeys(strings.pending.removeSelected, strings.shortcuts.delete)}
+          data-tooltip={strings.shortcuts.withKeys(strings.pending.removeSelected, strings.shortcuts.delete)}
           onClick={removeSelected}
         >
           {strings.pending.removeSelected}
@@ -376,7 +376,7 @@ export function PendingView() {
                 type="checkbox"
                 className="size-4 accent-accent"
                 aria-label={strings.pending.selectAll}
-                title={strings.pending.selectAll}
+                data-tooltip={strings.pending.selectAll}
                 checked={allSelected}
                 onChange={(event) => setSelection(new Set(event.target.checked ? links.map((link) => link.id) : []))}
               />
@@ -389,7 +389,10 @@ export function PendingView() {
               disabled={!ready}
               onChange={(changes) => void changeArrangement(changes)}
             />
-            <label className="ml-auto flex items-center gap-2 text-fg-secondary" title={strings.pending.videosStartAsHint}>
+            <label
+              className="ml-auto flex items-center gap-2 text-fg-secondary"
+              data-tooltip={strings.pending.videosStartAsHint}
+            >
               {strings.pending.videosStartAs}
               <SelectInput
                 value={presetId ?? ""}
@@ -524,7 +527,7 @@ function PendingRow({
         type="checkbox"
         className="mt-1 size-4 shrink-0 accent-accent"
         aria-label={strings.pending.select}
-        title={strings.pending.select}
+        data-tooltip={strings.pending.select}
         checked={selected}
         onChange={(event) => onSelect(event.target.checked)}
       />
@@ -536,7 +539,7 @@ function PendingRow({
         <Thumbnail key={video?.thumbnailUrl ?? link.link} url={video?.thumbnailUrl ?? null} className="w-24" />
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <p className="truncate font-medium" title={listed ? link.link : (video?.title ?? link.link)}>
+        <p className="truncate font-medium" data-tooltip={listed ? link.link : (video?.title ?? link.link)}>
           {listed?.listing.title ?? video?.title ?? link.link}
         </p>
         {listed ? (
@@ -627,7 +630,7 @@ function PendingRow({
             <PresetRuleLink rule={rulePreset && rulePreset.presetId === presetId ? rulePreset.rule : null} />
             <SelectInput
               aria-label={strings.pending.preset}
-              title={
+              data-tooltip={
                 showsDefault && batchPresetName ? strings.pending.defaultPresetHint(batchPresetName) : strings.pending.preset
               }
               value={showsDefault ? DEFAULT_PRESET : (presetId ?? "")}

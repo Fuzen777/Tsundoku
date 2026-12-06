@@ -134,7 +134,13 @@ export function WatchedView() {
   )
 
   const actions = sources.length > 0 && (
-    <Button size="sm" variant="secondary" disabled={allChecking} title={text.checkAllHint} onClick={() => check(shown.map((source) => source.id))}>
+    <Button
+      size="sm"
+      variant="secondary"
+      disabled={allChecking}
+      data-tooltip={text.checkAllHint}
+      onClick={() => check(shown.map((source) => source.id))}
+    >
       {text.checkAll}
     </Button>
   )
@@ -171,7 +177,7 @@ export function WatchedView() {
                 />
                 <SelectInput
                   aria-label={text.sortBy}
-                  title={text.sortBy}
+                  data-tooltip={text.sortBy}
                   value={arrangement.sort}
                   disabled={!ready}
                   onChange={(event) => void change({ sort: event.target.value as WatchedSort })}
@@ -308,7 +314,7 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
           <Chevron size={16} className="mt-5 shrink-0 text-fg-secondary" aria-hidden />
           <SourcePicture listing={source} picture={source.picture} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate font-semibold" title={source.name}>
+            <span className="truncate font-semibold" data-tooltip={source.name}>
               {source.name}
             </span>
             <span className="truncate text-xs text-fg-secondary">
@@ -316,7 +322,7 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
             </span>
             <SourceSummary source={source} />
             {expanded && (
-              <span className="truncate text-xs text-fg-muted" title={source.folder ?? undefined}>
+              <span className="truncate text-xs text-fg-muted" data-tooltip={source.folder ?? undefined}>
                 {joinDetails([
                   source.folder ? text.savesIn(source.folder) : text.savesByRules,
                   presetName && text.startsAs(presetName),
@@ -400,7 +406,7 @@ function LatestDownload({ video, onOpen }: { video: HistoryVideo; onOpen: (downl
     // The hover text sits on the item, since a disabled button shows none.
     <li
       className="shrink-0"
-      title={[
+      data-tooltip={[
         video.title,
         joinDetails([
           text.downloadedOn(formatDay(lastDownload.downloadedAt)),
@@ -579,7 +585,7 @@ function NewItems({ source }: { source: WatchedSource }) {
           <Button
             variant="ghost"
             disabled={busy}
-            title={text.skipAllHint}
+            data-tooltip={text.skipAllHint}
             onClick={() => run(() => skipWatchedItems(source.id, keysOf(shown)))}
           >
             {text.skipAll}
@@ -588,7 +594,7 @@ function NewItems({ source }: { source: WatchedSource }) {
             variant="primary"
             loading={busy}
             disabled={picked.length === 0}
-            title={text.downloadSelectedHint}
+            data-tooltip={text.downloadSelectedHint}
             onClick={() => run(() => downloadWatchedItems(source.id, keysOf(picked), keysOf(unpicked)))}
           >
             {text.downloadSelected(picked.length)}
@@ -653,7 +659,7 @@ function AllNewItems({ sources }: { sources: readonly WatchedSource[] }) {
             <Button
               variant="ghost"
               disabled={busy}
-              title={text.skipAllHint}
+              data-tooltip={text.skipAllHint}
               onClick={() => run(() => skipNewWatchedItems(keysOf(shown)))}
             >
               {text.skipAll}
@@ -662,7 +668,7 @@ function AllNewItems({ sources }: { sources: readonly WatchedSource[] }) {
               variant="primary"
               loading={busy}
               disabled={picked.length === 0}
-              title={text.downloadSelectedHint}
+              data-tooltip={text.downloadSelectedHint}
               onClick={() => run(() => downloadNewWatchedItems(keysOf(picked), keysOf(unpicked)))}
             >
               {text.downloadSelected(picked.length)}
@@ -736,7 +742,7 @@ function ItemPicker<Item extends WatchedItem>({
             type="checkbox"
             className="size-4 accent-accent"
             aria-label={text.selectAll}
-            title={text.selectAll}
+            data-tooltip={text.selectAll}
             checked={allTicked}
             ref={(box) => {
               if (box) box.indeterminate = picked.length > 0 && !allTicked

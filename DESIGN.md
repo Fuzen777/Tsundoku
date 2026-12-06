@@ -137,7 +137,7 @@ Use `<Button>` from `tsundoku/src/components/Button.tsx`: a `variant` and a `siz
 - **An icon** for an action repeated on every row or card of a list, when a common icon says it plainly: starting, removing, stopping, resuming, retrying, cancelling, opening a file or a page, showing a folder, editing, moving, duplicating, deleting.
 - **Text** for a view's main and page-wide actions (Paste Link, which has its icon too, Add, Download, Start All, Start Selected, Pause All, Resume All, Retry Failed, Clear Finished, Add Rule), Save and Discard, the fixes under a message (Update yt-dlp, Set Up Cookies), Settings, the first-run setup, and any action no icon says plainly (Set as Default, Choose Folder, Use Default Folder).
 - An icon-only button is an `IconButton` (`tsundoku/src/components/IconButton.tsx`): `ghost` by default, `secondary` for a row's main action. Its `label`, from `strings.ts`, is both its tooltip and its `aria-label`, so the two never differ. The tooltip listens on a wrapper, so a disabled one still says what it is.
-- Any other control that shows only an icon or a color (the accent swatches) gets the same `Tooltip` (below) rather than a native `title`.
+- Any other control that shows only an icon or a color (the accent swatches) gets the same `Tooltip` (below).
 - One action keeps one icon everywhere (lucide names):
 
 | Action | Icon |
@@ -190,9 +190,11 @@ Use `<Button>` from `tsundoku/src/components/Button.tsx`: a `variant` and a `siz
 
 ### Tooltips
 
-- `Tooltip` (`tsundoku/src/components/Tooltip.tsx`) names an icon-only control: 12 px `--color-fg` text on `--color-bg`, a strong line border, 4 px corners and a shadow, like a small `Menu` list, so it follows both themes. It's drawn in a portal over everything, 6 px under the control, centered on it, kept 8 px from the window's edges, and over the control when there's no room below.
-- It shows after the pointer rests on the control for 500 ms, or when the keyboard's focus reaches it (not after a click). Within 300 ms of one closing, the next shows at once, so a row of icons reads quickly. A press, Escape, scrolling, resizing or leaving closes it; after a press it stays away until the pointer leaves.
-- Other hover texts (truncated titles and paths, the tabs' shortcuts) stay native `title`s.
+- Every hover text is the app's own tooltip (`tsundoku/src/tooltips.ts`), never Windows' (a native `title`), unlike the workspace's shared design, which keeps native ones for truncated titles and paths: 12 px `--color-fg` text on `--color-bg`, a strong line border, 4 px corners and a shadow, like a small `Menu` list, so it follows both themes (`TOOLTIP_CLASSES` in `components/styles.ts`, which the add bar's note shares). It's at most 28 rem wide, wrapping, a long path anywhere, and keeps its lines (a picture's title, then its details).
+- An element carries its hover text as `data-tooltip`, where a `title` would have gone; `Tooltip` (`tsundoku/src/components/Tooltip.tsx`) puts it on a wrapper around an icon-only control, so a disabled one still says what it is. One listener on the document shows them all (`trackTooltips`, from `main.tsx`). ESLint refuses a `title` on an element, and `Button`, `Card`, `TextInput` and `SelectInput` don't take one.
+- It's drawn over everything, 6 px under its element (over it when there's no room below) and kept 8 px from the window's edges: centered on a control narrower than it, starting at the left edge of a wider element, so a cut-short title's whole text starts where it does. An element taller than 48 px (a picture, a card) has it under the pointer instead, centered on it.
+- It shows after the pointer rests on the element for 500 ms, or when the keyboard's focus reaches it (not after a click). Within 300 ms of one closing, the next shows at once, so a row of icons reads quickly. A press, Escape, scrolling, resizing, leaving or the window losing focus closes it; after a press it stays away until the pointer moves on to another element. If its element goes or its text changes meanwhile, it follows.
+- A hover text that only repeats what its element shows in full isn't shown: a cut-short title, name or path shows its whole text only while it's cut.
 
 ### Undo Toasts
 

@@ -148,7 +148,7 @@ export function SharedFilesList({
             type="checkbox"
             className="size-4 shrink-0 accent-accent"
             aria-label={allLabel}
-            title={allLabel}
+            data-tooltip={allLabel}
             checked={scope.length > 0 && ticked === scope.length}
             disabled={disabled || scope.length === 0}
             onChange={(event) => onChange(withFiles(picked, scope, event.target.checked))}
@@ -273,7 +273,7 @@ const FolderRow = memo(function FolderRow({
             onChange={(event) => onToggle(folder, event.target.checked)}
           />
           <Folder size={16} className="shrink-0 text-fg-muted" aria-hidden />
-          <span className="min-w-0 flex-1 truncate font-medium" title={folder.path}>
+          <span className="min-w-0 flex-1 truncate font-medium" data-tooltip={folder.path}>
             {folder.name}
           </span>
           <span className="shrink-0 text-xs text-fg-secondary tabular-nums">
@@ -326,7 +326,7 @@ const FileRow = memo(function FileRow({
         )}
         // The chevrons' column, then the box, so a folder's files sit one level in from its box.
         style={{ paddingLeft: 8 + depth * INDENT_PX + INDENT_PX + 4 }}
-        title={path}
+        data-tooltip={path}
       >
         <input
           type="checkbox"
@@ -346,7 +346,7 @@ const FileRow = memo(function FileRow({
               "flex shrink-0 items-center gap-1 text-xs",
               mark === "downloaded" ? "text-fg-muted" : "font-medium text-accent",
             )}
-            title={markHint[mark]}
+            data-tooltip={markHint[mark]}
           >
             {mark === "downloaded" && <Check size={12} className="text-success" aria-hidden />}
             {markLabel[mark]}

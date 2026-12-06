@@ -320,7 +320,7 @@ function CachesCard({ overview }: { overview: ToolsOverview }) {
         />
       </div>
       <p className="text-xs text-fg-muted">{strings.settings.cachesHint}</p>
-      <p className="truncate text-xs text-fg-muted select-text" title={overview.cacheFolder}>
+      <p className="truncate text-xs text-fg-muted select-text" data-tooltip={overview.cacheFolder}>
         {overview.caches === "dataFolder" ? overview.cacheFolder : strings.settings.usualCacheFolders}
       </p>
       {change.isError && <StatusMessage tone="danger" {...describeDownloadError(change.error)} />}
@@ -339,7 +339,7 @@ function ToolDetails({ status }: { status: ToolStatus }) {
         status.version && <p>{strings.version(status.version)}</p>
       )}
       {status.path && (
-        <p className="truncate text-xs text-fg-muted select-text" title={status.path}>
+        <p className="truncate text-xs text-fg-muted select-text" data-tooltip={status.path}>
           {status.path}
         </p>
       )}

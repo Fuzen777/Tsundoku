@@ -87,7 +87,7 @@ export function PostNameInput({
         onChange={onChange}
       />
       <div className="flex items-center gap-3">
-        <p className="min-w-0 flex-1 truncate text-xs text-fg-muted" title={example}>
+        <p className="min-w-0 flex-1 truncate text-xs text-fg-muted" data-tooltip={example}>
           {text.postFileNameExample} <span className="font-mono text-fg-secondary select-text">{example}</span>
         </p>
         {besideExample}

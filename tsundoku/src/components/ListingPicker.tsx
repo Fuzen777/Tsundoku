@@ -391,7 +391,7 @@ export function ListingPicker({
       <div className="flex gap-4">
         <ListingPicture listing={listing} />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <p className="line-clamp-2 font-semibold select-text" title={listing.title}>
+          <p className="line-clamp-2 font-semibold select-text" data-tooltip={listing.title}>
             {listing.title}
           </p>
           <p className="flex min-w-0 items-center gap-1.5 text-fg-secondary">
@@ -422,7 +422,7 @@ export function ListingPicker({
                   type="checkbox"
                   className="size-4 accent-accent"
                   aria-label={strings.picker.selectAll}
-                  title={strings.picker.selectAll}
+                  data-tooltip={strings.picker.selectAll}
                   checked={allSelected}
                   ref={(box) => {
                     if (box) box.indeterminate = picked.length > 0 && !allSelected
@@ -515,7 +515,7 @@ export function ListingPicker({
                 <Button
                   className="mr-auto"
                   disabled={isAdding}
-                  title={strings.watched.watchHint}
+                  data-tooltip={strings.watched.watchHint}
                   onClick={() => setWatching(true)}
                 >
                   {strings.watched.watch}
@@ -523,7 +523,7 @@ export function ListingPicker({
                 {hasVideos && (
                   <label
                     className="flex items-center gap-2 text-fg-secondary"
-                    title={strings.picker.videosStartAsHint}
+                    data-tooltip={strings.picker.videosStartAsHint}
                   >
                     {strings.picker.videosStartAs}
                     <SelectInput
@@ -541,7 +541,7 @@ export function ListingPicker({
                 )}
                 {more !== null && (
                   <Button
-                    title={strings.picker.downloadAndLoadMoreHint(noun)}
+                    data-tooltip={strings.picker.downloadAndLoadMoreHint(noun)}
                     loading={adding === "page"}
                     disabled={nothingPicked || adding === "all" || loading !== null}
                     onClick={() => void download(true)}
@@ -599,7 +599,7 @@ function FoldedPicker({ listing, details, picked, onExpand, onClose }: FoldedPic
       <button
         type="button"
         aria-expanded={false}
-        title={strings.picker.foldedHint(listing.url, details)}
+        data-tooltip={strings.picker.foldedHint(listing.url, details)}
         onClick={onExpand}
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-accent"
       >
@@ -637,7 +637,14 @@ function UndoButton({ change, titleOf, disabled, onUndo }: UndoButtonProps): Rea
     ? strings.picker.undoHint(named(change.ticked), named(change.unticked))
     : strings.picker.nothingToUndo
   return (
-    <Button size="sm" variant="ghost" title={hint} aria-label={hint} disabled={disabled || !change} onClick={onUndo}>
+    <Button
+      size="sm"
+      variant="ghost"
+      data-tooltip={hint}
+      aria-label={hint}
+      disabled={disabled || !change}
+      onClick={onUndo}
+    >
       <Undo2 size={14} aria-hidden />
       {strings.picker.undo}
     </Button>
@@ -743,7 +750,7 @@ function LoadRow({
                 size="sm"
                 loading={loading === "next"}
                 disabled={disabled}
-                title={text.loadMoreHint(noun)}
+                data-tooltip={text.loadMoreHint(noun)}
                 onClick={() => onLoad({ kind: "next" })}
               >
                 {text.loadMore}
@@ -751,7 +758,7 @@ function LoadRow({
               <Button
                 size="sm"
                 disabled={disabled || loading !== null}
-                title={text.loadNewHint(LOAD_NEW_COUNT, noun)}
+                data-tooltip={text.loadNewHint(LOAD_NEW_COUNT, noun)}
                 onClick={() => onLoad({ kind: "new", count: LOAD_NEW_COUNT })}
               >
                 {text.loadNew(LOAD_NEW_COUNT)}
@@ -759,7 +766,7 @@ function LoadRow({
               <Button
                 size="sm"
                 disabled={disabled || loading !== null}
-                title={text.loadAllHint(count, total, noun, counted, media)}
+                data-tooltip={text.loadAllHint(count, total, noun, counted, media)}
                 onClick={() => onLoad({ kind: "all" })}
               >
                 {text.loadAll(total, media?.total ?? null)}
@@ -876,7 +883,7 @@ export function ListedRow({
         />
         <Thumbnail key={video.thumbnailUrl} url={video.thumbnailUrl} className={classes("w-24", known && "opacity-50")} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <p className={classes("truncate", known && "text-fg-muted")} title={video.title}>
+          <p className={classes("truncate", known && "text-fg-muted")} data-tooltip={video.title}>
             {video.title}
           </p>
           <p className="truncate text-xs text-fg-secondary tabular-nums">{listedDetails(item, showUploader, source)}</p>
@@ -884,21 +891,21 @@ export function ListedRow({
         {locked ? (
           <span
             className="shrink-0 rounded-full border border-line px-1.5 text-xs text-fg-secondary"
-            title={strings.picker.lockedHint(video.fanbox?.fee ?? 0)}
+            data-tooltip={strings.picker.lockedHint(video.fanbox?.fee ?? 0)}
           >
             {strings.picker.locked(video.fanbox?.fee ?? 0)}
           </span>
         ) : queued ? (
           <span
             className="shrink-0 rounded-full border border-line px-1.5 text-xs text-fg-secondary"
-            title={strings.picker.inQueueHint}
+            data-tooltip={strings.picker.inQueueHint}
           >
             {strings.picker.inQueue}
           </span>
         ) : lastDownload ? (
           <span
             className="shrink-0 rounded-full border border-line px-1.5 text-xs text-fg-secondary"
-            title={strings.preview.alreadyDownloaded(formatDay(lastDownload.downloadedAt), lastDownload.preset)}
+            data-tooltip={strings.preview.alreadyDownloaded(formatDay(lastDownload.downloadedAt), lastDownload.preset)}
           >
             {strings.picker.downloaded}
           </span>
@@ -906,7 +913,7 @@ export function ListedRow({
           skipped && (
             <span
               className="shrink-0 rounded-full border border-line px-1.5 text-xs text-fg-secondary"
-              title={strings.picker.skippedHint}
+              data-tooltip={strings.picker.skippedHint}
             >
               {strings.picker.skipped}
             </span>

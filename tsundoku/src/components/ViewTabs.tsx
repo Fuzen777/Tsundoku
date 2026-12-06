@@ -87,7 +87,7 @@ function ViewTab({ item, selected, count, onSelect }: ViewTabProps) {
     <button
       type="button"
       aria-current={selected ? "page" : undefined}
-      title={strings.shortcuts.withKeys(item.label, viewKeys(item.id))}
+      data-tooltip={strings.shortcuts.withKeys(item.label, viewKeys(item.id))}
       onClick={() => onSelect(item.id)}
       className={classes(
         "flex h-9 shrink-0 items-center gap-2 rounded-md px-3 transition-colors focus-visible:outline-2 focus-visible:outline-accent",

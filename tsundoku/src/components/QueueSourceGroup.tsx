@@ -99,7 +99,7 @@ export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueS
             <div className="flex min-w-0 flex-1 cursor-pointer items-center gap-3" onClick={onFold}>
               <QueueSourcePicture listing={source} />
               <div className="flex min-w-0 flex-col gap-1">
-                <p className="truncate font-semibold" title={source.name}>
+                <p className="truncate font-semibold" data-tooltip={source.name}>
                   {source.name}
                 </p>
                 <p className="truncate text-xs text-fg-secondary">

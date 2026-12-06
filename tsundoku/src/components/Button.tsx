@@ -4,7 +4,8 @@ import { Loader2 } from "lucide-react"
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger"
 export type ButtonSize = "sm" | "md" | "icon"
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+/** A hover text is a `data-tooltip` (tooltips.ts), never a native `title`. */
+interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "title"> {
   variant?: ButtonVariant
   size?: ButtonSize
   /** An action in flight: disables the button and lays a spinner over its hidden label, so its width never changes. */

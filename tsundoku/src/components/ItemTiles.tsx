@@ -149,7 +149,7 @@ export function ItemTile({
         aria-label={ariaLabel}
         aria-haspopup="menu"
         aria-pressed={shown}
-        title={hint}
+        data-tooltip={hint}
         // The second click of a double-click leaves the row shown by the first.
         onClick={(event) => {
           if (event.detail < 2) onToggle()
@@ -235,7 +235,7 @@ export function ItemTile({
               "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100",
           )}
           aria-label={selection.label}
-          title={selection.label}
+          data-tooltip={selection.label}
           checked={selection.selected}
           onChange={(event) => selection.onSelect(event.target.checked)}
         />

@@ -5,7 +5,7 @@ import { strings } from "../strings"
 import { Button } from "./Button"
 import { TextInput } from "./Field"
 import { IconButton } from "./IconButton"
-import { classes } from "./styles"
+import { TOOLTIP_CLASSES, classes } from "./styles"
 
 /** What the app asks of the add bar. */
 export interface AddBarHandle {
@@ -95,7 +95,7 @@ export function AddBar({
         <Button
           variant="primary"
           className="min-w-0 flex-1"
-          title={strings.shortcuts.withKeys(strings.addBar.pasteHint, strings.shortcuts.pasteAnywhere)}
+          data-tooltip={strings.shortcuts.withKeys(strings.addBar.pasteHint, strings.shortcuts.pasteAnywhere)}
           onClick={paste}
         >
           <ClipboardPaste size={16} />
@@ -114,7 +114,8 @@ export function AddBar({
         <p
           role="status"
           className={classes(
-            "pointer-events-none absolute top-full left-0 z-10 mt-1.5 animate-tooltip-in rounded border border-line-strong bg-bg px-2 py-1 text-xs text-fg shadow-md",
+            "pointer-events-none absolute top-full left-0 z-10 mt-1.5",
+            TOOLTIP_CLASSES,
             collapsed ? "w-max max-w-64" : "right-0",
           )}
         >

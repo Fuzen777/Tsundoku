@@ -505,7 +505,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
             </SelectInput>
             <SelectInput
               aria-label={text.dateRange}
-              title={text.dateRange}
+              data-tooltip={text.dateRange}
               value={dates.range}
               onChange={(event) => changeDates(event.target.value as DateRange)}
             >
@@ -520,7 +520,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                 <TextInput
                   type="date"
                   aria-label={text.dateFrom}
-                  title={text.dateFrom}
+                  data-tooltip={text.dateFrom}
                   value={dates.from}
                   max={dates.to || undefined}
                   onChange={(event) => changeDates("custom", event.target.value, dates.to)}
@@ -528,7 +528,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                 <TextInput
                   type="date"
                   aria-label={text.dateTo}
-                  title={text.dateTo}
+                  data-tooltip={text.dateTo}
                   value={dates.to}
                   min={dates.from || undefined}
                   onChange={(event) => changeDates("custom", dates.from, event.target.value)}
@@ -537,7 +537,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
             )}
             <SelectInput
               aria-label={text.fileStates.label}
-              title={text.fileStates.label}
+              data-tooltip={text.fileStates.label}
               value={files ?? ""}
               onChange={(event) => setFiles((event.target.value || null) as FileState | null)}
             >
@@ -572,7 +572,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                   type="checkbox"
                   className="size-4 accent-accent"
                   aria-label={text.selectAll}
-                  title={text.selectAll}
+                  data-tooltip={text.selectAll}
                   checked={allSelected}
                   disabled={busy}
                   onChange={(event) => void tickAll(event.target.checked)}
@@ -583,7 +583,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                     // The last query's size, faded, until this one's is worked out.
                     <span
                       className={sizeIsOld ? "opacity-50" : undefined}
-                      title={text.sizeOnDiskHint(size.files, size.missing)}
+                      data-tooltip={text.sizeOnDiskHint(size.files, size.missing)}
                     >
                       {strings.separator}
                       {size.files === 0 ? text.noFilesOnDisk : text.sizeOnDisk(formatBytes(size.bytes))}
@@ -594,7 +594,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
               </label>
               {ownData && (
                 <span
-                  title={text.ownDataHint({
+                  data-tooltip={text.ownDataHint({
                     database: formatBytes(ownData.database),
                     thumbnails: formatBytes(ownData.thumbnails),
                     thumbnailCount: ownData.thumbnailCount,
@@ -869,7 +869,7 @@ const HistoryRow = memo(function HistoryRow({
           type="checkbox"
           className="mt-1 size-4 shrink-0 accent-accent"
           aria-label={text.select}
-          title={text.select}
+          data-tooltip={text.select}
           checked={selected}
           onChange={(event) => onSelect(video.id, event.target.checked)}
         />
@@ -880,7 +880,7 @@ const HistoryRow = memo(function HistoryRow({
           className="w-28"
         />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <p className="truncate font-medium select-text" title={video.title}>
+          <p className="truncate font-medium select-text" data-tooltip={video.title}>
             {video.title}
           </p>
           <p className="truncate text-xs text-fg-secondary">
@@ -956,7 +956,7 @@ function FileList({ downloadId, onError }: { downloadId: number; onError: (error
       {files?.map((file) => (
         <div key={file.position} className="flex items-center gap-3 py-1.5">
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs text-fg-secondary select-text" title={file.path}>
+            <p className="truncate text-xs text-fg-secondary select-text" data-tooltip={file.path}>
               {fileName(file.path)}
               {file.size !== null && <span className="ml-2 text-fg-muted tabular-nums">{formatBytes(file.size)}</span>}
               {!file.exists && <span className="ml-2 text-warning">{text.fileMissing}</span>}
@@ -1005,7 +1005,7 @@ function DownloadList({ videoId, onError }: { videoId: number; onError: (error: 
               ])}
               {!download.fileExists && <span className="ml-2 text-warning">{text.fileMissing}</span>}
             </p>
-            <p className="truncate text-xs text-fg-muted select-text" title={download.filePath}>
+            <p className="truncate text-xs text-fg-muted select-text" data-tooltip={download.filePath}>
               {download.filePath}
             </p>
           </div>

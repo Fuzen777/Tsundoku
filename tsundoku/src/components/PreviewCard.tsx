@@ -157,7 +157,7 @@ function VideoDetails({ preview, password, onClose, onAdded, onRetry }: VideoDet
       <div className="flex gap-4">
         <Thumbnail key={video.thumbnailUrl} url={video.thumbnailUrl} className="w-44" />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <p className="line-clamp-2 font-semibold select-text" title={video.title}>
+          <p className="line-clamp-2 font-semibold select-text" data-tooltip={video.title}>
             {video.title}
           </p>
           <p className="truncate text-fg-secondary">{joinDetails([video.uploader, video.siteName])}</p>
@@ -256,7 +256,7 @@ function DownloadControls({ preview, password, onAdded }: DownloadControlsProps)
         <PresetRuleLink rule={pickedByRule} />
         <SelectInput
           aria-label={strings.preview.preset}
-          title={strings.preview.preset}
+          data-tooltip={strings.preview.preset}
           value={presetId ?? ""}
           disabled={!presets || adding || pickingPreset}
           onChange={(event) => setChosenId(event.target.value)}

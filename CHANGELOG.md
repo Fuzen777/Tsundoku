@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.49 · 2026-12-06
+
+### Changed
+
+- **Tooltips drawn by the app**: every hover text now shows in the app's own small box, in its colors and the current theme, rather than the system's plain tooltip: a button's name or hint, a cut-short title, name or path, a picture's title and details, the tabs' shortcuts. It appears under what the pointer rests on, starting where a cut-short title starts, or by the pointer on a picture, and a title or path shows its whole text only when it's actually cut short.
+
 ## 0.2.48 · 2026-11-25
 
 ### Fixed

@@ -146,7 +146,7 @@ function AboutSection() {
             <p className="font-medium">{strings.settings.dataFolder}</p>
             <p className="text-fg-secondary">{strings.settings.dataFolderHint}</p>
             {appInfo && (
-              <p className="truncate text-xs text-fg-muted select-text" title={appInfo.dataFolder}>
+              <p className="truncate text-xs text-fg-muted select-text" data-tooltip={appInfo.dataFolder}>
                 {appInfo.dataFolder}
               </p>
             )}

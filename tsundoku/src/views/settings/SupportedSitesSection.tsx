@@ -59,7 +59,7 @@ export function SupportedSitesSection() {
               ) : (
                 <ul className="grid max-h-72 grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-4 gap-y-1 overflow-y-auto text-sm">
                   {others.map((site) => (
-                    <li key={site.name} className="truncate" title={site.name}>
+                    <li key={site.name} className="truncate" data-tooltip={site.name}>
                       {site.name}
                     </li>
                   ))}

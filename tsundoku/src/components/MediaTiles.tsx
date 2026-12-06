@@ -152,7 +152,7 @@ function Tile({ spec, ratio, labels, disabled }: TileProps) {
   return (
     <li data-item={spec.key} className={classes("min-w-0", !inactive && LIFTS_ON_HOVER)}>
       <label
-        title={spec.hint}
+        data-tooltip={spec.hint}
         style={{ aspectRatio: ratio ?? (pictured ? (ownRatio ?? spec.ratio) : 1) }}
         className={classes(
           "relative block w-full overflow-hidden rounded-md bg-input",
@@ -206,7 +206,7 @@ function Tile({ spec, ratio, labels, disabled }: TileProps) {
       </label>
       {mark && (
         <p
-          title={mark.text}
+          data-tooltip={mark.text}
           className={classes(
             "mt-1 flex items-center gap-1 text-xs",
             mark.tone === "notPicked" ? "font-medium text-accent" : "text-fg-muted",

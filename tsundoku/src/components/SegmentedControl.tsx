@@ -39,7 +39,7 @@ export function SegmentedControl<Value extends string>({
             role="radio"
             aria-checked={selected}
             aria-label={Icon ? option.label : undefined}
-            title={Icon ? undefined : option.hint}
+            data-tooltip={Icon ? undefined : option.hint}
             disabled={disabled}
             onClick={() => {
               if (!selected) onChange(option.value)
@@ -79,7 +79,7 @@ export function ToggleButton({ label, hint, pressed, onChange, disabled = false 
       <button
         type="button"
         aria-pressed={pressed}
-        title={hint}
+        data-tooltip={hint}
         disabled={disabled}
         onClick={() => onChange(!pressed)}
         className={`h-6 rounded px-3 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 ${

@@ -100,7 +100,7 @@ export function DownloadsSection() {
           hint={folder || !defaultFolder ? text.folderHint : `${text.folderHint} ${text.defaultFolder(defaultFolder)}`}
         >
           <div className="flex gap-2">
-            <TextInput readOnly className="flex-1" value={shownFolder} title={shownFolder} />
+            <TextInput readOnly className="flex-1" value={shownFolder} data-tooltip={shownFolder} />
             <Button disabled={!options} onClick={() => void chooseFolder()}>
               {text.chooseFolder}
             </Button>

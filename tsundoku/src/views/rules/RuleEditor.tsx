@@ -324,7 +324,7 @@ function ConditionRow({ condition, first, presets, defaultPresetId, onChange, on
       )}
       <SelectInput
         aria-label={text.field}
-        title={text.field}
+        data-tooltip={text.field}
         value={field}
         onChange={(event) =>
           onChange({ ...newCondition(event.target.value as RuleField, defaultPresetId), join: condition.join })
@@ -338,7 +338,7 @@ function ConditionRow({ condition, first, presets, defaultPresetId, onChange, on
       </SelectInput>
       <SelectInput
         aria-label={text.operator}
-        title={text.operator}
+        data-tooltip={text.operator}
         value={operator}
         onChange={(event) => onChange(withOperator(condition, event.target.value as RuleOperator))}
       >

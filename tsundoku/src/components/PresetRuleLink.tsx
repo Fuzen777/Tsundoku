@@ -12,7 +12,7 @@ export function PresetRuleLink({ rule }: { rule: number | null }) {
     <button
       type="button"
       className="shrink-0 rounded-sm text-xs text-fg-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
-      title={strings.preview.presetByRuleHint(ruleLabel(rule))}
+      data-tooltip={strings.preview.presetByRuleHint(ruleLabel(rule))}
       onClick={() => navigate("rules")}
     >
       {strings.preview.presetByRule(ruleLabel(rule))}

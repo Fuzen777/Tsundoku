@@ -88,7 +88,7 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
     >
       <Thumbnail key={item.video.thumbnailUrl} url={item.video.thumbnailUrl} className="w-24" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <p className="truncate font-medium" title={item.video.title}>
+        <p className="truncate font-medium" data-tooltip={item.video.title}>
           {item.video.title}
         </p>
         <p className="truncate text-xs text-fg-secondary tabular-nums">

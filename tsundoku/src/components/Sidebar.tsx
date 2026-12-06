@@ -95,7 +95,7 @@ function ChapterButton({ chapter, shown, holdsShown, nested = false, onSelect }:
     <button
       type="button"
       aria-current={shown ? "location" : undefined}
-      title={chapter.hint ?? chapter.title}
+      data-tooltip={chapter.hint ?? chapter.title}
       onClick={() => onSelect(chapter.id)}
       className={classes(
         "flex h-7 w-full items-center gap-2 rounded-md pr-3 text-left text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-accent",

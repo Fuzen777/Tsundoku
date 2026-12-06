@@ -57,7 +57,7 @@ export function TagInput({ id, values, onChange, placeholder, removeLabel, disab
           <button
             type="button"
             aria-label={removeLabel(value)}
-            title={removeLabel(value)}
+            data-tooltip={removeLabel(value)}
             disabled={disabled}
             className="flex size-5 shrink-0 items-center justify-center rounded text-fg-muted transition-colors hover:bg-input-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
             onClick={() => onChange(values.filter((kept) => kept !== value))}

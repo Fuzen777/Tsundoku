@@ -32,12 +32,12 @@ export function Field({ label, hint, error, htmlFor, children }: FieldProps) {
 }
 
 /** Takes a `ref`, like an `<input>`, for a caller that works with the cursor. */
-export function TextInput({ className, ...props }: ComponentProps<"input">) {
+export function TextInput({ className, ...props }: Omit<ComponentProps<"input">, "title">) {
   return <input type="text" spellCheck={false} autoComplete="off" className={classes(INPUT_CLASSES, className)} {...props} />
 }
 
 /** A native select, whose list follows the theme (Settings → Appearance). Takes a `ref`, for a caller that focuses it. */
-export function SelectInput({ className, ...props }: ComponentProps<"select">) {
+export function SelectInput({ className, ...props }: Omit<ComponentProps<"select">, "title">) {
   return <select className={classes(INPUT_CLASSES, "pr-8", className)} {...props} />
 }
 

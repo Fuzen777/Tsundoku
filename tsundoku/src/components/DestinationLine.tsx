@@ -80,7 +80,7 @@ export function DestinationLine({
       {folderShown && (
         <>
           <Folder size={14} className="shrink-0" />
-          <span className="truncate" title={strings.preview.savesIn(shown.folder)}>
+          <span className="truncate" data-tooltip={strings.preview.savesIn(shown.folder)}>
             {shown.folder}
           </span>
         </>
@@ -89,7 +89,7 @@ export function DestinationLine({
         <button
           type="button"
           className="shrink-0 rounded-sm text-fg-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
-          title={
+          data-tooltip={
             folderFromPicked && pickedRule
               ? strings.preview.pickedRuleHint(pickedRule)
               : folderShown
@@ -106,7 +106,7 @@ export function DestinationLine({
         </span>
       )}
       {pickedRule && !folderFromPicked && (
-        <span className="shrink-0 text-fg-muted" title={strings.preview.pickedRuleHint(pickedRule)}>
+        <span className="shrink-0 text-fg-muted" data-tooltip={strings.preview.pickedRuleHint(pickedRule)}>
           {strings.preview.destinationFrom(sources.pickedRule(pickedRule))}
         </span>
       )}

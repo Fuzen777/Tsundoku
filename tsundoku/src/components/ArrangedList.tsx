@@ -67,7 +67,7 @@ export function ArrangeControls<Group extends GroupName, Sort extends string>({
       />
       <SelectInput
         aria-label={text.sortBy}
-        title={text.sortBy}
+        data-tooltip={text.sortBy}
         value={arrangement.sort}
         disabled={disabled}
         onChange={(event) => onChange({ sort: event.target.value as Sort })}
@@ -289,7 +289,7 @@ export function GroupHeading({
       >
         <Chevron size={14} className="shrink-0" aria-hidden />
         {group.folder && <Folder size={14} className="shrink-0" aria-hidden />}
-        <span className="truncate" title={group.label}>
+        <span className="truncate" data-tooltip={group.label}>
           {group.label}
         </span>
         <span className="shrink-0 font-normal text-fg-muted tabular-nums">{count}</span>
@@ -316,7 +316,7 @@ function GroupCheckbox<Item>({
       type="checkbox"
       className="size-4 shrink-0 accent-accent"
       aria-label={text.selectGroup(label)}
-      title={text.selectGroup(label)}
+      data-tooltip={text.selectGroup(label)}
       checked={all}
       ref={(box) => {
         if (box) box.indeterminate = selectedCount > 0 && !all

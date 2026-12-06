@@ -298,7 +298,7 @@ export function RulesView() {
         </div>
         {downloadFolder && (
           <div className="flex items-center gap-3">
-            <p className="min-w-0 flex-1 truncate text-xs text-fg-muted" title={downloadFolder}>
+            <p className="min-w-0 flex-1 truncate text-xs text-fg-muted" data-tooltip={downloadFolder}>
               {text.otherwise(downloadFolder)}
             </p>
             <Button size="sm" variant="ghost" onClick={() => void openFolder.open()}>
@@ -452,7 +452,7 @@ function RuleRow({
             "flex size-6 shrink-0 items-center justify-center rounded-full bg-input text-xs font-semibold tabular-nums",
             !rule.enabled && "text-fg-muted",
           )}
-          title={text.number(number)}
+          data-tooltip={text.number(number)}
         >
           {number}
         </span>
@@ -460,7 +460,7 @@ function RuleRow({
           {rule.name.trim() && <p className="font-semibold break-words">{rule.name.trim()}</p>}
           {sentence && <p className="break-words">{sentence}</p>}
           {folder && (
-            <p className="truncate font-mono text-xs text-fg-secondary" title={folder}>
+            <p className="truncate font-mono text-xs text-fg-secondary" data-tooltip={folder}>
               {folder}
             </p>
           )}
@@ -469,7 +469,7 @@ function RuleRow({
         {isCatchAll && (
           <span
             className="shrink-0 rounded-full border border-line px-1.5 text-xs text-fg-secondary"
-            title={text.alwaysFirstHint}
+            data-tooltip={text.alwaysFirstHint}
           >
             {text.alwaysFirst}
           </span>

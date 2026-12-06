@@ -63,7 +63,7 @@ export function PostFilesStrip({ files, picked, leftOut, downloadedBefore, disab
             type="checkbox"
             className="size-4 accent-accent"
             aria-label={text.selectAll}
-            title={text.selectAll}
+            data-tooltip={text.selectAll}
             checked={count === files.length}
             disabled={disabled}
             onChange={(event) => onChange(new Set(event.target.checked ? files.map((file) => file.number) : []))}
@@ -143,7 +143,9 @@ function PostFileRow({ file, picked, mark, disabled, onToggle }: PostFileRowProp
   return (
     <li>
       <label
-        title={mark === "notPicked" ? text.notPickedHint : mark === "downloaded" ? text.downloadedHint : undefined}
+        data-tooltip={
+          mark === "notPicked" ? text.notPickedHint : mark === "downloaded" ? text.downloadedHint : undefined
+        }
         className={classes(
           "flex items-center gap-3 rounded-md px-2 py-1 transition-colors",
           disabled ? "cursor-default" : "cursor-pointer hover:bg-input",
@@ -181,7 +183,7 @@ function PostFileRow({ file, picked, mark, disabled, onToggle }: PostFileRowProp
             </span>
           )}
         </span>
-        <span className={classes("min-w-0 flex-1 truncate", !picked && "text-fg-muted")} title={file.name}>
+        <span className={classes("min-w-0 flex-1 truncate", !picked && "text-fg-muted")} data-tooltip={file.name}>
           {label}
         </span>
         {mark && (

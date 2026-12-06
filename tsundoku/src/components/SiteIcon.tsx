@@ -21,7 +21,7 @@ export function SiteIcon({ page, site, fallback = null, className }: SiteIconPro
     <img
       src={url}
       alt={site}
-      title={site}
+      data-tooltip={site}
       className={classes("size-4 shrink-0 rounded-sm object-contain", className)}
       onError={() => setFailed(url)}
     />

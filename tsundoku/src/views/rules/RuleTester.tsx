@@ -126,7 +126,7 @@ function TrialOutcome({ video, ruleId, onChooseRule }: TrialOutcomeProps) {
   return (
     <div className="flex flex-col gap-2 border-t border-line pt-3">
       <div className="min-w-0">
-        <p className="truncate font-medium" title={video.title}>
+        <p className="truncate font-medium" data-tooltip={video.title}>
           {video.title}
         </p>
         <p className="truncate text-xs text-fg-secondary">{joinDetails([video.uploader, video.siteName])}</p>

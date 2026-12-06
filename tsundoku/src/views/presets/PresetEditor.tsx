@@ -230,7 +230,12 @@ export function PresetEditor({
 
       <Field label={fields.folder} hint={draft.folder ? undefined : hints.defaultFolder(defaultFolder)}>
         <div className="flex gap-2">
-          <TextInput readOnly className="flex-1" value={draft.folder ?? defaultFolder} title={draft.folder ?? defaultFolder} />
+          <TextInput
+            readOnly
+            className="flex-1"
+            value={draft.folder ?? defaultFolder}
+            data-tooltip={draft.folder ?? defaultFolder}
+          />
           <Button onClick={() => void chooseFolder()}>{fields.chooseFolder}</Button>
           {draft.folder && (
             <Button variant="ghost" onClick={() => update({ folder: null })}>

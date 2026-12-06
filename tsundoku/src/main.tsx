@@ -19,6 +19,7 @@ import { trackQueue } from "./queueEvents"
 import { limitPageMenu } from "./shortcuts"
 import { applyAppearance } from "./theme"
 import { trackToolProgress } from "./toolProgress"
+import { trackTooltips } from "./tooltips"
 import "./index.css"
 
 const queryClient = new QueryClient()
@@ -41,6 +42,7 @@ document.documentElement.dataset.backdrop = appInfo.hasMicaBackdrop ? "mica" : "
 limitPageMenu()
 trackToolProgress()
 trackQueue(queryClient)
+trackTooltips()
 void onToolsChanged(() => void queryClient.invalidateQueries({ queryKey: queryKeys.toolsOverview }))
 // The tray's Watch Clipboard changes the options outside the UI.
 void onAddingOptionsChanged((options) => queryClient.setQueryData(queryKeys.addingOptions, options))
