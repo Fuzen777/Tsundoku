@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.51 · 2026-12-07
+
+### Added
+
+- **Theme button in the title bar**: a button before Minimize shows the theme picked (a sun for Light, a moon for Dark, half of each for Auto). A click switches between light and dark, from the one on screen; a right-click goes back to Auto, which follows Windows. Settings → Appearance shows the same choice. A new window starts 40 px wider (1240 px), so the tabs keep their names beside it.
+
 ## 0.2.50 · 2026-12-06
 
 ### Added

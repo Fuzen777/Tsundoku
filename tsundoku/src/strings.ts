@@ -123,6 +123,15 @@ export const strings = {
     restore: "Restore Down",
     close: "Close",
   },
+  /** The title bar's theme button, before the caption buttons: a click switches between light and dark, a right-click
+   * goes back to Auto (Settings → Appearance's theme). Its hover text and name: what a click does, then a line on the
+   * right-click, or that it's on Auto. */
+  themeButton: {
+    toLight: "Switch to Light Theme",
+    toDark: "Switch to Dark Theme",
+    rightClickForAuto: "Right-Click to Follow Windows",
+    followingWindows: "Following Windows",
+  },
   /** The window's keyboard shortcuts (shortcuts.ts), as hover texts and Settings → Keyboard Shortcuts show them. */
   shortcuts: {
     /** A control's hover text with its shortcut: "Downloads (Ctrl+1)". */

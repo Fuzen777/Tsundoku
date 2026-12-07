@@ -25,6 +25,7 @@ import { StatusMessage } from "./components/StatusMessage"
 import { classes } from "./components/styles"
 import { ToastRegion } from "./components/UndoToast"
 import { PixivWarningNotice } from "./components/PixivWarningNotice"
+import { ThemeButton } from "./components/ThemeButton"
 import { UpdateBanner } from "./components/UpdateBanner"
 import { ViewTabs } from "./components/ViewTabs"
 import { WindowControls } from "./components/WindowControls"
@@ -462,6 +463,7 @@ export function App() {
                 // The open view clicked again goes back to its top.
                 onSelect={(to) => (to === view ? setChapterTarget({ view, id: null }) : setView(to))}
               />
+              <ThemeButton />
               <WindowControls />
             </div>
             {/* Hidden while it has nothing to show, so it takes no room. */}
