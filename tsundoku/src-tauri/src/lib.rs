@@ -310,7 +310,14 @@ pub fn run() {
         // so two copies never share the data folder. A launch for a page a browser sent hands it to the deep link
         // plugin instead (background::start), leaving the browser in front.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if !background::is_sent_link(&args) {
+            if let Some(request) = args
+                .get(1)
+                .filter(|arg| arg.starts_with("--quit-for-publish="))
+            {
+                if request == &format!("--quit-for-publish={}", std::process::id()) {
+                    background::quit(app);
+                }
+            } else if !background::is_sent_link(&args) {
                 focus_main_window(app);
             }
         }))
@@ -347,6 +354,14 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("sitepicture", history::serve_site_picture)
         .register_asynchronous_uri_scheme_protocol("siteicon", history::serve_site_icon)
         .setup(|app| {
+            // A publish request can race with the original process exiting.
+            if std::env::args()
+                .nth(1)
+                .is_some_and(|arg| arg.starts_with("--quit-for-publish="))
+            {
+                app.handle().exit(0);
+                return Ok(());
+            }
             let window = app
                 .get_webview_window("main")
                 .expect("tauri.conf.json defines the main window");

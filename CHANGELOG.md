@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.52 · 2026-12-07
+
+### Changed
+
+- **Rebuilding the portable copy**: `Scripts\Tsundoku - Build-Portable.cmd` replaces Build-Portable.cmd. It builds the release, asks the running copy to quit as Quit does (asking first while downloads run) rather than stopping it outright, swaps it for the new one, keeping its data folder, and starts it, even if it wasn't running.
+
 ## 0.2.51 · 2026-12-07
 
 ### Added

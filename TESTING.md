@@ -13,8 +13,8 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 ## Before You Start
 
 1. Quit every running Tsundoku, including one in the tray (right-click its icon, Quit Tsundoku). Only one copy runs at a time, and the installed one in `D:\Apps\Tsundoku` is still 0.1.17, so starting another build would only bring that one to the front.
-2. Run `Scripts\Build-Portable.cmd`. It builds 0.1.63 as a release build into `D:\Dev\tsundoku\portable`, which keeps its settings, history and tools in its own `data` folder, so your real history isn't touched. (`Scripts\Dev.cmd` works too, with its data in `D:\Dev\tsundoku\data`.)
-3. Start `D:\Dev\tsundoku\portable\Tsundoku.exe`. Settings → About should say 0.1.63 and Portable.
+2. Run `Scripts\Tsundoku - Build-Portable.cmd`. It builds a release build into `D:\Apps\Fuzen\Tsundoku` and starts it, which keeps its settings, history and tools in its own `data` folder, so your real history isn't touched. (`Scripts\Dev.cmd` works too, with its data in `D:\Dev\tsundoku\data`.)
+3. Settings → About should say the version just built and Portable.
 4. Keep Zen signed in to Instagram and X, and these at hand:
    - A short video: `https://www.youtube.com/watch?v=jNQXAC9IVRw` (19 s)
    - A long one, for stopping and progress: `https://www.youtube.com/watch?v=aqz-KE-bpKQ` (Big Buck Bunny, 250 MB at 1080p)
@@ -458,4 +458,4 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 - [ ] After Check for Updates on ffmpeg found an update, Update All installs it and the card's Update button goes back to Check for Updates.
 
 **40. Portable copy and the first-run setup** · 0.1.20, 0.1.22, 0.1.24, 0.1.25, 0.1.26
-- [ ] For a first start from nothing, quit Tsundoku, run `Scripts\Build-Portable.cmd D:\Dev\tsundoku\portable-fresh` and start the `Tsundoku.exe` it makes there. The first screen asks where the tools, their caches and downloads go, with caches and downloads unpicked and Continue waiting for them; Tools offers In AppData, picked when the installed copy's tools are there, which are then used without downloading. Back from the tools screen keeps the picks; the tools screen includes gallery-dl and wraps long paths; Continue Without shows if only Deno or gallery-dl fails. Delete the folder afterwards.
+- [ ] For a first start from nothing, quit Tsundoku, run `Scripts\Tsundoku - Build-Portable.cmd D:\Dev\tsundoku\portable-fresh` and start the `Tsundoku.exe` it makes there. The first screen asks where the tools, their caches and downloads go, with caches and downloads unpicked and Continue waiting for them; Tools offers In AppData, picked when the installed copy's tools are there, which are then used without downloading. Back from the tools screen keeps the picks; the tools screen includes gallery-dl and wraps long paths; Continue Without shows if only Deno or gallery-dl fails. Delete the folder afterwards.

@@ -15,7 +15,7 @@ type: Features
 - **What's New whenever you want**: Settings → About's What's New, beside the version, opens that card again on the running version's changes, with a list of every version before it, each with its date, to read what an earlier one brought. The arrow keys go through the versions once it's open, and × closes it.
 - **Check for Updates**: in Settings → About, with "up to date" or the new version as the answer.
 - **Your data stays**: the history, presets, settings and Tsundoku's copies of the tools live in `%LocalAppData%\io.github.fuzen777.tsundoku`, kept through updates and uninstalls unless you tick the uninstaller's **Delete the application data**.
-- **Portable copy**: `Tsundoku.exe` with a `.portable.txt` file beside it keeps everything in a `data` folder there instead: settings, history, tools, logs, the window's place and the WebView's data. It doesn't check for updates yet (Settings → About says so), and Start with Windows lists it as "Tsundoku (Portable)", apart from an installed copy. Only one of the two runs at a time. `Scripts\Build-Portable.cmd` makes one from the repository.
+- **Portable copy**: `Tsundoku.exe` with a `.portable.txt` file beside it keeps everything in a `data` folder there instead: settings, history, tools, logs, the window's place and the WebView's data. It doesn't check for updates yet (Settings → About says so), and Start with Windows lists it as "Tsundoku (Portable)", apart from an installed copy. Only one of the two runs at a time. In the Apps workspace, `Scripts\Tsundoku - Build-Portable.cmd` publishes to `D:\Apps\Fuzen\Tsundoku` and opens it after a successful build.
 
 ## Window
 

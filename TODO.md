@@ -18,7 +18,12 @@ rules:
 
 ## Priority
 
+- [ ] Pending in gallery and masonry view should show how many items per card.
+- [ ] Double click on profile in pending ⇒ Open picker in full page.
+- [ ] Pending, picker ⇒ Download selected and send back to "need attention" (sends back to need attention so further pages can be loaded later. Should display the avatar and the total picked/discarded count for the profile.)
+
 - [x] Tools ⇒ Check all for update
+
 - [x] Fix default RMB ⇒ It still uses some kind of default that make no sense in our app.
 
 - [x] Check and update all tools instead of one by one.
@@ -38,6 +43,7 @@ rules:
 - [x] Add, remove, duplicate and move presets, default can’t be deleted and is always first, it can be edited.
 
 - [x] Pending and Queue ⇒ Group + Sort so we can group by destination and sort by recency for instance.
+
 - [x] Manual select of Dark/Light/Auto
 
 ### Aesthetics

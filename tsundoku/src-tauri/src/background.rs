@@ -443,7 +443,7 @@ fn start_all_pending(app: &AppHandle) {
 }
 
 /// Quits, first asking while downloads run, as closing the window does without the tray.
-fn quit(app: &AppHandle) {
+pub(crate) fn quit(app: &AppHandle) {
     let running = app.state::<Arc<DownloadQueue>>().running_count();
     if running == 0 {
         app.exit(0);
