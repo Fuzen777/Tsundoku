@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.53 · 2026-12-07
+
+### Changed
+
+- **Tooltips that look like the app's own**: since 0.2.49 every hover text was already drawn by the app, but in a pale box with a thin border that passed for Windows' own. Tooltips are now a dark chip in both themes, with an arrow pointing at what they name and a short slide as they appear. A picture's title stands out above its details, and a control with a keyboard shortcut shows its keys as key caps (Downloads: Ctrl, 1).
+
 ## 0.2.52 · 2026-12-07
 
 ### Changed

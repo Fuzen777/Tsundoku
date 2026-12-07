@@ -295,7 +295,8 @@ export function PendingView() {
           size="sm"
           variant="ghost"
           disabled={busy}
-          data-tooltip={strings.shortcuts.withKeys(strings.pending.removeSelected, strings.shortcuts.delete)}
+          data-tooltip={strings.pending.removeSelected}
+          data-tooltip-keys={strings.shortcuts.delete}
           onClick={removeSelected}
         >
           {strings.pending.removeSelected}

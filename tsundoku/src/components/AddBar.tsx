@@ -87,7 +87,8 @@ export function AddBar({
       {collapsed ? (
         <IconButton
           variant="primary"
-          label={strings.shortcuts.withKeys(strings.addBar.paste, strings.shortcuts.pasteAnywhere)}
+          label={strings.addBar.paste}
+          keys={strings.shortcuts.pasteAnywhere}
           icon={ClipboardPaste}
           onClick={paste}
         />
@@ -95,7 +96,8 @@ export function AddBar({
         <Button
           variant="primary"
           className="min-w-0 flex-1"
-          data-tooltip={strings.shortcuts.withKeys(strings.addBar.pasteHint, strings.shortcuts.pasteAnywhere)}
+          data-tooltip={strings.addBar.pasteHint}
+          data-tooltip-keys={strings.shortcuts.pasteAnywhere}
           onClick={paste}
         >
           <ClipboardPaste size={16} />
@@ -104,7 +106,8 @@ export function AddBar({
       )}
       <IconButton
         ref={typeLinkButton}
-        label={strings.shortcuts.withKeys(strings.addBar.typeLink, strings.shortcuts.typeLink)}
+        label={strings.addBar.typeLink}
+        keys={strings.shortcuts.typeLink}
         icon={TextCursorInput}
         aria-expanded={typing}
         aria-haspopup="dialog"
@@ -151,7 +154,8 @@ export function AddBar({
             {strings.addBar.add}
           </Button>
           <IconButton
-            label={strings.shortcuts.withKeys(strings.addBar.close, strings.shortcuts.closeField)}
+            label={strings.addBar.close}
+            keys={strings.shortcuts.closeField}
             icon={X}
             onClick={stopTyping}
           />

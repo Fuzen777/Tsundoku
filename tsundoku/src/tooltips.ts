@@ -2,34 +2,42 @@ import { TOOLTIP_CLASSES, classes } from "./components/styles"
 
 /*
   The app's tooltips, in place of the system's: every element with a `data-tooltip` (its hover text) shows it in one
-  small box drawn over everything, styled like a `Menu`'s list, so it follows both themes. `components/Tooltip.tsx`
-  puts one on a wrapper, to name an icon-only control; anything else that has a hover text carries the attribute
-  itself, where a native `title` would have gone. `trackTooltips` (main.tsx) listens for them on the whole document.
+  dark chip drawn over everything, with an arrow pointing at the element, so it never passes for Windows' own.
+  `data-tooltip-keys` adds the element's shortcut as key caps after its first line. `components/Tooltip.tsx` puts one
+  on a wrapper, to name an icon-only control; anything else that has a hover text carries the attributes itself, where
+  a native `title` would have gone. `trackTooltips` (main.tsx) listens for them on the whole document.
 */
 
 /** The attribute holding an element's hover text. */
 const TOOLTIP_ATTRIBUTE = "data-tooltip"
+/** The attribute holding its shortcut ("Ctrl+1", "Ctrl+V Anywhere"), shown as key caps. */
+const KEYS_ATTRIBUTE = "data-tooltip-keys"
 const WITH_TOOLTIP = `[${TOOLTIP_ATTRIBUTE}]:not([${TOOLTIP_ATTRIBUTE}=""])`
 
 /** How long the pointer rests on an element, or the keyboard's focus stays on it, before its tooltip shows. */
 const SHOW_AFTER_MS = 500
 /** Moving to another element this soon after a tooltip closed shows the next one at once. */
 const STAYS_WARM_FOR_MS = 300
-/** Space between an element and its tooltip. */
-const GAP_PX = 6
+/** Space between an element and its tooltip, which its arrow reaches into. */
+const GAP_PX = 8
 /** Space between a tooltip and the window's edges. */
 const EDGE_PX = 8
 /** Taller than this (a picture, a card), an element has its tooltip by the pointer rather than under it. */
 const NEAR_POINTER_ABOVE_PX = 48
-/** Space between the pointer and a tooltip under it, past the arrow cursor's tip. */
-const POINTER_GAP_PX = 20
+/** Space between the pointer and a tooltip under it, past the arrow cursor. */
+const POINTER_GAP_PX = 24
+/** How far the arrow stays from the tooltip's ends, so it never sits on a rounded corner. */
+const ARROW_INSET_PX = 12
+/** Where the arrow points on an element wider than its tooltip, which starts at the element's left edge: near the
+ * start of its text. */
+const ARROW_FROM_START_PX = 16
 /** How often a shown tooltip checks that its element is still there and still says the same. */
 const RECHECK_MS = 200
 
 /** Up to 28 rem wide (a long title, a path), its lines kept: a picture's hover text gives its title and details a line
- * each. */
+ * each. `tooltip` draws its arrow (index.css). */
 const BOX_CLASSES = classes(
-  "pointer-events-none fixed z-50 max-w-md whitespace-pre-line wrap-break-word",
+  "tooltip pointer-events-none fixed z-50 max-w-md whitespace-pre-line wrap-break-word",
   TOOLTIP_CLASSES,
 )
 
@@ -48,6 +56,13 @@ interface Rect extends Size {
   top: number
 }
 
+/** Where a tooltip goes, which side of what it names, and where along it its arrow points. */
+export interface TooltipPlace extends Point {
+  side: "below" | "above"
+  /** From the tooltip's left edge. */
+  arrowX: number
+}
+
 interface Placement {
   /** The element whose tooltip it is. */
   around: Rect
@@ -61,25 +76,71 @@ interface Placement {
  * Where a tooltip goes: under its element (over it when there's no room below), centered on it, or starting at its
  * left edge when the element is wider than the tooltip, so a cut-short title's whole text starts where it does. A
  * tall element's tooltip sits under the pointer instead (over it when there's no room). Kept 8 px from the window's
- * edges either way.
+ * edges either way, its arrow still pointing at the element's middle, the start of a wide one's text, or the pointer.
  */
-export function placeTooltip({ around, box, window, pointer }: Placement): Point {
+export function placeTooltip({ around, box, window, pointer }: Placement): TooltipPlace {
   const nearPointer = pointer !== undefined && around.height > NEAR_POINTER_ABOVE_PX
   const fitsBelow = (top: number) => top + box.height + EDGE_PX <= window.height
   let x: number
-  let y: number
+  let below: number
+  let above: number
+  let pointsAt: number
   if (nearPointer) {
-    const below = pointer.y + POINTER_GAP_PX
-    y = fitsBelow(below) ? below : pointer.y - GAP_PX - box.height
+    below = pointer.y + POINTER_GAP_PX
+    above = pointer.y - GAP_PX - box.height
     x = pointer.x - box.width / 2
+    pointsAt = pointer.x
   } else {
-    const below = around.top + around.height + GAP_PX
-    y = fitsBelow(below) ? below : around.top - GAP_PX - box.height
-    x = around.width > box.width ? around.left : around.left + around.width / 2 - box.width / 2
+    below = around.top + around.height + GAP_PX
+    above = around.top - GAP_PX - box.height
+    const wide = around.width > box.width
+    x = wide ? around.left : around.left + around.width / 2 - box.width / 2
+    pointsAt = wide ? around.left + ARROW_FROM_START_PX : around.left + around.width / 2
   }
-  return {
-    x: Math.min(Math.max(x, EDGE_PX), window.width - box.width - EDGE_PX),
-    y: Math.max(y, EDGE_PX),
+  const side = fitsBelow(below) ? "below" : "above"
+  const left = Math.min(Math.max(x, EDGE_PX), window.width - box.width - EDGE_PX)
+  const arrowX =
+    box.width < 2 * ARROW_INSET_PX
+      ? box.width / 2
+      : Math.min(Math.max(pointsAt - left, ARROW_INSET_PX), box.width - ARROW_INSET_PX)
+  return { x: left, y: Math.max(side === "below" ? below : above, EDGE_PX), side, arrowX }
+}
+
+/** A tooltip's text, its first line in medium weight when details follow (a picture's title, then its details in a
+ * softer color), and its shortcut's keys as key caps after the first line: "Ctrl+V Anywhere" as Ctrl, V, then
+ * "Anywhere". */
+function fillTooltip(box: HTMLElement, text: string, keys: string) {
+  const [first, ...details] = text.split("\n")
+  const head = document.createElement("div")
+  head.className = classes("flex items-center gap-2", details.length > 0 && "font-medium")
+  const title = document.createElement("span")
+  title.className = "min-w-0"
+  title.textContent = first
+  head.append(title)
+  if (keys) {
+    const [combination, ...words] = keys.split(" ")
+    const caps = document.createElement("span")
+    caps.className = "flex shrink-0 items-center gap-0.5 font-normal"
+    for (const key of combination.split("+")) {
+      const cap = document.createElement("kbd")
+      cap.className = "rounded bg-tooltip-key px-1.5 font-sans text-[11px] leading-4"
+      cap.textContent = key
+      caps.append(cap)
+    }
+    if (words.length > 0) {
+      const rest = document.createElement("span")
+      rest.className = "ml-1 text-on-tooltip-secondary"
+      rest.textContent = words.join(" ")
+      caps.append(rest)
+    }
+    head.append(caps)
+  }
+  box.append(head)
+  if (details.length > 0) {
+    const more = document.createElement("div")
+    more.className = "mt-0.5 text-on-tooltip-secondary"
+    more.textContent = details.join("\n")
+    box.append(more)
   }
 }
 
@@ -90,6 +151,11 @@ function showsInFull(element: HTMLElement, text: string): boolean {
   return ![element, ...element.querySelectorAll<HTMLElement>("*")].some(
     (part) => part.scrollWidth > part.clientWidth || part.scrollHeight > part.clientHeight,
   )
+}
+
+/** What an element's tooltip says, with its keys. */
+function saysNow(element: HTMLElement): string {
+  return `${element.getAttribute(TOOLTIP_ATTRIBUTE) ?? ""}\u0000${element.getAttribute(KEYS_ATTRIBUTE) ?? ""}`
 }
 
 /** The element whose tooltip an event concerns: the nearest with a hover text, from the event's target up. */
@@ -105,6 +171,7 @@ export function trackTooltips() {
   let fromFocus = false
   let pointer: Point = { x: 0, y: 0 }
   let box: HTMLDivElement | null = null
+  /** What the shown tooltip says, its keys included, to see whether its element now says something else. */
   let shownText = ""
   let timer: ReturnType<typeof setTimeout> | undefined
   let recheck: ReturnType<typeof setInterval> | undefined
@@ -126,16 +193,18 @@ export function trackTooltips() {
     const element = current
     if (!element?.isConnected) return
     const text = element.getAttribute(TOOLTIP_ATTRIBUTE) ?? ""
-    if (!text || showsInFull(element, text)) return
+    const keys = element.getAttribute(KEYS_ATTRIBUTE) ?? ""
+    // A shortcut is something the element doesn't show, so its tooltip shows even when its text fits.
+    if (!text || (!keys && showsInFull(element, text))) return
     box = document.createElement("div")
     box.className = BOX_CLASSES
     box.setAttribute("aria-hidden", "true")
     box.style.left = "0px"
     box.style.top = "0px"
     box.style.visibility = "hidden"
-    box.textContent = text
+    fillTooltip(box, text, keys)
     document.body.append(box)
-    shownText = text
+    shownText = saysNow(element)
     const around = element.getBoundingClientRect()
     const { width, height } = box.getBoundingClientRect()
     const place = placeTooltip({
@@ -146,9 +215,11 @@ export function trackTooltips() {
     })
     box.style.left = `${place.x}px`
     box.style.top = `${place.y}px`
+    box.style.setProperty("--tooltip-arrow-x", `${place.arrowX}px`)
+    box.dataset.side = place.side
     box.style.visibility = "visible"
     recheck = setInterval(() => {
-      if (!element.isConnected || element.getAttribute(TOOLTIP_ATTRIBUTE) !== shownText) show()
+      if (!element.isConnected || saysNow(element) !== shownText) show()
     }, RECHECK_MS)
   }
 

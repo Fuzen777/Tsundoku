@@ -50,6 +50,12 @@
   --color-warning: light-dark(#9a5b00, #e8b04a);
   /* Something finished well, such as a tool set up */
   --color-success: light-dark(#0f7b0f, #6ccb5f);
+  /* The app's tooltip (tooltips.ts): a dark chip in both themes, a step lighter in dark mode so it stands off the
+     window, unlike Windows' own pale or bordered ones. Its details in a softer white, its key caps on a lighter step */
+  --color-tooltip: light-dark(#2b2b2b, #464646);
+  --color-on-tooltip: light-dark(#ffffff, #f5f5f5);
+  --color-on-tooltip-secondary: light-dark(rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.7));
+  --color-tooltip-key: light-dark(rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.14));
 
   /* A progress bar's slider, for work whose length isn't known (ProgressBar.tsx) */
   --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
@@ -62,11 +68,12 @@
     }
   }
 
-  /* A tooltip fading in (Tooltip.tsx) */
-  --animate-tooltip-in: tooltip-in 100ms ease-out;
+  /* A tooltip fading in, sliding a little toward what it names (tooltips.ts sets --tooltip-shift by its side) */
+  --animate-tooltip-in: tooltip-in 120ms ease-out;
   @keyframes tooltip-in {
     from {
       opacity: 0;
+      translate: 0 var(--tooltip-shift, 0px);
     }
   }
 
@@ -234,4 +241,34 @@ optgroup {
 ::-webkit-scrollbar-thumb:active {
   border-width: 2px;
   background-color: light-dark(rgb(0 0 0 / 0.5), rgb(255 255 255 / 0.5));
+}
+
+/* The app's tooltip (tooltips.ts): an arrow pointing at what it names, from its side (data-side) at --tooltip-arrow-x,
+   and the way it slides in. With reduced motion, it only fades. */
+.tooltip::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--tooltip-arrow-x, 50%) - 5px);
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: inherit;
+  rotate: 45deg;
+}
+.tooltip[data-side="below"] {
+  --tooltip-shift: -4px;
+}
+.tooltip[data-side="below"]::before {
+  top: -4px;
+}
+.tooltip[data-side="above"] {
+  --tooltip-shift: 4px;
+}
+.tooltip[data-side="above"]::before {
+  bottom: -4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tooltip {
+    --tooltip-shift: 0px;
+  }
 }

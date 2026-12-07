@@ -132,9 +132,11 @@ export const strings = {
     rightClickForAuto: "Right-Click to Follow Windows",
     followingWindows: "Following Windows",
   },
-  /** The window's keyboard shortcuts (shortcuts.ts), as hover texts and Settings → Keyboard Shortcuts show them. */
+  /** The window's keyboard shortcuts (shortcuts.ts), as tooltips (key caps) and Settings → Keyboard Shortcuts show
+   * them. */
   shortcuts: {
-    /** A control's hover text with its shortcut: "Downloads (Ctrl+1)". */
+    /** A control's name with its shortcut, for screen readers: "Type a Link (Ctrl+L)". Its tooltip shows the keys as key
+     * caps instead. */
     withKeys: (label: string, keys: string) => `${label} (${keys})`,
     paste: "Ctrl+V",
     pasteAnywhere: "Ctrl+V Anywhere",
