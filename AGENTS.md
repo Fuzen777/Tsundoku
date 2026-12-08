@@ -313,9 +313,8 @@ title: AGENTS
 <!-- koma:start -->
 ## Issue Tracking (Koma)
 
-- Run `koma prime` (or `koma ready --json`) to inspect unblocked work.
-- Use the `koma` MCP server (`koma mcp`) for structured updates and comments.
-- Log implementation notes with `koma_add_comment` (`author_type: "agent"`) instead of overwriting descriptions.
+- Prefer the `koma` MCP server when connected (`koma_prime` and `koma_ready_tasks`), and fall back to the CLI (`koma prime` or `koma ready --json`) otherwise.
+- Log implementation notes as agent comments (`koma_update_task` with `comment`, or `koma_add_comment` with `author_type: "agent"`) instead of overwriting descriptions.
 - Move verified work into `review` unless `AGENTS.md` asks to move directly to `done`.
 - Change tasks, comments and checks only through Koma (MCP or CLI); never edit `.tasks/` files by hand, as that causes sync divergences.
 <!-- koma:end -->
