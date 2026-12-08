@@ -55,5 +55,7 @@ pub mod system;
 pub mod thumbnails;
 pub mod title_bar;
 pub mod tools;
+#[cfg(feature = "torrents")]
+pub mod torrents;
 pub mod unpack;
 pub mod watched;
