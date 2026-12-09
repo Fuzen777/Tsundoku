@@ -8,7 +8,15 @@ export type TorrentOptions = { seeding: SeedingSettings,
 /**
  * In bytes a second, for every torrent together; `None` for no limit.
  */
-uploadLimit: number | null, 
+uploadLimit: number | null, downloadLimit: number | null, 
+/**
+ * From 1 to `MOST_TORRENTS_AT_ONCE`.
+ */
+downloadsAtOnce: number, 
+/**
+ * From `FEWEST_PEERS_PER_TORRENT` to `MOST_PEERS_PER_TORRENT`; `None` for the engine's own.
+ */
+peersPerTorrent: number | null, 
 /**
  * The port peers reach the engine on, from `LOWEST_TORRENT_PORT` to 65535.
  */

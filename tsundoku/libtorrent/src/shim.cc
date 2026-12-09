@@ -146,6 +146,12 @@ lt::span<char const> span_of(rust::Slice<const std::uint8_t> bytes) {
 
 std::string text_of(rust::Str text) { return std::string(text.data(), text.size()); }
 
+// libtorrent's most connections of a download: -1 for no limit of its own, else 2 at least.
+int max_connections(std::uint32_t peers) {
+    if (peers == 0) return -1;
+    return static_cast<int>(std::clamp<std::uint32_t>(peers, 2, static_cast<std::uint32_t>(INT_MAX)));
+}
+
 int rate_limit(std::uint64_t bytes) {
     return static_cast<int>(std::min<std::uint64_t>(bytes, static_cast<std::uint64_t>(INT_MAX)));
 }
@@ -345,6 +351,8 @@ struct Session::State {
     // The listening settings it runs with, and what it found of them.
     std::string listen_interfaces;
     bool port_forwarding = false;
+    // The most connections of each download (libtorrent's `max_connections`), -1 for none.
+    int peers_per_torrent = -1;
     Observed observed;
 
     Download* download_of(lt::torrent_handle const& handle) {
@@ -524,6 +532,7 @@ Session::Session(SessionSettings const& settings) : state(std::make_unique<State
     state->session = std::make_unique<lt::session>(lt::session_params(settings_of(settings)));
     state->listen_interfaces = std::string(settings.listen_interfaces);
     state->port_forwarding = settings.port_forwarding;
+    state->peers_per_torrent = max_connections(settings.peers_per_torrent);
     // libtorrent puts peers on the local network (the loopback address included) in a class of their own, which the
     // speed limits leave out; here every address is in the global class the limits hold for.
     if (settings.limit_local_peers) {
@@ -683,6 +692,7 @@ rust::String Session::start_download(DownloadParams const& wanted) const {
         std::lock_guard<std::mutex> lock(state->mutex);
         if (!state->session) return rust::String("the session has ended");
         if (state->downloads.count(wanted.key) > 0) return rust::String();
+        params.max_connections = state->peers_per_torrent;
         Download download;
         download.leaves_some_out = std::find(wanted.wanted.begin(), wanted.wanted.end(), false) != wanted.wanted.end();
         download.refused = refused;
@@ -997,6 +1007,13 @@ void Session::apply_settings(SessionSettings const& settings) const {
         if (!settings.dht) state->dht_ready = false;
         state->listen_interfaces = listen_interfaces;
         state->port_forwarding = settings.port_forwarding;
+        int const peers = max_connections(settings.peers_per_torrent);
+        if (peers != state->peers_per_torrent) {
+            state->peers_per_torrent = peers;
+            for (auto& [key, download] : state->downloads) {
+                if (download.handle.is_valid()) download.handle.set_max_connections(peers);
+            }
+        }
         state->session->apply_settings(settings_of(settings));
     } catch (std::exception const&) {
         // A session that's ending keeps the settings it had.

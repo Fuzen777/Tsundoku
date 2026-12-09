@@ -55,6 +55,8 @@ mod ffi {
         upload_limit: u64,
         /// 0 allowed, 1 required, 2 refused (`Encryption`).
         encryption: u8,
+        /// The most peers each download connects to, 0 for libtorrent's own (no limit but the session's).
+        peers_per_torrent: u32,
         limit_local_peers: bool,
     }
 
@@ -236,6 +238,9 @@ pub struct Settings {
     pub download_limit: Option<u64>,
     pub upload_limit: Option<u64>,
     pub encryption: Encryption,
+    /// The most peers each download connects to, 2 at least; `None` for libtorrent's own: no limit of each download's,
+    /// only the session's (`connections_limit`, 200).
+    pub peers_per_torrent: Option<u32>,
     /// Whether the speed limits hold for peers on the local network too. libtorrent leaves them out, and so does the
     /// app; tests on the loopback address need them in. Only when the session starts.
     pub limit_local_peers: bool,
@@ -260,6 +265,7 @@ impl Default for Settings {
             download_limit: None,
             upload_limit: None,
             encryption: Encryption::Allowed,
+            peers_per_torrent: None,
             limit_local_peers: false,
         }
     }
@@ -687,6 +693,7 @@ fn session_settings(settings: &Settings) -> ffi::SessionSettings {
             Encryption::Required => 1,
             Encryption::Refused => 2,
         },
+        peers_per_torrent: settings.peers_per_torrent.unwrap_or(0),
         limit_local_peers: settings.limit_local_peers,
     }
 }

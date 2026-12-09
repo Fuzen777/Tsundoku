@@ -16,9 +16,6 @@ use super::network::EngineNetwork;
 use crate::cancel::CancelToken;
 use crate::settings::TorrentSettings;
 
-/// How many torrents download at once; the others wait in line. Their own count, apart from the Downloads queue's.
-pub const DOWNLOADS_AT_ONCE: usize = 3;
-
 /// What reads a torrent's files, from a .torrent file's bytes or from a magnet link's peers, and downloads them.
 pub trait TorrentEngine: Send + Sync {
     /// The settings its session runs with: given before the first read or download, and again whenever Settings →
@@ -93,20 +90,23 @@ pub struct EngineSettings {
     /// In bytes a second; `None` for no limit.
     pub download_limit: Option<u64>,
     pub upload_limit: Option<u64>,
+    /// The most peers each torrent connects to; `None` for the engine's own. A torrent running takes a change too.
+    pub peers_per_torrent: Option<u32>,
     /// Takes only encrypted connections. Off: encryption is offered and accepted, never required.
     pub require_encryption: bool,
 }
 
 impl EngineSettings {
-    /// Settings → Torrents as saved, on the port kept. `DOWNLOADS_AT_ONCE` is the core's own.
+    /// Settings → Torrents as saved, on the port kept. How many download at once is the core's own.
     pub fn of(settings: &TorrentSettings, port: u16) -> Self {
         Self {
             port,
             port_forwarding: settings.port_forwarding,
             dht: settings.dht,
             local_discovery: settings.local_discovery,
-            download_limit: None,
+            download_limit: settings.download_limit,
             upload_limit: settings.upload_limit,
+            peers_per_torrent: settings.peers_per_torrent,
             require_encryption: settings.require_encryption,
         }
     }

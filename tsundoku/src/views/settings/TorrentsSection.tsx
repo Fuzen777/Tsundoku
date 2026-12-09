@@ -3,7 +3,7 @@ import type { SeedUntil } from "../../bindings/SeedUntil"
 import type { TorrentOptions } from "../../bindings/TorrentOptions"
 import { Card } from "../../components/Card"
 import { ChoiceOption } from "../../components/ChoiceOption"
-import { Checkbox, Field, TextInput } from "../../components/Field"
+import { Checkbox, Field, SelectInput, TextInput } from "../../components/Field"
 import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
 import { useFieldDraft } from "../../fieldDraft"
@@ -11,13 +11,16 @@ import { useSaveTorrentOptions, useTorrentNetworkStatus } from "../../queries"
 import { strings } from "../../strings"
 import {
   hoursField,
+  MOST_TORRENTS_AT_ONCE,
   networkLines,
-  parsePortField,
   parseHoursField,
+  parsePeersField,
+  parsePortField,
   parseRatioField,
-  parseUploadLimitField,
+  parseSpeedLimitField,
+  peersField,
   ratioField,
-  uploadLimitField,
+  speedLimitField,
 } from "../../torrents"
 
 const text = strings.settings
@@ -26,16 +29,19 @@ const text = strings.settings
 const SEED_UNTIL: readonly SeedUntil[] = ["ratioOrTime", "stopped", "notAtAll"]
 
 /** Which of the fields says it was typed wrong. */
-type WrongField = "ratio" | "hours" | "uploadLimit" | "port"
+type WrongField = "ratio" | "hours" | "downloadLimit" | "uploadLimit" | "port" | "peers"
+
+/** Torrents Downloading at Once's choices. */
+const AT_ONCE_CHOICES = Array.from({ length: MOST_TORRENTS_AT_ONCE }, (_, index) => index + 1)
 
 /** Saves some of Settings → Torrents, answering whether it did. */
 type SaveOptions = (changes: Partial<TorrentOptions>) => Promise<boolean>
 
 /**
  * Settings → Torrents: when a torrent whose files are complete stops seeding (a ratio or a time, whichever comes first;
- * until stopped; or not at all), the speed limits for every torrent together, and the connection: the port with what
- * the engine says of it, Forward the Port, the DHT, Local Peer Discovery and Require Encryption. Each applies at once,
- * to the torrents running now too.
+ * until stopped; or not at all), the speed limits for every torrent together and how many download at once, and the
+ * connection: the port with what the engine says of it, Forward the Port, the DHT, Local Peer Discovery, Require
+ * Encryption and the most peers per torrent. Each applies at once, to the torrents running now too.
  */
 export function TorrentsSection() {
   const { options, save, error } = useSaveTorrentOptions()
@@ -54,11 +60,23 @@ export function TorrentsSection() {
     if (minutes === null || !seeding) return false
     return save({ seeding: { ...seeding, minutes } })
   })
-  const uploadLimit = useFieldDraft(uploadLimitField(options?.uploadLimit ?? null), async (typed) => {
-    const limit = parseUploadLimitField(typed)
+  const downloadLimit = useFieldDraft(speedLimitField(options?.downloadLimit ?? null), async (typed) => {
+    const limit = parseSpeedLimitField(typed)
+    setWrong(limit === null ? "downloadLimit" : null)
+    if (limit === null) return false
+    return save({ downloadLimit: limit === "none" ? null : limit })
+  })
+  const uploadLimit = useFieldDraft(speedLimitField(options?.uploadLimit ?? null), async (typed) => {
+    const limit = parseSpeedLimitField(typed)
     setWrong(limit === null ? "uploadLimit" : null)
     if (limit === null) return false
     return save({ uploadLimit: limit === "none" ? null : limit })
+  })
+  const peers = useFieldDraft(peersField(options?.peersPerTorrent ?? null), async (typed) => {
+    const most = parsePeersField(typed)
+    setWrong(most === null ? "peers" : null)
+    if (most === null) return false
+    return save({ peersPerTorrent: most === "engine" ? null : most })
   })
   const port = useFieldDraft(options ? String(options.port) : "", async (typed) => {
     const chosen = parsePortField(typed)
@@ -107,25 +125,38 @@ export function TorrentsSection() {
           <p className="mt-0.5 text-xs text-fg-muted">{text.seedingHint}</p>
         </fieldset>
         <Group title={text.speedLimits}>
-          <Field
-            label={text.uploadLimit}
-            hint={text.uploadLimitHint}
-            error={wrong === "uploadLimit" ? text.notANumberAboveZero : undefined}
-            htmlFor="settings-upload-limit"
-          >
-            <div className="flex items-center gap-3">
-              <TextInput
-                id="settings-upload-limit"
-                inputMode="numeric"
-                className="w-32 text-right tabular-nums"
-                placeholder={text.uploadLimitPlaceholder}
+          <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
+            <SpeedLimitField
+              id="settings-download-limit"
+              label={text.downloadLimit}
+              wrong={wrong === "downloadLimit"}
+              disabled={!options}
+              draft={downloadLimit}
+            />
+            <SpeedLimitField
+              id="settings-upload-limit"
+              label={text.uploadLimit}
+              wrong={wrong === "uploadLimit"}
+              disabled={!options}
+              draft={uploadLimit}
+            />
+            <Field label={text.torrentsAtOnce} htmlFor="settings-torrents-at-once">
+              <SelectInput
+                id="settings-torrents-at-once"
+                className="w-24"
+                value={options?.downloadsAtOnce ?? 3}
                 disabled={!options}
-                {...uploadLimit.inputProps}
-              />
-              <span className="text-fg-secondary">{text.kilobytesPerSecond}</span>
-              {uploadLimit.justSaved && <StatusMessage tone="success" message={text.saved} />}
-            </div>
-          </Field>
+                onChange={(event) => void save({ downloadsAtOnce: Number(event.target.value) })}
+              >
+                {AT_ONCE_CHOICES.map((count) => (
+                  <option key={count} value={count}>
+                    {count}
+                  </option>
+                ))}
+              </SelectInput>
+            </Field>
+          </div>
+          <p className="text-xs text-fg-muted">{text.speedLimitsHint}</p>
         </Group>
         <Group title={text.connection}>
           <Field
@@ -149,6 +180,25 @@ export function TorrentsSection() {
           {options && <NetworkStatusLines port={options.port} />}
           <p className="text-xs text-fg-muted">{text.firewallNote}</p>
           <ConnectionSwitches options={options} save={save} />
+          <Field
+            label={text.peersPerTorrent}
+            hint={text.peersPerTorrentHint}
+            error={wrong === "peers" ? text.notAPeerCount : undefined}
+            htmlFor="settings-peers-per-torrent"
+          >
+            <div className="flex items-center gap-3">
+              <TextInput
+                id="settings-peers-per-torrent"
+                inputMode="numeric"
+                className="w-40 text-right tabular-nums"
+                placeholder={text.peersPerTorrentPlaceholder}
+                disabled={!options}
+                aria-invalid={wrong === "peers"}
+                {...peers.inputProps}
+              />
+              {peers.justSaved && <StatusMessage tone="success" message={text.saved} />}
+            </div>
+          </Field>
         </Group>
         {error && <StatusMessage tone="danger" {...error} />}
       </Card>
@@ -190,6 +240,36 @@ function SeedingField({ id, label, wrong, disabled, saved, inputProps }: Seeding
         </p>
       )}
     </div>
+  )
+}
+
+interface SpeedLimitFieldProps {
+  id: string
+  label: string
+  /** What was typed isn't a number above 0. */
+  wrong: boolean
+  disabled: boolean
+  draft: ReturnType<typeof useFieldDraft>
+}
+
+/** A speed limit in KB/s, empty for none, saved when it's left or Enter is pressed. */
+function SpeedLimitField({ id, label, wrong, disabled, draft }: SpeedLimitFieldProps) {
+  return (
+    <Field label={label} error={wrong ? text.notANumberAboveZero : undefined} htmlFor={id}>
+      <div className="flex items-center gap-3">
+        <TextInput
+          id={id}
+          inputMode="numeric"
+          className="w-32 text-right tabular-nums"
+          placeholder={text.speedLimitPlaceholder}
+          disabled={disabled}
+          aria-invalid={wrong}
+          {...draft.inputProps}
+        />
+        <span className="text-fg-secondary">{text.kilobytesPerSecond}</span>
+        {draft.justSaved && <StatusMessage tone="success" message={text.saved} />}
+      </div>
+    </Field>
   )
 }
 

@@ -778,6 +778,9 @@ export const standIns = {
   torrentOptions: {
     seeding: { until: "ratioOrTime", ratioHundredths: 100, minutes: 24 * 60 },
     uploadLimit: null,
+    downloadLimit: null,
+    downloadsAtOnce: 3,
+    peersPerTorrent: null,
     port: 36245,
     portForwarding: true,
     dht: true,

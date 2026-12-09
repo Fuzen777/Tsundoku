@@ -221,6 +221,7 @@ fn session_settings(settings: &EngineSettings) -> Settings {
         local_discovery: settings.local_discovery,
         download_limit: settings.download_limit,
         upload_limit: settings.upload_limit,
+        peers_per_torrent: settings.peers_per_torrent,
         encryption: if settings.require_encryption {
             Encryption::Required
         } else {

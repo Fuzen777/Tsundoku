@@ -902,3 +902,84 @@ fn a_download_that_requires_encryption_takes_nothing_from_a_plain_peer() {
         || status(&downloading, 1).phase == Phase::Complete,
     );
 }
+
+#[test]
+fn the_download_limit_holds_and_lifts() {
+    let size = 4 * 1024 * 1024;
+    let source = tempfile::tempdir().unwrap();
+    let folder = folder_of(source.path(), "Limited", &[("big.bin", size)]);
+    let torrent = make_torrent(&folder, Kind::V1, 256 * 1024, false).unwrap();
+    let (_seeding, peer) = seeder(&torrent, source.path(), None);
+
+    // 256 KB a second, for every download together.
+    let limited = Settings {
+        download_limit: Some(256 * 1024),
+        ..local_settings(None)
+    };
+    let target = tempfile::tempdir().unwrap();
+    let downloading = Session::new(&limited).expect("a session");
+    start_downloading(&downloading, 2, &torrent, target.path(), &[true], peer);
+    thread::sleep(Duration::from_secs(4));
+    let held = status(&downloading, 2);
+    println!("after 4 s at 256 KB/s: {} of {size}", held.done);
+    assert!(held.done > 0, "it downloads: {held:?}");
+    assert!(held.done < size as u64 / 2, "held to the limit: {held:?}");
+
+    downloading.apply(&local_settings(None));
+    wait_for("the rest comes at once", Duration::from_secs(10), || {
+        status(&downloading, 2).phase == Phase::Complete
+    });
+}
+
+#[test]
+fn the_most_peers_per_torrent_holds_for_running_downloads_too() {
+    let source = tempfile::tempdir().unwrap();
+    let folder = folder_of(source.path(), "Shared", &[("big.bin", 4 * 1024 * 1024)]);
+    let torrent = make_torrent(&folder, Kind::V1, 64 * 1024, false).unwrap();
+    // Three seeders, each slow enough that the download takes a while, on addresses of their own.
+    let seeders: Vec<(Session, SocketAddr)> = (2..=4)
+        .map(|last| {
+            seeder_with(
+                &loopback_settings(last, Some(128 * 1024)),
+                &torrent,
+                source.path(),
+            )
+        })
+        .collect();
+
+    let two = Settings {
+        peers_per_torrent: Some(2),
+        ..local_settings(None)
+    };
+    let target = tempfile::tempdir().unwrap();
+    let downloading = Session::new(&two).expect("a session");
+    start_resuming(&downloading, 1, &torrent, target.path(), &[true], None);
+    for (_, peer) in &seeders {
+        downloading.connect_peer(1, *peer);
+    }
+    thread::sleep(Duration::from_secs(3));
+    let connected = downloading.peers(1).len();
+    println!("with at most 2: {connected} peers");
+    assert!((1..=2).contains(&connected), "{connected} peers");
+    for _ in 0..3 {
+        thread::sleep(Duration::from_millis(500));
+        assert!(downloading.peers(1).len() <= 2, "never more");
+    }
+
+    // Without a limit of its own, the running download takes all three.
+    downloading.apply(&local_settings(None));
+    for (_, peer) in &seeders {
+        downloading.connect_peer(1, *peer);
+    }
+    wait_for(
+        "it's connected to all three",
+        Duration::from_secs(20),
+        || downloading.peers(1).len() == 3,
+    );
+
+    // And a limit set while it runs closes the connections past it.
+    downloading.apply(&two);
+    wait_for("it's down to two", Duration::from_secs(20), || {
+        downloading.peers(1).len() <= 2
+    });
+}

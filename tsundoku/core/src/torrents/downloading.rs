@@ -1,11 +1,12 @@
-//! Downloading torrents. Start puts a ready torrent in line, with the folder the rules give it then; the line hands
-//! `DOWNLOADS_AT_ONCE` at a time to the engine, each once its drive has room for what it still needs besides what the
-//! torrents running there still need, and the others wait (a torrent's own count, apart from the Downloads queue's). A
-//! thread asks the engine how they are every second while any runs or waits, which the UI hears as progress: checking,
-//! downloading, speeds, peers and time left. Nothing moving for a minute is Stalled, a wait rather than a failure;
-//! a tracker's refusal with nothing coming from elsewhere is a failure, in the tracker's own words. Stop pauses it,
-//! keeping its data; Resume puts it back in line. Once every file picked is complete it leaves the engine, Finished.
-//! One that was running when the app closed comes back stopped, and Resume goes on from where it was.
+//! Downloading torrents. Start puts a ready torrent in line, with the folder the rules give it then; the line hands as
+//! many as Settings → Torrents says to the engine, each once its drive has room for what it still needs besides what
+//! the torrents running there still need, and the others wait (a torrent's own count, apart from the Downloads
+//! queue's). A thread asks the engine how they are every second while any runs or waits, which the UI hears as
+//! progress: checking, downloading, speeds, peers and time left. Nothing moving for a minute is Stalled, a wait
+//! rather than a failure; a tracker's refusal with nothing coming from elsewhere is a failure, in the tracker's own
+//! words. Stop pauses it, keeping its data; Resume puts it back in line. Once every file picked is complete it leaves
+//! the engine, Finished. One that was running when the app closed comes back stopped, and Resume goes on from where
+//! it was.
 //!
 //! What the engine says of a torrent (its resume data: the pieces it has, and the blocks of those it's in the middle of)
 //! is kept when it stops, finishes or leaves the engine, every minute while it runs, and for each one the engine has
@@ -26,9 +27,9 @@ use ts_rs::TS;
 
 use super::seeding::{self, SeedingTarget};
 use super::{
-    Contents, DOWNLOADS_AT_ONCE, EnginePhase, EngineSettings, EngineStatus, Entry, NetworkStatus,
-    PeerStatus, TorrentError, TorrentJob, TorrentState, Torrents, TrackerAnswer, TrackerStatus,
-    find, milliseconds_since_epoch, seconds_since_epoch, shown_name,
+    Contents, EnginePhase, EngineSettings, EngineStatus, Entry, NetworkStatus, PeerStatus,
+    TorrentError, TorrentJob, TorrentState, Torrents, TrackerAnswer, TrackerStatus, find,
+    milliseconds_since_epoch, seconds_since_epoch, shown_name,
 };
 use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, Hold};
@@ -804,7 +805,7 @@ impl Torrents {
         }
     }
 
-    /// Starts the torrents waiting in line, oldest first, while fewer than `DOWNLOADS_AT_ONCE` run, each once its
+    /// Starts the torrents waiting in line, oldest first, while fewer run than Settings → Torrents lets, each once its
     /// drive has room; one that hasn't waits (`Hold::NotEnoughRoom`), and the next one is tried. Then makes sure a
     /// thread follows the engine while anything runs or waits.
     pub(super) fn schedule(&self) {
@@ -832,7 +833,8 @@ impl Torrents {
                 .iter()
                 .filter(|entry| entry.state.is_running())
                 .count();
-            let mut free = DOWNLOADS_AT_ONCE.saturating_sub(running);
+            let at_once = self.settings.get().torrents.downloads_at_once.max(1) as usize;
+            let mut free = at_once.saturating_sub(running);
             let mut line: Vec<(i64, i64)> = state
                 .entries
                 .iter()
@@ -1084,7 +1086,7 @@ impl Torrents {
     }
 
     /// Saves Settings → Torrents and applies it at once: the stop rule to the torrents seeding now (at the next look),
-    /// the rest to the engine, its session running on with them. A value it can't take is refused, changing nothing.
+    /// how many download at once to the line, the rest to the engine, its session running on with them. A value it can't take is refused, changing nothing.
     /// Answers what was kept.
     pub fn save_options(&self, options: TorrentOptions) -> Result<TorrentOptions, DownloadError> {
         let port = self.kept_port();
@@ -1109,12 +1111,18 @@ impl Torrents {
         debug_log::write(
             Area::Torrents,
             format_args!(
-                "Settings → Torrents: seeding {:?}, ratio {}, {} minutes, upload limit {}, port {port}, port \
-                 forwarding {}, DHT {}, local discovery {}, encryption {}",
+                "Settings → Torrents: seeding {:?}, ratio {}, {} minutes, download limit {}, upload limit {}, \
+                 {} at once, {} peers per torrent, port {port}, port forwarding {}, DHT {}, local discovery {}, \
+                 encryption {}",
                 saved.seeding.until,
                 f64::from(saved.seeding.ratio_hundredths) / 100.0,
                 saved.seeding.minutes,
+                shown_limit(saved.download_limit),
                 shown_limit(saved.upload_limit),
+                saved.downloads_at_once,
+                saved
+                    .peers_per_torrent
+                    .map_or("the engine's".to_owned(), |peers| peers.to_string()),
                 on_or_off(saved.port_forwarding),
                 on_or_off(saved.dht),
                 on_or_off(saved.local_discovery),
@@ -1125,6 +1133,8 @@ impl Torrents {
                 },
             ),
         );
+        // More at once starts those waiting in line; fewer stops nothing, and the next ones wait.
+        self.schedule();
         Ok(saved.options(port))
     }
 

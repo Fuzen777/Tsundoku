@@ -19,9 +19,11 @@ import {
   parseHoursField,
   parsePortField,
   parseRatioField,
-  parseUploadLimitField,
+  parsePeersField,
+  parseSpeedLimitField,
   ratioField,
-  uploadLimitField,
+  peersField,
+  speedLimitField,
   peersBySpeed,
   trackerAnswerText,
   picksFiles,
@@ -383,13 +385,25 @@ describe("Settings → Torrents' fields", () => {
     expect(parseHoursField("never")).toBeNull()
   })
 
-  it("show and read the upload limit in KB/s, empty or 0 for none", () => {
-    expect(uploadLimitField(null)).toBe("")
-    expect(uploadLimitField(512 * 1024)).toBe("512")
-    expect(parseUploadLimitField("512")).toBe(512 * 1024)
-    expect(parseUploadLimitField("")).toBe("none")
-    expect(parseUploadLimitField(" 0 ")).toBe("none")
-    expect(parseUploadLimitField("fast")).toBeNull()
+  it("show and read a speed limit in KB/s, empty or 0 for none", () => {
+    expect(speedLimitField(null)).toBe("")
+    expect(speedLimitField(512 * 1024)).toBe("512")
+    expect(speedLimitField(100 * 1024)).toBe("100")
+    expect(parseSpeedLimitField("512")).toBe(512 * 1024)
+    expect(parseSpeedLimitField("100")).toBe(100 * 1024)
+    expect(parseSpeedLimitField("")).toBe("none")
+    expect(parseSpeedLimitField(" 0 ")).toBe("none")
+    expect(parseSpeedLimitField("fast")).toBeNull()
+  })
+
+  it("show and read the most peers per torrent, empty for the engine's own", () => {
+    expect(peersField(null)).toBe("")
+    expect(peersField(50)).toBe("50")
+    expect(parsePeersField("")).toBe("engine")
+    expect(parsePeersField(" 50 ")).toBe(50)
+    expect(parsePeersField("2")).toBe(2)
+    expect(parsePeersField("1000")).toBe(1000)
+    for (const wrong of ["1", "0", "1001", "2.5", "many", "-3"]) expect(parsePeersField(wrong), wrong).toBeNull()
   })
 
   it("read a port from 1024 to 65535, a whole number only", () => {

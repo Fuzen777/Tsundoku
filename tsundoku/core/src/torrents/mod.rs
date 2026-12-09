@@ -7,8 +7,8 @@
 //! nothing uploaded, nothing written. The list is kept in `tsundoku.db` and each torrent's metadata in the data folder
 //! (`store`), so a torrent's download never asks for it again.
 //!
-//! Start hands a ready torrent to the engine, `DOWNLOADS_AT_ONCE` at a time, the others waiting in line, each once
-//! its drive has room (`downloading`). It writes straight into the folder the rules gave it, and stops once complete.
+//! Start hands a ready torrent to the engine, as many at a time as Settings → Torrents says, the others waiting in
+//! line, each once its drive has room (`downloading`). It writes straight into the folder the rules gave it, and stops once complete.
 //! What the engine says of it when it stops, finishes or the app closes, and every minute while it runs, is kept
 //! beside its metadata (its resume data), so the next time it goes on from there without its files checked again.
 //!
@@ -41,8 +41,8 @@ pub use self::downloading::{
     TorrentProgress,
 };
 pub use self::engine::{
-    DOWNLOADS_AT_ONCE, EnginePhase, EngineSettings, EngineStatus, PeerStatus, TorrentContents,
-    TorrentEngine, TorrentError, TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
+    EnginePhase, EngineSettings, EngineStatus, PeerStatus, TorrentContents, TorrentEngine,
+    TorrentError, TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
 };
 use self::links::MagnetLink;
 pub use self::network::{
@@ -87,8 +87,8 @@ pub enum TorrentState {
     GettingFileList,
     /// Its files are known, and it hasn't started.
     Ready,
-    /// Started, and waiting in line: `DOWNLOADS_AT_ONCE` download at once, and one whose drive lacks room waits for
-    /// it (`Torrent::hold`).
+    /// Started, and waiting in line: Settings → Torrents says how many download at once, and one whose drive lacks
+    /// room waits for it (`Torrent::hold`).
     Waiting,
     /// The engine checks the files already in its folder before going on.
     Checking,

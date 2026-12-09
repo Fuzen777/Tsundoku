@@ -2,6 +2,17 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.64 · 2026-12-10
+
+### Added
+
+- **Settings → Torrents → Speed Limits**: Download Speed Limit beside the upload one, in KB/s for every torrent together, and Torrents Downloading at Once, 1 to 10 (3 to start with, as before). Raising it starts those waiting in line at once; lowering it stops none, and the next ones wait. Seeding torrents don't count.
+- **Most Peers per Torrent**, under Connection: empty for the engine's own, else 2 to 1000, applied to the torrents running too.
+
+### Fixed
+
+- Two magnet links of one torrent read at the same moment could fail keeping its file list.
+
 ## 0.2.63 · 2026-12-09
 
 ### Added

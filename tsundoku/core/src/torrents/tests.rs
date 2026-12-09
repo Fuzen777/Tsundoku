@@ -1111,7 +1111,7 @@ fn three_download_at_once_and_the_rest_wait_in_line() {
             TorrentState::Waiting
         ]
     );
-    assert_eq!(test.engine.started_ids(), ids[..DOWNLOADS_AT_ONCE]);
+    assert_eq!(test.engine.started_ids(), ids[..3]);
     assert_eq!(test.torrents.running_count(), 3);
 
     // One finishes: the next in line starts.
@@ -1663,6 +1663,7 @@ fn the_port_is_picked_the_first_time_and_kept() {
             local_discovery: true,
             download_limit: None,
             upload_limit: None,
+            peers_per_torrent: None,
             require_encryption: false,
         },
         "the plan's starting values, as before Settings → Torrents had them"
@@ -2506,6 +2507,9 @@ fn settings_are_kept_and_applied_at_once() {
         TorrentOptions {
             seeding: SeedingSettings::default(),
             upload_limit: None,
+            download_limit: None,
+            downloads_at_once: 3,
+            peers_per_torrent: None,
             port,
             port_forwarding: true,
             dht: true,
@@ -2579,6 +2583,7 @@ fn the_connection_settings_reach_the_engine_when_saved_and_at_its_start() {
         local_discovery: false,
         download_limit: None,
         upload_limit: None,
+        peers_per_torrent: None,
         require_encryption: true,
     };
     assert_eq!(test.configured(), wanted, "at once");
@@ -2683,4 +2688,152 @@ fn says_what_the_engine_knows_of_its_network() {
             connected_in_v6: true,
         }
     );
+}
+
+#[test]
+fn the_limits_reach_the_engine_when_saved_and_at_its_start() {
+    let test = Test::new();
+    let options = test.torrents.options();
+    test.torrents
+        .save_options(TorrentOptions {
+            download_limit: Some(100 * 1024),
+            peers_per_torrent: Some(50),
+            ..options.clone()
+        })
+        .unwrap();
+    let configured = test.configured();
+    assert_eq!(
+        (configured.download_limit, configured.peers_per_torrent),
+        (Some(100 * 1024), Some(50)),
+        "at once"
+    );
+    let kept = test.settings.get().torrents;
+    assert_eq!(
+        (kept.download_limit, kept.peers_per_torrent),
+        (Some(100 * 1024), Some(50))
+    );
+
+    let reopened = test.reopened();
+    lock(&test.engine.configured).clear();
+    let id = test.ready(UBUNTU);
+    reopened
+        .start(id)
+        .unwrap_or_else(|_| test.torrents.start(id).unwrap());
+    let configured = test.configured();
+    assert_eq!(
+        (configured.download_limit, configured.peers_per_torrent),
+        (Some(100 * 1024), Some(50)),
+        "from its start"
+    );
+
+    test.torrents
+        .save_options(TorrentOptions {
+            download_limit: Some(0),
+            peers_per_torrent: None,
+            ..options
+        })
+        .unwrap();
+    let configured = test.configured();
+    assert_eq!(
+        (configured.download_limit, configured.peers_per_torrent),
+        (None, None),
+        "0 is no limit, and none is the engine's own"
+    );
+}
+
+#[test]
+fn the_line_grows_and_shrinks_with_torrents_downloading_at_once() {
+    let test = Test::new();
+    test.dont_seed();
+    let ids: Vec<i64> = (1..=5).map(|number| test.ready(&hash(number))).collect();
+    let options = test.torrents.options();
+    test.torrents
+        .save_options(TorrentOptions {
+            downloads_at_once: 1,
+            ..options.clone()
+        })
+        .unwrap();
+    for id in &ids {
+        test.torrents.start(*id).unwrap();
+    }
+    assert_eq!(test.engine.started_ids(), ids[..1], "one at a time");
+
+    // Raised, those waiting start at once.
+    test.torrents
+        .save_options(TorrentOptions {
+            downloads_at_once: 4,
+            ..options.clone()
+        })
+        .unwrap();
+    assert_eq!(test.engine.started_ids(), ids[..4]);
+    assert_eq!(test.state_of(ids[4]), TorrentState::Waiting);
+
+    // Lowered, none running stops; the next waits until fewer run than it says.
+    test.torrents
+        .save_options(TorrentOptions {
+            downloads_at_once: 2,
+            ..options
+        })
+        .unwrap();
+    assert_eq!(test.torrents.running_count(), 4, "nothing stops");
+    for id in &ids[..2] {
+        test.engine
+            .set(*id, |status| status.phase = EnginePhase::Complete);
+    }
+    test.torrents.tick(Instant::now());
+    assert_eq!(
+        test.state_of(ids[4]),
+        TorrentState::Waiting,
+        "two still run, as many as it says"
+    );
+    test.engine
+        .set(ids[2], |status| status.phase = EnginePhase::Complete);
+    test.torrents.tick(Instant::now());
+    assert_eq!(test.state_of(ids[4]), TorrentState::Downloading);
+}
+
+#[test]
+fn limits_out_of_their_range_are_refused() {
+    let test = Test::new();
+    let options = test.torrents.options();
+    for (wrong, setting) in [
+        (
+            TorrentOptions {
+                downloads_at_once: 0,
+                ..options.clone()
+            },
+            "downloadsAtOnce",
+        ),
+        (
+            TorrentOptions {
+                downloads_at_once: 11,
+                ..options.clone()
+            },
+            "downloadsAtOnce",
+        ),
+        (
+            TorrentOptions {
+                peers_per_torrent: Some(1),
+                ..options.clone()
+            },
+            "peersPerTorrent",
+        ),
+        (
+            TorrentOptions {
+                peers_per_torrent: Some(1001),
+                ..options.clone()
+            },
+            "peersPerTorrent",
+        ),
+    ] {
+        let refused = test.torrents.save_options(wrong.clone());
+        assert!(
+            matches!(
+                refused,
+                Err(DownloadError::InvalidTorrentSetting { setting: ref named }) if named == setting
+            ),
+            "{wrong:?}: {refused:?}"
+        );
+    }
+    assert_eq!(test.torrents.options(), options, "nothing changed");
 }

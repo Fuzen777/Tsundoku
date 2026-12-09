@@ -63,6 +63,13 @@ pub struct TorrentSettings {
     pub seeding: SeedingSettings,
     /// In bytes a second, for every torrent together; `None` for no limit.
     pub upload_limit: Option<u64>,
+    pub download_limit: Option<u64>,
+    /// How many torrents download at once, from 1 to `MOST_TORRENTS_AT_ONCE`; the others wait in line. Seeds don't
+    /// count.
+    pub downloads_at_once: u32,
+    /// The most peers each torrent connects to, from `FEWEST_PEERS_PER_TORRENT` to `MOST_PEERS_PER_TORRENT`; `None`
+    /// for the engine's own.
+    pub peers_per_torrent: Option<u32>,
     /// Asks the router to forward the port (UPnP and NAT-PMP).
     pub port_forwarding: bool,
     /// Finds peers through the DHT; a private torrent never does.
@@ -74,13 +81,17 @@ pub struct TorrentSettings {
 }
 
 impl Default for TorrentSettings {
-    /// The plan's starting values, so nobody's torrents behave differently after an update: no limit, the port
-    /// forwarded, the DHT and local discovery on, encryption allowed but not required.
+    /// The plan's starting values, so nobody's torrents behave differently after an update: no speed limits, 3
+    /// torrents downloading at once, the engine's own peer limits, the port forwarded, the DHT and local discovery on,
+    /// encryption allowed but not required.
     fn default() -> Self {
         Self {
             port: None,
             seeding: SeedingSettings::default(),
             upload_limit: None,
+            download_limit: None,
+            downloads_at_once: 3,
+            peers_per_torrent: None,
             port_forwarding: true,
             dht: true,
             local_discovery: true,
@@ -92,6 +103,13 @@ impl Default for TorrentSettings {
 /// The lowest port Settings → Torrents takes: those below are the system's.
 pub const LOWEST_TORRENT_PORT: u16 = 1024;
 
+/// The most torrents Settings → Torrents lets download at once.
+pub const MOST_TORRENTS_AT_ONCE: u32 = 10;
+
+/// The fewest and the most peers per torrent Settings → Torrents takes: libtorrent needs 2 at least.
+pub const FEWEST_PEERS_PER_TORRENT: u32 = 2;
+pub const MOST_PEERS_PER_TORRENT: u32 = 1000;
+
 /// A value Settings → Torrents refuses, by the setting's name in `TorrentOptions`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidTorrentSetting(pub &'static str);
@@ -102,6 +120,9 @@ impl TorrentSettings {
         TorrentOptions {
             seeding: self.seeding.clone(),
             upload_limit: self.upload_limit,
+            download_limit: self.download_limit,
+            downloads_at_once: self.downloads_at_once,
+            peers_per_torrent: self.peers_per_torrent,
             port,
             port_forwarding: self.port_forwarding,
             dht: self.dht,
@@ -111,10 +132,19 @@ impl TorrentSettings {
     }
 
     /// Takes what Settings → Torrents saves: a ratio and a time of at least one hundredth and one minute, a limit of 0
-    /// as none. A port below `LOWEST_TORRENT_PORT` is refused, changing nothing.
+    /// as none. A port below `LOWEST_TORRENT_PORT`, torrents at once or peers per torrent out of their range are
+    /// refused, changing nothing.
     pub fn apply(&mut self, options: TorrentOptions) -> Result<(), InvalidTorrentSetting> {
         if options.port < LOWEST_TORRENT_PORT {
             return Err(InvalidTorrentSetting("port"));
+        }
+        if !(1..=MOST_TORRENTS_AT_ONCE).contains(&options.downloads_at_once) {
+            return Err(InvalidTorrentSetting("downloadsAtOnce"));
+        }
+        if options.peers_per_torrent.is_some_and(|peers| {
+            !(FEWEST_PEERS_PER_TORRENT..=MOST_PEERS_PER_TORRENT).contains(&peers)
+        }) {
+            return Err(InvalidTorrentSetting("peersPerTorrent"));
         }
         self.seeding = SeedingSettings {
             until: options.seeding.until,
@@ -122,6 +152,9 @@ impl TorrentSettings {
             minutes: options.seeding.minutes.max(1),
         };
         self.upload_limit = options.upload_limit.filter(|limit| *limit > 0);
+        self.download_limit = options.download_limit.filter(|limit| *limit > 0);
+        self.downloads_at_once = options.downloads_at_once;
+        self.peers_per_torrent = options.peers_per_torrent;
         self.port = Some(options.port);
         self.port_forwarding = options.port_forwarding;
         self.dht = options.dht;
@@ -140,6 +173,12 @@ pub struct TorrentOptions {
     /// In bytes a second, for every torrent together; `None` for no limit.
     #[ts(type = "number | null")]
     pub upload_limit: Option<u64>,
+    #[ts(type = "number | null")]
+    pub download_limit: Option<u64>,
+    /// From 1 to `MOST_TORRENTS_AT_ONCE`.
+    pub downloads_at_once: u32,
+    /// From `FEWEST_PEERS_PER_TORRENT` to `MOST_PEERS_PER_TORRENT`; `None` for the engine's own.
+    pub peers_per_torrent: Option<u32>,
     /// The port peers reach the engine on, from `LOWEST_TORRENT_PORT` to 65535.
     pub port: u16,
     pub port_forwarding: bool,

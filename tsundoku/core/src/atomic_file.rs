@@ -3,9 +3,14 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Tells apart the temporary files of writes happening at once.
+static WRITES: AtomicU64 = AtomicU64::new(0);
 
 /// Writes `contents` to a temporary file beside `path`, then renames it over `path`, so a crash mid-write leaves the
-/// old file whole. Creates the folder if needed.
+/// old file whole. Creates the folder if needed. Each write has a temporary file of its own, so two writing the same
+/// file at once (two threads keeping the same torrent's metadata) both succeed, the last one's contents staying.
 pub fn write_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
     let folder = path
         .parent()
@@ -13,7 +18,11 @@ pub fn write_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
     fs::create_dir_all(folder)?;
 
     let mut temporary_name = path.file_name().unwrap_or_default().to_os_string();
-    temporary_name.push(".tmp");
+    temporary_name.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        WRITES.fetch_add(1, Ordering::Relaxed)
+    ));
     let temporary_path = folder.join(temporary_name);
 
     let written = File::create(&temporary_path).and_then(|mut file| {
@@ -46,5 +55,32 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names, ["file.txt"]);
+    }
+
+    #[test]
+    fn writes_of_the_same_file_at_once_all_succeed() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("same.torrent");
+        let writers: Vec<_> = (0..8u8)
+            .map(|writer| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    (0..20).all(|_| write_atomically(&path, &[writer; 64]).is_ok())
+                })
+            })
+            .collect();
+        for writer in writers {
+            assert!(writer.join().unwrap(), "every write succeeded");
+        }
+        let kept = fs::read(&path).unwrap();
+        assert!(
+            kept.len() == 64 && kept.iter().all(|byte| *byte == kept[0]),
+            "one writer's whole"
+        );
+        assert_eq!(
+            fs::read_dir(folder.path()).unwrap().count(),
+            1,
+            "no temporary file left"
+        );
     }
 }

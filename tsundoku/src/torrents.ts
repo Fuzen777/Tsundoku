@@ -290,14 +290,14 @@ export function parseHoursField(text: string): number | null {
   return value === null ? null : Math.max(1, Math.round(value * 60))
 }
 
-/** An upload limit in bytes a second as Settings → Torrents shows it, in KB/s, empty for none. */
-export function uploadLimitField(bytes: number | null): string {
+/** A speed limit in bytes a second as Settings → Torrents shows it, in KB/s, empty for none. */
+export function speedLimitField(bytes: number | null): string {
   return bytes === null ? "" : String(Math.round(bytes / 1024))
 }
 
-/** An upload limit typed in Settings → Torrents, in KB/s: its bytes a second, `none` when empty or 0, or null for
+/** A speed limit typed in Settings → Torrents, in KB/s: its bytes a second, `none` when empty or 0, or null for
  * anything else. */
-export function parseUploadLimitField(text: string): number | "none" | null {
+export function parseSpeedLimitField(text: string): number | "none" | null {
   if (text.trim() === "" || Number(text.trim()) === 0) return "none"
   const value = numberTyped(text)
   return value === null ? null : Math.round(value * 1024)
@@ -305,6 +305,29 @@ export function parseUploadLimitField(text: string): number | "none" | null {
 
 /** The lowest port Settings → Torrents takes (`LOWEST_TORRENT_PORT` in the core). */
 const LOWEST_PORT = 1024
+
+/** The fewest and the most peers per torrent Settings → Torrents takes (`FEWEST_PEERS_PER_TORRENT` and
+ * `MOST_PEERS_PER_TORRENT` in the core). */
+const FEWEST_PEERS = 2
+const MOST_PEERS = 1000
+
+/** The most torrents downloading at once Settings → Torrents offers (`MOST_TORRENTS_AT_ONCE` in the core). */
+export const MOST_TORRENTS_AT_ONCE = 10
+
+/** Most Peers per Torrent as Settings → Torrents shows it, empty for the engine's own. */
+export function peersField(peers: number | null): string {
+  return peers === null ? "" : String(peers)
+}
+
+/** Most Peers per Torrent typed in Settings → Torrents: `engine` when empty, else a whole number from 2 to 1000, or
+ * null for anything else. */
+export function parsePeersField(text: string): number | "engine" | null {
+  const trimmed = text.trim()
+  if (trimmed === "") return "engine"
+  if (!/^\d+$/.test(trimmed)) return null
+  const peers = Number(trimmed)
+  return peers >= FEWEST_PEERS && peers <= MOST_PEERS ? peers : null
+}
 
 /** A port typed in Settings → Torrents; null for anything but a whole number from 1024 to 65535. */
 export function parsePortField(text: string): number | null {
