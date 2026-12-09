@@ -522,6 +522,7 @@ function torrentStandIn(id: number, hash: string, fields: Partial<Torrent> = {})
     addedAt: Math.floor(Date.now() / 1000) - id * 60,
     finishedAt: null,
     lastDownload: null,
+    startWhenRead: false,
     unpacking: false,
     unpackProblem: null,
     copied: false,

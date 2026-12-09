@@ -2,6 +2,14 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.58 · 2026-12-09
+
+### Added
+
+- **Rules for torrents**: Kind has Torrent, and a new Tracker condition looks at each of a torrent's trackers, by its address or its site (tracker.example.org): Is Not and Doesn't Contain mean none of them does. In a folder, `{tracker}` is its first tracker's site (No Tracker without one), and `{kind}` and `{preset}` give Torrents.
+- **Start while a magnet link is read**: Start on a torrent still looking for peers says "Starts once its file list is read", and starts it as soon as it is.
+- **Download Right Away for magnet links**: one copied while Watch Clipboard is on, or sent by the clipboard shortcut, starts by itself once read when Download Right Away says so (a rule's, else Settings → Adding Links'). One the history has waits instead, saying when it was downloaded.
+
 ## 0.2.57 · 2026-12-09
 
 ### Added

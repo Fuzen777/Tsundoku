@@ -17,7 +17,7 @@ use crate::downloads::DownloadError;
 
 /// The columns `load` reads, in `entry_of`'s order.
 const COLUMNS: &str = "id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at, \
-    origin, trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id";
+    origin, trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id, start_when_read";
 
 pub(crate) struct TorrentStore {
     database: Arc<Database>,
@@ -67,7 +67,8 @@ impl TorrentStore {
             .execute(
                 "UPDATE torrents SET name = ?2, state = ?3, problem = ?4, files = ?5, private = ?6, folder = ?7,
                     rule = ?8, v1_hash = ?9, v2_hash = ?10, trackers = ?11, download_folder = ?12, done = ?13,
-                    downloaded = ?14, uploaded = ?15, queued_at = ?16, finished_at = ?17, history_id = ?18
+                    downloaded = ?14, uploaded = ?15, queued_at = ?16, finished_at = ?17, history_id = ?18,
+                    start_when_read = ?19
                 WHERE id = ?1",
                 params![
                     entry.id,
@@ -88,6 +89,7 @@ impl TorrentStore {
                     entry.queued_at,
                     entry.finished_at,
                     entry.history_id,
+                    entry.start_when_read,
                 ],
             )
             .map_err(storage_error)?;
@@ -174,6 +176,7 @@ fn entry_of(row: &Row<'_>) -> rusqlite::Result<Entry> {
         queued_at: row.get(18)?,
         finished_at: row.get(19)?,
         history_id: row.get(20)?,
+        start_when_read: row.get(21)?,
     })
 }
 
@@ -182,8 +185,9 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
         .query_row(
             "INSERT INTO torrents
                 (id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at, origin,
-                trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+                trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id,
+                start_when_read)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
             RETURNING id",
             params![
                 (entry.id != 0).then_some(entry.id),
@@ -207,6 +211,7 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
                 entry.queued_at,
                 entry.finished_at,
                 entry.history_id,
+                entry.start_when_read,
             ],
             |row| row.get(0),
         )
@@ -227,13 +232,15 @@ fn state_name(state: TorrentState) -> &'static str {
     }
 }
 
-/// Where a torrent came from, in the `origin` column: 0 added in the window, 1 copied, 2 a .torrent file.
+/// Where a torrent came from, in the `origin` column: 0 added in the window, 1 copied, 2 a .torrent file, 3 sent by
+/// the clipboard shortcut (which a version before 0.2.58 reads as added).
 impl ToSql for Origin {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         Ok(ToSqlOutput::from(match self {
             Self::Added => 0_i64,
             Self::Copied => 1,
             Self::File => 2,
+            Self::Sent => 3,
         }))
     }
 }
@@ -243,6 +250,7 @@ impl FromSql for Origin {
         Ok(match i64::column_result(value)? {
             1 => Self::Copied,
             2 => Self::File,
+            3 => Self::Sent,
             _ => Self::Added,
         })
     }

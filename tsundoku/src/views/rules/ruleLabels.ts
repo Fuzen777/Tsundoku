@@ -33,13 +33,23 @@ export const FOLDER_PLACEHOLDERS = [
   "added",
   "tags",
   "pages",
+  "tracker",
 ] as const
 
 /** The most groups a rule's folder can take from its pattern, as `{1}` to `{9}`. */
 const MOST_CAPTURED_GROUPS = 9
 
-export const RULE_FIELDS: readonly RuleField[] = ["site", "uploader", "title", "link", "tags", "kind", "preset"]
-export const DOWNLOAD_KINDS: readonly DownloadKind[] = ["video", "audio", "post", "file"]
+export const RULE_FIELDS: readonly RuleField[] = [
+  "site",
+  "uploader",
+  "title",
+  "link",
+  "tags",
+  "tracker",
+  "kind",
+  "preset",
+]
+export const DOWNLOAD_KINDS: readonly DownloadKind[] = ["video", "audio", "post", "file", "torrent"]
 
 /** The comparisons that fit a field: a kind or a preset is picked from a list, so it's either equal or not. Text can
  * also be matched with a pattern. */
@@ -127,6 +137,7 @@ export function newCondition(field: RuleField, defaultPresetId: string): RuleCon
     case "site":
     case "uploader":
     case "tags":
+    case "tracker":
       return { field, operator: "is", value: "", caseSensitive: false, join: "all" }
   }
 }
@@ -238,6 +249,9 @@ function describeComparison({ field, operator, value }: RuleCondition, presets: 
   if (field === "kind") {
     const kind = isDownloadKind(value) ? sentence.kinds[value] : value
     return sentence.kind(operator === "isNot" || operator === "doesNotContain", kind)
+  }
+  if (field === "tracker") {
+    return `${sentence.trackerOperators[operator]} ${sentence.quoted(value)}`
   }
   if (field === "tags") {
     if (operator === "is" || operator === "isNot") {

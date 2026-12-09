@@ -836,6 +836,24 @@ fn a_copied_link_is_read_by_itself_and_announced() {
     });
 }
 
+/// A rule as `the_folder_follows_the_rules` makes one: a site condition and a folder.
+fn the_folder_rule() -> FolderRule {
+    FolderRule {
+        id: "torrents".to_owned(),
+        name: String::new(),
+        enabled: true,
+        manual: false,
+        conditions: Vec::new(),
+        join: ConditionJoin::All,
+        folder: "D:\\Torrents\\{title}".to_owned(),
+        file_name: String::new(),
+        missing_values: MissingValues::StandIn,
+        preset_id: None,
+        download_right_away: None,
+        unpack: None,
+    }
+}
+
 #[test]
 fn the_folder_follows_the_rules() {
     let test = Test::new();
@@ -1402,6 +1420,111 @@ fn a_magnet_links_trackers_are_kept_with_it() {
         "the link's, then the torrent's"
     );
     assert_eq!(test.reopened().list()[0].trackers, torrent.trackers);
+}
+
+#[test]
+fn start_pressed_while_its_file_list_is_read_starts_it_once_read() {
+    let test = Test::new();
+    test.engine.hold(UBUNTU);
+    test.torrents.add_magnets(&[magnet(UBUNTU)]).unwrap();
+    let id = test.only().id;
+    test.torrents.start(id).unwrap();
+    let reading = test.torrent(id);
+    assert_eq!(reading.state, TorrentState::GettingFileList);
+    assert!(reading.start_when_read, "remembered");
+    assert!(
+        test.reopened().list()[0].start_when_read,
+        "across a restart too"
+    );
+    test.engine.release(UBUNTU);
+    wait_until("it starts once read", || {
+        test.torrents
+            .list()
+            .iter()
+            .any(|torrent| torrent.id == id && torrent.state == TorrentState::Downloading)
+    });
+    assert!(!test.torrent(id).start_when_read);
+}
+
+#[test]
+fn download_right_away_starts_a_copied_or_sent_torrent_once_read() {
+    let test = Test::new();
+    // Off: a copied one waits to be started.
+    test.torrents.catch(&[magnet(&hash(1))]).unwrap();
+    let waits = test.only().id;
+    test.wait_for_state(waits, TorrentState::Ready);
+
+    test.settings
+        .update(|settings| settings.adding.download_right_away = true)
+        .unwrap();
+    test.torrents.catch(&[magnet(&hash(2))]).unwrap();
+    test.torrents.add_sent(&[magnet(&hash(3))]).unwrap();
+    test.torrents.add_magnets(&[magnet(&hash(4))]).unwrap();
+    let id_of = |hash: &str| {
+        test.torrents
+            .list()
+            .into_iter()
+            .find(|torrent| torrent.info_hash.as_deref() == Some(hash))
+            .unwrap()
+            .id
+    };
+    let (copied, sent, pasted) = (id_of(&hash(2)), id_of(&hash(3)), id_of(&hash(4)));
+    test.wait_for_state(copied, TorrentState::Downloading);
+    test.wait_for_state(sent, TorrentState::Downloading);
+    test.wait_for_state(pasted, TorrentState::Ready);
+    assert_eq!(
+        test.reopened()
+            .list()
+            .iter()
+            .find(|torrent| torrent.id == sent)
+            .map(|torrent| torrent.copied),
+        Some(false)
+    );
+
+    // A rule's word wins over Settings': off for torrents.
+    let mut no = FolderRule {
+        conditions: vec![RuleCondition {
+            field: RuleField::Kind,
+            operator: RuleOperator::Is,
+            value: "torrent".to_owned(),
+            case_sensitive: false,
+            join: ConditionJoin::All,
+        }],
+        download_right_away: Some(false),
+        ..the_folder_rule()
+    };
+    no.folder = String::new();
+    test.settings
+        .update(|settings| settings.rules.list.push(no))
+        .unwrap();
+    test.torrents.catch(&[magnet(&hash(5))]).unwrap();
+    test.wait_for_state(id_of(&hash(5)), TorrentState::Ready);
+}
+
+#[test]
+fn one_the_history_has_waits_to_be_started_whatever_says_so() {
+    let test = Test::new();
+    let (id, _) = finished_course(&test);
+    wait_until("it's in the history", || {
+        test.torrent(id).last_download.is_some()
+    });
+    wait_until("its finishing ends", || {
+        lock(&test.torrents.state).finishing.is_empty()
+    });
+    test.torrents.remove(&[id], false).unwrap();
+    test.settings
+        .update(|settings| settings.adding.download_right_away = true)
+        .unwrap();
+    test.torrents.catch(&[magnet(UBUNTU)]).unwrap();
+    let again = test.only().id;
+    let ready = test.wait_for_state(again, TorrentState::Ready);
+    assert!(ready.last_download.is_some());
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        test.state_of(again),
+        TorrentState::Ready,
+        "Download Again is the user's"
+    );
 }
 
 #[test]

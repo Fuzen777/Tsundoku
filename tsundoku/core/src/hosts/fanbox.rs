@@ -180,6 +180,7 @@ pub(crate) fn listed_video(item: &Value) -> Option<VideoInfo> {
             locked: item.get("isRestricted").and_then(Value::as_bool) == Some(true),
         }),
         links: Vec::new(),
+        trackers: Vec::new(),
         video_id: id,
     })
 }

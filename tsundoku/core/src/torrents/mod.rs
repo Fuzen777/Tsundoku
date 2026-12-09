@@ -147,6 +147,8 @@ pub struct Torrent {
     pub finished_at: Option<i64>,
     /// Its latest download in the history, once its files are known: the Downloaded Before warning.
     pub last_download: Option<PastDownload>,
+    /// Start was pressed while its file list was read: it starts once read.
+    pub start_when_read: bool,
     /// Finished, and its archives are being unpacked.
     pub unpacking: bool,
     /// Finished, but one of its archives couldn't be unpacked: why (`DownloadError::Unpack`).
@@ -229,6 +231,8 @@ struct Entry {
     finished_at: Option<i64>,
     /// Its download in the history, once a finished torrent is recorded there.
     history_id: Option<i64>,
+    /// Start was pressed while its file list was read: it starts once read.
+    start_when_read: bool,
 }
 
 impl Entry {
@@ -256,6 +260,7 @@ impl Entry {
             queued_at: None,
             finished_at: None,
             history_id: None,
+            start_when_read: false,
         }
     }
 
@@ -299,6 +304,8 @@ enum Origin {
     Copied,
     /// A .torrent file dropped on the window.
     File,
+    /// A magnet link the clipboard shortcut sent: started once read when Download Right Away says so, as a copied one.
+    Sent,
 }
 
 impl Origin {
@@ -308,6 +315,7 @@ impl Origin {
             Self::Added => "added",
             Self::Copied => "copied, caught by the clipboard watcher",
             Self::File => "dropped as a .torrent file",
+            Self::Sent => "sent by the clipboard shortcut",
         }
     }
 }
@@ -467,9 +475,16 @@ impl Torrents {
     }
 
     /// Adds magnet links copied in another app (the clipboard watcher), as `add_magnets` does. Once a file list is
-    /// read, the listener hears of it, to tell the user while the window is hidden.
+    /// read, the listener hears of it, to tell the user while the window is hidden, and it starts by itself when
+    /// Download Right Away says so (a rule's, else Settings').
     pub fn catch(&self, links: &[String]) -> Result<AddedTorrents, DownloadError> {
         self.insert_magnets(links, Origin::Copied)
+    }
+
+    /// Adds magnet links the clipboard shortcut sent, as `add_magnets` does; each starts by itself once read when
+    /// Download Right Away says so, as a copied one does.
+    pub fn add_sent(&self, links: &[String]) -> Result<AddedTorrents, DownloadError> {
+        self.insert_magnets(links, Origin::Sent)
     }
 
     /// Adds a .torrent file dropped on the window, read from its bytes without the network: ready at once, its
@@ -933,6 +948,7 @@ impl Torrents {
             ),
         }
         let mut announce = None;
+        let mut start_now = false;
         {
             let mut state = lock(&self.state);
             if state
@@ -1010,6 +1026,7 @@ impl Torrents {
                         if entry.origin == Origin::Copied {
                             announce = Some(entry.clone());
                         }
+                        start_now = self.starts_once_read(entry);
                     }
                     Err(error) => {
                         entry.state = TorrentState::NeedsAttention;
@@ -1026,6 +1043,12 @@ impl Torrents {
             let _ = self.store.update(entry);
         }
         self.notify();
+        if start_now && let Err(error) = self.start(turn.id) {
+            debug_log::write(
+                Area::Torrents,
+                format_args!("#{} couldn't start once read: {error}", turn.id),
+            );
+        }
         if let Some(entry) = announce {
             self.listener.copied_magnet_read(&self.present(Shown {
                 entry,
@@ -1080,10 +1103,41 @@ impl Torrents {
             added_at: entry.added_at,
             finished_at: entry.finished_at,
             last_download,
+            start_when_read: entry.start_when_read,
             unpacking,
             unpack_problem,
             copied: entry.origin == Origin::Copied,
         }
+    }
+
+    /// Whether a torrent whose file list was just read starts by itself: when Start was pressed meanwhile, or, for one
+    /// copied or sent by the clipboard shortcut, when Download Right Away says so (the last rule that does, else
+    /// Settings). Never one the history has: it waits, saying so, as a link in Pending does.
+    fn starts_once_read(&self, entry: &Entry) -> bool {
+        let Some(video) = video_of(entry) else {
+            return false;
+        };
+        if matches!(
+            self.history.last_download(&video.site, &video.video_id),
+            Ok(Some(_))
+        ) {
+            return false;
+        }
+        if entry.start_when_read {
+            return true;
+        }
+        if !matches!(entry.origin, Origin::Copied | Origin::Sent) {
+            return false;
+        }
+        let settings = self.settings.get();
+        rules::download_right_away(
+            &settings.rules.list,
+            &RuleSubject {
+                video: &video,
+                preset: None,
+            },
+        )
+        .unwrap_or(settings.adding.download_right_away)
     }
 
     /// A torrent downloaded before ticks only the files its downloads so far left out, as a shared folder's link does
@@ -1247,6 +1301,7 @@ fn video_of(entry: &Entry) -> Option<VideoInfo> {
         pixiv: None,
         fanbox: None,
         links: Vec::new(),
+        trackers: entry.trackers.clone(),
     })
 }
 

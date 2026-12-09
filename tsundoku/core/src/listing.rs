@@ -1428,6 +1428,7 @@ fn item_from_entry(entry: &Value, rough_dates: bool) -> Option<ListedItem> {
             pixiv: None,
             fanbox: None,
             links: Vec::new(),
+            trackers: Vec::new(),
         },
         approximate_date,
         last_download: None,

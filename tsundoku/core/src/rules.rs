@@ -187,6 +187,9 @@ pub enum RuleField {
     /// Its tags, each by its name or its English one (`VideoInfo::tags`). Is and Is Not take a list, one tag a line:
     /// the download has one of them, or none of them.
     Tags,
+    /// A torrent's trackers, each by its address or its site ("tracker.example.org"): any of them matches, and Is Not
+    /// or Doesn't Contain means none does. Anything but a torrent has none.
+    Tracker,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -203,7 +206,7 @@ pub enum RuleOperator {
     DoesNotMatch,
 }
 
-/// What a download is: a video or audio by its preset, a post of images, or a file host's files.
+/// What a download is: a video or audio by its preset, a post of images, a file host's files, or a torrent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -212,16 +215,18 @@ pub enum DownloadKind {
     Audio,
     Post,
     File,
+    Torrent,
 }
 
 impl DownloadKind {
-    /// As `{kind}` puts it in a folder: "Videos", "Audio", "Posts" or "Files".
+    /// As `{kind}` puts it in a folder: "Videos", "Audio", "Posts", "Files" or "Torrents".
     pub fn folder_name(self) -> &'static str {
         match self {
             Self::Video => "Videos",
             Self::Audio => "Audio",
             Self::Post => "Posts",
             Self::File => "Files",
+            Self::Torrent => "Torrents",
         }
     }
 
@@ -232,6 +237,7 @@ impl DownloadKind {
             Self::Audio => "audio",
             Self::Post => "post",
             Self::File => "file",
+            Self::Torrent => "torrent",
         }
     }
 }
@@ -471,7 +477,9 @@ pub struct RuleSubject<'a> {
 
 impl RuleSubject<'_> {
     pub fn kind(&self) -> DownloadKind {
-        if self.video.post.is_some() {
+        if self.video.site == crate::torrents::SITE {
+            DownloadKind::Torrent
+        } else if self.video.post.is_some() {
             DownloadKind::Post
         } else if self.video.files.is_some() {
             DownloadKind::File
@@ -510,8 +518,29 @@ impl RuleSubject<'_> {
                 .iter()
                 .flat_map(|tag| std::iter::once(tag.name.as_str()).chain(tag.english.as_deref()))
                 .collect(),
+            RuleField::Tracker => video
+                .trackers
+                .iter()
+                .flat_map(|tracker| std::iter::once(tracker.as_str()).chain(tracker_site(tracker)))
+                .collect(),
         }
     }
+}
+
+/// A tracker's site, as `{tracker}` gives it and a Tracker condition matches it: its address's host without its port
+/// ("tracker.example.org" for "udp://tracker.example.org:1337/announce"). `None` for an address that has none.
+pub fn tracker_site(tracker: &str) -> Option<&str> {
+    let after_scheme = tracker.split_once("://").map_or(tracker, |(_, rest)| rest);
+    let authority = after_scheme.split(['/', '?', '#']).next()?;
+    let host_and_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = if let Some(bracketed) = host_and_port.strip_prefix('[') {
+        bracketed.split_once(']').map(|(host, _)| host)?
+    } else {
+        host_and_port.split(':').next()?
+    };
+    (!host.is_empty()).then_some(host)
 }
 
 impl FolderRule {
@@ -1232,6 +1261,14 @@ fn placeholder_value(
         ),
         "series" => (pixiv.and_then(|pixiv| pixiv.series.as_deref()), "No Series"),
         "pages" => (pages.as_deref(), "Unknown"),
+        // A torrent's first tracker's site; anything else has none.
+        "tracker" => (
+            video
+                .trackers
+                .first()
+                .and_then(|tracker| tracker_site(tracker)),
+            "No Tracker",
+        ),
         "tag" => (fill_in.tag.as_ref()?.as_deref(), "Unknown"),
         other => {
             let [digit @ b'1'..=b'9'] = other.as_bytes() else {
@@ -1419,6 +1456,7 @@ mod tests {
             pixiv: None,
             fanbox: None,
             links: Vec::new(),
+            trackers: Vec::new(),
         }
     }
 
@@ -1455,6 +1493,136 @@ mod tests {
             }),
             ..video()
         }
+    }
+
+    /// A torrent of three files, as `torrents` describes one, with these trackers.
+    fn torrent(trackers: &[&str]) -> VideoInfo {
+        VideoInfo {
+            site: crate::torrents::SITE.to_owned(),
+            site_name: crate::torrents::SITE_NAME.to_owned(),
+            video_id: "e4f19cf636409b72571766c2ae89c98fc21a109d".to_owned(),
+            url: "magnet:?xt=urn:btih:e4f19cf636409b72571766c2ae89c98fc21a109d".to_owned(),
+            title: "Ubuntu Server".to_owned(),
+            uploader: None,
+            duration_seconds: None,
+            best_height: None,
+            files: Some(FileContents {
+                count: 3,
+                bytes: 2048,
+            }),
+            trackers: trackers
+                .iter()
+                .map(|tracker| (*tracker).to_owned())
+                .collect(),
+            ..video()
+        }
+    }
+
+    #[test]
+    fn a_torrent_is_a_kind_of_its_own_with_its_tracker_in_reach() {
+        let ubuntu = torrent(&[
+            "https://torrent.ubuntu.com/announce",
+            "udp://[2001:db8::1]:6969/announce",
+        ]);
+        let subject = RuleSubject {
+            video: &ubuntu,
+            preset: None,
+        };
+        assert_eq!(subject.kind(), DownloadKind::Torrent);
+        assert!(condition(RuleField::Kind, RuleOperator::Is, "torrent").matches(&subject));
+        assert!(!condition(RuleField::Kind, RuleOperator::Is, "file").matches(&subject));
+        let today = "2026-12-09";
+        let folder = |template: &str| {
+            destination_on(
+                &[rule(Vec::new(), template)],
+                &subject,
+                None,
+                Path::new(r"D:\Downloads"),
+                today,
+            )
+            .folder
+        };
+        assert_eq!(
+            folder(r"D:\T\{kind}\{tracker}\{site}\{title}\{id}\{pages}\{added}"),
+            r"D:\T\Torrents\torrent.ubuntu.com\Torrent\Ubuntu Server\e4f19cf636409b72571766c2ae89c98fc21a109d\3\2026-12-09"
+        );
+
+        // A Tracker condition looks at every tracker, by its address or its site.
+        let is = |value: &str| condition(RuleField::Tracker, RuleOperator::Is, value);
+        assert!(is("torrent.ubuntu.com").matches(&subject));
+        assert!(
+            is("2001:db8::1").matches(&subject),
+            "the second tracker counts too"
+        );
+        assert!(is("https://torrent.ubuntu.com/announce").matches(&subject));
+        assert!(!is("ubuntu.com").matches(&subject));
+        assert!(condition(RuleField::Tracker, RuleOperator::Contains, "ubuntu").matches(&subject));
+        assert!(condition(RuleField::Tracker, RuleOperator::Matches, r"^udp://").matches(&subject));
+        assert!(
+            !condition(
+                RuleField::Tracker,
+                RuleOperator::IsNot,
+                "torrent.ubuntu.com"
+            )
+            .matches(&subject),
+            "Is Not: none of them is"
+        );
+
+        // Without trackers (DHT only), and anything but a torrent: No Tracker, and no Tracker condition matches.
+        let dht_only = torrent(&[]);
+        let trackerless = RuleSubject {
+            video: &dht_only,
+            preset: None,
+        };
+        assert_eq!(
+            destination_on(
+                &[rule(Vec::new(), r"D:\T\{tracker}")],
+                &trackerless,
+                None,
+                Path::new(r"D:\Downloads"),
+                today,
+            )
+            .folder,
+            r"D:\T\No Tracker"
+        );
+        assert!(!condition(RuleField::Tracker, RuleOperator::Contains, "").matches(&trackerless));
+        let mega = mega_file();
+        assert!(
+            condition(
+                RuleField::Tracker,
+                RuleOperator::IsNot,
+                "torrent.ubuntu.com"
+            )
+            .matches(&RuleSubject {
+                video: &mega,
+                preset: None
+            })
+        );
+    }
+
+    #[test]
+    fn a_trackers_site_is_its_host_without_its_port() {
+        assert_eq!(
+            tracker_site("udp://tracker.opentrackr.org:1337/announce"),
+            Some("tracker.opentrackr.org")
+        );
+        assert_eq!(
+            tracker_site("https://torrent.ubuntu.com/announce?passkey=x"),
+            Some("torrent.ubuntu.com")
+        );
+        assert_eq!(
+            tracker_site("http://user@tracker.example.org/a"),
+            Some("tracker.example.org")
+        );
+        assert_eq!(
+            tracker_site("udp://[2001:db8::1]:6969"),
+            Some("2001:db8::1")
+        );
+        assert_eq!(
+            tracker_site("tracker.example.org:80"),
+            Some("tracker.example.org")
+        );
+        assert_eq!(tracker_site("udp://:80"), None);
     }
 
     fn preset(id: &str) -> Preset {

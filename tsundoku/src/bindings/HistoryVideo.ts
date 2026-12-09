@@ -95,4 +95,8 @@ fanbox?: FanboxDetails,
  * The links inside a post (a Patreon post's: `patreon::post_links`), which go to Pending once it's downloaded
  * (`post_links`). Empty anywhere else.
  */
-links?: Array<string>, };
+links?: Array<string>, 
+/**
+ * A torrent's trackers (`torrents`), for the rules' Tracker condition and `{tracker}`. Empty anywhere else.
+ */
+trackers?: Array<string>, };

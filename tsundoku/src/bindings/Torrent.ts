@@ -88,6 +88,10 @@ finishedAt: number | null,
  */
 lastDownload: PastDownload | null, 
 /**
+ * Start was pressed while its file list was read: it starts once read.
+ */
+startWhenRead: boolean, 
+/**
  * Finished, and its archives are being unpacked.
  */
 unpacking: boolean, 

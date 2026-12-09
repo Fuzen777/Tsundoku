@@ -257,6 +257,18 @@ impl Torrents {
         {
             let mut state = lock(&self.state);
             let entry = find(&mut state.entries, id)?;
+            // Pressed while its file list is read: it starts once read.
+            if entry.state == TorrentState::GettingFileList {
+                entry.start_when_read = true;
+                self.store.update(entry)?;
+                debug_log::write(
+                    Area::Torrents,
+                    format_args!("#{id} {} to start once read", shown_name(entry)),
+                );
+                drop(state);
+                self.notify();
+                return Ok(());
+            }
             if entry.state != TorrentState::Ready {
                 return Err(DownloadError::WrongState);
             }
@@ -275,6 +287,7 @@ impl Torrents {
                 format_args!("#{id} {} started, into {folder}", shown_name(entry)),
             );
             entry.download_folder = Some(folder);
+            entry.start_when_read = false;
             entry.state = TorrentState::Waiting;
             entry.queued_at = Some(milliseconds_since_epoch());
             entry.problem = None;

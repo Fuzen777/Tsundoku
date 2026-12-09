@@ -337,6 +337,7 @@ fn video(id: &str) -> VideoInfo {
         pixiv: None,
         fanbox: None,
         links: Vec::new(),
+        trackers: Vec::new(),
     }
 }
 

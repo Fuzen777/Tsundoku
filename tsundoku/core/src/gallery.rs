@@ -586,6 +586,7 @@ fn video_of(found: &PostMessages, link: &str) -> Result<VideoInfo, PreviewError>
         pixiv: pixiv_details(post),
         fanbox: None,
         links: Vec::new(),
+        trackers: Vec::new(),
     })
 }
 

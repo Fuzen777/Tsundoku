@@ -125,3 +125,28 @@ describe("shownFolder", () => {
     expect(shownFolder("\\\\nas\\media", "C:\\Downloads\\Tsundoku")).toBe("\\\\nas\\media")
   })
 })
+
+describe("a torrent's rules", () => {
+  const tracker = (operator: RuleCondition["operator"], value: string): RuleCondition => ({
+    field: "tracker",
+    operator,
+    value,
+    caseSensitive: false,
+    join: "all",
+  })
+
+  it("say a Tracker condition looks at each of its trackers", () => {
+    expect(describeConditions([tracker("is", "torrent.ubuntu.com")], [])).toBe(
+      "When a tracker is “torrent.ubuntu.com”",
+    )
+    expect(describeConditions([tracker("doesNotContain", "private")], [])).toBe(
+      "When no tracker contains “private”",
+    )
+  })
+
+  it("name the Torrent kind", () => {
+    expect(
+      describeConditions([{ ...tracker("is", "torrent"), field: "kind" }, tracker("matches", "^udp")], []),
+    ).toBe("When it's a torrent AND a tracker matches “^udp”")
+  })
+})

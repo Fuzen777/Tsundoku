@@ -323,6 +323,7 @@ mod tests {
             pixiv: None,
             fanbox: None,
             links: Vec::new(),
+            trackers: Vec::new(),
         }
     }
 

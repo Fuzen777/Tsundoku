@@ -83,6 +83,9 @@ pub struct VideoInfo {
     /// (`post_links`). Empty anywhere else.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<String>,
+    /// A torrent's trackers (`torrents`), for the rules' Tracker condition and `{tracker}`. Empty anywhere else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trackers: Vec<String>,
 }
 
 /// A Fanbox post's plan.
@@ -944,6 +947,7 @@ pub(crate) fn parse_info(json: &str) -> Result<VideoInfo, PreviewError> {
         pixiv: None,
         fanbox: None,
         links: Vec::new(),
+        trackers: Vec::new(),
         tags: tags_from(
             info.tags
                 .unwrap_or_default()

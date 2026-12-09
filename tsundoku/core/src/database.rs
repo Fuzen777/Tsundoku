@@ -277,6 +277,9 @@ const MIGRATIONS: &[&str] = &[
     // 29: `history_id`, a finished torrent's download in the history once recorded (torrents/finishing.rs): one that
     // finished as the app closed, before its entry was made, gets it at the next start.
     "ALTER TABLE torrents ADD COLUMN history_id INTEGER;",
+    // 30: `start_when_read`, Start pressed while a magnet link's file list was read (torrents): it starts once read.
+    // `origin` gains 3, sent by the clipboard shortcut.
+    "ALTER TABLE torrents ADD COLUMN start_when_read INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub struct Database {

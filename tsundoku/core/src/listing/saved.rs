@@ -295,6 +295,7 @@ mod tests {
                 pixiv: None,
                 fanbox: None,
                 links: Vec::new(),
+                trackers: Vec::new(),
             },
             approximate_date: None,
             last_download: None,

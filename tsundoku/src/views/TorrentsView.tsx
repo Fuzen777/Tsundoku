@@ -204,7 +204,10 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
         {reading ? (
           <p className="flex items-center gap-1.5 text-xs text-fg-secondary tabular-nums">
             {torrent.readingSince !== null && <Loader2 size={12} className="shrink-0 animate-spin" />}
-            {readingStatus(torrent.readingSince, now)}
+            {joinDetails([
+              readingStatus(torrent.readingSince, now),
+              torrent.startWhenRead && strings.torrents.startsWhenRead,
+            ])}
           </p>
         ) : started ? (
           <p className="truncate text-xs text-fg-secondary tabular-nums">
@@ -261,7 +264,7 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
             onClick={() => setShowsFiles((shown) => !shown)}
           />
         )}
-        {torrent.state === "ready" && (
+        {(torrent.state === "ready" || (reading && !torrent.startWhenRead)) && (
           <IconButton
             label={torrent.lastDownload ? strings.torrents.downloadAgain : strings.torrents.start}
             icon={Download}

@@ -273,6 +273,10 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 **90. A finished torrent's notification** · 0.2.57 · Claude saw a torrent finish into the history and its archive unpacked beside it in a test copy on this PC, but not the notification, which only shows with the window out of the way
 - [ ] With Tsundoku's window minimized, let a torrent finish → the notification for downloads finished counts it, as it does a download.
 
+**91. Magnet links that download right away** · 0.2.58 · Claude tried the rules' Tracker condition, `{tracker}` and the Torrent kind in a test copy on this PC, but couldn't copy to your clipboard
+- [ ] With Watch Clipboard on and Settings → Adding Links → Download Right Away on, copy Ubuntu's magnet link from 87 → once its file list is read, it starts downloading by itself. Stop it, then Remove and Delete Files under More Actions (it's 2.9 GB).
+- [ ] Do the same with the Clipboard Shortcut (Watch Clipboard off) → it starts too. With Download Right Away off, either only reads it.
+
 ## Waiting and Retrying
 
 **70. 1fichier** · 0.1.114

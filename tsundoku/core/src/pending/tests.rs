@@ -418,6 +418,7 @@ fn video_at(link: &str) -> VideoInfo {
         pixiv: None,
         fanbox: None,
         links: Vec::new(),
+        trackers: Vec::new(),
     }
 }
 

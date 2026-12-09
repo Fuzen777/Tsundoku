@@ -280,6 +280,8 @@ export const strings = {
       trackerRefused: (message: string) => `Refused: ${message}`,
       trackerUnreachable: (message: string) => `Unreachable: ${message}`,
     },
+    /** Start pressed while its file list is read. */
+    startsWhenRead: "Starts once its file list is read",
     /** What a started torrent is doing, first on its line. */
     stages: {
       waiting: "Waiting",
@@ -559,6 +561,7 @@ export const strings = {
       audio: "Audio",
       post: "Posts",
       file: "Shared Files",
+      torrent: "Torrents",
     },
     dateRanges: {
       any: "Any Time",
@@ -1343,7 +1346,7 @@ export const strings = {
       ],
       missingValues: [
         "What a placeholder becomes when the download has no value for it, such as {account} on MediaFire, which has no accounts.",
-        "Write Unknown puts Unknown in its place in the folder (No Playlist for {playlist}, Posts or Files for {preset}), and the site in a file name's {account}.",
+        "Write Unknown puts Unknown in its place in the folder (No Playlist for {playlist}, No Tracker for {tracker}, Posts or Files for {preset}), and the site in a file name's {account}.",
         "Leave Out drops it with the separator before it, and a folder whose placeholders all have none, so {site}\\{account} saves in MediaFire. In a file name, {account} goes too. An unknown date or {1} is left out of a file name either way.",
       ],
       startAs: [
@@ -1374,7 +1377,7 @@ export const strings = {
     moveToAutomatic: "Move to Automatic Rules",
     emptyTitle: "No Rules",
     emptyBody:
-      "Add a rule to pick the folder, the preset, Download Right Away or unpacking for downloads by site, uploader, title, link, kind or preset.",
+      "Add a rule to pick the folder, the preset, Download Right Away or unpacking for downloads by site, uploader, title, link, tags, tracker, kind or preset.",
     otherwise: (folder: string) => `The download folder is ${folder}.`,
     changeDownloadFolder: "Change Download Folder",
     tester: {
@@ -1437,8 +1440,8 @@ export const strings = {
       playlist: "The playlist, channel or account you picked it from, or No Playlist.",
       title: "The download's title, or a shared file or folder's name, cut to 80 characters.",
       id: "The ID its site gives it, such as jNQXAC9IVRw.",
-      kind: "Videos, Audio, Posts or Files.",
-      preset: "The preset's name. Posts and shared files have none, so they get Posts or Files.",
+      kind: "Videos, Audio, Posts, Files or Torrents.",
+      preset: "The preset's name. Posts, shared files and torrents have none, so they get Posts, Files or Torrents.",
       year: "The year it was uploaded, such as 2026, or Unknown.",
       month: "The month it was uploaded, from 01 to 12, or Unknown.",
       date: "The day it was uploaded, as 2026-11-06, or Unknown.",
@@ -1446,6 +1449,7 @@ export const strings = {
       tags: "The download's tags as its site writes them, separated by commas, cut to 80 characters, or No Tags.",
       tag: "The tag your Tags condition found: the first of its list the download has, as you wrote it, else the download's own tag it found, or Unknown.",
       pages: "How many files a post or a shared folder holds (those it downloads), or Unknown for a video.",
+      tracker: "A torrent's first tracker's site, such as tracker.example.org, or No Tracker.",
       tagsJa: "A Pixiv work's tags as Pixiv writes them, in Japanese, separated by commas, or No Tags.",
       tagsEn: "A Pixiv work's tags by their English names where Pixiv gives them, in Japanese otherwise, or No Tags.",
       tagsBoth: "A Pixiv work's tags in Japanese, each with its English name in brackets where Pixiv gives one: 原神 (Genshin Impact).",
@@ -1490,6 +1494,7 @@ export const strings = {
       kind: "Kind",
       preset: "Preset",
       tags: "Tags",
+      tracker: "Tracker",
     },
     placeholders: {
       site: "Site Name",
@@ -1497,6 +1502,7 @@ export const strings = {
       title: "Words in the Title",
       link: "Part of the Link",
       tags: "Part of a Tag",
+      tracker: "Tracker's Site or Address",
       tagList: "Tags, Enter After Each",
       pattern: String.raw`Pattern, such as ^\[(.+?)\]`,
     },
@@ -1516,6 +1522,7 @@ export const strings = {
       audio: "Audio",
       post: "Post of Images",
       file: "Shared File",
+      torrent: "Torrent",
     },
     sentence: {
       every: "Every download",
@@ -1551,11 +1558,21 @@ export const strings = {
         matches: "a tag matches",
         doesNotMatch: "no tag matches",
       },
+      /** A Tracker condition, which looks at each of a torrent's trackers. */
+      trackerOperators: {
+        is: "a tracker is",
+        isNot: "no tracker is",
+        contains: "a tracker contains",
+        doesNotContain: "no tracker contains",
+        matches: "a tracker matches",
+        doesNotMatch: "no tracker matches",
+      },
       kinds: {
         video: "a video",
         audio: "audio",
         post: "a post of images",
         file: "a shared file",
+        torrent: "a torrent",
       },
       quoted: (value: string) => `“${value}”`,
     },
@@ -1731,7 +1748,7 @@ export const strings = {
     },
     downloadRightAway: "Download Right Away",
     downloadRightAwayHint:
-      "Links the clipboard watcher, the shortcut or your browser adds start downloading once they're read, with the default preset or the one a rule picks, instead of waiting in Pending. A rule can turn this on or off for the links it matches. A link that needs something from you first, such as signing in, still waits there, and so does one downloaded before.",
+      "Links the clipboard watcher, the shortcut or your browser adds start downloading once they're read, with the default preset or the one a rule picks, instead of waiting in Pending. A rule can turn this on or off for the links it matches. A link that needs something from you first, such as signing in, still waits there, and so does one downloaded before. Magnet links do the same in Torrents.",
     browserBookmark: "Send from Your Browser",
     browserBookmarkHint:
       "A bookmark that sends the page you're on to Pending in one click. Copy its address, add a new bookmark to your browser's toolbar (name it Send to Tsundoku, say) and paste the address as its URL. The first time, your browser asks whether to open Tsundoku.",

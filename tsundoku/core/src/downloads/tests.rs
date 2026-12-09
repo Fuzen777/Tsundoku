@@ -241,6 +241,7 @@ fn video(video_id: &str) -> VideoInfo {
         pixiv: None,
         fanbox: None,
         links: Vec::new(),
+        trackers: Vec::new(),
     }
 }
 
@@ -1365,6 +1366,7 @@ fn post(post_id: &str) -> VideoInfo {
         pixiv: None,
         fanbox: None,
         links: Vec::new(),
+        trackers: Vec::new(),
     }
 }
 

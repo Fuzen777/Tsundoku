@@ -48,6 +48,7 @@ function torrent(fields: Partial<Torrent> = {}): Torrent {
     addedAt: 0,
     finishedAt: null,
     lastDownload: null,
+    startWhenRead: false,
     unpacking: false,
     unpackProblem: null,
     copied: false,

@@ -581,7 +581,7 @@ fn add_magnets(app: &AppHandle, magnets: &[String]) {
         Area::Adding,
         format_args!("The clipboard shortcut sent {} magnet links", magnets.len()),
     );
-    match app.state::<Arc<Torrents>>().add_magnets(magnets) {
+    match app.state::<Arc<Torrents>>().add_sent(magnets) {
         Ok(added) if added.added > 0 => announce(
             app,
             text::ADDED_TO_TORRENTS,

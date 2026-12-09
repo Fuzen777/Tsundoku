@@ -1191,6 +1191,7 @@ fn video_from_row(row: &Row) -> rusqlite::Result<VideoInfo> {
         pixiv: None,
         fanbox: None,
         links: Vec::new(),
+        trackers: Vec::new(),
     })
 }
 
@@ -1494,6 +1495,7 @@ mod tests {
             pixiv: None,
             fanbox: None,
             links: Vec::new(),
+            trackers: Vec::new(),
         }
     }
 
