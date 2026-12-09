@@ -100,6 +100,11 @@ unpacking: boolean,
  */
 unpackProblem: DownloadError | null, 
 /**
+ * Its files changed since it last ran (a file gone, or of another size), so the engine checked them all again
+ * rather than go on from what it had kept: why, in the engine's words. While the app runs.
+ */
+filesChanged: string | null, 
+/**
  * A magnet link copied in another app and caught by the clipboard watcher.
  */
 copied: boolean, };

@@ -36,15 +36,15 @@ pub trait TorrentEngine: Send + Sync {
         cancel: &CancelToken,
     ) -> Result<TorrentContents, TorrentError>;
 
-    /// Starts downloading a torrent from its kept metadata, straight into its folder, taking only the files wanted.
-    /// It runs until paused or removed; the core follows it through `statuses`.
+    /// Starts downloading a torrent from its kept metadata, straight into its folder, taking only the files wanted, and
+    /// from its resume data when it has some: then it goes on from where it was without checking its files, unless they
+    /// changed since (`EngineStatus::files_changed`). It runs until paused or removed; the core follows it through
+    /// `statuses`.
     fn start(&self, job: &TorrentJob) -> Result<(), TorrentError>;
 
-    /// Pauses a torrent the engine has: nothing moves, and its data and its place in the session are kept.
+    /// Pauses a torrent the engine has: nothing moves, and its data and its place in the session are kept. It goes on
+    /// only once taken out (`remove`) and started again from its resume data.
     fn pause(&self, id: i64);
-
-    /// Lets a paused torrent go on.
-    fn resume(&self, id: i64);
 
     /// Takes a torrent out of the engine, with `delete_files` deleting what it downloaded, and returning only once
     /// that's done. Without it, its files stay as they are.
@@ -63,6 +63,11 @@ pub trait TorrentEngine: Send + Sync {
 
     /// The peers a torrent is connected to now; none for one the engine hasn't.
     fn peers(&self, id: i64) -> Vec<PeerStatus>;
+
+    /// Each torrent's resume data, as bytes the core keeps for `TorrentJob::resume_data`: which pieces it has, and the
+    /// blocks of those it's in the middle of, written to its files first. Waits for the answers, a few seconds at most.
+    /// With `changed_only`, a torrent that hasn't changed since its last gives none, as does one the engine hasn't.
+    fn resume_data(&self, ids: &[i64], changed_only: bool) -> Vec<(i64, Vec<u8>)>;
 
     /// Ends the session, telling the trackers: the app is closing. Nothing is read or downloaded after it.
     fn shut_down(&self);
@@ -117,6 +122,8 @@ pub struct TorrentJob {
     pub wanted: Vec<bool>,
     /// Its trackers, besides those its metadata names: a magnet link's.
     pub trackers: Vec<String>,
+    /// What the engine said of it when it last ran (`TorrentEngine::resume_data`), kept beside its metadata.
+    pub resume_data: Option<Vec<u8>>,
 }
 
 /// A torrent the engine has, as it is now.
@@ -140,10 +147,16 @@ pub struct EngineStatus {
     pub trackers: Vec<TrackerStatus>,
     /// Why it stopped, in the engine's words: a file it couldn't write, say.
     pub error: Option<String>,
+    /// Why the resume data it was started from didn't fit its files any more, in the engine's words (a file gone, or of
+    /// another size): it checks them all again instead.
+    pub files_changed: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EnginePhase {
+    /// Just handed over: the engine looks whether its resume data still fits its files, a moment. What it has isn't
+    /// known yet.
+    Starting,
     /// Its files on disk are checked against the torrent, `fraction` of them so far.
     Checking {
         fraction: f32,

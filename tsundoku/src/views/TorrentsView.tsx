@@ -249,6 +249,9 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
           />
         )}
         {hold && <StatusMessage tone="neutral" message={describeHold(hold)} />}
+        {torrent.filesChanged && (
+          <StatusMessage tone="warning" message={strings.torrents.filesChanged} detail={torrent.filesChanged} />
+        )}
         {torrent.state === "needsAttention" && torrent.problem && (
           <StatusMessage tone="danger" {...describeTorrentError(torrent.problem)} />
         )}

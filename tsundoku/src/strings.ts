@@ -282,6 +282,8 @@ export const strings = {
     },
     /** Start pressed while its file list is read. */
     startsWhenRead: "Starts once its file list is read",
+    /** Its files changed since it last ran (a file gone, or of another size): the engine's words are the detail. */
+    filesChanged: "Its files changed since it last ran, so they were checked again.",
     /** What a started torrent is doing, first on its line. */
     stages: {
       waiting: "Waiting",

@@ -569,6 +569,7 @@ mod tests {
             start_when_read: false,
             unpacking: false,
             unpack_problem: None,
+            files_changed: None,
             copied: false,
         }
     }

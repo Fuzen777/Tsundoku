@@ -5,7 +5,11 @@
 //! downloading, speeds, peers and time left. Nothing moving for a minute is Stalled, a wait rather than a failure;
 //! a tracker's refusal with nothing coming from elsewhere is a failure, in the tracker's own words. Stop pauses it,
 //! keeping its data; Resume puts it back in line. Once every file picked is complete it leaves the engine, Finished.
-//! One that was running when the app closed comes back stopped, and Resume lets the engine check its files first.
+//! One that was running when the app closed comes back stopped, and Resume goes on from where it was.
+//!
+//! What the engine says of a torrent (its resume data: the pieces it has, and the blocks of those it's in the middle of)
+//! is kept when it stops, finishes or leaves the engine, every minute while it runs, and for each one the engine has
+//! when the app closes: started from it, the engine goes on without checking its files, unless they changed since.
 //!
 //! The engine starts its session at the first read or the first start, with the port picked then and kept in
 //! settings.json, and keeps it until `shut_down`.
@@ -35,6 +39,10 @@ pub const STALLED_AFTER: Duration = Duration::from_secs(60);
 
 /// How often the engine is asked how its torrents are, while any runs or waits.
 pub const FOLLOW_EVERY: Duration = Duration::from_secs(1);
+
+/// How often a running torrent's resume data is kept, when anything changed: should the app end without closing (a
+/// crash), what it downloaded since is fetched again, nothing more.
+pub const RESUME_DATA_EVERY: Duration = Duration::from_secs(60);
 
 /// How long a torrent without room waits before its drive is looked at again, besides each time the line moves.
 const RECHECK_MS: i64 = 30_000;
@@ -161,15 +169,23 @@ impl Live {
         }
         let moved =
             status.downloaded > self.seen_downloaded || status.uploaded > self.seen_uploaded;
-        let checking = matches!(status.phase, EnginePhase::Checking { .. });
+        let checking = matches!(
+            status.phase,
+            EnginePhase::Checking { .. } | EnginePhase::Starting
+        );
         if moved || checking {
             self.last_moved = now;
         }
         self.seen_downloaded = status.downloaded;
         self.seen_uploaded = status.uploaded;
         self.trackers.clone_from(&status.trackers);
-        let done = status.done.min(wanted);
         let progress = &mut self.progress;
+        // While the engine looks at its resume data, what it has isn't known yet: it keeps what it had.
+        let done = if status.phase == EnginePhase::Starting {
+            progress.done
+        } else {
+            status.done.min(wanted)
+        };
         progress.done = done;
         progress.wanted = wanted;
         progress.checked = match status.phase {
@@ -298,7 +314,8 @@ impl Torrents {
         Ok(())
     }
 
-    /// Stop, for a torrent running or waiting in line: it's paused, keeping what it downloaded, and frees its turn.
+    /// Stop, for a torrent running or waiting in line: it's paused, keeping what it downloaded and its resume data, and
+    /// frees its turn. Returns once its resume data is kept.
     pub fn stop(&self, id: i64) -> Result<(), DownloadError> {
         let running = lock(&self.state)
             .entries
@@ -346,14 +363,18 @@ impl Torrents {
                 Area::Torrents,
                 format_args!("#{id} {} stopped", shown_name(entry)),
             );
+            state.resume_kept.remove(&id);
+        }
+        if running {
+            self.keep_resume_data(&[id], false);
         }
         self.schedule();
         self.notify();
         Ok(())
     }
 
-    /// Resume, for a torrent stopped: it goes back in line, and on from where it was. One stopped before the app last
-    /// closed has its files checked first.
+    /// Resume, for a torrent stopped: it goes back in line, and on from where it was, from what was kept when it
+    /// stopped; its files are checked again only if they changed meanwhile.
     pub fn resume(&self, id: i64) -> Result<(), DownloadError> {
         {
             let mut state = lock(&self.state);
@@ -454,7 +475,8 @@ impl Torrents {
     }
 
     /// The app is closing: reads stop (to be read again at the next start), what each running torrent downloaded is
-    /// kept (it comes back stopped), and the engine ends its session, telling the trackers. Nothing starts after it.
+    /// kept (it comes back stopped), each one the engine has has its resume data kept, and the engine ends its session,
+    /// telling the trackers. Nothing starts after it.
     pub fn shut_down(&self) {
         let running = self.running_count() > 0;
         let statuses = if running {
@@ -462,6 +484,8 @@ impl Torrents {
         } else {
             Vec::new()
         };
+        let pausing: Vec<i64>;
+        let in_engine: Vec<i64>;
         {
             let mut state = lock(&self.state);
             state.closed = true;
@@ -485,7 +509,18 @@ impl Torrents {
                 // Saved as running, which the next start reads as stopped.
                 let _ = self.store.update(entry);
             }
+            pausing = entries
+                .iter()
+                .filter(|entry| entry.state.is_running())
+                .map(|entry| entry.id)
+                .collect();
+            in_engine = state.in_engine.iter().copied().collect();
         }
+        // Paused first, so nothing changes once their resume data is asked for: each goes on from there.
+        for id in &pausing {
+            self.engine.pause(*id);
+        }
+        self.keep_resume_data(&in_engine, false);
         self.engine.shut_down();
     }
 
@@ -504,6 +539,9 @@ impl Torrents {
         };
         let mut changed = false;
         let mut finished = Vec::new();
+        let mut keep_now = Vec::new();
+        // Paused on an error or a refusal: what it has is kept for Try Again.
+        let mut paused_now = Vec::new();
         let progress: Vec<TorrentProgress>;
         let due;
         {
@@ -514,8 +552,9 @@ impl Torrents {
             let Contents {
                 entries,
                 live,
-                in_engine,
                 holds,
+                files_changed,
+                resume_kept,
                 ..
             } = &mut *state;
             for status in &statuses {
@@ -534,9 +573,24 @@ impl Torrents {
                 entry.downloaded = running.progress.downloaded;
                 entry.uploaded = running.progress.uploaded;
                 let before = entry.state;
+                if let Some(why) = &status.files_changed
+                    && !files_changed.contains_key(&entry.id)
+                {
+                    debug_log::write(
+                        Area::Torrents,
+                        format_args!(
+                            "#{} {}: its files changed since it last ran, so they're checked again: {why}",
+                            entry.id,
+                            shown_name(entry)
+                        ),
+                    );
+                    files_changed.insert(entry.id, why.clone());
+                    changed = true;
+                }
                 if let Some(error) = &status.error {
-                    // Paused with its error, so Try Again resumes it.
+                    // Paused with its error; Try Again starts it again.
                     self.engine.pause(entry.id);
+                    paused_now.push(entry.id);
                     entry.state = TorrentState::NeedsAttention;
                     entry.problem = Some(TorrentError::Download {
                         detail: error.clone(),
@@ -550,21 +604,21 @@ impl Torrents {
                                 && let Some(refused) = refusal(&status.trackers)
                             {
                                 self.engine.pause(entry.id);
+                                paused_now.push(entry.id);
                                 entry.state = TorrentState::NeedsAttention;
                                 entry.problem = Some(refused);
                             }
                         }
                         EnginePhase::Complete => {
-                            // Seeding comes later: it stops once complete.
-                            let _ = self.engine.remove(entry.id, false);
-                            in_engine.remove(&entry.id);
+                            // Seeding comes later: it stops once complete, and leaves the engine once its resume data
+                            // is kept.
                             entry.state = TorrentState::Finished;
                             entry.finished_at = Some(seconds_since_epoch());
                             entry.done = wanted;
                             finished.push(entry.id);
                         }
-                        // Just resumed, as the engine may still say for a moment.
-                        EnginePhase::Paused => {}
+                        // Just resumed, as the engine may still say for a moment, or just handed over.
+                        EnginePhase::Paused | EnginePhase::Starting => {}
                     }
                 }
                 if entry.state != before {
@@ -594,6 +648,20 @@ impl Torrents {
                     .iter()
                     .any(|entry| entry.id == *id && entry.state.is_running())
             });
+            // Every minute, what each running torrent has: its resume data, and its counts.
+            for entry in entries.iter().filter(|entry| entry.state.is_running()) {
+                let kept_at = resume_kept.entry(entry.id).or_insert(now);
+                if now.saturating_duration_since(*kept_at) >= RESUME_DATA_EVERY {
+                    *kept_at = now;
+                    keep_now.push(entry.id);
+                    let _ = self.store.update(entry);
+                }
+            }
+            resume_kept.retain(|id, _| {
+                entries
+                    .iter()
+                    .any(|entry| entry.id == *id && entry.state.is_running())
+            });
             let mut shown: Vec<TorrentProgress> = live
                 .values()
                 .map(|running| running.progress.clone())
@@ -606,6 +674,19 @@ impl Torrents {
         if !progress.is_empty() {
             self.listener.progress(&progress);
         }
+        // A torrent finished leaves the engine once its resume data is kept, so seeding it later checks nothing.
+        if !finished.is_empty() {
+            self.keep_resume_data(&finished, false);
+            for id in &finished {
+                let _ = self.engine.remove(*id, false);
+            }
+            let mut state = lock(&self.state);
+            for id in &finished {
+                state.in_engine.remove(id);
+            }
+        }
+        self.keep_resume_data(&paused_now, false);
+        self.keep_resume_data(&keep_now, true);
         // Its history entry, then its archives.
         for id in finished {
             self.spawn_finishing(id);
@@ -685,18 +766,18 @@ impl Torrents {
         self.follow();
     }
 
-    /// Hands a torrent whose turn came to the engine: resumed when the engine has it paused, else started from its
-    /// kept metadata.
+    /// Hands a torrent whose turn came to the engine, from its kept metadata and its resume data. One the engine has
+    /// paused (stopped, or stopped on an error) is taken out and started again from what was kept when it was paused,
+    /// rather than resumed, so that files changed meanwhile are checked again.
     fn run(&self, state: &mut Contents, index: usize, now: Instant) {
         let id = state.entries[index].id;
-        let in_engine = state.in_engine.contains(&id);
-        let started = if in_engine {
-            self.engine.resume(id);
-            Ok(())
-        } else {
-            self.job_for(&state.entries[index])
-                .and_then(|job| self.engine.start(&job))
-        };
+        let in_engine = state.in_engine.remove(&id);
+        if in_engine {
+            let _ = self.engine.remove(id, false);
+        }
+        let started = self
+            .job_for(&state.entries[index])
+            .and_then(|job| self.engine.start(&job));
         let entry = &mut state.entries[index];
         entry.queued_at = None;
         match started {
@@ -707,13 +788,14 @@ impl Torrents {
                     format_args!(
                         "#{id} {} {} by the engine",
                         shown_name(entry),
-                        if in_engine { "resumed" } else { "taken" }
+                        if in_engine { "taken again" } else { "taken" }
                     ),
                 );
                 let live = Live::new(entry, now);
                 let _ = self.store.update(entry);
                 state.in_engine.insert(id);
                 state.live.insert(id, live);
+                state.resume_kept.insert(id, now);
             }
             Err(problem) => {
                 debug_log::write(
@@ -727,7 +809,8 @@ impl Torrents {
         }
     }
 
-    /// What the engine needs to download a torrent: its kept metadata, its folder, its files picked and its trackers.
+    /// What the engine needs to download a torrent: its kept metadata, its folder, its files picked, its trackers, and
+    /// its resume data when it ran before.
     pub(super) fn job_for(&self, entry: &Entry) -> Result<TorrentJob, TorrentError> {
         let metadata = entry
             .hash()
@@ -752,7 +835,35 @@ impl Torrents {
                 .map(|file| file.picked)
                 .collect(),
             trackers: entry.trackers.clone(),
+            resume_data: entry.hash().and_then(|hash| self.store.resume_data(hash)),
         })
+    }
+
+    /// Asks the engine for these torrents' resume data and keeps it beside their metadata, for the next time each is
+    /// started; one removed meanwhile is left out. Outside the list's lock: the engine waits for its answers.
+    pub(super) fn keep_resume_data(&self, ids: &[i64], changed_only: bool) {
+        if ids.is_empty() {
+            return;
+        }
+        let answers = self.engine.resume_data(ids, changed_only);
+        let state = lock(&self.state);
+        for (id, bytes) in answers {
+            let Some(entry) = state.entries.iter().find(|entry| entry.id == id) else {
+                continue;
+            };
+            let Some(hash) = entry.hash() else {
+                continue;
+            };
+            if let Err(error) = self.store.keep_resume_data(hash, &bytes) {
+                debug_log::write(
+                    Area::Torrents,
+                    format_args!(
+                        "#{id} {}: couldn't keep its resume data: {error}",
+                        shown_name(entry)
+                    ),
+                );
+            }
+        }
     }
 
     /// What the torrents running on each drive still need, by the drive's name in lowercase.

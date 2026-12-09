@@ -101,7 +101,14 @@ pub async fn remove_torrents(
     delete_files: bool,
 ) -> Result<usize, DownloadError> {
     let torrents = Arc::clone(&torrents);
-    tauri::async_runtime::spawn_blocking(move || torrents.remove(&ids, delete_files))
+    off_the_window(move || torrents.remove(&ids, delete_files)).await
+}
+
+/// Runs what waits for the engine on a thread of its own, off the window's.
+async fn off_the_window<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, DownloadError> + Send + 'static,
+) -> Result<T, DownloadError> {
+    tauri::async_runtime::spawn_blocking(work)
         .await
         .unwrap_or_else(|error| {
             Err(DownloadError::Unexpected {
@@ -125,10 +132,12 @@ pub fn start_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadE
     torrents.start(id)
 }
 
-/// Stop, for a torrent downloading or waiting: what it downloaded is kept.
+/// Stop, for a torrent downloading or waiting: what it downloaded is kept, with its resume data, which the engine is
+/// waited for off the window's thread.
 #[tauri::command]
-pub fn stop_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
-    torrents.stop(id)
+pub async fn stop_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || torrents.stop(id)).await
 }
 
 /// Resume, for a torrent stopped.

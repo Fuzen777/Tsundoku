@@ -63,6 +63,8 @@ mod ffi {
         /// One for each file that isn't padding, in the torrent's order.
         wanted: Vec<bool>,
         trackers: Vec<String>,
+        /// Its resume data from an earlier run, empty for none.
+        resume_data: Vec<u8>,
     }
 
     struct TrackerState {
@@ -75,7 +77,7 @@ mod ffi {
 
     struct DownloadStatus {
         key: i64,
-        /// 0 checking, 1 downloading, 2 complete, 3 paused.
+        /// 0 checking, 1 downloading, 2 complete, 3 paused, 4 starting (its resume data checked against its files).
         phase: u8,
         checked: f32,
         done: u64,
@@ -88,6 +90,8 @@ mod ffi {
         seeds: u32,
         error: String,
         trackers: Vec<TrackerState>,
+        /// Why the resume data it was started from was refused, empty when it wasn't.
+        files_changed: String,
     }
 
     struct FileProgress {
@@ -111,6 +115,11 @@ mod ffi {
         torrent: Vec<u8>,
     }
 
+    struct ResumeData {
+        key: i64,
+        bytes: Vec<u8>,
+    }
+
     unsafe extern "C++" {
         include!("tsundoku-libtorrent/src/shim.h");
 
@@ -132,6 +141,7 @@ mod ffi {
         fn download_statuses(self: &Session) -> Vec<DownloadStatus>;
         fn file_progress(self: &Session, key: i64) -> FileProgress;
         fn download_peers(self: &Session, key: i64) -> Vec<PeerState>;
+        fn save_resume_data(self: &Session, keys: &[i64], changed_only: bool) -> Vec<ResumeData>;
         fn listen_port(self: &Session) -> u16;
         fn connect_peer(self: &Session, key: i64, address: &str, port: u16);
         fn close(self: &Session);
@@ -216,6 +226,9 @@ pub struct Download<'a> {
     pub wanted: &'a [bool],
     /// Trackers besides those its metadata names.
     pub trackers: &'a [String],
+    /// Its resume data from an earlier run (`Session::resume_data`): it goes on from there without checking its files,
+    /// unless they changed since (`Status::files_changed`).
+    pub resume_data: Option<&'a [u8]>,
 }
 
 /// A download, as it is now.
@@ -237,10 +250,16 @@ pub struct Status {
     pub trackers: Vec<Tracker>,
     /// Why it stopped: a file it couldn't write, say.
     pub error: Option<String>,
+    /// Why the resume data it was started from was refused, in libtorrent's words (a file missing, another size): its
+    /// files changed since, and it checks them all again.
+    pub files_changed: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Phase {
+    /// Just added: libtorrent looks whether its resume data still fits its files, a moment, before it goes on (or
+    /// checks them, if they don't). What it has isn't known yet.
+    Starting,
     /// Checking its files on disk, this fraction so far.
     Checking(f32),
     Downloading,
@@ -408,6 +427,7 @@ impl Session {
             save_path: download.folder.to_string_lossy().into_owned(),
             wanted: download.wanted.to_vec(),
             trackers: download.trackers.to_vec(),
+            resume_data: download.resume_data.map(<[u8]>::to_vec).unwrap_or_default(),
         });
         failure(error)
     }
@@ -464,6 +484,18 @@ impl Session {
                 upload_rate: peer.upload_rate,
                 progress: peer.progress,
             })
+            .collect()
+    }
+
+    /// Each download's resume data, as libtorrent writes it: the pieces it has, the blocks of those it's downloading
+    /// (written to its files first) and its counts, for `Download::resume_data` at the next start. Waits for the
+    /// answers, 10 seconds at most. With `changed_only`, a download that hasn't changed since its last gives none; a
+    /// key the session hasn't gives none.
+    pub fn resume_data(&self, keys: &[i64], changed_only: bool) -> Vec<(i64, Vec<u8>)> {
+        self.session()
+            .save_resume_data(keys, changed_only)
+            .into_iter()
+            .map(|answer| (answer.key, answer.bytes))
             .collect()
     }
 
@@ -527,6 +559,7 @@ fn status_of(status: ffi::DownloadStatus) -> Status {
             0 => Phase::Checking(status.checked),
             1 => Phase::Downloading,
             2 => Phase::Complete,
+            4 => Phase::Starting,
             _ => Phase::Paused,
         },
         done: status.done,
@@ -551,5 +584,6 @@ fn status_of(status: ffi::DownloadStatus) -> Status {
             })
             .collect(),
         error: Some(status.error).filter(|error| !error.is_empty()),
+        files_changed: Some(status.files_changed).filter(|why| !why.is_empty()),
     }
 }

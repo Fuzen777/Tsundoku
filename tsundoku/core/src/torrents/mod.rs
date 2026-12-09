@@ -9,6 +9,8 @@
 //!
 //! Start hands a ready torrent to the engine, `DOWNLOADS_AT_ONCE` at a time, the others waiting in line, each once
 //! its drive has room (`downloading`). It writes straight into the folder the rules gave it, and stops once complete.
+//! What the engine says of it when it stops, finishes or the app closes, and every minute while it runs, is kept
+//! beside its metadata (its resume data), so the next time it goes on from there without its files checked again.
 //!
 //! The engine is behind `TorrentEngine` (`engine`): the app answers it with libtorrent (the `tsundoku-libtorrent`
 //! crate), tests with a fake. `links` reads magnet links without it.
@@ -23,14 +25,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Once, Weak};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use ts_rs::TS;
 
 use self::downloading::Live;
 pub use self::downloading::{
-    FOLLOW_EVERY, STALLED_AFTER, TorrentDetails, TorrentFileProgress, TorrentProgress,
+    FOLLOW_EVERY, RESUME_DATA_EVERY, STALLED_AFTER, TorrentDetails, TorrentFileProgress,
+    TorrentProgress,
 };
 pub use self::engine::{
     DOWNLOADS_AT_ONCE, EnginePhase, EngineSettings, EngineStatus, PeerStatus, TorrentContents,
@@ -153,6 +156,9 @@ pub struct Torrent {
     pub unpacking: bool,
     /// Finished, but one of its archives couldn't be unpacked: why (`DownloadError::Unpack`).
     pub unpack_problem: Option<DownloadError>,
+    /// Its files changed since it last ran (a file gone, or of another size), so the engine checked them all again
+    /// rather than go on from what it had kept: why, in the engine's words. While the app runs.
+    pub files_changed: Option<String>,
     /// A magnet link copied in another app and caught by the clipboard watcher.
     pub copied: bool,
 }
@@ -327,10 +333,11 @@ struct Reading {
     since: i64,
 }
 
-/// A torrent the last Remove took, with its metadata, for Undo to put back.
+/// A torrent the last Remove took, with its metadata and its resume data, for Undo to put back.
 struct Removed {
     entry: Entry,
     metadata: Option<Vec<u8>>,
+    resume: Option<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -356,6 +363,10 @@ struct Contents {
     unpacking: HashSet<i64>,
     /// Why a finished torrent's archive couldn't be unpacked, while the app runs.
     unpack_problems: HashMap<i64, DownloadError>,
+    /// Why a torrent's files were checked again when it started (`Torrent::files_changed`), while the app runs.
+    files_changed: HashMap<i64, String>,
+    /// When each torrent running now last had its resume data kept, by ID.
+    resume_kept: HashMap<i64, Instant>,
     /// The app is closing: nothing starts any more.
     closed: bool,
 }
@@ -462,6 +473,7 @@ impl Torrents {
                     hold: state.holds.get(&entry.id).cloned(),
                     unpacking: state.unpacking.contains(&entry.id),
                     unpack_problem: state.unpack_problems.get(&entry.id).cloned(),
+                    files_changed: state.files_changed.get(&entry.id).cloned(),
                 })
                 .collect()
         };
@@ -578,6 +590,8 @@ impl Torrents {
     pub fn remove(&self, ids: &[i64], delete_files: bool) -> Result<usize, DownloadError> {
         let count;
         let mut deletions = Vec::new();
+        // Those the engine has, which leave it once what it says of them is kept for Undo.
+        let mut leaving = Vec::new();
         {
             let mut state = lock(&self.state);
             for id in ids {
@@ -597,12 +611,16 @@ impl Torrents {
                         deletions.push(Deletion::Left(job));
                     }
                 } else if in_engine {
-                    self.engine.remove(*id, false).ok();
+                    // Paused now, so nothing changes before its resume data is asked for.
+                    self.engine.pause(*id);
+                    leaving.push(*id);
                 }
                 state.in_engine.remove(id);
                 state.live.remove(id);
                 state.holds.remove(id);
                 state.unpack_problems.remove(id);
+                state.files_changed.remove(id);
+                state.resume_kept.remove(id);
                 self.store.delete(*id)?;
             }
             let (removed, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut state.entries)
@@ -612,11 +630,15 @@ impl Torrents {
             let removed: Vec<Removed> = removed
                 .into_iter()
                 .map(|entry| {
-                    let metadata = entry.hash().and_then(|hash| {
-                        let metadata = self.store.metadata(hash);
-                        self.store.forget_metadata(hash);
-                        metadata
-                    });
+                    let (metadata, resume) = match entry.hash() {
+                        Some(hash) => {
+                            let kept = (self.store.metadata(hash), self.store.resume_data(hash));
+                            self.store.forget_metadata(hash);
+                            self.store.forget_resume_data(hash);
+                            kept
+                        }
+                        None => (None, None),
+                    };
                     debug_log::write(
                         Area::Torrents,
                         format_args!(
@@ -626,11 +648,33 @@ impl Torrents {
                             if delete_files { " with its files" } else { "" }
                         ),
                     );
-                    Removed { entry, metadata }
+                    Removed {
+                        entry,
+                        metadata,
+                        resume,
+                    }
                 })
                 .collect();
             count = removed.len();
             state.removed = if delete_files { Vec::new() } else { removed };
+        }
+        // Outside the lock, as the engine waits for its answers: what it says of those leaving it, so Undo puts each
+        // back where it was, then they leave.
+        if !leaving.is_empty() {
+            let answers = self.engine.resume_data(&leaving, false);
+            for id in &leaving {
+                let _ = self.engine.remove(*id, false);
+            }
+            let mut state = lock(&self.state);
+            for (id, bytes) in answers {
+                if let Some(removed) = state
+                    .removed
+                    .iter_mut()
+                    .find(|removed| removed.entry.id == id)
+                {
+                    removed.resume = Some(bytes);
+                }
+            }
         }
         // Outside the lock: deleting waits until the files are gone.
         let mut first_error = None;
@@ -668,6 +712,7 @@ impl Torrents {
             for Removed {
                 mut entry,
                 metadata,
+                resume,
             } in std::mem::take(&mut state.removed)
             {
                 let here_again = state.entries.iter().any(|other| match entry.hash() {
@@ -684,6 +729,10 @@ impl Torrents {
                         detail: error.to_string(),
                     });
                     continue;
+                }
+                // Without it, its files are only checked again.
+                if let (Some(hash), Some(bytes)) = (entry.hash(), &resume) {
+                    let _ = self.store.keep_resume_data(hash, bytes);
                 }
                 if entry.state.is_running() || entry.state == TorrentState::Waiting {
                     entry.state = TorrentState::Stopped;
@@ -1061,6 +1110,7 @@ impl Torrents {
                 hold: None,
                 unpacking: false,
                 unpack_problem: None,
+                files_changed: None,
             }));
         }
         true
@@ -1074,6 +1124,7 @@ impl Torrents {
             hold,
             unpacking,
             unpack_problem,
+            files_changed,
         } = shown;
         let video = video_of(&entry);
         let last_download = video.as_ref().and_then(|video| {
@@ -1110,6 +1161,7 @@ impl Torrents {
             start_when_read: entry.start_when_read,
             unpacking,
             unpack_problem,
+            files_changed,
             copied: entry.origin == Origin::Copied,
         }
     }
@@ -1197,6 +1249,7 @@ struct Shown {
     hold: Option<Hold>,
     unpacking: bool,
     unpack_problem: Option<DownloadError>,
+    files_changed: Option<String>,
 }
 
 /// Files a removed torrent leaves to be deleted, once the list's lock is let go.

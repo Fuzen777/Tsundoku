@@ -2,6 +2,13 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.60 · 2026-12-09
+
+### Added
+
+- **Torrents go on where they were**: a torrent stopped, or downloading when Tsundoku closes, goes on at the next Resume from exactly where it was, without checking its files again, and nothing it had is downloaded twice, the pieces it was in the middle of included. Tsundoku keeps what the engine knows of each torrent beside it when it stops, finishes or is removed (for Undo), every minute while it downloads, and as Tsundoku closes, so after a crash at most the last minute's download is fetched again.
+- **Files changed meanwhile**: one whose files were moved, deleted or changed size since it last ran checks them all again instead, says so under the torrent with what changed, and goes on from what it found.
+
 ## 0.2.59 · 2026-12-09
 
 ### Fixed

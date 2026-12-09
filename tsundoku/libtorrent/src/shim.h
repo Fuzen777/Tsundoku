@@ -16,6 +16,7 @@ struct DownloadStatus;
 struct FileProgress;
 struct PeerState;
 struct Made;
+struct ResumeData;
 
 // libtorrent's own version, as it names itself ("2.1.3.0").
 rust::String version();
@@ -56,6 +57,9 @@ public:
     FileProgress file_progress(std::int64_t key) const;
     // The peers a download is connected to now.
     rust::Vec<PeerState> download_peers(std::int64_t key) const;
+    // Asks each download for its resume data and waits for the answers, letting the lock go meanwhile: one for each
+    // that answered; with `changed_only`, none for one that hasn't changed since its last.
+    rust::Vec<ResumeData> save_resume_data(rust::Slice<const std::int64_t> keys, bool changed_only) const;
 
     // The port it listens on, 0 when it doesn't.
     std::uint16_t listen_port() const;

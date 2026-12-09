@@ -1,6 +1,7 @@
 //! The torrents in `tsundoku.db` (`torrents`), so they come back after a restart, and each torrent's metadata in the
 //! data folder's `torrents\`, one `<ID>.torrent` file each (its v1 hash, else its v2 hash), so its download never asks
-//! peers for it again.
+//! peers for it again, with its resume data beside it once it ran (`<ID>.resume`), so it goes on without its files
+//! checked again.
 
 use std::fs;
 use std::io;
@@ -121,6 +122,25 @@ impl TorrentStore {
 
     fn metadata_file(&self, hash: &str) -> PathBuf {
         self.folder.join(format!("{hash}.torrent"))
+    }
+
+    /// Keeps what the engine said of a torrent when it last ran, by its ID, replacing it whole or not at all.
+    pub fn keep_resume_data(&self, hash: &str, bytes: &[u8]) -> io::Result<()> {
+        write_atomically(&self.resume_file(hash), bytes)
+    }
+
+    /// A torrent's resume data, when it's kept.
+    pub fn resume_data(&self, hash: &str) -> Option<Vec<u8>> {
+        fs::read(self.resume_file(hash)).ok()
+    }
+
+    /// Deletes a torrent's resume data, if it's kept.
+    pub fn forget_resume_data(&self, hash: &str) {
+        let _ = fs::remove_file(self.resume_file(hash));
+    }
+
+    fn resume_file(&self, hash: &str) -> PathBuf {
+        self.folder.join(format!("{hash}.resume"))
     }
 }
 

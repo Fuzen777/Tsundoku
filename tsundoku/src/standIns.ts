@@ -525,6 +525,7 @@ function torrentStandIn(id: number, hash: string, fields: Partial<Torrent> = {})
     startWhenRead: false,
     unpacking: false,
     unpackProblem: null,
+    filesChanged: null,
     copied: false,
     ...fields,
   }

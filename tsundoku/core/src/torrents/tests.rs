@@ -65,7 +65,6 @@ struct FakeEngine {
     started: Mutex<Vec<TorrentJob>>,
     /// What it says of each download it has, which a test changes as it likes.
     downloads: Mutex<HashMap<i64, EngineStatus>>,
-    resumed: Mutex<Vec<i64>>,
     /// Each download removed, and whether with its files.
     removed: Mutex<Vec<(i64, bool)>>,
     /// The files of downloads it hadn't deleted.
@@ -74,6 +73,8 @@ struct FakeEngine {
     /// What it says of each download's files and peers.
     file_bytes: Mutex<HashMap<i64, Vec<u64>>>,
     peers: Mutex<HashMap<i64, Vec<PeerStatus>>>,
+    /// Pauses, removals and asks for resume data, in order: "pause 1", "resume data [1, 2] changed only", "remove 1".
+    calls: Mutex<Vec<String>>,
 }
 
 impl FakeEngine {
@@ -153,6 +154,7 @@ impl TorrentEngine for FakeEngine {
 
     /// As libtorrent does, its counts start over.
     fn pause(&self, id: i64) {
+        lock(&self.calls).push(format!("pause {id}"));
         if let Some(status) = lock(&self.downloads).get_mut(&id) {
             *status = EngineStatus {
                 phase: EnginePhase::Paused,
@@ -163,15 +165,8 @@ impl TorrentEngine for FakeEngine {
         }
     }
 
-    fn resume(&self, id: i64) {
-        lock(&self.resumed).push(id);
-        if let Some(status) = lock(&self.downloads).get_mut(&id) {
-            status.phase = EnginePhase::Downloading;
-            status.error = None;
-        }
-    }
-
     fn remove(&self, id: i64, delete_files: bool) -> Result<(), TorrentError> {
+        lock(&self.calls).push(format!("remove {id}"));
         lock(&self.removed).push((id, delete_files));
         lock(&self.downloads).remove(&id);
         Ok(())
@@ -196,9 +191,29 @@ impl TorrentEngine for FakeEngine {
         lock(&self.peers).get(&id).cloned().unwrap_or_default()
     }
 
+    /// "resume of 1 at 5 done" for a download it has, 5 bytes done.
+    fn resume_data(&self, ids: &[i64], changed_only: bool) -> Vec<(i64, Vec<u8>)> {
+        lock(&self.calls).push(format!(
+            "resume data {ids:?}{}",
+            if changed_only { " changed only" } else { "" }
+        ));
+        let downloads = lock(&self.downloads);
+        ids.iter()
+            .filter_map(|id| {
+                let status = downloads.get(id)?;
+                Some((*id, resume_of(*id, status.done)))
+            })
+            .collect()
+    }
+
     fn shut_down(&self) {
         self.shut_down.store(true, Ordering::SeqCst);
     }
+}
+
+/// The resume data the fake engine gives of a download.
+fn resume_of(id: i64, done: u64) -> Vec<u8> {
+    format!("resume of {id} at {done} done").into_bytes()
 }
 
 /// A download just handed to the engine: downloading, nothing moved yet.
@@ -216,6 +231,7 @@ fn fresh_status(id: i64) -> EngineStatus {
         seeds: 0,
         trackers: Vec::new(),
         error: None,
+        files_changed: None,
     }
 }
 
@@ -1125,11 +1141,19 @@ fn stop_keeps_what_it_downloaded_and_resume_goes_on() {
     test.torrents.resume(id).unwrap();
     assert_eq!(test.state_of(id), TorrentState::Downloading);
     assert_eq!(
-        lock(&test.engine.resumed).as_slice(),
-        [id],
-        "the engine had it paused"
+        lock(&test.engine.removed).as_slice(),
+        [(id, false)],
+        "taken out of the engine, its files kept"
     );
-    assert_eq!(test.engine.started_ids(), [id], "never handed over again");
+    assert_eq!(
+        test.engine.started_ids(),
+        [id, id],
+        "and started again from what was kept at Stop"
+    );
+    assert_eq!(
+        lock(&test.engine.started)[1].resume_data,
+        Some(resume_of(id, 4))
+    );
     // The engine's count started over.
     test.engine.set(id, |status| status.downloaded = 30);
     test.torrents.tick(Instant::now());
@@ -1149,6 +1173,12 @@ fn one_downloading_when_the_app_closed_comes_back_stopped() {
     test.engine.set(id, |status| status.downloaded = 80);
     test.torrents.shut_down();
     assert!(test.engine.shut_down.load(Ordering::SeqCst));
+    assert_eq!(
+        lock(&test.engine.calls).as_slice(),
+        [format!("pause {id}"), format!("resume data [{id}]")],
+        "paused, then its resume data kept, before the engine ends"
+    );
+    assert!(test.metadata_files().contains(&format!("{UBUNTU}.resume")));
 
     let reopened = test.reopened();
     let torrent = reopened.list().into_iter().next().unwrap();
@@ -1159,7 +1189,190 @@ fn one_downloading_when_the_app_closed_comes_back_stopped() {
     assert_eq!(
         test.engine.started_ids(),
         [id, id],
-        "handed to the engine again, which checks its files"
+        "handed to the engine again"
+    );
+    assert_eq!(
+        lock(&test.engine.started)[1].resume_data,
+        Some(resume_of(id, 7)),
+        "from its resume data: it goes on without a check"
+    );
+}
+
+#[test]
+fn stop_keeps_its_resume_data_and_the_next_start_goes_on_from_it() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    assert_eq!(
+        lock(&test.engine.started)[0].resume_data,
+        None,
+        "nothing kept the first time"
+    );
+    test.engine.set(id, |status| status.done = 9);
+    test.torrents.stop(id).unwrap();
+    assert_eq!(
+        lock(&test.engine.calls).as_slice(),
+        [format!("pause {id}"), format!("resume data [{id}]")]
+    );
+    let mut kept = test.metadata_files();
+    kept.sort();
+    assert_eq!(
+        kept,
+        [format!("{UBUNTU}.resume"), format!("{UBUNTU}.torrent")]
+    );
+
+    // Stopped when the app closed, it's started again from what was kept at Stop.
+    test.torrents.shut_down();
+    let reopened = test.reopened();
+    reopened.resume(id).unwrap();
+    assert_eq!(
+        lock(&test.engine.started)[1].resume_data,
+        Some(resume_of(id, 9))
+    );
+}
+
+#[test]
+fn resume_data_and_counts_are_kept_every_minute_so_a_crash_loses_little() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    let started = Instant::now();
+    test.engine.set(id, |status| {
+        status.done = 3;
+        status.downloaded = 30;
+    });
+    test.torrents.tick(started + Duration::from_secs(30));
+    assert!(
+        lock(&test.engine.calls).is_empty(),
+        "nothing yet: {:?}",
+        lock(&test.engine.calls)
+    );
+    test.engine.set(id, |status| {
+        status.done = 5;
+        status.downloaded = 50;
+    });
+    test.torrents
+        .tick(started + RESUME_DATA_EVERY + Duration::from_secs(1));
+    assert_eq!(
+        lock(&test.engine.calls).as_slice(),
+        [format!("resume data [{id}] changed only")]
+    );
+    test.engine.set(id, |status| {
+        status.done = 8;
+        status.downloaded = 80;
+    });
+    test.torrents
+        .tick(started + RESUME_DATA_EVERY + Duration::from_secs(2));
+    assert_eq!(lock(&test.engine.calls).len(), 1, "once a minute");
+
+    // The app ends without closing: the next start has what was kept a minute ago.
+    let reopened = test.reopened();
+    let torrent = reopened.list().into_iter().next().unwrap();
+    assert_eq!(torrent.state, TorrentState::Stopped);
+    let kept = torrent.progress.unwrap();
+    assert_eq!((kept.done, kept.downloaded), (5, 50));
+    reopened.resume(id).unwrap();
+    assert_eq!(
+        lock(&test.engine.started)[1].resume_data,
+        Some(resume_of(id, 5))
+    );
+}
+
+#[test]
+fn a_finished_torrent_keeps_its_resume_data_before_it_leaves_the_engine() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |status| {
+        status.phase = EnginePhase::Complete;
+        status.done = 12;
+    });
+    test.torrents.tick(Instant::now());
+    assert_eq!(test.state_of(id), TorrentState::Finished);
+    assert_eq!(
+        lock(&test.engine.calls).as_slice(),
+        [format!("resume data [{id}]"), format!("remove {id}")]
+    );
+    assert!(test.metadata_files().contains(&format!("{UBUNTU}.resume")));
+}
+
+#[test]
+fn remove_keeps_its_resume_data_for_undo_and_remove_with_files_forgets_it() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |status| status.done = 4);
+    test.torrents.remove(&[id], false).unwrap();
+    assert_eq!(
+        lock(&test.engine.calls).as_slice(),
+        [
+            format!("pause {id}"),
+            format!("resume data [{id}]"),
+            format!("remove {id}")
+        ],
+        "what the engine says of it is asked before it leaves"
+    );
+    assert!(test.metadata_files().is_empty());
+    test.torrents.restore_removed().unwrap();
+    let mut kept = test.metadata_files();
+    kept.sort();
+    assert_eq!(
+        kept,
+        [format!("{UBUNTU}.resume"), format!("{UBUNTU}.torrent")]
+    );
+    test.torrents.resume(id).unwrap();
+    assert_eq!(
+        lock(&test.engine.started)[1].resume_data,
+        Some(resume_of(id, 4)),
+        "Undo puts it back where it was"
+    );
+
+    test.torrents.remove(&[id], true).unwrap();
+    assert!(test.metadata_files().is_empty());
+    assert_eq!(test.torrents.restore_removed().unwrap(), 0);
+}
+
+#[test]
+fn files_changed_since_it_last_ran_are_said_and_what_it_had_shows_meanwhile() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |status| status.done = 6);
+    test.torrents.stop(id).unwrap();
+    test.torrents.resume(id).unwrap();
+    // While the engine looks at its resume data, what it has isn't known: it keeps what it had.
+    test.engine.set(id, |status| {
+        status.phase = EnginePhase::Starting;
+        status.done = 0;
+    });
+    test.torrents.tick(Instant::now());
+    let starting = test.torrent(id);
+    assert_eq!(starting.state, TorrentState::Downloading);
+    assert_eq!(starting.progress.unwrap().done, 6);
+    assert_eq!(starting.files_changed, None);
+
+    // Its files changed meanwhile: the engine checks them again, and says why.
+    test.engine.set(id, |status| {
+        status.phase = EnginePhase::Checking { fraction: 0.5 };
+        status.files_changed = Some("Holiday/notes.txt: another size than it had".to_owned());
+    });
+    test.torrents.tick(Instant::now());
+    let checking = test.torrent(id);
+    assert_eq!(checking.state, TorrentState::Checking);
+    assert_eq!(
+        checking.files_changed.as_deref(),
+        Some("Holiday/notes.txt: another size than it had")
+    );
+    test.engine.set(id, |status| {
+        status.phase = EnginePhase::Downloading;
+        status.done = 2;
+    });
+    test.torrents.tick(Instant::now());
+    let found = test.torrent(id);
+    assert_eq!(found.progress.unwrap().done, 2, "what it found");
+    assert!(
+        found.files_changed.is_some(),
+        "still said while the app runs"
     );
 }
 
@@ -1321,7 +1534,16 @@ fn a_trackers_refusal_with_nothing_else_coming_is_a_failure_in_its_words() {
 
     test.torrents.try_again(id).unwrap();
     assert_eq!(test.state_of(id), TorrentState::Downloading);
-    assert_eq!(lock(&test.engine.resumed).as_slice(), [id]);
+    assert_eq!(
+        test.engine.started_ids(),
+        [id, id],
+        "taken out and started again"
+    );
+    assert_eq!(
+        lock(&test.engine.started)[1].resume_data,
+        Some(resume_of(id, 0)),
+        "from what was kept when it was paused"
+    );
 }
 
 #[test]
@@ -1344,6 +1566,7 @@ fn an_engine_error_needs_attention_and_try_again_goes_on() {
     test.torrents.try_again(id).unwrap();
     assert_eq!(test.state_of(id), TorrentState::Downloading);
     assert_eq!(test.engine.statuses()[0].error, None);
+    assert_eq!(test.engine.started_ids(), [id, id]);
 }
 
 #[test]

@@ -102,6 +102,7 @@ impl TorrentEngine for Libtorrent {
                 folder: &job.folder,
                 wanted: &job.wanted,
                 trackers: &job.trackers,
+                resume_data: job.resume_data.as_deref(),
             })
             .map_err(|detail| TorrentError::Download { detail })
     }
@@ -109,12 +110,6 @@ impl TorrentEngine for Libtorrent {
     fn pause(&self, id: i64) {
         if let Some(session) = self.running() {
             session.pause(id);
-        }
-    }
-
-    fn resume(&self, id: i64) {
-        if let Some(session) = self.running() {
-            session.resume(id);
         }
     }
 
@@ -158,6 +153,12 @@ impl TorrentEngine for Libtorrent {
                     })
                     .collect()
             })
+            .unwrap_or_default()
+    }
+
+    fn resume_data(&self, ids: &[i64], changed_only: bool) -> Vec<(i64, Vec<u8>)> {
+        self.running()
+            .map(|session| session.resume_data(ids, changed_only))
             .unwrap_or_default()
     }
 
@@ -209,6 +210,7 @@ fn status(status: Status) -> EngineStatus {
     EngineStatus {
         id: status.key,
         phase: match status.phase {
+            Phase::Starting => EnginePhase::Starting,
             Phase::Checking(fraction) => EnginePhase::Checking { fraction },
             Phase::Downloading => EnginePhase::Downloading,
             Phase::Complete => EnginePhase::Complete,
@@ -224,6 +226,7 @@ fn status(status: Status) -> EngineStatus {
         seeds: status.seeds,
         trackers: status.trackers.into_iter().map(tracker).collect(),
         error: status.error,
+        files_changed: status.files_changed,
     }
 }
 

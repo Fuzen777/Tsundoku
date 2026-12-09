@@ -99,6 +99,7 @@ fn seeder(torrent: &[u8], parent: &Path, upload_limit: Option<u64>) -> (Session,
             folder: parent,
             wanted: &wanted,
             trackers: &[],
+            resume_data: None,
         })
         .expect("seeding starts");
     wait_for(
@@ -126,6 +127,19 @@ fn start_downloading(
     wanted: &[bool],
     peer: SocketAddr,
 ) {
+    start_resuming(session, key, torrent, folder, wanted, None);
+    session.connect_peer(key, peer);
+}
+
+/// Starts `torrent` in `folder` as `key`, from its resume data when given, with no peer yet.
+fn start_resuming(
+    session: &Session,
+    key: i64,
+    torrent: &[u8],
+    folder: &Path,
+    wanted: &[bool],
+    resume_data: Option<&[u8]>,
+) {
     session
         .start(&Download {
             key,
@@ -133,9 +147,34 @@ fn start_downloading(
             folder,
             wanted,
             trackers: &[],
+            resume_data,
         })
         .expect("the download starts");
-    session.connect_peer(key, peer);
+}
+
+/// What a download did for `seconds`: the phases it went through, each once in the order seen (checking by its stage
+/// alone), its first status once it was no longer starting, and its last.
+fn phases_for(session: &Session, key: i64, seconds: u64) -> (Vec<String>, Option<Status>, Status) {
+    let mut seen: Vec<String> = Vec::new();
+    let mut started_up = None;
+    let started = Instant::now();
+    loop {
+        let now = status(session, key);
+        let phase = match now.phase {
+            Phase::Checking(_) => "Checking".to_owned(),
+            other => format!("{other:?}"),
+        };
+        if seen.last() != Some(&phase) {
+            seen.push(phase);
+        }
+        if now.phase != Phase::Starting && started_up.is_none() {
+            started_up = Some(now.clone());
+        }
+        if started.elapsed() >= Duration::from_secs(seconds) {
+            return (seen, started_up, now);
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 const ALBUM: [(&str, usize); 3] = [
@@ -337,4 +376,229 @@ fn deletes_the_files_of_a_torrent_it_no_longer_has() {
         .delete_files(&torrent, target.path())
         .expect("its files are deleted");
     assert_eq!(files_under(target.path()), ["Album/notes.txt"]);
+}
+
+/// Big pieces of many blocks, so a download stopped part-way has pieces it was in the middle of.
+const BIG_PIECE: u32 = 1024 * 1024;
+
+#[test]
+fn a_download_stopped_partway_goes_on_from_its_resume_data_without_a_check() {
+    let size = 12 * 1024 * 1024;
+    let source = tempfile::tempdir().unwrap();
+    let folder = folder_of(source.path(), "Resumed", &[("big.bin", size)]);
+    let torrent = make_torrent(&folder, Kind::Hybrid, BIG_PIECE, false).unwrap();
+    // 2 MB a second: stopped after a few, it's in the middle of pieces.
+    let (_seeding, peer) = seeder(&torrent, source.path(), Some(2 * 1024 * 1024));
+
+    let target = tempfile::tempdir().unwrap();
+    let first = local_session(None);
+    start_downloading(&first, 4, &torrent, target.path(), &[true], peer);
+    wait_for("a third is downloaded", Duration::from_secs(30), || {
+        status(&first, 4).done >= size as u64 / 3
+    });
+    first.pause(4);
+    wait_for("it's paused", Duration::from_secs(10), || {
+        status(&first, 4).phase == Phase::Paused
+    });
+    let stopped = status(&first, 4);
+    let resume = first.resume_data(&[4], false);
+    assert_eq!(resume.len(), 1, "it answers");
+    assert_eq!(resume[0].0, 4);
+    assert!(
+        first.resume_data(&[4], true).is_empty(),
+        "nothing changed since"
+    );
+    assert!(
+        first.resume_data(&[99], false).is_empty(),
+        "no such download"
+    );
+    first.close();
+    println!(
+        "stopped at {} of {}, {} downloaded, resume data {} bytes",
+        stopped.done,
+        stopped.wanted,
+        stopped.downloaded,
+        resume[0].1.len()
+    );
+
+    // The next start: nothing is checked, and it has all it had, the blocks of the pieces it was in the middle of
+    // included (its resume data names the seeder, which it connects to again by itself).
+    assert_ne!(
+        stopped.done % u64::from(BIG_PIECE),
+        0,
+        "stopped in the middle of a piece"
+    );
+    let second = local_session(None);
+    start_resuming(
+        &second,
+        4,
+        &torrent,
+        target.path(),
+        &[true],
+        Some(&resume[0].1),
+    );
+    let (phases, started, _) = phases_for(&second, 4, 1);
+    assert!(
+        !phases.contains(&"Checking".to_owned()),
+        "never checked: {phases:?}"
+    );
+    let started = started.expect("it started");
+    assert_eq!(started.files_changed, None);
+    assert_eq!(
+        started.done, stopped.done,
+        "everything it had: {phases:?} {started:?}"
+    );
+    wait_for("it's complete", Duration::from_secs(60), || {
+        status(&second, 4).phase == Phase::Complete
+    });
+    let complete = status(&second, 4);
+    println!(
+        "then {} downloaded; {} in all of {}",
+        complete.downloaded,
+        stopped.downloaded + complete.downloaded,
+        complete.wanted
+    );
+    // Nothing fetched twice: a block half received when it was stopped at most.
+    assert!(
+        stopped.downloaded + complete.downloaded <= complete.wanted + 16 * 1024,
+        "{stopped:?} then {complete:?}"
+    );
+    assert_eq!(
+        fs::read(target.path().join("Resumed").join("big.bin")).unwrap(),
+        contents(1, size)
+    );
+}
+
+#[test]
+fn a_complete_torrent_starts_from_its_resume_data_without_a_check() {
+    let source = tempfile::tempdir().unwrap();
+    let album = folder_of(source.path(), "Album", &ALBUM);
+    let torrent = make_torrent(&album, Kind::V1, PIECE, false).unwrap();
+    let (seeding, _peer) = seeder(&torrent, source.path(), None);
+    let resume = seeding.resume_data(&[1], false);
+    seeding.close();
+
+    let again = local_session(None);
+    start_resuming(
+        &again,
+        1,
+        &torrent,
+        source.path(),
+        &[true; 3],
+        Some(&resume[0].1),
+    );
+    let (phases, _, now) = phases_for(&again, 1, 1);
+    assert!(!phases.contains(&"Checking".to_owned()), "{phases:?}");
+    assert_eq!(now.phase, Phase::Complete, "{phases:?}");
+    assert_eq!((now.done, now.files_changed), (115_000, None));
+}
+
+#[test]
+fn resume_data_is_refused_once_a_file_changed_and_its_files_are_checked_again() {
+    let source = tempfile::tempdir().unwrap();
+    let album = folder_of(source.path(), "Album", &ALBUM);
+    let torrent = make_torrent(&album, Kind::Hybrid, PIECE, false).unwrap();
+    let (seeding, _peer) = seeder(&torrent, source.path(), None);
+    let resume = seeding.resume_data(&[1], false);
+    seeding.close();
+
+    // Another size: cut short.
+    let theme = album.join("02 Theme.flac");
+    fs::write(&theme, &contents(2, 70_000)[..30_000]).unwrap();
+    let again = local_session(None);
+    start_resuming(
+        &again,
+        1,
+        &torrent,
+        source.path(),
+        &[true; 3],
+        Some(&resume[0].1),
+    );
+    let (phases, _, now) = phases_for(&again, 1, 1);
+    println!("{phases:?} {now:?}");
+    let why = now
+        .files_changed
+        .clone()
+        .expect("its resume data is refused");
+    assert!(why.contains("02 Theme.flac"), "{why}");
+    assert_eq!(now.phase, Phase::Downloading, "{phases:?}");
+    // Checked again: what's left of its files is found, the rest is missing.
+    assert!(now.done > 40_000 && now.done < now.wanted, "{now:?}");
+    again.close();
+
+    // Gone.
+    fs::remove_file(&theme).unwrap();
+    let gone = local_session(None);
+    start_resuming(
+        &gone,
+        1,
+        &torrent,
+        source.path(),
+        &[true; 3],
+        Some(&resume[0].1),
+    );
+    let (phases, _, now) = phases_for(&gone, 1, 1);
+    println!("{phases:?} {now:?}");
+    assert!(now.files_changed.is_some(), "{now:?}");
+    assert!(now.done > 40_000 && now.done < now.wanted, "{now:?}");
+}
+
+#[test]
+fn a_paused_download_taken_out_starts_again_at_once_from_its_resume_data() {
+    let size = 6 * 1024 * 1024;
+    let source = tempfile::tempdir().unwrap();
+    let folder = folder_of(source.path(), "Again", &[("big.bin", size)]);
+    let torrent = make_torrent(&folder, Kind::V1, BIG_PIECE, false).unwrap();
+    let (_seeding, peer) = seeder(&torrent, source.path(), Some(2 * 1024 * 1024));
+
+    let target = tempfile::tempdir().unwrap();
+    let session = local_session(None);
+    start_downloading(&session, 6, &torrent, target.path(), &[true], peer);
+    wait_for("a third is downloaded", Duration::from_secs(30), || {
+        status(&session, 6).done >= size as u64 / 3
+    });
+    session.pause(6);
+    let resume = session.resume_data(&[6], false);
+    let stopped = status(&session, 6);
+    // Taken out and started again in the same session, as Resume does, at once.
+    session.remove(6, false).unwrap();
+    start_resuming(
+        &session,
+        6,
+        &torrent,
+        target.path(),
+        &[true],
+        Some(&resume[0].1),
+    );
+    let (phases, started, _) = phases_for(&session, 6, 1);
+    assert!(!phases.contains(&"Checking".to_owned()), "{phases:?}");
+    assert_eq!(
+        started.expect("it started").done,
+        stopped.done,
+        "{phases:?}"
+    );
+
+    // Paused again, its file cut short meanwhile: started again, it's checked instead.
+    session.pause(6);
+    let resume = session.resume_data(&[6], false);
+    session.remove(6, false).unwrap();
+    let file = target.path().join("Again").join("big.bin");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_len(1024 * 1024)
+        .unwrap();
+    start_resuming(
+        &session,
+        6,
+        &torrent,
+        target.path(),
+        &[true],
+        Some(&resume[0].1),
+    );
+    let (phases, _, now) = phases_for(&session, 6, 1);
+    println!("{phases:?} {now:?}");
+    assert!(now.files_changed.is_some(), "{now:?}");
+    assert!(now.done <= 1024 * 1024, "what's left of it: {now:?}");
 }

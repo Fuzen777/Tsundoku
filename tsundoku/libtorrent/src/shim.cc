@@ -5,6 +5,7 @@
 #include <chrono>
 #include <climits>
 #include <exception>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -23,6 +24,7 @@
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/peer_info.hpp>
+#include <libtorrent/read_resume_data.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/session_params.hpp>
 #include <libtorrent/settings_pack.hpp>
@@ -33,6 +35,7 @@
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/torrent_status.hpp>
 #include <libtorrent/version.hpp>
+#include <libtorrent/write_resume_data.hpp>
 
 namespace tsundoku_libtorrent {
 
@@ -54,6 +57,9 @@ constexpr auto DELETE_WAIT = std::chrono::seconds(30);
 // How long closing the session waits for what the downloads have in memory to be written to their files.
 constexpr auto FLUSH_WAIT = std::chrono::seconds(5);
 
+// How long asking for resume data waits for the answers.
+constexpr auto RESUME_DATA_WAIT = std::chrono::seconds(10);
+
 // The DHT's first nodes.
 constexpr char const* BOOTSTRAP_NODES =
     "dht.libtorrent.org:25401,router.bittorrent.com:6881,dht.transmissionbt.com:6881";
@@ -63,6 +69,7 @@ constexpr std::uint8_t PHASE_CHECKING = 0;
 constexpr std::uint8_t PHASE_DOWNLOADING = 1;
 constexpr std::uint8_t PHASE_COMPLETE = 2;
 constexpr std::uint8_t PHASE_PAUSED = 3;
+constexpr std::uint8_t PHASE_STARTING = 4;
 constexpr std::uint8_t ANSWER_NOT_YET = 0;
 constexpr std::uint8_t ANSWER_WORKING = 1;
 constexpr std::uint8_t ANSWER_REFUSED = 2;
@@ -159,6 +166,15 @@ struct Download {
     bool flushed = false;
     std::map<std::string, Answer> answers;
     steady::time_point next_lookup = steady::time_point::max();
+    // A flush asked for before its resume data, and whether it has ended. libtorrent keeps the blocks of a piece it's
+    // in the middle of in its cache until the piece is whole, and resume data names only blocks written to its files.
+    bool resume_flushed = false;
+    // Its resume data asked for and not answered yet; once answered, the bytes (none when it had nothing new).
+    bool resume_asked = false;
+    std::vector<std::uint8_t> resume;
+    // Why libtorrent refused the resume data it was started from (its files changed since), in its words: it checks
+    // them again.
+    std::string refused;
 };
 
 // Files being deleted, until libtorrent says they are.
@@ -185,6 +201,75 @@ lt::settings_pack settings_of(SessionSettings const& settings) {
     pack.set_int(lt::settings_pack::in_enc_policy, policy);
     pack.set_int(lt::settings_pack::out_enc_policy, policy);
     return pack;
+}
+
+// A download's parameters as the core wants them, from its metadata or its resume data: its folder, run by the core
+// (which decides how many download at once, so never queued or paused by libtorrent, and never left in upload mode by
+// an earlier run), each file wanted by its place among the files that aren't padding, and its trackers besides those
+// it names (a magnet link's).
+void prepare_download(lt::add_torrent_params& params, DownloadParams const& wanted) {
+    params.save_path = std::string(wanted.save_path);
+    params.flags &= ~lt::torrent_flags::auto_managed;
+    params.flags &= ~lt::torrent_flags::paused;
+    params.flags &= ~lt::torrent_flags::upload_mode;
+    lt::file_storage const& files = params.ti->layout();
+    params.file_priorities.assign(static_cast<std::size_t>(files.num_files()), lt::dont_download);
+    std::size_t place = 0;
+    for (lt::file_index_t index : files.file_range()) {
+        if (files.pad_file_at(index)) continue;
+        bool const take = place < wanted.wanted.size() && wanted.wanted[place];
+        params.file_priorities[static_cast<std::size_t>(static_cast<int>(index))] =
+            take ? lt::default_priority : lt::dont_download;
+        ++place;
+    }
+    for (rust::String const& url : wanted.trackers) {
+        std::string const tracker(url);
+        if (std::find(params.trackers.begin(), params.trackers.end(), tracker) != params.trackers.end()) continue;
+        params.trackers.push_back(tracker);
+        if (!params.tracker_tiers.empty()) params.tracker_tiers.push_back(0);
+    }
+}
+
+// Why resume data no longer fits a download's files, else empty: a file wanted that it has some of is gone, shorter
+// than what it has of it, or longer than the file should be. libtorrent itself notices only a file that's gone, and
+// would take one cut short as whole.
+std::string files_changed(lt::add_torrent_params const& params) {
+    lt::file_storage const& files = params.ti->layout();
+    // How far into each file the resume data says it has its bytes.
+    std::vector<std::int64_t> reaches(static_cast<std::size_t>(files.num_files()), 0);
+    auto const claim = [&](lt::piece_index_t piece, std::int64_t offset, std::int64_t size) {
+        for (lt::file_slice const& slice : files.map_block(piece, offset, size)) {
+            auto const place = static_cast<std::size_t>(static_cast<int>(slice.file_index));
+            reaches[place] = std::max(reaches[place], slice.offset + slice.size);
+        }
+    };
+    for (lt::piece_index_t piece : files.piece_range()) {
+        if (piece < params.have_pieces.end_index() && params.have_pieces.get_bit(piece)) {
+            claim(piece, 0, files.piece_size(piece));
+        }
+    }
+    int const block = lt::default_block_size;
+    for (auto const& [piece, blocks] : params.unfinished_pieces) {
+        if (piece >= files.end_piece()) continue;
+        int const size = files.piece_size(piece);
+        for (int index = 0; index < blocks.size(); ++index) {
+            if (!blocks.get_bit(index) || index * block >= size) continue;
+            claim(piece, std::int64_t(index) * block, std::min(block, size - index * block));
+        }
+    }
+    std::filesystem::path const folder = std::filesystem::u8path(params.save_path);
+    for (lt::file_index_t index : files.file_range()) {
+        auto const place = static_cast<std::size_t>(static_cast<int>(index));
+        bool const wanted = place < params.file_priorities.size() && params.file_priorities[place] != lt::dont_download;
+        if (files.pad_file_at(index) || !wanted || reaches[place] == 0) continue;
+        std::string const path = path_of(files, index);
+        std::error_code error;
+        auto const size = std::filesystem::file_size(folder / std::filesystem::u8path(path), error);
+        if (error) return path + ": " + error.message();
+        auto const bytes = static_cast<std::int64_t>(size);
+        if (bytes < reaches[place] || bytes > files.file_size(index)) return path + ": another size than it had";
+    }
+    return std::string();
 }
 
 }  // namespace
@@ -255,7 +340,26 @@ struct Session::State {
                     answer.peers = 0;
                 }
             } else if (auto* flushed = lt::alert_cast<lt::cache_flushed_alert>(alert)) {
-                if (Download* download = download_of(flushed->handle)) download->flushed = true;
+                if (Download* download = download_of(flushed->handle)) {
+                    download->flushed = true;
+                    download->resume_flushed = true;
+                }
+            } else if (auto* saved = lt::alert_cast<lt::save_resume_data_alert>(alert)) {
+                if (Download* download = download_of(saved->handle); download && download->resume_asked) {
+                    std::vector<char> const bytes = lt::write_resume_data_buf(saved->params);
+                    download->resume.assign(bytes.begin(), bytes.end());
+                    download->resume_asked = false;
+                }
+            } else if (auto* unsaved = lt::alert_cast<lt::save_resume_data_failed_alert>(alert)) {
+                // Nothing new since its last, or it's being removed: no resume data this time.
+                if (Download* download = download_of(unsaved->handle)) download->resume_asked = false;
+            } else if (auto* rejected = lt::alert_cast<lt::fastresume_rejected_alert>(alert)) {
+                if (Download* download = download_of(rejected->handle)) {
+                    std::string why = rejected->error.message();
+                    char const* file = rejected->file_path();
+                    if (file != nullptr && *file != '\0') why += std::string(" (") + file + ")";
+                    download->refused = why;
+                }
             } else if (auto* deleted = lt::alert_cast<lt::torrent_deleted_alert>(alert)) {
                 for (Deletion& deletion : deletions) {
                     if (deletion.hashes == deleted->info_hashes) deletion.done = true;
@@ -437,29 +541,32 @@ rust::String Session::start_download(DownloadParams const& wanted) const {
         lt::error_code error;
         lt::span<char const> const metadata(reinterpret_cast<char const*>(wanted.metadata.data()),
                                             static_cast<std::ptrdiff_t>(wanted.metadata.size()));
-        lt::add_torrent_params params = lt::load_torrent_buffer(metadata, error, lt::load_torrent_limits{});
-        if (error || !params.ti) return rust::String(error ? error.message() : "no torrent in its metadata");
-        params.save_path = std::string(wanted.save_path);
-        // Run by the core, which decides how many download at once, so never queued or paused by libtorrent.
-        params.flags &= ~lt::torrent_flags::auto_managed;
-        params.flags &= ~lt::torrent_flags::paused;
-        // Each file wanted, by its place among the files that aren't padding.
-        lt::file_storage const& files = params.ti->layout();
-        params.file_priorities.assign(static_cast<std::size_t>(files.num_files()), lt::dont_download);
-        std::size_t place = 0;
-        for (lt::file_index_t index : files.file_range()) {
-            if (files.pad_file_at(index)) continue;
-            bool const take = place < wanted.wanted.size() && wanted.wanted[place];
-            params.file_priorities[static_cast<std::size_t>(static_cast<int>(index))] =
-                take ? lt::default_priority : lt::dont_download;
-            ++place;
-        }
-        // A magnet link's trackers, which its metadata doesn't name.
-        for (rust::String const& url : wanted.trackers) {
-            std::string const tracker(url);
-            if (std::find(params.trackers.begin(), params.trackers.end(), tracker) != params.trackers.end()) continue;
-            params.trackers.push_back(tracker);
-            if (!params.tracker_tiers.empty()) params.tracker_tiers.push_back(0);
+        lt::add_torrent_params const loaded = lt::load_torrent_buffer(metadata, error, lt::load_torrent_limits{});
+        if (error || !loaded.ti) return rust::String(error ? error.message() : "no torrent in its metadata");
+        lt::add_torrent_params params = loaded;
+        prepare_download(params, wanted);
+        // From its resume data when it has some, and its files still fit it: the pieces it has and the blocks of those
+        // it was in the middle of, so its files aren't checked again and nothing it had is fetched again. Otherwise
+        // libtorrent checks its files.
+        std::string refused;
+        if (!wanted.resume_data.empty()) {
+            lt::span<char const> const resume(reinterpret_cast<char const*>(wanted.resume_data.data()),
+                                              static_cast<std::ptrdiff_t>(wanted.resume_data.size()));
+            lt::add_torrent_params resumed = lt::read_resume_data(resume, error, lt::load_torrent_limits{});
+            if (error) {
+                refused = "its resume data couldn't be read: " + error.message();
+                error.clear();
+            } else {
+                resumed.ti = loaded.ti;
+                // Its trackers as kept, else as its metadata names them.
+                if (resumed.trackers.empty()) {
+                    resumed.trackers = loaded.trackers;
+                    resumed.tracker_tiers = loaded.tracker_tiers;
+                }
+                prepare_download(resumed, wanted);
+                refused = files_changed(resumed);
+                if (refused.empty()) params = std::move(resumed);
+            }
         }
 
         std::lock_guard<std::mutex> lock(state->mutex);
@@ -467,6 +574,7 @@ rust::String Session::start_download(DownloadParams const& wanted) const {
         if (state->downloads.count(wanted.key) > 0) return rust::String();
         Download download;
         download.leaves_some_out = std::find(wanted.wanted.begin(), wanted.wanted.end(), false) != wanted.wanted.end();
+        download.refused = refused;
         download.handle = state->session->add_torrent(std::move(params), error);
         if (error) return rust::String(error.message());
         if (state->dht_ready) download.next_lookup = steady::now() + DOWNLOAD_LOOKUP_EVERY;
@@ -571,10 +679,13 @@ rust::Vec<DownloadStatus> Session::download_statuses() const {
                     }
                 }
             }
+            shown.files_changed = rust::String(download.refused);
             if (status.flags & lt::torrent_flags::paused) {
                 shown.phase = PHASE_PAUSED;
-            } else if (status.state == lt::torrent_status::checking_files ||
-                       status.state == lt::torrent_status::checking_resume_data) {
+            } else if (status.state == lt::torrent_status::checking_resume_data) {
+                // A moment: its resume data against its files, before it goes on without checking them.
+                shown.phase = PHASE_STARTING;
+            } else if (status.state == lt::torrent_status::checking_files) {
                 shown.phase = PHASE_CHECKING;
                 shown.checked = status.progress;
             } else if (status.is_finished) {
@@ -682,6 +793,71 @@ rust::Vec<PeerState> Session::download_peers(std::int64_t key) const {
         // The peers gathered so far are all there is.
     }
     return peers;
+}
+
+rust::Vec<ResumeData> Session::save_resume_data(rust::Slice<const std::int64_t> keys, bool changed_only) const {
+    rust::Vec<ResumeData> answers;
+    try {
+        std::unique_lock<std::mutex> lock(state->mutex);
+        if (!state->session) return answers;
+        auto const deadline = steady::now() + RESUME_DATA_WAIT;
+        // Takes the alerts until `done` says so, the time is up or the session ends, letting the lock go meanwhile.
+        auto const wait_until = [&](auto const& done) {
+            while (true) {
+                state->take_alerts();
+                if (done() || steady::now() >= deadline || !state->session) return;
+                lock.unlock();
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                lock.lock();
+            }
+        };
+        auto const each_asked = [&](std::vector<std::int64_t> const& asked, auto const& test) {
+            return std::all_of(asked.begin(), asked.end(), [&](std::int64_t key) {
+                auto found = state->downloads.find(key);
+                return found == state->downloads.end() || test(found->second);
+            });
+        };
+        std::vector<std::int64_t> asked;
+        for (std::int64_t key : keys) {
+            auto found = state->downloads.find(key);
+            if (found == state->downloads.end() || !found->second.handle.is_valid()) continue;
+            asked.push_back(key);
+        }
+        // The blocks of the pieces it's in the middle of are written to its files first: until they are, libtorrent
+        // keeps them in its cache and leaves them out of the resume data, so they'd be fetched again.
+        for (std::int64_t key : asked) {
+            Download& download = state->downloads.at(key);
+            download.resume_flushed = false;
+            download.handle.flush_cache();
+        }
+        wait_until([&] { return each_asked(asked, [](Download const& download) { return download.resume_flushed; }); });
+        lt::resume_data_flags_t flags = lt::torrent_handle::flush_disk_cache;
+        if (changed_only) flags |= lt::torrent_handle::only_if_modified;
+        for (std::int64_t key : asked) {
+            auto found = state->downloads.find(key);
+            if (found == state->downloads.end() || !found->second.handle.is_valid()) continue;
+            found->second.resume_asked = true;
+            found->second.resume.clear();
+            found->second.handle.save_resume_data(flags);
+        }
+        wait_until([&] { return each_asked(asked, [](Download const& download) { return !download.resume_asked; }); });
+        for (std::int64_t key : asked) {
+            auto found = state->downloads.find(key);
+            if (found == state->downloads.end()) continue;
+            Download& download = found->second;
+            download.resume_asked = false;
+            if (download.resume.empty()) continue;
+            ResumeData answer{};
+            answer.key = key;
+            answer.bytes.reserve(download.resume.size());
+            for (std::uint8_t byte : download.resume) answer.bytes.push_back(byte);
+            download.resume.clear();
+            answers.push_back(std::move(answer));
+        }
+    } catch (std::exception const&) {
+        // The answers gathered so far are all there are.
+    }
+    return answers;
 }
 
 std::uint16_t Session::listen_port() const {
