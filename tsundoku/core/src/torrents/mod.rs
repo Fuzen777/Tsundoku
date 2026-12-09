@@ -23,6 +23,7 @@ mod engine;
 mod finishing;
 pub mod links;
 mod network;
+mod proxy;
 mod seeding;
 mod store;
 
@@ -41,8 +42,8 @@ pub use self::downloading::{
     TorrentProgress,
 };
 pub use self::engine::{
-    EnginePhase, EngineSettings, EngineStatus, PeerStatus, TorrentContents, TorrentEngine,
-    TorrentError, TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
+    EnginePhase, EngineProxy, EngineSettings, EngineStatus, PeerStatus, TorrentContents,
+    TorrentEngine, TorrentError, TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
 };
 use self::links::MagnetLink;
 pub use self::network::{
@@ -57,7 +58,7 @@ use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, Hold};
 use crate::history::{History, PastDownload};
 use crate::metadata::{FileContents, SharedFile, VideoInfo};
-use crate::passwords::KnownPasswords;
+use crate::passwords::{KnownPasswords, Password};
 use crate::room::DiskSpace;
 use crate::rules::{self, Destination, RuleSubject};
 use crate::settings::SettingsStore;
@@ -215,6 +216,8 @@ pub struct TorrentServices {
     pub listener: Arc<dyn TorrentListener>,
     /// Where each torrent's metadata is kept: the data folder's `torrents\`.
     pub metadata_folder: PathBuf,
+    /// Where the proxy's password is kept, encrypted: the data folder's `accounts\`, never in a backup.
+    pub accounts_folder: PathBuf,
     /// What drives have free, for the room check before a torrent starts.
     pub disks: Arc<dyn DiskSpace>,
     /// How often a thread asks the engine how its torrents are (`FOLLOW_EVERY`). `None` in tests, which call `tick`
@@ -418,6 +421,9 @@ pub struct Torrents {
     follow_every: Option<Duration>,
     /// Gives the engine its settings once, before it's first used.
     configured: Once,
+    /// Where the proxy's password is kept, and the password, read once at the start.
+    accounts_folder: PathBuf,
+    proxy_password: Mutex<Option<Password>>,
     notices: ChangeNotices,
 }
 
@@ -458,6 +464,8 @@ impl Torrents {
             disks: services.disks,
             follow_every: services.follow_every,
             configured: Once::new(),
+            proxy_password: Mutex::new(proxy::read(&services.accounts_folder)),
+            accounts_folder: services.accounts_folder,
             notices: ChangeNotices::default(),
         });
         let notifying = Arc::downgrade(&torrents);

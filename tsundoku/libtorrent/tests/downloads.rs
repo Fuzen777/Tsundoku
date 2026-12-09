@@ -3,13 +3,15 @@
 //! directly. Torrents of each kind (v1, hybrid, v2-only) are made from the files by libtorrent itself.
 
 use std::fs;
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use tsundoku_libtorrent::{
-    Download, Encryption, Forwarding, Kind, Phase, Session, Settings, Status, make_torrent,
+    Download, Encryption, Forwarding, Kind, Phase, Proxy, Session, Settings, Status, make_torrent,
     read_file,
 };
 
@@ -981,5 +983,335 @@ fn the_most_peers_per_torrent_holds_for_running_downloads_too() {
     downloading.apply(&two);
     wait_for("it's down to two", Duration::from_secs(20), || {
         downloading.peers(1).len() <= 2
+    });
+}
+
+/// What a SOCKS5 proxy written for the tests was asked: each request, as "CONNECT 127.0.0.2:6881" or "CONNECT
+/// localhost:80" (a name it resolved itself), "UDP ASSOCIATE" (which it refuses) or "SIGN-IN user" (a sign-in it
+/// took).
+type Asked = Arc<Mutex<Vec<String>>>;
+
+/// A SOCKS5 proxy on the loopback address (RFC 1928, and RFC 1929's sign-in when `sign_in` is given), relaying the
+/// connections it's asked for and noting each request. Its address, and what it was asked.
+fn socks5_proxy(sign_in: Option<(&'static str, &'static str)>) -> (SocketAddr, Asked) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let asked: Asked = Arc::default();
+    let noted = Arc::clone(&asked);
+    thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            let noted = Arc::clone(&noted);
+            thread::spawn(move || {
+                let _ = relay(client, sign_in, &noted);
+            });
+        }
+    });
+    (address, asked)
+}
+
+fn relay(
+    mut client: TcpStream,
+    sign_in: Option<(&str, &str)>,
+    asked: &Mutex<Vec<String>>,
+) -> io::Result<()> {
+    let note = |what: String| asked.lock().unwrap().push(what);
+    let mut greeting = [0u8; 2];
+    client.read_exact(&mut greeting)?;
+    let mut methods = vec![0u8; usize::from(greeting[1])];
+    client.read_exact(&mut methods)?;
+    match sign_in {
+        None => client.write_all(&[5, 0])?,
+        Some((user, password)) => {
+            if !methods.contains(&2) {
+                return client.write_all(&[5, 0xff]);
+            }
+            client.write_all(&[5, 2])?;
+            let mut version_and_length = [0u8; 2];
+            client.read_exact(&mut version_and_length)?;
+            let mut given_user = vec![0u8; usize::from(version_and_length[1])];
+            client.read_exact(&mut given_user)?;
+            let mut length = [0u8; 1];
+            client.read_exact(&mut length)?;
+            let mut given_password = vec![0u8; usize::from(length[0])];
+            client.read_exact(&mut given_password)?;
+            if given_user != user.as_bytes() || given_password != password.as_bytes() {
+                return client.write_all(&[1, 1]);
+            }
+            note(format!("SIGN-IN {user}"));
+            client.write_all(&[1, 0])?;
+        }
+    }
+    let mut request = [0u8; 4];
+    client.read_exact(&mut request)?;
+    let host = match request[3] {
+        1 => {
+            let mut octets = [0u8; 4];
+            client.read_exact(&mut octets)?;
+            Ipv4Addr::from(octets).to_string()
+        }
+        3 => {
+            let mut length = [0u8; 1];
+            client.read_exact(&mut length)?;
+            let mut name = vec![0u8; usize::from(length[0])];
+            client.read_exact(&mut name)?;
+            String::from_utf8_lossy(&name).into_owned()
+        }
+        _ => {
+            let mut octets = [0u8; 16];
+            client.read_exact(&mut octets)?;
+            format!("[{}]", std::net::Ipv6Addr::from(octets))
+        }
+    };
+    let mut port = [0u8; 2];
+    client.read_exact(&mut port)?;
+    let port = u16::from_be_bytes(port);
+    if request[1] != 1 {
+        note("UDP ASSOCIATE".to_owned());
+        // Command not supported.
+        return client.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0]);
+    }
+    note(format!("CONNECT {host}:{port}"));
+    let target = (host.trim_matches(['[', ']']), port)
+        .to_socket_addrs()?
+        .find(|address| address.is_ipv4())
+        .ok_or_else(|| io::Error::other("no address"))?;
+    let Ok(server) = TcpStream::connect_timeout(&target, Duration::from_secs(5)) else {
+        // Connection refused.
+        return client.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]);
+    };
+    client.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])?;
+    let (mut client_in, mut server_out) = (client.try_clone()?, server.try_clone()?);
+    let upward = thread::spawn(move || io::copy(&mut client_in, &mut server_out));
+    let (mut server_in, mut client_out) = (server, client);
+    let _ = io::copy(&mut server_in, &mut client_out);
+    let _ = upward.join();
+    Ok(())
+}
+
+/// A tracker that only listens, on another loopback address: what reached it directly, over TCP and UDP.
+struct Listening {
+    http: SocketAddr,
+    udp: SocketAddr,
+    reached: Arc<Mutex<Vec<String>>>,
+}
+
+fn listening_tracker() -> Listening {
+    let reached: Arc<Mutex<Vec<String>>> = Arc::default();
+    let tcp = TcpListener::bind((Ipv4Addr::new(127, 0, 0, 5), 0)).unwrap();
+    let udp = UdpSocket::bind((Ipv4Addr::new(127, 0, 0, 5), 0)).unwrap();
+    let (http, udp_address) = (tcp.local_addr().unwrap(), udp.local_addr().unwrap());
+    let noted = Arc::clone(&reached);
+    thread::spawn(move || {
+        for connection in tcp.incoming().flatten() {
+            noted
+                .lock()
+                .unwrap()
+                .push(format!("TCP from {}", connection.peer_addr().unwrap()));
+        }
+    });
+    let noted = Arc::clone(&reached);
+    thread::spawn(move || {
+        let mut buffer = [0u8; 2048];
+        while let Ok((_, from)) = udp.recv_from(&mut buffer) {
+            noted.lock().unwrap().push(format!("UDP from {from}"));
+        }
+    });
+    Listening {
+        http,
+        udp: udp_address,
+        reached,
+    }
+}
+
+/// `local_settings` going through a proxy.
+fn proxied(proxy: SocketAddr, sign_in: Option<(&str, &str)>) -> Settings {
+    Settings {
+        proxy: Some(Proxy {
+            host: proxy.ip().to_string(),
+            port: proxy.port(),
+            user: sign_in.map(|(user, _)| user.to_owned()).unwrap_or_default(),
+            password: sign_in
+                .map(|(_, password)| password.to_owned())
+                .unwrap_or_default(),
+        }),
+        ..local_settings(None)
+    }
+}
+
+/// Starts `torrent` in `folder` as `key` with these trackers, and no peer yet.
+fn start_with_trackers(
+    session: &Session,
+    key: i64,
+    torrent: &[u8],
+    folder: &Path,
+    trackers: &[String],
+) {
+    let wanted = vec![true; read_file(torrent).unwrap().files.len()];
+    session
+        .start(&Download {
+            key,
+            metadata: torrent,
+            folder,
+            wanted: &wanted,
+            trackers,
+            resume_data: None,
+            upload_only: false,
+        })
+        .expect("the download starts");
+}
+
+#[test]
+fn peers_trackers_and_names_go_through_the_proxy() {
+    let source = tempfile::tempdir().unwrap();
+    let album = folder_of(source.path(), "Album", &ALBUM);
+    let torrent = make_torrent(&album, Kind::V1, PIECE, false).unwrap();
+    let (_seeding, peer) = seeder_with(&loopback_settings(2, None), &torrent, source.path());
+    let tracker = listening_tracker();
+    let (proxy, asked) = socks5_proxy(Some(("tsundoku", "s3cret")));
+
+    let target = tempfile::tempdir().unwrap();
+    let downloading =
+        Session::new(&proxied(proxy, Some(("tsundoku", "s3cret")))).expect("a session");
+    let trackers = [
+        format!("http://localhost:{}/announce", tracker.http.port()),
+        format!("udp://{}/announce", tracker.udp),
+    ];
+    start_with_trackers(&downloading, 1, &torrent, target.path(), &trackers);
+    downloading.connect_peer(1, peer);
+    wait_for(
+        "it's downloaded through the proxy",
+        Duration::from_secs(30),
+        || status(&downloading, 1).phase == Phase::Complete,
+    );
+    thread::sleep(Duration::from_secs(2));
+    let asked = asked.lock().unwrap().clone();
+    println!(
+        "the proxy was asked: {asked:?}; {:?}",
+        downloading.network()
+    );
+    assert!(
+        asked.contains(&format!("CONNECT {peer}")),
+        "the peer: {asked:?}"
+    );
+    assert!(asked.contains(&"SIGN-IN tsundoku".to_owned()), "{asked:?}");
+    assert!(
+        asked.contains(&format!("CONNECT localhost:{}", tracker.http.port())),
+        "the tracker, by its name for the proxy to resolve: {asked:?}"
+    );
+    let reached = tracker.reached.lock().unwrap().clone();
+    assert!(
+        reached
+            .iter()
+            .all(|what| what.contains("127.0.0.1:") && what.starts_with("TCP")),
+        "only the proxy reached the tracker, nothing went around it: {reached:?}"
+    );
+    assert_eq!(
+        downloading.network().listening,
+        Vec::<u16>::new(),
+        "it listens for nobody"
+    );
+}
+
+#[test]
+fn a_proxy_that_cant_be_reached_means_no_connection_at_all() {
+    let source = tempfile::tempdir().unwrap();
+    let album = folder_of(source.path(), "Album", &ALBUM);
+    let torrent = make_torrent(&album, Kind::V1, PIECE, false).unwrap();
+    let (seeding, peer) = seeder_with(&loopback_settings(2, None), &torrent, source.path());
+    let tracker = listening_tracker();
+    let dead = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()));
+
+    let target = tempfile::tempdir().unwrap();
+    let downloading = Session::new(&proxied(dead, None)).expect("a session");
+    let trackers = [
+        format!("http://{}/announce", tracker.http),
+        format!("udp://{}/announce", tracker.udp),
+    ];
+    start_with_trackers(&downloading, 1, &torrent, target.path(), &trackers);
+    downloading.connect_peer(1, peer);
+    thread::sleep(Duration::from_secs(6));
+    let now = status(&downloading, 1);
+    println!("{now:?} {:?}", downloading.network());
+    assert_eq!((now.done, now.peers), (0, 0), "{now:?}");
+    assert!(seeding.peers(1).is_empty(), "the seeder was never reached");
+    assert_eq!(
+        tracker.reached.lock().unwrap().clone(),
+        Vec::<String>::new(),
+        "nor the tracker"
+    );
+    assert!(downloading.network().proxy_error.is_some(), "it says so");
+
+    // The seeder could be reached directly all along.
+    let direct = local_session(None);
+    let direct_target = tempfile::tempdir().unwrap();
+    start_downloading(&direct, 1, &torrent, direct_target.path(), &[true; 3], peer);
+    wait_for("it's downloaded directly", Duration::from_secs(30), || {
+        status(&direct, 1).phase == Phase::Complete
+    });
+}
+
+#[test]
+fn a_proxy_set_while_it_downloads_ends_its_direct_connections() {
+    let size = 4 * 1024 * 1024;
+    let source = tempfile::tempdir().unwrap();
+    let folder = folder_of(source.path(), "Slow", &[("big.bin", size)]);
+    let torrent = make_torrent(&folder, Kind::V1, 64 * 1024, false).unwrap();
+    let (seeding, peer) = seeder_with(
+        &loopback_settings(2, Some(256 * 1024)),
+        &torrent,
+        source.path(),
+    );
+    let target = tempfile::tempdir().unwrap();
+    let downloading = local_session(None);
+    start_downloading(&downloading, 1, &torrent, target.path(), &[true], peer);
+    wait_for("some of it is downloaded", Duration::from_secs(30), || {
+        status(&downloading, 1).done > 0
+    });
+
+    let before = status(&downloading, 1);
+    let talking: Vec<String> = seeding
+        .peers(1)
+        .into_iter()
+        .map(|peer| peer.address)
+        .collect();
+    let dead = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()));
+    downloading.apply(&proxied(dead, None));
+    wait_for(
+        "its direct connection ended",
+        Duration::from_secs(10),
+        || downloading.peers(1).is_empty(),
+    );
+    thread::sleep(Duration::from_secs(1));
+    let held = status(&downloading, 1).done;
+    downloading.connect_peer(1, peer);
+    thread::sleep(Duration::from_secs(3));
+    let after = status(&downloading, 1);
+    assert_eq!(
+        (after.done, after.peers),
+        (held, 0),
+        "nothing more came, and nobody is connected (the dead proxy may still be tried)"
+    );
+    let seen: Vec<String> = seeding
+        .peers(1)
+        .into_iter()
+        .map(|peer| peer.address)
+        .collect();
+    assert!(
+        seen.iter().all(|address| talking.contains(address)),
+        "the seeder sees no new connection, only one ending (uTP notices late): {seen:?}, before {talking:?}"
+    );
+    assert!(
+        after.downloaded >= before.downloaded,
+        "its counts go on: {before:?} {after:?}"
+    );
+
+    // Cleared, it goes on directly.
+    downloading.apply(&local_settings(None));
+    wait_for("it listens again", Duration::from_secs(10), || {
+        downloading.listen_port().is_some()
+    });
+    downloading.connect_peer(1, peer);
+    wait_for("it goes on", Duration::from_secs(20), || {
+        status(&downloading, 1).done > held
     });
 }

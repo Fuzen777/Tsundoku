@@ -12,7 +12,7 @@ use tsundoku_core::torrents::{
     TorrentJob, TrackerAnswer, TrackerStatus,
 };
 use tsundoku_libtorrent::{
-    Contents, Download, Encryption, Forwarding, Phase, ReadError, Session, Settings, Status,
+    Contents, Download, Encryption, Forwarding, Phase, Proxy, ReadError, Session, Settings, Status,
     Tracker,
 };
 
@@ -108,6 +108,7 @@ impl TorrentEngine for Libtorrent {
             },
             connected_in_v4: network.connected_in_v4,
             connected_in_v6: network.connected_in_v6,
+            proxy_error: network.proxy_error,
         })
     }
 
@@ -222,6 +223,16 @@ fn session_settings(settings: &EngineSettings) -> Settings {
         download_limit: settings.download_limit,
         upload_limit: settings.upload_limit,
         peers_per_torrent: settings.peers_per_torrent,
+        proxy: settings.proxy.as_ref().map(|proxy| Proxy {
+            host: proxy.host.clone(),
+            port: proxy.port,
+            user: proxy.user.clone(),
+            password: proxy
+                .password
+                .as_ref()
+                .map(|password| password.reveal().to_owned())
+                .unwrap_or_default(),
+        }),
         encryption: if settings.require_encryption {
             Encryption::Required
         } else {

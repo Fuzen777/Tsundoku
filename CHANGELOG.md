@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.65 · 2026-12-10
+
+### Added
+
+- **Settings → Torrents → Proxy**: a SOCKS5 proxy, such as a VPN's, by its host and port, with a user name and a password when it asks for them. Peers, trackers and the names they're reached by all go through it, never around it: a proxy that can't be reached means no peers. While one is set, nothing listens on the port, no router is asked to forward it, and the DHT and Local Peer Discovery are off; under the port, Settings says the torrents go through it, and whether peers are reached or why it couldn't be used. Setting one ends the connections open, which then connect again through it. The password is kept encrypted for your Windows account, apart from Tsundoku's settings, never written to the debug log, and left out of backups.
+
 ## 0.2.64 · 2026-12-10
 
 ### Added

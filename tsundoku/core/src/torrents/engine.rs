@@ -14,6 +14,7 @@ use ts_rs::TS;
 
 use super::network::EngineNetwork;
 use crate::cancel::CancelToken;
+use crate::passwords::Password;
 use crate::settings::TorrentSettings;
 
 /// What reads a torrent's files, from a .torrent file's bytes or from a magnet link's peers, and downloads them.
@@ -94,20 +95,42 @@ pub struct EngineSettings {
     pub peers_per_torrent: Option<u32>,
     /// Takes only encrypted connections. Off: encryption is offered and accepted, never required.
     pub require_encryption: bool,
+    /// A SOCKS5 proxy peers, trackers and their names all go through, never around it. While one is set, the port
+    /// isn't listened on or forwarded, and the DHT and local discovery are off (`of` sees to it).
+    pub proxy: Option<EngineProxy>,
+}
+
+/// A SOCKS5 proxy, with its password (its `Debug` hides it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineProxy {
+    pub host: String,
+    pub port: u16,
+    /// Empty for none.
+    pub user: String,
+    pub password: Option<Password>,
 }
 
 impl EngineSettings {
-    /// Settings → Torrents as saved, on the port kept. How many download at once is the core's own.
-    pub fn of(settings: &TorrentSettings, port: u16) -> Self {
+    /// Settings → Torrents as saved, on the port kept, with the proxy's password kept apart. How many download at once
+    /// is the core's own. A proxy turns port forwarding, the DHT and local discovery off, which nothing could reach
+    /// through it, or which would go around it; cleared, they're as saved again.
+    pub fn of(settings: &TorrentSettings, port: u16, proxy_password: Option<Password>) -> Self {
+        let proxied = settings.proxy.is_some();
         Self {
             port,
-            port_forwarding: settings.port_forwarding,
-            dht: settings.dht,
-            local_discovery: settings.local_discovery,
+            port_forwarding: settings.port_forwarding && !proxied,
+            dht: settings.dht && !proxied,
+            local_discovery: settings.local_discovery && !proxied,
             download_limit: settings.download_limit,
             upload_limit: settings.upload_limit,
             peers_per_torrent: settings.peers_per_torrent,
             require_encryption: settings.require_encryption,
+            proxy: settings.proxy.as_ref().map(|proxy| EngineProxy {
+                host: proxy.host.clone(),
+                port: proxy.port,
+                user: proxy.user.clone(),
+                password: proxy_password.filter(|_| !proxy.user.is_empty()),
+            }),
         }
     }
 }

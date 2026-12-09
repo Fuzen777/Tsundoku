@@ -346,9 +346,16 @@ export interface NetworkLine {
 
 /** What Settings → Torrents says of the engine's network under its port, a line each: where it listens, the router's
  * answer, and whether a peer from outside connected in. Only what the engine knows. */
-export function networkLines(status: NetworkStatus, port: number): NetworkLine[] {
+export function networkLines(status: NetworkStatus, port: number, proxy: string | null = null): NetworkLine[] {
   const text = strings.settings.network
   if (status.kind === "notRunning") return [{ tone: "neutral", message: text.notRunning }]
+  if (status.kind === "proxied") {
+    const lines: NetworkLine[] = [{ tone: "neutral", message: text.proxied(proxy ?? "") }]
+    if (status.connected) lines.push({ tone: "success", message: text.proxyConnected })
+    else if (status.error !== null) lines.push({ tone: "danger", message: text.proxyFailed, detail: status.error })
+    else lines.push({ tone: "neutral", message: text.proxyNotConnected })
+    return lines
+  }
   const lines: NetworkLine[] = []
   const listening = status.listening
   switch (listening.kind) {
@@ -396,9 +403,29 @@ export function networkLines(status: NetworkStatus, port: number): NetworkLine[]
   return lines
 }
 
-/** Whether the engine looks peers up through the DHT, as Settings → Torrents has it. */
-export function dhtOn(options: TorrentOptions): boolean {
-  return options.dht
+/** Whether the engine looks peers up through the DHT, as Settings → Torrents has it: never through a proxy. */
+export function dhtOn(options: Pick<TorrentOptions, "dht" | "proxy">): boolean {
+  return options.dht && options.proxy === null
+}
+
+/** A proxy's address as Settings → Torrents says it: "host:port", an IPv6 address in brackets. */
+export function proxyAddress(host: string, port: number): string {
+  return `${host.includes(":") ? `[${host}]` : host}:${port}`
+}
+
+/** A proxy's port typed in Settings → Torrents; null for anything but a whole number from 1 to 65535. */
+export function parseProxyPortField(text: string): number | null {
+  const trimmed = text.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const port = Number(trimmed)
+  return port >= 1 && port <= 65535 ? port : null
+}
+
+/** A proxy's host typed in Settings → Torrents: trimmed, `none` when empty (no proxy), null with a space inside. */
+export function parseProxyHostField(text: string): string | "none" | null {
+  const trimmed = text.trim()
+  if (trimmed === "") return "none"
+  return /\s/.test(trimmed) ? null : trimmed
 }
 
 /** A number above 0 typed with a point or a comma; null for anything else. */

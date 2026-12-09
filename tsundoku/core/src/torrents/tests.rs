@@ -8,7 +8,7 @@ use crate::history::History;
 use crate::room::{DiskSpace, DriveSpace};
 use crate::rules::{ConditionJoin, DestinationSource, FolderRule, MissingValues, RuleCondition};
 use crate::rules::{RuleField, RuleOperator};
-use crate::settings::{SeedUntil, SeedingSettings, TorrentOptions};
+use crate::settings::{ProxyOptions, SeedUntil, SeedingSettings, TorrentOptions};
 
 const UBUNTU: &str = "e4f19cf636409b72571766c2ae89c98fc21a109d";
 /// A hybrid torrent's two hashes, and a v2-only torrent's.
@@ -404,6 +404,7 @@ fn open(
         engine: Arc::clone(engine) as Arc<dyn TorrentEngine>,
         listener: Arc::clone(listener) as Arc<dyn TorrentListener>,
         metadata_folder: folder.path().join("torrents"),
+        accounts_folder: folder.path().join("accounts"),
         disks: Arc::clone(disks) as Arc<dyn DiskSpace>,
         follow_every: None,
     })
@@ -1665,6 +1666,7 @@ fn the_port_is_picked_the_first_time_and_kept() {
             upload_limit: None,
             peers_per_torrent: None,
             require_encryption: false,
+            proxy: None,
         },
         "the plan's starting values, as before Settings → Torrents had them"
     );
@@ -2515,6 +2517,7 @@ fn settings_are_kept_and_applied_at_once() {
             dht: true,
             local_discovery: true,
             require_encryption: false,
+            proxy: None,
         },
         "a ratio of 1.0 or 24 hours, no limit, and the network's starting values"
     );
@@ -2585,6 +2588,7 @@ fn the_connection_settings_reach_the_engine_when_saved_and_at_its_start() {
         upload_limit: None,
         peers_per_torrent: None,
         require_encryption: true,
+        proxy: None,
     };
     assert_eq!(test.configured(), wanted, "at once");
     assert_eq!(test.settings.get().torrents.port, Some(40_000));
@@ -2675,6 +2679,7 @@ fn says_what_the_engine_knows_of_its_network() {
         },
         connected_in_v4: false,
         connected_in_v6: true,
+        proxy_error: None,
     });
     assert_eq!(
         test.torrents.network_status(),
@@ -2836,4 +2841,215 @@ fn limits_out_of_their_range_are_refused() {
         );
     }
     assert_eq!(test.torrents.options(), options, "nothing changed");
+}
+
+/// Settings → Torrents' proxy as the UI saves it.
+fn proxy_options(user: &str, password: Option<&str>) -> Option<ProxyOptions> {
+    Some(ProxyOptions {
+        host: " proxy.example.org ".to_owned(),
+        port: 1080,
+        user: user.to_owned(),
+        has_password: false,
+        password: password.map(str::to_owned),
+    })
+}
+
+#[test]
+fn a_proxy_turns_the_dht_and_port_forwarding_off_and_back_on_when_cleared() {
+    let test = Test::new();
+    let options = test.torrents.options();
+    test.torrents
+        .save_options(TorrentOptions {
+            proxy: proxy_options("", None),
+            ..options.clone()
+        })
+        .unwrap();
+    let configured = test.configured();
+    assert_eq!(
+        (
+            configured.dht,
+            configured.port_forwarding,
+            configured.local_discovery
+        ),
+        (false, false, false),
+        "nothing it can't take through the proxy, or that would go around it"
+    );
+    assert_eq!(
+        configured.proxy,
+        Some(EngineProxy {
+            host: "proxy.example.org".to_owned(),
+            port: 1080,
+            user: String::new(),
+            password: None,
+        })
+    );
+    let kept = test.torrents.options();
+    assert!(
+        kept.dht && kept.port_forwarding && kept.local_discovery,
+        "the switches stay as saved, for when it's cleared"
+    );
+
+    // From the engine's start too, and a read without peers says the DHT was off.
+    test.engine.answer(UBUNTU, Err(no_peers()));
+    test.torrents.add_magnets(&[magnet(UBUNTU)]).unwrap();
+    let failed = test.wait_for_state(test.only().id, TorrentState::NeedsAttention);
+    assert_eq!(
+        failed.problem,
+        Some(TorrentError::NoPeers {
+            seconds: 180,
+            without_dht: true
+        })
+    );
+
+    test.torrents
+        .save_options(TorrentOptions {
+            proxy: None,
+            ..kept
+        })
+        .unwrap();
+    let configured = test.configured();
+    assert_eq!(
+        (
+            configured.dht,
+            configured.port_forwarding,
+            configured.local_discovery,
+            configured.proxy
+        ),
+        (true, true, true, None),
+        "back on, cleared"
+    );
+}
+
+#[test]
+fn a_proxy_without_a_host_or_a_port_is_refused() {
+    let test = Test::new();
+    let options = test.torrents.options();
+    for (host, port, setting) in [
+        (" ", 1080, "proxyHost"),
+        ("proxy example", 1080, "proxyHost"),
+        ("proxy.example.org", 0, "proxyPort"),
+    ] {
+        let refused = test.torrents.save_options(TorrentOptions {
+            proxy: Some(ProxyOptions {
+                host: host.to_owned(),
+                port,
+                user: String::new(),
+                has_password: false,
+                password: None,
+            }),
+            ..options.clone()
+        });
+        assert!(
+            matches!(
+                refused,
+                Err(DownloadError::InvalidTorrentSetting { setting: ref named }) if named == setting
+            ),
+            "{host} {port}: {refused:?}"
+        );
+    }
+    assert_eq!(test.torrents.options(), options);
+}
+
+#[test]
+fn says_the_proxy_takes_everything_and_what_went_wrong_with_it() {
+    let test = Test::new();
+    let options = test.torrents.options();
+    test.torrents
+        .save_options(TorrentOptions {
+            proxy: proxy_options("", None),
+            ..options
+        })
+        .unwrap();
+    assert_eq!(test.torrents.network_status(), NetworkStatus::NotRunning);
+    *lock(&test.engine.network) = Some(EngineNetwork {
+        listening: Vec::new(),
+        failures: Vec::new(),
+        forwarding: PortForwarding::Off,
+        connected_in_v4: false,
+        connected_in_v6: false,
+        proxy_error: Some("connect: refused".to_owned()),
+    });
+    assert_eq!(
+        test.torrents.network_status(),
+        NetworkStatus::Proxied {
+            connected: false,
+            error: Some("connect: refused".to_owned())
+        }
+    );
+}
+
+#[test]
+fn the_proxys_password_is_never_in_settings_json_nor_in_the_debug_log() {
+    let test = Test::new();
+    let options = test.torrents.options();
+    let saved = test.torrents.save_options(TorrentOptions {
+        proxy: proxy_options("someone", Some("pa55word")),
+        ..options.clone()
+    });
+    if cfg!(not(windows)) {
+        // Only Windows keeps it, encrypted for its account.
+        assert!(saved.is_err());
+        return;
+    }
+    let saved = saved.unwrap();
+    let proxy = saved.proxy.clone().unwrap();
+    assert!(proxy.has_password && proxy.password.is_none(), "{proxy:?}");
+    let file = std::fs::read_to_string(test.folder.path().join("settings.json")).unwrap();
+    assert!(!file.contains("pa55word"), "{file}");
+    assert!(file.contains("someone"), "the user name is kept there");
+    assert_eq!(
+        test.configured().proxy.unwrap().password,
+        Password::new("pa55word")
+    );
+    let line = downloading::SettingsLine {
+        settings: &test.settings.get().torrents,
+        port: saved.port,
+        has_password: true,
+    }
+    .to_string();
+    assert!(
+        !line.contains("pa55word") && !line.contains("someone"),
+        "{line}"
+    );
+    assert!(line.ends_with("proxy proxy.example.org:1080, with a user name and a password"));
+
+    // Kept across a restart, and kept when saved again without one typed.
+    let reopened = test.reopened();
+    assert!(reopened.options().proxy.unwrap().has_password);
+    reopened
+        .save_options(TorrentOptions {
+            proxy: proxy_options("someone", None),
+            ..options.clone()
+        })
+        .unwrap();
+    assert!(reopened.options().proxy.unwrap().has_password);
+
+    // Forgotten when emptied, or with the user name or the proxy.
+    reopened
+        .save_options(TorrentOptions {
+            proxy: proxy_options("someone", Some("")),
+            ..options.clone()
+        })
+        .unwrap();
+    assert!(!reopened.options().proxy.unwrap().has_password);
+    reopened
+        .save_options(TorrentOptions {
+            proxy: proxy_options("someone", Some("again")),
+            ..options.clone()
+        })
+        .unwrap();
+    reopened
+        .save_options(TorrentOptions {
+            proxy: None,
+            ..options
+        })
+        .unwrap();
+    assert!(
+        !test
+            .folder
+            .path()
+            .join("accounts")
+            .join("torrent-proxy.json")
+            .exists()
+    );
 }

@@ -786,6 +786,7 @@ export const standIns = {
     dht: true,
     localDiscovery: true,
     requireEncryption: false,
+    proxy: null,
   } satisfies TorrentOptions,
   torrentNetwork: {
     kind: "running",

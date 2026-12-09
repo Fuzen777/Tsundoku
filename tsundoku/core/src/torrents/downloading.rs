@@ -29,12 +29,15 @@ use super::seeding::{self, SeedingTarget};
 use super::{
     Contents, EnginePhase, EngineSettings, EngineStatus, Entry, NetworkStatus, PeerStatus,
     TorrentError, TorrentJob, TorrentState, Torrents, TrackerAnswer, TrackerStatus, find,
-    milliseconds_since_epoch, seconds_since_epoch, shown_name,
+    milliseconds_since_epoch, proxy, seconds_since_epoch, shown_name,
 };
 use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, Hold};
+use crate::passwords::Password;
 use crate::room;
-use crate::settings::{InvalidTorrentSetting, SeedUntil, SeedingSettings, TorrentOptions};
+use crate::settings::{
+    InvalidTorrentSetting, SeedUntil, SeedingSettings, TorrentOptions, TorrentSettings,
+};
 use crate::sync::lock;
 
 /// How long a running torrent goes without anything moving before it's Stalled.
@@ -1071,25 +1074,35 @@ impl Torrents {
     /// Settings → Torrents as saved, for the engine, on the port kept (picked now if it has none).
     fn engine_settings(&self) -> EngineSettings {
         let port = self.kept_port();
-        EngineSettings::of(&self.settings.get().torrents, port)
+        EngineSettings::of(
+            &self.settings.get().torrents,
+            port,
+            lock(&self.proxy_password).clone(),
+        )
     }
 
     /// Whether the engine looks peers up through the DHT, as Settings → Torrents has it now.
     pub(super) fn dht_on(&self) -> bool {
-        EngineSettings::of(&self.settings.get().torrents, 0).dht
+        EngineSettings::of(&self.settings.get().torrents, 0, None).dht
     }
 
     /// Settings → Torrents as it is now, with the port kept (picked now if it has none, so it shows).
     pub fn options(&self) -> TorrentOptions {
         let port = self.kept_port();
-        self.settings.get().torrents.options(port)
+        let has_password = lock(&self.proxy_password).is_some();
+        self.settings.get().torrents.options(port, has_password)
     }
 
     /// Saves Settings → Torrents and applies it at once: the stop rule to the torrents seeding now (at the next look),
-    /// how many download at once to the line, the rest to the engine, its session running on with them. A value it can't take is refused, changing nothing.
-    /// Answers what was kept.
+    /// how many download at once to the line, the rest to the engine, its session running on with them. A value it
+    /// can't take is refused, changing nothing. The proxy's password is kept apart, encrypted (`proxy`), and goes with
+    /// a proxy and a user name: without either, none is kept. Answers what was kept.
     pub fn save_options(&self, options: TorrentOptions) -> Result<TorrentOptions, DownloadError> {
         let port = self.kept_port();
+        let typed_password = options
+            .proxy
+            .as_ref()
+            .and_then(|proxy| proxy.password.clone());
         let saved = self
             .settings
             .update(|settings| {
@@ -1104,45 +1117,53 @@ impl Torrents {
                     setting: setting.to_owned(),
                 },
             )?;
+        let password = match &saved.proxy {
+            Some(proxy) if !proxy.user.is_empty() => typed_password.map(Password::new),
+            _ => Some(None),
+        };
+        if let Some(password) = password {
+            proxy::keep(&self.accounts_folder, password.as_ref()).map_err(|error| {
+                DownloadError::Storage {
+                    detail: error.to_string(),
+                }
+            })?;
+            *lock(&self.proxy_password) = password;
+        }
+        let password = lock(&self.proxy_password).clone();
+        let has_password = password.is_some();
         let port = saved.port.unwrap_or(port);
-        self.engine.configure(&EngineSettings::of(&saved, port));
-        let shown_limit =
-            |limit: Option<u64>| limit.map_or("none".to_owned(), |limit| format!("{limit} B/s"));
+        self.engine
+            .configure(&EngineSettings::of(&saved, port, password));
         debug_log::write(
             Area::Torrents,
             format_args!(
-                "Settings → Torrents: seeding {:?}, ratio {}, {} minutes, download limit {}, upload limit {}, \
-                 {} at once, {} peers per torrent, port {port}, port forwarding {}, DHT {}, local discovery {}, \
-                 encryption {}",
-                saved.seeding.until,
-                f64::from(saved.seeding.ratio_hundredths) / 100.0,
-                saved.seeding.minutes,
-                shown_limit(saved.download_limit),
-                shown_limit(saved.upload_limit),
-                saved.downloads_at_once,
-                saved
-                    .peers_per_torrent
-                    .map_or("the engine's".to_owned(), |peers| peers.to_string()),
-                on_or_off(saved.port_forwarding),
-                on_or_off(saved.dht),
-                on_or_off(saved.local_discovery),
-                if saved.require_encryption {
-                    "required"
-                } else {
-                    "allowed"
-                },
+                "Settings → Torrents: {}",
+                SettingsLine {
+                    settings: &saved,
+                    port,
+                    has_password,
+                }
             ),
         );
         // More at once starts those waiting in line; fewer stops nothing, and the next ones wait.
         self.schedule();
-        Ok(saved.options(port))
+        Ok(saved.options(port, has_password))
     }
 
     /// What Settings → Torrents says of the engine's network: where it listens, the router's answer, whether a peer
     /// from outside connected in; nothing while no session runs.
     pub fn network_status(&self) -> NetworkStatus {
-        let port = self.settings.get().torrents.port.unwrap_or_default();
-        NetworkStatus::of(self.engine.network(), port)
+        let torrents = self.settings.get().torrents;
+        let connected = lock(&self.state)
+            .live
+            .values()
+            .any(|live| live.progress.peers > 0);
+        NetworkStatus::of(
+            self.engine.network(),
+            torrents.port.unwrap_or_default(),
+            torrents.proxy.is_some(),
+            connected,
+        )
     }
 
     /// The engine's port as settings.json keeps it, picked now if it has none.
@@ -1167,4 +1188,57 @@ impl Torrents {
 /// A setting as the debug log says it.
 fn on_or_off(on: bool) -> &'static str {
     if on { "on" } else { "off" }
+}
+
+/// Settings → Torrents as the debug log says it when saved: never the proxy's user name or password.
+pub(super) struct SettingsLine<'a> {
+    pub settings: &'a TorrentSettings,
+    pub port: u16,
+    pub has_password: bool,
+}
+
+impl std::fmt::Display for SettingsLine<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let saved = self.settings;
+        let shown_limit =
+            |limit: Option<u64>| limit.map_or("none".to_owned(), |limit| format!("{limit} B/s"));
+        write!(
+            formatter,
+            "seeding {:?}, ratio {}, {} minutes, download limit {}, upload limit {}, {} at once, {} peers per \
+             torrent, port {}, port forwarding {}, DHT {}, local discovery {}, encryption {}, proxy {}",
+            saved.seeding.until,
+            f64::from(saved.seeding.ratio_hundredths) / 100.0,
+            saved.seeding.minutes,
+            shown_limit(saved.download_limit),
+            shown_limit(saved.upload_limit),
+            saved.downloads_at_once,
+            saved
+                .peers_per_torrent
+                .map_or("the engine's".to_owned(), |peers| peers.to_string()),
+            self.port,
+            on_or_off(saved.port_forwarding),
+            on_or_off(saved.dht),
+            on_or_off(saved.local_discovery),
+            if saved.require_encryption {
+                "required"
+            } else {
+                "allowed"
+            },
+            saved
+                .proxy
+                .as_ref()
+                .map_or("none".to_owned(), |proxy| format!(
+                    "{}:{}{}",
+                    proxy.host,
+                    proxy.port,
+                    if self.has_password {
+                        ", with a user name and a password"
+                    } else if proxy.user.is_empty() {
+                        ""
+                    } else {
+                        ", with a user name"
+                    }
+                )),
+        )
+    }
 }

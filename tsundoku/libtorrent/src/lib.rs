@@ -57,6 +57,11 @@ mod ffi {
         encryption: u8,
         /// The most peers each download connects to, 0 for libtorrent's own (no limit but the session's).
         peers_per_torrent: u32,
+        /// A SOCKS5 proxy everything goes through, an empty host for none; an empty user name for none.
+        proxy_host: String,
+        proxy_port: u16,
+        proxy_user: String,
+        proxy_password: String,
         limit_local_peers: bool,
     }
 
@@ -83,6 +88,8 @@ mod ffi {
         /// A peer from outside the home network connected in over TCP, by IPv4 or IPv6.
         connected_in_v4: bool,
         connected_in_v6: bool,
+        /// The latest error with the proxy since it was set, empty for none.
+        proxy_error: String,
     }
 
     struct DownloadParams {
@@ -228,6 +235,10 @@ pub enum ReadError {
 /// What a session runs with. Everything but `limit_local_peers` can change while it runs (`Session::apply`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
+    /// A SOCKS5 proxy everything goes through: peers, trackers and the names they're reached by. While one is set the
+    /// session listens for nobody, asks no router to forward a port, and the DHT and local discovery are off; a proxy
+    /// that can't be reached means no peers at all, never a connection around it.
+    pub proxy: Option<Proxy>,
     /// Where it listens, as libtorrent's `listen_interfaces` takes it: "0.0.0.0:6881,[::]:6881".
     pub listen_interfaces: String,
     /// UPnP and NAT-PMP.
@@ -266,8 +277,31 @@ impl Default for Settings {
             upload_limit: None,
             encryption: Encryption::Allowed,
             peers_per_torrent: None,
+            proxy: None,
             limit_local_peers: false,
         }
+    }
+}
+
+/// A SOCKS5 proxy. Its `Debug` hides the password.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Proxy {
+    pub host: String,
+    pub port: u16,
+    /// Empty for none: the proxy is then asked for no sign-in.
+    pub user: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for Proxy {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Proxy")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("user", &self.user)
+            .field("password", &"<password>")
+            .finish()
     }
 }
 
@@ -296,6 +330,8 @@ pub struct Network {
     /// own UDP traffic punched in the router.
     pub connected_in_v4: bool,
     pub connected_in_v6: bool,
+    /// The latest error with the proxy since it was set, in libtorrent's words: it couldn't be reached, say.
+    pub proxy_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -515,6 +551,7 @@ impl Session {
             },
             connected_in_v4: state.connected_in_v4,
             connected_in_v6: state.connected_in_v6,
+            proxy_error: Some(state.proxy_error).filter(|error| !error.is_empty()),
         }
     }
 
@@ -694,6 +731,22 @@ fn session_settings(settings: &Settings) -> ffi::SessionSettings {
             Encryption::Refused => 2,
         },
         peers_per_torrent: settings.peers_per_torrent.unwrap_or(0),
+        proxy_host: settings
+            .proxy
+            .as_ref()
+            .map(|proxy| proxy.host.clone())
+            .unwrap_or_default(),
+        proxy_port: settings.proxy.as_ref().map_or(0, |proxy| proxy.port),
+        proxy_user: settings
+            .proxy
+            .as_ref()
+            .map(|proxy| proxy.user.clone())
+            .unwrap_or_default(),
+        proxy_password: settings
+            .proxy
+            .as_ref()
+            .map(|proxy| proxy.password.clone())
+            .unwrap_or_default(),
         limit_local_peers: settings.limit_local_peers,
     }
 }

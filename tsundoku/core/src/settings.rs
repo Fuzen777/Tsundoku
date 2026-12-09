@@ -78,6 +78,28 @@ pub struct TorrentSettings {
     pub local_discovery: bool,
     /// Takes only encrypted connections, both ways: fewer peers.
     pub require_encryption: bool,
+    /// A SOCKS5 proxy everything goes through; its password is kept apart, encrypted (`torrents::proxy`).
+    pub proxy: Option<TorrentProxy>,
+}
+
+/// A SOCKS5 proxy for the torrents, as settings.json keeps it: without its password.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TorrentProxy {
+    pub host: String,
+    pub port: u16,
+    /// Empty for none: the proxy is then asked for no sign-in, and no password is kept.
+    pub user: String,
+}
+
+impl Default for TorrentProxy {
+    fn default() -> Self {
+        Self {
+            host: String::new(),
+            port: 1080,
+            user: String::new(),
+        }
+    }
 }
 
 impl Default for TorrentSettings {
@@ -96,6 +118,7 @@ impl Default for TorrentSettings {
             dht: true,
             local_discovery: true,
             require_encryption: false,
+            proxy: None,
         }
     }
 }
@@ -115,8 +138,9 @@ pub const MOST_PEERS_PER_TORRENT: u32 = 1000;
 pub struct InvalidTorrentSetting(pub &'static str);
 
 impl TorrentSettings {
-    /// What Settings → Torrents shows, with the port kept (picked before, `port`).
-    pub fn options(&self, port: u16) -> TorrentOptions {
+    /// What Settings → Torrents shows, with the port kept (picked before, `port`), and whether the proxy has a password
+    /// kept (never the password).
+    pub fn options(&self, port: u16, proxy_password: bool) -> TorrentOptions {
         TorrentOptions {
             seeding: self.seeding.clone(),
             upload_limit: self.upload_limit,
@@ -128,6 +152,13 @@ impl TorrentSettings {
             dht: self.dht,
             local_discovery: self.local_discovery,
             require_encryption: self.require_encryption,
+            proxy: self.proxy.as_ref().map(|proxy| ProxyOptions {
+                host: proxy.host.clone(),
+                port: proxy.port,
+                user: proxy.user.clone(),
+                has_password: proxy_password && !proxy.user.is_empty(),
+                password: None,
+            }),
         }
     }
 
@@ -146,6 +177,15 @@ impl TorrentSettings {
         }) {
             return Err(InvalidTorrentSetting("peersPerTorrent"));
         }
+        if let Some(proxy) = &options.proxy {
+            let host = proxy.host.trim();
+            if host.is_empty() || host.contains(char::is_whitespace) {
+                return Err(InvalidTorrentSetting("proxyHost"));
+            }
+            if proxy.port == 0 {
+                return Err(InvalidTorrentSetting("proxyPort"));
+            }
+        }
         self.seeding = SeedingSettings {
             until: options.seeding.until,
             ratio_hundredths: options.seeding.ratio_hundredths.max(1),
@@ -160,6 +200,11 @@ impl TorrentSettings {
         self.dht = options.dht;
         self.local_discovery = options.local_discovery;
         self.require_encryption = options.require_encryption;
+        self.proxy = options.proxy.map(|proxy| TorrentProxy {
+            host: proxy.host.trim().to_owned(),
+            port: proxy.port,
+            user: proxy.user.trim().to_owned(),
+        });
         Ok(())
     }
 }
@@ -185,6 +230,26 @@ pub struct TorrentOptions {
     pub dht: bool,
     pub local_discovery: bool,
     pub require_encryption: bool,
+    /// A SOCKS5 proxy everything goes through; `None` for none.
+    pub proxy: Option<ProxyOptions>,
+}
+
+/// Settings → Torrents' proxy, as the UI reads and saves it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ProxyOptions {
+    pub host: String,
+    /// From 1 to 65535.
+    pub port: u16,
+    /// Empty for none.
+    pub user: String,
+    /// Read: whether a password is kept. The UI never gets the password itself.
+    #[serde(default)]
+    pub has_password: bool,
+    /// Saved: a new password, empty for none; `None` keeps the one kept. Always `None` when read.
+    #[serde(default)]
+    pub password: Option<String>,
 }
 
 /// When a torrent whose files are complete stops sharing them. A change applies to the torrents seeding now.

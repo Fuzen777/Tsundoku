@@ -25,6 +25,7 @@
 #include <libtorrent/ip_filter.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
+#include <libtorrent/operations.hpp>
 #include <libtorrent/peer_info.hpp>
 #include <libtorrent/portmap.hpp>
 #include <libtorrent/read_resume_data.hpp>
@@ -206,6 +207,7 @@ struct Observed {
     bool forwarding_error_by_upnp = false;
     bool connected_in_v4 = false;
     bool connected_in_v6 = false;
+    std::string proxy_error;
 };
 
 // Files being deleted, until libtorrent says they are.
@@ -241,11 +243,28 @@ lt::settings_pack settings_of(SessionSettings const& settings) {
                                                     lt::alert_category::storage | lt::alert_category::port_mapping |
                                                     lt::alert_category::peer);
     pack.set_str(lt::settings_pack::listen_interfaces, std::string(settings.listen_interfaces));
-    pack.set_bool(lt::settings_pack::enable_upnp, settings.port_forwarding);
-    pack.set_bool(lt::settings_pack::enable_natpmp, settings.port_forwarding);
-    pack.set_bool(lt::settings_pack::enable_lsd, settings.local_discovery);
-    pack.set_bool(lt::settings_pack::enable_dht, settings.dht);
-    if (settings.dht) pack.set_str(lt::settings_pack::dht_bootstrap_nodes, BOOTSTRAP_NODES);
+    // With a proxy, everything goes through it: peers, trackers and the names they're reached by. libtorrent then
+    // listens for nobody and maps no port; the DHT can't go through it, and local discovery would announce the
+    // torrents on the home network around it, so both are off too.
+    bool const proxied = !settings.proxy_host.empty();
+    pack.set_int(lt::settings_pack::proxy_type, !proxied                       ? lt::settings_pack::none
+                                                 : settings.proxy_user.empty() ? lt::settings_pack::socks5
+                                                                               : lt::settings_pack::socks5_pw);
+    pack.set_str(lt::settings_pack::proxy_hostname, std::string(settings.proxy_host));
+    pack.set_int(lt::settings_pack::proxy_port, settings.proxy_port);
+    pack.set_str(lt::settings_pack::proxy_username, std::string(settings.proxy_user));
+    pack.set_str(lt::settings_pack::proxy_password, std::string(settings.proxy_password));
+    pack.set_bool(lt::settings_pack::proxy_hostnames, true);
+    pack.set_bool(lt::settings_pack::proxy_peer_connections, true);
+    pack.set_bool(lt::settings_pack::proxy_tracker_connections, true);
+    pack.set_bool(lt::settings_pack::enable_upnp, settings.port_forwarding && !proxied);
+    pack.set_bool(lt::settings_pack::enable_natpmp, settings.port_forwarding && !proxied);
+    pack.set_bool(lt::settings_pack::enable_lsd, settings.local_discovery && !proxied);
+    pack.set_bool(lt::settings_pack::enable_dht, settings.dht && !proxied);
+    // Nor does a peer connect in around it, by TCP or uTP on the session's own sockets.
+    pack.set_bool(lt::settings_pack::enable_incoming_tcp, !proxied);
+    pack.set_bool(lt::settings_pack::enable_incoming_utp, !proxied);
+    if (settings.dht && !proxied) pack.set_str(lt::settings_pack::dht_bootstrap_nodes, BOOTSTRAP_NODES);
     pack.set_int(lt::settings_pack::download_rate_limit, rate_limit(settings.download_limit));
     pack.set_int(lt::settings_pack::upload_rate_limit, rate_limit(settings.upload_limit));
     // Required: the handshake and the whole stream encrypted (RC4), never plain. Allowed: encryption offered and
@@ -353,6 +372,8 @@ struct Session::State {
     bool port_forwarding = false;
     // The most connections of each download (libtorrent's `max_connections`), -1 for none.
     int peers_per_torrent = -1;
+    // The proxy it runs with, as "host:port:user", ":0:" for none.
+    std::string proxy;
     Observed observed;
 
     Download* download_of(lt::torrent_handle const& handle) {
@@ -406,6 +427,8 @@ struct Session::State {
                     bool const v4 = address.is_v4() || address.to_v6().is_v4_mapped();
                     (v4 ? observed.connected_in_v4 : observed.connected_in_v6) = true;
                 }
+            } else if (auto* proxy = lt::alert_cast<lt::socks5_alert>(alert)) {
+                observed.proxy_error = std::string(lt::operation_name(proxy->op)) + ": " + proxy->error.message();
             } else if (lt::alert_cast<lt::dht_bootstrap_alert>(alert)) {
                 dht_ready = true;
                 for (auto& [id, read] : reads) read.next_lookup = now;
@@ -533,6 +556,8 @@ Session::Session(SessionSettings const& settings) : state(std::make_unique<State
     state->listen_interfaces = std::string(settings.listen_interfaces);
     state->port_forwarding = settings.port_forwarding;
     state->peers_per_torrent = max_connections(settings.peers_per_torrent);
+    state->proxy = std::string(settings.proxy_host) + ":" + std::to_string(settings.proxy_port) + ":" +
+                   std::string(settings.proxy_user);
     // libtorrent puts peers on the local network (the loopback address included) in a class of their own, which the
     // speed limits leave out; here every address is in the global class the limits hold for.
     if (settings.limit_local_peers) {
@@ -986,7 +1011,9 @@ void Session::apply_settings(SessionSettings const& settings) const {
         std::lock_guard<std::mutex> lock(state->mutex);
         if (!state->session) return;
         std::string const listen_interfaces(settings.listen_interfaces);
-        bool const listening_changed = listen_interfaces != state->listen_interfaces;
+        std::string const proxy = std::string(settings.proxy_host) + ":" + std::to_string(settings.proxy_port) + ":" +
+                                  std::string(settings.proxy_user);
+        bool const listening_changed = listen_interfaces != state->listen_interfaces || proxy != state->proxy;
         bool const forwarding_changed = listening_changed || settings.port_forwarding != state->port_forwarding;
         // What came of the settings before is read first, and forgotten once they change: where it listens, and who
         // connected in, with the port; the router's answers with the port or port forwarding. libtorrent says nothing
@@ -998,6 +1025,9 @@ void Session::apply_settings(SessionSettings const& settings) const {
             state->observed.connected_in_v4 = false;
             state->observed.connected_in_v6 = false;
         }
+        bool const proxy_changed = proxy != state->proxy;
+        if (proxy != state->proxy) state->observed.proxy_error.clear();
+        state->proxy = proxy;
         if (forwarding_changed) {
             state->observed.forwarded = false;
             state->observed.forwarded_port = 0;
@@ -1015,6 +1045,18 @@ void Session::apply_settings(SessionSettings const& settings) const {
             }
         }
         state->session->apply_settings(settings_of(settings));
+        // libtorrent keeps the connections open when the proxy changes, so one set would leave them going around it.
+        // Each download and read ends them and forgets its peers, which the way before may have failed to reach (a
+        // proxy that couldn't be), then asks its trackers for them again, the new way.
+        if (proxy_changed) {
+            auto const anew = [](lt::torrent_handle& handle) {
+                if (!handle.is_valid()) return;
+                handle.clear_peers();
+                handle.force_reannounce();
+            };
+            for (auto& [key, download] : state->downloads) anew(download.handle);
+            for (auto& [id, read] : state->reads) anew(read.handle);
+        }
     } catch (std::exception const&) {
         // A session that's ending keeps the settings it had.
     }
@@ -1051,6 +1093,7 @@ NetworkState Session::network() const {
         }
         network.connected_in_v4 = observed.connected_in_v4;
         network.connected_in_v6 = observed.connected_in_v6;
+        network.proxy_error = rust::String(observed.proxy_error);
     } catch (std::exception const&) {
         // What was gathered so far is all there is.
     }

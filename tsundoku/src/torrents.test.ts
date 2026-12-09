@@ -6,6 +6,7 @@ import { strings } from "./strings"
 import {
   addedMessage,
   addedTogether,
+  dhtOn,
   canResumeSeeding,
   canStop,
   canTryAgain,
@@ -18,11 +19,14 @@ import {
   networkLines,
   parseHoursField,
   parsePortField,
+  parseProxyHostField,
+  parseProxyPortField,
   parseRatioField,
   parsePeersField,
   parseSpeedLimitField,
   ratioField,
   peersField,
+  proxyAddress,
   speedLimitField,
   peersBySpeed,
   trackerAnswerText,
@@ -496,5 +500,42 @@ describe("what Settings → Torrents says of the network", () => {
         connectedInV6: false,
       })[1],
     ).toEqual(["neutral", text.forwardingOff, undefined])
+  })
+})
+
+describe("the proxy in Settings → Torrents", () => {
+  const text = strings.settings.network
+
+  it("reads its host and port, an empty host for none", () => {
+    expect(parseProxyHostField("  proxy.example.org ")).toBe("proxy.example.org")
+    expect(parseProxyHostField("")).toBe("none")
+    expect(parseProxyHostField("proxy example")).toBeNull()
+    expect(parseProxyPortField("1080")).toBe(1080)
+    expect(parseProxyPortField("1")).toBe(1)
+    for (const wrong of ["", "0", "65536", "10.80", "socks"]) expect(parseProxyPortField(wrong), wrong).toBeNull()
+    expect(proxyAddress("10.64.0.1", 1080)).toBe("10.64.0.1:1080")
+    expect(proxyAddress("::1", 1080)).toBe("[::1]:1080")
+  })
+
+  it("says everything goes through it, and whether peers are reached or it failed", () => {
+    const lines = (connected: boolean, error: string | null) =>
+      networkLines({ kind: "proxied", connected, error }, 36245, "10.64.0.1:1080").map((line) => [
+        line.tone,
+        line.message,
+        line.detail,
+      ])
+    expect(lines(false, null)).toEqual([
+      ["neutral", text.proxied("10.64.0.1:1080"), undefined],
+      ["neutral", text.proxyNotConnected, undefined],
+    ])
+    expect(lines(true, "an old error")[1]).toEqual(["success", text.proxyConnected, undefined])
+    expect(lines(false, "connect: refused")[1]).toEqual(["danger", text.proxyFailed, "connect: refused"])
+  })
+
+  it("leaves the DHT off while it's set", () => {
+    const proxy = { host: "10.64.0.1", port: 1080, user: "", hasPassword: false, password: null }
+    expect(dhtOn({ dht: true, proxy: null })).toBe(true)
+    expect(dhtOn({ dht: true, proxy })).toBe(false)
+    expect(dhtOn({ dht: false, proxy: null })).toBe(false)
   })
 })

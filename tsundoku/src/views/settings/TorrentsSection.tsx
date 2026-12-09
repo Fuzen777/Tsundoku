@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react"
+import { useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react"
 import type { SeedUntil } from "../../bindings/SeedUntil"
 import type { TorrentOptions } from "../../bindings/TorrentOptions"
+import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
 import { ChoiceOption } from "../../components/ChoiceOption"
 import { Checkbox, Field, SelectInput, TextInput } from "../../components/Field"
@@ -16,9 +17,12 @@ import {
   parseHoursField,
   parsePeersField,
   parsePortField,
+  parseProxyHostField,
+  parseProxyPortField,
   parseRatioField,
   parseSpeedLimitField,
   peersField,
+  proxyAddress,
   ratioField,
   speedLimitField,
 } from "../../torrents"
@@ -41,7 +45,7 @@ type SaveOptions = (changes: Partial<TorrentOptions>) => Promise<boolean>
  * Settings → Torrents: when a torrent whose files are complete stops seeding (a ratio or a time, whichever comes first;
  * until stopped; or not at all), the speed limits for every torrent together and how many download at once, and the
  * connection: the port with what the engine says of it, Forward the Port, the DHT, Local Peer Discovery, Require
- * Encryption and the most peers per torrent. Each applies at once, to the torrents running now too.
+ * Encryption and the most peers per torrent; and a SOCKS5 proxy. Each applies at once, to the torrents running now too.
  */
 export function TorrentsSection() {
   const { options, save, error } = useSaveTorrentOptions()
@@ -177,9 +181,15 @@ export function TorrentsSection() {
               {port.justSaved && <StatusMessage tone="success" message={text.saved} />}
             </div>
           </Field>
-          {options && <NetworkStatusLines port={options.port} />}
+          {options && (
+            <NetworkStatusLines
+              port={options.port}
+              proxy={options.proxy ? proxyAddress(options.proxy.host, options.proxy.port) : null}
+            />
+          )}
           <p className="text-xs text-fg-muted">{text.firewallNote}</p>
           <ConnectionSwitches options={options} save={save} />
+          {options?.proxy && <p className="text-xs text-fg-muted">{text.proxyOverrides}</p>}
           <Field
             label={text.peersPerTorrent}
             hint={text.peersPerTorrentHint}
@@ -200,6 +210,7 @@ export function TorrentsSection() {
             </div>
           </Field>
         </Group>
+        <ProxyGroup options={options} save={save} />
         {error && <StatusMessage tone="danger" {...error} />}
       </Card>
     </Section>
@@ -283,13 +294,14 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-/** What the engine says of its network under the port, read again every 2 seconds: a line each. */
-function NetworkStatusLines({ port }: { port: number }) {
+/** What the engine says of its network under the port, or through the proxy, read again every 2 seconds: a line
+ * each. */
+function NetworkStatusLines({ port, proxy }: { port: number; proxy: string | null }) {
   const { data: status } = useTorrentNetworkStatus()
   if (!status) return null
   return (
     <div className="flex flex-col gap-1.5" aria-live="polite">
-      {networkLines(status, port).map((line) => (
+      {networkLines(status, port, proxy).map((line) => (
         <StatusMessage key={line.message} tone={line.tone} message={line.message} detail={line.detail} />
       ))}
     </div>
@@ -318,5 +330,145 @@ function ConnectionSwitches({ options, save }: { options: TorrentOptions | undef
         </div>
       ))}
     </>
+  )
+}
+
+/**
+ * The proxy: its host (empty for none) and port, saved together once both are there, then a user name and a password,
+ * each saved when left or on Enter. The password is never read back: the field shows that one is kept, with Forget
+ * Password.
+ */
+function ProxyGroup({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
+  const proxy = options?.proxy ?? null
+  const [wrong, setWrong] = useState<"host" | "port" | null>(null)
+  // The host and port as typed, until both are saved together; null shows them as saved.
+  const [address, setAddress] = useState<{ host: string; port: string } | null>(null)
+  const [addressSaved, setAddressSaved] = useState(false)
+  const shown = address ?? { host: proxy?.host ?? "", port: proxy ? String(proxy.port) : "" }
+
+  async function commitAddress() {
+    if (address === null) return
+    if (await saveAddress(address.host, address.port)) {
+      setAddress(null)
+      setAddressSaved(true)
+    }
+  }
+
+  function addressProps(part: "host" | "port") {
+    return {
+      value: shown[part],
+      onChange: (event: ChangeEvent<HTMLInputElement>) => {
+        setAddressSaved(false)
+        setAddress({ ...shown, [part]: event.target.value })
+      },
+      onBlur: () => void commitAddress(),
+      onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+        if (event.key === "Enter") void commitAddress()
+      },
+    }
+  }
+
+  async function saveAddress(hostText: string, portText: string) {
+    const host = parseProxyHostField(hostText)
+    if (host === null) {
+      setWrong("host")
+      return false
+    }
+    if (host === "none") {
+      setWrong(null)
+      return proxy === null || save({ proxy: null })
+    }
+    const port = parseProxyPortField(portText)
+    if (port === null) {
+      // Without a port yet, the host waits for one.
+      setWrong(portText.trim() === "" ? null : "port")
+      return false
+    }
+    setWrong(null)
+    if (proxy && proxy.host === host && proxy.port === port) return true
+    return save({ proxy: { host, port, user: proxy?.user ?? "", hasPassword: false, password: null } })
+  }
+
+  const user = useFieldDraft(proxy?.user ?? "", async (typed) => {
+    if (!proxy) return false
+    if (typed.trim() === proxy.user) return true
+    return save({ proxy: { ...proxy, user: typed.trim(), password: null } })
+  })
+  const password = useFieldDraft("", async (typed) => {
+    // Empty keeps the one kept.
+    if (!proxy || typed === "") return true
+    return save({ proxy: { ...proxy, password: typed } })
+  })
+
+  return (
+    <Group title={text.proxy}>
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
+        <Field
+          label={text.proxyHost}
+          error={wrong === "host" ? text.notAProxyHost : undefined}
+          htmlFor="settings-proxy-host"
+        >
+          <TextInput
+            id="settings-proxy-host"
+            className="w-64"
+            placeholder={text.proxyHostPlaceholder}
+            disabled={!options}
+            aria-invalid={wrong === "host"}
+            {...addressProps("host")}
+          />
+        </Field>
+        <Field
+          label={text.proxyPort}
+          error={wrong === "port" ? text.notAProxyPort : undefined}
+          htmlFor="settings-proxy-port"
+        >
+          <div className="flex items-center gap-3">
+            <TextInput
+              id="settings-proxy-port"
+              inputMode="numeric"
+              className="w-24 text-right tabular-nums"
+              placeholder="1080"
+              disabled={!options}
+              aria-invalid={wrong === "port"}
+              {...addressProps("port")}
+            />
+            {addressSaved && <StatusMessage tone="success" message={text.saved} />}
+          </div>
+        </Field>
+      </div>
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
+        <Field label={text.proxyUser} htmlFor="settings-proxy-user">
+          <div className="flex items-center gap-3">
+            <TextInput
+              id="settings-proxy-user"
+              className="w-64"
+              placeholder={text.proxyUserPlaceholder}
+              disabled={!proxy}
+              {...user.inputProps}
+            />
+            {user.justSaved && <StatusMessage tone="success" message={text.saved} />}
+          </div>
+        </Field>
+        <Field label={text.proxyPassword} hint={text.proxyPasswordHint} htmlFor="settings-proxy-password">
+          <div className="flex items-center gap-3">
+            <TextInput
+              id="settings-proxy-password"
+              type="password"
+              className="w-64"
+              placeholder={proxy?.hasPassword ? text.proxyPasswordKept : ""}
+              disabled={!proxy || proxy.user === ""}
+              {...password.inputProps}
+            />
+            {proxy?.hasPassword && (
+              <Button variant="ghost" size="sm" onClick={() => void save({ proxy: { ...proxy, password: "" } })}>
+                {text.forgetProxyPassword}
+              </Button>
+            )}
+            {password.justSaved && <StatusMessage tone="success" message={text.saved} />}
+          </div>
+        </Field>
+      </div>
+      <p className="text-xs text-fg-muted">{text.proxyHint}</p>
+    </Group>
   )
 }

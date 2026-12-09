@@ -1930,6 +1930,22 @@ export const strings = {
     peersPerTorrentHint:
       "Leave it empty for the engine's own: as many as it can, within its limit for all torrents together. A change applies to the torrents running too.",
     notAPeerCount: "Enter a whole number from 2 to 1000.",
+    proxy: "Proxy",
+    proxyHint:
+      "A SOCKS5 proxy, such as a VPN's. Peers, trackers and the names they're reached by all go through it, never around it: a proxy that can't be reached means no peers. While one is set, nothing listens on the port, no router is asked to forward it, and the DHT and Local Peer Discovery are off.",
+    proxyHost: "Host",
+    proxyHostPlaceholder: "No Proxy",
+    proxyPort: "Port",
+    proxyUser: "User Name",
+    proxyUserPlaceholder: "None",
+    proxyPassword: "Password",
+    proxyPasswordKept: "Kept",
+    proxyPasswordHint:
+      "Kept encrypted for your Windows account, and left out of backups. Leave it empty to keep the one kept.",
+    forgetProxyPassword: "Forget Password",
+    notAProxyHost: "Enter the proxy's name or address, without spaces.",
+    notAProxyPort: "Enter a port from 1 to 65535.",
+    proxyOverrides: "While a proxy is set, Forward the Port, DHT and Local Peer Discovery are off, whatever they say here.",
     connection: "Connection",
     torrentPort: "Port",
     torrentPortHint: "Peers connect in on this port. A change moves it at once, the torrents running going on.",
@@ -1970,6 +1986,11 @@ export const strings = {
         `A peer from outside your network has connected in over ${versions}, so the port can be reached.`,
       connectedInV6Only: "A peer from outside your network has connected in over IPv6, none over IPv4 yet.",
       notConnectedInYet: "No peer from outside your network has connected in yet.",
+      /** Through the proxy (`NetworkStatus::Proxied`). */
+      proxied: (address: string) => `Peers and trackers are reached through the proxy at ${address}; nothing listens on the port.`,
+      proxyConnected: "A torrent is connected to peers through the proxy.",
+      proxyNotConnected: "No torrent is connected to a peer through it now.",
+      proxyFailed: "The proxy couldn't be used, so no peer is reached until it can be.",
       /** How the router was asked (`PortMapper`). */
       mappers: { upnp: "UPnP", natPmp: "NAT-PMP" },
     },

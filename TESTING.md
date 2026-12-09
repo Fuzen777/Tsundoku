@@ -288,6 +288,10 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 - [ ] With a torrent running, open Settings → Torrents and look under Port: it says "Listening on port …", what your router said of forwarding it, and whether a peer from outside your network connected in.
 - [ ] If your Freebox's settings have UPnP, turn it on → within a minute or so the line says "Your router forwards it (UPnP).", and later "A peer from outside your network has connected in over IPv4…". Or forward the port shown there by hand on the Freebox → the IPv4 line comes after a while.
 
+**95. Through your VPN's proxy** · 0.2.65 · Claude tried the proxy in a test copy on this PC with a SOCKS5 proxy of its own on 127.0.0.1 (everything through it, nothing around it when it stopped, the password kept encrypted), but not with a VPN's
+- [ ] If your VPN offers a SOCKS5 proxy, put its host, port, user name and password in Settings → Torrents → Proxy, then start a torrent → it downloads, and the lines under Port say "Peers and trackers are reached through the proxy at …" and "A torrent is connected to peers through the proxy."
+- [ ] Disconnect the VPN while it downloads → it stops getting peers and nothing comes until the VPN is back.
+
 ## Waiting and Retrying
 
 **70. 1fichier** · 0.1.114

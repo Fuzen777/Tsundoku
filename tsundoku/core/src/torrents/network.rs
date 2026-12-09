@@ -16,6 +16,8 @@ pub struct EngineNetwork {
     /// A peer from outside the home network connected in over TCP, by IPv4 or by IPv6.
     pub connected_in_v4: bool,
     pub connected_in_v6: bool,
+    /// The latest error with the proxy since it was set, in the engine's words: it couldn't be reached, say.
+    pub proxy_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +47,13 @@ pub enum NetworkStatus {
         /// changed: the port can be reached that way.
         connected_in_v4: bool,
         connected_in_v6: bool,
+    },
+    /// Everything goes through the proxy: nothing listens on the port, and no router is asked to forward it.
+    Proxied {
+        /// A torrent is connected to a peer now, through the proxy, the only way there is.
+        connected: bool,
+        /// The latest error with it since it was set, in the engine's words; `None` while there's none.
+        error: Option<String>,
     },
 }
 
@@ -103,11 +112,18 @@ pub enum PortMapper {
 }
 
 impl NetworkStatus {
-    /// What the engine says of its network, for the port it was given: `None` while no session runs.
-    pub fn of(network: Option<EngineNetwork>, port: u16) -> Self {
+    /// What the engine says of its network, for the port it was given, or through the proxy: `None` while no session
+    /// runs. `connected`: a torrent is connected to a peer now.
+    pub fn of(network: Option<EngineNetwork>, port: u16, proxied: bool, connected: bool) -> Self {
         let Some(network) = network else {
             return Self::NotRunning;
         };
+        if proxied {
+            return Self::Proxied {
+                connected,
+                error: network.proxy_error,
+            };
+        }
         let failed = network
             .failures
             .iter()
@@ -156,31 +172,47 @@ mod tests {
             forwarding: PortForwarding::NoAnswer,
             connected_in_v4: false,
             connected_in_v6: false,
+            proxy_error: None,
         }
     }
 
     fn listening(status: NetworkStatus) -> PortListening {
         match status {
             NetworkStatus::Running { listening, .. } => listening,
-            NetworkStatus::NotRunning => panic!("not running"),
+            other => panic!("{other:?}"),
         }
     }
 
     #[test]
     fn says_only_what_the_engine_knows() {
-        assert_eq!(NetworkStatus::of(None, 36245), NetworkStatus::NotRunning);
         assert_eq!(
-            listening(NetworkStatus::of(Some(network(&[], &[])), 36245)),
+            NetworkStatus::of(None, 36245, false, false),
+            NetworkStatus::NotRunning
+        );
+        assert_eq!(
+            listening(NetworkStatus::of(
+                Some(network(&[], &[])),
+                36245,
+                false,
+                false
+            )),
             PortListening::Opening
         );
         assert_eq!(
-            listening(NetworkStatus::of(Some(network(&[36245], &[])), 36245)),
+            listening(NetworkStatus::of(
+                Some(network(&[36245], &[])),
+                36245,
+                false,
+                false
+            )),
             PortListening::Listening
         );
         assert_eq!(
             listening(NetworkStatus::of(
                 Some(network(&[36246], &[(36245, true)])),
-                36245
+                36245,
+                false,
+                false
             )),
             PortListening::Elsewhere {
                 port: 36246,
@@ -188,7 +220,12 @@ mod tests {
             }
         );
         assert_eq!(
-            listening(NetworkStatus::of(Some(network(&[36246], &[])), 36245)),
+            listening(NetworkStatus::of(
+                Some(network(&[36246], &[])),
+                36245,
+                false,
+                false
+            )),
             PortListening::Elsewhere {
                 port: 36246,
                 taken: false
@@ -198,13 +235,23 @@ mod tests {
         assert_eq!(
             listening(NetworkStatus::of(
                 Some(network(&[], &[(36245, false), (1, true)])),
-                36245
+                36245,
+                false,
+                false
             )),
             PortListening::Failed {
                 taken: false,
                 error: "in use".to_owned()
             },
             "only the port's own failure"
+        );
+        assert_eq!(
+            NetworkStatus::of(Some(network(&[], &[])), 36245, true, false),
+            NetworkStatus::Proxied {
+                connected: false,
+                error: None
+            },
+            "through a proxy, nothing of the port"
         );
     }
 }

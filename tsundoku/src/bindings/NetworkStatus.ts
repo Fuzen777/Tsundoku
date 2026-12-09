@@ -10,4 +10,12 @@ export type NetworkStatus = { "kind": "notRunning" } | { "kind": "running", list
  * A peer from outside the home network has connected in over TCP, by IPv4 or by IPv6, since the port last
  * changed: the port can be reached that way.
  */
-connectedInV4: boolean, connectedInV6: boolean, };
+connectedInV4: boolean, connectedInV6: boolean, } | { "kind": "proxied", 
+/**
+ * A torrent is connected to a peer now, through the proxy, the only way there is.
+ */
+connected: boolean, 
+/**
+ * The latest error with it since it was set, in the engine's words; `None` while there's none.
+ */
+error: string | null, };

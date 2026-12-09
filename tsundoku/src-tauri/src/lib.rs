@@ -184,6 +184,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     let logs_folder = paths.logs_folder();
     let pictures_folder = paths.pictures_folder();
     let torrents_folder = paths.torrents_folder();
+    let torrent_accounts_folder = paths.accounts_folder();
     // Sites' icons, for the `siteicon` protocol.
     app.manage(Arc::new(SiteIcons::new(paths.site_icons_folder())));
     let tools = Arc::new(ToolManager::new(
@@ -269,6 +270,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
             status: torrent_status,
         }),
         metadata_folder: torrents_folder,
+        accounts_folder: torrent_accounts_folder,
         disks: Arc::new(SystemDisks),
         follow_every: Some(FOLLOW_EVERY),
     })?;
