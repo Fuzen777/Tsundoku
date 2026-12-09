@@ -1,9 +1,9 @@
 //! Reads .torrent files of each kind (v1, hybrid and v2-only) through the real bridge, made here by a small bencode
-//! writer, and magnet links that never reach the network.
+//! writer, and magnet links in a session that never reaches the network.
 
 use std::time::{Duration, Instant};
 
-use tsundoku_libtorrent::{File, ReadError, read_file, read_magnet, version};
+use tsundoku_libtorrent::{File, ReadError, Session, Settings, read_file, version};
 
 /// A value as bencode writes it.
 enum Bencode {
@@ -269,10 +269,30 @@ fn anything_else_isnt_a_torrent_file() {
 }
 
 #[test]
+fn reads_a_torrent_files_trackers() {
+    let contents = read_file(&v1_course()).expect("a torrent");
+    assert_eq!(
+        contents.trackers,
+        ["udp://tracker.example.org:1337/announce"]
+    );
+}
+
+#[test]
 fn a_magnet_read_asks_nobody_when_stopped_or_refused() {
+    // A session on this PC only, so nothing reaches the network.
+    let session = Session::new(&Settings {
+        listen_interfaces: "127.0.0.1:0".to_owned(),
+        port_forwarding: false,
+        dht: false,
+        local_discovery: false,
+        download_limit: None,
+        upload_limit: None,
+        require_encryption: false,
+    })
+    .expect("a session");
     let started = Instant::now();
     assert_eq!(
-        read_magnet(
+        session.read_magnet(
             "magnet:?xt=urn:btih:e4f19cf636409b72571766c2ae89c98fc21a109d",
             Duration::from_secs(60),
             || true
@@ -280,8 +300,17 @@ fn a_magnet_read_asks_nobody_when_stopped_or_refused() {
         Err(ReadError::Stopped)
     );
     assert!(matches!(
-        read_magnet("magnet:?dn=No+Hash", Duration::from_secs(60), || false),
+        session.read_magnet("magnet:?dn=No+Hash", Duration::from_secs(60), || false),
         Err(ReadError::NotAMagnet(_))
     ));
+    assert_eq!(
+        session.read_magnet(
+            "magnet:?xt=urn:btih:e4f19cf636409b72571766c2ae89c98fc21a109d",
+            Duration::from_secs(1),
+            || false
+        ),
+        Err(ReadError::NoPeers),
+        "nobody to ask"
+    );
     assert!(started.elapsed() < Duration::from_secs(5));
 }

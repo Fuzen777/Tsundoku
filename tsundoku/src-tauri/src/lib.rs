@@ -30,7 +30,7 @@ use std::thread;
 use std::time::Duration;
 
 use tauri::utils::config::AppDirectoriesOverride;
-use tauri::{App, AppHandle, Manager, State, WebviewWindow};
+use tauri::{App, AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_window_state::StateFlags;
 use tsundoku_core::app_info::AppInfo;
 use tsundoku_core::data_folder::{self, BuildKind, DataPaths};
@@ -41,12 +41,13 @@ use tsundoku_core::history::History;
 use tsundoku_core::pending::{PendingLinks, PendingServices};
 use tsundoku_core::presets::PresetManager;
 use tsundoku_core::preview::{PreviewService, ToolReader};
+use tsundoku_core::room::SystemDisks;
 use tsundoku_core::rules::RuleManager;
 use tsundoku_core::settings::SettingsStore;
 use tsundoku_core::site_icons::SiteIcons;
 use tsundoku_core::thumbnails::{FfmpegMaker, Thumbnails};
 use tsundoku_core::tools::ToolManager;
-use tsundoku_core::torrents::{TorrentServices, Torrents};
+use tsundoku_core::torrents::{FOLLOW_EVERY, TorrentServices, Torrents};
 use tsundoku_core::watched::{WatchedChoices, WatchedServices, WatchedSources};
 
 /// How long the hidden main window waits for the UI to show it before showing itself, so a UI that fails to start
@@ -259,11 +260,13 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     let torrents = Torrents::open(TorrentServices {
         database: Arc::clone(&database),
         settings: Arc::clone(&settings),
-        engine: Arc::new(torrent_engine::Libtorrent),
+        engine: Arc::new(torrent_engine::Libtorrent::default()),
         listener: Arc::new(torrents::EventListener {
             app: app.handle().clone(),
         }),
         metadata_folder: torrents_folder,
+        disks: Arc::new(SystemDisks),
+        follow_every: Some(FOLLOW_EVERY),
     })?;
     // Links copied in other apps, while Settings → Adding Links has the watcher on: magnet links go to the torrents.
     #[cfg(windows)]
@@ -567,6 +570,9 @@ pub fn run() {
             torrents::set_torrent_shared_files,
             torrents::set_torrent_folder,
             torrents::set_torrent_rule,
+            torrents::start_torrent,
+            torrents::stop_torrent,
+            torrents::resume_torrent,
             background::background_options,
             background::save_background_options,
             appearance::appearance_options,
@@ -576,6 +582,14 @@ pub fn run() {
             downloads::download_options,
             downloads::save_download_options,
         ])
-        .run(context)
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // The torrent engine's session ends cleanly, telling the trackers, and what each torrent downloaded is kept.
+            if let RunEvent::Exit = event
+                && let Some(torrents) = app.try_state::<Arc<Torrents>>()
+            {
+                torrents.shut_down();
+            }
+        });
 }

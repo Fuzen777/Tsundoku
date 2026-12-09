@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use tsundoku_libtorrent::{Contents, read_file, read_magnet, version};
+use tsundoku_libtorrent::{Contents, Session, Settings, read_file, version};
 
 /// How long a magnet link's peers are given to send the metadata, unless the second argument says otherwise.
 const DEFAULT_WAIT: Duration = Duration::from_secs(180);
@@ -31,7 +31,23 @@ fn main() -> ExitCode {
     println!("libtorrent {}", version());
     let started = Instant::now();
     let read = if source.to_ascii_lowercase().starts_with("magnet:?") {
-        read_magnet(&source, wait, || false)
+        // As the app's session runs, but listening on any free port and without port forwarding or local discovery.
+        let session = match Session::new(&Settings {
+            listen_interfaces: Settings::listening_on(0),
+            port_forwarding: false,
+            dht: true,
+            local_discovery: false,
+            download_limit: None,
+            upload_limit: None,
+            require_encryption: false,
+        }) {
+            Ok(session) => session,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        session.read_magnet(&source, wait, || false)
     } else {
         match std::fs::read(Path::new(&source)) {
             Ok(bytes) => read_file(&bytes),
@@ -71,6 +87,9 @@ fn print_contents(contents: &Contents, took: Duration) {
     }
     if contents.files.len() > FILES_SHOWN {
         println!("  … and {} more", contents.files.len() - FILES_SHOWN);
+    }
+    for tracker in &contents.trackers {
+        println!("Tracker: {tracker}");
     }
     println!("Metadata: {} bytes", contents.torrent.len());
     println!("Took {:.1} s", took.as_secs_f64());

@@ -6,12 +6,14 @@ use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, State};
 use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::pending::files::{self, LinkFileKind};
-use tsundoku_core::torrents::{AddedTorrents, Torrent, TorrentListener, Torrents};
+use tsundoku_core::torrents::{AddedTorrents, Torrent, TorrentListener, TorrentProgress, Torrents};
 
 use crate::background;
 
 /// Sent with every torrent when they change.
 const TORRENTS_CHANGED_EVENT: &str = "torrents-changed";
+/// Sent every second while torrents download, with each one's `TorrentProgress`.
+const TORRENT_PROGRESS_EVENT: &str = "torrent-progress";
 
 /// The header that names a dropped .torrent file for `add_torrent_file`, as `pending::links_in_link_file` takes a
 /// file of links' name: a JSON string with every character past ASCII escaped.
@@ -27,6 +29,10 @@ pub struct EventListener {
 impl TorrentListener for EventListener {
     fn changed(&self, torrents: &[Torrent]) {
         let _ = self.app.emit(TORRENTS_CHANGED_EVENT, torrents);
+    }
+
+    fn progress(&self, progress: &[TorrentProgress]) {
+        let _ = self.app.emit(TORRENT_PROGRESS_EVENT, progress);
     }
 
     fn copied_magnet_read(&self, torrent: &Torrent) {
@@ -79,10 +85,40 @@ pub fn add_torrent_file(
     }
 }
 
-/// Removes torrents, and answers how many: Undo puts them back (`restore_removed_torrents`).
+/// Removes torrents, and answers how many: Undo puts them back (`restore_removed_torrents`). With `delete_files`,
+/// what they downloaded is deleted too, and Undo can't; the files are deleted off the window's thread.
 #[tauri::command]
-pub fn remove_torrents(torrents: TorrentList<'_>, ids: Vec<i64>) -> Result<usize, DownloadError> {
-    torrents.remove(&ids)
+pub async fn remove_torrents(
+    torrents: TorrentList<'_>,
+    ids: Vec<i64>,
+    delete_files: bool,
+) -> Result<usize, DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    tauri::async_runtime::spawn_blocking(move || torrents.remove(&ids, delete_files))
+        .await
+        .unwrap_or_else(|error| {
+            Err(DownloadError::Unexpected {
+                detail: error.to_string(),
+            })
+        })
+}
+
+/// Start, for a torrent ready: it downloads into the folder the rules give it now, in its turn.
+#[tauri::command]
+pub fn start_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
+    torrents.start(id)
+}
+
+/// Stop, for a torrent downloading or waiting: what it downloaded is kept.
+#[tauri::command]
+pub fn stop_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
+    torrents.stop(id)
+}
+
+/// Resume, for a torrent stopped.
+#[tauri::command]
+pub fn resume_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
+    torrents.resume(id)
 }
 
 /// Undo for the last removal.
@@ -91,7 +127,7 @@ pub fn restore_removed_torrents(torrents: TorrentList<'_>) -> Result<(), Downloa
     torrents.restore_removed().map(|_| ())
 }
 
-/// Try Again, for a magnet link whose file list couldn't be read.
+/// Try Again, for a magnet link whose file list couldn't be read, or a download that stopped on an error.
 #[tauri::command]
 pub fn try_torrent_again(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
     torrents.try_again(id)

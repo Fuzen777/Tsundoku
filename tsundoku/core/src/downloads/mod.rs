@@ -51,6 +51,7 @@ use crate::site_limits::{SiteLimits, now_ms};
 use crate::sites;
 use crate::sync::lock;
 use crate::tools::{ToolId, ToolManager};
+use crate::torrents::TorrentError;
 use crate::unpack::UnpackProblem;
 
 /// Logs older than this are deleted at startup.
@@ -334,6 +335,9 @@ pub enum DownloadError {
     /// link was read. The download doesn't fall back to the whole folder.
     #[error("the files picked are no longer in the shared folder")]
     PickedFilesGone,
+    /// A torrent's engine couldn't do what was asked, such as deleting its files.
+    #[error("{error}")]
+    Torrent { error: TorrentError },
     /// The clipboard shortcut picked in Settings → Adding Links is taken by another app, so Windows won't give it to
     /// Tsundoku.
     #[error("{keys} is taken by another app")]

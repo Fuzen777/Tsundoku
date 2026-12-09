@@ -1,37 +1,47 @@
 //! Torrents: magnet links and .torrent files, each in the list from the moment it's added until it's removed, apart
 //! from the pending links (Pending and Downloads never show one). A torrent is known by its info hash, as the site
 //! "torrent" with the hash as its ID: the v1 hash when it has one, else the v2 hash. v1, hybrid and v2-only torrents
-//! are all read, and one added again by either of its hashes is the same torrent. A .torrent file holds its file list and is ready at once; a magnet link's is
-//! asked of its peers (Getting File List), several links at once on threads of their own, each given 3 minutes before
-//! it needs attention as no peers found. Reading asks for the file list only: no listening port, nothing uploaded.
-//! The list is kept in `tsundoku.db` and each torrent's metadata in the data folder (`store`), so a torrent's
-//! download never asks for it again.
+//! are all read, and one added again by either of its hashes is the same torrent. A .torrent file holds its file list
+//! and is ready at once; a magnet link's is asked of its peers (Getting File List), several links at once on threads of
+//! their own, each given 3 minutes before it needs attention as no peers found. Reading asks for the file list only:
+//! nothing uploaded, nothing written. The list is kept in `tsundoku.db` and each torrent's metadata in the data folder
+//! (`store`), so a torrent's download never asks for it again.
+//!
+//! Start hands a ready torrent to the engine, `DOWNLOADS_AT_ONCE` at a time, the others waiting in line, each once
+//! its drive has room (`downloading`). It writes straight into the folder the rules gave it, and stops once complete.
 //!
 //! The engine is behind `TorrentEngine` (`engine`): the app answers it with libtorrent (the `tsundoku-libtorrent`
 //! crate), tests with a fake. `links` reads magnet links without it.
 
+mod downloading;
 mod engine;
 pub mod links;
 mod store;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, Once, Weak};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use ts_rs::TS;
 
-pub use self::engine::{TorrentContents, TorrentEngine, TorrentError, TorrentFile};
+use self::downloading::Live;
+pub use self::downloading::{FOLLOW_EVERY, STALLED_AFTER, TorrentProgress};
+pub use self::engine::{
+    DOWNLOADS_AT_ONCE, EnginePhase, EngineSettings, EngineStatus, TorrentContents, TorrentEngine,
+    TorrentError, TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
+};
 use self::links::MagnetLink;
 use self::store::TorrentStore;
 use crate::cancel::CancelToken;
 use crate::change_notices::{self, ChangeNotices};
 use crate::database::Database;
 use crate::debug_log::{self, Area};
-use crate::downloads::DownloadError;
+use crate::downloads::{DownloadError, Hold};
 use crate::metadata::{FileContents, SharedFile, VideoInfo};
+use crate::room::DiskSpace;
 use crate::rules::{self, Destination, RuleSubject};
 use crate::settings::SettingsStore;
 use crate::sync::lock;
@@ -58,10 +68,28 @@ const CHANGE_GAP: Duration = Duration::from_millis(250);
 pub enum TorrentState {
     /// A magnet link whose file list is asked of its peers, or waits its turn to be (`Torrent::reading_since`).
     GettingFileList,
-    /// Its files are known.
+    /// Its files are known, and it hasn't started.
     Ready,
-    /// Its files couldn't be read: `Torrent::problem` says why.
+    /// Started, and waiting in line: `DOWNLOADS_AT_ONCE` download at once, and one whose drive lacks room waits for
+    /// it (`Torrent::hold`).
+    Waiting,
+    /// The engine checks the files already in its folder before going on.
+    Checking,
+    /// Downloading, or waiting for peers (`TorrentProgress::stalled` once nothing moved for a minute).
+    Downloading,
+    /// Stopped by the user, or downloading when the app closed. What it downloaded is kept; Resume goes on.
+    Stopped,
+    /// Every file picked is downloaded. It stops then.
+    Finished,
+    /// Its files couldn't be read, or its download stopped on an error: `Torrent::problem` says why.
     NeedsAttention,
+}
+
+impl TorrentState {
+    /// Whether the engine runs it now.
+    pub fn is_running(self) -> bool {
+        matches!(self, Self::Checking | Self::Downloading)
+    }
 }
 
 /// A torrent, as the Torrents view shows it.
@@ -98,9 +126,20 @@ pub struct Torrent {
     pub folder: Option<String>,
     /// A rule picked for it, by its ID, which decides what it sets before any other rule.
     pub rule_id: Option<String>,
+    /// Once started: the folder it downloads into, as the rules (or the folder picked) gave it then.
+    pub download_folder: Option<String>,
+    /// Its trackers: a magnet link's, a .torrent file's.
+    pub trackers: Vec<String>,
+    /// Once started: how far its download has come, with its speeds and peers while it runs.
+    pub progress: Option<TorrentProgress>,
+    /// Why it waits in line other than its turn: its drive hasn't room.
+    pub hold: Option<Hold>,
     /// In seconds since 1970.
     #[ts(type = "number")]
     pub added_at: i64,
+    /// When it finished, in seconds since 1970.
+    #[ts(type = "number | null")]
+    pub finished_at: Option<i64>,
     /// A magnet link copied in another app and caught by the clipboard watcher.
     pub copied: bool,
 }
@@ -119,6 +158,9 @@ pub struct AddedTorrents {
 pub trait TorrentListener: Send + Sync {
     fn changed(&self, torrents: &[Torrent]);
 
+    /// How the torrents downloading are coming along, every second while any is.
+    fn progress(&self, _progress: &[TorrentProgress]) {}
+
     /// A magnet link copied in another app had its file list read. The app notifies the user while its window is
     /// hidden.
     fn copied_magnet_read(&self, _torrent: &Torrent) {}
@@ -127,12 +169,17 @@ pub trait TorrentListener: Send + Sync {
 /// What the torrents use.
 pub struct TorrentServices {
     pub database: Arc<Database>,
-    /// The rules and the download folder, which give a torrent its folder.
+    /// The rules and the download folder, which give a torrent its folder, and the engine's port.
     pub settings: Arc<SettingsStore>,
     pub engine: Arc<dyn TorrentEngine>,
     pub listener: Arc<dyn TorrentListener>,
     /// Where each torrent's metadata is kept: the data folder's `torrents\`.
     pub metadata_folder: PathBuf,
+    /// What drives have free, for the room check before a torrent starts.
+    pub disks: Arc<dyn DiskSpace>,
+    /// How often a thread asks the engine how its torrents are (`FOLLOW_EVERY`). `None` in tests, which call `tick`
+    /// themselves.
+    pub follow_every: Option<Duration>,
 }
 
 /// A torrent as it's kept.
@@ -154,9 +201,48 @@ struct Entry {
     rule_id: Option<String>,
     added_at: i64,
     origin: Origin,
+    /// Its trackers, each once.
+    trackers: Vec<String>,
+    /// Once started: the folder it downloads into.
+    download_folder: Option<String>,
+    /// Bytes of the files picked downloaded, as last known.
+    done: u64,
+    /// Everything it downloaded and uploaded, over all its runs, as last known.
+    downloaded: u64,
+    uploaded: u64,
+    /// While it waits in line: since when, in milliseconds since 1970, which orders the line.
+    queued_at: Option<i64>,
+    /// In seconds since 1970.
+    finished_at: Option<i64>,
 }
 
 impl Entry {
+    /// A torrent just added, with nothing known of it yet.
+    fn new(origin: Origin, added_at: i64) -> Self {
+        Self {
+            id: 0,
+            v1: None,
+            v2: None,
+            link: None,
+            name: String::new(),
+            state: TorrentState::GettingFileList,
+            problem: None,
+            files: None,
+            private: false,
+            folder: None,
+            rule_id: None,
+            added_at,
+            origin,
+            trackers: Vec::new(),
+            download_folder: None,
+            done: 0,
+            downloaded: 0,
+            uploaded: 0,
+            queued_at: None,
+            finished_at: None,
+        }
+    }
+
     /// Its ID: the v1 hash when it's known, else the v2 hash.
     fn hash(&self) -> Option<&str> {
         self.v1.as_deref().or(self.v2.as_deref())
@@ -166,6 +252,25 @@ impl Entry {
     fn is_torrent(&self, v1: Option<&str>, v2: Option<&str>) -> bool {
         let same = |mine: Option<&str>, theirs: Option<&str>| mine.is_some() && mine == theirs;
         same(self.v1.as_deref(), v1) || same(self.v2.as_deref(), v2)
+    }
+
+    /// The size of the files picked: every file of a torrent of one.
+    fn wanted_bytes(&self) -> u64 {
+        self.files
+            .iter()
+            .flatten()
+            .filter(|file| file.picked)
+            .map(|file| file.size)
+            .sum()
+    }
+
+    /// Adds trackers it hasn't yet, in order.
+    fn add_trackers(&mut self, trackers: &[String]) {
+        for tracker in trackers {
+            if !self.trackers.contains(tracker) {
+                self.trackers.push(tracker.clone());
+            }
+        }
     }
 }
 
@@ -213,6 +318,16 @@ struct Contents {
     readers: usize,
     /// What the last Remove took, oldest first.
     removed: Vec<Removed>,
+    /// The torrents the engine has, running or paused, by ID.
+    in_engine: HashSet<i64>,
+    /// How each torrent running now is coming along, by ID.
+    live: HashMap<i64, Live>,
+    /// Why a torrent waiting in line doesn't start yet, by ID: its drive hasn't room.
+    holds: HashMap<i64, Hold>,
+    /// Whether a thread follows the engine now.
+    following: bool,
+    /// The app is closing: nothing starts any more.
+    closed: bool,
 }
 
 /// A magnet link's turn to have its file list read.
@@ -223,22 +338,38 @@ struct Turn {
 }
 
 pub struct Torrents {
-    /// Itself, for the threads it starts to read file lists.
+    /// Itself, for the threads it starts to read file lists and follow the engine.
     me: Weak<Self>,
     state: Mutex<Contents>,
     store: TorrentStore,
     settings: Arc<SettingsStore>,
     engine: Arc<dyn TorrentEngine>,
     listener: Arc<dyn TorrentListener>,
+    disks: Arc<dyn DiskSpace>,
+    follow_every: Option<Duration>,
+    /// Gives the engine its settings once, before it's first used.
+    configured: Once,
     notices: ChangeNotices,
 }
 
 impl Torrents {
-    /// Loads the saved torrents and reads the file lists of those not read yet: one being read when the app closed is
-    /// read again.
+    /// Loads the saved torrents, reads the file lists of those not read yet (one being read when the app closed is
+    /// read again) and starts those waiting in line. One that was downloading when the app closed comes back stopped.
     pub fn open(services: TorrentServices) -> Result<Arc<Self>, DownloadError> {
         let store = TorrentStore::new(services.database, services.metadata_folder);
-        let entries = store.load()?;
+        let mut entries = store.load()?;
+        // Torrents kept before their trackers were: a .torrent file's are in its kept metadata, a link's in it.
+        for entry in entries.iter_mut().filter(|entry| entry.trackers.is_empty()) {
+            if let Some(magnet) = entry.link.as_deref().and_then(MagnetLink::parse) {
+                entry.add_trackers(&magnet.trackers);
+            } else if let Some(contents) = entry
+                .hash()
+                .and_then(|hash| store.metadata(hash))
+                .and_then(|bytes| services.engine.read_file(&bytes).ok())
+            {
+                entry.add_trackers(&contents.trackers);
+            }
+        }
         let torrents = Arc::new_cyclic(|me| Self {
             me: me.clone(),
             state: Mutex::new(Contents {
@@ -249,6 +380,9 @@ impl Torrents {
             settings: services.settings,
             engine: services.engine,
             listener: services.listener,
+            disks: services.disks,
+            follow_every: services.follow_every,
+            configured: Once::new(),
             notices: ChangeNotices::default(),
         });
         let notifying = Arc::downgrade(&torrents);
@@ -261,26 +395,26 @@ impl Torrents {
             );
         });
         torrents.read_waiting();
+        torrents.schedule();
         Ok(torrents)
     }
 
     /// Every torrent, oldest first.
     pub fn list(&self) -> Vec<Torrent> {
-        let shown: Vec<(Entry, Option<i64>)> = {
+        let shown: Vec<Shown> = {
             let state = lock(&self.state);
             state
                 .entries
                 .iter()
-                .map(|entry| {
-                    let since = state.reading.get(&entry.id).map(|reading| reading.since);
-                    (entry.clone(), since)
+                .map(|entry| Shown {
+                    entry: entry.clone(),
+                    reading_since: state.reading.get(&entry.id).map(|reading| reading.since),
+                    progress: state.live.get(&entry.id).map(|live| live.progress.clone()),
+                    hold: state.holds.get(&entry.id).cloned(),
                 })
                 .collect()
         };
-        shown
-            .into_iter()
-            .map(|(entry, since)| self.present(entry, since))
-            .collect()
+        shown.into_iter().map(|shown| self.present(shown)).collect()
     }
 
     /// Adds magnet links pasted, typed, dropped or sent by the clipboard shortcut, skipping anything that isn't one and
@@ -301,7 +435,8 @@ impl Torrents {
         let read = self.engine.read_file(bytes);
         {
             let mut state = lock(&self.state);
-            let mut entry = match read {
+            let mut entry = Entry::new(Origin::File, seconds_since_epoch());
+            match read {
                 Ok(contents) => {
                     if state.entries.iter().any(|entry| {
                         entry.is_torrent(contents.v1.as_deref(), contents.v2.as_deref())
@@ -323,21 +458,13 @@ impl Torrents {
                         .map_err(|error| DownloadError::Storage {
                             detail: error.to_string(),
                         })?;
-                    Entry {
-                        id: 0,
-                        files: Some(shared_files_of(&contents)),
-                        v1: contents.v1,
-                        v2: contents.v2,
-                        link: None,
-                        name: contents.name,
-                        state: TorrentState::Ready,
-                        problem: None,
-                        private: contents.private,
-                        folder: None,
-                        rule_id: None,
-                        added_at: seconds_since_epoch(),
-                        origin: Origin::File,
-                    }
+                    entry.files = Some(shared_files_of(&contents));
+                    entry.add_trackers(&contents.trackers);
+                    entry.v1 = contents.v1;
+                    entry.v2 = contents.v2;
+                    entry.name = contents.name;
+                    entry.state = TorrentState::Ready;
+                    entry.private = contents.private;
                 }
                 Err(problem) => {
                     if state
@@ -350,23 +477,11 @@ impl Torrents {
                             already_here: 1,
                         });
                     }
-                    Entry {
-                        id: 0,
-                        v1: None,
-                        v2: None,
-                        link: None,
-                        name: name.to_owned(),
-                        state: TorrentState::NeedsAttention,
-                        problem: Some(problem),
-                        files: None,
-                        private: false,
-                        folder: None,
-                        rule_id: None,
-                        added_at: seconds_since_epoch(),
-                        origin: Origin::File,
-                    }
+                    entry.name = name.to_owned();
+                    entry.state = TorrentState::NeedsAttention;
+                    entry.problem = Some(problem);
                 }
-            };
+            }
             match self.store.insert(&entry) {
                 Ok(id) => entry.id = id,
                 Err(error) => {
@@ -397,23 +512,44 @@ impl Torrents {
         })
     }
 
-    /// Removes torrents, stopping the reads of their file lists and deleting their metadata, and keeps them until the
-    /// next removal so Undo can put them back (`restore_removed`). How many were removed.
-    pub fn remove(&self, ids: &[i64]) -> Result<usize, DownloadError> {
+    /// Removes torrents, stopping the reads of their file lists and their downloads, and deleting their metadata.
+    /// With `delete_files`, what each downloaded is deleted too (the call returns once it is), and Undo can't put them
+    /// back; without, their files stay where they are and they're kept until the next removal, so Undo can
+    /// (`restore_removed`). How many were removed.
+    pub fn remove(&self, ids: &[i64], delete_files: bool) -> Result<usize, DownloadError> {
         let count;
+        let mut deletions = Vec::new();
         {
             let mut state = lock(&self.state);
             for id in ids {
                 if let Some(reading) = state.reading.get(id) {
                     reading.cancel.cancel();
                 }
+                let Some(entry) = state.entries.iter().find(|entry| entry.id == *id) else {
+                    continue;
+                };
+                let in_engine = state.in_engine.contains(id);
+                if delete_files {
+                    if in_engine {
+                        deletions.push(Deletion::InEngine(*id));
+                    } else if entry.download_folder.is_some()
+                        && let Ok(job) = self.job_for(entry)
+                    {
+                        deletions.push(Deletion::Left(job));
+                    }
+                } else if in_engine {
+                    self.engine.remove(*id, false).ok();
+                }
+                state.in_engine.remove(id);
+                state.live.remove(id);
+                state.holds.remove(id);
                 self.store.delete(*id)?;
             }
             let (removed, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut state.entries)
                 .into_iter()
                 .partition(|entry| ids.contains(&entry.id));
             state.entries = kept;
-            state.removed = removed
+            let removed: Vec<Removed> = removed
                 .into_iter()
                 .map(|entry| {
                     let metadata = entry.hash().and_then(|hash| {
@@ -423,26 +559,57 @@ impl Torrents {
                     });
                     debug_log::write(
                         Area::Torrents,
-                        format_args!("#{} {} removed", entry.id, shown_name(&entry)),
+                        format_args!(
+                            "#{} {} removed{}",
+                            entry.id,
+                            shown_name(&entry),
+                            if delete_files { " with its files" } else { "" }
+                        ),
                     );
                     Removed { entry, metadata }
                 })
                 .collect();
-            count = state.removed.len();
+            count = removed.len();
+            state.removed = if delete_files { Vec::new() } else { removed };
+        }
+        // Outside the lock: deleting waits until the files are gone.
+        let mut first_error = None;
+        for deletion in deletions {
+            let deleted = match &deletion {
+                Deletion::InEngine(id) => self.engine.remove(*id, true),
+                Deletion::Left(job) => self.engine.delete_files(job),
+            };
+            if let Err(error) = deleted {
+                debug_log::write(
+                    Area::Torrents,
+                    format_args!("couldn't delete a removed torrent's files: {error}"),
+                );
+                first_error.get_or_insert(DownloadError::Torrent {
+                    error: TorrentError::FilesNotDeleted {
+                        detail: error.to_string(),
+                    },
+                });
+            }
         }
         self.notify();
-        Ok(count)
+        self.schedule();
+        first_error.map_or(Ok(count), Err)
     }
 
     /// Undo for the last removal: puts its torrents back as they were, with their IDs and metadata, so they take their
-    /// places again. One whose file list was being read is read again; one here again by now stays out. How many came
-    /// back; the first error is returned once every other one is back.
+    /// places again. One whose file list was being read is read again; one that was downloading or waiting comes back
+    /// stopped; one here again by now stays out. How many came back; the first error is returned once every other one
+    /// is back.
     pub fn restore_removed(&self) -> Result<usize, DownloadError> {
         let mut restored = 0;
         let mut first_error = None;
         {
             let mut state = lock(&self.state);
-            for Removed { entry, metadata } in std::mem::take(&mut state.removed) {
+            for Removed {
+                mut entry,
+                metadata,
+            } in std::mem::take(&mut state.removed)
+            {
                 let here_again = state.entries.iter().any(|other| match entry.hash() {
                     Some(_) => other.is_torrent(entry.v1.as_deref(), entry.v2.as_deref()),
                     None => other.hash().is_none() && other.name == entry.name,
@@ -457,6 +624,10 @@ impl Torrents {
                         detail: error.to_string(),
                     });
                     continue;
+                }
+                if entry.state.is_running() || entry.state == TorrentState::Waiting {
+                    entry.state = TorrentState::Stopped;
+                    entry.queued_at = None;
                 }
                 if let Err(error) = self.store.insert(&entry) {
                     first_error.get_or_insert(error);
@@ -478,39 +649,58 @@ impl Torrents {
         first_error.map_or(Ok(restored), Err)
     }
 
-    /// Try Again, for a magnet link whose peers didn't answer or whose read failed: its file list is read again.
+    /// Try Again, for a magnet link whose peers didn't answer or whose read failed (its file list is read again), or
+    /// for a download that stopped on an error or a tracker's refusal (it goes back in line, and on from where it
+    /// was).
     pub fn try_again(&self, id: i64) -> Result<(), DownloadError> {
+        let started;
         {
             let mut state = lock(&self.state);
             let entry = find(&mut state.entries, id)?;
             let can_try = entry.state == TorrentState::NeedsAttention
-                && entry.link.is_some()
                 && entry
                     .problem
                     .as_ref()
                     .is_some_and(TorrentError::can_try_again);
-            if !can_try {
+            started = entry.download_folder.is_some();
+            if !can_try || !(started || entry.link.is_some()) {
                 return Err(DownloadError::WrongState);
             }
-            entry.state = TorrentState::GettingFileList;
             entry.problem = None;
+            if started {
+                entry.state = TorrentState::Waiting;
+                entry.queued_at = Some(milliseconds_since_epoch());
+            } else {
+                entry.state = TorrentState::GettingFileList;
+            }
             self.store.update(entry)?;
             debug_log::write(
                 Area::Torrents,
-                format_args!("#{id} {} to be read again (Try Again)", shown_name(entry)),
+                format_args!(
+                    "#{id} {} to be {} again (Try Again)",
+                    shown_name(entry),
+                    if started { "downloaded" } else { "read" }
+                ),
             );
         }
-        self.read_waiting();
+        if started {
+            self.schedule();
+        } else {
+            self.read_waiting();
+        }
         self.notify();
         Ok(())
     }
 
     /// Picks which of a torrent's files its download takes, by their place in its list (`VideoInfo::shared_files`,
-    /// from 0). Any place the list doesn't have is ignored.
+    /// from 0). Any place the list doesn't have is ignored. Only before it starts.
     pub fn set_shared_files(&self, id: i64, picked: &[u32]) -> Result<(), DownloadError> {
         {
             let mut state = lock(&self.state);
             let entry = find(&mut state.entries, id)?;
+            if entry.download_folder.is_some() {
+                return Err(DownloadError::WrongState);
+            }
             let files = entry
                 .files
                 .as_mut()
@@ -527,7 +717,7 @@ impl Torrents {
     }
 
     /// Picks a torrent's folder, or `None` for the one the rules give. One that isn't a full path is inside the
-    /// download folder.
+    /// download folder. Only before it starts: then its files are there.
     pub fn set_folder(&self, id: i64, folder: Option<String>) -> Result<(), DownloadError> {
         let folder = folder
             .map(|folder| folder.trim().to_owned())
@@ -544,6 +734,9 @@ impl Torrents {
         {
             let mut state = lock(&self.state);
             let entry = find(&mut state.entries, id)?;
+            if entry.download_folder.is_some() {
+                return Err(DownloadError::WrongState);
+            }
             entry.folder = folder;
             self.store.update(entry)?;
         }
@@ -551,7 +744,8 @@ impl Torrents {
         Ok(())
     }
 
-    /// Picks the rule that decides first what it sets for a torrent, by its ID, or `None` for the rules as usual.
+    /// Picks the rule that decides first what it sets for a torrent, by its ID, or `None` for the rules as usual. Only
+    /// before it starts.
     pub fn set_rule(&self, id: i64, rule_id: Option<String>) -> Result<(), DownloadError> {
         let rule_id = rule_id
             .map(|rule_id| rule_id.trim().to_owned())
@@ -559,6 +753,9 @@ impl Torrents {
         {
             let mut state = lock(&self.state);
             let entry = find(&mut state.entries, id)?;
+            if entry.download_folder.is_some() {
+                return Err(DownloadError::WrongState);
+            }
             entry.rule_id = rule_id;
             self.store.update(entry)?;
         }
@@ -607,21 +804,13 @@ impl Torrents {
                     continue;
                 }
                 here.push((magnet.v1.clone(), magnet.v2.clone()));
-                new.push(Entry {
-                    id: 0,
-                    v1: magnet.v1,
-                    v2: magnet.v2,
-                    link: Some(text.trim().to_owned()),
-                    name: magnet.name.unwrap_or_default(),
-                    state: TorrentState::GettingFileList,
-                    problem: None,
-                    files: None,
-                    private: false,
-                    folder: None,
-                    rule_id: None,
-                    added_at,
-                    origin,
-                });
+                let mut entry = Entry::new(origin, added_at);
+                entry.add_trackers(&magnet.trackers);
+                entry.v1 = magnet.v1;
+                entry.v2 = magnet.v2;
+                entry.link = Some(text.trim().to_owned());
+                entry.name = magnet.name.unwrap_or_default();
+                new.push(entry);
             }
             self.store.insert_all(&mut new)?;
             outcome.added = u32::try_from(new.len()).unwrap_or(u32::MAX);
@@ -650,7 +839,7 @@ impl Torrents {
         let mut started = false;
         {
             let mut state = lock(&self.state);
-            while state.readers < READS_AT_ONCE {
+            while state.readers < READS_AT_ONCE && !state.closed {
                 let Some(turn) = claim(&mut state) else {
                     break;
                 };
@@ -680,6 +869,7 @@ impl Torrents {
             Area::Torrents,
             format_args!("#{} asking peers for its file list", turn.id),
         );
+        self.prepare_engine();
         let outcome = self.engine.read_magnet(&turn.link, READ_WAIT, &turn.cancel);
         match &outcome {
             Ok(contents) => debug_log::write(
@@ -708,11 +898,11 @@ impl Torrents {
                 state.reading.remove(&turn.id);
             }
             // Removed while it was read: Remove has dealt with it.
-            if turn.cancel.is_cancelled() {
+            if turn.cancel.is_cancelled() && !state.closed {
                 return true;
             }
             // Stopped without being removed: the app is closing, and it's read again the next time.
-            if outcome == Err(TorrentError::Cancelled) {
+            if outcome == Err(TorrentError::Cancelled) || state.closed {
                 return false;
             }
             // Two magnet links naming a hybrid torrent's two hashes, one each: the same torrent twice. One read
@@ -768,6 +958,7 @@ impl Torrents {
                         entry.name = contents.name.clone();
                         entry.files = Some(shared_files_of(&contents));
                         entry.private = contents.private;
+                        entry.add_trackers(&contents.trackers);
                         entry.state = TorrentState::Ready;
                         entry.problem = None;
                         if entry.origin == Origin::Copied {
@@ -790,16 +981,28 @@ impl Torrents {
         }
         self.notify();
         if let Some(entry) = announce {
-            self.listener.copied_magnet_read(&self.present(entry, None));
+            self.listener.copied_magnet_read(&self.present(Shown {
+                entry,
+                reading_since: None,
+                progress: None,
+                hold: None,
+            }));
         }
         true
     }
 
-    fn present(&self, entry: Entry, reading_since: Option<i64>) -> Torrent {
+    fn present(&self, shown: Shown) -> Torrent {
+        let Shown {
+            entry,
+            reading_since,
+            progress,
+            hold,
+        } = shown;
         let video = video_of(&entry);
         let destination = video
             .as_ref()
             .map(|video| self.destination(video, entry.rule_id.as_deref()));
+        let progress = progress.or_else(|| downloading::progress_kept(&entry));
         Torrent {
             id: entry.id,
             info_hash: entry.hash().map(str::to_owned),
@@ -814,7 +1017,12 @@ impl Torrents {
             destination,
             folder: entry.folder,
             rule_id: entry.rule_id,
+            download_folder: entry.download_folder,
+            trackers: entry.trackers,
+            progress,
+            hold,
             added_at: entry.added_at,
+            finished_at: entry.finished_at,
             copied: entry.origin == Origin::Copied,
         }
     }
@@ -847,6 +1055,22 @@ impl Torrents {
     }
 }
 
+/// A torrent as `list` gathers it, with what's known of it only while the app runs.
+struct Shown {
+    entry: Entry,
+    reading_since: Option<i64>,
+    progress: Option<TorrentProgress>,
+    hold: Option<Hold>,
+}
+
+/// Files a removed torrent leaves to be deleted, once the list's lock is let go.
+enum Deletion {
+    /// One the engine has.
+    InEngine(i64),
+    /// One the engine hasn't any more, which downloaded into its folder before.
+    Left(TorrentJob),
+}
+
 /// Reads file lists on a thread of its own, from `first` on, while there are some waiting and the list exists.
 fn read_turns(torrents: &Weak<Torrents>, first: Turn) {
     let mut turn = first;
@@ -875,6 +1099,9 @@ fn read_turns(torrents: &Weak<Torrents>, first: Turn) {
 
 /// The oldest magnet link waiting to have its file list read, marked as being read.
 fn claim(state: &mut Contents) -> Option<Turn> {
+    if state.closed {
+        return None;
+    }
     let entry = state.entries.iter().find(|entry| {
         entry.state == TorrentState::GettingFileList && !state.reading.contains_key(&entry.id)
     })?;

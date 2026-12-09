@@ -8,12 +8,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rusqlite::types::{FromSql, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Row, params};
 
 use super::{Entry, Origin, TorrentState};
 use crate::atomic_file::write_atomically;
 use crate::database::Database;
 use crate::downloads::DownloadError;
+
+/// The columns `load` reads, in `entry_of`'s order.
+const COLUMNS: &str = "id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at, \
+    origin, trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at";
 
 pub(crate) struct TorrentStore {
     database: Arc<Database>,
@@ -26,78 +30,15 @@ impl TorrentStore {
         Self { database, folder }
     }
 
-    /// Every torrent, oldest first. One whose file list was being read comes back to be read again.
+    /// Every torrent, oldest first. One whose file list was being read comes back to be read again, and one that was
+    /// running comes back stopped.
     pub fn load(&self) -> Result<Vec<Entry>, DownloadError> {
         let connection = self.database.lock();
         let mut statement = connection
-            .prepare(
-                "SELECT id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at,
-                    origin
-                FROM torrents ORDER BY id",
-            )
+            .prepare(&format!("SELECT {COLUMNS} FROM torrents ORDER BY id"))
             .map_err(storage_error)?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                    row.get::<_, Option<String>>(7)?,
-                    row.get::<_, bool>(8)?,
-                    row.get::<_, Option<String>>(9)?,
-                    row.get::<_, Option<String>>(10)?,
-                    row.get::<_, i64>(11)?,
-                    row.get::<_, Origin>(12)?,
-                ))
-            })
-            .map_err(storage_error)?;
-        let mut entries = Vec::new();
-        for row in rows {
-            let (
-                id,
-                v1,
-                v2,
-                link,
-                name,
-                state,
-                problem,
-                files,
-                private,
-                folder,
-                rule_id,
-                added_at,
-                origin,
-            ) = row.map_err(storage_error)?;
-            let files = files.and_then(|json| serde_json::from_str(&json).ok());
-            let problem = problem.and_then(|json| serde_json::from_str(&json).ok());
-            // A torrent whose details can't be read back (from a newer version, say) is read again when it can be.
-            let state = match state.as_str() {
-                "ready" if files.is_some() => TorrentState::Ready,
-                "attention" if problem.is_some() => TorrentState::NeedsAttention,
-                _ if link.is_some() => TorrentState::GettingFileList,
-                _ => TorrentState::NeedsAttention,
-            };
-            entries.push(Entry {
-                id,
-                v1,
-                v2,
-                link,
-                name,
-                state,
-                problem,
-                files,
-                private,
-                folder,
-                rule_id,
-                added_at,
-                origin,
-            });
-        }
-        Ok(entries)
+        let rows = statement.query_map([], entry_of).map_err(storage_error)?;
+        rows.map(|row| row.map_err(storage_error)).collect()
     }
 
     /// Adds a torrent and returns its ID: a new one when `id` is 0, else `id`, for Undo putting back a removed one.
@@ -118,14 +59,15 @@ impl TorrentStore {
         transaction.commit().map_err(storage_error)
     }
 
-    /// Saves everything about a torrent but its link and when it was added: its hashes too, since a magnet link may
-    /// name one of a hybrid torrent's two.
+    /// Saves everything about a torrent but its link, when it was added and where it came from: its hashes too, since a
+    /// magnet link may name one of a hybrid torrent's two.
     pub fn update(&self, entry: &Entry) -> Result<(), DownloadError> {
         self.database
             .lock()
             .execute(
                 "UPDATE torrents SET name = ?2, state = ?3, problem = ?4, files = ?5, private = ?6, folder = ?7,
-                    rule = ?8, v1_hash = ?9, v2_hash = ?10
+                    rule = ?8, v1_hash = ?9, v2_hash = ?10, trackers = ?11, download_folder = ?12, done = ?13,
+                    downloaded = ?14, uploaded = ?15, queued_at = ?16, finished_at = ?17
                 WHERE id = ?1",
                 params![
                     entry.id,
@@ -138,6 +80,13 @@ impl TorrentStore {
                     entry.rule_id,
                     entry.v1,
                     entry.v2,
+                    to_json(&entry.trackers),
+                    entry.download_folder,
+                    entry.done as i64,
+                    entry.downloaded as i64,
+                    entry.uploaded as i64,
+                    entry.queued_at,
+                    entry.finished_at,
                 ],
             )
             .map_err(storage_error)?;
@@ -172,12 +121,68 @@ impl TorrentStore {
     }
 }
 
+/// A torrent from its row, read as `COLUMNS` lists them.
+fn entry_of(row: &Row<'_>) -> rusqlite::Result<Entry> {
+    let link: Option<String> = row.get(3)?;
+    let state: String = row.get(5)?;
+    let files = row
+        .get::<_, Option<String>>(7)?
+        .and_then(|json| serde_json::from_str(&json).ok());
+    let problem = row
+        .get::<_, Option<String>>(6)?
+        .and_then(|json| serde_json::from_str(&json).ok());
+    let download_folder: Option<String> = row.get(14)?;
+    // A torrent whose details can't be read back (from a newer version, say) is read again when it can be.
+    let state = match state.as_str() {
+        "ready" if files.is_some() => TorrentState::Ready,
+        "attention" if problem.is_some() => TorrentState::NeedsAttention,
+        "waiting" if files.is_some() && download_folder.is_some() => TorrentState::Waiting,
+        // Downloading when the app closed: it comes back stopped, as every download does.
+        "downloading" | "stopped" if files.is_some() && download_folder.is_some() => {
+            TorrentState::Stopped
+        }
+        "finished" if files.is_some() && download_folder.is_some() => TorrentState::Finished,
+        _ if link.is_some() => TorrentState::GettingFileList,
+        _ => TorrentState::NeedsAttention,
+    };
+    let bytes = |index: usize| -> rusqlite::Result<u64> {
+        Ok(u64::try_from(row.get::<_, i64>(index)?).unwrap_or(0))
+    };
+    Ok(Entry {
+        id: row.get(0)?,
+        v1: row.get(1)?,
+        v2: row.get(2)?,
+        link,
+        name: row.get(4)?,
+        state,
+        problem,
+        files,
+        private: row.get(8)?,
+        folder: row.get(9)?,
+        rule_id: row.get(10)?,
+        added_at: row.get(11)?,
+        origin: row.get(12)?,
+        trackers: row
+            .get::<_, Option<String>>(13)?
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default(),
+        download_folder,
+        done: bytes(15)?,
+        downloaded: bytes(16)?,
+        uploaded: bytes(17)?,
+        queued_at: row.get(18)?,
+        finished_at: row.get(19)?,
+    })
+}
+
 fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadError> {
     connection
         .query_row(
             "INSERT INTO torrents
-                (id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at, origin)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) RETURNING id",
+                (id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at, origin,
+                trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+            RETURNING id",
             params![
                 (entry.id != 0).then_some(entry.id),
                 entry.v1,
@@ -192,17 +197,29 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
                 entry.rule_id,
                 entry.added_at,
                 entry.origin,
+                to_json(&entry.trackers),
+                entry.download_folder,
+                entry.done as i64,
+                entry.downloaded as i64,
+                entry.uploaded as i64,
+                entry.queued_at,
+                entry.finished_at,
             ],
             |row| row.get(0),
         )
         .map_err(storage_error)
 }
 
-/// A torrent whose file list is being read is saved as such, so it's read again after a restart.
+/// How a torrent's state is saved: one whose file list is being read as such, so it's read again after a restart;
+/// one checking or downloading as "downloading", which comes back stopped.
 fn state_name(state: TorrentState) -> &'static str {
     match state {
         TorrentState::GettingFileList => "reading",
         TorrentState::Ready => "ready",
+        TorrentState::Waiting => "waiting",
+        TorrentState::Checking | TorrentState::Downloading => "downloading",
+        TorrentState::Stopped => "stopped",
+        TorrentState::Finished => "finished",
         TorrentState::NeedsAttention => "attention",
     }
 }

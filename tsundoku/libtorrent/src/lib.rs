@@ -1,10 +1,11 @@
-//! What a .torrent file or a magnet link holds, read through libtorrent 2.1 over a cxx bridge (src/shim.cc): its v1 and
-//! v2 hashes, name, files and metadata. A .torrent file is read without the network. A magnet link's file list is asked
-//! of its peers, found through the DHT and the link's trackers: the torrent is added so that nothing of its files is
-//! downloaded and nothing is uploaded, and removed once a peer sent its metadata. Reads at once share one libtorrent
-//! session, started by the first and ended after the last, which keeps nothing on disk: while nothing is read, no
-//! socket is open and no engine thread runs.
+//! Torrents through libtorrent 2.1 over a cxx bridge (src/shim.cc): what a .torrent file or a magnet link holds, and
+//! downloading. A .torrent file is read without the network. Everything else goes through a `Session`, which reads and
+//! downloads share: a magnet link's file list is asked of its peers, found through the DHT and the link's trackers, so
+//! that nothing of its files is downloaded and nothing is uploaded, and a download writes straight into its folder,
+//! taking only the files wanted. It knows nothing of Tsundoku: its downloads are known by the caller's keys.
 
+use std::net::SocketAddr;
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,7 @@ mod ffi {
         name: String,
         files: Vec<TorrentFile>,
         private_torrent: bool,
+        trackers: Vec<String>,
         /// A .torrent file of the metadata a magnet link's peers sent (empty for a .torrent file, kept as it came).
         torrent: Vec<u8>,
     }
@@ -42,16 +44,93 @@ mod ffi {
         contents: Contents,
     }
 
+    struct SessionSettings {
+        /// libtorrent's `listen_interfaces`: "0.0.0.0:6881,[::]:6881".
+        listen_interfaces: String,
+        port_forwarding: bool,
+        dht: bool,
+        local_discovery: bool,
+        /// In bytes a second, 0 for none.
+        download_limit: u64,
+        upload_limit: u64,
+        require_encryption: bool,
+    }
+
+    struct DownloadParams {
+        key: i64,
+        metadata: Vec<u8>,
+        save_path: String,
+        /// One for each file that isn't padding, in the torrent's order.
+        wanted: Vec<bool>,
+        trackers: Vec<String>,
+    }
+
+    struct TrackerState {
+        url: String,
+        /// 0 no answer yet, 1 working, 2 refused, 3 unreachable.
+        answer: u8,
+        message: String,
+        peers: u32,
+    }
+
+    struct DownloadStatus {
+        key: i64,
+        /// 0 checking, 1 downloading, 2 complete, 3 paused.
+        phase: u8,
+        checked: f32,
+        done: u64,
+        wanted: u64,
+        download_rate: u64,
+        upload_rate: u64,
+        downloaded: u64,
+        uploaded: u64,
+        peers: u32,
+        seeds: u32,
+        error: String,
+        trackers: Vec<TrackerState>,
+    }
+
+    struct FileProgress {
+        found: bool,
+        bytes: Vec<u64>,
+    }
+
+    struct Made {
+        ok: bool,
+        error: String,
+        torrent: Vec<u8>,
+    }
+
     unsafe extern "C++" {
         include!("tsundoku-libtorrent/src/shim.h");
 
+        type Session;
+
         fn version() -> String;
         fn read_torrent_file(bytes: &[u8]) -> Contents;
-        fn start_read(link: &str, work_folder: &str) -> Started;
-        fn poll_read(id: u64) -> Polled;
-        fn end_read(id: u64);
+        fn make_torrent(folder: &str, kind: u8, piece_size: u32) -> Made;
+        fn new_session(settings: &SessionSettings) -> UniquePtr<Session>;
+
+        fn start_read(self: &Session, link: &str, work_folder: &str) -> Started;
+        fn poll_read(self: &Session, id: u64) -> Polled;
+        fn end_read(self: &Session, id: u64);
+        fn start_download(self: &Session, params: &DownloadParams) -> String;
+        fn pause_download(self: &Session, key: i64);
+        fn resume_download(self: &Session, key: i64);
+        fn remove_download(self: &Session, key: i64, delete_files: bool) -> String;
+        fn delete_download_files(self: &Session, metadata: &[u8], save_path: &str) -> String;
+        fn download_statuses(self: &Session) -> Vec<DownloadStatus>;
+        fn file_progress(self: &Session, key: i64) -> FileProgress;
+        fn listen_port(self: &Session) -> u16;
+        fn connect_peer(self: &Session, key: i64, address: &str, port: u16);
+        fn close(self: &Session);
     }
 }
+
+// SAFETY: every method of the C++ session takes its own lock (shim.cc), so it's used from any thread at once.
+unsafe impl Send for ffi::Session {}
+// SAFETY: as above.
+unsafe impl Sync for ffi::Session {}
 
 /// How often a magnet link's read looks whether its metadata came, it was stopped, or its time is up.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -68,6 +147,8 @@ pub struct Contents {
     /// the padding files v1 and hybrid torrents may have between them.
     pub files: Vec<File>,
     pub private: bool,
+    /// The trackers it names: a .torrent file's, a magnet link's.
+    pub trackers: Vec<String>,
     /// The torrent as a .torrent file: the bytes read, or one made of the metadata a magnet link's peers sent.
     pub torrent: Vec<u8>,
 }
@@ -90,6 +171,98 @@ pub enum ReadError {
     Engine(String),
 }
 
+/// What a session runs with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// Where it listens, as libtorrent's `listen_interfaces` takes it: "0.0.0.0:6881,[::]:6881".
+    pub listen_interfaces: String,
+    /// UPnP and NAT-PMP.
+    pub port_forwarding: bool,
+    pub dht: bool,
+    pub local_discovery: bool,
+    /// In bytes a second, `None` for no limit.
+    pub download_limit: Option<u64>,
+    pub upload_limit: Option<u64>,
+    pub require_encryption: bool,
+}
+
+impl Settings {
+    /// Listening on every address on `port`, IPv4 and IPv6.
+    pub fn listening_on(port: u16) -> String {
+        format!("0.0.0.0:{port},[::]:{port}")
+    }
+}
+
+/// A torrent to download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Download<'a> {
+    /// What the caller knows it by.
+    pub key: i64,
+    /// Its .torrent file, or the metadata a magnet link's peers sent (`Contents::torrent`).
+    pub metadata: &'a [u8],
+    pub folder: &'a Path,
+    /// Which of its files to take, in its order (`Contents::files`).
+    pub wanted: &'a [bool],
+    /// Trackers besides those its metadata names.
+    pub trackers: &'a [String],
+}
+
+/// A download, as it is now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Status {
+    pub key: i64,
+    pub phase: Phase,
+    /// Bytes of the files wanted that are downloaded and checked, and their size.
+    pub done: u64,
+    pub wanted: u64,
+    /// In bytes a second, the files' data only.
+    pub download_rate: u64,
+    pub upload_rate: u64,
+    /// The files' data downloaded and uploaded since it was started.
+    pub downloaded: u64,
+    pub uploaded: u64,
+    pub peers: u32,
+    pub seeds: u32,
+    pub trackers: Vec<Tracker>,
+    /// Why it stopped: a file it couldn't write, say.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Phase {
+    /// Checking its files on disk, this fraction so far.
+    Checking(f32),
+    Downloading,
+    /// Every file wanted is downloaded and checked; it uploads to peers until it's paused or removed.
+    Complete,
+    Paused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tracker {
+    pub url: String,
+    pub answer: TrackerAnswer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrackerAnswer {
+    NotYet,
+    /// It answered, with this many peers.
+    Working(u32),
+    /// It refused the torrent, in its own words.
+    Refused(String),
+    /// It couldn't be reached, or answered with an error.
+    Unreachable(String),
+}
+
+/// What kind of torrent `make_torrent` makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    V1,
+    Hybrid,
+    V2,
+}
+
 /// libtorrent's version, as it names itself ("2.1.3.0").
 pub fn version() -> String {
     ffi::version()
@@ -106,54 +279,179 @@ pub fn read_file(bytes: &[u8]) -> Result<Contents, ReadError> {
     Ok(contents)
 }
 
-/// What a magnet link's torrent holds, asked of its peers, waiting at most `wait` for one to send the metadata, and
-/// giving up as soon as `stopped` says so.
-pub fn read_magnet(
-    link: &str,
-    wait: Duration,
-    stopped: impl Fn() -> bool,
-) -> Result<Contents, ReadError> {
-    if stopped() {
-        return Err(ReadError::Stopped);
-    }
-    // Where libtorrent would save the torrent's files: a read takes none of them, so it never writes there.
-    let work_folder = std::env::temp_dir();
-    let started = ffi::start_read(link.trim(), &work_folder.to_string_lossy());
-    if !started.ok {
-        return Err(if started.not_a_magnet {
-            ReadError::NotAMagnet(started.error)
-        } else {
-            ReadError::Engine(started.error)
-        });
-    }
-    let _ending = EndRead(started.id);
-    let deadline = Instant::now() + wait;
-    loop {
-        let polled = ffi::poll_read(started.id);
-        if polled.done {
-            return if polled.contents.ok {
-                Ok(contents_of(polled.contents))
-            } else {
-                Err(ReadError::Engine(polled.contents.error))
-            };
-        }
-        if stopped() {
-            return Err(ReadError::Stopped);
-        }
-        if Instant::now() >= deadline {
-            return Err(ReadError::NoPeers);
-        }
-        thread::sleep(LOOK_EVERY);
+/// A .torrent file of a folder's files (or of one file), hashed by libtorrent, with pieces of `piece_size` bytes (0
+/// for libtorrent's choice). For tests, which need torrents whose pieces match real files.
+pub fn make_torrent(folder: &Path, kind: Kind, piece_size: u32) -> Result<Vec<u8>, String> {
+    let kind = match kind {
+        Kind::V1 => 1,
+        Kind::V2 => 2,
+        Kind::Hybrid => 0,
+    };
+    let made = ffi::make_torrent(&folder.to_string_lossy(), kind, piece_size);
+    if made.ok {
+        Ok(made.torrent)
+    } else {
+        Err(made.error)
     }
 }
 
-/// Ends a read however it ended: its torrent leaves the session, and the session ends with the last read.
-struct EndRead(u64);
+/// One libtorrent session, which reads and downloads share. It ends with `close`, or when it's dropped.
+pub struct Session {
+    inner: cxx::UniquePtr<ffi::Session>,
+}
 
-impl Drop for EndRead {
-    fn drop(&mut self) {
-        ffi::end_read(self.0);
+impl Session {
+    pub fn new(settings: &Settings) -> Result<Self, String> {
+        let inner = ffi::new_session(&ffi::SessionSettings {
+            listen_interfaces: settings.listen_interfaces.clone(),
+            port_forwarding: settings.port_forwarding,
+            dht: settings.dht,
+            local_discovery: settings.local_discovery,
+            download_limit: settings.download_limit.unwrap_or(0),
+            upload_limit: settings.upload_limit.unwrap_or(0),
+            require_encryption: settings.require_encryption,
+        });
+        if inner.is_null() {
+            return Err("libtorrent's session couldn't start".to_owned());
+        }
+        Ok(Self { inner })
     }
+
+    fn session(&self) -> &ffi::Session {
+        // Never null: `new` refuses a null one.
+        self.inner.as_ref().expect("a session made by `new`")
+    }
+
+    /// What a magnet link's torrent holds, asked of its peers, waiting at most `wait` for one to send the metadata,
+    /// and giving up as soon as `stopped` says so.
+    pub fn read_magnet(
+        &self,
+        link: &str,
+        wait: Duration,
+        stopped: impl Fn() -> bool,
+    ) -> Result<Contents, ReadError> {
+        if stopped() {
+            return Err(ReadError::Stopped);
+        }
+        // Where libtorrent would save the torrent's files: a read takes none of them, so it never writes there.
+        let work_folder = std::env::temp_dir();
+        let started = self
+            .session()
+            .start_read(link.trim(), &work_folder.to_string_lossy());
+        if !started.ok {
+            return Err(if started.not_a_magnet {
+                ReadError::NotAMagnet(started.error)
+            } else {
+                ReadError::Engine(started.error)
+            });
+        }
+        let _ending = EndRead {
+            session: self.session(),
+            id: started.id,
+        };
+        let deadline = Instant::now() + wait;
+        loop {
+            let polled = self.session().poll_read(started.id);
+            if polled.done {
+                return if polled.contents.ok {
+                    Ok(contents_of(polled.contents))
+                } else {
+                    Err(ReadError::Engine(polled.contents.error))
+                };
+            }
+            if stopped() {
+                return Err(ReadError::Stopped);
+            }
+            if Instant::now() >= deadline {
+                return Err(ReadError::NoPeers);
+            }
+            thread::sleep(LOOK_EVERY);
+        }
+    }
+
+    /// Starts a download, straight into its folder. A key the session has already is left as it is.
+    pub fn start(&self, download: &Download<'_>) -> Result<(), String> {
+        let error = self.session().start_download(&ffi::DownloadParams {
+            key: download.key,
+            metadata: download.metadata.to_vec(),
+            save_path: download.folder.to_string_lossy().into_owned(),
+            wanted: download.wanted.to_vec(),
+            trackers: download.trackers.to_vec(),
+        });
+        failure(error)
+    }
+
+    pub fn pause(&self, key: i64) {
+        self.session().pause_download(key);
+    }
+
+    /// Lets a paused download go on, or one stopped on an error try again.
+    pub fn resume(&self, key: i64) {
+        self.session().resume_download(key);
+    }
+
+    /// Takes a download out of the session, deleting what it downloaded with `delete_files` and returning once that's
+    /// done.
+    pub fn remove(&self, key: i64, delete_files: bool) -> Result<(), String> {
+        failure(self.session().remove_download(key, delete_files))
+    }
+
+    /// Deletes what a torrent the session doesn't have downloaded into `folder`: its files and what libtorrent kept
+    /// beside them (the pieces of files not wanted).
+    pub fn delete_files(&self, metadata: &[u8], folder: &Path) -> Result<(), String> {
+        failure(
+            self.session()
+                .delete_download_files(metadata, &folder.to_string_lossy()),
+        )
+    }
+
+    /// Every download, as it is now.
+    pub fn statuses(&self) -> Vec<Status> {
+        self.session()
+            .download_statuses()
+            .into_iter()
+            .map(status_of)
+            .collect()
+    }
+
+    /// How many bytes of each file are downloaded and checked, whole pieces only, in the torrent's order without
+    /// padding. `None` for a key the session hasn't.
+    pub fn file_progress(&self, key: i64) -> Option<Vec<u64>> {
+        let progress = self.session().file_progress(key);
+        progress.found.then_some(progress.bytes)
+    }
+
+    /// The port it listens on, `None` until it does.
+    pub fn listen_port(&self) -> Option<u16> {
+        Some(self.session().listen_port()).filter(|port| *port != 0)
+    }
+
+    /// Connects a download to a peer, as if a tracker had named it.
+    pub fn connect_peer(&self, key: i64, peer: SocketAddr) {
+        self.session()
+            .connect_peer(key, &peer.ip().to_string(), peer.port());
+    }
+
+    /// Ends the session, telling the trackers, and waits a moment for them. Reads and downloads end with it.
+    pub fn close(&self) {
+        self.session().close();
+    }
+}
+
+/// Ends a read however it ended: its torrent leaves the session.
+struct EndRead<'a> {
+    session: &'a ffi::Session,
+    id: u64,
+}
+
+impl Drop for EndRead<'_> {
+    fn drop(&mut self) {
+        self.session.end_read(self.id);
+    }
+}
+
+fn failure(error: String) -> Result<(), String> {
+    if error.is_empty() { Ok(()) } else { Err(error) }
 }
 
 fn contents_of(read: ffi::Contents) -> Contents {
@@ -171,6 +469,41 @@ fn contents_of(read: ffi::Contents) -> Contents {
             })
             .collect(),
         private: read.private_torrent,
+        trackers: read.trackers,
         torrent: read.torrent,
+    }
+}
+
+fn status_of(status: ffi::DownloadStatus) -> Status {
+    Status {
+        key: status.key,
+        phase: match status.phase {
+            0 => Phase::Checking(status.checked),
+            1 => Phase::Downloading,
+            2 => Phase::Complete,
+            _ => Phase::Paused,
+        },
+        done: status.done,
+        wanted: status.wanted,
+        download_rate: status.download_rate,
+        upload_rate: status.upload_rate,
+        downloaded: status.downloaded,
+        uploaded: status.uploaded,
+        peers: status.peers,
+        seeds: status.seeds,
+        trackers: status
+            .trackers
+            .into_iter()
+            .map(|tracker| Tracker {
+                answer: match tracker.answer {
+                    1 => TrackerAnswer::Working(tracker.peers),
+                    2 => TrackerAnswer::Refused(tracker.message),
+                    3 => TrackerAnswer::Unreachable(tracker.message),
+                    _ => TrackerAnswer::NotYet,
+                },
+                url: tracker.url,
+            })
+            .collect(),
+        error: Some(status.error).filter(|error| !error.is_empty()),
     }
 }

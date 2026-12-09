@@ -1,14 +1,20 @@
 import { describe, expect, it } from "vitest"
 import type { Torrent } from "./bindings/Torrent"
+import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { VideoInfo } from "./bindings/VideoInfo"
 import { strings } from "./strings"
 import {
   addedMessage,
   addedTogether,
+  canStop,
   canTryAgain,
+  formatRatio,
   picksFiles,
   readingStatus,
   torrentContents,
+  torrentDetails,
+  torrentFraction,
+  torrentStage,
   torrentTitle,
 } from "./torrents"
 
@@ -30,10 +36,38 @@ function torrent(fields: Partial<Torrent> = {}): Torrent {
     destination: null,
     folder: null,
     ruleId: null,
+    downloadFolder: null,
+    trackers: [],
+    progress: null,
+    hold: null,
     addedAt: 0,
+    finishedAt: null,
     copied: false,
     ...fields,
   }
+}
+
+function progress(fields: Partial<TorrentProgress> = {}): TorrentProgress {
+  return {
+    id: 1,
+    done: 300 * MB,
+    wanted: 1200 * MB,
+    checked: null,
+    downloadSpeed: 0,
+    uploadSpeed: 0,
+    peers: 0,
+    seeds: 0,
+    downloaded: 400 * MB,
+    uploaded: 100 * MB,
+    secondsLeft: null,
+    stalled: false,
+    ...fields,
+  }
+}
+
+/** A torrent started into a folder, in state. */
+function started(state: Torrent["state"], fields: Partial<Torrent> = {}): Torrent {
+  return torrent({ state, video: read([5, 7]), downloadFolder: String.raw`D:\Torrents`, ...fields })
 }
 
 function read(sizes: number[], unticked: number[] = []): VideoInfo {
@@ -84,10 +118,11 @@ describe("torrentContents", () => {
     )
   })
 
-  it("offers to pick files only among several", () => {
+  it("offers to pick files only among several, before it starts", () => {
     expect(picksFiles(torrent({ video: read([5, 7]) }))).toBe(true)
     expect(picksFiles(torrent({ video: read([5]) }))).toBe(false)
     expect(picksFiles(torrent())).toBe(false)
+    expect(picksFiles(started("stopped"))).toBe(false)
   })
 })
 
@@ -101,6 +136,64 @@ describe("canTryAgain", () => {
       canTryAgain(torrent({ ...attention, link: null, problem: { kind: "notATorrentFile", detail: "bad" } })),
     ).toBe(false)
     expect(canTryAgain(torrent())).toBe(false)
+  })
+
+  it("is for a download that stopped on an error or a tracker's refusal", () => {
+    const refused = { kind: "trackerRefused", tracker: "udp://t.example.org:80", message: "unregistered" } as const
+    expect(canTryAgain(started("needsAttention", { problem: refused }))).toBe(true)
+    expect(canTryAgain(started("needsAttention", { problem: { kind: "download", detail: "disk full" } }))).toBe(true)
+    expect(canTryAgain(torrent({ state: "needsAttention", problem: refused }))).toBe(false)
+  })
+})
+
+describe("a started torrent's row", () => {
+  it("says what it's doing, Stalled once nothing moved for a minute", () => {
+    expect(torrentStage(torrent({ state: "ready" }), null)).toBeNull()
+    expect(torrentStage(started("waiting"), progress())).toBe(strings.torrents.stages.waiting)
+    expect(torrentStage(started("checking"), progress())).toBe(strings.torrents.stages.checking)
+    expect(torrentStage(started("downloading"), progress())).toBe(strings.torrents.stages.downloading)
+    expect(torrentStage(started("downloading"), progress({ stalled: true }))).toBe(strings.torrents.stages.stalled)
+    expect(torrentStage(started("stopped"), progress())).toBe(strings.torrents.stages.stopped)
+    expect(torrentStage(started("finished"), progress())).toBe(strings.torrents.stages.finished)
+  })
+
+  it("shows how far it is, its speeds, peers, ratio and time left while it downloads", () => {
+    const text = strings.torrents
+    expect(
+      torrentDetails(
+        started("downloading"),
+        progress({ downloadSpeed: 2 * MB, uploadSpeed: 512 * 1024, peers: 12, seeds: 3, secondsLeft: 450 }),
+      ),
+    ).toEqual([
+      text.progress("300.0 MB", "1.2 GB"),
+      text.downloadSpeed("2.0 MB/s"),
+      text.uploadSpeed("512.0 KB/s"),
+      text.peers(12, 3),
+      text.ratio("0.25"),
+      text.timeLeft("7:30"),
+    ])
+    expect(torrentDetails(started("stopped"), progress())).toEqual([text.progress("300.0 MB", "1.2 GB"), text.ratio("0.25")])
+    expect(torrentDetails(started("finished"), progress({ done: 1200 * MB }))).toEqual(["1.2 GB", text.ratio("0.25")])
+    expect(torrentDetails(started("checking"), progress({ checked: 0.426 }))[0]).toBe(text.checked(42))
+    expect(torrentDetails(torrent({ state: "ready" }), null)).toEqual([])
+  })
+
+  it("has no ratio before anything came", () => {
+    expect(formatRatio(progress({ downloaded: 0, uploaded: 0 }))).toBeNull()
+    expect(formatRatio(progress({ downloaded: 100, uploaded: 150 }))).toBe("1.50")
+  })
+
+  it("fills its bar with what's done, or checked while checking", () => {
+    expect(torrentFraction(started("downloading"), progress())).toBe(0.25)
+    expect(torrentFraction(started("checking"), progress({ checked: 0.6 }))).toBe(0.6)
+    expect(torrentFraction(started("downloading"), progress({ wanted: 0, done: 0 }))).toBe(0)
+    expect(torrentFraction(started("downloading"), null)).toBeUndefined()
+  })
+
+  it("offers Stop while it runs or waits", () => {
+    expect(["waiting", "checking", "downloading"].every((state) => canStop(started(state as Torrent["state"])))).toBe(true)
+    expect(canStop(started("stopped"))).toBe(false)
+    expect(canStop(started("finished"))).toBe(false)
   })
 })
 

@@ -274,6 +274,8 @@ export function describeDownloadError(error: unknown): ErrorDescription {
       return { message: text.shortcutTaken(error.keys) }
     case "unpack":
       return describeUnpackProblem(error.archive, error.problem)
+    case "torrent":
+      return describeTorrentError(error.error)
     case "unexpected":
       return { message: strings.errors.unexpected, detail: error.detail }
   }
@@ -350,6 +352,21 @@ export function describeTorrentError(error: TorrentError): ErrorDescription {
       return { message: text.engine, detail: error.detail }
     case "cancelled":
       return { message: text.cancelled }
+    case "trackerRefused":
+      return { message: text.trackerRefused(siteOf(error.tracker)), detail: error.message }
+    case "download":
+      return { message: text.download, detail: error.detail }
+    case "filesNotDeleted":
+      return { message: text.filesNotDeleted, detail: error.detail }
+  }
+}
+
+/** A tracker's address by its site alone ("tracker.example.org:1337"), or whole when it can't be read. */
+function siteOf(address: string): string {
+  try {
+    return new URL(address).host || address
+  } catch {
+    return address
   }
 }
 

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.55 · 2026-12-09
+
+### Added
+
+- **Torrents download**: Start on a torrent ready downloads it straight into the folder the rules give it, three at once, the others waiting in line. Its row shows how far it is, its download and upload speeds, its peers, its ratio and the time left; one with nothing coming for a minute says Stalled and keeps waiting for peers. Stop keeps what it downloaded, and Resume goes on from there; one downloading when Tsundoku closes comes back stopped. Once every file picked is there, it stops as Finished. A torrent starts only once its drive has room for it, and says so while it waits. A tracker that refuses a torrent says why, in its own words, with Try Again. Remove keeps the files, with Undo; Remove and Delete Files, under More Actions, deletes them too, after asking.
+
 ## 0.2.54 · 2026-12-09
 
 ### Added

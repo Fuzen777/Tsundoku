@@ -262,6 +262,18 @@ const MIGRATIONS: &[&str] = &[
         added_at INTEGER NOT NULL,
         origin INTEGER NOT NULL DEFAULT 0
     );",
+    // 28: torrents download (torrents/downloading.rs). `trackers` its trackers (JSON, a magnet link's and a .torrent
+    // file's), `download_folder` the folder it downloads into once started, `done` the bytes of its files picked
+    // downloaded as last known, `downloaded` and `uploaded` everything it moved over all its runs, `queued_at` when
+    // it went in line (milliseconds since 1970), `finished_at` when it finished (seconds). `state` gains "waiting",
+    // "downloading" (back as stopped after a restart), "stopped" and "finished".
+    "ALTER TABLE torrents ADD COLUMN trackers TEXT;
+    ALTER TABLE torrents ADD COLUMN download_folder TEXT;
+    ALTER TABLE torrents ADD COLUMN done INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE torrents ADD COLUMN downloaded INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE torrents ADD COLUMN uploaded INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE torrents ADD COLUMN queued_at INTEGER;
+    ALTER TABLE torrents ADD COLUMN finished_at INTEGER;",
 ];
 
 pub struct Database {

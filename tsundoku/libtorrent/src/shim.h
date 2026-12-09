@@ -1,6 +1,7 @@
-// The C++ side of the bridge: libtorrent's reads, declared for cxx (see src/lib.rs).
+// The C++ side of the bridge: libtorrent's session, its reads and its downloads, declared for cxx (see src/lib.rs).
 #pragma once
 #include <cstdint>
+#include <memory>
 
 #include "rust/cxx.h"
 
@@ -9,6 +10,11 @@ namespace tsundoku_libtorrent {
 struct Contents;
 struct Started;
 struct Polled;
+struct SessionSettings;
+struct DownloadParams;
+struct DownloadStatus;
+struct FileProgress;
+struct Made;
 
 // libtorrent's own version, as it names itself ("2.1.3.0").
 rust::String version();
@@ -16,11 +22,49 @@ rust::String version();
 // What a .torrent file's bytes hold, without the network.
 Contents read_torrent_file(rust::Slice<const std::uint8_t> bytes);
 
-// A magnet link's read: its torrent is added to the session the reads share (started by the first) so that nothing of
-// its files is downloaded and nothing is uploaded, until a peer sends its metadata. `poll_read` says whether it came,
-// and `end_read` removes the torrent, ending the session with the last read.
-Started start_read(rust::Str link, rust::Str work_folder);
-Polled poll_read(std::uint64_t id);
-void end_read(std::uint64_t id);
+// A .torrent file of a folder's files, made and hashed by libtorrent: `kind` 1 for v1 only, 2 for v2 only, anything
+// else for a hybrid. For tests, which need torrents whose pieces match real files.
+Made make_torrent(rust::Str folder, std::uint8_t kind, std::uint32_t piece_size);
+
+// One libtorrent session, which reads and downloads share. Every method takes the session's lock, so it's used from
+// any thread. `close` ends it; anything asked of it afterwards fails or does nothing.
+class Session {
+public:
+    explicit Session(SessionSettings const& settings);
+    ~Session();
+    Session(Session const&) = delete;
+    Session& operator=(Session const&) = delete;
+
+    // A magnet link's read: its torrent is added so that nothing of its files is downloaded and nothing is uploaded,
+    // until a peer sends its metadata. `poll_read` says whether it came, and `end_read` removes the torrent.
+    Started start_read(rust::Str link, rust::Str work_folder) const;
+    Polled poll_read(std::uint64_t id) const;
+    void end_read(std::uint64_t id) const;
+
+    // Downloads, each known by the caller's key. Starting a key the session has already changes nothing.
+    rust::String start_download(DownloadParams const& params) const;
+    void pause_download(std::int64_t key) const;
+    void resume_download(std::int64_t key) const;
+    // Removes a download, deleting its files with `delete_files` and waiting until they are: why some couldn't be,
+    // else empty.
+    rust::String remove_download(std::int64_t key, bool delete_files) const;
+    // Deletes what a torrent downloaded into `save_path`, for one the session hasn't: why it couldn't, else empty.
+    rust::String delete_download_files(rust::Slice<const std::uint8_t> metadata, rust::Str save_path) const;
+    rust::Vec<DownloadStatus> download_statuses() const;
+    FileProgress file_progress(std::int64_t key) const;
+
+    // The port it listens on, 0 when it doesn't.
+    std::uint16_t listen_port() const;
+    // Connects a download to a peer at an address, as if a tracker had named it: for tests on this PC.
+    void connect_peer(std::int64_t key, rust::Str address, std::uint16_t port) const;
+    // Ends the session: the trackers are told, waiting a moment for them.
+    void close() const;
+
+private:
+    struct State;
+    std::unique_ptr<State> state;
+};
+
+std::unique_ptr<Session> new_session(SessionSettings const& settings);
 
 }  // namespace tsundoku_libtorrent

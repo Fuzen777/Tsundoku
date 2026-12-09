@@ -46,6 +46,7 @@ import type { SharedFile } from "./bindings/SharedFile"
 import type { SupportedSites } from "./bindings/SupportedSites"
 import type { ToolDownload } from "./bindings/ToolDownload"
 import type { Torrent } from "./bindings/Torrent"
+import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UnpackingRule } from "./bindings/UnpackingRule"
 import type { VideoInfo } from "./bindings/VideoInfo"
@@ -513,10 +514,52 @@ function torrentStandIn(id: number, hash: string, fields: Partial<Torrent> = {})
     destination: null,
     folder: null,
     ruleId: null,
+    downloadFolder: null,
+    trackers: [],
+    progress: null,
+    hold: null,
     addedAt: Math.floor(Date.now() / 1000) - id * 60,
+    finishedAt: null,
     copied: false,
     ...fields,
   }
+}
+
+/** A started torrent's progress: `done` of `wanted` bytes, nothing moving unless `fields` says so. */
+function torrentProgressStandIn(
+  id: number,
+  done: number,
+  wanted: number,
+  fields: Partial<TorrentProgress> = {},
+): TorrentProgress {
+  return {
+    id,
+    done,
+    wanted,
+    checked: null,
+    downloadSpeed: 0,
+    uploadSpeed: 0,
+    peers: 0,
+    seeds: 0,
+    downloaded: done,
+    uploaded: 0,
+    secondsLeft: null,
+    stalled: false,
+    ...fields,
+  }
+}
+
+/** A torrent of one file, started into the torrents' folder, as `fields` has it. */
+function startedTorrentStandIn(id: number, hash: string, name: string, size: number, fields: Partial<Torrent>): Torrent {
+  return torrentStandIn(id, hash, {
+    link: magnetStandIn(hash, name),
+    name,
+    video: torrentVideoStandIn(hash, name, [[name, size]]),
+    destination: { folder: TORRENTS_FOLDER, source: { kind: "rule", number: 1 } },
+    downloadFolder: TORRENTS_FOLDER,
+    trackers: ["https://torrent.example.org/announce"],
+    ...fields,
+  })
 }
 
 const TORRENTS_FOLDER = String.raw`C:\Users\You\Downloads\Tsundoku\Torrent`
@@ -1023,7 +1066,8 @@ export const standIns = {
   },
   /** A few torrents in each state: one a magnet link still asks its peers for (named by its link, and one not), one
    * waiting its turn, one of a single file, a course of several with files unticked (a hybrid torrent), one whose
-   * peers didn't answer, a v2-only torrent read, and a dropped file that isn't a torrent. */
+   * peers didn't answer, a v2-only torrent read, a dropped file that isn't a torrent; then started ones: downloading,
+   * stalled, checking its files, waiting for room, stopped, finished, and refused by its tracker. */
   torrents: [
     torrentStandIn(1, "e4f19cf636409b72571766c2ae89c98fc21a109d", {
       link: magnetStandIn("e4f19cf636409b72571766c2ae89c98fc21a109d", "ubuntu-26.04.1-live-server-amd64.iso"),
@@ -1090,6 +1134,56 @@ export const standIns = {
       name: "download.torrent",
       state: "needsAttention",
       problem: { kind: "notATorrentFile", detail: "expected a dictionary" },
+    }),
+    startedTorrentStandIn(9, "6a9759bffd5c0af65319979fb7832189f4f3c35d", "Sintel (2010) 4K.mkv", 4_312_000_000, {
+      state: "downloading",
+      progress: torrentProgressStandIn(9, 1_820_000_000, 4_312_000_000, {
+        downloadSpeed: 11_200_000,
+        uploadSpeed: 640_000,
+        peers: 38,
+        seeds: 31,
+        downloaded: 1_830_000_000,
+        uploaded: 210_000_000,
+        secondsLeft: 222,
+      }),
+    }),
+    startedTorrentStandIn(10, "0b1e8a3a2c4d5e6f708192a3b4c5d6e7f8091a2b", "Old Lecture Notes.zip", 48_000_000, {
+      state: "downloading",
+      progress: torrentProgressStandIn(10, 12_582_912, 48_000_000, { stalled: true }),
+    }),
+    startedTorrentStandIn(11, "1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d", "fedora-43-x86_64.iso", 2_400_000_000, {
+      state: "checking",
+      progress: torrentProgressStandIn(11, 600_000_000, 2_400_000_000, { checked: 0.42 }),
+    }),
+    startedTorrentStandIn(12, "2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e", "Archive Footage 1080p.mkv", 61_000_000_000, {
+      state: "waiting",
+      progress: torrentProgressStandIn(12, 0, 61_000_000_000),
+      hold: {
+        kind: "notEnoughRoom",
+        drive: "C:",
+        free: 41_000_000_000,
+        needed: 64_155_000_000,
+        others: 2_500_000_000,
+        until: Date.now() + 30_000,
+      },
+    }),
+    startedTorrentStandIn(13, "3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f", "Big Buck Bunny 4K.mp4", 935_000_000, {
+      state: "stopped",
+      progress: torrentProgressStandIn(13, 402_000_000, 935_000_000, { uploaded: 51_000_000 }),
+    }),
+    startedTorrentStandIn(14, "4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a", "debian-13.2.0-arm64-netinst.iso", 701_000_000, {
+      state: "finished",
+      progress: torrentProgressStandIn(14, 701_000_000, 701_000_000, { uploaded: 96_000_000 }),
+      finishedAt: Math.floor(Date.now() / 1000) - 3_600,
+    }),
+    startedTorrentStandIn(15, "5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b", "Members Only Pack.rar", 3_200_000_000, {
+      state: "needsAttention",
+      progress: torrentProgressStandIn(15, 0, 3_200_000_000),
+      problem: {
+        kind: "trackerRefused",
+        tracker: "https://torrent.example.org/announce",
+        message: "Unregistered torrent",
+      },
     }),
   ] satisfies Torrent[],
   pendingLinks: [

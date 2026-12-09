@@ -228,8 +228,39 @@ export const strings = {
     /** While a magnet link's peers are asked for its file list, with how long that has taken so far. */
     lookingForPeers: (elapsed: string) => `Looking for peers… ${elapsed}`,
     remove: "Remove",
+    /** Remove, for a torrent that downloaded something: its files stay where they are. */
+    removeKeepingFiles: "Remove and Keep Files",
+    removeWithFiles: "Remove and Delete Files",
+    removeWithFilesTitle: "Delete This Torrent's Files?",
+    removeWithFilesMessage: (name: string, folder: string) =>
+      `${name} leaves the list, and what it downloaded into ${folder} is deleted. This can't be undone.`,
+    deleteFiles: "Delete Files",
     removed: (count: number) => `Removed ${count} ${count === 1 ? "torrent" : "torrents"}`,
     tryAgain: "Try Again",
+    start: "Start",
+    stop: "Stop",
+    resume: "Resume",
+    moreActions: "More Actions",
+    /** What a started torrent is doing, first on its line. */
+    stages: {
+      waiting: "Waiting",
+      checking: "Checking Files",
+      downloading: "Downloading",
+      stalled: "Stalled",
+      stopped: "Stopped",
+      finished: "Finished",
+    },
+    /** How far a torrent's files picked are downloaded: "1.2 GB of 2.9 GB". */
+    progress: (done: string, wanted: string) => `${done} of ${wanted}`,
+    /** How far its files are checked, while the engine checks those already in its folder. */
+    checked: (percent: number) => `${percent}% checked`,
+    downloadSpeed: (speed: string) => `↓ ${speed}`,
+    uploadSpeed: (speed: string) => `↑ ${speed}`,
+    peers: (count: number, seeds: number) =>
+      `${count.toLocaleString()} ${count === 1 ? "peer" : "peers"}${seeds > 0 ? ` (${seeds.toLocaleString()} complete)` : ""}`,
+    /** What it uploaded over what it downloaded. */
+    ratio: (ratio: string) => `ratio ${ratio}`,
+    timeLeft: (time: string) => `${time} left`,
     /** Why a torrent needs attention (`TorrentError`). */
     problems: {
       noPeers: (minutes: number) =>
@@ -238,6 +269,10 @@ export const strings = {
       notAMagnet: "This isn't a magnet link.",
       engine: "Couldn't read this torrent's file list. Try again.",
       cancelled: "Reading its file list stopped.",
+      /** A tracker refused the torrent, by its address; its own words are the detail. */
+      trackerRefused: (tracker: string) => `${tracker} refused this torrent, and no peer came from anywhere else.`,
+      download: "Its download stopped on an error. Try again once it's dealt with.",
+      filesNotDeleted: "Some of its files couldn't be deleted. Close any app using them, then delete them yourself.",
     },
   },
   queue: {

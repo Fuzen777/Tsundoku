@@ -76,6 +76,7 @@ import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UnpackingRule } from "./bindings/UnpackingRule"
 import type { UpdateChannel } from "./bindings/UpdateChannel"
 import type { Torrent } from "./bindings/Torrent"
+import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { VideoInfo } from "./bindings/VideoInfo"
 import { standIns } from "./standIns"
 
@@ -142,6 +143,8 @@ const DOWNLOAD_PROGRESS_EVENT = "download-progress"
 const PENDING_CHANGED_EVENT = "pending-changed"
 /** Sent by the core with every torrent when they change. */
 const TORRENTS_CHANGED_EVENT = "torrents-changed"
+/** Sent by the core every second while torrents download. */
+const TORRENT_PROGRESS_EVENT = "torrent-progress"
 const WATCHED_CHANGED_EVENT = "watched-changed"
 /** Sent by the app with the options when how links get added changes, such as from the tray's Watch Clipboard. */
 const ADDING_OPTIONS_CHANGED_EVENT = "adding-options-changed"
@@ -990,10 +993,30 @@ export function addTorrentFile(name: string, bytes: Uint8Array): Promise<AddedTo
   return invoke<AddedTorrents>("add_torrent_file", bytes, { headers: fileNameHeader(name) })
 }
 
-/** Removes torrents and answers how many, which restoreRemovedTorrents puts back. */
-export function removeTorrents(ids: number[]): Promise<number> {
+/** Removes torrents and answers how many, which restoreRemovedTorrents puts back; with `deleteFiles`, what they
+ * downloaded is deleted too, once it is, and nothing can put them back. Rejects with a DownloadError. */
+export function removeTorrents(ids: number[], deleteFiles = false): Promise<number> {
   if (!isTauri()) return outsideTauri()
-  return invoke<number>("remove_torrents", { ids })
+  return invoke<number>("remove_torrents", { ids, deleteFiles })
+}
+
+/** Start, for a torrent ready: it downloads in its turn, into the folder the rules give it now. Rejects with a
+ * DownloadError. */
+export async function startTorrent(id: number): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("start_torrent", { id })
+}
+
+/** Stop, for a torrent downloading or waiting: what it downloaded is kept. Rejects with a DownloadError. */
+export async function stopTorrent(id: number): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("stop_torrent", { id })
+}
+
+/** Resume, for a torrent stopped. Rejects with a DownloadError. */
+export async function resumeTorrent(id: number): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("resume_torrent", { id })
 }
 
 /** Undo for the last removal: its torrents go back as they were, unless they're here again by another way. */
@@ -1002,7 +1025,8 @@ export async function restoreRemovedTorrents(): Promise<void> {
   await invoke("restore_removed_torrents")
 }
 
-/** Try Again, for a magnet link whose file list couldn't be read. Rejects with a DownloadError. */
+/** Try Again, for a magnet link whose file list couldn't be read, or a download that stopped on an error. Rejects with a
+ * DownloadError. */
 export async function tryTorrentAgain(id: number): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("try_torrent_again", { id })
@@ -1312,6 +1336,12 @@ export function onWatchedChanged(handler: (sources: WatchedSource[]) => void): P
 export function onTorrentsChanged(handler: (torrents: Torrent[]) => void): Promise<UnlistenFn> {
   if (!isTauri()) return Promise.resolve(() => {})
   return listen<Torrent[]>(TORRENTS_CHANGED_EVENT, (event) => handler(event.payload))
+}
+
+/** Every second while torrents download: how each one is coming along. */
+export function onTorrentProgress(handler: (progress: TorrentProgress[]) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<TorrentProgress[]>(TORRENT_PROGRESS_EVENT, (event) => handler(event.payload))
 }
 
 export function onPendingChanged(handler: (links: PendingLink[]) => void): Promise<UnlistenFn> {

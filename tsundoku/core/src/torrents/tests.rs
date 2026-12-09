@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use super::*;
+use crate::room::{DiskSpace, DriveSpace};
 use crate::rules::{ConditionJoin, DestinationSource, FolderRule, MissingValues, RuleCondition};
 use crate::rules::{RuleField, RuleOperator};
 
@@ -37,6 +39,7 @@ fn holiday(v1: Option<&str>, v2: Option<&str>) -> TorrentContents {
             },
         ],
         private: false,
+        trackers: vec!["udp://tracker.example.org:1337/announce".to_owned()],
         torrent: format!("metadata of {v1:?} {v2:?}").into_bytes(),
     }
 }
@@ -55,6 +58,18 @@ struct FakeEngine {
     held: Mutex<HashSet<String>>,
     running: AtomicUsize,
     most_at_once: AtomicUsize,
+    /// The settings it was given, each time.
+    configured: Mutex<Vec<EngineSettings>>,
+    /// The downloads started, in order.
+    started: Mutex<Vec<TorrentJob>>,
+    /// What it says of each download it has, which a test changes as it likes.
+    downloads: Mutex<HashMap<i64, EngineStatus>>,
+    resumed: Mutex<Vec<i64>>,
+    /// Each download removed, and whether with its files.
+    removed: Mutex<Vec<(i64, bool)>>,
+    /// The files of downloads it hadn't deleted.
+    deleted: Mutex<Vec<TorrentJob>>,
+    shut_down: AtomicBool,
 }
 
 impl FakeEngine {
@@ -86,6 +101,10 @@ impl FakeEngine {
 }
 
 impl TorrentEngine for FakeEngine {
+    fn configure(&self, settings: &EngineSettings) {
+        lock(&self.configured).push(settings.clone());
+    }
+
     fn read_file(&self, bytes: &[u8]) -> Result<TorrentContents, TorrentError> {
         lock(&self.files)
             .get(bytes)
@@ -121,15 +140,116 @@ impl TorrentEngine for FakeEngine {
         self.running.fetch_sub(1, Ordering::SeqCst);
         answer
     }
+
+    fn start(&self, job: &TorrentJob) -> Result<(), TorrentError> {
+        lock(&self.started).push(job.clone());
+        lock(&self.downloads).insert(job.id, fresh_status(job.id));
+        Ok(())
+    }
+
+    /// As libtorrent does, its counts start over.
+    fn pause(&self, id: i64) {
+        if let Some(status) = lock(&self.downloads).get_mut(&id) {
+            *status = EngineStatus {
+                phase: EnginePhase::Paused,
+                done: status.done,
+                wanted: status.wanted,
+                ..fresh_status(id)
+            };
+        }
+    }
+
+    fn resume(&self, id: i64) {
+        lock(&self.resumed).push(id);
+        if let Some(status) = lock(&self.downloads).get_mut(&id) {
+            status.phase = EnginePhase::Downloading;
+            status.error = None;
+        }
+    }
+
+    fn remove(&self, id: i64, delete_files: bool) -> Result<(), TorrentError> {
+        lock(&self.removed).push((id, delete_files));
+        lock(&self.downloads).remove(&id);
+        Ok(())
+    }
+
+    fn delete_files(&self, job: &TorrentJob) -> Result<(), TorrentError> {
+        lock(&self.deleted).push(job.clone());
+        Ok(())
+    }
+
+    fn statuses(&self) -> Vec<EngineStatus> {
+        lock(&self.downloads).values().cloned().collect()
+    }
+
+    fn file_progress(&self, _id: i64) -> Option<Vec<u64>> {
+        None
+    }
+
+    fn shut_down(&self) {
+        self.shut_down.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A download just handed to the engine: downloading, nothing moved yet.
+fn fresh_status(id: i64) -> EngineStatus {
+    EngineStatus {
+        id,
+        phase: EnginePhase::Downloading,
+        done: 0,
+        wanted: 0,
+        download_speed: 0,
+        upload_speed: 0,
+        downloaded: 0,
+        uploaded: 0,
+        peers: 0,
+        seeds: 0,
+        trackers: Vec::new(),
+        error: None,
+    }
+}
+
+impl FakeEngine {
+    /// Changes what it says of a download.
+    fn set(&self, id: i64, change: impl FnOnce(&mut EngineStatus)) {
+        change(
+            lock(&self.downloads)
+                .get_mut(&id)
+                .expect("a download it has"),
+        );
+    }
+
+    fn started_ids(&self) -> Vec<i64> {
+        lock(&self.started).iter().map(|job| job.id).collect()
+    }
+}
+
+/// Drives with as much room as a test gives them.
+struct FakeDisks {
+    free: Mutex<u64>,
+}
+
+impl DiskSpace for FakeDisks {
+    fn free(&self, folder: &Path) -> Option<DriveSpace> {
+        Some(DriveSpace {
+            drive: crate::room::drive_name(folder),
+            free: *lock(&self.free),
+        })
+    }
 }
 
 #[derive(Default)]
 struct Listener {
     announced: Mutex<Vec<String>>,
+    progress: Mutex<Vec<Vec<TorrentProgress>>>,
 }
 
 impl TorrentListener for Listener {
     fn changed(&self, _torrents: &[Torrent]) {}
+
+    fn progress(&self, progress: &[TorrentProgress]) {
+        lock(&self.progress).push(progress.to_vec());
+    }
 
     fn copied_magnet_read(&self, torrent: &Torrent) {
         lock(&self.announced).push(torrent.name.clone().unwrap_or_default());
@@ -142,6 +262,7 @@ struct Test {
     settings: Arc<SettingsStore>,
     engine: Arc<FakeEngine>,
     listener: Arc<Listener>,
+    disks: Arc<FakeDisks>,
     torrents: Arc<Torrents>,
 }
 
@@ -152,13 +273,17 @@ impl Test {
         let settings = Arc::new(SettingsStore::open(folder.path().join("settings.json")).unwrap());
         let engine = Arc::new(FakeEngine::default());
         let listener = Arc::new(Listener::default());
-        let torrents = open(&folder, &database, &settings, &engine, &listener);
+        let disks = Arc::new(FakeDisks {
+            free: Mutex::new(1 << 40),
+        });
+        let torrents = open(&folder, &database, &settings, &engine, &listener, &disks);
         Self {
             folder,
             database,
             settings,
             engine,
             listener,
+            disks,
             torrents,
         }
     }
@@ -171,6 +296,7 @@ impl Test {
             &self.settings,
             &self.engine,
             &self.listener,
+            &self.disks,
         )
     }
 
@@ -211,6 +337,7 @@ fn open(
     settings: &Arc<SettingsStore>,
     engine: &Arc<FakeEngine>,
     listener: &Arc<Listener>,
+    disks: &Arc<FakeDisks>,
 ) -> Arc<Torrents> {
     Torrents::open(TorrentServices {
         database: Arc::clone(database),
@@ -218,6 +345,8 @@ fn open(
         engine: Arc::clone(engine) as Arc<dyn TorrentEngine>,
         listener: Arc::clone(listener) as Arc<dyn TorrentListener>,
         metadata_folder: folder.path().join("torrents"),
+        disks: Arc::clone(disks) as Arc<dyn DiskSpace>,
+        follow_every: None,
     })
     .unwrap()
 }
@@ -576,7 +705,12 @@ fn a_link_being_read_when_the_list_closed_is_read_again() {
     test.torrents.add_magnets(&[magnet(UBUNTU)]).unwrap();
     wait_until("its read starts", || test.engine.reads_of(UBUNTU) == 1);
 
-    // The app closed mid-read: the next start finds it saved as being read.
+    // The app closed mid-read: its read stops, and the next start finds it saved as being read.
+    test.torrents.shut_down();
+    wait_until("its read stops", || {
+        test.engine.running.load(Ordering::SeqCst) == 0
+    });
+    assert_eq!(test.only().state, TorrentState::GettingFileList);
     let reopened = test.reopened();
     wait_until("it's read again", || test.engine.reads_of(UBUNTU) == 2);
     test.engine.release(UBUNTU);
@@ -597,7 +731,7 @@ fn removing_a_torrent_stops_its_read_and_undo_reads_it_again() {
     wait_until("its read starts", || {
         test.engine.running.load(Ordering::SeqCst) == 1
     });
-    assert_eq!(test.torrents.remove(&[id]).unwrap(), 1);
+    assert_eq!(test.torrents.remove(&[id], false).unwrap(), 1);
     wait_until("its read stops", || {
         test.engine.running.load(Ordering::SeqCst) == 0
     });
@@ -618,7 +752,7 @@ fn removing_a_torrent_deletes_its_metadata_and_undo_puts_it_back() {
     test.torrents.add_file("Holiday.torrent", &file).unwrap();
     let id = test.only().id;
     assert_eq!(test.metadata_files().len(), 1);
-    test.torrents.remove(&[id]).unwrap();
+    test.torrents.remove(&[id], false).unwrap();
     assert!(test.metadata_files().is_empty());
     assert_eq!(test.torrents.restore_removed().unwrap(), 1);
     assert_eq!(test.metadata_files().len(), 1);
@@ -724,4 +858,528 @@ fn the_folder_follows_the_rules() {
         destination.source,
         DestinationSource::Rule { number: 2 }
     ));
+}
+
+const GB: u64 = 1 << 30;
+const TRACKER: &str = "udp://tracker.example.org:1337/announce";
+
+/// A made-up v1 hash, different for each number.
+fn hash(number: u32) -> String {
+    format!("{number:040x}")
+}
+
+impl Test {
+    /// A torrent added as a .torrent file holding `contents`, ready at once: its ID.
+    fn ready_with(&self, contents: TorrentContents) -> i64 {
+        let hash = contents.id().to_owned();
+        let file = self.engine.torrent_file(contents);
+        self.torrents
+            .add_file(&format!("{hash}.torrent"), &file)
+            .unwrap();
+        self.torrents
+            .list()
+            .iter()
+            .find(|torrent| torrent.info_hash.as_deref() == Some(hash.as_str()))
+            .unwrap()
+            .id
+    }
+
+    /// The torrent of two files with this hash, ready: its ID.
+    fn ready(&self, hash: &str) -> i64 {
+        self.ready_with(holiday(Some(hash), None))
+    }
+
+    fn torrent(&self, id: i64) -> Torrent {
+        self.torrents
+            .list()
+            .into_iter()
+            .find(|torrent| torrent.id == id)
+            .unwrap()
+    }
+
+    fn state_of(&self, id: i64) -> TorrentState {
+        self.torrent(id).state
+    }
+
+    /// The folder the catch-all rule gives a torrent: the download folder's "Torrent".
+    fn torrent_folder(&self) -> PathBuf {
+        self.settings
+            .get()
+            .downloads
+            .resolved_folder()
+            .join("Torrent")
+    }
+}
+
+#[test]
+fn start_downloads_into_the_rules_folder_and_stops_once_complete() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    let torrent = test.torrent(id);
+    assert_eq!(torrent.state, TorrentState::Downloading);
+    let folder = test.torrent_folder();
+    assert_eq!(
+        torrent.download_folder,
+        Some(folder.display().to_string()),
+        "the folder the rules gave it when it started"
+    );
+    let job = lock(&test.engine.started)[0].clone();
+    assert_eq!(job.id, id);
+    assert_eq!(job.folder, folder);
+    assert_eq!(job.wanted, [true, true]);
+    assert_eq!(job.trackers, [TRACKER]);
+    assert_eq!(
+        job.metadata,
+        holiday(Some(UBUNTU), None).torrent,
+        "from its kept metadata"
+    );
+    assert!(
+        matches!(
+            test.torrents
+                .set_folder(id, Some(r"D:\Elsewhere".to_owned())),
+            Err(DownloadError::WrongState)
+        ),
+        "its files are in its folder once started"
+    );
+    assert!(matches!(
+        test.torrents.set_rule(id, None),
+        Err(DownloadError::WrongState)
+    ));
+
+    let started = Instant::now();
+    test.engine.set(id, |status| {
+        status.done = 5;
+        status.downloaded = 6;
+        status.download_speed = 2;
+        status.peers = 3;
+        status.seeds = 1;
+    });
+    test.torrents.tick(started);
+    let progress = lock(&test.listener.progress).last().unwrap()[0].clone();
+    assert_eq!(
+        (
+            progress.id,
+            progress.done,
+            progress.wanted,
+            progress.downloaded,
+            progress.peers,
+            progress.seeds
+        ),
+        (id, 5, 12, 6, 3, 1)
+    );
+    assert_eq!(progress.seconds_left, Some(3), "7 bytes left at 2 a second");
+    assert_eq!(test.torrent(id).progress, Some(progress));
+
+    test.engine.set(id, |status| {
+        status.phase = EnginePhase::Complete;
+        status.done = 12;
+        status.downloaded = 13;
+        status.uploaded = 4;
+    });
+    test.torrents.tick(started + Duration::from_secs(1));
+    let finished = test.torrent(id);
+    assert_eq!(finished.state, TorrentState::Finished);
+    assert!(finished.finished_at.is_some());
+    assert_eq!(
+        lock(&test.engine.removed).as_slice(),
+        [(id, false)],
+        "it leaves the engine, its files kept"
+    );
+    let kept = finished.progress.unwrap();
+    assert_eq!(
+        (kept.done, kept.wanted, kept.downloaded, kept.uploaded),
+        (12, 12, 13, 4)
+    );
+    assert_eq!(test.torrents.running_count(), 0);
+    let reopened = test.reopened().list();
+    assert_eq!(reopened[0].state, TorrentState::Finished);
+    assert_eq!(reopened[0].progress.as_ref().unwrap().uploaded, 4);
+}
+
+#[test]
+fn three_download_at_once_and_the_rest_wait_in_line() {
+    let test = Test::new();
+    let ids: Vec<i64> = (1..=5).map(|number| test.ready(&hash(number))).collect();
+    for id in &ids {
+        test.torrents.start(*id).unwrap();
+    }
+    let states: Vec<TorrentState> = ids.iter().map(|id| test.state_of(*id)).collect();
+    assert_eq!(
+        states,
+        [
+            TorrentState::Downloading,
+            TorrentState::Downloading,
+            TorrentState::Downloading,
+            TorrentState::Waiting,
+            TorrentState::Waiting
+        ]
+    );
+    assert_eq!(test.engine.started_ids(), ids[..DOWNLOADS_AT_ONCE]);
+    assert_eq!(test.torrents.running_count(), 3);
+
+    // One finishes: the next in line starts.
+    test.engine
+        .set(ids[1], |status| status.phase = EnginePhase::Complete);
+    test.torrents.tick(Instant::now());
+    assert_eq!(test.state_of(ids[3]), TorrentState::Downloading);
+    assert_eq!(test.state_of(ids[4]), TorrentState::Waiting);
+
+    // One stopped: the last starts.
+    test.torrents.stop(ids[0]).unwrap();
+    assert_eq!(test.state_of(ids[4]), TorrentState::Downloading);
+    // Resumed with every turn taken, it waits in line.
+    test.torrents.resume(ids[0]).unwrap();
+    assert_eq!(test.state_of(ids[0]), TorrentState::Waiting);
+
+    // At the next start the running ones come back stopped, and the one waiting starts.
+    let reopened = test.reopened();
+    let states: Vec<TorrentState> = reopened
+        .list()
+        .iter()
+        .map(|torrent| torrent.state)
+        .collect();
+    assert_eq!(
+        states,
+        [
+            TorrentState::Downloading,
+            TorrentState::Finished,
+            TorrentState::Stopped,
+            TorrentState::Stopped,
+            TorrentState::Stopped
+        ]
+    );
+}
+
+#[test]
+fn stop_keeps_what_it_downloaded_and_resume_goes_on() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |status| {
+        status.done = 4;
+        status.downloaded = 100;
+        status.uploaded = 10;
+        status.download_speed = 50;
+    });
+    test.torrents.tick(Instant::now());
+    // More came since the last look.
+    test.engine.set(id, |status| status.downloaded = 120);
+    test.torrents.stop(id).unwrap();
+    let stopped = test.torrent(id);
+    assert_eq!(stopped.state, TorrentState::Stopped);
+    let kept = stopped.progress.unwrap();
+    assert_eq!(
+        (
+            kept.done,
+            kept.downloaded,
+            kept.uploaded,
+            kept.download_speed
+        ),
+        (4, 120, 10, 0)
+    );
+    assert_eq!(test.engine.statuses()[0].phase, EnginePhase::Paused);
+    assert!(matches!(
+        test.torrents.stop(id),
+        Err(DownloadError::WrongState)
+    ));
+
+    test.torrents.resume(id).unwrap();
+    assert_eq!(test.state_of(id), TorrentState::Downloading);
+    assert_eq!(
+        lock(&test.engine.resumed).as_slice(),
+        [id],
+        "the engine had it paused"
+    );
+    assert_eq!(test.engine.started_ids(), [id], "never handed over again");
+    // The engine's count started over.
+    test.engine.set(id, |status| status.downloaded = 30);
+    test.torrents.tick(Instant::now());
+    assert_eq!(test.torrent(id).progress.unwrap().downloaded, 150);
+}
+
+#[test]
+fn one_downloading_when_the_app_closed_comes_back_stopped() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |status| {
+        status.done = 7;
+        status.downloaded = 70;
+    });
+    test.torrents.tick(Instant::now());
+    test.engine.set(id, |status| status.downloaded = 80);
+    test.torrents.shut_down();
+    assert!(test.engine.shut_down.load(Ordering::SeqCst));
+
+    let reopened = test.reopened();
+    let torrent = reopened.list().into_iter().next().unwrap();
+    assert_eq!(torrent.state, TorrentState::Stopped);
+    let kept = torrent.progress.unwrap();
+    assert_eq!((kept.done, kept.downloaded), (7, 80));
+    reopened.resume(id).unwrap();
+    assert_eq!(
+        test.engine.started_ids(),
+        [id, id],
+        "handed to the engine again, which checks its files"
+    );
+}
+
+#[test]
+fn remove_keeps_its_files_unless_asked_and_undo_brings_it_back_stopped() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    assert_eq!(test.torrents.remove(&[id], false).unwrap(), 1);
+    assert_eq!(lock(&test.engine.removed).as_slice(), [(id, false)]);
+    assert!(test.torrents.list().is_empty());
+    assert_eq!(test.torrents.restore_removed().unwrap(), 1);
+    assert_eq!(test.state_of(id), TorrentState::Stopped);
+    test.torrents.resume(id).unwrap();
+    assert_eq!(test.engine.started_ids(), [id, id]);
+
+    assert_eq!(test.torrents.remove(&[id], true).unwrap(), 1);
+    assert_eq!(
+        lock(&test.engine.removed).last(),
+        Some(&(id, true)),
+        "the engine deletes its files"
+    );
+    assert_eq!(
+        test.torrents.restore_removed().unwrap(),
+        0,
+        "nothing for Undo to put back"
+    );
+    assert!(test.metadata_files().is_empty());
+}
+
+#[test]
+fn remove_with_files_deletes_those_of_a_torrent_the_engine_no_longer_has() {
+    let test = Test::new();
+    let finished = test.ready(&hash(1));
+    test.torrents.start(finished).unwrap();
+    test.engine
+        .set(finished, |status| status.phase = EnginePhase::Complete);
+    test.torrents.tick(Instant::now());
+    assert_eq!(test.state_of(finished), TorrentState::Finished);
+    let never_started = test.ready(&hash(2));
+
+    test.torrents
+        .remove(&[finished, never_started], true)
+        .unwrap();
+    let deleted = lock(&test.engine.deleted).clone();
+    assert_eq!(deleted.len(), 1, "only one that downloaded has files");
+    assert_eq!(deleted[0].id, finished);
+    assert_eq!(deleted[0].folder, test.torrent_folder());
+    assert_eq!(deleted[0].metadata, holiday(Some(&hash(1)), None).torrent);
+    assert!(test.torrents.list().is_empty());
+}
+
+#[test]
+fn a_torrent_without_room_waits_while_others_go_on() {
+    let test = Test::new();
+    *lock(&test.disks.free) = GB;
+    let mut big = holiday(Some(&hash(1)), None);
+    big.files[1].size = 5 * GB;
+    let big = test.ready_with(big);
+    let small = test.ready(&hash(2));
+    test.torrents.start(big).unwrap();
+    test.torrents.start(small).unwrap();
+    let held = test.torrent(big);
+    assert_eq!(held.state, TorrentState::Waiting);
+    match held.hold {
+        Some(Hold::NotEnoughRoom {
+            free,
+            needed,
+            others,
+            ..
+        }) => {
+            assert_eq!(free, GB);
+            assert!(needed > 5 * GB, "with a margin");
+            assert_eq!(others, 0);
+        }
+        other => panic!("held for {other:?}"),
+    }
+    assert_eq!(
+        test.state_of(small),
+        TorrentState::Downloading,
+        "a smaller one goes ahead"
+    );
+    assert!(!test.engine.started_ids().contains(&big));
+
+    *lock(&test.disks.free) = 100 * GB;
+    test.torrents.check_room_again();
+    let started = test.torrent(big);
+    assert_eq!(started.state, TorrentState::Downloading);
+    assert_eq!(started.hold, None);
+}
+
+#[test]
+fn nothing_moving_for_a_minute_is_stalled_until_something_moves() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    let started = Instant::now();
+    test.torrents.start(id).unwrap();
+    let stalled_at = |seconds: u64| {
+        test.torrents.tick(started + Duration::from_secs(seconds));
+        test.torrent(id).progress.unwrap().stalled
+    };
+    assert!(!stalled_at(30));
+    assert!(stalled_at(61), "a minute without peers");
+    assert_eq!(
+        test.state_of(id),
+        TorrentState::Downloading,
+        "a wait, not a failure"
+    );
+    test.engine.set(id, |status| status.downloaded = 1);
+    assert!(!stalled_at(62), "something moved");
+    assert!(!stalled_at(100));
+    assert!(stalled_at(123));
+    // An upload is something moving too.
+    test.engine.set(id, |status| status.uploaded = 1);
+    assert!(!stalled_at(124));
+}
+
+#[test]
+fn a_trackers_refusal_with_nothing_else_coming_is_a_failure_in_its_words() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    let started = Instant::now();
+    test.torrents.start(id).unwrap();
+    let refused = TrackerStatus {
+        url: TRACKER.to_owned(),
+        answer: TrackerAnswer::Refused {
+            message: "unregistered torrent".to_owned(),
+        },
+    };
+    let working = TrackerStatus {
+        url: "https://tracker.example.net/announce".to_owned(),
+        answer: TrackerAnswer::Working { peers: 0 },
+    };
+    test.engine.set(id, |status| {
+        status.trackers = vec![refused.clone(), working.clone()];
+    });
+    test.torrents.tick(started + Duration::from_secs(10));
+    test.torrents.tick(started + Duration::from_secs(61));
+    assert_eq!(
+        test.state_of(id),
+        TorrentState::Downloading,
+        "another tracker works: only stalled"
+    );
+
+    test.engine
+        .set(id, |status| status.trackers = vec![refused.clone()]);
+    test.torrents.tick(started + Duration::from_secs(62));
+    let failed = test.torrent(id);
+    assert_eq!(failed.state, TorrentState::NeedsAttention);
+    assert_eq!(
+        failed.problem,
+        Some(TorrentError::TrackerRefused {
+            tracker: TRACKER.to_owned(),
+            message: "unregistered torrent".to_owned()
+        })
+    );
+    assert_eq!(test.engine.statuses()[0].phase, EnginePhase::Paused);
+    assert_eq!(test.torrents.running_count(), 0);
+
+    test.torrents.try_again(id).unwrap();
+    assert_eq!(test.state_of(id), TorrentState::Downloading);
+    assert_eq!(lock(&test.engine.resumed).as_slice(), [id]);
+}
+
+#[test]
+fn an_engine_error_needs_attention_and_try_again_goes_on() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |status| {
+        status.error = Some("There is not enough space on the disk.".to_owned());
+    });
+    test.torrents.tick(Instant::now());
+    let failed = test.torrent(id);
+    assert_eq!(failed.state, TorrentState::NeedsAttention);
+    assert_eq!(
+        failed.problem,
+        Some(TorrentError::Download {
+            detail: "There is not enough space on the disk.".to_owned()
+        })
+    );
+    test.torrents.try_again(id).unwrap();
+    assert_eq!(test.state_of(id), TorrentState::Downloading);
+    assert_eq!(test.engine.statuses()[0].error, None);
+}
+
+#[test]
+fn only_the_files_picked_are_taken_and_counted() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.set_shared_files(id, &[1]).unwrap();
+    test.torrents.start(id).unwrap();
+    assert_eq!(lock(&test.engine.started)[0].wanted, [false, true]);
+    test.engine.set(id, |status| status.done = 7);
+    test.torrents.tick(Instant::now());
+    let progress = test.torrent(id).progress.unwrap();
+    assert_eq!((progress.done, progress.wanted), (7, 7));
+    assert!(
+        matches!(
+            test.torrents.set_shared_files(id, &[0, 1]),
+            Err(DownloadError::WrongState)
+        ),
+        "its ticks stay once started"
+    );
+
+    let nothing = test.ready(&hash(9));
+    test.torrents.set_shared_files(nothing, &[]).unwrap();
+    assert!(matches!(
+        test.torrents.start(nothing),
+        Err(DownloadError::NothingPicked)
+    ));
+}
+
+#[test]
+fn the_port_is_picked_the_first_time_and_kept() {
+    let test = Test::new();
+    assert_eq!(test.settings.get().torrents.port, None);
+    let first = test.ready(&hash(1));
+    assert!(
+        lock(&test.engine.configured).is_empty(),
+        "a .torrent file is read without the engine's session"
+    );
+    test.torrents.start(first).unwrap();
+    let configured = lock(&test.engine.configured).clone();
+    assert_eq!(configured.len(), 1);
+    let port = configured[0].port;
+    assert!((20_000..=49_151).contains(&port), "{port}");
+    assert_eq!(configured[0], EngineSettings::starting(port));
+    assert_eq!(test.settings.get().torrents.port, Some(port));
+
+    let reopened = test.reopened();
+    let file = test.engine.torrent_file(holiday(Some(&hash(2)), None));
+    reopened.add_file("second.torrent", &file).unwrap();
+    let second = reopened
+        .list()
+        .into_iter()
+        .find(|torrent| torrent.state == TorrentState::Ready)
+        .unwrap()
+        .id;
+    reopened.start(second).unwrap();
+    assert_eq!(lock(&test.engine.configured)[1].port, port, "kept");
+}
+
+#[test]
+fn a_magnet_links_trackers_are_kept_with_it() {
+    let test = Test::new();
+    let link = format!(
+        "{}&tr={}",
+        magnet(UBUNTU),
+        "udp%3A%2F%2Ftracker.example.com%3A80"
+    );
+    test.torrents.add_magnets(&[link]).unwrap();
+    let id = test.only().id;
+    let torrent = test.wait_for_state(id, TorrentState::Ready);
+    assert_eq!(
+        torrent.trackers,
+        ["udp://tracker.example.com:80", TRACKER],
+        "the link's, then the torrent's"
+    );
+    assert_eq!(test.reopened().list()[0].trackers, torrent.trackers);
 }

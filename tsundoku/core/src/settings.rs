@@ -44,8 +44,21 @@ pub struct Settings {
     /// A choice from a newer version, which this one can't read, turns the debug log off.
     #[serde(deserialize_with = "default_if_unreadable")]
     pub debug_log: DebugLogSettings,
+    /// A value from a newer version, which this one can't read, only lets the torrent engine pick its port again.
+    #[serde(deserialize_with = "default_if_unreadable")]
+    pub torrents: TorrentSettings,
     /// The version that ran last, so the first start on a newer one can say what changed (`changelog::whats_new`).
     pub last_run_version: Option<String>,
+}
+
+/// The torrent engine's own settings. Most come in a later step; until then it runs with
+/// `torrents::EngineSettings::starting`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TorrentSettings {
+    /// The port peers reach the engine on: picked the first time the engine is used and kept, so a port forwarded to
+    /// it by hand stays right.
+    pub port: Option<u16>,
 }
 
 impl Settings {

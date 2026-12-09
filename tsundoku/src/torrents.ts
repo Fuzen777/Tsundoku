@@ -1,6 +1,7 @@
 import type { AddedTorrents } from "./bindings/AddedTorrents"
 import type { Torrent } from "./bindings/Torrent"
-import { formatContents, formatDuration } from "./format"
+import type { TorrentProgress } from "./bindings/TorrentProgress"
+import { formatBytes, formatContents, formatDuration, formatSpeed } from "./format"
 import { sharedPickSummary } from "./sharedFiles"
 import { strings } from "./strings"
 
@@ -26,16 +27,101 @@ export function torrentContents(torrent: Torrent): string | null {
   return sharedPickSummary(video) ?? formatContents(video)
 }
 
-/** Whether a torrent has several files to pick from. */
+/** Whether a torrent has several files to pick from, before it starts: its ticks stay once it has. */
 export function picksFiles(torrent: Torrent): boolean {
-  return (torrent.video?.sharedFiles?.length ?? 0) > 1
+  return (torrent.video?.sharedFiles?.length ?? 0) > 1 && !hasStarted(torrent)
 }
 
-/** Whether reading a torrent's file list again may work: a magnet link whose peers didn't answer, or whose read
- * failed, but not a file that isn't a torrent. */
+/** Whether a torrent has started: it has a folder of its own, and what it downloaded is there. */
+export function hasStarted(torrent: Torrent): boolean {
+  return torrent.downloadFolder !== null
+}
+
+/** Whether the engine runs a torrent now (checking its files or downloading), so its progress streams. */
+export function torrentRuns(torrent: Torrent): boolean {
+  return torrent.state === "checking" || torrent.state === "downloading"
+}
+
+/** Whether Stop applies: a torrent running, or waiting in line. */
+export function canStop(torrent: Torrent): boolean {
+  return torrentRuns(torrent) || torrent.state === "waiting"
+}
+
+/** Whether trying again may work: a magnet link whose peers didn't answer or whose read failed (its file list is read
+ * again), or a download that stopped on an error or a tracker's refusal (it goes on); not a file that isn't a torrent. */
 export function canTryAgain(torrent: Torrent): boolean {
-  const kind = torrent.problem?.kind
-  return torrent.state === "needsAttention" && torrent.link !== null && (kind === "noPeers" || kind === "engine")
+  if (torrent.state !== "needsAttention") return false
+  switch (torrent.problem?.kind) {
+    case "noPeers":
+    case "engine":
+      return torrent.link !== null || hasStarted(torrent)
+    case "trackerRefused":
+    case "download":
+      return hasStarted(torrent)
+    default:
+      return false
+  }
+}
+
+/** What a started torrent is doing, first on its line: "Downloading", "Stalled", "Checking Files"… Null for one that
+ * hasn't started, or that needs attention (its message says why). */
+export function torrentStage(torrent: Torrent, progress: TorrentProgress | null): string | null {
+  const stages = strings.torrents.stages
+  switch (torrent.state) {
+    case "waiting":
+      return stages.waiting
+    case "checking":
+      return stages.checking
+    case "downloading":
+      return progress?.stalled ? stages.stalled : stages.downloading
+    case "stopped":
+      return stages.stopped
+    case "finished":
+      return stages.finished
+    default:
+      return null
+  }
+}
+
+/** What it uploaded over what it downloaded, as "0.25"; null before it downloaded anything. */
+export function formatRatio(progress: TorrentProgress): string | null {
+  if (progress.downloaded <= 0) return null
+  return (progress.uploaded / progress.downloaded).toFixed(2)
+}
+
+/** How far its bar is filled, from 0 to 1: the files picked downloaded, or how far they're checked while the engine
+ * checks them. Undefined without progress, for a bar that slides. */
+export function torrentFraction(torrent: Torrent, progress: TorrentProgress | null): number | undefined {
+  if (!progress) return undefined
+  if (torrent.state === "checking") return progress.checked ?? undefined
+  return progress.wanted > 0 ? progress.done / progress.wanted : 0
+}
+
+/** A started torrent's line after its stage: how much is done, its speeds, peers and time left while it downloads, and
+ * its ratio. Empty before it starts. */
+export function torrentDetails(torrent: Torrent, progress: TorrentProgress | null): (string | null)[] {
+  if (!progress) return []
+  const text = strings.torrents
+  const ratio = formatRatio(progress)
+  const ratioShown = ratio === null ? null : text.ratio(ratio)
+  const done = text.progress(formatBytes(progress.done), formatBytes(progress.wanted))
+  switch (torrent.state) {
+    case "finished":
+      return [formatBytes(progress.wanted), ratioShown]
+    case "checking":
+      return [progress.checked === null ? null : text.checked(Math.floor(progress.checked * 100)), done]
+    case "downloading":
+      return [
+        done,
+        text.downloadSpeed(formatSpeed(progress.downloadSpeed)),
+        text.uploadSpeed(formatSpeed(progress.uploadSpeed)),
+        text.peers(progress.peers, progress.seeds),
+        ratioShown,
+        progress.secondsLeft === null ? null : text.timeLeft(formatDuration(progress.secondsLeft)),
+      ]
+    default:
+      return [done, ratioShown]
+  }
 }
 
 /** What the toast says of torrents added while another view is open, or null when nothing was added or found. */

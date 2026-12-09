@@ -6,6 +6,7 @@ import {
   onDownloadProgress,
   onPendingChanged,
   onQueueChanged,
+  onTorrentProgress,
   onTorrentsChanged,
   onWatchedChanged,
   queryKeys,
@@ -13,22 +14,27 @@ import {
 import type { DownloadProgress } from "./bindings/DownloadProgress"
 import type { ListArrangements } from "./bindings/ListArrangements"
 import type { QueueItem } from "./bindings/QueueItem"
+import type { Torrent } from "./bindings/Torrent"
+import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import { forgetPickersBut } from "./keptPickers"
 import { createLiveStore } from "./liveStore"
 import { changeListArrangements } from "./queries"
 import { combinedFraction } from "./queueSources"
 import { strings } from "./strings"
+import { torrentRuns } from "./torrents"
 import { checkFoundItems } from "./watchedSources"
 
 /*
-  Keeps the UI's copy of the download queue, the pending links and the watched sources current from the core's events:
-  queue-changed, pending-changed, torrents-changed and watched-changed replace them in React Query (a check that finds something also
-  turns Watched to All New Items), and download-progress updates each running item's progress several times a second,
-  outside it.
+  Keeps the UI's copy of the download queue, the pending links, the torrents and the watched sources current from the
+  core's events: queue-changed, pending-changed, torrents-changed and watched-changed replace them in React Query (a
+  check that finds something also turns Watched to All New Items), and download-progress and torrent-progress update
+  each running item's progress several times a second, outside it.
 */
 
 const progress = createLiveStore<number, DownloadProgress>()
+/** Each torrent downloading's progress, by its ID, every second. */
+const torrentProgress = createLiveStore<number, TorrentProgress>()
 
 /** How long a download that just finished counts as just finished: its row's flash, and a little more. */
 const JUST_FINISHED_MS = 1500
@@ -80,7 +86,16 @@ export function trackQueue(queryClient: QueryClient): void {
       }
     }
   })
-  void onTorrentsChanged((torrents) => queryClient.setQueryData(queryKeys.torrents, torrents))
+  void onTorrentsChanged((torrents) => {
+    queryClient.setQueryData(queryKeys.torrents, torrents)
+    // A torrent no longer running keeps the progress it has in the list, without speeds.
+    for (const torrent of torrents) {
+      if (!torrentRuns(torrent)) torrentProgress.delete(torrent.id)
+    }
+  })
+  void onTorrentProgress((list) => {
+    for (const value of list) torrentProgress.set(value.id, value)
+  })
   void onPendingChanged((links) => {
     queryClient.setQueryData(queryKeys.pending, links)
     // A link that left Pending takes what its picker had ticked with it.
@@ -144,4 +159,10 @@ export function useCombinedProgress(items: readonly QueueItem[]): number {
   return progress.useComputed((latest) =>
     combinedFraction(items, (item) => (item.state === "running" ? (latest.get(item.id) ?? item.progress) : null)),
   )
+}
+
+/** A torrent's latest progress: every second while it runs, else what the list has kept of it. */
+export function useTorrentProgress(torrent: Torrent): TorrentProgress | null {
+  const live = torrentProgress.useValue(torrent.id)
+  return torrentRuns(torrent) ? (live ?? torrent.progress) : torrent.progress
 }
