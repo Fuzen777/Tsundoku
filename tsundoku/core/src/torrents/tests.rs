@@ -1525,6 +1525,22 @@ fn one_the_history_has_waits_to_be_started_whatever_says_so() {
         TorrentState::Ready,
         "Download Again is the user's"
     );
+
+    // So is Start pressed while it was read, before it was known to be in the history.
+    test.torrents.remove(&[again], false).unwrap();
+    test.engine.hold(UBUNTU);
+    test.torrents.add_magnets(&[magnet(UBUNTU)]).unwrap();
+    let pressed = test.only().id;
+    test.torrents.start(pressed).unwrap();
+    test.engine.release(UBUNTU);
+    let ready = test.wait_for_state(pressed, TorrentState::Ready);
+    assert!(ready.last_download.is_some());
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(test.state_of(pressed), TorrentState::Ready);
+    assert!(
+        !test.torrent(pressed).start_when_read,
+        "spent, so Start isn't remembered past it"
+    );
 }
 
 #[test]

@@ -1027,6 +1027,10 @@ impl Torrents {
                             announce = Some(entry.clone());
                         }
                         start_now = self.starts_once_read(entry);
+                        // Start pressed meanwhile is spent: one the history has waits for Download Again.
+                        if !start_now {
+                            entry.start_when_read = false;
+                        }
                     }
                     Err(error) => {
                         entry.state = TorrentState::NeedsAttention;

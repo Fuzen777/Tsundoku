@@ -88,10 +88,10 @@ import { useShownRow } from "../tileRows"
 import { useDebouncedValue } from "../useDebouncedValue"
 import { useVirtualRows } from "../virtualRows"
 import { sourceLabels } from "../watchedSources"
+import { DOWNLOAD_KINDS } from "./rules/ruleLabels"
 
 const text = strings.history
 
-const KINDS: readonly DownloadKind[] = ["video", "audio", "post", "file"]
 const FILE_STATES: readonly FileState[] = ["present", "missing"]
 /** Showing more folders than this asks first, since each opens a window. */
 const FOLDERS_WITHOUT_ASKING = 5
@@ -497,7 +497,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
               onChange={(event) => setKind((event.target.value || null) as DownloadKind | null)}
             >
               <option value="">{text.allKinds}</option>
-              {KINDS.map((option) => (
+              {DOWNLOAD_KINDS.map((option) => (
                 <option key={option} value={option}>
                   {text.kinds[option]}
                 </option>

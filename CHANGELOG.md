@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.59 · 2026-12-09
+
+### Fixed
+
+- **History's Kind filter** has Torrents, the kind a torrent finished since 0.2.58 is.
+
 ## 0.2.58 · 2026-12-09
 
 ### Added
