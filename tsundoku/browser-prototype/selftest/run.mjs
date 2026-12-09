@@ -5,9 +5,11 @@
 //   test     runs the self-test: a browser of its own (a temporary profile, never the person's), the extension loaded
 //            into it, a test server on this PC, and a report of what the hand-over did in each case
 //   log      shows the helper's latest lines, after downloads made by hand
+//   pack     packs the extension as an .xpi, the file Zen's own ways to load an extension ask for
 //
 // `test` takes `--browser <program>` (else Zen, else Firefox), `--visible` to show the window, `--quick` to skip the
-// idle check, and `--report <folder>` for a copy of the report.
+// idle check, `--report <folder>` for a copy of the report, and `--packed` to install the packed extension to stay, as
+// Install Add-on From File does, where it's otherwise loaded from its folder as a temporary add-on.
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -16,6 +18,7 @@ import crypto from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { EXTENSION_ID, HOST_NAME, dataFolder } from '../helper/shared.mjs'
+import { control, freePort } from './marionette.mjs'
 import { FILES, fileBytes, sha256, startServer } from './server.mjs'
 
 const WINDOWS = process.platform === 'win32'
@@ -34,6 +37,17 @@ const HELLO_WAIT_MS = 90_000
 const RUN_WAIT_MS = 180_000
 const IDLE_MS = 45_000
 const WAKE_WAIT_MS = 25_000
+const REMOTE_WAIT_MS = 60_000
+/** What a packed extension's own browser gets besides the test's settings. */
+const PACKED_PREFS = {
+  // An extension Mozilla hasn't signed only installs to stay with this off, as it is in a browser that runs one.
+  'xpinstall.signatures.required': false,
+  'browser.startup.homepage_override.mstone': 'ignore',
+  'startup.homepage_welcome_url': 'about:blank',
+  'startup.homepage_welcome_url.additional': '',
+  'datareporting.policy.dataSubmissionEnabled': false,
+  'app.update.auto': false,
+}
 
 function say(text = '') {
   process.stdout.write(`${text}\n`)
@@ -119,6 +133,44 @@ function registeredHelpers() {
   return [...names]
 }
 
+/**
+ * The packaged app (MSIX) this run is inside, or null. Windows keeps what a packaged app's processes write to `HKCU`
+ * and `AppData` in a copy of its own (`AppData\Local\Packages\<family>\LocalCache`, and a registry hive of its own) that
+ * programs started elsewhere never see, and every program it starts inherits that view: Claude's desktop app is one.
+ * A file with a new random name written to LocalAppData shows where this run's writes land, so a copy an earlier run
+ * left there doesn't count. It's LocalAppData's own folder rather than the data folder, as the registry entry is
+ * private whenever the run is, wherever `TSUNDOKU_PROTOTYPE_DIR` puts the data folder. Answers the package's family and
+ * its copy of LocalAppData.
+ */
+function packagedApp() {
+  if (!WINDOWS) return null
+  const local = process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local')
+  const name = `tsundoku-package-check-${crypto.randomBytes(8).toString('hex')}`
+  const marker = path.join(local, name)
+  try {
+    fs.writeFileSync(marker, '')
+    const packages = path.join(local, 'Packages')
+    for (const family of fs.readdirSync(packages)) {
+      const copy = path.join(packages, family, 'LocalCache', 'Local')
+      if (fs.existsSync(path.join(copy, name))) return { family, local: copy, of: local }
+    }
+    return null
+  } catch {
+    return null
+  } finally {
+    fs.rmSync(marker, { force: true })
+  }
+}
+
+/** Where a file this run wrote really is for programs started elsewhere: in its packaged app's copy, if it's there. */
+function realPlace(file, packaged) {
+  if (!packaged) return file
+  const inside = path.relative(packaged.of, file)
+  if (inside.startsWith('..') || path.isAbsolute(inside)) return file
+  const copy = path.join(packaged.local, inside)
+  return fs.existsSync(copy) ? copy : file
+}
+
 // The browser ---------------------------------------------------------------------------------------------------------
 
 function appPath(program) {
@@ -179,6 +231,26 @@ function webExt() {
  * Windows a browser can hand over to a second process): those are found by the test's own profile folder, which no
  * other browser uses, so the person's own browser is never touched.
  */
+/**
+ * Packs the extension as `tsundoku-browser-prototype.xpi` in the data folder (web-ext's own packer, so the browser
+ * reads it): Zen's file pickers take an .xpi, a .jar or a .zip, never a folder's manifest.
+ */
+function pack() {
+  const program = webExt()
+  const name = 'tsundoku-browser-prototype.xpi'
+  fs.mkdirSync(folder, { recursive: true })
+  const built = spawnSync(
+    process.execPath,
+    [program, 'build', '--source-dir', extensionFolder, '--artifacts-dir', folder, '--filename', name, '--overwrite-dest'],
+    { encoding: 'utf8' },
+  )
+  const file = path.join(folder, name)
+  if (built.status !== 0 || !fs.existsSync(file)) {
+    throw new Error(`The extension couldn't be packed: ${built.stderr || built.stdout || built.error?.message}`)
+  }
+  return file
+}
+
 function stopBrowser(child, profile) {
   if (child.exitCode === null) {
     if (WINDOWS) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { encoding: 'utf8' })
@@ -234,10 +306,25 @@ function hashOfFile(file) {
   }
 }
 
+/**
+ * Installs the packed extension to stay, as about:addons' Install Add-on From File does. Answers why the browser
+ * refused it (an unsigned one, where the browser insists on Mozilla's signature), or null.
+ */
+async function installPacked(remote, xpi) {
+  try {
+    await remote.send('Addon:Install', { path: xpi, temporary: false })
+    return null
+  } catch (error) {
+    return `The browser didn't take the packed extension: ${error.message}`
+  }
+}
+
 async function test() {
   const browser = findBrowser()
   const registration = setup()
-  const program = webExt()
+  const packaged = packagedApp()
+  const packed = process.argv.includes('--packed')
+  const xpi = packed ? pack() : null
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const runFolder = path.join(folder, 'selftest', stamp)
   const downloads = path.join(runFolder, 'browser-downloads')
@@ -263,41 +350,75 @@ async function test() {
     // Zen's first-run screens, which a test has no use for.
     'zen.welcome-screen.seen': true,
   }
-  const args = [program, 'run', '--source-dir', extensionFolder, '--firefox', browser, '--no-reload', '--no-input']
-  args.push('--firefox-profile', profile, '--profile-create-if-missing', '--keep-profile-changes')
-  args.push('--start-url', `${server.base}/selftest/start?token=${token}`)
-  for (const [name, value] of Object.entries(prefs)) args.push('--pref', `${name}=${value}`)
+  const startPage = `${server.base}/selftest/start?token=${token}`
+  let command
+  let port = null
+  if (packed) {
+    // The browser itself, with its remote control on a port of its own: the packed extension is installed through it.
+    port = await freePort()
+    const all = { ...prefs, ...PACKED_PREFS, 'marionette.port': port }
+    fs.mkdirSync(profile, { recursive: true })
+    const lines = Object.entries(all).map(([name, value]) => `user_pref(${JSON.stringify(name)}, ${JSON.stringify(value)});\n`)
+    fs.writeFileSync(path.join(profile, 'user.js'), lines.join(''))
+    // Without -wait-for-browser, Windows' launcher process hands over to another process and exits.
+    command = [browser, ...(WINDOWS ? ['-wait-for-browser'] : []), '-marionette', '-no-remote', '-profile', profile]
+  } else {
+    command = [process.execPath, webExt(), 'run', '--source-dir', extensionFolder, '--firefox', browser, '--no-reload', '--no-input']
+    command.push('--firefox-profile', profile, '--profile-create-if-missing', '--keep-profile-changes')
+    command.push('--start-url', startPage)
+    for (const [name, value] of Object.entries(prefs)) command.push('--pref', `${name}=${value}`)
+  }
   const visible = process.argv.includes('--visible')
   say(`Browser: ${browser}${visible ? '' : ' (no window)'}`)
+  say(`Extension: ${packed ? `${xpi}, installed to stay` : `${extensionFolder}, as a temporary add-on`}`)
   say(`Test server: ${server.base}`)
   say(`This run's folder: ${runFolder}`)
 
   const output = []
-  const child = spawn(process.execPath, args, {
+  const child = spawn(command[0], command.slice(1), {
     env: { ...process.env, ...(visible ? {} : { MOZ_HEADLESS: '1' }) },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: !WINDOWS,
   })
   child.stdout.on('data', (chunk) => output.push(chunk.toString()))
   child.stderr.on('data', (chunk) => output.push(chunk.toString()))
-  const running = () => child.exitCode === null
+  let remote = null
+  // The packed extension's browser is the one that holds the remote control's connection: on Windows, the program
+  // started may only have launched it.
+  const running = () => (remote ? remote.isOpen() : child.exitCode === null)
 
   let problem = null
   let idle = null
   let leftBehind
   try {
-    const greeted = await eventsOnce(logFile, (all) => all.some((event) => event.kind === 'hello'), HELLO_WAIT_MS, running)
-    if (!greeted) {
-      problem = running()
-        ? "The helper never heard from the extension: the browser didn't start it, or the extension didn't load."
-        : 'The browser closed before the test began.'
-    } else {
-      say('The browser started the helper. Playing the cases…')
-      const done = await eventsOnce(logFile, (all) => all.some((event) => event.kind === 'selftestDone'), RUN_WAIT_MS, running)
-      if (!done) problem = "The cases didn't finish in time."
-      else if (!process.argv.includes('--quick')) idle = await idleCheck(server, logFile, done.length, running)
+    if (packed) {
+      remote = await control(port, REMOTE_WAIT_MS)
+      await remote.send('WebDriver:NewSession', { capabilities: { alwaysMatch: { pageLoadStrategy: 'none' } } })
+      problem = await installPacked(remote, xpi)
+      if (!problem) await remote.send('WebDriver:Navigate', { url: startPage })
     }
+    if (!problem) {
+      const greeted = await eventsOnce(logFile, (all) => all.some((event) => event.kind === 'hello'), HELLO_WAIT_MS, running)
+      if (!greeted) {
+        problem = running()
+          ? "The helper never heard from the extension: the browser didn't start it, or the extension didn't load."
+          : 'The browser closed before the test began.'
+      } else {
+        say('The browser started the helper. Playing the cases…')
+        const done = await eventsOnce(logFile, (all) => all.some((event) => event.kind === 'selftestDone'), RUN_WAIT_MS, running)
+        if (!done) problem = "The cases didn't finish in time."
+        else if (!process.argv.includes('--quick')) idle = await idleCheck(server, logFile, done.length, running)
+      }
+    }
+  } catch (error) {
+    problem = String(error?.message ?? error)
   } finally {
+    if (remote) {
+      // Asked to quit, the browser lets go of its profile itself; what's left of it is ended below all the same.
+      await remote.send('Marionette:Quit', { flags: ['eForceQuit'] }, 10_000).catch(() => {})
+      remote.close()
+      for (let waited = 0; child.exitCode === null && waited < 5000; waited += 250) await pause(250)
+    }
     leftBehind = stopBrowser(child, profile)
     await pause(500)
     await server.close()
@@ -313,6 +434,8 @@ async function test() {
   const report = judge({ events, requests: server.requests, base: server.base, idle, problem, browser, registration })
   report.browserOutput = problem ? output.join('').split(/\r?\n/).slice(-40) : []
   report.leftBehind = leftBehind
+  report.packed = packed
+  report.packagedApp = packaged?.family ?? null
   const text = written(report)
   fs.writeFileSync(path.join(runFolder, 'report.md'), text)
   fs.writeFileSync(path.join(runFolder, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
@@ -321,7 +444,7 @@ async function test() {
     fs.mkdirSync(copyTo, { recursive: true })
     fs.writeFileSync(path.join(copyTo, 'report.md'), text)
     fs.writeFileSync(path.join(copyTo, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
-    fs.copyFileSync(logFile, path.join(copyTo, 'events.jsonl'))
+    if (fs.existsSync(logFile)) fs.copyFileSync(logFile, path.join(copyTo, 'events.jsonl'))
   }
   say()
   say(text)
@@ -542,9 +665,15 @@ function written(report) {
   lines.push(`- When: ${report.at}`)
   lines.push(`- Browser: ${report.browser.name ?? 'unknown'} ${report.browser.version ?? ''} (${report.browser.program})`)
   lines.push(`- System: ${report.platform}, Node ${report.node}`)
+  lines.push(`- Extension: ${report.packed ? 'packed, installed to stay (as Install Add-on From File does)' : 'loaded from its folder as a temporary add-on'}`)
   lines.push(`- Helper started by the browser: ${report.helper.started ? `yes, for ${report.helper.startedBy}` : 'no'}`)
   lines.push(`- Registered at: ${report.registered.join(', ')}`)
   lines.push(`- Other helpers registered for this account: ${report.otherHelpers.join(', ') || 'none'}`)
+  if (report.packagedApp) {
+    lines.push(
+      `- Ran inside a packaged app (${report.packagedApp}), whose registry and AppData writes other programs never see: a pass covers the code, not the registration a browser you start yourself uses`,
+    )
+  }
   if (report.holdMs) lines.push(`- A held download waited ${report.holdMs.least} to ${report.holdMs.most} ms for the helper's answer`)
   if (report.leftBehind) lines.push(`- ${report.leftBehind} of the test browser's processes outlived its tool and were ended by the profile's folder`)
   lines.push('')
@@ -597,20 +726,45 @@ const command = process.argv[2]
 try {
   if (command === 'setup') {
     const done = setup()
-    say(`The helper is registered: ${done.registered.join(', ')}`)
+    const packaged = packagedApp()
+    if (packaged) {
+      say(`Careful: the helper is registered only for programs started from the packaged app ${packaged.family}.`)
+      say("Windows keeps what such an app writes to the registry and AppData private to it, so a browser started normally won't")
+      say("find the helper. Run setup again from a normal terminal (Windows Terminal or cmd, not one inside Claude's app).")
+    } else {
+      say(`The helper is registered: ${done.registered.join(', ')}`)
+    }
     say(`It starts through ${done.launcher}`)
     say(`Its log and the files it takes are in ${folder}`)
-    say(`Load the extension from ${extensionFolder} (about:debugging, This Firefox, Load Temporary Add-on, manifest.json).`)
+    say('Then run "pack" for the file to load in the browser.')
   } else if (command === 'remove') {
     remove()
-    say('The helper is no longer registered. Its folder of taken files and logs is still there:')
+    const packaged = packagedApp()
+    if (packaged) {
+      say(`Careful: this only removed the helper's registration private to the packaged app ${packaged.family}.`)
+      say('Windows keeps what such an app writes to the registry and AppData private to it, so a registration made from a normal')
+      say("terminal is untouched. To remove that one, run remove from a normal terminal (Windows Terminal or cmd, not one inside Claude's app).")
+      say('Its folder of taken files and logs is still there:')
+    } else {
+      say('The helper is no longer registered. Its folder of taken files and logs is still there:')
+    }
     say(folder)
   } else if (command === 'test') {
     process.exitCode = await test()
   } else if (command === 'log') {
     showLog()
+  } else if (command === 'pack') {
+    const file = pack()
+    const packaged = packagedApp()
+    const real = realPlace(file, packaged)
+    say(`The extension is packed: ${real}`)
+    if (real !== file) {
+      say(`That's its real place: this ran inside the packaged app ${packaged.family}, whose AppData writes Windows keeps apart.`)
+    }
+    say('In the browser, load it from about:debugging (This Firefox, Load Temporary Add-on: gone at the next restart)')
+    say('or install it from about:addons (the gear, Install Add-on From File: it stays).')
   } else {
-    say('Use: Browser-Prototype.cmd setup | remove | test [--browser <program>] [--visible] [--quick] [--report <folder>] | log [lines]')
+    say('Use: Browser-Prototype.cmd setup | pack | remove | test [--browser <program>] [--packed] [--visible] [--quick] [--report <folder>] | log [lines]')
     process.exitCode = 2
   }
 } catch (error) {

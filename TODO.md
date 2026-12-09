@@ -91,7 +91,7 @@ Gaps between the app and the workspace's shared `Coding/DESIGN.md` (written 2026
 
 #### Not Now
 
-- [ ] **Browser extension.** A toolbar button and a right-click Send Link to Tsundoku entry for a link on the page, through the same `tsundoku://add?url=…` links as the bookmark. Zen runs an unsigned one as a temporary add-on, so signing only matters for sharing it. A prototype that goes further and takes the browser's downloads over is in `tsundoku/browser-prototype` (AGENTS.md → Browser Interception).
+- [ ] **Browser extension.** A toolbar button and a right-click Send Link to Tsundoku entry for a link on the page, through the same `tsundoku://add?url=…` links as the bookmark. Zen runs an unsigned one, installed to stay once `xpinstall.signatures.required` is off or as a temporary add-on, so signing only matters for sharing it. A prototype that goes further and takes the browser's downloads over is in `tsundoku/browser-prototype` (AGENTS.md → Browser Interception).
 
 ---
 
