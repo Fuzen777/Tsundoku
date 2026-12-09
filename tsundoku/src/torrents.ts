@@ -80,7 +80,7 @@ export function torrentStage(torrent: Torrent, progress: TorrentProgress | null)
     case "stopped":
       return stages.stopped
     case "finished":
-      return stages.finished
+      return torrent.unpacking ? stages.unpacking : stages.finished
     default:
       return null
   }

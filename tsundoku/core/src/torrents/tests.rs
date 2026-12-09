@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use super::*;
+use crate::history::History;
 use crate::room::{DiskSpace, DriveSpace};
 use crate::rules::{ConditionJoin, DestinationSource, FolderRule, MissingValues, RuleCondition};
 use crate::rules::{RuleField, RuleOperator};
@@ -272,6 +273,7 @@ struct Test {
     engine: Arc<FakeEngine>,
     listener: Arc<Listener>,
     disks: Arc<FakeDisks>,
+    history: Arc<History>,
     torrents: Arc<Torrents>,
 }
 
@@ -285,7 +287,12 @@ impl Test {
         let disks = Arc::new(FakeDisks {
             free: Mutex::new(1 << 40),
         });
-        let torrents = open(&folder, &database, &settings, &engine, &listener, &disks);
+        let history = Arc::new(
+            History::new(Arc::clone(&database), folder.path().join("archive.txt")).unwrap(),
+        );
+        let torrents = open(
+            &folder, &database, &settings, &engine, &listener, &disks, &history,
+        );
         Self {
             folder,
             database,
@@ -293,6 +300,7 @@ impl Test {
             engine,
             listener,
             disks,
+            history,
             torrents,
         }
     }
@@ -306,6 +314,7 @@ impl Test {
             &self.engine,
             &self.listener,
             &self.disks,
+            &self.history,
         )
     }
 
@@ -347,10 +356,12 @@ fn open(
     engine: &Arc<FakeEngine>,
     listener: &Arc<Listener>,
     disks: &Arc<FakeDisks>,
+    history: &Arc<History>,
 ) -> Arc<Torrents> {
     Torrents::open(TorrentServices {
         database: Arc::clone(database),
         settings: Arc::clone(settings),
+        history: Arc::clone(history),
         engine: Arc::clone(engine) as Arc<dyn TorrentEngine>,
         listener: Arc::clone(listener) as Arc<dyn TorrentListener>,
         metadata_folder: folder.path().join("torrents"),
@@ -1477,4 +1488,175 @@ fn the_details_show_each_files_progress_the_peers_and_the_trackers() {
         test.torrents.details(999),
         Err(DownloadError::NotFound)
     ));
+}
+
+/// A torrent of three files, the second left out, finished: the folder its files went to.
+fn finished_course(test: &Test) -> (i64, TorrentContents) {
+    let mut contents = holiday(Some(UBUNTU), None);
+    contents.files.push(TorrentFile {
+        path: "Holiday/photos/sunset.jpg".to_owned(),
+        size: 40,
+    });
+    let id = test.ready_with(contents.clone());
+    test.torrents.set_shared_files(id, &[0, 2]).unwrap();
+    test.torrents.start(id).unwrap();
+    test.engine
+        .set(id, |status| status.phase = EnginePhase::Complete);
+    test.torrents.tick(Instant::now());
+    (id, contents)
+}
+
+#[test]
+fn a_finished_torrent_goes_in_the_history_and_one_added_again_says_so() {
+    let test = Test::new();
+    let (id, contents) = finished_course(&test);
+    wait_until("it's in the history", || {
+        test.torrent(id).last_download.is_some()
+    });
+    let past = test.torrent(id).last_download.unwrap();
+    assert_eq!(past.file_count, 2, "the files picked");
+    assert_eq!(past.preset, "");
+    let folder = test.torrent_folder();
+    assert_eq!(
+        test.history
+            .files_of(past.id)
+            .unwrap()
+            .iter()
+            .map(|file| file.path.clone())
+            .collect::<Vec<_>>(),
+        [
+            folder
+                .join("Holiday")
+                .join("notes.txt")
+                .display()
+                .to_string(),
+            folder
+                .join("Holiday")
+                .join("photos")
+                .join("sunset.jpg")
+                .display()
+                .to_string()
+        ]
+    );
+    wait_until("its finishing ends", || {
+        lock(&test.torrents.state).finishing.is_empty()
+    });
+
+    // Added again once removed: Downloaded Before, with only the file left out then ticked.
+    test.torrents.remove(&[id], false).unwrap();
+    let again = test.ready_with(contents);
+    let torrent = test.torrent(again);
+    assert_eq!(
+        torrent.last_download.as_ref().map(|past| past.id),
+        Some(past.id)
+    );
+    assert_eq!(
+        torrent
+            .video
+            .unwrap()
+            .shared_files
+            .iter()
+            .map(|file| file.picked)
+            .collect::<Vec<_>>(),
+        [false, true, false]
+    );
+}
+
+#[test]
+fn one_finished_as_the_app_closed_gets_its_entry_at_the_next_start() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    // Finished in the store, but its entry never made: as if the app closed right then.
+    {
+        let mut state = lock(&test.torrents.state);
+        let entry = find(&mut state.entries, id).unwrap();
+        entry.state = TorrentState::Finished;
+        entry.finished_at = Some(1_700_000_000);
+        test.torrents.store.update(entry).unwrap();
+    }
+    test.torrents.shut_down();
+    assert!(test.history.last_download(SITE, UBUNTU).unwrap().is_none());
+    let reopened = test.reopened();
+    wait_until("it's in the history", || {
+        test.history.last_download(SITE, UBUNTU).unwrap().is_some()
+    });
+    let past = test.history.last_download(SITE, UBUNTU).unwrap().unwrap();
+    assert_eq!(past.downloaded_at, 1_700_000_000, "when it finished");
+    wait_until("its finishing ends", || {
+        lock(&reopened.state).finishing.is_empty()
+    });
+    // Once there, it isn't recorded again.
+    let again = test.reopened();
+    thread::sleep(Duration::from_millis(100));
+    wait_until("nothing is finishing", || {
+        lock(&again.state).finishing.is_empty()
+    });
+    assert_eq!(
+        test.history
+            .last_download(SITE, UBUNTU)
+            .unwrap()
+            .map(|past| past.id),
+        Some(past.id)
+    );
+}
+
+#[test]
+fn a_finished_torrents_archives_are_unpacked_beside_them_and_kept() {
+    let test = Test::new();
+    let downloads = test.folder.path().join("downloads");
+    test.settings
+        .update(|settings| {
+            settings.downloads.folder = Some(downloads.display().to_string());
+            settings.downloads.unpack.after = crate::settings::AfterUnpacking::Delete;
+        })
+        .unwrap();
+    let contents = TorrentContents {
+        name: "Pack".to_owned(),
+        files: vec![
+            TorrentFile {
+                path: "Pack/stuff.zip".to_owned(),
+                size: 0,
+            },
+            TorrentFile {
+                path: "Pack/notes.txt".to_owned(),
+                size: 5,
+            },
+        ],
+        ..holiday(Some(UBUNTU), None)
+    };
+    let id = test.ready_with(contents);
+    test.torrents.start(id).unwrap();
+    // What the engine wrote: a zip of one file, and a text.
+    let pack = downloads.join("Torrent").join("Pack");
+    std::fs::create_dir_all(&pack).unwrap();
+    {
+        let mut writer =
+            zip::ZipWriter::new(std::fs::File::create(pack.join("stuff.zip")).unwrap());
+        writer
+            .start_file("readme.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut writer, b"inside").unwrap();
+        writer.finish().unwrap();
+    }
+    std::fs::write(pack.join("notes.txt"), "notes").unwrap();
+    test.engine
+        .set(id, |status| status.phase = EnginePhase::Complete);
+    test.torrents.tick(Instant::now());
+    wait_until("its finishing ends", || {
+        test.torrent(id).last_download.is_some() && lock(&test.torrents.state).finishing.is_empty()
+    });
+    assert_eq!(
+        std::fs::read_to_string(pack.join("readme.txt")).unwrap(),
+        "inside",
+        "what it held, beside it"
+    );
+    assert!(
+        pack.join("stuff.zip").exists(),
+        "the archive kept for seeding, whatever Settings says"
+    );
+    assert!(!pack.join(".tsundoku-unpacking").exists());
+    let torrent = test.torrent(id);
+    assert!(!torrent.unpacking);
+    assert_eq!(torrent.unpack_problem, None);
 }

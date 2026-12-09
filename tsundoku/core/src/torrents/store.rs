@@ -17,7 +17,7 @@ use crate::downloads::DownloadError;
 
 /// The columns `load` reads, in `entry_of`'s order.
 const COLUMNS: &str = "id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at, \
-    origin, trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at";
+    origin, trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id";
 
 pub(crate) struct TorrentStore {
     database: Arc<Database>,
@@ -67,7 +67,7 @@ impl TorrentStore {
             .execute(
                 "UPDATE torrents SET name = ?2, state = ?3, problem = ?4, files = ?5, private = ?6, folder = ?7,
                     rule = ?8, v1_hash = ?9, v2_hash = ?10, trackers = ?11, download_folder = ?12, done = ?13,
-                    downloaded = ?14, uploaded = ?15, queued_at = ?16, finished_at = ?17
+                    downloaded = ?14, uploaded = ?15, queued_at = ?16, finished_at = ?17, history_id = ?18
                 WHERE id = ?1",
                 params![
                     entry.id,
@@ -87,6 +87,7 @@ impl TorrentStore {
                     entry.uploaded as i64,
                     entry.queued_at,
                     entry.finished_at,
+                    entry.history_id,
                 ],
             )
             .map_err(storage_error)?;
@@ -172,6 +173,7 @@ fn entry_of(row: &Row<'_>) -> rusqlite::Result<Entry> {
         uploaded: bytes(17)?,
         queued_at: row.get(18)?,
         finished_at: row.get(19)?,
+        history_id: row.get(20)?,
     })
 }
 
@@ -180,8 +182,8 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
         .query_row(
             "INSERT INTO torrents
                 (id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at, origin,
-                trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+                trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
             RETURNING id",
             params![
                 (entry.id != 0).then_some(entry.id),
@@ -204,6 +206,7 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
                 entry.uploaded as i64,
                 entry.queued_at,
                 entry.finished_at,
+                entry.history_id,
             ],
             |row| row.get(0),
         )

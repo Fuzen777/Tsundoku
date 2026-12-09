@@ -521,6 +521,9 @@ function torrentStandIn(id: number, hash: string, fields: Partial<Torrent> = {})
     hold: null,
     addedAt: Math.floor(Date.now() / 1000) - id * 60,
     finishedAt: null,
+    lastDownload: null,
+    unpacking: false,
+    unpackProblem: null,
     copied: false,
     ...fields,
   }
@@ -1094,6 +1097,16 @@ export const standIns = {
         ["debian-13.2.0-amd64-netinst.iso", 792_723_456],
       ]),
       destination: { folder: TORRENTS_FOLDER, source: { kind: "rule", number: 1 } },
+      lastDownload: {
+        id: 41,
+        preset: "",
+        filePath: String.raw`C:\Users\You\Downloads\Tsundoku\Torrent\debian-13.2.0-amd64-netinst.iso`,
+        fileSize: 792_723_456,
+        format: null,
+        downloadedAt: Math.floor(Date.now() / 1000) - 40 * 86_400,
+        fileExists: true,
+        fileCount: 1,
+      },
     }),
     torrentStandIn(5, "c9e15763f722f23e98a29decdfae341b98d53056", {
       v2Hash: "5d0f2b3c4a69788e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80",

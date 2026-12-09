@@ -717,7 +717,7 @@ Contents read_torrent_file(rust::Slice<const std::uint8_t> bytes) {
     }
 }
 
-Made make_torrent(rust::Str folder, std::uint8_t kind, std::uint32_t piece_size) {
+Made make_torrent(rust::Str folder, std::uint8_t kind, std::uint32_t piece_size, bool private_torrent) {
     Made made{};
     try {
         lt::create_flags_t flags{};
@@ -725,6 +725,7 @@ Made make_torrent(rust::Str folder, std::uint8_t kind, std::uint32_t piece_size)
         if (kind == 2) flags = lt::create_torrent::v2_only;
         std::string const path = text_of(folder);
         lt::create_torrent torrent(lt::list_files(path, flags), static_cast<int>(piece_size), flags);
+        torrent.set_priv(private_torrent);
         std::string parent = path;
         auto const cut = parent.find_last_of("\\/");
         parent = cut == std::string::npos ? std::string(".") : parent.substr(0, cut);

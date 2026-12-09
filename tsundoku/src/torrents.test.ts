@@ -47,6 +47,9 @@ function torrent(fields: Partial<Torrent> = {}): Torrent {
     hold: null,
     addedAt: 0,
     finishedAt: null,
+    lastDownload: null,
+    unpacking: false,
+    unpackProblem: null,
     copied: false,
     ...fields,
   }
@@ -160,6 +163,7 @@ describe("a started torrent's row", () => {
     expect(torrentStage(started("downloading"), progress({ stalled: true }))).toBe(strings.torrents.stages.stalled)
     expect(torrentStage(started("stopped"), progress())).toBe(strings.torrents.stages.stopped)
     expect(torrentStage(started("finished"), progress())).toBe(strings.torrents.stages.finished)
+    expect(torrentStage(started("finished", { unpacking: true }), progress())).toBe(strings.torrents.stages.unpacking)
   })
 
   it("shows how far it is, its speeds, peers, ratio and time left while it downloads", () => {

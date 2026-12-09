@@ -118,7 +118,7 @@ mod ffi {
 
         fn version() -> String;
         fn read_torrent_file(bytes: &[u8]) -> Contents;
-        fn make_torrent(folder: &str, kind: u8, piece_size: u32) -> Made;
+        fn make_torrent(folder: &str, kind: u8, piece_size: u32, private_torrent: bool) -> Made;
         fn new_session(settings: &SessionSettings) -> UniquePtr<Session>;
 
         fn start_read(self: &Session, link: &str, work_folder: &str) -> Started;
@@ -305,14 +305,20 @@ pub fn read_file(bytes: &[u8]) -> Result<Contents, ReadError> {
 }
 
 /// A .torrent file of a folder's files (or of one file), hashed by libtorrent, with pieces of `piece_size` bytes (0
-/// for libtorrent's choice). For tests, which need torrents whose pieces match real files.
-pub fn make_torrent(folder: &Path, kind: Kind, piece_size: u32) -> Result<Vec<u8>, String> {
+/// for libtorrent's choice), private when asked (no DHT, no local discovery: only its trackers, here none). For tests,
+/// which need torrents whose pieces match real files.
+pub fn make_torrent(
+    folder: &Path,
+    kind: Kind,
+    piece_size: u32,
+    private: bool,
+) -> Result<Vec<u8>, String> {
     let kind = match kind {
         Kind::V1 => 1,
         Kind::V2 => 2,
         Kind::Hybrid => 0,
     };
-    let made = ffi::make_torrent(&folder.to_string_lossy(), kind, piece_size);
+    let made = ffi::make_torrent(&folder.to_string_lossy(), kind, piece_size, private);
     if made.ok {
         Ok(made.torrent)
     } else {

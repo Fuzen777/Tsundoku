@@ -274,6 +274,9 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE torrents ADD COLUMN uploaded INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE torrents ADD COLUMN queued_at INTEGER;
     ALTER TABLE torrents ADD COLUMN finished_at INTEGER;",
+    // 29: `history_id`, a finished torrent's download in the history once recorded (torrents/finishing.rs): one that
+    // finished as the app closed, before its entry was made, gets it at the next start.
+    "ALTER TABLE torrents ADD COLUMN history_id INTEGER;",
 ];
 
 pub struct Database {

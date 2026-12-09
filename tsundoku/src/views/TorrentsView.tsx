@@ -42,7 +42,7 @@ import { classes } from "../components/styles"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { useCopyLink } from "../copyLink"
 import { describeDownloadError, describeTorrentError, type ErrorDescription } from "../errors"
-import { joinDetails } from "../format"
+import { formatDay, joinDetails } from "../format"
 import { describeHold, useNowEverySecond } from "../holds"
 import { ListKeysContext, useListKeys } from "../presence"
 import { useTorrents } from "../queries"
@@ -216,6 +216,15 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
         {torrentRuns(torrent) && (
           <ProgressBar value={torrentFraction(torrent, progress)} label={stage ?? strings.torrents.stages.downloading} />
         )}
+        {torrent.lastDownload && !started && (
+          <StatusMessage
+            tone="warning"
+            message={strings.preview.alreadyDownloaded(
+              formatDay(torrent.lastDownload.downloadedAt),
+              torrent.lastDownload.preset,
+            )}
+          />
+        )}
         {video && torrent.state === "ready" && (
           <>
             <DestinationLine
@@ -231,7 +240,7 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
         {video && pickable && showsFiles && (
           <SavedSharedFiles
             video={video}
-            downloadedBefore={false}
+            downloadedBefore={torrent.lastDownload !== null}
             save={(picked) => setTorrentSharedFiles(torrent.id, [...picked])}
             onError={(error) => setActionError(describeDownloadError(error))}
           />
@@ -240,6 +249,7 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
         {torrent.state === "needsAttention" && torrent.problem && (
           <StatusMessage tone="danger" {...describeTorrentError(torrent.problem)} />
         )}
+        {torrent.unpackProblem && <StatusMessage tone="danger" {...describeDownloadError(torrent.unpackProblem)} />}
         {actionError && <StatusMessage tone="danger" {...actionError} />}
       </div>
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
@@ -253,7 +263,7 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
         )}
         {torrent.state === "ready" && (
           <IconButton
-            label={strings.torrents.start}
+            label={torrent.lastDownload ? strings.torrents.downloadAgain : strings.torrents.start}
             icon={Download}
             variant="secondary"
             onClick={() => act(() => startTorrent(torrent.id))}

@@ -262,6 +262,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     let torrents = Torrents::open(TorrentServices {
         database: Arc::clone(&database),
         settings: Arc::clone(&settings),
+        history: Arc::clone(&history),
         engine: Arc::new(torrent_engine::Libtorrent::default()),
         listener: Arc::new(torrents::EventListener {
             app: app.handle().clone(),

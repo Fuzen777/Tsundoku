@@ -565,6 +565,9 @@ mod tests {
             hold: None,
             added_at: 0,
             finished_at: None,
+            last_download: None,
+            unpacking: false,
+            unpack_problem: None,
             copied: false,
         }
     }

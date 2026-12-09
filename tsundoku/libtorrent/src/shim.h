@@ -24,8 +24,9 @@ rust::String version();
 Contents read_torrent_file(rust::Slice<const std::uint8_t> bytes);
 
 // A .torrent file of a folder's files, made and hashed by libtorrent: `kind` 1 for v1 only, 2 for v2 only, anything
-// else for a hybrid. For tests, which need torrents whose pieces match real files.
-Made make_torrent(rust::Str folder, std::uint8_t kind, std::uint32_t piece_size);
+// else for a hybrid; private when asked, so the DHT and local discovery never hear of it. For tests, which need torrents
+// whose pieces match real files.
+Made make_torrent(rust::Str folder, std::uint8_t kind, std::uint32_t piece_size, bool private_torrent);
 
 // One libtorrent session, which reads and downloads share. Every method takes the session's lock, so it's used from
 // any thread. `close` ends it; anything asked of it afterwards fails or does nothing.

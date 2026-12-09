@@ -87,8 +87,18 @@ export function trackQueue(queryClient: QueryClient): void {
       }
     }
   })
+  let recordedTorrents: Set<number> | null = null
   void onTorrentsChanged((torrents) => {
     queryClient.setQueryData(queryKeys.torrents, torrents)
+    // A torrent that finished is in the history now: the history is read again, as for a download.
+    const recorded = new Set(torrents.filter((torrent) => torrent.lastDownload !== null).map((torrent) => torrent.id))
+    if (recordedTorrents && [...recorded].some((id) => !recordedTorrents?.has(id))) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.history })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.historyFilters })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.videoDownloads })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.leftOutSharedFiles })
+    }
+    recordedTorrents = recorded
     // A torrent no longer running keeps the progress it has in the list, without speeds.
     for (const torrent of torrents) {
       if (!torrentRuns(torrent)) torrentProgress.delete(torrent.id)

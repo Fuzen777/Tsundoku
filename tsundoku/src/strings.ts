@@ -238,6 +238,8 @@ export const strings = {
     removed: (count: number) => `Removed ${count} ${count === 1 ? "torrent" : "torrents"}`,
     tryAgain: "Try Again",
     start: "Start",
+    /** Start, for a torrent the history has: its files not downloaded then are ticked. */
+    downloadAgain: "Download Again",
     stop: "Stop",
     resume: "Resume",
     moreActions: "More Actions",
@@ -282,6 +284,7 @@ export const strings = {
     stages: {
       waiting: "Waiting",
       checking: "Checking Files",
+      unpacking: "Unpacking",
       downloading: "Downloading",
       stalled: "Stalled",
       stopped: "Stopped",

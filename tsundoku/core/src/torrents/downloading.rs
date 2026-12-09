@@ -455,6 +455,9 @@ impl Torrents {
             for reading in state.reading.values() {
                 reading.cancel.cancel();
             }
+            for finishing in state.finishing.values() {
+                finishing.cancel();
+            }
             let Contents { entries, live, .. } = &mut *state;
             let now = Instant::now();
             for entry in entries.iter_mut().filter(|entry| entry.state.is_running()) {
@@ -487,6 +490,7 @@ impl Torrents {
             Vec::new()
         };
         let mut changed = false;
+        let mut finished = Vec::new();
         let progress: Vec<TorrentProgress>;
         let due;
         {
@@ -544,6 +548,7 @@ impl Torrents {
                             entry.state = TorrentState::Finished;
                             entry.finished_at = Some(seconds_since_epoch());
                             entry.done = wanted;
+                            finished.push(entry.id);
                         }
                         // Just resumed, as the engine may still say for a moment.
                         EnginePhase::Paused => {}
@@ -587,6 +592,10 @@ impl Torrents {
         }
         if !progress.is_empty() {
             self.listener.progress(&progress);
+        }
+        // Its history entry, then its archives.
+        for id in finished {
+            self.spawn_finishing(id);
         }
         if changed || due {
             // A torrent that finished or failed frees its turn.

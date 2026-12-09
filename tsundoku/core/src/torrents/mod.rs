@@ -15,6 +15,7 @@
 
 mod downloading;
 mod engine;
+mod finishing;
 pub mod links;
 mod store;
 
@@ -42,7 +43,9 @@ use crate::change_notices::{self, ChangeNotices};
 use crate::database::Database;
 use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, Hold};
+use crate::history::{History, PastDownload};
 use crate::metadata::{FileContents, SharedFile, VideoInfo};
+use crate::passwords::KnownPasswords;
 use crate::room::DiskSpace;
 use crate::rules::{self, Destination, RuleSubject};
 use crate::settings::SettingsStore;
@@ -142,6 +145,12 @@ pub struct Torrent {
     /// When it finished, in seconds since 1970.
     #[ts(type = "number | null")]
     pub finished_at: Option<i64>,
+    /// Its latest download in the history, once its files are known: the Downloaded Before warning.
+    pub last_download: Option<PastDownload>,
+    /// Finished, and its archives are being unpacked.
+    pub unpacking: bool,
+    /// Finished, but one of its archives couldn't be unpacked: why (`DownloadError::Unpack`).
+    pub unpack_problem: Option<DownloadError>,
     /// A magnet link copied in another app and caught by the clipboard watcher.
     pub copied: bool,
 }
@@ -173,6 +182,8 @@ pub struct TorrentServices {
     pub database: Arc<Database>,
     /// The rules and the download folder, which give a torrent its folder, and the engine's port.
     pub settings: Arc<SettingsStore>,
+    /// Where a finished torrent is recorded, and what Downloaded Before goes by.
+    pub history: Arc<History>,
     pub engine: Arc<dyn TorrentEngine>,
     pub listener: Arc<dyn TorrentListener>,
     /// Where each torrent's metadata is kept: the data folder's `torrents\`.
@@ -216,6 +227,8 @@ struct Entry {
     queued_at: Option<i64>,
     /// In seconds since 1970.
     finished_at: Option<i64>,
+    /// Its download in the history, once a finished torrent is recorded there.
+    history_id: Option<i64>,
 }
 
 impl Entry {
@@ -242,6 +255,7 @@ impl Entry {
             uploaded: 0,
             queued_at: None,
             finished_at: None,
+            history_id: None,
         }
     }
 
@@ -328,6 +342,12 @@ struct Contents {
     holds: HashMap<i64, Hold>,
     /// Whether a thread follows the engine now.
     following: bool,
+    /// The torrents being finished (`finishing`), by ID, with what stops it when the app closes.
+    finishing: HashMap<i64, CancelToken>,
+    /// The finished torrents whose archives are being unpacked.
+    unpacking: HashSet<i64>,
+    /// Why a finished torrent's archive couldn't be unpacked, while the app runs.
+    unpack_problems: HashMap<i64, DownloadError>,
     /// The app is closing: nothing starts any more.
     closed: bool,
 }
@@ -345,6 +365,9 @@ pub struct Torrents {
     state: Mutex<Contents>,
     store: TorrentStore,
     settings: Arc<SettingsStore>,
+    history: Arc<History>,
+    /// The passwords tried on a finished torrent's archives.
+    passwords: KnownPasswords,
     engine: Arc<dyn TorrentEngine>,
     listener: Arc<dyn TorrentListener>,
     disks: Arc<dyn DiskSpace>,
@@ -358,6 +381,10 @@ impl Torrents {
     /// Loads the saved torrents, reads the file lists of those not read yet (one being read when the app closed is
     /// read again) and starts those waiting in line. One that was downloading when the app closed comes back stopped.
     pub fn open(services: TorrentServices) -> Result<Arc<Self>, DownloadError> {
+        let passwords = KnownPasswords::new(
+            Arc::clone(&services.database),
+            Arc::clone(&services.settings),
+        );
         let store = TorrentStore::new(services.database, services.metadata_folder);
         let mut entries = store.load()?;
         // Torrents kept before their trackers were: a .torrent file's are in its kept metadata, a link's in it.
@@ -380,6 +407,8 @@ impl Torrents {
             }),
             store,
             settings: services.settings,
+            history: services.history,
+            passwords,
             engine: services.engine,
             listener: services.listener,
             disks: services.disks,
@@ -398,6 +427,16 @@ impl Torrents {
         });
         torrents.read_waiting();
         torrents.schedule();
+        // One that finished as the app closed, before its history entry was made.
+        let unrecorded: Vec<i64> = lock(&torrents.state)
+            .entries
+            .iter()
+            .filter(|entry| entry.state == TorrentState::Finished && entry.history_id.is_none())
+            .map(|entry| entry.id)
+            .collect();
+        for id in unrecorded {
+            torrents.spawn_finishing(id);
+        }
         Ok(torrents)
     }
 
@@ -413,6 +452,8 @@ impl Torrents {
                     reading_since: state.reading.get(&entry.id).map(|reading| reading.since),
                     progress: state.live.get(&entry.id).map(|live| live.progress.clone()),
                     hold: state.holds.get(&entry.id).cloned(),
+                    unpacking: state.unpacking.contains(&entry.id),
+                    unpack_problem: state.unpack_problems.get(&entry.id).cloned(),
                 })
                 .collect()
         };
@@ -467,6 +508,7 @@ impl Torrents {
                     entry.name = contents.name;
                     entry.state = TorrentState::Ready;
                     entry.private = contents.private;
+                    self.tick_left_out(&mut entry);
                 }
                 Err(problem) => {
                     if state
@@ -545,6 +587,7 @@ impl Torrents {
                 state.in_engine.remove(id);
                 state.live.remove(id);
                 state.holds.remove(id);
+                state.unpack_problems.remove(id);
                 self.store.delete(*id)?;
             }
             let (removed, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut state.entries)
@@ -963,6 +1006,7 @@ impl Torrents {
                         entry.add_trackers(&contents.trackers);
                         entry.state = TorrentState::Ready;
                         entry.problem = None;
+                        self.tick_left_out(entry);
                         if entry.origin == Origin::Copied {
                             announce = Some(entry.clone());
                         }
@@ -988,6 +1032,8 @@ impl Torrents {
                 reading_since: None,
                 progress: None,
                 hold: None,
+                unpacking: false,
+                unpack_problem: None,
             }));
         }
         true
@@ -999,8 +1045,16 @@ impl Torrents {
             reading_since,
             progress,
             hold,
+            unpacking,
+            unpack_problem,
         } = shown;
         let video = video_of(&entry);
+        let last_download = video.as_ref().and_then(|video| {
+            self.history
+                .last_download(&video.site, &video.video_id)
+                .ok()
+                .flatten()
+        });
         let destination = video
             .as_ref()
             .map(|video| self.destination(video, entry.rule_id.as_deref()));
@@ -1025,7 +1079,27 @@ impl Torrents {
             hold,
             added_at: entry.added_at,
             finished_at: entry.finished_at,
+            last_download,
+            unpacking,
+            unpack_problem,
             copied: entry.origin == Origin::Copied,
+        }
+    }
+
+    /// A torrent downloaded before ticks only the files its downloads so far left out, as a shared folder's link does
+    /// (`History::left_out_shared_files`); one whose downloads took every file keeps every tick.
+    fn tick_left_out(&self, entry: &mut Entry) {
+        let Some(video) = video_of(entry) else {
+            return;
+        };
+        if let (Ok(Some(left_out)), Some(files)) = (
+            self.history.left_out_shared_files(&video),
+            entry.files.as_mut(),
+        ) {
+            let left_out: HashSet<u32> = left_out.into_iter().collect();
+            for (index, file) in files.iter_mut().enumerate() {
+                file.picked = u32::try_from(index).is_ok_and(|index| left_out.contains(&index));
+            }
         }
     }
 
@@ -1063,6 +1137,8 @@ struct Shown {
     reading_since: Option<i64>,
     progress: Option<TorrentProgress>,
     hold: Option<Hold>,
+    unpacking: bool,
+    unpack_problem: Option<DownloadError>,
 }
 
 /// Files a removed torrent leaves to be deleted, once the list's lock is let go.

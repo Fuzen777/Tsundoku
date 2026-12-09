@@ -2,6 +2,13 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.57 · 2026-12-09
+
+### Added
+
+- **Finished torrents in the history**: a torrent that finishes goes in the history as a download does, with each of its files picked, and counts in the notification for downloads finished. Added again later, it says when it was downloaded before, its Start reads Download Again, and Pick Files marks the files downloaded then, ticking only the others.
+- **A torrent's archives**: once it finishes, the archives among its files are unpacked beside them as Settings → Archives or a rule says, and always kept, whatever Settings → Archives says, since they stay shared from where they are. One that can't be unpacked says why under the torrent.
+
 ## 0.2.56 · 2026-12-09
 
 ### Added

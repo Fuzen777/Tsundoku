@@ -270,6 +270,9 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 - [ ] Start a torrent with Tsundoku's window open → its taskbar button fills with the torrent's progress, as for Downloads, and turns red if it needs attention once started.
 - [ ] With Keep in Tray on, hover the tray icon while it downloads → the tooltip counts it ("1 downloading · 34%"). The tray's Quit asks first while it downloads.
 
+**90. A finished torrent's notification** · 0.2.57 · Claude saw a torrent finish into the history and its archive unpacked beside it in a test copy on this PC, but not the notification, which only shows with the window out of the way
+- [ ] With Tsundoku's window minimized, let a torrent finish → the notification for downloads finished counts it, as it does a download.
+
 ## Waiting and Retrying
 
 **70. 1fichier** · 0.1.114

@@ -149,7 +149,7 @@ fn downloads_v1_hybrid_and_v2_only_torrents_from_a_peer_on_this_pc() {
     for kind in [Kind::V1, Kind::Hybrid, Kind::V2] {
         let source = tempfile::tempdir().unwrap();
         let album = folder_of(source.path(), "Album", &ALBUM);
-        let torrent = make_torrent(&album, kind, PIECE).unwrap();
+        let torrent = make_torrent(&album, kind, PIECE, false).unwrap();
         let read = read_file(&torrent).unwrap();
         assert_eq!(read.v1.is_some(), kind != Kind::V2, "{kind:?}");
         assert_eq!(read.v2.is_some(), kind != Kind::V1, "{kind:?}");
@@ -197,7 +197,7 @@ fn a_file_left_out_is_never_written_and_remove_takes_everything() {
     let files = [("a.bin", 10_000), ("b.bin", 10_000), ("c.bin", 20_000)];
     let source = tempfile::tempdir().unwrap();
     let folder = folder_of(source.path(), "Overlap", &files);
-    let torrent = make_torrent(&folder, Kind::V1, PIECE).unwrap();
+    let torrent = make_torrent(&folder, Kind::V1, PIECE, false).unwrap();
     let (_seeding, peer) = seeder(&torrent, source.path(), None);
 
     let target = tempfile::tempdir().unwrap();
@@ -255,7 +255,7 @@ fn pauses_and_resumes_partway() {
     let files = [("big.bin", 6 * 1024 * 1024)];
     let source = tempfile::tempdir().unwrap();
     let folder = folder_of(source.path(), "Slow", &files);
-    let torrent = make_torrent(&folder, Kind::Hybrid, 64 * 1024).unwrap();
+    let torrent = make_torrent(&folder, Kind::Hybrid, 64 * 1024, false).unwrap();
     // The seeder uploads 1 MB a second, so the download takes a few seconds.
     let (_seeding, peer) = seeder(&torrent, source.path(), Some(1024 * 1024));
 
@@ -308,7 +308,7 @@ fn pauses_and_resumes_partway() {
 fn deletes_the_files_of_a_torrent_it_no_longer_has() {
     let source = tempfile::tempdir().unwrap();
     let album = folder_of(source.path(), "Album", &ALBUM);
-    let torrent = make_torrent(&album, Kind::V2, PIECE).unwrap();
+    let torrent = make_torrent(&album, Kind::V2, PIECE, false).unwrap();
     let (_seeding, peer) = seeder(&torrent, source.path(), None);
 
     let target = tempfile::tempdir().unwrap();
