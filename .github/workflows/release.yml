@@ -56,12 +56,12 @@ jobs:
       - name: Restore libtorrent's binary cache
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}cpkg-cache
+          path: ${{ runner.temp }}\vcpkg-cache
           key: libtorrent-${{ hashFiles('tsundoku/libtorrent/vcpkg/**') }}
 
       - name: Set up libtorrent
         shell: pwsh
-        run: Scripts\Setup-Libtorrent.ps1 -Folder "${{ runner.temp }}cpkg"
+        run: Scripts\Setup-Libtorrent.ps1 -Folder "${{ runner.temp }}\vcpkg"
 
       - name: Check formatting, lint and test
         shell: cmd
