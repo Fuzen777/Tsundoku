@@ -277,6 +277,10 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 - [ ] With Watch Clipboard on and Settings → Adding Links → Download Right Away on, copy Ubuntu's magnet link from 87 → once its file list is read, it starts downloading by itself. Stop it, then Remove and Delete Files under More Actions (it's 2.9 GB).
 - [ ] Do the same with the Clipboard Shortcut (Watch Clipboard off) → it starts too. With Download Right Away off, either only reads it.
 
+**92. Seeding in the tray, and to the internet** · 0.2.61 · Claude tried seeding in a test copy on this PC, to a downloader on the loopback address (the ratio and time rules, Stop and Resume Seeding, a restart, a file gone), but couldn't look at your tray or seed to peers on the internet
+- [ ] With Keep in Tray on and a torrent seeding, hover the tray icon → the tooltip counts it ("1 seeding"). The tray's Quit closes Tsundoku without asking, and the next start shows it Seeding again by itself.
+- [ ] Let a torrent from the internet finish → it says Seeding, its ratio climbing as peers take it, and stops by itself at ratio 1.00 (or after 24 hours), Finished.
+
 ## Waiting and Retrying
 
 **70. 1fichier** · 0.1.114

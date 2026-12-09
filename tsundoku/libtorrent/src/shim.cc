@@ -204,14 +204,18 @@ lt::settings_pack settings_of(SessionSettings const& settings) {
 }
 
 // A download's parameters as the core wants them, from its metadata or its resume data: its folder, run by the core
-// (which decides how many download at once, so never queued or paused by libtorrent, and never left in upload mode by
-// an earlier run), each file wanted by its place among the files that aren't padding, and its trackers besides those
-// it names (a magnet link's).
+// (which decides how many download at once, so never queued or paused by libtorrent), in upload mode only when it's to
+// seed (never left in it by an earlier run), each file wanted by its place among the files that aren't padding, and its
+// trackers besides those it names (a magnet link's).
 void prepare_download(lt::add_torrent_params& params, DownloadParams const& wanted) {
     params.save_path = std::string(wanted.save_path);
     params.flags &= ~lt::torrent_flags::auto_managed;
     params.flags &= ~lt::torrent_flags::paused;
-    params.flags &= ~lt::torrent_flags::upload_mode;
+    if (wanted.upload_only) {
+        params.flags |= lt::torrent_flags::upload_mode;
+    } else {
+        params.flags &= ~lt::torrent_flags::upload_mode;
+    }
     lt::file_storage const& files = params.ti->layout();
     params.file_priorities.assign(static_cast<std::size_t>(files.num_files()), lt::dont_download);
     std::size_t place = 0;

@@ -65,6 +65,8 @@ mod ffi {
         trackers: Vec<String>,
         /// Its resume data from an earlier run, empty for none.
         resume_data: Vec<u8>,
+        /// Uploads only, never downloads (libtorrent's upload mode).
+        upload_only: bool,
     }
 
     struct TrackerState {
@@ -229,6 +231,9 @@ pub struct Download<'a> {
     /// Its resume data from an earlier run (`Session::resume_data`): it goes on from there without checking its files,
     /// unless they changed since (`Status::files_changed`).
     pub resume_data: Option<&'a [u8]>,
+    /// To seed: it uploads what it has and never downloads, so pieces found missing when its files are checked stay
+    /// missing (`Status::done` below `wanted`) rather than being fetched.
+    pub upload_only: bool,
 }
 
 /// A download, as it is now.
@@ -428,6 +433,7 @@ impl Session {
             wanted: download.wanted.to_vec(),
             trackers: download.trackers.to_vec(),
             resume_data: download.resume_data.map(<[u8]>::to_vec).unwrap_or_default(),
+            upload_only: download.upload_only,
         });
         failure(error)
     }

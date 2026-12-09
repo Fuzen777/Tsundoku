@@ -8,6 +8,7 @@ use crate::history::History;
 use crate::room::{DiskSpace, DriveSpace};
 use crate::rules::{ConditionJoin, DestinationSource, FolderRule, MissingValues, RuleCondition};
 use crate::rules::{RuleField, RuleOperator};
+use crate::settings::{SeedUntil, SeedingSettings};
 
 const UBUNTU: &str = "e4f19cf636409b72571766c2ae89c98fc21a109d";
 /// A hybrid torrent's two hashes, and a v2-only torrent's.
@@ -955,6 +956,24 @@ impl Test {
         self.torrent(id).state
     }
 
+    /// Settings → Torrents says not to seed: a torrent complete is Finished at once.
+    fn dont_seed(&self) {
+        self.set_seeding(SeedUntil::NotAtAll, 100, 24 * 60);
+    }
+
+    /// Settings → Torrents' stop rule.
+    fn set_seeding(&self, until: SeedUntil, ratio_hundredths: u32, minutes: u32) {
+        self.settings
+            .update(|settings| {
+                settings.torrents.seeding = SeedingSettings {
+                    until,
+                    ratio_hundredths,
+                    minutes,
+                };
+            })
+            .unwrap();
+    }
+
     /// The folder the catch-all rule gives a torrent: the download folder's "Torrent".
     fn torrent_folder(&self) -> PathBuf {
         self.settings
@@ -968,6 +987,7 @@ impl Test {
 #[test]
 fn start_downloads_into_the_rules_folder_and_stops_once_complete() {
     let test = Test::new();
+    test.dont_seed();
     let id = test.ready(UBUNTU);
     test.torrents.start(id).unwrap();
     let torrent = test.torrent(id);
@@ -1054,6 +1074,7 @@ fn start_downloads_into_the_rules_folder_and_stops_once_complete() {
 #[test]
 fn three_download_at_once_and_the_rest_wait_in_line() {
     let test = Test::new();
+    test.dont_seed();
     let ids: Vec<i64> = (1..=5).map(|number| test.ready(&hash(number))).collect();
     for id in &ids {
         test.torrents.start(*id).unwrap();
@@ -1281,6 +1302,7 @@ fn resume_data_and_counts_are_kept_every_minute_so_a_crash_loses_little() {
 #[test]
 fn a_finished_torrent_keeps_its_resume_data_before_it_leaves_the_engine() {
     let test = Test::new();
+    test.dont_seed();
     let id = test.ready(UBUNTU);
     test.torrents.start(id).unwrap();
     test.engine.set(id, |status| {
@@ -1406,6 +1428,7 @@ fn remove_keeps_its_files_unless_asked_and_undo_brings_it_back_stopped() {
 #[test]
 fn remove_with_files_deletes_those_of_a_torrent_the_engine_no_longer_has() {
     let test = Test::new();
+    test.dont_seed();
     let finished = test.ready(&hash(1));
     test.torrents.start(finished).unwrap();
     test.engine
@@ -1769,6 +1792,7 @@ fn one_the_history_has_waits_to_be_started_whatever_says_so() {
 #[test]
 fn the_details_show_each_files_progress_the_peers_and_the_trackers() {
     let test = Test::new();
+    test.dont_seed();
     let mut contents = holiday(Some(UBUNTU), None);
     contents.files.push(TorrentFile {
         path: "Holiday/photos/sunset.jpg".to_owned(),
@@ -2021,4 +2045,415 @@ fn a_finished_torrents_archives_are_unpacked_beside_them_and_kept() {
     let torrent = test.torrent(id);
     assert!(!torrent.unpacking);
     assert_eq!(torrent.unpack_problem, None);
+}
+
+impl Test {
+    /// A torrent of two files (12 bytes), downloaded and complete at `at`: its ID, seeding or finished as Settings →
+    /// Torrents says.
+    fn complete(&self, hash: &str, at: Instant) -> i64 {
+        let id = self.ready(hash);
+        self.torrents.start(id).unwrap();
+        self.engine.set(id, |status| {
+            status.phase = EnginePhase::Complete;
+            status.done = 12;
+            status.wanted = 12;
+        });
+        self.torrents.tick(at);
+        id
+    }
+
+    fn progress_of(&self, id: i64) -> TorrentProgress {
+        self.torrent(id).progress.unwrap()
+    }
+}
+
+#[test]
+fn a_complete_torrent_is_recorded_at_once_and_seeds_until_its_ratio() {
+    let test = Test::new();
+    let started = Instant::now();
+    let id = test.complete(UBUNTU, started);
+    let seeding = test.torrent(id);
+    assert_eq!(seeding.state, TorrentState::Seeding);
+    assert!(seeding.finished_at.is_some());
+    assert_eq!(
+        lock(&test.engine.calls).as_slice(),
+        [format!("resume data [{id}]")],
+        "it stays in the engine, its resume data kept"
+    );
+    wait_until("it's in the history", || {
+        test.history.last_download(SITE, UBUNTU).unwrap().is_some()
+    });
+    assert_eq!(
+        seeding.progress.unwrap().seeding_target,
+        Some(SeedingTarget::RatioOrTime {
+            ratio_hundredths: 100,
+            seconds_left: 24 * 60 * 60
+        }),
+        "the starting rule: a ratio of 1.0 or 24 hours"
+    );
+    assert_eq!(
+        test.torrents.running_count(),
+        0,
+        "seeding isn't downloading"
+    );
+
+    // 11 bytes of its 12 uploaded: a ratio short of 1.0.
+    test.engine.set(id, |status| {
+        status.uploaded = 11;
+        status.upload_speed = 3;
+    });
+    test.torrents.tick(started + Duration::from_secs(1));
+    assert_eq!(test.state_of(id), TorrentState::Seeding);
+    let progress = test.progress_of(id);
+    assert_eq!((progress.uploaded, progress.upload_speed), (11, 3));
+    assert_eq!(progress.seeded_seconds, 1);
+
+    test.engine.set(id, |status| status.uploaded = 12);
+    test.torrents.tick(started + Duration::from_secs(2));
+    let finished = test.torrent(id);
+    assert_eq!(finished.state, TorrentState::Finished);
+    assert_eq!(finished.progress.unwrap().uploaded, 12);
+    assert_eq!(
+        lock(&test.engine.calls)[1..],
+        [format!("resume data [{id}]"), format!("remove {id}")],
+        "it leaves the engine once its resume data is kept"
+    );
+}
+
+#[test]
+fn seeding_stops_after_its_time_counted_only_while_it_seeds() {
+    let test = Test::new();
+    test.set_seeding(SeedUntil::RatioOrTime, 1000, 1);
+    let started = Instant::now();
+    let id = test.complete(UBUNTU, started);
+    let at = |seconds: u64| started + Duration::from_secs(seconds);
+    test.torrents.tick(at(10));
+    assert_eq!(test.progress_of(id).seeded_seconds, 10);
+    // Checking its files: not seeding meanwhile.
+    test.engine.set(id, |status| {
+        status.phase = EnginePhase::Checking { fraction: 0.5 };
+    });
+    test.torrents.tick(at(20));
+    assert_eq!(test.state_of(id), TorrentState::Seeding);
+    assert_eq!(test.progress_of(id).checked, Some(0.5));
+    test.engine
+        .set(id, |status| status.phase = EnginePhase::Complete);
+    test.torrents.tick(at(30));
+    test.torrents.tick(at(40));
+    assert_eq!(test.progress_of(id).seeded_seconds, 20);
+    // A long gap between two looks (the PC slept) counts 10 seconds at most.
+    test.torrents.tick(at(100));
+    assert_eq!(test.progress_of(id).seeded_seconds, 30);
+    assert_eq!(
+        test.progress_of(id).seeding_target,
+        Some(SeedingTarget::RatioOrTime {
+            ratio_hundredths: 1000,
+            seconds_left: 30
+        })
+    );
+    test.torrents.tick(at(110));
+    test.torrents.tick(at(120));
+    assert_eq!(test.state_of(id), TorrentState::Seeding);
+    test.torrents.tick(at(130));
+    assert_eq!(test.state_of(id), TorrentState::Finished, "a minute seeded");
+    assert_eq!(test.progress_of(id).seeded_seconds, 60);
+}
+
+#[test]
+fn whichever_comes_first_ends_it() {
+    let test = Test::new();
+    test.set_seeding(SeedUntil::RatioOrTime, 50, 60);
+    let started = Instant::now();
+    let id = test.complete(UBUNTU, started);
+    test.engine.set(id, |status| status.uploaded = 6);
+    test.torrents.tick(started + Duration::from_secs(1));
+    assert_eq!(
+        test.state_of(id),
+        TorrentState::Finished,
+        "a ratio of 0.5 long before the hour"
+    );
+}
+
+#[test]
+fn dont_seed_finishes_it_as_soon_as_its_files_are_complete() {
+    let test = Test::new();
+    test.dont_seed();
+    let id = test.complete(UBUNTU, Instant::now());
+    assert_eq!(test.state_of(id), TorrentState::Finished);
+    assert_eq!(
+        lock(&test.engine.calls).as_slice(),
+        [format!("resume data [{id}]"), format!("remove {id}")]
+    );
+    wait_until("it's in the history", || {
+        test.history.last_download(SITE, UBUNTU).unwrap().is_some()
+    });
+}
+
+#[test]
+fn seed_until_stopped_goes_on_until_stop_seeding_and_resume_seeding_seeds_again() {
+    let test = Test::new();
+    test.set_seeding(SeedUntil::Stopped, 100, 1);
+    let started = Instant::now();
+    let id = test.complete(UBUNTU, started);
+    test.engine.set(id, |status| status.uploaded = 100);
+    for second in 1..=20 {
+        test.torrents
+            .tick(started + Duration::from_secs(second * 10));
+    }
+    assert_eq!(test.state_of(id), TorrentState::Seeding);
+    assert_eq!(
+        test.progress_of(id).seeding_target,
+        Some(SeedingTarget::UntilStopped)
+    );
+
+    test.torrents.stop_seeding(id).unwrap();
+    let stopped = test.torrent(id);
+    assert_eq!(stopped.state, TorrentState::Finished);
+    assert_eq!(stopped.progress.unwrap().uploaded, 100);
+    assert!(
+        lock(&test.engine.calls).ends_with(&[
+            format!("pause {id}"),
+            format!("resume data [{id}]"),
+            format!("remove {id}")
+        ]),
+        "{:?}",
+        lock(&test.engine.calls)
+    );
+    assert!(matches!(
+        test.torrents.stop_seeding(id),
+        Err(DownloadError::WrongState)
+    ));
+
+    test.torrents.resume_seeding(id).unwrap();
+    assert_eq!(test.state_of(id), TorrentState::Seeding);
+    let job = lock(&test.engine.started).last().cloned().unwrap();
+    assert!(job.upload_only, "a seed never downloads");
+    assert_eq!(job.resume_data, Some(resume_of(id, 12)), "nothing checked");
+}
+
+#[test]
+fn resume_seeding_once_its_target_is_behind_it_seeds_until_stopped() {
+    let test = Test::new();
+    let started = Instant::now();
+    let id = test.complete(UBUNTU, started);
+    test.engine.set(id, |status| status.uploaded = 30);
+    test.torrents.tick(started + Duration::from_secs(1));
+    assert_eq!(test.state_of(id), TorrentState::Finished, "a ratio of 2.5");
+
+    test.torrents.resume_seeding(id).unwrap();
+    let seeding = test.torrent(id);
+    assert_eq!(seeding.state, TorrentState::Seeding);
+    assert_eq!(
+        seeding.progress.unwrap().seeding_target,
+        Some(SeedingTarget::UntilStopped)
+    );
+    test.engine.set(id, |status| {
+        status.phase = EnginePhase::Complete;
+        status.done = 12;
+        status.wanted = 12;
+        status.uploaded = 50;
+    });
+    test.torrents.tick(started + Duration::from_secs(2));
+    assert_eq!(
+        test.state_of(id),
+        TorrentState::Seeding,
+        "until stopped by hand"
+    );
+    test.torrents.stop_seeding(id).unwrap();
+    // Stopped by hand, it goes back to its rule the next time.
+    let entry_past_target = lock(&test.torrents.state)
+        .entries
+        .iter()
+        .find(|entry| entry.id == id)
+        .unwrap()
+        .seed_past_target;
+    assert!(!entry_past_target);
+}
+
+#[test]
+fn seeding_goes_on_across_a_restart_with_its_counts() {
+    let test = Test::new();
+    test.set_seeding(SeedUntil::RatioOrTime, 1000, 60);
+    let started = Instant::now();
+    let id = test.complete(UBUNTU, started);
+    test.engine.set(id, |status| status.uploaded = 5);
+    test.torrents.tick(started + Duration::from_secs(10));
+    test.torrents.tick(started + Duration::from_secs(20));
+    test.torrents.shut_down();
+    assert!(
+        lock(&test.engine.calls).contains(&format!("pause {id}")),
+        "paused, so nothing changes before its resume data is kept"
+    );
+
+    let started_before = lock(&test.engine.started).len();
+    let reopened = test.reopened();
+    let seeding = reopened.list().into_iter().next().unwrap();
+    assert_eq!(seeding.state, TorrentState::Seeding, "it seeds again");
+    let job = lock(&test.engine.started).last().cloned().unwrap();
+    assert_eq!(lock(&test.engine.started).len(), started_before + 1);
+    assert!(job.upload_only);
+    assert_eq!(job.resume_data, Some(resume_of(id, 12)));
+    let kept = seeding.progress.unwrap();
+    assert_eq!((kept.uploaded, kept.seeded_seconds), (5, 20));
+
+    // The engine's counts start over; the kept ones go on.
+    let later = Instant::now();
+    test.engine.set(id, |status| {
+        status.phase = EnginePhase::Complete;
+        status.done = 12;
+        status.wanted = 12;
+        status.uploaded = 4;
+    });
+    reopened.tick(later);
+    reopened.tick(later + Duration::from_secs(5));
+    let progress = reopened
+        .list()
+        .into_iter()
+        .next()
+        .unwrap()
+        .progress
+        .unwrap();
+    assert_eq!((progress.uploaded, progress.seeded_seconds), (9, 25));
+}
+
+#[test]
+fn torrents_finished_before_seeding_came_stay_finished_and_resume_seeding_checks_them() {
+    let test = Test::new();
+    test.dont_seed();
+    let id = test.complete(UBUNTU, Instant::now());
+    // As a version without seeding left it: finished, with no resume data.
+    test.torrents.shut_down();
+    let resume_file = test
+        .folder
+        .path()
+        .join("torrents")
+        .join(format!("{UBUNTU}.resume"));
+    std::fs::remove_file(&resume_file).unwrap();
+    test.set_seeding(SeedUntil::RatioOrTime, 100, 24 * 60);
+    let started_before = lock(&test.engine.started).len();
+    let reopened = test.reopened();
+    assert_eq!(
+        reopened.list()[0].state,
+        TorrentState::Finished,
+        "nothing seeds by itself after the update"
+    );
+    assert_eq!(lock(&test.engine.started).len(), started_before);
+
+    reopened.resume_seeding(id).unwrap();
+    assert_eq!(reopened.list()[0].state, TorrentState::Seeding);
+    let job = lock(&test.engine.started).last().cloned().unwrap();
+    assert!(job.upload_only);
+    assert_eq!(job.resume_data, None, "the engine checks its files first");
+}
+
+#[test]
+fn seeds_dont_count_among_the_downloads_at_once_nor_for_the_close_question() {
+    let test = Test::new();
+    let started = Instant::now();
+    let ids: Vec<i64> = (1..=4).map(|number| test.ready(&hash(number))).collect();
+    for id in &ids {
+        test.torrents.start(*id).unwrap();
+    }
+    assert_eq!(test.state_of(ids[3]), TorrentState::Waiting);
+    test.engine.set(ids[0], |status| {
+        status.phase = EnginePhase::Complete;
+        status.done = 12;
+        status.wanted = 12;
+    });
+    test.torrents.tick(started);
+    assert_eq!(test.state_of(ids[0]), TorrentState::Seeding);
+    assert_eq!(
+        test.state_of(ids[3]),
+        TorrentState::Downloading,
+        "the next in line starts beside the seed"
+    );
+    assert_eq!(
+        test.torrents.running_count(),
+        3,
+        "the seed isn't asked about"
+    );
+}
+
+#[test]
+fn a_seed_whose_files_went_missing_needs_attention_and_try_again_checks_them() {
+    let test = Test::new();
+    let started = Instant::now();
+    let id = test.complete(UBUNTU, started);
+    assert!(test.metadata_files().contains(&format!("{UBUNTU}.resume")));
+    // Checked again (its files changed), and some of it lacks: uploading only, it never fetches it.
+    test.engine.set(id, |status| {
+        status.phase = EnginePhase::Downloading;
+        status.done = 5;
+        status.files_changed =
+            Some("Holiday/notes.txt: The system cannot find the file specified.".to_owned());
+    });
+    test.torrents.tick(started + Duration::from_secs(1));
+    let missing = test.torrent(id);
+    assert_eq!(missing.state, TorrentState::NeedsAttention);
+    assert_eq!(
+        missing.problem,
+        Some(TorrentError::FilesMissing {
+            detail: "Holiday/notes.txt: The system cannot find the file specified.".to_owned()
+        })
+    );
+    assert!(lock(&test.engine.removed).contains(&(id, false)));
+    assert!(
+        !test.metadata_files().contains(&format!("{UBUNTU}.resume")),
+        "what was kept no longer fits its files"
+    );
+
+    test.torrents.try_again(id).unwrap();
+    assert_eq!(test.state_of(id), TorrentState::Seeding);
+    let job = lock(&test.engine.started).last().cloned().unwrap();
+    assert!(job.upload_only);
+    assert_eq!(job.resume_data, None, "its files are checked");
+
+    // A file it can't read while it seeds: the same.
+    test.engine.set(id, |status| {
+        status.error = Some("file too short (Holiday/notes.txt)".to_owned());
+    });
+    test.torrents.tick(started + Duration::from_secs(2));
+    assert_eq!(
+        test.torrent(id).problem,
+        Some(TorrentError::FilesMissing {
+            detail: "file too short (Holiday/notes.txt)".to_owned()
+        })
+    );
+}
+
+#[test]
+fn a_rule_changed_applies_to_torrents_seeding_now() {
+    let test = Test::new();
+    let started = Instant::now();
+    let id = test.complete(UBUNTU, started);
+    test.engine.set(id, |status| status.uploaded = 6);
+    test.torrents.tick(started + Duration::from_secs(1));
+    assert_eq!(test.state_of(id), TorrentState::Seeding, "a ratio of 0.5");
+    test.set_seeding(SeedUntil::RatioOrTime, 50, 24 * 60);
+    test.torrents.tick(started + Duration::from_secs(2));
+    assert_eq!(test.state_of(id), TorrentState::Finished);
+
+    let other = test.complete(&hash(2), started);
+    assert_eq!(test.state_of(other), TorrentState::Seeding);
+    test.dont_seed();
+    test.torrents.tick(started + Duration::from_secs(3));
+    assert_eq!(
+        test.state_of(other),
+        TorrentState::Finished,
+        "Don't Seed stops a seed that had a target"
+    );
+    // Resumed under Don't Seed, its target is behind it: it seeds until stopped by hand.
+    test.torrents.resume_seeding(other).unwrap();
+    test.torrents.tick(started + Duration::from_secs(4));
+    assert_eq!(test.state_of(other), TorrentState::Seeding);
+}
+
+#[test]
+fn removing_a_seed_stops_it_and_undo_brings_it_back_finished() {
+    let test = Test::new();
+    let id = test.complete(UBUNTU, Instant::now());
+    test.torrents.remove(&[id], false).unwrap();
+    assert!(lock(&test.engine.removed).contains(&(id, false)));
+    test.torrents.restore_removed().unwrap();
+    assert_eq!(test.state_of(id), TorrentState::Finished);
 }

@@ -2,6 +2,20 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.61 · 2026-12-09
+
+### Added
+
+- **Seeding**: a torrent whose files are complete goes in the history at once, with its notification and its archives unpacked, then goes on sharing its files with other peers until it reaches a ratio of 1.0 or has seeded for 24 hours, whichever comes first, and is Finished then. Its row says Seeding, with its ratio, its upload speed, its peers and when it stops ("stops at ratio 1.00 or in 23:59:12"), and the sidebar's Seeding filter lists those seeding. Seeds don't count among the 3 torrents downloading at once.
+- **Stop Seeding and Resume Seeding** on a torrent's row: stopped by hand, it's Finished; resumed, it seeds until its target, or until stopped again when its target is already behind it. Torrents finished before this version stay Finished, and Resume Seeding works on them while their files are where they were.
+- **Seeding across restarts**: seeding goes on while the window is hidden. Closing the window and the tray's Quit don't ask because of it, and the next start seeds again by itself, its ratio and its time seeding kept.
+- **A seed's files gone**: one whose files went missing or changed stops seeding and says so under it, without downloading them again; Try Again checks them and seeds again.
+- **In the tray**: the tooltip counts the torrents seeding ("2 seeding"); the taskbar's bar leaves them out.
+
+### Changed
+
+- **A torrent's ratio** is what it uploaded over the size of its files picked, rather than over what it downloaded, so one whose files were there already has one too.
+
 ## 0.2.60 · 2026-12-09
 
 ### Added

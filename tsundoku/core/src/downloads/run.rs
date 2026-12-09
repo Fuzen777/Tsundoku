@@ -1,7 +1,8 @@
 //! The current run: the downloads started since the queue and the torrents last went from idle to busy, until each has
 //! ended. Its overall progress fills Tsundoku's taskbar button, and the tray icon's tooltip sums it up. A torrent counts
-//! as a download: waiting in line, running (checking or downloading), stopped, done once finished, failed once it needs
-//! attention after it started.
+//! as a download: waiting in line, running (checking or downloading), stopped, done once its files are complete (seeding
+//! or finished), failed once it needs attention after it started. Seeding isn't downloading: the run leaves seeds out,
+//! and the tooltip counts them apart.
 
 use std::collections::BTreeMap;
 
@@ -18,6 +19,8 @@ pub struct QueueRun {
     members: BTreeMap<i64, Member>,
     /// The torrents in the run, by their own IDs.
     torrents: BTreeMap<i64, Member>,
+    /// How many torrents seed now, in the run or not.
+    seeding: usize,
 }
 
 #[derive(Debug)]
@@ -136,7 +139,7 @@ fn run_state(torrent: &Torrent) -> Option<QueueState> {
         TorrentState::Waiting => Some(QueueState::Waiting),
         TorrentState::Checking | TorrentState::Downloading => Some(QueueState::Running),
         TorrentState::Stopped => Some(QueueState::Stopped),
-        TorrentState::Finished => Some(QueueState::Done),
+        TorrentState::Seeding | TorrentState::Finished => Some(QueueState::Done),
         TorrentState::NeedsAttention if torrent.download_folder.is_some() => {
             Some(QueueState::Failed)
         }
@@ -190,6 +193,10 @@ impl QueueRun {
     /// unless it finished, and one that needs attention once started has failed.
     pub fn update_torrents(&mut self, torrents: &[Torrent]) -> Vec<RunEvent> {
         let mut events = Vec::new();
+        self.seeding = torrents
+            .iter()
+            .filter(|torrent| torrent.state == TorrentState::Seeding)
+            .count();
         self.torrents.retain(|id, member| {
             member.state == QueueState::Done
                 || torrents
@@ -270,6 +277,7 @@ impl QueueRun {
             failed: count(QueueState::Failed),
             done: count(QueueState::Done),
             percent: self.overall().map(|done| (done * 100.0).floor() as u64),
+            seeding: self.seeding,
         }
     }
 
@@ -312,6 +320,8 @@ pub struct RunSummary {
     pub done: usize,
     /// From 0 to 100; `None` while nothing is known, such as while every download is still starting.
     pub percent: Option<u64>,
+    /// The torrents seeding, apart from the run: the taskbar leaves them out, the tooltip counts them.
+    pub seeding: usize,
 }
 
 /// What Tsundoku's taskbar button shows.
@@ -348,10 +358,10 @@ impl RunSummary {
         }
     }
 
-    /// The tray icon's tooltip, such as "3 downloading · 45% · 1 failed", leaving out what's zero. `None` with no run,
-    /// for the app's name.
+    /// The tray icon's tooltip, such as "3 downloading · 45% · 1 failed · 2 seeding", leaving out what's zero. `None`
+    /// with no run and nothing seeding, for the app's name.
     pub fn tooltip(&self) -> Option<String> {
-        if self.is_empty() {
+        if self.is_empty() && self.seeding == 0 {
             return None;
         }
         let counted = |count: usize, what: &str| (count > 0).then(|| format!("{count} {what}"));
@@ -363,6 +373,7 @@ impl RunSummary {
                 .filter(|percent| *percent > 0)
                 .map(|percent| format!("{percent}%")),
             counted(self.failed, "failed"),
+            counted(self.seeding, "seeding"),
         ]
         .into_iter()
         .flatten()
@@ -561,6 +572,8 @@ mod tests {
                 uploaded: 0,
                 seconds_left: None,
                 stalled: false,
+                seeded_seconds: 0,
+                seeding_target: None,
             }),
             hold: None,
             added_at: 0,
@@ -641,6 +654,41 @@ mod tests {
             })
         );
         assert_eq!(run.summary(), RunSummary::default());
+    }
+
+    #[test]
+    fn a_seed_is_done_in_the_run_and_counted_apart() {
+        let mut run = QueueRun::default();
+        run.update_torrents(&[torrent(1, TorrentState::Downloading, 100, 400)]);
+        // Its files complete, it seeds: done in the run, which ends.
+        let events = run.update_torrents(&[torrent(1, TorrentState::Seeding, 400, 400)]);
+        assert_eq!(
+            events,
+            [RunEvent::Ended {
+                finished: 1,
+                failed: 0
+            }]
+        );
+        let summary = run.summary();
+        assert_eq!(summary.seeding, 1);
+        assert_eq!(
+            summary.taskbar(),
+            TaskbarProgress::Hidden,
+            "seeding isn't downloading"
+        );
+        assert_eq!(summary.tooltip().as_deref(), Some("1 seeding"));
+
+        // A seed beside a download: the run is the download's alone.
+        run.update_torrents(&[
+            torrent(1, TorrentState::Seeding, 400, 400),
+            torrent(2, TorrentState::Downloading, 100, 400),
+            torrent(3, TorrentState::Seeding, 400, 400),
+        ]);
+        assert_eq!(
+            run.summary().tooltip().as_deref(),
+            Some("1 downloading · 25% · 2 seeding")
+        );
+        assert_eq!(run.summary().taskbar(), TaskbarProgress::Normal(25));
     }
 
     #[test]

@@ -551,6 +551,8 @@ function torrentProgressStandIn(
     uploaded: 0,
     secondsLeft: null,
     stalled: false,
+    seededSeconds: 0,
+    seedingTarget: null,
     ...fields,
   }
 }

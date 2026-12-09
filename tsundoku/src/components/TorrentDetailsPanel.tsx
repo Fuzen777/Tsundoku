@@ -5,7 +5,7 @@ import { describeDownloadError } from "../errors"
 import { formatBytes, formatSpeed, joinDetails } from "../format"
 import { useTorrentDetails } from "../queries"
 import { strings } from "../strings"
-import { fileProgressText, peersBySpeed, torrentRuns, torrentTitle, trackerAnswerText } from "../torrents"
+import { fileProgressText, peersBySpeed, torrentStreams, torrentTitle, trackerAnswerText } from "../torrents"
 import { Card } from "./Card"
 import { IconButton } from "./IconButton"
 import { StatusMessage } from "./StatusMessage"
@@ -16,7 +16,7 @@ import { StatusMessage } from "./StatusMessage"
  * answer. Read again every second while it runs.
  */
 export function TorrentDetailsPanel({ torrent, onHide }: { torrent: Torrent; onHide: () => void }) {
-  const running = torrentRuns(torrent)
+  const running = torrentStreams(torrent)
   const { data: details, error } = useTorrentDetails(torrent.id, running)
   const text = strings.torrents.details
   const folder = torrent.downloadFolder ?? torrent.folder ?? torrent.destination?.folder ?? null

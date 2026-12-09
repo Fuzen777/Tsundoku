@@ -1,6 +1,7 @@
 import type { AddedTorrents } from "./bindings/AddedTorrents"
 import type { Torrent } from "./bindings/Torrent"
 import type { PeerStatus } from "./bindings/PeerStatus"
+import type { SeedingTarget } from "./bindings/SeedingTarget"
 import type { TorrentFileProgress } from "./bindings/TorrentFileProgress"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { TrackerAnswer } from "./bindings/TrackerAnswer"
@@ -40,9 +41,26 @@ export function hasStarted(torrent: Torrent): boolean {
   return torrent.downloadFolder !== null
 }
 
-/** Whether the engine runs a torrent now (checking its files or downloading), so its progress streams. */
+/** Whether the engine downloads a torrent now (checking its files or downloading): the close question counts it. */
 export function torrentRuns(torrent: Torrent): boolean {
   return torrent.state === "checking" || torrent.state === "downloading"
+}
+
+/** Whether the engine runs a torrent now, downloading or seeding, so its progress streams. */
+export function torrentStreams(torrent: Torrent): boolean {
+  return torrentRuns(torrent) || torrent.state === "seeding"
+}
+
+/** Why its files were checked again when it started, while it says so: not once it stopped seeding because they're
+ * missing, which says it already. */
+export function filesChangedNotice(torrent: Torrent): string | null {
+  if (torrent.problem?.kind === "filesMissing") return null
+  return torrent.filesChanged
+}
+
+/** Whether Resume Seeding applies: a finished torrent, whose files are in its folder. */
+export function canResumeSeeding(torrent: Torrent): boolean {
+  return torrent.state === "finished" && hasStarted(torrent)
 }
 
 /** Whether Stop applies: a torrent running, or waiting in line. */
@@ -60,6 +78,7 @@ export function canTryAgain(torrent: Torrent): boolean {
       return torrent.link !== null || hasStarted(torrent)
     case "trackerRefused":
     case "download":
+    case "filesMissing":
       return hasStarted(torrent)
     default:
       return false
@@ -79,6 +98,8 @@ export function torrentStage(torrent: Torrent, progress: TorrentProgress | null)
       return progress?.stalled ? stages.stalled : stages.downloading
     case "stopped":
       return stages.stopped
+    case "seeding":
+      return (progress?.checked ?? null) === null ? stages.seeding : stages.checking
     case "finished":
       return torrent.unpacking ? stages.unpacking : stages.finished
     default:
@@ -86,10 +107,22 @@ export function torrentStage(torrent: Torrent, progress: TorrentProgress | null)
   }
 }
 
-/** What it uploaded over what it downloaded, as "0.25"; null before it downloaded anything. */
+/** What it uploaded in all over the size of its files picked, as "0.25", so a torrent whose files were already there
+ * has one too; null without a size. */
 export function formatRatio(progress: TorrentProgress): string | null {
-  if (progress.downloaded <= 0) return null
-  return (progress.uploaded / progress.downloaded).toFixed(2)
+  if (progress.wanted <= 0) return null
+  return (progress.uploaded / progress.wanted).toFixed(2)
+}
+
+/** While a torrent seeds: when it stops, "stops at ratio 1.00 or in 23:59:12" or "until stopped". */
+export function seedingTargetText(target: SeedingTarget): string {
+  const text = strings.torrents
+  switch (target.kind) {
+    case "ratioOrTime":
+      return text.stopsAt((target.ratioHundredths / 100).toFixed(2), formatDuration(target.secondsLeft))
+    case "untilStopped":
+      return text.untilStopped
+  }
 }
 
 /** How far its bar is filled, from 0 to 1: the files picked downloaded, or how far they're checked while the engine
@@ -111,6 +144,14 @@ export function torrentDetails(torrent: Torrent, progress: TorrentProgress | nul
   switch (torrent.state) {
     case "finished":
       return [formatBytes(progress.wanted), ratioShown]
+    case "seeding":
+      if (progress.checked !== null) return [text.checked(Math.floor(progress.checked * 100))]
+      return [
+        ratioShown,
+        text.uploadSpeed(formatSpeed(progress.uploadSpeed)),
+        text.peers(progress.peers, progress.seeds),
+        progress.seedingTarget === null ? null : seedingTargetText(progress.seedingTarget),
+      ]
     case "checking":
       return [progress.checked === null ? null : text.checked(Math.floor(progress.checked * 100)), done]
     case "downloading":
@@ -141,11 +182,12 @@ export function addedTogether(first: AddedTorrents, second: AddedTorrents): Adde
 
 export const NOTHING_ADDED: AddedTorrents = { added: 0, alreadyHere: 0 }
 
-/** The Torrents view's filters, in the sidebar's order. Seeding joins them once torrents seed. */
+/** The Torrents view's filters, in the sidebar's order. */
 export const TORRENT_FILTERS = [
   "all",
   "ready",
   "downloading",
+  "seeding",
   "active",
   "stalled",
   "stopped",
@@ -159,9 +201,9 @@ export function isTorrentFilter(id: string): id is TorrentFilter {
   return (TORRENT_FILTERS as readonly string[]).includes(id)
 }
 
-/** Whether a torrent fits a filter, by its latest progress for Active (data moving now) and Stalled (running, nothing
- * moved for a minute). Downloading is every torrent started and not stopped, finished or failed: waiting in line,
- * checking its files or downloading. */
+/** Whether a torrent fits a filter, by its latest progress for Active (data moving now, either way, downloading or
+ * seeding) and Stalled (running, nothing moved for a minute). Downloading is every torrent started and not stopped,
+ * seeding, finished or failed: waiting in line, checking its files or downloading. */
 export function fitsFilter(torrent: Torrent, progress: TorrentProgress | null, filter: TorrentFilter): boolean {
   switch (filter) {
     case "all":
@@ -170,8 +212,10 @@ export function fitsFilter(torrent: Torrent, progress: TorrentProgress | null, f
       return torrent.state === "ready"
     case "downloading":
       return torrent.state === "waiting" || torrentRuns(torrent)
+    case "seeding":
+      return torrent.state === "seeding"
     case "active":
-      return torrentRuns(torrent) && progress !== null && (progress.downloadSpeed > 0 || progress.uploadSpeed > 0)
+      return torrentStreams(torrent) && progress !== null && (progress.downloadSpeed > 0 || progress.uploadSpeed > 0)
     case "stalled":
       return torrent.state === "downloading" && progress?.stalled === true
     case "stopped":

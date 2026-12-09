@@ -16,11 +16,13 @@ import {
   confirmWithUser,
   removeTorrents,
   restoreRemovedTorrents,
+  resumeSeeding,
   resumeTorrent,
   setTorrentFolder,
   setTorrentRule,
   setTorrentSharedFiles,
   startTorrent,
+  stopSeeding,
   stopTorrent,
   tryTorrentAgain,
 } from "../api"
@@ -51,8 +53,10 @@ import { onAControl } from "../queueItems"
 import { strings } from "../strings"
 import {
   TORRENT_FILTERS,
+  canResumeSeeding,
   canStop,
   canTryAgain,
+  filesChangedNotice,
   filterCounts,
   fitsFilter,
   hasStarted,
@@ -172,6 +176,7 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
   const destination = torrent.destination ?? undefined
   const stage = torrentStage(torrent, progress)
   const hold = torrent.state === "waiting" ? torrent.hold : null
+  const filesChanged = filesChangedNotice(torrent)
 
   const act = (action: () => Promise<unknown>) => {
     setActionError(null)
@@ -249,9 +254,7 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
           />
         )}
         {hold && <StatusMessage tone="neutral" message={describeHold(hold)} />}
-        {torrent.filesChanged && (
-          <StatusMessage tone="warning" message={strings.torrents.filesChanged} detail={torrent.filesChanged} />
-        )}
+        {filesChanged && <StatusMessage tone="warning" message={strings.torrents.filesChanged} detail={filesChanged} />}
         {torrent.state === "needsAttention" && torrent.problem && (
           <StatusMessage tone="danger" {...describeTorrentError(torrent.problem)} />
         )}
@@ -289,6 +292,22 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
             icon={Play}
             variant="secondary"
             onClick={() => act(() => resumeTorrent(torrent.id))}
+          />
+        )}
+        {torrent.state === "seeding" && (
+          <IconButton
+            label={strings.torrents.stopSeeding}
+            icon={CircleStop}
+            variant="secondary"
+            onClick={() => act(() => stopSeeding(torrent.id))}
+          />
+        )}
+        {canResumeSeeding(torrent) && (
+          <IconButton
+            label={strings.torrents.resumeSeeding}
+            icon={Play}
+            variant="secondary"
+            onClick={() => act(() => resumeSeeding(torrent.id))}
           />
         )}
         {canTryAgain(torrent) && (

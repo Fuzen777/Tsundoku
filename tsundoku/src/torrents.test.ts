@@ -6,9 +6,11 @@ import { strings } from "./strings"
 import {
   addedMessage,
   addedTogether,
+  canResumeSeeding,
   canStop,
   canTryAgain,
   fileProgressText,
+  filesChangedNotice,
   filterCounts,
   fitsFilter,
   formatRatio,
@@ -16,10 +18,13 @@ import {
   trackerAnswerText,
   picksFiles,
   readingStatus,
+  seedingTargetText,
   torrentContents,
   torrentDetails,
   torrentFraction,
+  torrentRuns,
   torrentStage,
+  torrentStreams,
   torrentTitle,
 } from "./torrents"
 
@@ -71,6 +76,8 @@ function progress(fields: Partial<TorrentProgress> = {}): TorrentProgress {
     uploaded: 100 * MB,
     secondsLeft: null,
     stalled: false,
+    seededSeconds: 0,
+    seedingTarget: null,
     ...fields,
   }
 }
@@ -180,18 +187,62 @@ describe("a started torrent's row", () => {
       text.downloadSpeed("2.0 MB/s"),
       text.uploadSpeed("512.0 KB/s"),
       text.peers(12, 3),
-      text.ratio("0.25"),
+      text.ratio("0.08"),
       text.timeLeft("7:30"),
     ])
-    expect(torrentDetails(started("stopped"), progress())).toEqual([text.progress("300.0 MB", "1.2 GB"), text.ratio("0.25")])
-    expect(torrentDetails(started("finished"), progress({ done: 1200 * MB }))).toEqual(["1.2 GB", text.ratio("0.25")])
+    expect(torrentDetails(started("stopped"), progress())).toEqual([text.progress("300.0 MB", "1.2 GB"), text.ratio("0.08")])
+    expect(torrentDetails(started("finished"), progress({ done: 1200 * MB }))).toEqual(["1.2 GB", text.ratio("0.08")])
     expect(torrentDetails(started("checking"), progress({ checked: 0.426 }))[0]).toBe(text.checked(42))
     expect(torrentDetails(torrent({ state: "ready" }), null)).toEqual([])
   })
 
-  it("has no ratio before anything came", () => {
-    expect(formatRatio(progress({ downloaded: 0, uploaded: 0 }))).toBeNull()
-    expect(formatRatio(progress({ downloaded: 100, uploaded: 150 }))).toBe("1.50")
+  it("has a ratio of what it uploaded over the size of its files, whatever it downloaded", () => {
+    expect(formatRatio(progress({ wanted: 0, done: 0 }))).toBeNull()
+    expect(formatRatio(progress({ wanted: 100, downloaded: 100, uploaded: 150 }))).toBe("1.50")
+    expect(formatRatio(progress({ downloaded: 0, uploaded: 300 * MB })), "its files were there already").toBe("0.25")
+  })
+
+  it("says Seeding, with its ratio, upload speed, peers and when it stops", () => {
+    const text = strings.torrents
+    const seeding = started("seeding")
+    const seedingProgress = progress({
+      done: 1200 * MB,
+      uploaded: 600 * MB,
+      uploadSpeed: 1024 * 1024,
+      peers: 4,
+      seedingTarget: { kind: "ratioOrTime", ratioHundredths: 100, secondsLeft: 3661 },
+    })
+    expect(torrentStage(seeding, seedingProgress)).toBe(text.stages.seeding)
+    expect(torrentDetails(seeding, seedingProgress)).toEqual([
+      text.ratio("0.50"),
+      text.uploadSpeed("1.0 MB/s"),
+      text.peers(4, 0),
+      text.stopsAt("1.00", "1:01:01"),
+    ])
+    expect(seedingTargetText({ kind: "untilStopped" })).toBe(text.untilStopped)
+    // Its files checked again: that's what it does.
+    expect(torrentStage(seeding, progress({ checked: 0.3 }))).toBe(text.stages.checking)
+    expect(torrentDetails(seeding, progress({ checked: 0.3 }))).toEqual([text.checked(30)])
+  })
+
+  it("says its files changed, unless it stopped seeding because they're missing", () => {
+    const changed = "notes.txt: another size than it had"
+    expect(filesChangedNotice(started("downloading", { filesChanged: changed }))).toBe(changed)
+    expect(
+      filesChangedNotice(
+        started("needsAttention", { filesChanged: changed, problem: { kind: "filesMissing", detail: changed } }),
+      ),
+    ).toBeNull()
+  })
+
+  it("offers Stop Seeding while it seeds, and Resume Seeding once finished", () => {
+    expect(canResumeSeeding(started("finished"))).toBe(true)
+    expect(canResumeSeeding(started("seeding"))).toBe(false)
+    expect(canResumeSeeding(torrent({ state: "finished" })), "never started here").toBe(false)
+    expect(canStop(started("seeding")), "Stop Seeding, not Stop").toBe(false)
+    expect(torrentRuns(started("seeding")), "the close question doesn't ask").toBe(false)
+    expect(torrentStreams(started("seeding"))).toBe(true)
+    expect(canTryAgain(started("needsAttention", { problem: { kind: "filesMissing", detail: "gone" } }))).toBe(true)
   })
 
   it("fills its bar with what's done, or checked while checking", () => {
@@ -233,6 +284,8 @@ describe("the filters", () => {
     [started("downloading", { id: 7 }), progress()],
     [started("stopped", { id: 8 }), progress()],
     [started("finished", { id: 9 }), progress()],
+    [started("seeding", { id: 12 }), progress({ uploadSpeed: 2000 })],
+    [started("seeding", { id: 13 }), progress()],
     [started("needsAttention", { id: 10, problem: { kind: "download", detail: "disk full" } }), progress()],
     [torrent({ id: 11, state: "needsAttention", problem: { kind: "noPeers", seconds: 180 } }), null],
   ]
@@ -241,10 +294,11 @@ describe("the filters", () => {
   it("sort each torrent by its state, and by its progress for Active and Stalled", () => {
     const ids = (filter: Parameters<typeof fitsFilter>[2]) =>
       list.filter(([each, value]) => fitsFilter(each, value, filter)).map(([each]) => each.id)
-    expect(ids("all")).toHaveLength(11)
+    expect(ids("all")).toHaveLength(13)
     expect(ids("ready")).toEqual([2])
     expect(ids("downloading")).toEqual([3, 4, 5, 6, 7])
-    expect(ids("active")).toEqual([5])
+    expect(ids("seeding")).toEqual([12, 13])
+    expect(ids("active")).toEqual([5, 12])
     expect(ids("stalled")).toEqual([6])
     expect(ids("stopped")).toEqual([8])
     expect(ids("finished")).toEqual([9])
@@ -257,10 +311,11 @@ describe("the filters", () => {
       (each) => progressById.get(each.id) ?? null,
     )
     expect(counts).toEqual({
-      all: 11,
+      all: 13,
       ready: 1,
       downloading: 5,
-      active: 1,
+      seeding: 2,
+      active: 2,
       stalled: 1,
       stopped: 1,
       finished: 1,

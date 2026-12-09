@@ -12,6 +12,9 @@
 //! What the engine says of it when it stops, finishes or the app closes, and every minute while it runs, is kept
 //! beside its metadata (its resume data), so the next time it goes on from there without its files checked again.
 //!
+//! Once its files are complete it's recorded in the history at once, and seeds until a stop rule of Settings →
+//! Torrents ends it (`seeding`): Finished then.
+//!
 //! The engine is behind `TorrentEngine` (`engine`): the app answers it with libtorrent (the `tsundoku-libtorrent`
 //! crate), tests with a fake. `links` reads magnet links without it.
 
@@ -19,6 +22,7 @@ mod downloading;
 mod engine;
 mod finishing;
 pub mod links;
+mod seeding;
 mod store;
 
 use std::collections::{HashMap, HashSet};
@@ -40,6 +44,7 @@ pub use self::engine::{
     TorrentEngine, TorrentError, TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
 };
 use self::links::MagnetLink;
+pub use self::seeding::SeedingTarget;
 use self::store::TorrentStore;
 use crate::cancel::CancelToken;
 use crate::change_notices::{self, ChangeNotices};
@@ -87,16 +92,26 @@ pub enum TorrentState {
     Downloading,
     /// Stopped by the user, or downloading when the app closed. What it downloaded is kept; Resume goes on.
     Stopped,
-    /// Every file picked is downloaded. It stops then.
+    /// Every file picked is downloaded, and it shares them with other peers until a stop rule of Settings → Torrents
+    /// ends it, or it's stopped by hand. It doesn't count among the torrents downloading at once. Seeding when the app
+    /// closes, it seeds again at the next start.
+    Seeding,
+    /// Every file picked is downloaded, and it doesn't seed: it never did, its stop rule ended it, or it was stopped by
+    /// hand (Resume Seeding then).
     Finished,
     /// Its files couldn't be read, or its download stopped on an error: `Torrent::problem` says why.
     NeedsAttention,
 }
 
 impl TorrentState {
-    /// Whether the engine runs it now.
+    /// Whether the engine downloads it now: one of the torrents downloading at once, which the close question counts.
     pub fn is_running(self) -> bool {
         matches!(self, Self::Checking | Self::Downloading)
+    }
+
+    /// Whether the engine runs it now, downloading or seeding, so the core follows it.
+    pub fn runs_in_engine(self) -> bool {
+        self.is_running() || self == Self::Seeding
     }
 }
 
@@ -239,6 +254,10 @@ struct Entry {
     history_id: Option<i64>,
     /// Start was pressed while its file list was read: it starts once read.
     start_when_read: bool,
+    /// How long it seeded, over all its runs, counted only while it seeds, in milliseconds.
+    seeding_ms: u64,
+    /// Resume Seeding was pressed once its stop rule's target was behind it: it seeds until stopped by hand.
+    seed_past_target: bool,
 }
 
 impl Entry {
@@ -267,6 +286,8 @@ impl Entry {
             finished_at: None,
             history_id: None,
             start_when_read: false,
+            seeding_ms: 0,
+            seed_past_target: false,
         }
     }
 
@@ -446,11 +467,15 @@ impl Torrents {
         });
         torrents.read_waiting();
         torrents.schedule();
+        torrents.seed_again();
         // One that finished as the app closed, before its history entry was made.
         let unrecorded: Vec<i64> = lock(&torrents.state)
             .entries
             .iter()
-            .filter(|entry| entry.state == TorrentState::Finished && entry.history_id.is_none())
+            .filter(|entry| {
+                matches!(entry.state, TorrentState::Finished | TorrentState::Seeding)
+                    && entry.history_id.is_none()
+            })
             .map(|entry| entry.id)
             .collect();
         for id in unrecorded {
@@ -738,6 +763,11 @@ impl Torrents {
                     entry.state = TorrentState::Stopped;
                     entry.queued_at = None;
                 }
+                // Removed while it seeded: it stopped seeding, as Remove does.
+                if entry.state == TorrentState::Seeding {
+                    entry.state = TorrentState::Finished;
+                    entry.seed_past_target = false;
+                }
                 if let Err(error) = self.store.insert(&entry) {
                     first_error.get_or_insert(error);
                     continue;
@@ -758,10 +788,18 @@ impl Torrents {
         first_error.map_or(Ok(restored), Err)
     }
 
-    /// Try Again, for a magnet link whose peers didn't answer or whose read failed (its file list is read again), or
-    /// for a download that stopped on an error or a tracker's refusal (it goes back in line, and on from where it
-    /// was).
+    /// Try Again, for a magnet link whose peers didn't answer or whose read failed (its file list is read again), for
+    /// a download that stopped on an error or a tracker's refusal (it goes back in line, and on from where it was), or
+    /// for a torrent that stopped seeding because its files went missing (it seeds again, its files checked first).
     pub fn try_again(&self, id: i64) -> Result<(), DownloadError> {
+        let files_missing = lock(&self.state).entries.iter().any(|entry| {
+            entry.id == id
+                && entry.state == TorrentState::NeedsAttention
+                && matches!(entry.problem, Some(TorrentError::FilesMissing { .. }))
+        });
+        if files_missing {
+            return self.seed(id, TorrentState::NeedsAttention);
+        }
         let started;
         {
             let mut state = lock(&self.state);

@@ -358,6 +358,8 @@ export function describeTorrentError(error: TorrentError): ErrorDescription {
       return { message: text.download, detail: error.detail }
     case "filesNotDeleted":
       return { message: text.filesNotDeleted, detail: error.detail }
+    case "filesMissing":
+      return { message: text.filesMissing, detail: error.detail }
   }
 }
 

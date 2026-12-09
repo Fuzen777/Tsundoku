@@ -22,7 +22,7 @@ import { createLiveStore } from "./liveStore"
 import { changeListArrangements } from "./queries"
 import { combinedFraction } from "./queueSources"
 import { strings } from "./strings"
-import { torrentRuns } from "./torrents"
+import { torrentRuns, torrentStreams } from "./torrents"
 import { checkFoundItems } from "./watchedSources"
 
 /*
@@ -99,9 +99,9 @@ export function trackQueue(queryClient: QueryClient): void {
       void queryClient.invalidateQueries({ queryKey: queryKeys.leftOutSharedFiles })
     }
     recordedTorrents = recorded
-    // A torrent no longer running keeps the progress it has in the list, without speeds.
+    // A torrent no longer downloading or seeding keeps the progress it has in the list, without speeds.
     for (const torrent of torrents) {
-      if (!torrentRuns(torrent)) torrentProgress.delete(torrent.id)
+      if (!torrentStreams(torrent)) torrentProgress.delete(torrent.id)
     }
   })
   void onTorrentProgress((list) => {
@@ -175,10 +175,10 @@ export function useCombinedProgress(items: readonly QueueItem[]): number {
   )
 }
 
-/** A torrent's latest progress: every second while it runs, else what the list has kept of it. */
+/** A torrent's latest progress: every second while it downloads or seeds, else what the list has kept of it. */
 export function useTorrentProgress(torrent: Torrent): TorrentProgress | null {
   const live = torrentProgress.useValue(torrent.id)
-  return torrentRuns(torrent) ? (live ?? torrent.progress) : torrent.progress
+  return torrentStreams(torrent) ? (live ?? torrent.progress) : torrent.progress
 }
 
 /** A value worked out from every torrent's latest progress (`useTorrentProgress`'s), re-rendering only when it changes:

@@ -100,6 +100,7 @@ fn seeder(torrent: &[u8], parent: &Path, upload_limit: Option<u64>) -> (Session,
             wanted: &wanted,
             trackers: &[],
             resume_data: None,
+            upload_only: false,
         })
         .expect("seeding starts");
     wait_for(
@@ -148,6 +149,7 @@ fn start_resuming(
             wanted,
             trackers: &[],
             resume_data,
+            upload_only: false,
         })
         .expect("the download starts");
 }
@@ -601,4 +603,104 @@ fn a_paused_download_taken_out_starts_again_at_once_from_its_resume_data() {
     println!("{phases:?} {now:?}");
     assert!(now.files_changed.is_some(), "{now:?}");
     assert!(now.done <= 1024 * 1024, "what's left of it: {now:?}");
+}
+
+/// Starts `torrent` in `folder` to seed, uploading only, from its resume data when given.
+fn start_seeding(
+    session: &Session,
+    key: i64,
+    torrent: &[u8],
+    folder: &Path,
+    resume_data: Option<&[u8]>,
+) {
+    let wanted = vec![true; read_file(torrent).unwrap().files.len()];
+    session
+        .start(&Download {
+            key,
+            metadata: torrent,
+            folder,
+            wanted: &wanted,
+            trackers: &[],
+            resume_data,
+            upload_only: true,
+        })
+        .expect("seeding starts");
+}
+
+/// The address a session listens on, on the loopback address.
+fn address_of(session: &Session) -> SocketAddr {
+    let mut port = None;
+    wait_for("it listens", Duration::from_secs(10), || {
+        port = session.listen_port();
+        port.is_some()
+    });
+    SocketAddr::from((Ipv4Addr::LOCALHOST, port.unwrap()))
+}
+
+#[test]
+fn a_finished_torrent_seeds_again_from_its_resume_data_and_its_uploads_add_up() {
+    let size = 3 * 1024 * 1024;
+    let source = tempfile::tempdir().unwrap();
+    let folder = folder_of(source.path(), "Shared", &[("big.bin", size)]);
+    let torrent = make_torrent(&folder, Kind::Hybrid, 256 * 1024, false).unwrap();
+    // Finished in a first session, as a download would: its resume data kept.
+    let (first, _) = seeder(&torrent, source.path(), None);
+    let resume = first.resume_data(&[1], false);
+    first.close();
+
+    // Seeding again in a new session, uploading only, without a check.
+    let seeding = local_session(None);
+    start_seeding(&seeding, 1, &torrent, source.path(), Some(&resume[0].1));
+    let (phases, _, now) = phases_for(&seeding, 1, 1);
+    assert!(!phases.contains(&"Checking".to_owned()), "{phases:?}");
+    assert_eq!(now.phase, Phase::Complete);
+    let peer = address_of(&seeding);
+
+    let target = tempfile::tempdir().unwrap();
+    let downloading = local_session(None);
+    start_downloading(&downloading, 2, &torrent, target.path(), &[true], peer);
+    wait_for("the downloader has it all", Duration::from_secs(60), || {
+        status(&downloading, 2).phase == Phase::Complete
+    });
+    assert_eq!(
+        fs::read(target.path().join("Shared").join("big.bin")).unwrap(),
+        contents(1, size)
+    );
+    // libtorrent counts its uploads a moment later.
+    wait_for("its uploads are counted", Duration::from_secs(10), || {
+        status(&seeding, 1).uploaded >= size as u64
+    });
+    let seeded = status(&seeding, 1);
+    let downloaded = status(&downloading, 2).downloaded;
+    println!(
+        "uploaded {} of {size}, downloaded {downloaded}",
+        seeded.uploaded
+    );
+    assert!(
+        seeded.uploaded >= downloaded && seeded.uploaded <= size as u64 + 64 * 1024,
+        "{seeded:?}, {downloaded} downloaded"
+    );
+    assert_eq!(seeded.downloaded, 0, "a seed downloads nothing");
+}
+
+#[test]
+fn a_seed_whose_file_went_missing_never_downloads_it() {
+    let source = tempfile::tempdir().unwrap();
+    let album = folder_of(source.path(), "Album", &ALBUM);
+    let torrent = make_torrent(&album, Kind::V1, PIECE, false).unwrap();
+    // A peer that has it all, connected to the seed.
+    let (_other, peer) = seeder(&torrent, source.path(), None);
+
+    let copy = tempfile::tempdir().unwrap();
+    let copied = folder_of(copy.path(), "Album", &ALBUM);
+    fs::remove_file(copied.join("02 Theme.flac")).unwrap();
+    let seeding = local_session(None);
+    start_seeding(&seeding, 1, &torrent, copy.path(), None);
+    seeding.connect_peer(1, peer);
+    let (phases, _, now) = phases_for(&seeding, 1, 3);
+    println!("{phases:?} {now:?}");
+    assert_eq!(now.phase, Phase::Downloading, "it lacks some: {phases:?}");
+    assert!(now.done < now.wanted, "{now:?}");
+    assert_eq!(now.downloaded, 0, "nothing fetched");
+    assert!(!copied.join("02 Theme.flac").exists());
 }

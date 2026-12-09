@@ -1,4 +1,5 @@
-//! Finishing a torrent, once every file picked is downloaded: its history entry, as a shared folder's (its files picked
+//! Finishing a torrent, once every file picked is downloaded, whether it seeds or not: its history entry, as a shared
+//! folder's (its files picked
 //! with their full paths, and their paths in the torrent, which Downloaded Before and the ticks of a torrent added again
 //! go by), then its archives unpacked beside them as Settings → Archives or a rule says, and kept whatever Settings
 //! says, since seeding needs every file where the engine wrote it. It runs on a thread of its own; one that finished
@@ -55,7 +56,10 @@ impl Torrents {
         let Some(entry) = lock(&self.state)
             .entries
             .iter()
-            .find(|entry| entry.id == id && entry.state == TorrentState::Finished)
+            .find(|entry| {
+                entry.id == id
+                    && matches!(entry.state, TorrentState::Finished | TorrentState::Seeding)
+            })
             .cloned()
         else {
             return;

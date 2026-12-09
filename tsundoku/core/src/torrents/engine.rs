@@ -124,6 +124,9 @@ pub struct TorrentJob {
     pub trackers: Vec<String>,
     /// What the engine said of it when it last ran (`TorrentEngine::resume_data`), kept beside its metadata.
     pub resume_data: Option<Vec<u8>>,
+    /// To seed only: it uploads and never downloads, so one whose files went missing meanwhile is checked and says so
+    /// rather than download them again.
+    pub upload_only: bool,
 }
 
 /// A torrent the engine has, as it is now.
@@ -286,6 +289,10 @@ pub enum TorrentError {
     /// Remove with its files couldn't delete some of them: a file open in another app, say.
     #[error("couldn't delete its files: {detail}")]
     FilesNotDeleted { detail: String },
+    /// Its files went missing or changed while it seeded, or before it seeded again, so it stopped seeding: what the
+    /// engine found.
+    #[error("its files are missing or changed, so it stopped seeding: {detail}")]
+    FilesMissing { detail: String },
 }
 
 impl TorrentError {
@@ -297,6 +304,7 @@ impl TorrentError {
                 | Self::Engine { .. }
                 | Self::TrackerRefused { .. }
                 | Self::Download { .. }
+                | Self::FilesMissing { .. }
         )
     }
 }

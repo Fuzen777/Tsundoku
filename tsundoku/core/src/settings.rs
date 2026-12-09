@@ -51,14 +51,53 @@ pub struct Settings {
     pub last_run_version: Option<String>,
 }
 
-/// The torrent engine's own settings. Most come in a later step; until then it runs with
-/// `torrents::EngineSettings::starting`.
+/// The torrents' own settings: when seeding stops. The engine's network settings come in a later step; until then it
+/// runs with `torrents::EngineSettings::starting`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TorrentSettings {
     /// The port peers reach the engine on: picked the first time the engine is used and kept, so a port forwarded to
     /// it by hand stays right.
     pub port: Option<u16>,
+    /// How long a torrent whose files are complete goes on sharing them.
+    pub seeding: SeedingSettings,
+}
+
+/// When a torrent whose files are complete stops sharing them. A change applies to the torrents seeding now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct SeedingSettings {
+    pub until: SeedUntil,
+    /// The ratio it stops at, what it uploaded over the size of its files, in hundredths: 100 for 1.00.
+    pub ratio_hundredths: u32,
+    /// How long it seeds at most, in minutes, counted only while it seeds.
+    pub minutes: u32,
+}
+
+impl Default for SeedingSettings {
+    /// The plan's starting values, which Fuzen agreed to: a ratio of 1.0 or 24 hours, whichever comes first.
+    fn default() -> Self {
+        Self {
+            until: SeedUntil::RatioOrTime,
+            ratio_hundredths: 100,
+            minutes: 24 * 60,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SeedUntil {
+    /// Until it reaches the ratio, or has seeded for the time, whichever comes first.
+    #[default]
+    RatioOrTime,
+    /// Until it's stopped by hand.
+    Stopped,
+    /// Not at all: it stops as soon as its files are complete. While downloading, it still shares what it has, as
+    /// every torrent does.
+    NotAtAll,
 }
 
 impl Settings {

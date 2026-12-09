@@ -280,6 +280,11 @@ const MIGRATIONS: &[&str] = &[
     // 30: `start_when_read`, Start pressed while a magnet link's file list was read (torrents): it starts once read.
     // `origin` gains 3, sent by the clipboard shortcut.
     "ALTER TABLE torrents ADD COLUMN start_when_read INTEGER NOT NULL DEFAULT 0;",
+    // 31: torrents seed (torrents/seeding.rs). `seeding_time` how long it seeded over all its runs (milliseconds,
+    // counted only while it seeds), `seed_past_target` Resume Seeding pressed once its target was behind it: it seeds
+    // until stopped by hand. `state` gains "seeding", which seeds again at the next start.
+    "ALTER TABLE torrents ADD COLUMN seeding_time INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE torrents ADD COLUMN seed_past_target INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub struct Database {

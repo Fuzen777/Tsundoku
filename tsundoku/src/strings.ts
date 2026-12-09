@@ -242,12 +242,15 @@ export const strings = {
     downloadAgain: "Download Again",
     stop: "Stop",
     resume: "Resume",
+    stopSeeding: "Stop Seeding",
+    resumeSeeding: "Resume Seeding",
     moreActions: "More Actions",
     /** The sidebar's filters (`TorrentFilter`). Active: data moving now; Stalled: running, nothing moved for a minute. */
     filters: {
       all: "All",
       ready: "Ready",
       downloading: "Downloading",
+      seeding: "Seeding",
       active: "Active",
       stalled: "Stalled",
       stopped: "Stopped",
@@ -292,6 +295,7 @@ export const strings = {
       downloading: "Downloading",
       stalled: "Stalled",
       stopped: "Stopped",
+      seeding: "Seeding",
       finished: "Finished",
     },
     /** How far a torrent's files picked are downloaded: "1.2 GB of 2.9 GB". */
@@ -302,8 +306,11 @@ export const strings = {
     uploadSpeed: (speed: string) => `↑ ${speed}`,
     peers: (count: number, seeds: number) =>
       `${count.toLocaleString()} ${count === 1 ? "peer" : "peers"}${seeds > 0 ? ` (${seeds.toLocaleString()} complete)` : ""}`,
-    /** What it uploaded over what it downloaded. */
+    /** What it uploaded over the size of its files picked. */
     ratio: (ratio: string) => `ratio ${ratio}`,
+    /** While it seeds: when it stops, whichever comes first. */
+    stopsAt: (ratio: string, time: string) => `stops at ratio ${ratio} or in ${time}`,
+    untilStopped: "until stopped",
     timeLeft: (time: string) => `${time} left`,
     /** Why a torrent needs attention (`TorrentError`). */
     problems: {
@@ -317,6 +324,7 @@ export const strings = {
       trackerRefused: (tracker: string) => `${tracker} refused this torrent, and no peer came from anywhere else.`,
       download: "Its download stopped on an error. Try again once it's dealt with.",
       filesNotDeleted: "Some of its files couldn't be deleted. Close any app using them, then delete them yourself.",
+      filesMissing: "Its files are missing or changed, so it stopped seeding. Put them back, then try again.",
     },
   },
   queue: {

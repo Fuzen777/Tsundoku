@@ -103,6 +103,7 @@ impl TorrentEngine for Libtorrent {
                 wanted: &job.wanted,
                 trackers: &job.trackers,
                 resume_data: job.resume_data.as_deref(),
+                upload_only: job.upload_only,
             })
             .map_err(|detail| TorrentError::Download { detail })
     }

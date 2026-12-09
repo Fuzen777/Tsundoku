@@ -146,6 +146,20 @@ pub fn resume_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), Download
     torrents.resume(id)
 }
 
+/// Stop Seeding, for a torrent seeding: it's Finished, its resume data kept, which the engine is waited for off the
+/// window's thread.
+#[tauri::command]
+pub async fn stop_seeding(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || torrents.stop_seeding(id)).await
+}
+
+/// Resume Seeding, for a finished torrent: it seeds until its target, or until stopped if that's behind it.
+#[tauri::command]
+pub fn resume_seeding(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
+    torrents.resume_seeding(id)
+}
+
 /// Undo for the last removal.
 #[tauri::command]
 pub fn restore_removed_torrents(torrents: TorrentList<'_>) -> Result<(), DownloadError> {

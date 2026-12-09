@@ -1028,6 +1028,18 @@ export async function resumeTorrent(id: number): Promise<void> {
   await invoke("resume_torrent", { id })
 }
 
+/** Stop Seeding, for a torrent seeding: it's Finished, with Resume Seeding. Rejects with a DownloadError. */
+export async function stopSeeding(id: number): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("stop_seeding", { id })
+}
+
+/** Resume Seeding, for a finished torrent whose files are in its folder. Rejects with a DownloadError. */
+export async function resumeSeeding(id: number): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("resume_seeding", { id })
+}
+
 /** Undo for the last removal: its torrents go back as they were, unless they're here again by another way. */
 export async function restoreRemovedTorrents(): Promise<void> {
   if (!isTauri()) return outsideTauri()
