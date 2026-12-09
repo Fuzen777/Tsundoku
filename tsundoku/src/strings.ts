@@ -1898,6 +1898,27 @@ export const strings = {
     chooseFolder: "Choose Folder…",
     useDefaultFolder: "Use Default",
     defaultFolder: (path: string) => `The default: ${path}`,
+    torrents: "Torrents",
+    seeding: "Seeding",
+    /** When a torrent whose files are complete stops sharing them (`SeedUntil`). */
+    seedUntilChoices: {
+      ratioOrTime: { label: "Until a Ratio or a Time", detail: "It stops at whichever comes first." },
+      stopped: { label: "Until Stopped", detail: "It seeds until you stop it on its row." },
+      notAtAll: {
+        label: "Don't Seed",
+        detail:
+          "It stops as soon as its files are complete. While it downloads, a torrent still shares the pieces it has, as every torrent does.",
+      },
+    },
+    seedRatio: "Ratio",
+    seedHours: "Hours",
+    seedingHint: "The ratio is what a torrent uploaded over the size of its files. A change applies to the torrents seeding now.",
+    uploadLimit: "Upload Speed Limit",
+    uploadLimitHint: "For every torrent together, in KB/s. Leave it empty for no limit.",
+    uploadLimitPlaceholder: "No Limit",
+    kilobytesPerSecond: "KB/s",
+    /** A ratio, a time or a limit that isn't a number above 0. */
+    notANumberAboveZero: "Enter a number above 0.",
     archives: "Archives",
     unpackArchives: "Unpack Archives After Downloading",
     unpackArchivesHint:

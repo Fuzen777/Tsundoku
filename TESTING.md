@@ -281,6 +281,9 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 - [ ] With Keep in Tray on and a torrent seeding, hover the tray icon → the tooltip counts it ("1 seeding"). The tray's Quit closes Tsundoku without asking, and the next start shows it Seeding again by itself.
 - [ ] Let a torrent from the internet finish → it says Seeding, its ratio climbing as peers take it, and stops by itself at ratio 1.00 (or after 24 hours), Finished.
 
+**93. The upload speed limit** · 0.2.62 · Claude tried Settings → Torrents in a test copy on this PC (both themes, a wrong value, a rule change ending a seed at once, the limit saved), but the limit leaves peers on the local network out, so it couldn't be seen on this PC alone
+- [ ] Set Settings → Torrents → Upload Speed Limit to 100 while a torrent downloads or seeds with peers on the internet → its ↑ speed settles around 100 KB/s within a few seconds, and goes back up once the field is emptied.
+
 ## Waiting and Retrying
 
 **70. 1fichier** · 0.1.114

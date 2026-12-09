@@ -288,6 +288,7 @@ fn a_magnet_read_asks_nobody_when_stopped_or_refused() {
         download_limit: None,
         upload_limit: None,
         require_encryption: false,
+        limit_local_peers: false,
     })
     .expect("a session");
     let started = Instant::now();

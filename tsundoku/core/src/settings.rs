@@ -51,8 +51,8 @@ pub struct Settings {
     pub last_run_version: Option<String>,
 }
 
-/// The torrents' own settings: when seeding stops. The engine's network settings come in a later step; until then it
-/// runs with `torrents::EngineSettings::starting`.
+/// The torrents' own settings (Settings → Torrents): when seeding stops, and the upload speed limit. The engine's network
+/// settings come in a later step; until then it runs with `torrents::EngineSettings::starting`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TorrentSettings {
@@ -61,6 +61,40 @@ pub struct TorrentSettings {
     pub port: Option<u16>,
     /// How long a torrent whose files are complete goes on sharing them.
     pub seeding: SeedingSettings,
+    /// In bytes a second, for every torrent together; `None` for no limit.
+    pub upload_limit: Option<u64>,
+}
+
+impl TorrentSettings {
+    /// What Settings → Torrents shows.
+    pub fn options(&self) -> TorrentOptions {
+        TorrentOptions {
+            seeding: self.seeding.clone(),
+            upload_limit: self.upload_limit,
+        }
+    }
+
+    /// Takes what Settings → Torrents saves, keeping the rest (the port): a ratio and a time of at least one hundredth
+    /// and one minute, and a limit of 0 as none.
+    pub fn apply(&mut self, options: TorrentOptions) {
+        self.seeding = SeedingSettings {
+            until: options.seeding.until,
+            ratio_hundredths: options.seeding.ratio_hundredths.max(1),
+            minutes: options.seeding.minutes.max(1),
+        };
+        self.upload_limit = options.upload_limit.filter(|limit| *limit > 0);
+    }
+}
+
+/// Settings → Torrents, as the UI reads and saves it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TorrentOptions {
+    pub seeding: SeedingSettings,
+    /// In bytes a second, for every torrent together; `None` for no limit.
+    #[ts(type = "number | null")]
+    pub upload_limit: Option<u64>,
 }
 
 /// When a torrent whose files are complete stops sharing them. A change applies to the torrents seeding now.

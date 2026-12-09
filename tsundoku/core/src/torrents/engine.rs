@@ -20,8 +20,12 @@ pub const DOWNLOADS_AT_ONCE: usize = 3;
 /// What reads a torrent's files, from a .torrent file's bytes or from a magnet link's peers, and downloads them.
 pub trait TorrentEngine: Send + Sync {
     /// The settings its session starts with, given before the first read or download. A session already running
-    /// keeps its own.
+    /// keeps its own, but for the upload limit (`set_upload_limit`).
     fn configure(&self, settings: &EngineSettings);
+
+    /// The upload speed limit for every torrent together, in bytes a second (`None` for none): at once for a session
+    /// running, and for one started later.
+    fn set_upload_limit(&self, limit: Option<u64>);
 
     /// What a .torrent file holds, read from its bytes without the network.
     fn read_file(&self, bytes: &[u8]) -> Result<TorrentContents, TorrentError>;

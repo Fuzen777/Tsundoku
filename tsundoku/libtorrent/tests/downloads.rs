@@ -14,7 +14,8 @@ use tsundoku_libtorrent::{
 
 const PIECE: u32 = 16 * 1024;
 
-/// A session on this PC only: the loopback address, no DHT, no local discovery, no port forwarding.
+/// A session on this PC only: the loopback address, no DHT, no local discovery, no port forwarding, its speed limits
+/// holding on the loopback address too.
 fn local_session(upload_limit: Option<u64>) -> Session {
     Session::new(&Settings {
         listen_interfaces: "127.0.0.1:0".to_owned(),
@@ -24,6 +25,7 @@ fn local_session(upload_limit: Option<u64>) -> Session {
         download_limit: None,
         upload_limit,
         require_encryption: false,
+        limit_local_peers: true,
     })
     .expect("a session")
 }
@@ -322,7 +324,11 @@ fn pauses_and_resumes_partway() {
     assert!(paused.done < paused.wanted, "{paused:?}");
     thread::sleep(Duration::from_secs(2));
     let later = status(&session, 5);
-    assert_eq!(later.download_rate, 0, "nothing moves while paused");
+    assert_eq!(
+        (later.done, later.downloaded),
+        (paused.done, paused.downloaded),
+        "nothing moves while paused"
+    );
     assert_eq!(later.peers, 0, "its peers are let go");
 
     session.resume(5);
@@ -395,9 +401,14 @@ fn a_download_stopped_partway_goes_on_from_its_resume_data_without_a_check() {
     let target = tempfile::tempdir().unwrap();
     let first = local_session(None);
     start_downloading(&first, 4, &torrent, target.path(), &[true], peer);
-    wait_for("a third is downloaded", Duration::from_secs(30), || {
-        status(&first, 4).done >= size as u64 / 3
-    });
+    wait_for(
+        "a third is downloaded, in the middle of a piece",
+        Duration::from_secs(30),
+        || {
+            let done = status(&first, 4).done;
+            done >= size as u64 / 3 && !done.is_multiple_of(u64::from(BIG_PIECE))
+        },
+    );
     first.pause(4);
     wait_for("it's paused", Duration::from_secs(10), || {
         status(&first, 4).phase == Phase::Paused
@@ -425,9 +436,8 @@ fn a_download_stopped_partway_goes_on_from_its_resume_data_without_a_check() {
 
     // The next start: nothing is checked, and it has all it had, the blocks of the pieces it was in the middle of
     // included (its resume data names the seeder, which it connects to again by itself).
-    assert_ne!(
-        stopped.done % u64::from(BIG_PIECE),
-        0,
+    assert!(
+        !stopped.done.is_multiple_of(u64::from(BIG_PIECE)),
         "stopped in the middle of a piece"
     );
     let second = local_session(None);
@@ -703,4 +713,31 @@ fn a_seed_whose_file_went_missing_never_downloads_it() {
     assert!(now.done < now.wanted, "{now:?}");
     assert_eq!(now.downloaded, 0, "nothing fetched");
     assert!(!copied.join("02 Theme.flac").exists());
+}
+
+#[test]
+fn the_upload_limit_changes_while_it_seeds() {
+    let size = 4 * 1024 * 1024;
+    let source = tempfile::tempdir().unwrap();
+    let folder = folder_of(source.path(), "Limited", &[("big.bin", size)]);
+    let torrent = make_torrent(&folder, Kind::V1, 256 * 1024, false).unwrap();
+    let (seeding, peer) = seeder(&torrent, source.path(), None);
+    // 256 KB a second from now on, for every download together.
+    seeding.set_upload_limit(Some(256 * 1024));
+
+    let target = tempfile::tempdir().unwrap();
+    let downloading = local_session(None);
+    start_downloading(&downloading, 2, &torrent, target.path(), &[true], peer);
+    thread::sleep(Duration::from_secs(4));
+    let limited = status(&downloading, 2);
+    println!("after 4 s at 256 KB/s: {} of {size}", limited.done);
+    assert!(
+        limited.done < size as u64 / 2,
+        "held to the limit: {limited:?}"
+    );
+
+    seeding.set_upload_limit(None);
+    wait_for("the rest comes at once", Duration::from_secs(10), || {
+        status(&downloading, 2).phase == Phase::Complete
+    });
 }

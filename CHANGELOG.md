@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.62 · 2026-12-09
+
+### Added
+
+- **Settings → Torrents**: a section of its own, in the sidebar's list too. Seeding is Until a Ratio or a Time (a ratio of 1.00 or 24 hours to start with, whichever comes first), Until Stopped, or Don't Seed, which stops a torrent as soon as its files are complete. A change applies to the torrents seeding now. Upload Speed Limit, in KB/s, for every torrent together, applies at once.
+
 ## 0.2.61 · 2026-12-09
 
 ### Added

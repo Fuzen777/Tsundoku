@@ -8,7 +8,7 @@ use crate::history::History;
 use crate::room::{DiskSpace, DriveSpace};
 use crate::rules::{ConditionJoin, DestinationSource, FolderRule, MissingValues, RuleCondition};
 use crate::rules::{RuleField, RuleOperator};
-use crate::settings::{SeedUntil, SeedingSettings};
+use crate::settings::{SeedUntil, SeedingSettings, TorrentOptions};
 
 const UBUNTU: &str = "e4f19cf636409b72571766c2ae89c98fc21a109d";
 /// A hybrid torrent's two hashes, and a v2-only torrent's.
@@ -76,6 +76,8 @@ struct FakeEngine {
     peers: Mutex<HashMap<i64, Vec<PeerStatus>>>,
     /// Pauses, removals and asks for resume data, in order: "pause 1", "resume data [1, 2] changed only", "remove 1".
     calls: Mutex<Vec<String>>,
+    /// The upload limits it was given while it ran, each time.
+    upload_limits: Mutex<Vec<Option<u64>>>,
 }
 
 impl FakeEngine {
@@ -109,6 +111,10 @@ impl FakeEngine {
 impl TorrentEngine for FakeEngine {
     fn configure(&self, settings: &EngineSettings) {
         lock(&self.configured).push(settings.clone());
+    }
+
+    fn set_upload_limit(&self, limit: Option<u64>) {
+        lock(&self.upload_limits).push(limit);
     }
 
     fn read_file(&self, bytes: &[u8]) -> Result<TorrentContents, TorrentError> {
@@ -2456,4 +2462,61 @@ fn removing_a_seed_stops_it_and_undo_brings_it_back_finished() {
     assert!(lock(&test.engine.removed).contains(&(id, false)));
     test.torrents.restore_removed().unwrap();
     assert_eq!(test.state_of(id), TorrentState::Finished);
+}
+
+#[test]
+fn settings_are_kept_and_applied_at_once() {
+    let test = Test::new();
+    let options = test.torrents.options();
+    assert_eq!(
+        options,
+        TorrentOptions {
+            seeding: SeedingSettings::default(),
+            upload_limit: None
+        },
+        "a ratio of 1.0 or 24 hours, and no limit, to start with"
+    );
+    let saved = test
+        .torrents
+        .save_options(TorrentOptions {
+            seeding: SeedingSettings {
+                until: SeedUntil::Stopped,
+                ratio_hundredths: 0,
+                minutes: 0,
+            },
+            upload_limit: Some(512 * 1024),
+        })
+        .unwrap();
+    assert_eq!(
+        (saved.seeding.ratio_hundredths, saved.seeding.minutes),
+        (1, 1),
+        "a ratio and a time above nothing"
+    );
+    assert_eq!(
+        lock(&test.engine.upload_limits).as_slice(),
+        [Some(512 * 1024)],
+        "the engine's limit changes at once"
+    );
+    let kept = test.settings.get().torrents;
+    assert_eq!(kept.upload_limit, Some(512 * 1024));
+    assert_eq!(kept.seeding.until, SeedUntil::Stopped);
+
+    // The limit is the engine's from its start, the port kept beside it.
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    let configured = lock(&test.engine.configured).last().cloned().unwrap();
+    assert_eq!(configured.upload_limit, Some(512 * 1024));
+    assert_eq!(Some(configured.port), test.settings.get().torrents.port);
+
+    test.torrents
+        .save_options(TorrentOptions {
+            seeding: SeedingSettings::default(),
+            upload_limit: Some(0),
+        })
+        .unwrap();
+    assert_eq!(
+        lock(&test.engine.upload_limits).last(),
+        Some(&None),
+        "0 is no limit"
+    );
 }

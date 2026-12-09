@@ -21,6 +21,7 @@
 #include <libtorrent/create_torrent.hpp>
 #include <libtorrent/download_priority.hpp>
 #include <libtorrent/error_code.hpp>
+#include <libtorrent/ip_filter.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/peer_info.hpp>
@@ -427,6 +428,16 @@ struct Session::State {
 
 Session::Session(SessionSettings const& settings) : state(std::make_unique<State>()) {
     state->session = std::make_unique<lt::session>(lt::session_params(settings_of(settings)));
+    // libtorrent puts peers on the local network (the loopback address included) in a class of their own, which the
+    // speed limits leave out; here every address is in the global class the limits hold for.
+    if (settings.limit_local_peers) {
+        lt::ip_filter every_address;
+        std::uint32_t const global = 1u << static_cast<std::uint32_t>(lt::session::global_peer_class_id);
+        every_address.add_rule(lt::make_address("0.0.0.0"), lt::make_address("255.255.255.255"), global);
+        every_address.add_rule(lt::make_address("::"), lt::make_address("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"),
+                               global);
+        state->session->set_peer_class_filter(every_address);
+    }
 }
 
 Session::~Session() { close(); }
@@ -862,6 +873,18 @@ rust::Vec<ResumeData> Session::save_resume_data(rust::Slice<const std::int64_t> 
         // The answers gathered so far are all there are.
     }
     return answers;
+}
+
+void Session::set_upload_limit(std::uint64_t bytes) const {
+    try {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (!state->session) return;
+        lt::settings_pack pack;
+        pack.set_int(lt::settings_pack::upload_rate_limit, rate_limit(bytes));
+        state->session->apply_settings(std::move(pack));
+    } catch (std::exception const&) {
+        // A session that's ending keeps the limit it had.
+    }
 }
 
 std::uint16_t Session::listen_port() const {

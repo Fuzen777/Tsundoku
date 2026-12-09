@@ -264,6 +264,49 @@ export function trackerAnswerText(answer: TrackerAnswer): string {
   }
 }
 
+/** A ratio in hundredths as Settings → Torrents shows it: "1.00". */
+export function ratioField(hundredths: number): string {
+  return (hundredths / 100).toFixed(2)
+}
+
+/** A ratio typed in Settings → Torrents ("1.5", or "1,5" as French keyboards type it), in hundredths; null for anything
+ * but a number above 0. */
+export function parseRatioField(text: string): number | null {
+  const value = numberTyped(text)
+  return value === null ? null : Math.max(1, Math.round(value * 100))
+}
+
+/** A time in minutes as Settings → Torrents shows it, in hours: "24", "0.5". */
+export function hoursField(minutes: number): string {
+  return String(Math.round((minutes / 60) * 100) / 100)
+}
+
+/** Hours typed in Settings → Torrents, in minutes (a test can type 0.05 for 3); null for anything but a number above 0. */
+export function parseHoursField(text: string): number | null {
+  const value = numberTyped(text)
+  return value === null ? null : Math.max(1, Math.round(value * 60))
+}
+
+/** An upload limit in bytes a second as Settings → Torrents shows it, in KB/s, empty for none. */
+export function uploadLimitField(bytes: number | null): string {
+  return bytes === null ? "" : String(Math.round(bytes / 1024))
+}
+
+/** An upload limit typed in Settings → Torrents, in KB/s: its bytes a second, `none` when empty or 0, or null for
+ * anything else. */
+export function parseUploadLimitField(text: string): number | "none" | null {
+  if (text.trim() === "" || Number(text.trim()) === 0) return "none"
+  const value = numberTyped(text)
+  return value === null ? null : Math.round(value * 1024)
+}
+
+/** A number above 0 typed with a point or a comma; null for anything else. */
+function numberTyped(text: string): number | null {
+  const trimmed = text.trim().replace(",", ".")
+  const value = trimmed === "" ? Number.NaN : Number(trimmed)
+  return Number.isFinite(value) && value > 0 ? value : null
+}
+
 /** The peers, the fastest first. */
 export function peersBySpeed(peers: readonly PeerStatus[]): PeerStatus[] {
   return [...peers].sort(

@@ -28,6 +28,7 @@ import { ShortcutsSection } from "./settings/ShortcutsSection"
 import { SupportedSitesSection } from "./settings/SupportedSitesSection"
 import { SignInsSection } from "./settings/SignInsSection"
 import { ToolsSection } from "./settings/ToolsSection"
+import { TorrentsSection } from "./settings/TorrentsSection"
 import { WatchedSection } from "./settings/WatchedSection"
 
 /** Settings' sections as the sidebar lists them under Settings. */
@@ -74,6 +75,7 @@ export function SettingsView({ place = null }: { place?: SettingsTarget | null }
 /** What each of Settings' sections shows; their order and titles are `SETTINGS_SECTIONS`'. */
 const SECTION_CONTENTS: Record<SettingsSectionId, () => ReactNode> = {
   "settings-downloads": DownloadsSection,
+  "settings-torrents": TorrentsSection,
   "settings-archives": ArchivesSection,
   "settings-passwords": PasswordsSection,
   "settings-adding": AddingSection,

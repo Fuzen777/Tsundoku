@@ -54,6 +54,7 @@ mod ffi {
         download_limit: u64,
         upload_limit: u64,
         require_encryption: bool,
+        limit_local_peers: bool,
     }
 
     struct DownloadParams {
@@ -144,6 +145,7 @@ mod ffi {
         fn file_progress(self: &Session, key: i64) -> FileProgress;
         fn download_peers(self: &Session, key: i64) -> Vec<PeerState>;
         fn save_resume_data(self: &Session, keys: &[i64], changed_only: bool) -> Vec<ResumeData>;
+        fn set_upload_limit(self: &Session, bytes: u64);
         fn listen_port(self: &Session) -> u16;
         fn connect_peer(self: &Session, key: i64, address: &str, port: u16);
         fn close(self: &Session);
@@ -207,6 +209,9 @@ pub struct Settings {
     pub download_limit: Option<u64>,
     pub upload_limit: Option<u64>,
     pub require_encryption: bool,
+    /// Whether the speed limits hold for peers on the local network too. libtorrent leaves them out, and so does the
+    /// app; tests on the loopback address need them in.
+    pub limit_local_peers: bool,
 }
 
 impl Settings {
@@ -365,6 +370,7 @@ impl Session {
             download_limit: settings.download_limit.unwrap_or(0),
             upload_limit: settings.upload_limit.unwrap_or(0),
             require_encryption: settings.require_encryption,
+            limit_local_peers: settings.limit_local_peers,
         });
         if inner.is_null() {
             return Err("libtorrent's session couldn't start".to_owned());
@@ -503,6 +509,11 @@ impl Session {
             .into_iter()
             .map(|answer| (answer.key, answer.bytes))
             .collect()
+    }
+
+    /// The upload speed limit for every download together, in bytes a second (`None` for none), from now on.
+    pub fn set_upload_limit(&self, limit: Option<u64>) {
+        self.session().set_upload_limit(limit.unwrap_or(0));
     }
 
     /// The port it listens on, `None` until it does.

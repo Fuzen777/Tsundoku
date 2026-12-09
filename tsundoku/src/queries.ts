@@ -26,6 +26,7 @@ import {
   getDownloadFiles,
   getDownloadLog,
   getDownloadOptions,
+  getTorrentOptions,
   getPastPasswordCount,
   getLeftOutFiles,
   getLeftOutSharedFiles,
@@ -63,6 +64,7 @@ import {
   saveBackgroundOptions,
   saveDebugLogMode,
   saveDownloadOptions,
+  saveTorrentOptions,
   saveListArrangements,
   savePickerLayouts,
   saveWatchedOptions,
@@ -77,7 +79,6 @@ import type { AppearanceSettings } from "./bindings/AppearanceSettings"
 import type { BackgroundSettings } from "./bindings/BackgroundSettings"
 import type { DebugLogMode } from "./bindings/DebugLogMode"
 import type { Destination } from "./bindings/Destination"
-import type { DownloadSettings } from "./bindings/DownloadSettings"
 import type { FolderFrom } from "./bindings/FolderFrom"
 import type { HistoryArrangement } from "./bindings/HistoryArrangement"
 import type { HistoryQuery } from "./bindings/HistoryQuery"
@@ -582,14 +583,30 @@ export function usePastPasswordCount() {
 /** Saves download options as they change (Settings → Downloads, Archives, Passwords, Posts of Images, Pacing,
  * Cookies), with the error if it failed. Each place shows its own error. `save` answers whether it saved. */
 export function useSaveDownloadOptions() {
-  const queryClient = useQueryClient()
   const { data: options } = useDownloadOptions()
+  return useSavedOptions(queryKeys.downloadOptions, options, saveDownloadOptions)
+}
+
+/** Settings → Torrents, saved as it changes, as Settings → Downloads' options are. */
+export function useSaveTorrentOptions() {
+  const { data: options } = useQuery({ queryKey: queryKeys.torrentOptions, queryFn: getTorrentOptions, staleTime: Infinity })
+  return useSavedOptions(queryKeys.torrentOptions, options, saveTorrentOptions)
+}
+
+/** Options read into `queryKey`, saved whole with the changes given (`write` answering what it kept), with the error
+ * of the last save. `save` answers whether it saved. */
+function useSavedOptions<Options extends object>(
+  queryKey: readonly string[],
+  options: Options | undefined,
+  write: (options: Options) => Promise<Options>,
+) {
+  const queryClient = useQueryClient()
   const [error, setError] = useState<ErrorDescription | null>(null)
-  const save = async (changes: Partial<DownloadSettings>) => {
+  const save = async (changes: Partial<Options>) => {
     if (!options) return false
     setError(null)
     try {
-      queryClient.setQueryData(queryKeys.downloadOptions, await saveDownloadOptions({ ...options, ...changes }))
+      queryClient.setQueryData(queryKey, await write({ ...options, ...changes }))
       return true
     } catch (caught) {
       setError(describeDownloadError(caught))

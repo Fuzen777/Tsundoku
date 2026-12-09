@@ -58,6 +58,7 @@ impl Libtorrent {
                 download_limit: settings.download_limit,
                 upload_limit: settings.upload_limit,
                 require_encryption: settings.require_encryption,
+                limit_local_peers: false,
             })
             .map_err(|detail| TorrentError::Engine { detail })?,
         );
@@ -74,6 +75,19 @@ impl Libtorrent {
 impl TorrentEngine for Libtorrent {
     fn configure(&self, settings: &EngineSettings) {
         self.lock().settings = Some(settings.clone());
+    }
+
+    fn set_upload_limit(&self, limit: Option<u64>) {
+        let session = {
+            let mut state = self.lock();
+            if let Some(settings) = state.settings.as_mut() {
+                settings.upload_limit = limit;
+            }
+            state.session.clone()
+        };
+        if let Some(session) = session {
+            session.set_upload_limit(limit);
+        }
     }
 
     fn read_file(&self, bytes: &[u8]) -> Result<TorrentContents, TorrentError> {

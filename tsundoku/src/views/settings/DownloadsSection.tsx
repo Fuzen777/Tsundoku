@@ -12,6 +12,7 @@ import { DEFAULT_POST_FILE_NAME, PostNameInput } from "../../components/PostName
 import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
 import { describePresetError, type ErrorDescription } from "../../errors"
+import { useFieldDraft } from "../../fieldDraft"
 import { refreshDestinations, useDefaultDownloadFolder, usePresets, useSaveDownloadOptions, useStorePresets } from "../../queries"
 import { strings } from "../../strings"
 import { useOpenDownloadFolder } from "../../useOpenDownloadFolder"
@@ -56,9 +57,7 @@ export function DownloadsSection() {
   const [presetError, setPresetError] = useState<ErrorDescription | null>(null)
   const openFolder = useOpenDownloadFolder()
   // The speed limit is saved when the field is left or Enter is pressed, not at every key.
-  const [rateLimit, setRateLimit] = useState<string | null>(null)
-  const [rateLimitSaved, setRateLimitSaved] = useState(false)
-  const shownRateLimit = rateLimit ?? options?.rateLimit ?? ""
+  const rateLimit = useFieldDraft(options?.rateLimit ?? "", (typed) => save({ rateLimit: typed.trim() || null }))
   const folder = options?.folder ?? null
   // As the core resolves it: a portable copy's folder beside it is saved without the copy's own folder.
   const shownFolder = presets?.defaultFolder ?? folder ?? defaultFolder ?? ""
@@ -73,14 +72,6 @@ export function DownloadsSection() {
   async function chooseFolder() {
     const chosen = await pickFolder(text.folderTitle)
     if (chosen) await saveFolder(chosen)
-  }
-
-  async function saveRateLimit() {
-    if (rateLimit === null) return
-    if (await save({ rateLimit: rateLimit.trim() || null })) {
-      setRateLimit(null)
-      setRateLimitSaved(true)
-    }
   }
 
   async function chooseDefaultPreset(id: string) {
@@ -153,18 +144,10 @@ export function DownloadsSection() {
               id="settings-rate-limit"
               className="w-40 font-mono"
               placeholder={text.rateLimitPlaceholder}
-              value={shownRateLimit}
               disabled={!options}
-              onChange={(event) => {
-                setRateLimitSaved(false)
-                setRateLimit(event.target.value)
-              }}
-              onBlur={() => void saveRateLimit()}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void saveRateLimit()
-              }}
+              {...rateLimit.inputProps}
             />
-            {rateLimitSaved && <StatusMessage tone="success" message={text.saved} />}
+            {rateLimit.justSaved && <StatusMessage tone="success" message={text.saved} />}
           </div>
         </Field>
         {error && <StatusMessage tone="danger" {...error} />}

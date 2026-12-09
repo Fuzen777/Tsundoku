@@ -44,6 +44,7 @@ import type { RightAwayRule } from "./bindings/RightAwayRule"
 import type { RulePreset } from "./bindings/RulePreset"
 import type { SharedFile } from "./bindings/SharedFile"
 import type { SupportedSites } from "./bindings/SupportedSites"
+import type { TorrentOptions } from "./bindings/TorrentOptions"
 import type { ToolDownload } from "./bindings/ToolDownload"
 import type { Torrent } from "./bindings/Torrent"
 import type { TorrentDetails } from "./bindings/TorrentDetails"
@@ -773,6 +774,10 @@ export const standIns = {
     ],
     imagesSetUp: false,
   } satisfies SupportedSites,
+  torrentOptions: {
+    seeding: { until: "ratioOrTime", ratioHundredths: 100, minutes: 24 * 60 },
+    uploadLimit: null,
+  } satisfies TorrentOptions,
   downloadOptions: {
     folder: null,
     atOnce: 2,

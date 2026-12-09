@@ -11,6 +11,7 @@ import type { ToolStatus } from "../bindings/ToolStatus"
 import { AppTitle } from "../components/AppTitle"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
+import { ChoiceOption } from "../components/ChoiceOption"
 import { StatusMessage } from "../components/StatusMessage"
 import { IconHeading, ToolHeading } from "../components/ToolHeading"
 import { ToolStageProgress } from "../components/ToolStageProgress"
@@ -379,36 +380,5 @@ function SetupToolCard({ id, found, size, choice, onChoose, outcome, working }: 
       )}
       {outcome?.state === "failed" && <StatusMessage tone="danger" {...describeToolError(outcome.error, id)} />}
     </Card>
-  )
-}
-
-interface ChoiceOptionProps {
-  /** Shared by the options of one choice. */
-  name: string
-  checked: boolean
-  onSelect: () => void
-  label: string
-  detail: string
-}
-
-/** A radio option with a label and its detail under it, the whole row clickable. A row that opens a folder picker stays
- * unchecked until a folder is picked; clicking it again picks another. */
-function ChoiceOption({ name, checked, onSelect, label, detail }: ChoiceOptionProps) {
-  return (
-    <label className="flex gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-input has-disabled:opacity-60 has-disabled:hover:bg-transparent">
-      <input
-        type="radio"
-        name={name}
-        checked={checked}
-        onChange={onSelect}
-        onClick={checked ? onSelect : undefined}
-        className="mt-1 accent-accent"
-      />
-      <span className="min-w-0">
-        <span className="block font-medium">{label}</span>
-        {/* Wrapped, a long path anywhere, so the whole of it shows. */}
-        <span className="block text-xs wrap-anywhere text-fg-secondary">{detail}</span>
-      </span>
-    </label>
   )
 }

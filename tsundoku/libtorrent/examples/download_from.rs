@@ -1,6 +1,7 @@
 //! Downloads a .torrent file's files from one peer at an address given, to try seeding on this PC: a session on the
-//! loopback address only, with no DHT, local discovery or port forwarding, so it reaches nothing but that peer. It
-//! prints its progress every second until the files are complete or the time is up.
+//! loopback address only, with no DHT, local discovery or port forwarding, so it reaches nothing but that peer, and a
+//! download limit that holds on the loopback address too. It prints its progress every second until the files are
+//! complete or the time is up.
 //!
 //! cargo run -p tsundoku-libtorrent --example download_from -- "C:\path\to\file.torrent" "C:\path\to\folder" 127.0.0.1:36245 [KB a second] [seconds]
 
@@ -56,6 +57,8 @@ fn main() -> ExitCode {
         download_limit: limit,
         upload_limit: None,
         require_encryption: false,
+        // On the loopback address the download limit holds only so.
+        limit_local_peers: true,
     }) {
         Ok(session) => session,
         Err(error) => {

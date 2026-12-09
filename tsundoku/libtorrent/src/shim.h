@@ -60,6 +60,8 @@ public:
     // Asks each download for its resume data and waits for the answers, letting the lock go meanwhile: one for each
     // that answered; with `changed_only`, none for one that hasn't changed since its last.
     rust::Vec<ResumeData> save_resume_data(rust::Slice<const std::int64_t> keys, bool changed_only) const;
+    // The upload speed limit for every download together, in bytes a second, 0 for none, from now on.
+    void set_upload_limit(std::uint64_t bytes) const;
 
     // The port it listens on, 0 when it doesn't.
     std::uint16_t listen_port() const;

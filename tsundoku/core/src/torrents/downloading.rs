@@ -33,7 +33,7 @@ use super::{
 use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, Hold};
 use crate::room;
-use crate::settings::{SeedUntil, SeedingSettings};
+use crate::settings::{SeedUntil, SeedingSettings, TorrentOptions};
 use crate::sync::lock;
 
 /// How long a running torrent goes without anything moving before it's Stalled.
@@ -1053,7 +1053,8 @@ impl Torrents {
         }
     }
 
-    /// Gives the engine its settings, once, before it's first used: the port is picked then and kept.
+    /// Gives the engine its settings, once, before it's first used: the port is picked then and kept, and the upload
+    /// limit is Settings → Torrents'.
     pub(super) fn prepare_engine(&self) {
         self.configured.call_once(|| {
             let port = self.kept_port();
@@ -1061,8 +1062,43 @@ impl Torrents {
                 Area::Torrents,
                 format_args!("the engine listens on port {port}"),
             );
-            self.engine.configure(&EngineSettings::starting(port));
+            let mut settings = EngineSettings::starting(port);
+            settings.upload_limit = self.settings.get().torrents.upload_limit;
+            self.engine.configure(&settings);
         });
+    }
+
+    /// Settings → Torrents as it is now.
+    pub fn options(&self) -> TorrentOptions {
+        self.settings.get().torrents.options()
+    }
+
+    /// Saves Settings → Torrents and applies it at once: the stop rule to the torrents seeding now (at the next look),
+    /// the upload limit to the engine. Answers what was kept.
+    pub fn save_options(&self, options: TorrentOptions) -> Result<TorrentOptions, DownloadError> {
+        let saved = self
+            .settings
+            .update(|settings| {
+                settings.torrents.apply(options);
+                settings.torrents.options()
+            })
+            .map_err(|error| DownloadError::Storage {
+                detail: error.to_string(),
+            })?;
+        self.engine.set_upload_limit(saved.upload_limit);
+        debug_log::write(
+            Area::Torrents,
+            format_args!(
+                "Settings → Torrents: seeding {:?}, ratio {}, {} minutes, upload limit {}",
+                saved.seeding.until,
+                f64::from(saved.seeding.ratio_hundredths) / 100.0,
+                saved.seeding.minutes,
+                saved
+                    .upload_limit
+                    .map_or("none".to_owned(), |limit| format!("{limit} B/s"))
+            ),
+        );
+        Ok(saved)
     }
 
     /// The engine's port as settings.json keeps it, picked now if it has none.

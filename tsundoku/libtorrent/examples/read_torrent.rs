@@ -40,6 +40,7 @@ fn main() -> ExitCode {
             download_limit: None,
             upload_limit: None,
             require_encryption: false,
+            limit_local_peers: false,
         }) {
             Ok(session) => session,
             Err(error) => {

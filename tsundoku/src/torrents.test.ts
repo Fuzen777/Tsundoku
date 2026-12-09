@@ -14,6 +14,12 @@ import {
   filterCounts,
   fitsFilter,
   formatRatio,
+  hoursField,
+  parseHoursField,
+  parseRatioField,
+  parseUploadLimitField,
+  ratioField,
+  uploadLimitField,
   peersBySpeed,
   trackerAnswerText,
   picksFiles,
@@ -354,5 +360,33 @@ describe("the details panel", () => {
     expect(
       peersBySpeed([peer("b", 10, 0), peer("a", 10, 0), peer("c", 5, 50)]).map((each) => each.address),
     ).toEqual(["c", "a", "b"])
+  })
+})
+describe("Settings → Torrents' fields", () => {
+  it("show and read a ratio in hundredths, with a point or a comma", () => {
+    expect(ratioField(100)).toBe("1.00")
+    expect(ratioField(150)).toBe("1.50")
+    expect(parseRatioField("1.5")).toBe(150)
+    expect(parseRatioField(" 2,25 ")).toBe(225)
+    expect(parseRatioField("0.001"), "a hundredth at least").toBe(1)
+    for (const wrong of ["", "0", "-1", "abc", "1.2.3"]) expect(parseRatioField(wrong), wrong).toBeNull()
+  })
+
+  it("show a time in hours and keep it in minutes, so a test can set a short one", () => {
+    expect(hoursField(24 * 60)).toBe("24")
+    expect(hoursField(30)).toBe("0.5")
+    expect(parseHoursField("24")).toBe(1440)
+    expect(parseHoursField("0,05")).toBe(3)
+    expect(parseHoursField("0.001"), "a minute at least").toBe(1)
+    expect(parseHoursField("never")).toBeNull()
+  })
+
+  it("show and read the upload limit in KB/s, empty or 0 for none", () => {
+    expect(uploadLimitField(null)).toBe("")
+    expect(uploadLimitField(512 * 1024)).toBe("512")
+    expect(parseUploadLimitField("512")).toBe(512 * 1024)
+    expect(parseUploadLimitField("")).toBe("none")
+    expect(parseUploadLimitField(" 0 ")).toBe("none")
+    expect(parseUploadLimitField("fast")).toBeNull()
   })
 })

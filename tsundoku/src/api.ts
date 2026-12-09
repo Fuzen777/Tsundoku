@@ -65,6 +65,7 @@ import type { RulePreset } from "./bindings/RulePreset"
 import type { RuleUnpacking } from "./bindings/RuleUnpacking"
 import type { ShownError } from "./bindings/ShownError"
 import type { SupportedSites } from "./bindings/SupportedSites"
+import type { TorrentOptions } from "./bindings/TorrentOptions"
 import type { ToolCaches } from "./bindings/ToolCaches"
 import type { ToolDownload } from "./bindings/ToolDownload"
 import type { ToolId } from "./bindings/ToolId"
@@ -116,6 +117,7 @@ export const queryKeys = {
   leftOutFiles: ["left-out-files"],
   leftOutSharedFiles: ["left-out-shared-files"],
   downloadOptions: ["download-options"],
+  torrentOptions: ["torrent-options"],
   pastPasswordCount: ["past-password-count"],
   addingOptions: ["adding-options"],
   clickNLoad: ["click-n-load"],
@@ -1565,6 +1567,19 @@ export function getSupportedSites(): Promise<SupportedSites> {
 export function getDownloadOptions(): Promise<DownloadSettings> {
   if (!isTauri()) return Promise.resolve(standIns.downloadOptions)
   return invoke<DownloadSettings>("download_options")
+}
+
+/** Settings → Torrents: when seeding stops, and the upload speed limit. */
+export function getTorrentOptions(): Promise<TorrentOptions> {
+  if (!isTauri()) return Promise.resolve(standIns.torrentOptions)
+  return invoke<TorrentOptions>("torrent_options")
+}
+
+/** Saves Settings → Torrents, applied at once to the torrents seeding, and resolves to the options as kept. Rejects
+ * with a DownloadError. */
+export function saveTorrentOptions(options: TorrentOptions): Promise<TorrentOptions> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<TorrentOptions>("save_torrent_options", { options })
 }
 
 /** Saves how downloads run, and resolves to the options as saved. Rejects with a DownloadError for a speed limit

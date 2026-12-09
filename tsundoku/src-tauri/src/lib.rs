@@ -580,6 +580,8 @@ pub fn run() {
             torrents::resume_torrent,
             torrents::stop_seeding,
             torrents::resume_seeding,
+            torrents::torrent_options,
+            torrents::save_torrent_options,
             background::background_options,
             background::save_background_options,
             appearance::appearance_options,

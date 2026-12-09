@@ -43,6 +43,7 @@ export const settingsNavItem: NavItem = {
  * name. */
 export const SETTINGS_SECTIONS = [
   { id: "settings-downloads", title: strings.settings.downloads },
+  { id: "settings-torrents", title: strings.settings.torrents },
   { id: "settings-archives", title: strings.settings.archives },
   { id: "settings-passwords", title: strings.settings.passwords },
   { id: "settings-adding", title: strings.settings.adding },
