@@ -76,6 +76,7 @@ import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UnpackingRule } from "./bindings/UnpackingRule"
 import type { UpdateChannel } from "./bindings/UpdateChannel"
 import type { Torrent } from "./bindings/Torrent"
+import type { TorrentDetails } from "./bindings/TorrentDetails"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { VideoInfo } from "./bindings/VideoInfo"
 import { standIns } from "./standIns"
@@ -104,6 +105,7 @@ export const queryKeys = {
   queue: ["queue"],
   pending: ["pending"],
   torrents: ["torrents"],
+  torrentDetails: ["torrent-details"],
   watched: ["watched"],
   listArrangements: ["list-arrangements"],
   pickerLayouts: ["picker-layouts"],
@@ -998,6 +1000,13 @@ export function addTorrentFile(name: string, bytes: Uint8Array): Promise<AddedTo
 export function removeTorrents(ids: number[], deleteFiles = false): Promise<number> {
   if (!isTauri()) return outsideTauri()
   return invoke<number>("remove_torrents", { ids, deleteFiles })
+}
+
+/** What the details panel shows of a torrent: its files' progress, its peers and its trackers' answers. Rejects with
+ * a DownloadError. */
+export function getTorrentDetails(id: number): Promise<TorrentDetails> {
+  if (!isTauri()) return Promise.resolve(standIns.torrentDetails(id))
+  return invoke<TorrentDetails>("torrent_details", { id })
 }
 
 /** Start, for a torrent ready: it downloads in its turn, into the folder the rules give it now. Rejects with a

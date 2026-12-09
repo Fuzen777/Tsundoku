@@ -241,6 +241,43 @@ export const strings = {
     stop: "Stop",
     resume: "Resume",
     moreActions: "More Actions",
+    /** The sidebar's filters (`TorrentFilter`). Active: data moving now; Stalled: running, nothing moved for a minute. */
+    filters: {
+      all: "All",
+      ready: "Ready",
+      downloading: "Downloading",
+      active: "Active",
+      stalled: "Stalled",
+      stopped: "Stopped",
+      finished: "Finished",
+      needsAttention: "Needs Attention",
+    },
+    /** A filter that holds no torrent. */
+    noneInFilter: "No torrent fits this filter.",
+    showDetails: "Show Details",
+    /** The details panel. */
+    details: {
+      files: "Files",
+      folder: "Folder",
+      hashes: "Info Hashes",
+      v1Hash: "v1",
+      v2Hash: "v2",
+      peers: "Peers",
+      trackers: "Trackers",
+      noPeers: "No peer connected.",
+      noTrackers: "No trackers: peers come from the DHT alone.",
+      /** A file's progress: "45%", or why there's none. */
+      percent: (percent: number) => `${percent}%`,
+      notPicked: "Left Out",
+      notKnown: "—",
+      /** A peer: its program, its speeds and how much of the torrent it has. */
+      peerProgress: (percent: number) => `has ${percent}%`,
+      /** A tracker's last answer. */
+      trackerNotYet: "Not asked yet",
+      trackerWorking: (peers: number) => `Working, ${peers.toLocaleString()} ${peers === 1 ? "peer" : "peers"}`,
+      trackerRefused: (message: string) => `Refused: ${message}`,
+      trackerUnreachable: (message: string) => `Unreachable: ${message}`,
+    },
     /** What a started torrent is doing, first on its line. */
     stages: {
       waiting: "Waiting",

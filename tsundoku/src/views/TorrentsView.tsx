@@ -1,5 +1,17 @@
-import { useState } from "react"
-import { CircleStop, Download, Link, ListChecks, Loader2, Magnet, Play, RefreshCw, X } from "lucide-react"
+import { useRef, useState } from "react"
+import {
+  CircleStop,
+  Download,
+  Link,
+  ListChecks,
+  Loader2,
+  Magnet,
+  PanelBottomClose,
+  PanelBottomOpen,
+  Play,
+  RefreshCw,
+  X,
+} from "lucide-react"
 import {
   confirmWithUser,
   removeTorrents,
@@ -14,6 +26,8 @@ import {
 } from "../api"
 import type { Torrent } from "../bindings/Torrent"
 import { Card } from "../components/Card"
+import { useFilterChapters } from "../chapters"
+import { DetailsDock } from "../components/DetailsDock"
 import { DestinationLine, PickedRuleWarning } from "../components/DestinationLine"
 import { EmptyState } from "../components/EmptyState"
 import { IconButton } from "../components/IconButton"
@@ -23,6 +37,8 @@ import { PresentItem } from "../components/PresentItem"
 import { ProgressBar } from "../components/ProgressBar"
 import { SavedSharedFiles } from "../components/SavedSharedFiles"
 import { StatusMessage } from "../components/StatusMessage"
+import { TorrentDetailsPanel } from "../components/TorrentDetailsPanel"
+import { classes } from "../components/styles"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { useCopyLink } from "../copyLink"
 import { describeDownloadError, describeTorrentError, type ErrorDescription } from "../errors"
@@ -30,12 +46,17 @@ import { joinDetails } from "../format"
 import { describeHold, useNowEverySecond } from "../holds"
 import { ListKeysContext, useListKeys } from "../presence"
 import { useTorrents } from "../queries"
-import { useTorrentProgress } from "../queueEvents"
+import { useTorrentProgress, useTorrentsComputed } from "../queueEvents"
+import { onAControl } from "../queueItems"
 import { strings } from "../strings"
 import {
+  TORRENT_FILTERS,
   canStop,
   canTryAgain,
+  filterCounts,
+  fitsFilter,
   hasStarted,
+  isTorrentFilter,
   picksFiles,
   readingStatus,
   torrentContents,
@@ -44,48 +65,98 @@ import {
   torrentRuns,
   torrentStage,
   torrentTitle,
+  type TorrentFilter,
 } from "../torrents"
 import { useOfferUndo } from "../undo"
 
 /** The ways to add a torrent the empty view offers: a magnet link pasted, or copied while the watcher is on. */
 const TORRENT_WAYS: readonly WayToAdd[] = ["paste", "watch"]
 
+/** The filter picked last, kept while the app runs, as other views keep their folded groups. */
+let keptFilter: TorrentFilter = "all"
+
 /**
  * Magnet links and .torrent files, from the moment they're added until they're removed: a magnet link while its file
  * list is asked of its peers, then each torrent with its files, its size and where the rules send it, Start, and once
- * started how its download comes along; or why it needs attention.
+ * started how its download comes along; or why it needs attention. The sidebar lists its filters with their counts; a
+ * torrent clicked shows its details in the panel along the bottom.
  */
 export function TorrentsView() {
   const { data: torrents = [] } = useTorrents()
+  const [filter, setFilter] = useState<TorrentFilter>(keptFilter)
+  const [detailsId, setDetailsId] = useState<number | null>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const counted = useTorrentsComputed((progressOf) => JSON.stringify(filterCounts(torrents, progressOf)))
+  const counts = JSON.parse(counted) as Record<TorrentFilter, number>
+  const fitting = useTorrentsComputed((progressOf) =>
+    torrents
+      .filter((torrent) => fitsFilter(torrent, progressOf(torrent), filter))
+      .map((torrent) => torrent.id)
+      .join(","),
+  )
+  const shownIds = new Set(fitting.split(",").filter(Boolean).map(Number))
+  const shown = torrents.filter((torrent) => shownIds.has(torrent.id))
+  useFilterChapters({
+    view: "torrents",
+    filters: TORRENT_FILTERS.map((id) => ({ id, title: strings.torrents.filters[id], count: counts[id] })),
+    picked: filter,
+    onPick: (id) => {
+      if (!isTorrentFilter(id)) return
+      keptFilter = id
+      setFilter(id)
+    },
+    scrollRef,
+  })
   const listKeys = useListKeys(
     "torrents",
-    torrents.map((torrent) => torrent.id),
+    shown.map((torrent) => torrent.id),
   )
+  // Gone from the list, its details close.
+  const detailed = torrents.find((torrent) => torrent.id === detailsId) ?? null
+  const toggleDetails = (id: number) => setDetailsId((current) => (current === id ? null : id))
   return (
-    <Page title={strings.nav.torrents}>
+    <Page title={strings.nav.torrents} scrollRef={scrollRef}>
       {torrents.length === 0 ? (
         <EmptyState icon={Magnet} title={strings.torrents.emptyTitle} body={strings.torrents.emptyBody}>
           <WaysToAdd ways={TORRENT_WAYS} />
         </EmptyState>
+      ) : shown.length === 0 ? (
+        <p className="text-sm text-fg-muted">{strings.torrents.noneInFilter}</p>
       ) : (
         <ListKeysContext value={listKeys}>
-          <div className="flex flex-col gap-2">
-            {torrents.map((torrent) => (
+          {/* Padded so the ring of the row whose details show isn't cut off at the top. */}
+          <div className="flex flex-col gap-2 pt-0.5">
+            {shown.map((torrent) => (
               <PresentItem key={torrent.id} itemKey={torrent.id}>
-                <TorrentRow torrent={torrent} />
+                <TorrentRow
+                  torrent={torrent}
+                  detailsShown={torrent.id === detailsId}
+                  onToggleDetails={() => toggleDetails(torrent.id)}
+                />
               </PresentItem>
             ))}
           </div>
         </ListKeysContext>
       )}
+      <DetailsDock>
+        {detailed && <TorrentDetailsPanel torrent={detailed} onHide={() => setDetailsId(null)} />}
+      </DetailsDock>
     </Page>
   )
 }
 
+interface TorrentRowProps {
+  torrent: Torrent
+  /** Whether the details panel shows it: its row is ringed. */
+  detailsShown: boolean
+  /** Shows its details in the panel, or hides them. */
+  onToggleDetails: () => void
+}
+
 /** A torrent's row: its name, what it holds or how its file list is read; before it starts, where it goes, with Pick
  * Files and Start; once started, how far it is, its speeds, peers, ratio and time left, with Stop or Resume; why it
- * needs attention; then Copy Link and Remove. */
-function TorrentRow({ torrent }: { torrent: Torrent }) {
+ * needs attention; then Show Details, Copy Link and Remove. A click anywhere but a control shows its details too. */
+function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps) {
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
   const [showsFiles, setShowsFiles] = useState(false)
   const copyLink = useCopyLink()
@@ -117,7 +188,12 @@ function TorrentRow({ torrent }: { torrent: Torrent }) {
   }
 
   return (
-    <Card className="flex items-start gap-3 p-3">
+    <Card
+      className={classes("flex items-start gap-3 p-3", detailsShown && "ring-2 ring-accent")}
+      onClick={(event) => {
+        if (!onAControl(event.target)) onToggleDetails()
+      }}
+    >
       <div className="flex size-10 shrink-0 items-center justify-center rounded-md bg-input text-fg-muted">
         <Magnet size={20} strokeWidth={1.5} />
       </div>
@@ -207,6 +283,12 @@ function TorrentRow({ torrent }: { torrent: Torrent }) {
             onClick={() => act(() => tryTorrentAgain(torrent.id))}
           />
         )}
+        <IconButton
+          label={detailsShown ? strings.tiles.hideDetails : strings.torrents.showDetails}
+          icon={detailsShown ? PanelBottomClose : PanelBottomOpen}
+          aria-expanded={detailsShown}
+          onClick={onToggleDetails}
+        />
         {torrent.link && (
           <IconButton label={strings.copyLink.label} icon={Link} onClick={() => copyLink(torrent.link ?? "")} />
         )}

@@ -70,6 +70,9 @@ struct FakeEngine {
     /// The files of downloads it hadn't deleted.
     deleted: Mutex<Vec<TorrentJob>>,
     shut_down: AtomicBool,
+    /// What it says of each download's files and peers.
+    file_bytes: Mutex<HashMap<i64, Vec<u64>>>,
+    peers: Mutex<HashMap<i64, Vec<PeerStatus>>>,
 }
 
 impl FakeEngine {
@@ -182,8 +185,14 @@ impl TorrentEngine for FakeEngine {
         lock(&self.downloads).values().cloned().collect()
     }
 
-    fn file_progress(&self, _id: i64) -> Option<Vec<u64>> {
-        None
+    fn file_progress(&self, id: i64) -> Option<Vec<u64>> {
+        lock(&self.downloads)
+            .contains_key(&id)
+            .then(|| lock(&self.file_bytes).get(&id).cloned().unwrap_or_default())
+    }
+
+    fn peers(&self, id: i64) -> Vec<PeerStatus> {
+        lock(&self.peers).get(&id).cloned().unwrap_or_default()
     }
 
     fn shut_down(&self) {
@@ -1382,4 +1391,90 @@ fn a_magnet_links_trackers_are_kept_with_it() {
         "the link's, then the torrent's"
     );
     assert_eq!(test.reopened().list()[0].trackers, torrent.trackers);
+}
+
+#[test]
+fn the_details_show_each_files_progress_the_peers_and_the_trackers() {
+    let test = Test::new();
+    let mut contents = holiday(Some(UBUNTU), None);
+    contents.files.push(TorrentFile {
+        path: "Holiday/photos/sunset.jpg".to_owned(),
+        size: 40,
+    });
+    let id = test.ready_with(contents);
+    let before = test.torrents.details(id).unwrap();
+    assert_eq!(
+        before
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), file.done))
+            .collect::<Vec<_>>(),
+        [
+            ("Holiday/notes.txt", None),
+            ("Holiday/photos/beach.jpg", None),
+            ("Holiday/photos/sunset.jpg", None)
+        ],
+        "nothing known before it starts"
+    );
+    assert_eq!(
+        before.trackers,
+        [TrackerStatus {
+            url: TRACKER.to_owned(),
+            answer: TrackerAnswer::NotYet
+        }]
+    );
+
+    test.torrents.set_shared_files(id, &[0, 2]).unwrap();
+    test.torrents.start(id).unwrap();
+    // A piece shared with the file left out: the engine counts some of it, the details never do.
+    lock(&test.engine.file_bytes).insert(id, vec![5, 3, 99]);
+    let peer = PeerStatus {
+        address: "203.0.113.7:51413".to_owned(),
+        client: "qBittorrent 5.1.0".to_owned(),
+        download_speed: 2048,
+        upload_speed: 0,
+        progress: 1.0,
+    };
+    lock(&test.engine.peers).insert(id, vec![peer.clone()]);
+    test.engine.set(id, |status| {
+        status.trackers = vec![TrackerStatus {
+            url: TRACKER.to_owned(),
+            answer: TrackerAnswer::Working { peers: 50 },
+        }];
+    });
+    test.torrents.tick(Instant::now());
+    let running = test.torrents.details(id).unwrap();
+    assert_eq!(
+        running
+            .files
+            .iter()
+            .map(|file| (file.picked, file.done))
+            .collect::<Vec<_>>(),
+        [(true, Some(5)), (false, None), (true, Some(40))],
+        "a file left out never shows as downloaded, and none shows more than its size"
+    );
+    assert_eq!(running.peers, [peer]);
+    assert_eq!(
+        running.trackers[0].answer,
+        TrackerAnswer::Working { peers: 50 }
+    );
+
+    test.engine
+        .set(id, |status| status.phase = EnginePhase::Complete);
+    test.torrents.tick(Instant::now());
+    let finished = test.torrents.details(id).unwrap();
+    assert_eq!(
+        finished
+            .files
+            .iter()
+            .map(|file| file.done)
+            .collect::<Vec<_>>(),
+        [Some(5), None, Some(40)],
+        "whole once finished"
+    );
+    assert!(finished.peers.is_empty());
+    assert!(matches!(
+        test.torrents.details(999),
+        Err(DownloadError::NotFound)
+    ));
 }

@@ -6,9 +6,12 @@ use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, State};
 use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::pending::files::{self, LinkFileKind};
-use tsundoku_core::torrents::{AddedTorrents, Torrent, TorrentListener, TorrentProgress, Torrents};
+use tsundoku_core::torrents::{
+    AddedTorrents, Torrent, TorrentDetails, TorrentListener, TorrentProgress, Torrents,
+};
 
 use crate::background;
+use crate::queue_status::QueueStatus;
 
 /// Sent with every torrent when they change.
 const TORRENTS_CHANGED_EVENT: &str = "torrents-changed";
@@ -21,18 +24,22 @@ const TORRENT_FILE_NAME_HEADER: &str = "tsundoku-file-name";
 
 type TorrentList<'a> = State<'a, Arc<Torrents>>;
 
-/// Passes the torrents' changes on to the UI as events, and to notifications.
+/// Passes the torrents' changes on to the UI as events, to the taskbar and the tray (`QueueStatus`, which counts a
+/// torrent as a download), and to notifications.
 pub struct EventListener {
     pub app: AppHandle,
+    pub status: Arc<QueueStatus>,
 }
 
 impl TorrentListener for EventListener {
     fn changed(&self, torrents: &[Torrent]) {
         let _ = self.app.emit(TORRENTS_CHANGED_EVENT, torrents);
+        self.status.torrents_changed(&self.app, torrents);
     }
 
     fn progress(&self, progress: &[TorrentProgress]) {
         let _ = self.app.emit(TORRENT_PROGRESS_EVENT, progress);
+        self.status.torrent_progress(&self.app, progress);
     }
 
     fn copied_magnet_read(&self, torrent: &Torrent) {
@@ -101,6 +108,15 @@ pub async fn remove_torrents(
                 detail: error.to_string(),
             })
         })
+}
+
+/// What the details panel shows of a torrent: its files' progress, its peers and its trackers' answers.
+#[tauri::command]
+pub fn torrent_details(
+    torrents: TorrentList<'_>,
+    id: i64,
+) -> Result<TorrentDetails, DownloadError> {
+    torrents.details(id)
 }
 
 /// Start, for a torrent ready: it downloads into the folder the rules give it now, in its turn.

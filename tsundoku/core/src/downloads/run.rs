@@ -1,9 +1,12 @@
-//! The queue's current run: the downloads started since the queue last went from idle to busy, until each has ended.
-//! Its overall progress fills Tsundoku's taskbar button, and the tray icon's tooltip sums it up.
+//! The current run: the downloads started since the queue and the torrents last went from idle to busy, until each has
+//! ended. Its overall progress fills Tsundoku's taskbar button, and the tray icon's tooltip sums it up. A torrent counts
+//! as a download: waiting in line, running (checking or downloading), stopped, done once finished, failed once it needs
+//! attention after it started.
 
 use std::collections::BTreeMap;
 
 use super::{DownloadProgress, DownloadStage, Hold, QueueItem, QueueState};
+use crate::torrents::{Torrent, TorrentProgress, TorrentState};
 
 /// yt-dlp reports a fraction for each file it downloads. A video downloaded as two files (its video, then its audio)
 /// counts its video file as this much of the whole, and its audio as the rest.
@@ -13,6 +16,8 @@ const VIDEO_SHARE: f64 = 0.9;
 #[derive(Debug, Default)]
 pub struct QueueRun {
     members: BTreeMap<i64, Member>,
+    /// The torrents in the run, by their own IDs.
+    torrents: BTreeMap<i64, Member>,
 }
 
 #[derive(Debug)]
@@ -97,6 +102,48 @@ impl Member {
     }
 }
 
+impl Member {
+    fn of_torrent(torrent: &Torrent, state: QueueState) -> Self {
+        let mut member = Self {
+            state,
+            title: torrent
+                .name
+                .clone()
+                .or_else(|| torrent.info_hash.clone())
+                .unwrap_or_default(),
+            size: None,
+            fraction: None,
+            split: false,
+            waits_for_check: false,
+        };
+        if let Some(progress) = &torrent.progress {
+            member.torrent_progress(progress);
+        }
+        member
+    }
+
+    fn torrent_progress(&mut self, progress: &TorrentProgress) {
+        self.size = Some(progress.wanted);
+        if progress.wanted > 0 {
+            self.fraction = Some(progress.done as f64 / progress.wanted as f64);
+        }
+    }
+}
+
+/// A torrent's place in a run, as a download's state: `None` for one that hasn't started.
+fn run_state(torrent: &Torrent) -> Option<QueueState> {
+    match torrent.state {
+        TorrentState::Waiting => Some(QueueState::Waiting),
+        TorrentState::Checking | TorrentState::Downloading => Some(QueueState::Running),
+        TorrentState::Stopped => Some(QueueState::Stopped),
+        TorrentState::Finished => Some(QueueState::Done),
+        TorrentState::NeedsAttention if torrent.download_folder.is_some() => {
+            Some(QueueState::Failed)
+        }
+        TorrentState::GettingFileList | TorrentState::Ready | TorrentState::NeedsAttention => None,
+    }
+}
+
 impl QueueRun {
     /// Follows the queue's items. A download waiting or running joins the run (a new one if there was none), so do
     /// those added or resumed meanwhile. One removed from the queue leaves it, unless it was done (Clear Finished).
@@ -135,15 +182,76 @@ impl QueueRun {
                 None => {}
             }
         }
-        if !self.members.is_empty() && self.members.values().all(Member::has_ended) {
+        self.end_if_over(&mut events);
+        events
+    }
+
+    /// Follows the torrents, as `update` does the queue's items: one started joins the run, one removed leaves it
+    /// unless it finished, and one that needs attention once started has failed.
+    pub fn update_torrents(&mut self, torrents: &[Torrent]) -> Vec<RunEvent> {
+        let mut events = Vec::new();
+        self.torrents.retain(|id, member| {
+            member.state == QueueState::Done
+                || torrents
+                    .iter()
+                    .any(|torrent| torrent.id == *id && run_state(torrent).is_some())
+        });
+        for torrent in torrents {
+            let Some(state) = run_state(torrent) else {
+                continue;
+            };
+            match self.torrents.get_mut(&torrent.id) {
+                Some(member) => {
+                    if state == QueueState::Failed && member.state != QueueState::Failed {
+                        events.push(RunEvent::Failed {
+                            title: member.title.clone(),
+                        });
+                    }
+                    member.state = state;
+                    if let Some(progress) = &torrent.progress {
+                        member.torrent_progress(progress);
+                    }
+                }
+                None if matches!(state, QueueState::Waiting | QueueState::Running) => {
+                    self.torrents
+                        .insert(torrent.id, Member::of_torrent(torrent, state));
+                }
+                None => {}
+            }
+        }
+        self.end_if_over(&mut events);
+        events
+    }
+
+    /// The torrents downloading's progress.
+    pub fn torrent_progress(&mut self, progress: &[TorrentProgress]) {
+        for each in progress {
+            if let Some(member) = self.torrents.get_mut(&each.id) {
+                member.torrent_progress(each);
+            }
+        }
+    }
+
+    /// Every download and torrent in the run.
+    fn all(&self) -> impl Iterator<Item = &Member> {
+        self.members.values().chain(self.torrents.values())
+    }
+
+    /// Ends the run once every one of its downloads and torrents has ended.
+    fn end_if_over(&mut self, events: &mut Vec<RunEvent>) {
+        let over = {
+            let mut all = self.all().peekable();
+            all.peek().is_some() && all.all(Member::has_ended)
+        };
+        if over {
             let summary = self.summary();
             events.push(RunEvent::Ended {
                 finished: summary.done,
                 failed: summary.failed,
             });
             self.members.clear();
+            self.torrents.clear();
         }
-        events
     }
 
     /// A running download's progress.
@@ -154,12 +262,7 @@ impl QueueRun {
     }
 
     pub fn summary(&self) -> RunSummary {
-        let count = |state: QueueState| {
-            self.members
-                .values()
-                .filter(|member| member.state == state)
-                .count()
-        };
+        let count = |state: QueueState| self.all().filter(|member| member.state == state).count();
         RunSummary {
             downloading: count(QueueState::Running),
             waiting: count(QueueState::Waiting),
@@ -174,8 +277,7 @@ impl QueueRun {
     /// of each one's share. `None` until something is known.
     fn overall(&self) -> Option<f64> {
         let shares: Vec<(f64, bool, Option<u64>)> = self
-            .members
-            .values()
+            .all()
             .map(|member| {
                 let (share, known) = member.share_done();
                 (share, known, member.size)
@@ -426,6 +528,114 @@ mod tests {
             total_bytes,
             ..DownloadProgress::at(stage)
         }
+    }
+
+    /// A torrent started, in `state`, with `done` of `wanted` bytes.
+    fn torrent(id: i64, state: TorrentState, done: u64, wanted: u64) -> Torrent {
+        Torrent {
+            id,
+            info_hash: Some(format!("{id:040x}")),
+            v1_hash: None,
+            v2_hash: None,
+            link: None,
+            name: Some(format!("Torrent {id}")),
+            state,
+            problem: None,
+            reading_since: None,
+            video: None,
+            destination: None,
+            folder: None,
+            rule_id: None,
+            download_folder: Some(r"D:\Torrents".to_owned()),
+            trackers: Vec::new(),
+            progress: Some(TorrentProgress {
+                id,
+                done,
+                wanted,
+                checked: None,
+                download_speed: 0,
+                upload_speed: 0,
+                peers: 0,
+                seeds: 0,
+                downloaded: done,
+                uploaded: 0,
+                seconds_left: None,
+                stalled: false,
+            }),
+            hold: None,
+            added_at: 0,
+            finished_at: None,
+            copied: false,
+        }
+    }
+
+    #[test]
+    fn torrents_count_as_downloads_in_the_run() {
+        let mut run = QueueRun::default();
+        let ready = Torrent {
+            download_folder: None,
+            progress: None,
+            ..torrent(1, TorrentState::Ready, 0, 0)
+        };
+        run.update_torrents(std::slice::from_ref(&ready));
+        assert_eq!(run.summary(), RunSummary::default(), "not started");
+
+        run.update(&[item(5, QueueState::Running)]);
+        let mut share = item(6, QueueState::Running);
+        share.video.files = Some(FileContents {
+            count: 1,
+            bytes: 300,
+        });
+        run.update(&[item(5, QueueState::Done), share.clone()]);
+        run.update_torrents(&[
+            ready.clone(),
+            torrent(2, TorrentState::Downloading, 100, 400),
+            torrent(3, TorrentState::Waiting, 0, 300),
+        ]);
+        let summary = run.summary();
+        assert_eq!((summary.downloading, summary.waiting), (2, 1));
+        assert_eq!(
+            run.summary().tooltip().as_deref(),
+            Some("2 downloading · 1 waiting · 31%"),
+            "a torrent is a download: (100% + 0% + 25% + 0%) / 4, one size unknown"
+        );
+        run.progress(6, &at(DownloadStage::Downloading, 0.5, Some(300)));
+        run.torrent_progress(&[torrent(2, TorrentState::Downloading, 300, 400)
+            .progress
+            .unwrap()]);
+        assert_eq!(
+            run.summary().percent,
+            Some(56),
+            "(100% + 50% + 75% + 0%) / 4"
+        );
+
+        let events = run.update_torrents(&[
+            ready.clone(),
+            torrent(2, TorrentState::NeedsAttention, 300, 400),
+            torrent(3, TorrentState::Finished, 300, 300),
+        ]);
+        assert_eq!(
+            events,
+            [RunEvent::Failed {
+                title: "Torrent 2".to_owned()
+            }]
+        );
+        assert_eq!(run.summary().failed, 1);
+        assert_eq!(
+            run.summary().taskbar(),
+            TaskbarProgress::Failed(run.summary().percent.unwrap())
+        );
+
+        // The queue's last one ends: the run ends with the torrents in it.
+        let events = run.update(&[done(6, 300)]);
+        assert_eq!(
+            events.last(),
+            Some(&RunEvent::Ended {
+                finished: 3,
+                failed: 1
+            })
+        );
+        assert_eq!(run.summary(), RunSummary::default());
     }
 
     #[test]

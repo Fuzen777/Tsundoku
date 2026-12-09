@@ -43,6 +43,7 @@ import {
   getPresetArguments,
   getPendingLinks,
   getTorrents,
+  getTorrentDetails,
   getPresetsOverview,
   getReleaseNotes,
   getQueueItems,
@@ -353,6 +354,15 @@ export function usePendingLinks() {
 /** Every torrent, kept current by torrents-changed (`queueEvents.ts`). */
 export function useTorrents() {
   return useQuery({ queryKey: queryKeys.torrents, queryFn: getTorrents, staleTime: Infinity })
+}
+
+/** What the details panel shows of a torrent, read again every second while `live` (it runs). */
+export function useTorrentDetails(id: number, live: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.torrentDetails, id],
+    queryFn: () => getTorrentDetails(id),
+    refetchInterval: live ? 1000 : false,
+  })
 }
 
 /** How the Pending or Queue view groups and sorts its list (the stored order until it's read), and a change to it,

@@ -454,9 +454,13 @@ fn start_all_pending(app: &AppHandle) {
     }
 }
 
-/// Quits, first asking while downloads run, as closing the window does without the tray.
+/// Quits, first asking while downloads run (torrents downloading count as downloads), as closing the window does
+/// without the tray.
 pub(crate) fn quit(app: &AppHandle) {
-    let running = app.state::<Arc<DownloadQueue>>().running_count();
+    let running = app.state::<Arc<DownloadQueue>>().running_count()
+        + app
+            .try_state::<Arc<Torrents>>()
+            .map_or(0, |torrents| torrents.running_count());
     if running == 0 {
         app.exit(0);
         return;

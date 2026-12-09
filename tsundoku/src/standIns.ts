@@ -46,6 +46,7 @@ import type { SharedFile } from "./bindings/SharedFile"
 import type { SupportedSites } from "./bindings/SupportedSites"
 import type { ToolDownload } from "./bindings/ToolDownload"
 import type { Torrent } from "./bindings/Torrent"
+import type { TorrentDetails } from "./bindings/TorrentDetails"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UnpackingRule } from "./bindings/UnpackingRule"
@@ -1186,6 +1187,42 @@ export const standIns = {
       },
     }),
   ] satisfies Torrent[],
+  /** A stand-in torrent's details: its files as far as its progress goes, two peers while it runs, its trackers
+   * working, or refusing it for the one refused. */
+  torrentDetails(id: number): TorrentDetails {
+    const torrent = standIns.torrents.find((each) => each.id === id)
+    const progress = torrent?.progress ?? null
+    const share = progress && progress.wanted > 0 ? progress.done / progress.wanted : 0
+    const video = torrent?.video
+    const files = video
+      ? (video.sharedFiles?.length ? video.sharedFiles : [{ path: video.title, size: video.files?.bytes ?? 0, picked: true }])
+      : []
+    const running = torrent?.state === "downloading" || torrent?.state === "checking"
+    return {
+      id,
+      files: files.map((file) => ({
+        path: file.path,
+        size: file.size,
+        picked: file.picked,
+        done: !file.picked || !progress ? null : Math.floor(file.size * share),
+      })),
+      peers: running
+        ? [
+            { address: "203.0.113.24:51413", client: "qBittorrent 5.1.2", downloadSpeed: 6_200_000, uploadSpeed: 0, progress: 1 },
+            { address: "[2001:db8::7]:6881", client: "Transmission 4.1.0", downloadSpeed: 1_100_000, uploadSpeed: 640_000, progress: 0.37 },
+          ]
+        : [],
+      trackers: (torrent?.trackers ?? []).map((url) => ({
+        url,
+        answer:
+          torrent?.problem?.kind === "trackerRefused"
+            ? { kind: "refused", message: torrent.problem.message }
+            : running
+              ? { kind: "working", peers: 50 }
+              : { kind: "notYet" },
+      })),
+    }
+  },
   pendingLinks: [
     pendingStandIn(1, "https://www.instagram.com/p/DfPQchkG1tg/", {
       ruleId: "rule-1",

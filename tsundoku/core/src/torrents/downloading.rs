@@ -21,8 +21,8 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use super::{
-    Contents, DOWNLOADS_AT_ONCE, EnginePhase, EngineSettings, EngineStatus, Entry, TorrentError,
-    TorrentJob, TorrentState, Torrents, TrackerAnswer, TrackerStatus, find,
+    Contents, DOWNLOADS_AT_ONCE, EnginePhase, EngineSettings, EngineStatus, Entry, PeerStatus,
+    TorrentError, TorrentJob, TorrentState, Torrents, TrackerAnswer, TrackerStatus, find,
     milliseconds_since_epoch, seconds_since_epoch, shown_name,
 };
 use crate::debug_log::{self, Area};
@@ -79,6 +79,37 @@ pub struct TorrentProgress {
     pub stalled: bool,
 }
 
+/// What the details panel shows of a torrent: each file with how much of it is downloaded, the peers connected and the
+/// trackers with their last answers.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TorrentDetails {
+    #[ts(type = "number")]
+    pub id: i64,
+    /// Every file, in the torrent's order.
+    pub files: Vec<TorrentFileProgress>,
+    /// While it runs.
+    pub peers: Vec<PeerStatus>,
+    /// Each tracker with its last answer while it runs; not asked yet otherwise.
+    pub trackers: Vec<TrackerStatus>,
+}
+
+/// One of a torrent's files, with how much of it is downloaded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TorrentFileProgress {
+    pub path: String,
+    #[ts(type = "number")]
+    pub size: u64,
+    pub picked: bool,
+    /// Its bytes downloaded and checked; `None` when that isn't known (before it starts, once it stopped before a
+    /// restart) and always for a file not picked, which is never shown as downloaded.
+    #[ts(type = "number | null")]
+    pub done: Option<u64>,
+}
+
 /// What's known of a torrent the engine runs now, kept while the app runs.
 pub(super) struct Live {
     pub(super) progress: TorrentProgress,
@@ -89,6 +120,8 @@ pub(super) struct Live {
     seen_downloaded: u64,
     seen_uploaded: u64,
     last_moved: Instant,
+    /// Its trackers with their last answers, as the engine said last.
+    trackers: Vec<TrackerStatus>,
 }
 
 impl Live {
@@ -113,6 +146,7 @@ impl Live {
             seen_downloaded: 0,
             seen_uploaded: 0,
             last_moved: now,
+            trackers: Vec::new(),
         }
     }
 
@@ -133,6 +167,7 @@ impl Live {
         }
         self.seen_downloaded = status.downloaded;
         self.seen_uploaded = status.uploaded;
+        self.trackers.clone_from(&status.trackers);
         let done = status.done.min(wanted);
         let progress = &mut self.progress;
         progress.done = done;
@@ -324,6 +359,76 @@ impl Torrents {
         self.schedule();
         self.notify();
         Ok(())
+    }
+
+    /// What the details panel shows of a torrent: its files' progress (from the engine while it has the torrent; whole
+    /// once finished), its peers while it runs, and its trackers with their last answers.
+    pub fn details(&self, id: i64) -> Result<TorrentDetails, DownloadError> {
+        let (entry, running, in_engine, trackers) = {
+            let state = lock(&self.state);
+            let entry = state
+                .entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .cloned()
+                .ok_or(DownloadError::NotFound)?;
+            let trackers = state
+                .live
+                .get(&id)
+                .map(|live| live.trackers.clone())
+                .unwrap_or_default();
+            let running = entry.state.is_running();
+            (entry, running, state.in_engine.contains(&id), trackers)
+        };
+        let bytes = if in_engine {
+            self.engine.file_progress(id)
+        } else {
+            None
+        };
+        let finished = entry.state == TorrentState::Finished;
+        let files = entry
+            .files
+            .iter()
+            .flatten()
+            .enumerate()
+            .map(|(index, file)| TorrentFileProgress {
+                path: file.path.clone(),
+                size: file.size,
+                picked: file.picked,
+                done: if !file.picked {
+                    None
+                } else if finished {
+                    Some(file.size)
+                } else {
+                    bytes
+                        .as_ref()
+                        .and_then(|bytes| bytes.get(index))
+                        .map(|done| (*done).min(file.size))
+                },
+            })
+            .collect();
+        let trackers = if trackers.is_empty() {
+            entry
+                .trackers
+                .iter()
+                .map(|url| TrackerStatus {
+                    url: url.clone(),
+                    answer: TrackerAnswer::NotYet,
+                })
+                .collect()
+        } else {
+            trackers
+        };
+        Ok(TorrentDetails {
+            id,
+            files,
+            peers: if running {
+                self.engine.peers(id)
+            } else {
+                Vec::new()
+            },
+            trackers,
+        })
     }
 
     /// How many torrents the engine runs now (checking or downloading): the close guard counts them as downloads.

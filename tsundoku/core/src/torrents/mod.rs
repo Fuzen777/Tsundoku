@@ -28,10 +28,12 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use self::downloading::Live;
-pub use self::downloading::{FOLLOW_EVERY, STALLED_AFTER, TorrentProgress};
+pub use self::downloading::{
+    FOLLOW_EVERY, STALLED_AFTER, TorrentDetails, TorrentFileProgress, TorrentProgress,
+};
 pub use self::engine::{
-    DOWNLOADS_AT_ONCE, EnginePhase, EngineSettings, EngineStatus, TorrentContents, TorrentEngine,
-    TorrentError, TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
+    DOWNLOADS_AT_ONCE, EnginePhase, EngineSettings, EngineStatus, PeerStatus, TorrentContents,
+    TorrentEngine, TorrentError, TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
 };
 use self::links::MagnetLink;
 use self::store::TorrentStore;

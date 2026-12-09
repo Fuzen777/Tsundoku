@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, type RefObject } from "react"
 import type { ViewId } from "./navigation"
 import { scrollWithin } from "./scrollWithin"
 
@@ -182,6 +182,41 @@ export function useChapters({ view, chapters, reveal, place }: ChaptersOptions) 
   }, [])
 
   return { scrollRef, markShown, goTo }
+}
+
+interface FilterChaptersOptions {
+  view: ViewId
+  /** The view's filters, as chapters: each with its count. */
+  filters: readonly Chapter[]
+  /** The filter picked, which the sidebar marks. */
+  picked: string
+  /** Picks a filter the sidebar asked for. */
+  onPick: (id: string) => void
+  /** The view's scrolling area, which goes back to its top when the open view is clicked again. */
+  scrollRef: RefObject<HTMLDivElement | null>
+}
+
+/**
+ * Lists a view's filters in the sidebar where other views list their chapters, for a view that shows part of its list
+ * rather than scrolling to it (Torrents): each with its count, the one picked marked, and a click picking it. The open
+ * view clicked again takes it back to its top, as other views do.
+ */
+export function useFilterChapters({ view, filters, picked, onPick, scrollRef }: FilterChaptersOptions) {
+  const { publish, withdraw, target } = useContext(ChaptersContext)
+  const latest = useRef({ filters, onPick })
+  useLayoutEffect(() => {
+    latest.current = { filters, onPick }
+  })
+  const listed = JSON.stringify(filters)
+  useLayoutEffect(() => {
+    publish({ view, chapters: latest.current.filters, shown: picked })
+  }, [listed, picked, view, publish])
+  useEffect(() => () => withdraw(view), [withdraw, view])
+  useEffect(() => {
+    if (target?.view !== view) return
+    if (target.id === null) scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })
+    else latest.current.onPick(target.id)
+  }, [target, view, scrollRef])
 }
 
 /** Every chapter's ID in the order they come, each one's subchapters after it. */

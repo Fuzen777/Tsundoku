@@ -22,6 +22,7 @@
 #include <libtorrent/error_code.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
+#include <libtorrent/peer_info.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/session_params.hpp>
 #include <libtorrent/settings_pack.hpp>
@@ -49,6 +50,9 @@ constexpr auto DOWNLOAD_LOOKUP_EVERY = std::chrono::seconds(60);
 
 // How long removing a download with its files waits for them to be deleted.
 constexpr auto DELETE_WAIT = std::chrono::seconds(30);
+
+// How long closing the session waits for what the downloads have in memory to be written to their files.
+constexpr auto FLUSH_WAIT = std::chrono::seconds(5);
 
 // The DHT's first nodes.
 constexpr char const* BOOTSTRAP_NODES =
@@ -149,6 +153,10 @@ struct Download {
     lt::torrent_handle handle;
     // Whether some files aren't wanted: then what's done and wanted is counted by file, not by piece.
     bool leaves_some_out = false;
+    // libtorrent says a torrent is finished once its pieces are checked, which may be before they're written to its
+    // files: it's complete only once a flush asked for since has ended.
+    bool flush_asked = false;
+    bool flushed = false;
     std::map<std::string, Answer> answers;
     steady::time_point next_lookup = steady::time_point::max();
 };
@@ -246,6 +254,8 @@ struct Session::State {
                     }
                     answer.peers = 0;
                 }
+            } else if (auto* flushed = lt::alert_cast<lt::cache_flushed_alert>(alert)) {
+                if (Download* download = download_of(flushed->handle)) download->flushed = true;
             } else if (auto* deleted = lt::alert_cast<lt::torrent_deleted_alert>(alert)) {
                 for (Deletion& deletion : deletions) {
                     if (deletion.hashes == deleted->info_hashes) deletion.done = true;
@@ -318,7 +328,27 @@ std::unique_ptr<Session> new_session(SessionSettings const& settings) { return s
 void Session::close() const {
     std::unique_ptr<lt::session> ending;
     {
-        std::lock_guard<std::mutex> lock(state->mutex);
+        std::unique_lock<std::mutex> lock(state->mutex);
+        // What the downloads have in memory is written to their files first, a few seconds at most, so a download goes
+        // on from all it had at the next start.
+        if (state->session) {
+            for (auto& [key, download] : state->downloads) {
+                if (!download.handle.is_valid()) continue;
+                download.flushed = false;
+                download.handle.flush_cache();
+            }
+            auto const deadline = steady::now() + FLUSH_WAIT;
+            while (steady::now() < deadline) {
+                state->take_alerts();
+                bool const written = std::all_of(state->downloads.begin(), state->downloads.end(), [](auto const& entry) {
+                    return entry.second.flushed || !entry.second.handle.is_valid();
+                });
+                if (written) break;
+                lock.unlock();
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                lock.lock();
+            }
+        }
         ending = std::move(state->session);
         state->reads.clear();
         state->downloads.clear();
@@ -548,8 +578,15 @@ rust::Vec<DownloadStatus> Session::download_statuses() const {
                 shown.phase = PHASE_CHECKING;
                 shown.checked = status.progress;
             } else if (status.is_finished) {
-                shown.phase = PHASE_COMPLETE;
+                // Complete once what it has is written to its files, not before.
+                if (!download.flush_asked) {
+                    download.flush_asked = true;
+                    download.flushed = false;
+                    download.handle.flush_cache();
+                }
+                shown.phase = download.flushed ? PHASE_COMPLETE : PHASE_DOWNLOADING;
             } else {
+                download.flush_asked = false;
                 shown.phase = PHASE_DOWNLOADING;
             }
             shown.done = static_cast<std::uint64_t>(std::max<std::int64_t>(status.total_wanted_done, 0));
@@ -620,6 +657,31 @@ FileProgress Session::file_progress(std::int64_t key) const {
         progress.found = false;
     }
     return progress;
+}
+
+rust::Vec<PeerState> Session::download_peers(std::int64_t key) const {
+    rust::Vec<PeerState> peers;
+    try {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        auto found = state->downloads.find(key);
+        if (found == state->downloads.end() || !found->second.handle.is_valid()) return peers;
+        std::vector<lt::peer_info> connected;
+        found->second.handle.get_peer_info(connected);
+        for (lt::peer_info const& peer : connected) {
+            PeerState shown{};
+            std::ostringstream address;
+            address << peer.remote_endpoint();
+            shown.address = rust::String(address.str());
+            shown.client = rust::String(peer.client);
+            shown.download_rate = static_cast<std::uint64_t>(std::max(peer.payload_down_speed, 0));
+            shown.upload_rate = static_cast<std::uint64_t>(std::max(peer.payload_up_speed, 0));
+            shown.progress = peer.progress;
+            peers.push_back(std::move(shown));
+        }
+    } catch (std::exception const&) {
+        // The peers gathered so far are all there is.
+    }
+    return peers;
 }
 
 std::uint16_t Session::listen_port() const {

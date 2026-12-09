@@ -1,4 +1,4 @@
-//! The queue's run outside the window: Tsundoku's taskbar button fills with its overall progress (yellow while
+//! The run (the queue's downloads and the torrents) outside the window: Tsundoku's taskbar button fills with its overall progress (yellow while
 //! stopped, red once a download failed), and the tray icon's tooltip sums it up ("3 downloading · 45% · 1 failed").
 //! Both follow the queue's changes at once, and its progress at most four times a second. Its failures and its end go
 //! on to the notifications (`background::queue_events`).
@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{AppHandle, Manager};
 use tsundoku_core::downloads::{DownloadProgress, QueueItem, QueueRun, TaskbarProgress};
+use tsundoku_core::torrents::{Torrent, TorrentProgress};
 
 use crate::background;
 
@@ -68,6 +69,24 @@ impl QueueStatus {
         {
             return;
         }
+        self.work_out(app, state);
+    }
+
+    /// The torrents changed: a torrent started counts as a download. Its failure and the run's end go on to the
+    /// notifications.
+    pub fn torrents_changed(&self, app: &AppHandle, torrents: &[Torrent]) {
+        let mut state = self.lock();
+        let events = state.run.update_torrents(torrents);
+        self.work_out(app, state);
+        if !events.is_empty() {
+            background::queue_events(app, events);
+        }
+    }
+
+    /// The torrents downloading's progress, every second.
+    pub fn torrent_progress(&self, app: &AppHandle, progress: &[TorrentProgress]) {
+        let mut state = self.lock();
+        state.run.torrent_progress(progress);
         self.work_out(app, state);
     }
 

@@ -61,6 +61,9 @@ pub trait TorrentEngine: Send + Sync {
     /// counting whole pieces only. `None` for a torrent the engine doesn't have.
     fn file_progress(&self, id: i64) -> Option<Vec<u64>>;
 
+    /// The peers a torrent is connected to now; none for one the engine hasn't.
+    fn peers(&self, id: i64) -> Vec<PeerStatus>;
+
     /// Ends the session, telling the trackers: the app is closing. Nothing is read or downloaded after it.
     fn shut_down(&self);
 }
@@ -158,6 +161,24 @@ pub enum EnginePhase {
 pub struct TrackerStatus {
     pub url: String,
     pub answer: TrackerAnswer,
+}
+
+/// A peer a torrent is connected to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PeerStatus {
+    /// "ip:port", or "[ip]:port" for IPv6.
+    pub address: String,
+    /// The program it says it is, in its own words.
+    pub client: String,
+    /// In bytes a second, the files' data only.
+    #[ts(type = "number")]
+    pub download_speed: u64,
+    #[ts(type = "number")]
+    pub upload_speed: u64,
+    /// How much of the torrent it has, from 0 to 1.
+    pub progress: f32,
 }
 
 /// A tracker's last answer.

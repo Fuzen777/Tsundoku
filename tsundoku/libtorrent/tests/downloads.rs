@@ -265,6 +265,14 @@ fn pauses_and_resumes_partway() {
     wait_for("some of it is downloaded", Duration::from_secs(30), || {
         status(&session, 5).done > 0
     });
+    let peers = session.peers(5);
+    assert_eq!(peers.len(), 1, "{peers:?}");
+    assert_eq!(peers[0].address, peer.to_string(), "the seeder");
+    assert!(peers[0].client.contains("libtorrent"), "{peers:?}");
+    assert!(
+        (peers[0].progress - 1.0).abs() < f32::EPSILON,
+        "it has the whole torrent"
+    );
     session.pause(5);
     wait_for("it's paused", Duration::from_secs(10), || {
         status(&session, 5).phase == Phase::Paused
@@ -281,9 +289,18 @@ fn pauses_and_resumes_partway() {
     wait_for("it's complete", Duration::from_secs(60), || {
         status(&session, 5).phase == Phase::Complete
     });
+    // Complete only once it's all written: read at once, the file is whole.
+    let got = fs::read(target.path().join("Slow").join("big.bin")).unwrap();
+    let wanted = contents(1, 6 * 1024 * 1024);
+    let first_difference = got
+        .iter()
+        .zip(&wanted)
+        .position(|(got, wanted)| got != wanted);
     assert_eq!(
-        fs::read(target.path().join("Slow").join("big.bin")).unwrap(),
-        contents(1, 6 * 1024 * 1024)
+        (got.len(), first_difference),
+        (wanted.len(), None),
+        "the file as the seeder has it: {:?}",
+        status(&session, 5)
     );
 }
 

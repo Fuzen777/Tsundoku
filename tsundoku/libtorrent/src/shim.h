@@ -14,6 +14,7 @@ struct SessionSettings;
 struct DownloadParams;
 struct DownloadStatus;
 struct FileProgress;
+struct PeerState;
 struct Made;
 
 // libtorrent's own version, as it names itself ("2.1.3.0").
@@ -52,6 +53,8 @@ public:
     rust::String delete_download_files(rust::Slice<const std::uint8_t> metadata, rust::Str save_path) const;
     rust::Vec<DownloadStatus> download_statuses() const;
     FileProgress file_progress(std::int64_t key) const;
+    // The peers a download is connected to now.
+    rust::Vec<PeerState> download_peers(std::int64_t key) const;
 
     // The port it listens on, 0 when it doesn't.
     std::uint16_t listen_port() const;

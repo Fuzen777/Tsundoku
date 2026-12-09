@@ -48,7 +48,8 @@ export function justFinished(id: number): boolean {
 }
 
 /** Starts listening to the queue's events, and decides what closing the window does: with the tray on, it hides;
- * otherwise, it asks first while downloads run. Called once, before the first render (main.tsx). */
+ * otherwise, it asks first while downloads run, torrents downloading included. Called once, before the first render
+ * (main.tsx). */
 export function trackQueue(queryClient: QueryClient): void {
   let doneIds = new Set<number>()
   void onQueueChanged((items) => {
@@ -109,7 +110,10 @@ export function trackQueue(queryClient: QueryClient): void {
     const { keepInTray } = await getBackgroundOptions()
     if (keepInTray) return "hide"
     const items = queryClient.getQueryData<QueueItem[]>(queryKeys.queue) ?? []
-    const running = items.filter((item) => item.state === "running").length
+    const torrents = queryClient.getQueryData<Torrent[]>(queryKeys.torrents) ?? []
+    // A torrent downloading counts as a download running.
+    const running =
+      items.filter((item) => item.state === "running").length + torrents.filter((torrent) => torrentRuns(torrent)).length
     if (running === 0) return "close"
     const confirmed = await confirmWithUser({
       title: strings.queue.closeTitle,
@@ -165,4 +169,14 @@ export function useCombinedProgress(items: readonly QueueItem[]): number {
 export function useTorrentProgress(torrent: Torrent): TorrentProgress | null {
   const live = torrentProgress.useValue(torrent.id)
   return torrentRuns(torrent) ? (live ?? torrent.progress) : torrent.progress
+}
+
+/** A value worked out from every torrent's latest progress (`useTorrentProgress`'s), re-rendering only when it changes:
+ * it must compare equal for the same values, such as a string. */
+export function useTorrentsComputed<Result>(
+  compute: (progressOf: (torrent: Torrent) => TorrentProgress | null) => Result,
+): Result {
+  return torrentProgress.useComputed((latest) =>
+    compute((torrent) => (torrentRuns(torrent) ? (latest.get(torrent.id) ?? torrent.progress) : torrent.progress)),
+  )
 }

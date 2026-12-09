@@ -266,6 +266,10 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 **88. The release build with libtorrent** · 0.2.54 · untried: only a release tag runs it
 - [ ] At the next release, the workflow's Set Up libtorrent step builds Boost, OpenSSL and libtorrent the first time (about 36 minutes, more on GitHub's machines), the build passes, and the installed app reads a magnet link. The release after that restores them from its cache in a minute or two.
 
+**89. Torrents in the taskbar and the tray** · 0.2.56 · Claude tried the filters, the details panel and the close question in a test copy on this PC, but didn't look at your taskbar or tray
+- [ ] Start a torrent with Tsundoku's window open → its taskbar button fills with the torrent's progress, as for Downloads, and turns red if it needs attention once started.
+- [ ] With Keep in Tray on, hover the tray icon while it downloads → the tooltip counts it ("1 downloading · 34%"). The tray's Quit asks first while it downloads.
+
 ## Waiting and Retrying
 
 **70. 1fichier** · 0.1.114

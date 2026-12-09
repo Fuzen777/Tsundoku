@@ -95,6 +95,16 @@ mod ffi {
         bytes: Vec<u64>,
     }
 
+    struct PeerState {
+        /// "ip:port", or "[ip]:port" for IPv6.
+        address: String,
+        client: String,
+        download_rate: u64,
+        upload_rate: u64,
+        /// How much of the torrent it has, from 0 to 1.
+        progress: f32,
+    }
+
     struct Made {
         ok: bool,
         error: String,
@@ -121,6 +131,7 @@ mod ffi {
         fn delete_download_files(self: &Session, metadata: &[u8], save_path: &str) -> String;
         fn download_statuses(self: &Session) -> Vec<DownloadStatus>;
         fn file_progress(self: &Session, key: i64) -> FileProgress;
+        fn download_peers(self: &Session, key: i64) -> Vec<PeerState>;
         fn listen_port(self: &Session) -> u16;
         fn connect_peer(self: &Session, key: i64, address: &str, port: u16);
         fn close(self: &Session);
@@ -253,6 +264,20 @@ pub enum TrackerAnswer {
     Refused(String),
     /// It couldn't be reached, or answered with an error.
     Unreachable(String),
+}
+
+/// A peer a download is connected to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Peer {
+    /// "ip:port", or "[ip]:port" for IPv6.
+    pub address: String,
+    /// The program it says it is, as it names itself.
+    pub client: String,
+    /// In bytes a second, the files' data only.
+    pub download_rate: u64,
+    pub upload_rate: u64,
+    /// How much of the torrent it has, from 0 to 1.
+    pub progress: f32,
 }
 
 /// What kind of torrent `make_torrent` makes.
@@ -419,6 +444,21 @@ impl Session {
     pub fn file_progress(&self, key: i64) -> Option<Vec<u64>> {
         let progress = self.session().file_progress(key);
         progress.found.then_some(progress.bytes)
+    }
+
+    /// The peers a download is connected to now; none for a key the session hasn't.
+    pub fn peers(&self, key: i64) -> Vec<Peer> {
+        self.session()
+            .download_peers(key)
+            .into_iter()
+            .map(|peer| Peer {
+                address: peer.address,
+                client: peer.client,
+                download_rate: peer.download_rate,
+                upload_rate: peer.upload_rate,
+                progress: peer.progress,
+            })
+            .collect()
     }
 
     /// The port it listens on, `None` until it does.

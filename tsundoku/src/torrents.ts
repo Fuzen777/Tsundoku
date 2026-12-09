@@ -1,6 +1,9 @@
 import type { AddedTorrents } from "./bindings/AddedTorrents"
 import type { Torrent } from "./bindings/Torrent"
+import type { PeerStatus } from "./bindings/PeerStatus"
+import type { TorrentFileProgress } from "./bindings/TorrentFileProgress"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
+import type { TrackerAnswer } from "./bindings/TrackerAnswer"
 import { formatBytes, formatContents, formatDuration, formatSpeed } from "./format"
 import { sharedPickSummary } from "./sharedFiles"
 import { strings } from "./strings"
@@ -137,3 +140,91 @@ export function addedTogether(first: AddedTorrents, second: AddedTorrents): Adde
 }
 
 export const NOTHING_ADDED: AddedTorrents = { added: 0, alreadyHere: 0 }
+
+/** The Torrents view's filters, in the sidebar's order. Seeding joins them once torrents seed. */
+export const TORRENT_FILTERS = [
+  "all",
+  "ready",
+  "downloading",
+  "active",
+  "stalled",
+  "stopped",
+  "finished",
+  "needsAttention",
+] as const
+
+export type TorrentFilter = (typeof TORRENT_FILTERS)[number]
+
+export function isTorrentFilter(id: string): id is TorrentFilter {
+  return (TORRENT_FILTERS as readonly string[]).includes(id)
+}
+
+/** Whether a torrent fits a filter, by its latest progress for Active (data moving now) and Stalled (running, nothing
+ * moved for a minute). Downloading is every torrent started and not stopped, finished or failed: waiting in line,
+ * checking its files or downloading. */
+export function fitsFilter(torrent: Torrent, progress: TorrentProgress | null, filter: TorrentFilter): boolean {
+  switch (filter) {
+    case "all":
+      return true
+    case "ready":
+      return torrent.state === "ready"
+    case "downloading":
+      return torrent.state === "waiting" || torrentRuns(torrent)
+    case "active":
+      return torrentRuns(torrent) && progress !== null && (progress.downloadSpeed > 0 || progress.uploadSpeed > 0)
+    case "stalled":
+      return torrent.state === "downloading" && progress?.stalled === true
+    case "stopped":
+      return torrent.state === "stopped"
+    case "finished":
+      return torrent.state === "finished"
+    case "needsAttention":
+      return torrent.state === "needsAttention"
+  }
+}
+
+/** How many torrents fit each filter, each with its latest progress. */
+export function filterCounts(
+  torrents: readonly Torrent[],
+  progressOf: (torrent: Torrent) => TorrentProgress | null,
+): Record<TorrentFilter, number> {
+  const counts = Object.fromEntries(TORRENT_FILTERS.map((filter) => [filter, 0])) as Record<TorrentFilter, number>
+  for (const torrent of torrents) {
+    const progress = progressOf(torrent)
+    for (const filter of TORRENT_FILTERS) if (fitsFilter(torrent, progress, filter)) counts[filter] += 1
+  }
+  return counts
+}
+
+/** How much of a file is downloaded, as its details show it: "45%", Left Out for a file not picked, or a dash while
+ * it isn't known. */
+export function fileProgressText(file: TorrentFileProgress): string {
+  const text = strings.torrents.details
+  if (!file.picked) return text.notPicked
+  if (file.done === null) return text.notKnown
+  return text.percent(file.size > 0 ? Math.floor((file.done / file.size) * 100) : 100)
+}
+
+/** A tracker's last answer, in words. */
+export function trackerAnswerText(answer: TrackerAnswer): string {
+  const text = strings.torrents.details
+  switch (answer.kind) {
+    case "notYet":
+      return text.trackerNotYet
+    case "working":
+      return text.trackerWorking(answer.peers)
+    case "refused":
+      return text.trackerRefused(answer.message)
+    case "unreachable":
+      return text.trackerUnreachable(answer.message)
+  }
+}
+
+/** The peers, the fastest first. */
+export function peersBySpeed(peers: readonly PeerStatus[]): PeerStatus[] {
+  return [...peers].sort(
+    (first, second) =>
+      second.downloadSpeed + second.uploadSpeed - (first.downloadSpeed + first.uploadSpeed) ||
+      first.address.localeCompare(second.address),
+  )
+}

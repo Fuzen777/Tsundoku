@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use tsundoku_core::cancel::CancelToken;
 use tsundoku_core::torrents::{
-    EnginePhase, EngineSettings, EngineStatus, TorrentContents, TorrentEngine, TorrentError,
-    TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
+    EnginePhase, EngineSettings, EngineStatus, PeerStatus, TorrentContents, TorrentEngine,
+    TorrentError, TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
 };
 use tsundoku_libtorrent::{
     Contents, Download, Phase, ReadError, Session, Settings, Status, Tracker,
@@ -141,6 +141,24 @@ impl TorrentEngine for Libtorrent {
 
     fn file_progress(&self, id: i64) -> Option<Vec<u64>> {
         self.running()?.file_progress(id)
+    }
+
+    fn peers(&self, id: i64) -> Vec<PeerStatus> {
+        self.running()
+            .map(|session| {
+                session
+                    .peers(id)
+                    .into_iter()
+                    .map(|peer| PeerStatus {
+                        address: peer.address,
+                        client: peer.client,
+                        download_speed: peer.download_rate,
+                        upload_speed: peer.upload_rate,
+                        progress: peer.progress,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn shut_down(&self) {

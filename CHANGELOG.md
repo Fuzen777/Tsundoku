@@ -2,6 +2,18 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.56 · 2026-12-09
+
+### Added
+
+- **Torrents' filters**: the sidebar lists All, Ready, Downloading, Active, Stalled, Stopped, Finished and Needs Attention, each with how many torrents it holds, where other tabs list their groups; a click shows only those. Active is data moving right now, Stalled a torrent running with nothing moving for a minute.
+- **A torrent's details**: Show Details on its row, or a click on the row, opens a panel along the bottom, as in Downloads: the folder, the info hashes, each file with how much of it is downloaded (Left Out for one not picked), the peers connected with their program and speeds, and each tracker with its last answer, every second while it runs.
+- **Torrents count as downloads** in the taskbar button's progress, the tray icon's tooltip and its notifications, and closing or quitting asks first while one downloads.
+
+### Fixed
+
+- **A finished torrent's files**: libtorrent says a torrent is complete once its pieces are checked, which can be a moment before the last of them is written to its files. A torrent now finishes only once they are, and what each download has in memory is written out before Tsundoku closes.
+
 ## 0.2.55 · 2026-12-09
 
 ### Added

@@ -8,7 +8,12 @@ import {
   addedTogether,
   canStop,
   canTryAgain,
+  fileProgressText,
+  filterCounts,
+  fitsFilter,
   formatRatio,
+  peersBySpeed,
+  trackerAnswerText,
   picksFiles,
   readingStatus,
   torrentContents,
@@ -206,5 +211,87 @@ describe("addedMessage", () => {
       added: 1,
       alreadyHere: 2,
     })
+  })
+})
+
+describe("the filters", () => {
+  const moving = progress({ downloadSpeed: 1000 })
+  const stalled = progress({ stalled: true })
+  const list: [Torrent, TorrentProgress | null][] = [
+    [torrent({ id: 1 }), null],
+    [torrent({ id: 2, state: "ready", video: read([5]) }), null],
+    [started("waiting", { id: 3 }), progress()],
+    [started("checking", { id: 4 }), progress({ checked: 0.5 })],
+    [started("downloading", { id: 5 }), moving],
+    [started("downloading", { id: 6 }), stalled],
+    [started("downloading", { id: 7 }), progress()],
+    [started("stopped", { id: 8 }), progress()],
+    [started("finished", { id: 9 }), progress()],
+    [started("needsAttention", { id: 10, problem: { kind: "download", detail: "disk full" } }), progress()],
+    [torrent({ id: 11, state: "needsAttention", problem: { kind: "noPeers", seconds: 180 } }), null],
+  ]
+  const progressById = new Map(list.map(([each, value]) => [each.id, value]))
+
+  it("sort each torrent by its state, and by its progress for Active and Stalled", () => {
+    const ids = (filter: Parameters<typeof fitsFilter>[2]) =>
+      list.filter(([each, value]) => fitsFilter(each, value, filter)).map(([each]) => each.id)
+    expect(ids("all")).toHaveLength(11)
+    expect(ids("ready")).toEqual([2])
+    expect(ids("downloading")).toEqual([3, 4, 5, 6, 7])
+    expect(ids("active")).toEqual([5])
+    expect(ids("stalled")).toEqual([6])
+    expect(ids("stopped")).toEqual([8])
+    expect(ids("finished")).toEqual([9])
+    expect(ids("needsAttention")).toEqual([10, 11])
+  })
+
+  it("count them", () => {
+    const counts = filterCounts(
+      list.map(([each]) => each),
+      (each) => progressById.get(each.id) ?? null,
+    )
+    expect(counts).toEqual({
+      all: 11,
+      ready: 1,
+      downloading: 5,
+      active: 1,
+      stalled: 1,
+      stopped: 1,
+      finished: 1,
+      needsAttention: 2,
+    })
+  })
+})
+
+describe("the details panel", () => {
+  it("never shows a file left out as downloaded", () => {
+    const text = strings.torrents.details
+    expect(fileProgressText({ path: "a", size: 200, picked: true, done: 50 })).toBe(text.percent(25))
+    expect(fileProgressText({ path: "b", size: 200, picked: false, done: null })).toBe(text.notPicked)
+    expect(fileProgressText({ path: "c", size: 200, picked: true, done: null })).toBe(text.notKnown)
+    expect(fileProgressText({ path: "d", size: 0, picked: true, done: 0 })).toBe(text.percent(100))
+  })
+
+  it("says each tracker's last answer", () => {
+    const text = strings.torrents.details
+    expect(trackerAnswerText({ kind: "notYet" })).toBe(text.trackerNotYet)
+    expect(trackerAnswerText({ kind: "working", peers: 50 })).toBe(text.trackerWorking(50))
+    expect(trackerAnswerText({ kind: "refused", message: "unregistered torrent" })).toBe(
+      text.trackerRefused("unregistered torrent"),
+    )
+    expect(trackerAnswerText({ kind: "unreachable", message: "timed out" })).toBe(text.trackerUnreachable("timed out"))
+  })
+
+  it("lists the fastest peers first", () => {
+    const peer = (address: string, downloadSpeed: number, uploadSpeed: number) => ({
+      address,
+      client: "x",
+      downloadSpeed,
+      uploadSpeed,
+      progress: 1,
+    })
+    expect(
+      peersBySpeed([peer("b", 10, 0), peer("a", 10, 0), peer("c", 5, 50)]).map((each) => each.address),
+    ).toEqual(["c", "a", "b"])
   })
 })

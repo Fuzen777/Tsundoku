@@ -205,6 +205,8 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     // The taskbar's progress and the tray's tooltip, from the queue's changes.
     let queue_status = Arc::new(queue_status::QueueStatus::default());
     app.manage(Arc::clone(&queue_status));
+    // The torrents count in the same run.
+    let torrent_status = Arc::clone(&queue_status);
     let queue = DownloadQueue::open(QueueServices {
         database: Arc::clone(&database),
         history: Arc::clone(&history),
@@ -263,6 +265,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         engine: Arc::new(torrent_engine::Libtorrent::default()),
         listener: Arc::new(torrents::EventListener {
             app: app.handle().clone(),
+            status: torrent_status,
         }),
         metadata_folder: torrents_folder,
         disks: Arc::new(SystemDisks),
@@ -571,6 +574,7 @@ pub fn run() {
             torrents::set_torrent_folder,
             torrents::set_torrent_rule,
             torrents::start_torrent,
+            torrents::torrent_details,
             torrents::stop_torrent,
             torrents::resume_torrent,
             background::background_options,
