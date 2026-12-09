@@ -4,6 +4,7 @@ import {
   addLinkToPick,
   addPendingLinks,
   addPendingLinksFromFiles,
+  addTorrentLinks,
   clipboardText,
   confirmWithUser,
   linksInCopy,
@@ -12,6 +13,7 @@ import {
   pendingLinkPicked,
   showMainWindow,
 } from "./api"
+import type { AddedTorrents } from "./bindings/AddedTorrents"
 import type { ListingKind } from "./bindings/ListingKind"
 import { ChaptersContext, type ChapterTarget, type ShownChapters } from "./chapters"
 import { AddBar, type AddBarHandle } from "./components/AddBar"
@@ -48,6 +50,7 @@ import {
   useAppInfo,
   usePendingLinks,
   useQueue,
+  useTorrents,
   useSaveAppearanceOptions,
   useToolsNeedSetup,
   useWatchedSources,
@@ -56,6 +59,7 @@ import { useAppShortcuts, useWindowPaste } from "./shortcuts"
 import { useSidebarFold } from "./sidebarFold"
 import { strings } from "./strings"
 import { keptPicker } from "./keptPickers"
+import { addedMessage } from "./torrents"
 import { DetailsDockContext } from "./tileRows"
 import { OfferToastContext, useToasts } from "./undo"
 import { type Drop, useLinkDrop, usePreview } from "./usePreview"
@@ -66,6 +70,7 @@ import { QueueView } from "./views/QueueView"
 import { RulesView } from "./views/RulesView"
 import { SettingsView } from "./views/SettingsView"
 import { SetupView } from "./views/SetupView"
+import { TorrentsView } from "./views/TorrentsView"
 import { WatchedView } from "./views/WatchedView"
 
 /** How long Paste Link's note stays beside it. */
@@ -109,6 +114,7 @@ export function App() {
   const { show: showPreview, close: closePreview } = preview
   const { data: queue = [] } = useQueue()
   const { data: pending = [] } = usePendingLinks()
+  const { data: torrents = [] } = useTorrents()
   const { data: watched = [] } = useWatchedSources()
   const newlyWatched = watched.reduce((count, source) => count + source.newItems.length, 0)
   const unfinished = queue.filter((item) => item.state !== "done").length
@@ -263,17 +269,40 @@ export function App() {
     },
     [closePreview],
   )
+  // Torrents added (magnet links, .torrent files) show in Torrents: from another view, a toast says so and opens it.
+  const announceTorrents = useCallback(
+    (added: AddedTorrents) => {
+      const message = addedMessage(added)
+      if (!message || viewNow.current === "torrents") return
+      offerToast({ message, action: { label: strings.addBar.openTorrents, run: () => setView("torrents") } })
+    },
+    [offerToast, setView],
+  )
+  // Magnet links go to the torrents, which read their file lists at once.
+  const addMagnets = useCallback(
+    async (magnets: string[]) => {
+      if (magnets.length === 0) return
+      try {
+        announceTorrents(await addTorrentLinks(magnets))
+      } catch (error) {
+        setAddError(describeDownloadError(error))
+      }
+    },
+    [announceTorrents],
+  )
   // Text typed in the add bar's field, or dropped, with one link in it is previewed, and so is text with none, for
-  // the card to say why. Several links go to Pending.
+  // the card to say why. Several links go to Pending, and magnet links to the torrents.
   const addText = useCallback(
     async (text: string) => {
       setAddError(null)
       setPasteNote(null)
-      const links = await linksInText(text)
-      if (links.length < 2) showLink(links[0] ?? text.trim())
+      const { links, magnets } = await linksInText(text)
+      await addMagnets(magnets)
+      if (links.length === 0 && magnets.length > 0) setLink("")
+      else if (links.length < 2) showLink(links[0] ?? text.trim())
       else await addToPending(links)
     },
-    [showLink, addToPending],
+    [showLink, addToPending, addMagnets],
   )
   // What was copied, added without being seen first (Paste Link, Ctrl+V outside a text field): one link is
   // previewed and several go to Pending, as above, but only links written out count among several words, and a copy
@@ -281,16 +310,17 @@ export function App() {
   const addCopied = useCallback(
     async (text: string | null) => {
       setAddError(null)
-      const links = text ? await linksInCopy(text) : []
-      if (links.length === 0) {
+      const { links, magnets } = text ? await linksInCopy(text) : { links: [], magnets: [] }
+      if (links.length === 0 && magnets.length === 0) {
         setPasteNote({ text: strings.addBar.noLinkCopied })
         return
       }
       setPasteNote(null)
+      await addMagnets(magnets)
       if (links.length === 1) showLink(links[0])
-      else await addToPending(links)
+      else if (links.length > 1) await addToPending(links)
     },
-    [showLink, addToPending],
+    [showLink, addToPending, addMagnets],
   )
   const takeCopied = useCallback((text: string) => void addCopied(text), [addCopied])
   const pasteFromClipboard = useCallback(async () => addCopied(await clipboardText()), [addCopied])
@@ -303,6 +333,9 @@ export function App() {
     async (read: LinkFilesRead) => {
       setAddError(null)
       setFileProblems(read.problems)
+      // .torrent files were added as they were read; magnet links in files of links join them.
+      announceTorrents(read.torrents)
+      await addMagnets(read.magnets)
       if (read.links.length === 0) return
       if (
         read.links.length > ASK_BEFORE_ADDING_OVER &&
@@ -324,7 +357,7 @@ export function App() {
         setAddError(describeDownloadError(error))
       }
     },
-    [closePreview],
+    [closePreview, announceTorrents, addMagnets],
   )
   const addDrop = useCallback(
     async ({ text, files }: Drop) => {
@@ -343,7 +376,7 @@ export function App() {
   useLinkDrop(takeDrop)
 
   // Ctrl+V outside a text field adds what was copied, as Paste Link does; Ctrl+L opens the add bar's field to type a
-  // link, and Ctrl+1 to Ctrl+7 the sidebar's views. Not during the first-run setup.
+  // link, and Ctrl+1 to Ctrl+8 the views in the tabs' order. Not during the first-run setup.
   const addBar = useRef<AddBarHandle>(null)
   const shortcutsOn = needsSetup === false
   useWindowPaste(takeCopied, shortcutsOn)
@@ -458,6 +491,7 @@ export function App() {
                 counts={{
                   queue: unfinished,
                   pending: shownPendingLinks(pending).length,
+                  torrents: torrents.length,
                   watched: newlyWatched,
                 }}
                 // The open view clicked again goes back to its top.
@@ -559,6 +593,8 @@ function CurrentView({ view, settingsPlace, historyTarget }: CurrentViewProps) {
       return <QueueView />
     case "pending":
       return <PendingView />
+    case "torrents":
+      return <TorrentsView />
     case "watched":
       return <WatchedView />
     case "history":

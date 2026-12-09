@@ -170,7 +170,7 @@ fn copy_history(database: &Database, copy: &Path) -> Result<i64, BackupError> {
     .map_err(write_error)?;
     // What listings' pickers loaded (`listing::saved`) is this PC's too, and can be listed again.
     copy.execute_batch(
-        "DELETE FROM queue_items; DELETE FROM pending_links;
+        "DELETE FROM queue_items; DELETE FROM pending_links; DELETE FROM torrents;
          DELETE FROM saved_listing_items; DELETE FROM saved_listings; VACUUM;",
     )
     .map_err(write_error)?;

@@ -6,6 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener"
 import { relaunch } from "@tauri-apps/plugin-process"
 import { check } from "@tauri-apps/plugin-updater"
 import type { AddedLinks } from "./bindings/AddedLinks"
+import type { AddedTorrents } from "./bindings/AddedTorrents"
 import type { AddingSettings } from "./bindings/AddingSettings"
 import type { AppInfo } from "./bindings/AppInfo"
 import type { AppearanceSettings } from "./bindings/AppearanceSettings"
@@ -27,6 +28,7 @@ import type { DownloadSettings } from "./bindings/DownloadSettings"
 import type { FirstRunChoices } from "./bindings/FirstRunChoices"
 import type { FirstRunOptions } from "./bindings/FirstRunOptions"
 import type { FolderRule } from "./bindings/FolderRule"
+import type { FoundLinks } from "./bindings/FoundLinks"
 import type { HistoryData } from "./bindings/HistoryData"
 import type { HistoryFile } from "./bindings/HistoryFile"
 import type { HistoryFilters } from "./bindings/HistoryFilters"
@@ -34,6 +36,7 @@ import type { HistoryGroupCount } from "./bindings/HistoryGroupCount"
 import type { HistoryQuery } from "./bindings/HistoryQuery"
 import type { HistoryPage } from "./bindings/HistoryPage"
 import type { HistorySize } from "./bindings/HistorySize"
+import type { LinkFileKind } from "./bindings/LinkFileKind"
 import type { LinkPreview } from "./bindings/LinkPreview"
 import type { ListArrangements } from "./bindings/ListArrangements"
 import type { PickerLayouts } from "./bindings/PickerLayouts"
@@ -72,6 +75,7 @@ import type { ToolUpdateOutcome } from "./bindings/ToolUpdateOutcome"
 import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UnpackingRule } from "./bindings/UnpackingRule"
 import type { UpdateChannel } from "./bindings/UpdateChannel"
+import type { Torrent } from "./bindings/Torrent"
 import type { VideoInfo } from "./bindings/VideoInfo"
 import { standIns } from "./standIns"
 
@@ -98,6 +102,7 @@ export const queryKeys = {
   ruleUnpacking: ["rule-unpacking"],
   queue: ["queue"],
   pending: ["pending"],
+  torrents: ["torrents"],
   watched: ["watched"],
   listArrangements: ["list-arrangements"],
   pickerLayouts: ["picker-layouts"],
@@ -135,6 +140,8 @@ const QUEUE_CHANGED_EVENT = "queue-changed"
 const DOWNLOAD_PROGRESS_EVENT = "download-progress"
 /** Sent by the core with every pending link when they change. */
 const PENDING_CHANGED_EVENT = "pending-changed"
+/** Sent by the core with every torrent when they change. */
+const TORRENTS_CHANGED_EVENT = "torrents-changed"
 const WATCHED_CHANGED_EVENT = "watched-changed"
 /** Sent by the app with the options when how links get added changes, such as from the tray's Watch Clipboard. */
 const ADDING_OPTIONS_CHANGED_EVENT = "adding-options-changed"
@@ -805,43 +812,50 @@ export function getPendingLinks(): Promise<PendingLink[]> {
   return invoke<PendingLink[]>("pending_links")
 }
 
-/** The links in typed or dropped text, each once, so one link can be told from several. */
-export function linksInText(text: string): Promise<string[]> {
+/** The links in typed or dropped text, each once, so one link can be told from several, and its magnet links, which go
+ * to the torrents. */
+export function linksInText(text: string): Promise<FoundLinks> {
   if (!isTauri()) return Promise.resolve(standIns.linksInText(text))
-  return invoke<string[]>("links_in_text", { text })
+  return invoke<FoundLinks>("links_in_text", { text })
 }
 
 /**
  * The links in text that came off the clipboard without being read first (Paste Link, Ctrl+V outside a text field),
- * each once: those written with http:// or https://, or the text's one word when it looks like a link without them.
+ * each once: those written with http:// or https://, or the text's one word when it looks like a link without them,
+ * and its magnet links.
  */
-export function linksInCopy(text: string): Promise<string[]> {
+export function linksInCopy(text: string): Promise<FoundLinks> {
   if (!isTauri()) return Promise.resolve(standIns.linksInCopy(text))
-  return invoke<string[]>("links_in_copy", { text })
+  return invoke<FoundLinks>("links_in_copy", { text })
 }
 
-/** Whether a dropped file can be read for links, from its name and size, before it's read. Rejects with a
- * LinkFileError. */
-export function checkLinkFile(name: string, size: number): Promise<void> {
+/** Whether a dropped file can be read, and as what (a file of links, or a .torrent file), from its name and size,
+ * before it's read. Rejects with a LinkFileError. */
+export function checkLinkFile(name: string, size: number): Promise<LinkFileKind> {
   if (!isTauri()) return Promise.resolve().then(() => standIns.checkLinkFile(name, size))
-  return invoke<void>("check_link_file", { name, size })
+  return invoke<LinkFileKind>("check_link_file", { name, size })
 }
 
-/** The links in a dropped file, read by the core from its bytes. Rejects with a LinkFileError. */
-export function linksInLinkFile(name: string, bytes: Uint8Array): Promise<string[]> {
-  if (!isTauri()) return Promise.resolve().then(() => standIns.linksInLinkFile(name, bytes))
-  // A header value is ASCII, so the name goes as JSON with every character past ASCII escaped.
+/** A file's name as a request header takes it: JSON with every character past ASCII escaped, since a header value is
+ * ASCII. */
+function fileNameHeader(name: string): Record<string, string> {
   const asciiName = JSON.stringify(name).replace(
     /[\u0080-￿]/g,
     (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
   )
-  return invoke<string[]>("links_in_link_file", bytes, { headers: { "tsundoku-file-name": asciiName } })
+  return { "tsundoku-file-name": asciiName }
 }
 
-/** The links in a file chosen on this PC, read by the core. Rejects with a LinkFileError. */
-export function linksInFileAt(path: string): Promise<string[]> {
+/** The links and magnet links in a dropped file, read by the core from its bytes. Rejects with a LinkFileError. */
+export function linksInLinkFile(name: string, bytes: Uint8Array): Promise<FoundLinks> {
+  if (!isTauri()) return Promise.resolve().then(() => standIns.linksInLinkFile(name, bytes))
+  return invoke<FoundLinks>("links_in_link_file", bytes, { headers: fileNameHeader(name) })
+}
+
+/** The links and magnet links in a file chosen on this PC, read by the core. Rejects with a LinkFileError. */
+export function linksInFileAt(path: string): Promise<FoundLinks> {
   if (!isTauri()) return outsideTauri()
-  return invoke<string[]>("links_in_file_at", { path })
+  return invoke<FoundLinks>("links_in_file_at", { path })
 }
 
 /** Files of links to choose on this PC, several at once. None when the dialog is cancelled, and in a browser. */
@@ -954,6 +968,63 @@ export async function setPendingPreset(id: number, presetId: string | null): Pro
 export async function startPendingLinks(ids: number[], presetId: string): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("start_pending_links", { ids, presetId })
+}
+
+/** Every torrent, oldest first. */
+export function getTorrents(): Promise<Torrent[]> {
+  // `?empty` shows an empty Torrents view too.
+  if (!isTauri()) return Promise.resolve(addressHas("empty") ? [] : standIns.torrents)
+  return invoke<Torrent[]>("torrents")
+}
+
+/** Adds magnet links to the torrents, which read their file lists at once. Rejects with a DownloadError. */
+export function addTorrentLinks(links: string[]): Promise<AddedTorrents> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<AddedTorrents>("add_torrent_links", { links })
+}
+
+/** Adds a dropped .torrent file to the torrents, read by the core from its bytes without the network. Rejects with a
+ * DownloadError. */
+export function addTorrentFile(name: string, bytes: Uint8Array): Promise<AddedTorrents> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<AddedTorrents>("add_torrent_file", bytes, { headers: fileNameHeader(name) })
+}
+
+/** Removes torrents and answers how many, which restoreRemovedTorrents puts back. */
+export function removeTorrents(ids: number[]): Promise<number> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<number>("remove_torrents", { ids })
+}
+
+/** Undo for the last removal: its torrents go back as they were, unless they're here again by another way. */
+export async function restoreRemovedTorrents(): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("restore_removed_torrents")
+}
+
+/** Try Again, for a magnet link whose file list couldn't be read. Rejects with a DownloadError. */
+export async function tryTorrentAgain(id: number): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("try_torrent_again", { id })
+}
+
+/** Picks which of a torrent's files its download takes, by their place in its list, from 0. Rejects with a
+ * DownloadError. */
+export async function setTorrentSharedFiles(id: number, picked: number[]): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("set_torrent_shared_files", { id, picked })
+}
+
+/** Picks a torrent's folder, or `null` for the one the rules give. */
+export async function setTorrentFolder(id: number, folder: string | null): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("set_torrent_folder", { id, folder })
+}
+
+/** Picks the rule that decides first what it sets for a torrent, or null for the matching rules. */
+export async function setTorrentRule(id: number, ruleId: string | null): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("set_torrent_rule", { id, ruleId })
 }
 
 /** How links get added besides pasting them: the clipboard watcher and Download Right Away. */
@@ -1236,6 +1307,11 @@ export async function skipNewWatchedItems(items: ItemKey[]): Promise<void> {
 export function onWatchedChanged(handler: (sources: WatchedSource[]) => void): Promise<UnlistenFn> {
   if (!isTauri()) return Promise.resolve(() => {})
   return listen<WatchedSource[]>(WATCHED_CHANGED_EVENT, (event) => handler(event.payload))
+}
+
+export function onTorrentsChanged(handler: (torrents: Torrent[]) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<Torrent[]>(TORRENTS_CHANGED_EVENT, (event) => handler(event.payload))
 }
 
 export function onPendingChanged(handler: (links: PendingLink[]) => void): Promise<UnlistenFn> {

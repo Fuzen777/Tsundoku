@@ -73,12 +73,19 @@ export function describeSiteWait(wait: SiteWait): string {
 /** The time left until a wait ends (`until`, in milliseconds since 1970), as "4:59 left", counting down every second.
  * Null without a wait. */
 export function useTimeLeft(until: number | null): string | null {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (until === null) return
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [until])
+  const now = useNowEverySecond(until !== null)
   if (until === null) return null
   return strings.queue.timeLeft(formatDuration(Math.max(0, until - now) / 1000))
+}
+
+/** The time now, in milliseconds since 1970, read again every second while `ticking`, for a countdown or a time so
+ * far. */
+export function useNowEverySecond(ticking: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!ticking) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [ticking])
+  return now
 }

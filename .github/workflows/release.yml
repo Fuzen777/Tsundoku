@@ -50,6 +50,19 @@ jobs:
         working-directory: tsundoku
         run: npm ci
 
+      # libtorrent, for the torrent engine's bridge (tsundoku/libtorrent): vcpkg at the commit
+      # tsundoku/libtorrent/vcpkg/pins.json pins, with its binary cache kept between runs, keyed on the pins and the
+      # overlay triplet. Only a run after they change builds Boost, OpenSSL and libtorrent (about 36 minutes on a fast PC).
+      - name: Restore libtorrent's binary cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}cpkg-cache
+          key: libtorrent-${{ hashFiles('tsundoku/libtorrent/vcpkg/**') }}
+
+      - name: Set up libtorrent
+        shell: pwsh
+        run: Scripts\Setup-Libtorrent.ps1 -Folder "${{ runner.temp }}cpkg"
+
       - name: Check formatting, lint and test
         shell: cmd
         run: Scripts\Check.cmd

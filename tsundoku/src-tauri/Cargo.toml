@@ -19,6 +19,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tsundoku-core = { path = "../core" }
+# The torrent engine, libtorrent, which torrent_engine.rs adapts to the core's TorrentEngine.
+tsundoku-libtorrent = { path = "../libtorrent" }
 # generate_context! writes plugins' settings from tauri.conf.json as serde_json values.
 serde_json.workspace = true
 tauri = { version = "2", features = ["tray-icon"] }

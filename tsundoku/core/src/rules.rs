@@ -451,6 +451,7 @@ pub fn site_name(video: &VideoInfo) -> String {
     let site = sites::sign_in_site(&video.url)
         .map(|site| site.name)
         .or_else(|| file_host(video).map(Host::name))
+        .or_else(|| (video.site == crate::torrents::SITE).then_some(crate::torrents::SITE_NAME))
         .unwrap_or(video.site.as_str());
     safe_folder_name(site, "Other")
 }

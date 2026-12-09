@@ -1,7 +1,7 @@
 //! The clipboard watcher: while Settings → Adding Links has it on, links copied in any app go to the pending links
-//! (`PendingLinks::catch`). Only a copy that's nothing but links counts, so copying a paragraph or a message with a
-//! link in it doesn't. Direct links to a file (an image, a PDF) are left out, and so is whatever Tsundoku itself or a
-//! password manager copied (`Clipboard::text`).
+//! (`PendingLinks::catch`), and magnet links to the torrents (`Torrents::catch`). Only a copy that's nothing but links
+//! counts, so copying a paragraph or a message with a link in it doesn't. Direct links to a file (an image, a PDF) are
+//! left out, and so is whatever Tsundoku itself or a password manager copied (`Clipboard::text`).
 
 use std::sync::Weak;
 use std::thread;
@@ -9,8 +9,11 @@ use std::time::Duration;
 
 use super::PendingLinks;
 use crate::debug_log::{self, Area};
+use crate::found_links::FoundLinks;
 use crate::hosts::Host;
 use crate::metadata;
+use crate::torrents::Torrents;
+use crate::torrents::links::MagnetLink;
 
 /// How often the clipboard is looked at. Until something is copied, only its change count is read.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
@@ -33,15 +36,26 @@ pub trait Clipboard: Send {
 }
 
 /// Watches the clipboard on a thread of its own for as long as the pending links exist, catching copied links while
-/// the watcher is on.
-pub fn watch_clipboard(mut clipboard: impl Clipboard + 'static, links: Weak<PendingLinks>) {
+/// the watcher is on: web links for the pending links, magnet links for the torrents.
+pub fn watch_clipboard(
+    mut clipboard: impl Clipboard + 'static,
+    links: Weak<PendingLinks>,
+    torrents: Weak<Torrents>,
+) {
     thread::spawn(move || {
         let mut watcher = Watcher::default();
         while let Some(pending) = links.upgrade() {
             let on = pending.options().watch_clipboard;
             if let Some(copied) = watcher.look(&mut clipboard, on) {
                 // A link that can't be saved now isn't worth an error nobody asked for; the next copy tries again.
-                let _ = pending.catch(&copied);
+                if !copied.links.is_empty() {
+                    let _ = pending.catch(&copied.links);
+                }
+                if !copied.magnets.is_empty()
+                    && let Some(torrents) = torrents.upgrade()
+                {
+                    let _ = torrents.catch(&copied.magnets);
+                }
             }
             drop(pending);
             thread::sleep(LOOK_EVERY);
@@ -61,7 +75,7 @@ struct Watcher {
 
 impl Watcher {
     /// The links just copied, if anything was copied since the last look and it's nothing but links.
-    fn look(&mut self, clipboard: &mut impl Clipboard, on: bool) -> Option<Vec<String>> {
+    fn look(&mut self, clipboard: &mut impl Clipboard, on: bool) -> Option<FoundLinks> {
         if !on {
             self.last_count = None;
             return None;
@@ -82,25 +96,34 @@ impl Watcher {
     }
 }
 
-/// The links in a copy that's nothing but links (one, or several separated by spaces or lines), each once and
-/// without direct links to a file. A copy holding anything else, such as a sentence with a link in it, gives none.
-pub fn copied_links(text: &str) -> Vec<String> {
-    let mut links = Vec::new();
+/// The links in a copy that's nothing but links (one, or several separated by spaces or lines), each once: web links
+/// without direct links to a file, and magnet links. A copy holding anything else, such as a sentence with a link in
+/// it, gives none.
+pub fn copied_links(text: &str) -> FoundLinks {
+    let mut found = FoundLinks::default();
+    let mut torrents: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         let word = word
             .trim_start_matches(['<', '"', '\''])
             .trim_end_matches(['>', '"', '\'']);
+        if let Some(magnet) = MagnetLink::parse(word) {
+            if !torrents.iter().any(|key| key == magnet.key()) {
+                torrents.push(magnet.key().to_owned());
+                found.magnets.push(word.to_owned());
+            }
+            continue;
+        }
         let Some(link) = has_web_scheme(word)
             .then(|| metadata::normalize_link(word))
             .flatten()
         else {
-            return Vec::new();
+            return FoundLinks::default();
         };
-        if !is_file_link(&link) && !links.contains(&link) {
-            links.push(link);
+        if !is_file_link(&link) && !found.links.contains(&link) {
+            found.links.push(link);
         }
     }
-    links
+    found
 }
 
 /// Writes in the debug log what a copy holding links had left out: all of it, when it holds anything besides links
@@ -122,17 +145,21 @@ fn log_left_out(text: &str) {
         .filter(|word| has_web_scheme(word))
         .filter_map(|word| metadata::normalize_link(word))
         .collect();
-    if links.is_empty() {
+    let magnets = words
+        .iter()
+        .filter(|word| MagnetLink::parse(word).is_some())
+        .count();
+    if links.is_empty() && magnets == 0 {
         return;
     }
-    if links.len() < words.len() {
+    if links.len() + magnets < words.len() {
         debug_log::write(
             Area::Adding,
             format_args!(
                 "A copy of {} links was left alone: it holds {} other words, and only a copy of nothing but links is \
                  taken",
-                links.len(),
-                words.len() - links.len()
+                links.len() + magnets,
+                words.len() - links.len() - magnets
             ),
         );
         return;
@@ -202,17 +229,41 @@ mod tests {
     }
 
     const POST: &str = "https://www.instagram.com/p/DfPQchkG1tg/";
+
+    fn web_links(links: &[&str]) -> FoundLinks {
+        FoundLinks {
+            links: links.iter().map(|link| (*link).to_owned()).collect(),
+            magnets: Vec::new(),
+        }
+    }
     const VIDEO: &str = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
 
     #[test]
     fn takes_a_copy_of_links_only() {
-        assert_eq!(copied_links(POST), [POST]);
+        assert_eq!(copied_links(POST).links, [POST]);
         assert_eq!(
-            copied_links(&format!("  {POST}\r\n{VIDEO}\n{POST}\n")),
+            copied_links(&format!("  {POST}\r\n{VIDEO}\n{POST}\n")).links,
             [POST, VIDEO]
         );
-        assert_eq!(copied_links(&format!("<{VIDEO}>")), [VIDEO]);
-        assert_eq!(copied_links(&format!("HTTPS://{}", &VIDEO[8..])).len(), 1);
+        assert_eq!(copied_links(&format!("<{VIDEO}>")).links, [VIDEO]);
+        assert_eq!(
+            copied_links(&format!("HTTPS://{}", &VIDEO[8..]))
+                .links
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn takes_magnet_links_beside_web_links() {
+        let magnet = "magnet:?xt=urn:btih:e4f19cf636409b72571766c2ae89c98fc21a109d&dn=Ubuntu";
+        let copied = copied_links(&format!("{magnet}\n{POST}\n{magnet}"));
+        assert_eq!(copied.links, [POST]);
+        assert_eq!(copied.magnets, [magnet]);
+        assert!(
+            copied_links(&format!("The ISO: {magnet}")).is_empty(),
+            "not in a sentence"
+        );
     }
 
     #[test]
@@ -233,24 +284,27 @@ mod tests {
         assert!(copied_links("https://example.com/report.pdf?download=1").is_empty());
         assert!(copied_links("https://cdn.example.com/a/b/clip.mp4#t=3").is_empty());
         assert_eq!(
-            copied_links(&format!("https://example.com/cat.png {POST}")),
+            copied_links(&format!("https://example.com/cat.png {POST}")).links,
             [POST],
             "the other links of the copy are still taken"
         );
         assert_eq!(
-            copied_links("https://www.reddit.com/r/videos/"),
+            copied_links("https://www.reddit.com/r/videos/").links,
             ["https://www.reddit.com/r/videos/"]
         );
-        assert_eq!(copied_links("https://example.com"), ["https://example.com"]);
+        assert_eq!(
+            copied_links("https://example.com").links,
+            ["https://example.com"]
+        );
         let shared = "https://www.mediafire.com/file/abc123/holiday.zip";
         assert_eq!(
-            copied_links(shared),
+            copied_links(shared).links,
             [shared],
             "a file host's link is meant to be downloaded"
         );
         let button = "https://download2390.mediafire.com/gf8b0u3kzm4g/abc123/holiday.zip";
         assert_eq!(
-            copied_links(button),
+            copied_links(button).links,
             [button],
             "so is the link behind its Download button, which browser add-ons copy"
         );
@@ -271,7 +325,7 @@ mod tests {
         clipboard.copy(Some(VIDEO));
         assert_eq!(
             watcher.look(&mut clipboard, true),
-            Some(vec![VIDEO.to_owned()])
+            Some(web_links(&[VIDEO]))
         );
         assert_eq!(watcher.look(&mut clipboard, true), None);
 
@@ -284,10 +338,7 @@ mod tests {
             "not text, or copied in Tsundoku"
         );
         clipboard.copy(Some(POST));
-        assert_eq!(
-            watcher.look(&mut clipboard, true),
-            Some(vec![POST.to_owned()])
-        );
+        assert_eq!(watcher.look(&mut clipboard, true), Some(web_links(&[POST])));
     }
 
     #[test]
@@ -316,9 +367,6 @@ mod tests {
             "turned on with a link already copied"
         );
         clipboard.copy(Some(POST));
-        assert_eq!(
-            watcher.look(&mut clipboard, true),
-            Some(vec![POST.to_owned()])
-        );
+        assert_eq!(watcher.look(&mut clipboard, true), Some(web_links(&[POST])));
     }
 }

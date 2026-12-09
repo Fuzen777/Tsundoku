@@ -1,10 +1,10 @@
 [workspace]
-members = ["core", "src-tauri"]
+members = ["core", "libtorrent", "src-tauri"]
 resolver = "3"
 
 # The version is bumped together with package.json, which tauri.conf.json reads (see AGENTS.md).
 [workspace.package]
-version = "0.2.53"
+version = "0.2.54"
 edition = "2024"
 authors = ["Fuzen777"]
 license = "MIT"

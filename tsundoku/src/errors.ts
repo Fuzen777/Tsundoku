@@ -9,6 +9,7 @@ import type { RuleError } from "./bindings/RuleError"
 import type { SignInCookies } from "./bindings/SignInCookies"
 import type { ToolError } from "./bindings/ToolError"
 import type { ToolId } from "./bindings/ToolId"
+import type { TorrentError } from "./bindings/TorrentError"
 import type { UnpackProblem } from "./bindings/UnpackProblem"
 import type { WatchedError } from "./bindings/WatchedError"
 import { formatBytes, formatClockTime, formatMoney } from "./format"
@@ -332,6 +333,23 @@ export function describeBackupError(error: unknown): ErrorDescription {
       return { message: text.newerVersion(error.version) }
     case "storage":
       return { message: text.storage, detail: error.detail }
+  }
+}
+
+/** Why a torrent needs attention. */
+export function describeTorrentError(error: TorrentError): ErrorDescription {
+  const text = strings.torrents.problems
+  switch (error.kind) {
+    case "noPeers":
+      return { message: text.noPeers(Math.round(error.seconds / 60)) }
+    case "notATorrentFile":
+      return { message: text.notATorrentFile, detail: error.detail }
+    case "notAMagnet":
+      return { message: text.notAMagnet, detail: error.link }
+    case "engine":
+      return { message: text.engine, detail: error.detail }
+    case "cancelled":
+      return { message: text.cancelled }
   }
 }
 

@@ -256,6 +256,16 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 - [ ] Add a download, then add or move a rule that would now match it → it stays under the rule it was added with.
 - Tried by Claude in a test copy with its own downloads and rules, not on yours.
 
+## Torrents
+
+**87. Magnet links copied, and the firewall** · 0.2.54 · Claude tried the Torrents tab in a test copy on this PC (pasted and dropped magnet links and .torrent files, the picker, a restart, the sockets), but couldn't copy to your clipboard or answer Windows' prompt
+- [ ] With Watch Clipboard on and Tsundoku's window hidden, copy `magnet:?xt=urn:btih:e4f19cf636409b72571766c2ae89c98fc21a109d` in Zen → it shows in Torrents by itself, and once its file list is read a notification says "Added to Torrents" with `ubuntu-26.04.1-live-server-amd64.iso`.
+- [ ] Copy it again with the Clipboard Shortcut instead (Watch Clipboard off) → "Nothing to Add: The torrent on the clipboard is in Torrents already." Remove it first and try again → "Added to Torrents: A magnet link from the clipboard."
+- [ ] The first magnet link your portable copy reads brings up Windows' firewall prompt for Tsundoku. Pick what you like: reading works either way. Say which you picked, and whether a later read brought it up again.
+
+**88. The release build with libtorrent** · 0.2.54 · untried: only a release tag runs it
+- [ ] At the next release, the workflow's Set Up libtorrent step builds Boost, OpenSSL and libtorrent the first time (about 36 minutes, more on GitHub's machines), the build passes, and the installed app reads a magnet link. The release after that restores them from its cache in a minute or two.
+
 ## Waiting and Retrying
 
 **70. 1fichier** · 0.1.114

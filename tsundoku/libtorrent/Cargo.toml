@@ -1,0 +1,29 @@
+# The torrent engine: libtorrent (arvidn's C++ library, BSD-3-Clause) over a small cxx bridge, the only crate that names
+# libtorrent. It knows nothing of Tsundoku: the app crate adapts it to tsundoku-core's TorrentEngine, so the core builds
+# and tests without a C++ toolchain. Its version is its own, not the app's, so an app version bump doesn't rebuild the
+# C++ shim. Building it needs libtorrent set up with Scripts\Setup-Libtorrent.ps1 (see AGENTS.md).
+[package]
+name = "tsundoku-libtorrent"
+description = "Tsundoku's torrent engine: libtorrent over a cxx bridge."
+version = "1.0.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+links = "torrent-rasterbar"
+
+[dependencies]
+cxx = "1"
+
+[build-dependencies]
+cc = "1"
+cxx-build = "1"
+
+[target.'cfg(windows)'.build-dependencies]
+# Finds libtorrent and what it links in the vcpkg tree VCPKG_ROOT names (the x64-windows-static-md triplet: static
+# libraries, the dynamic CRT, as Rust's MSVC builds use).
+vcpkg = "0.2"
+
+[target.'cfg(not(windows))'.build-dependencies]
+pkg-config = "0.3"

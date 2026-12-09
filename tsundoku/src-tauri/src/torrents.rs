@@ -1,0 +1,128 @@
+//! The torrents' commands: `tsundoku_core`'s torrents exposed to the UI, with their changes sent as an event.
+
+use std::sync::Arc;
+
+use tauri::ipc::{InvokeBody, Request};
+use tauri::{AppHandle, Emitter, State};
+use tsundoku_core::downloads::DownloadError;
+use tsundoku_core::pending::files::{self, LinkFileKind};
+use tsundoku_core::torrents::{AddedTorrents, Torrent, TorrentListener, Torrents};
+
+use crate::background;
+
+/// Sent with every torrent when they change.
+const TORRENTS_CHANGED_EVENT: &str = "torrents-changed";
+
+/// The header that names a dropped .torrent file for `add_torrent_file`, as `pending::links_in_link_file` takes a
+/// file of links' name: a JSON string with every character past ASCII escaped.
+const TORRENT_FILE_NAME_HEADER: &str = "tsundoku-file-name";
+
+type TorrentList<'a> = State<'a, Arc<Torrents>>;
+
+/// Passes the torrents' changes on to the UI as events, and to notifications.
+pub struct EventListener {
+    pub app: AppHandle,
+}
+
+impl TorrentListener for EventListener {
+    fn changed(&self, torrents: &[Torrent]) {
+        let _ = self.app.emit(TORRENTS_CHANGED_EVENT, torrents);
+    }
+
+    fn copied_magnet_read(&self, torrent: &Torrent) {
+        background::copied_magnet_read(
+            &self.app,
+            torrent
+                .name
+                .as_deref()
+                .or(torrent.info_hash.as_deref())
+                .unwrap_or_default(),
+        );
+    }
+}
+
+#[tauri::command]
+pub fn torrents(torrents: TorrentList<'_>) -> Vec<Torrent> {
+    torrents.list()
+}
+
+/// Adds magnet links pasted, typed or dropped in the window: their file lists are read at once.
+#[tauri::command]
+pub fn add_torrent_links(
+    torrents: TorrentList<'_>,
+    links: Vec<String>,
+) -> Result<AddedTorrents, DownloadError> {
+    torrents.add_magnets(&links)
+}
+
+/// Adds a .torrent file dropped on the window: its bytes as the request's body, its name in
+/// `TORRENT_FILE_NAME_HEADER`. It's read at once, without the network.
+#[tauri::command]
+pub fn add_torrent_file(
+    torrents: TorrentList<'_>,
+    request: Request<'_>,
+) -> Result<AddedTorrents, DownloadError> {
+    let name = request
+        .headers()
+        .get(TORRENT_FILE_NAME_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| serde_json::from_str::<String>(value).ok())
+        .unwrap_or_default();
+    let bytes = match request.body() {
+        InvokeBody::Raw(bytes) => bytes.as_slice(),
+        InvokeBody::Json(_) => &[],
+    };
+    // The UI checked it already (`check_link_file`); a file that isn't a .torrent one, or is too large, isn't read.
+    match files::check(&name, bytes.len() as u64) {
+        Ok(LinkFileKind::Torrent) => torrents.add_file(&name, bytes),
+        _ => Err(DownloadError::WrongState),
+    }
+}
+
+/// Removes torrents, and answers how many: Undo puts them back (`restore_removed_torrents`).
+#[tauri::command]
+pub fn remove_torrents(torrents: TorrentList<'_>, ids: Vec<i64>) -> Result<usize, DownloadError> {
+    torrents.remove(&ids)
+}
+
+/// Undo for the last removal.
+#[tauri::command]
+pub fn restore_removed_torrents(torrents: TorrentList<'_>) -> Result<(), DownloadError> {
+    torrents.restore_removed().map(|_| ())
+}
+
+/// Try Again, for a magnet link whose file list couldn't be read.
+#[tauri::command]
+pub fn try_torrent_again(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
+    torrents.try_again(id)
+}
+
+/// Picks which of a torrent's files its download takes, by their place in its list, from 0.
+#[tauri::command]
+pub fn set_torrent_shared_files(
+    torrents: TorrentList<'_>,
+    id: i64,
+    picked: Vec<u32>,
+) -> Result<(), DownloadError> {
+    torrents.set_shared_files(id, &picked)
+}
+
+/// Picks a torrent's folder, or `None` for the one the rules give.
+#[tauri::command]
+pub fn set_torrent_folder(
+    torrents: TorrentList<'_>,
+    id: i64,
+    folder: Option<String>,
+) -> Result<(), DownloadError> {
+    torrents.set_folder(id, folder)
+}
+
+/// Picks the rule that decides first what it sets for a torrent, by its ID, or `None` for the rules as usual.
+#[tauri::command]
+pub fn set_torrent_rule(
+    torrents: TorrentList<'_>,
+    id: i64,
+    rule_id: Option<String>,
+) -> Result<(), DownloadError> {
+    torrents.set_rule(id, rule_id)
+}

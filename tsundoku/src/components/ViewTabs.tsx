@@ -96,8 +96,8 @@ function ViewTab({ item, selected, count, onSelect }: ViewTabProps) {
       )}
     >
       <Icon size={16} />
-      {/* Every tab's name fits from about 50 rem (with two-digit counts); under 52 rem, the icons alone. */}
-      <span className="@max-[52rem]:sr-only">{item.label}</span>
+      {/* Every tab's name fits from about 58 rem (with two-digit counts); under 60 rem, the icons alone. */}
+      <span className="@max-[60rem]:sr-only">{item.label}</span>
       {count !== undefined && count > 0 && (
         <span className="min-w-5 rounded-full bg-accent-fill px-1.5 text-center text-xs font-medium text-on-accent tabular-nums">
           {count}

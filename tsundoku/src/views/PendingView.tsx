@@ -69,7 +69,7 @@ import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
 import { FailureFixes } from "../components/FailureFixes"
 import { PostFilesPicker } from "../components/PostFilesPicker"
-import { SharedFilesList } from "../components/SharedFilesList"
+import { SavedSharedFiles } from "../components/SavedSharedFiles"
 import { Checkbox, SelectInput } from "../components/Field"
 import { IconButton } from "../components/IconButton"
 import { ItemTile, ItemTiles, type TilePlace } from "../components/ItemTiles"
@@ -87,7 +87,7 @@ import { describeDownloadError, describePreviewError, fixFor, needsPassword, typ
 import { useFoldedGroups } from "../foldedGroups"
 import { formatCalendarDate, formatContents, formatDay, formatDuration, joinDetails } from "../format"
 import { listsPostFiles, pickedOf, pickSummary, postLeftOutMessage } from "../postFiles"
-import { sameFiles, sharedLeftOutMessage, sharedPickedOf } from "../sharedFiles"
+import { useHeldTicks } from "../heldTicks"
 import { describeSiteWait, useTimeLeft } from "../holds"
 import { useAppActions } from "../navigation"
 import { checkingCounts, shownPendingLinks } from "../pendingLinks"
@@ -95,7 +95,6 @@ import {
   useDownloadDestination,
   useDownloadDestinations,
   useLeftOutFiles,
-  useLeftOutSharedFiles,
   useListArrangement,
   usePickerLayout,
   useRuleGroupOf,
@@ -583,7 +582,7 @@ function PendingRow({
         )}
         {preview?.inQueue && <StatusMessage tone="neutral" message={strings.pending.inQueue} />}
         {video && picksFiles && showsFiles && (sharedFiles.length > 0 ? (
-          <PendingSharedFiles
+          <SavedSharedFiles
             video={video}
             downloadedBefore={!!preview?.lastDownload}
             save={(picked) => setPendingSharedFiles(link.id, [...picked])}
@@ -949,59 +948,6 @@ function PendingPostFiles({
       />
     </div>
   )
-}
-
-/** A read shared folder's files to pick from, as on the preview card. The ticks are the link's own, saved as they
- * change; a folder downloaded before starts with the files it didn't take then. */
-function PendingSharedFiles({
-  video,
-  downloadedBefore,
-  save,
-  onError,
-}: {
-  video: VideoInfo
-  downloadedBefore: boolean
-  save: (picked: Set<number>) => Promise<void>
-  onError: (error: unknown) => void
-}) {
-  const { data: leftOut } = useLeftOutSharedFiles(video, downloadedBefore)
-  const files = video.sharedFiles
-  const saved = useMemo(() => sharedPickedOf(files ?? []), [files])
-  const [picked, change] = useHeldTicks(saved, save, onError)
-  return (
-    <div className="flex flex-col gap-2 pt-1">
-      {leftOut && <StatusMessage tone="neutral" message={sharedLeftOutMessage(leftOut, picked)} />}
-      <SharedFilesList
-        files={files ?? []}
-        picked={picked}
-        leftOut={leftOut ?? null}
-        downloadedBefore={downloadedBefore}
-        onChange={change}
-      />
-    </div>
-  )
-}
-
-/** A pending link's ticks as they show: the ones made here show at once and hold until the link comes back with them
- * all (`saved`), so a tick made meanwhile builds on them, not on what the link said before, and quick ticks aren't
- * lost. A tick that couldn't be saved goes back. */
-function useHeldTicks(
-  saved: ReadonlySet<number>,
-  save: (picked: Set<number>) => Promise<void>,
-  onError: (error: unknown) => void,
-): [ReadonlySet<number>, (picked: Set<number>) => void] {
-  const [ticked, setTicked] = useState<ReadonlySet<number> | null>(null)
-  if (ticked && sameFiles(ticked, saved)) setTicked(null)
-  return [
-    ticked ?? saved,
-    (next) => {
-      setTicked(next)
-      save(next).catch((error: unknown) => {
-        setTicked(null)
-        onError(error)
-      })
-    },
-  ]
 }
 
 /** Where a read link will be saved, and what picked the folder, as the preview card shows it: with the preset it would

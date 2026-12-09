@@ -16,6 +16,8 @@ mod report;
 mod shell;
 mod title_bar;
 mod tools;
+mod torrent_engine;
+mod torrents;
 mod watched;
 mod web_reader;
 mod whats_new;
@@ -44,6 +46,7 @@ use tsundoku_core::settings::SettingsStore;
 use tsundoku_core::site_icons::SiteIcons;
 use tsundoku_core::thumbnails::{FfmpegMaker, Thumbnails};
 use tsundoku_core::tools::ToolManager;
+use tsundoku_core::torrents::{TorrentServices, Torrents};
 use tsundoku_core::watched::{WatchedChoices, WatchedServices, WatchedSources};
 
 /// How long the hidden main window waits for the UI to show it before showing itself, so a UI that fails to start
@@ -179,6 +182,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     let rules = Arc::new(RuleManager::new(Arc::clone(&settings)));
     let logs_folder = paths.logs_folder();
     let pictures_folder = paths.pictures_folder();
+    let torrents_folder = paths.torrents_folder();
     // Sites' icons, for the `siteicon` protocol.
     app.manage(Arc::new(SiteIcons::new(paths.site_icons_folder())));
     let tools = Arc::new(ToolManager::new(
@@ -251,11 +255,22 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
             let _ = pending.add_from_page(&links);
         }
     }));
-    // Links copied in other apps, while Settings → Adding Links has the watcher on.
+    // Magnet links and .torrent files, each read on its own threads, apart from Pending's links.
+    let torrents = Torrents::open(TorrentServices {
+        database: Arc::clone(&database),
+        settings: Arc::clone(&settings),
+        engine: Arc::new(torrent_engine::Libtorrent),
+        listener: Arc::new(torrents::EventListener {
+            app: app.handle().clone(),
+        }),
+        metadata_folder: torrents_folder,
+    })?;
+    // Links copied in other apps, while Settings → Adding Links has the watcher on: magnet links go to the torrents.
     #[cfg(windows)]
     tsundoku_core::pending::watcher::watch_clipboard(
         tsundoku_core::clipboard::SystemClipboard::new(),
         Arc::downgrade(&pending),
+        Arc::downgrade(&torrents),
     );
 
     app.manage(Arc::clone(&tools));
@@ -270,6 +285,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     // Pixiv's warnings, which stop the queue's Pixiv downloads.
     pixiv_messages::start(app.handle(), accounts_folder, accounts_profile);
     app.manage(pending);
+    app.manage(torrents);
     app.manage(watched_sources);
     app.manage(Arc::new(PreviewService::keeping_listings(Arc::clone(
         &database,
@@ -542,6 +558,15 @@ pub fn run() {
             pending::start_pending_links,
             pending::adding_options,
             pending::save_adding_options,
+            torrents::torrents,
+            torrents::add_torrent_links,
+            torrents::add_torrent_file,
+            torrents::remove_torrents,
+            torrents::restore_removed_torrents,
+            torrents::try_torrent_again,
+            torrents::set_torrent_shared_files,
+            torrents::set_torrent_folder,
+            torrents::set_torrent_rule,
             background::background_options,
             background::save_background_options,
             appearance::appearance_options,

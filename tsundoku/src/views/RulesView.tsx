@@ -19,7 +19,7 @@ import { classes } from "../components/styles"
 import { describeRuleError, type ErrorDescription } from "../errors"
 import { joinDetails } from "../format"
 import { useAppActions } from "../navigation"
-import { useDefaultDownloadFolder, useDownloadOptions, useFolderRules, usePresets } from "../queries"
+import { refreshDestinations, useDefaultDownloadFolder, useDownloadOptions, useFolderRules, usePresets } from "../queries"
 import { strings } from "../strings"
 import { useOpenDownloadFolder } from "../useOpenDownloadFolder"
 import { RuleEditor } from "./rules/RuleEditor"
@@ -93,7 +93,7 @@ export function RulesView() {
     try {
       queryClient.setQueryData(queryKeys.folderRules, await saveFolderRules(list))
       // The preview card and Pending say which rule picks a download's folder and preset.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.downloadDestination })
+      refreshDestinations(queryClient)
       void queryClient.invalidateQueries({ queryKey: queryKeys.rulePreset })
       void queryClient.invalidateQueries({ queryKey: queryKeys.ruleRightAway })
       void queryClient.invalidateQueries({ queryKey: queryKeys.ruleUnpacking })

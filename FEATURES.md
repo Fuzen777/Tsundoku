@@ -42,14 +42,14 @@ type: Features
 
 ## Navigation
 
-- **Tabs**: Downloads, Pending, Watched, History, Presets and Rules as tabs along the top of the window, Settings at their right end, the open one underlined, the line gliding to the tab you open. In a narrow window they show their icons only, with their names when hovered.
+- **Tabs**: Downloads, Pending, Torrents, Watched, History, Presets and Rules as tabs along the top of the window, Settings at their right end, the open one underlined, the line gliding to the tab you open. In a narrow window they show their icons only, with their names when hovered.
 - **Sidebar**: the app's name, Paste Link and Type a Link, then the open view's chapters. Collapse Sidebar, beside the app's name, folds it to a narrow strip with Paste Link and Type a Link as icons and no chapters, giving the view more room; Expand Sidebar opens it again. It slides open and shut, the view moving aside with it, or changes at once when Windows' animation effects are off. Tsundoku remembers which through a restart.
 - **Chapters**: the open view's parts are listed in the sidebar under its name, to jump to: Settings' sections, Rules' Automatic Rules and Manual Rules with how many rules each holds, and the Downloads, Pending and History views' groups while they're grouped (a status's sites, folders or rules under it), each with how many it holds. A click scrolls the view to it (unfolding its status when it's folded away, showing more of Pending or reading more of the History when it isn't shown yet), and the one at the top is marked as you scroll. The sidebar scrolls when they don't fit.
 - **Back to the top**: clicking the open view's tab again scrolls it back to its top.
 - **Keyboard shortcuts**, listed in Settings → Keyboard Shortcuts and shown in each control's hover text ("Downloads (Ctrl+1)"):
-  - **Ctrl+V** anywhere in the window but a text field adds the links you copied, as Paste Link does: one link shows its preview, several go to Pending.
+  - **Ctrl+V** anywhere in the window but a text field adds the links you copied, as Paste Link does: one link shows its preview, several go to Pending, and magnet links go to Torrents.
   - **Ctrl+L** opens the field to type or edit a link, with its text selected.
-  - **Ctrl+1 to Ctrl+7** open Downloads, Pending, Watched, History, Presets, Rules and Settings, in the tabs' order. Digits go by the key's place, so they work on an AZERTY keyboard too.
+  - **Ctrl+1 to Ctrl+8** open Downloads, Pending, Torrents, Watched, History, Presets, Rules and Settings, in the tabs' order. Digits go by the key's place, so they work on an AZERTY keyboard too.
   - **Delete** in Pending removes the ticked links, as Remove Selected does, unless you're typing in a field.
   - None of them is one of the Clipboard Shortcut's choices, which work from any app.
 - **About**: Settings shows the app's version, and "Portable" for a portable copy.
@@ -159,6 +159,19 @@ type: Features
 - **Apply a rule to one link**: the rules button after Change Folder… (Apply a Rule…) lists every rule by its name or number, the manual rules first under their heading when there are any, and the one picked decides that link's folder, preset, file name and unpacking before any other rule, whatever its conditions, even one that's off ("(Off)" in the list). What it doesn't set still comes from the rules that match. The line names it ("Picked: Nat Geo"), Use the Matching Rules (the arrow after it) goes back, and the pick is kept through a restart and goes with the link to the queue.
 - **Tab count**: the number of links waiting, beside Pending, leaving out copied links and links from files still being checked.
 - **Ways to add links**: an empty Pending lists the same ways as an empty Downloads view, the ones that work on their own first.
+
+## Torrents
+
+- **Torrents tab**: magnet links and .torrent files have a tab of their own, third, from the moment they're added until they're removed; Pending and Downloads never show one. Nothing downloads from it yet.
+- **Adding them**: Paste Link, a typed link, dropped text and Ctrl+V take magnet links, and send any web links beside them on as before. A .torrent file dropped on the window is read at once, without the network, and so is a file of links holding magnet links. With Watch Clipboard on, a copied magnet link is added and read by itself, and a notification says so while the window is hidden; the Clipboard Shortcut adds them too. Added from another tab, a toast says so, with Open Torrents.
+- **Every kind of torrent**: v1, hybrid and v2-only torrents are all read. A torrent is known by its info hash, so one added again, by a magnet link or a file, by either of a hybrid torrent's two hashes, is left as it is.
+- **Getting the file list**: a magnet link shows the name it carries, or "Magnet Link" and the start of its hash, with "Looking for peers…" and the time so far while its peers are asked for its file list, up to 4 links at once, so a slow one holds up none of the others. After 3 minutes without an answer it needs attention as "No peers found", with Try Again; it isn't tried again by itself. Reading asks for the file list only: nothing is downloaded or uploaded, and the list is kept, so the download won't ask for it again. One being read when Tsundoku closed is read again at the next start.
+- **Once read**: the torrent's name, its files and size ("3 files, 1.2 GB", or "2 of 3 files, 800 MB" with some unticked), and the folder the rules give it, with Change Folder… and Apply a Rule…, as in Pending. A rule on the site "Torrent" matches torrents, and the starting rule puts them in a Torrent folder.
+- **Pick Files**: a torrent of several files opens the same list of files as a shared folder's, ticks kept with the torrent through a restart.
+- **Each row**: Pick Files, Try Again when it can help, Copy Link for one added by a magnet link, and Remove, with Undo in a toast. A file dropped as a .torrent that isn't one says so, until removed.
+- **Tab count**: the number of torrents, beside Torrents.
+- **Empty**: "No Torrents", with Paste a Link and Watch Clipboard.
+- **Windows' firewall**: the first magnet link a copy of Tsundoku reads brings up Windows' firewall prompt, since the engine, libtorrent, listens for peers. Allowed or not, reading works.
 
 ## Downloads
 

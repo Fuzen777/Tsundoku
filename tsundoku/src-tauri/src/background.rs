@@ -23,10 +23,12 @@ use tsundoku_core::debug_log::{self, Area};
 use tsundoku_core::downloads::{
     DownloadError, DownloadQueue, QueueItem, RunEvent, WholeQueueAction, notices,
 };
+use tsundoku_core::found_links;
 use tsundoku_core::listing::ListingKind;
 use tsundoku_core::pending::{self, PendingLink, PendingLinks};
 use tsundoku_core::presets::PresetManager;
 use tsundoku_core::settings::{BackgroundSettings, ClipboardShortcut, SettingsStore};
+use tsundoku_core::torrents::Torrents;
 
 use crate::focus_main_window;
 use crate::queue_status::QueueStatus;
@@ -93,6 +95,16 @@ mod text {
     pub const PIXIV_WARNED_BODY: &str = "Pixiv sent your account a warning about downloading too much. Tsundoku stopped its Pixiv \
         downloads until you go on.";
     pub const ADDED_TO_PENDING: &str = "Added to Pending";
+    pub const ADDED_TO_TORRENTS: &str = "Added to Torrents";
+    pub const ALREADY_IN_TORRENTS: &str = "The torrent on the clipboard is in Torrents already.";
+
+    pub fn magnets_added(count: u32) -> String {
+        if count == 1 {
+            "A magnet link from the clipboard.".to_owned()
+        } else {
+            format!("{count} magnet links from the clipboard.")
+        }
+    }
 
     /// A copied link that lists several items, which waits in Pending's Needs Attention to be picked from.
     pub fn to_pick_from(listing: Option<ListingKind>, link: &str) -> String {
@@ -549,7 +561,32 @@ fn add_copied_links(app: &AppHandle) {
     let text = tsundoku_core::clipboard::copied_text().unwrap_or_default();
     #[cfg(not(windows))]
     let text = String::new();
-    add_sent(app, &pending::links_in_copy(&text), false);
+    let found = found_links::found_in_copy(&text);
+    if !found.magnets.is_empty() {
+        add_magnets(app, &found.magnets);
+        if found.links.is_empty() {
+            return;
+        }
+    }
+    add_sent(app, &found.links, false);
+}
+
+/// Adds the magnet links the clipboard shortcut sent to the torrents, and says what came of it.
+fn add_magnets(app: &AppHandle, magnets: &[String]) {
+    debug_log::write(
+        Area::Adding,
+        format_args!("The clipboard shortcut sent {} magnet links", magnets.len()),
+    );
+    match app.state::<Arc<Torrents>>().add_magnets(magnets) {
+        Ok(added) if added.added > 0 => announce(
+            app,
+            text::ADDED_TO_TORRENTS,
+            &text::magnets_added(added.added),
+        ),
+        Ok(_) => announce(app, text::NOTHING_TO_ADD, text::ALREADY_IN_TORRENTS),
+        // Saving failed; the Torrents view shows nothing new, and pasting there tells why.
+        Err(_) => {}
+    }
 }
 
 /// Adds links sent from outside the window, the clipboard shortcut's or a browser's, and says what came of it.
@@ -616,6 +653,12 @@ pub fn copied_link_read(app: &AppHandle, title: &str, started: bool) {
         text::ADDED_TO_PENDING
     };
     announce(app, heading, title);
+}
+
+/// A magnet link copied in another app had its file list read: the user hears of it unless the window is in front,
+/// where the Torrents view shows it.
+pub fn copied_magnet_read(app: &AppHandle, name: &str) {
+    announce(app, text::ADDED_TO_TORRENTS, name);
 }
 
 /// A link copied in another app lists several items and waits in Pending to be picked from: the user hears of it

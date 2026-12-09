@@ -1,7 +1,10 @@
-import { checkLinkFile, linksInFileAt, linksInLinkFile, pickLinkFiles } from "./api"
+import { addTorrentFile, checkLinkFile, linksInFileAt, linksInLinkFile, pickLinkFiles } from "./api"
+import type { AddedTorrents } from "./bindings/AddedTorrents"
+import type { FoundLinks } from "./bindings/FoundLinks"
 import type { LinkFileError } from "./bindings/LinkFileError"
-import { describeLinkFileError, type ErrorDescription } from "./errors"
+import { describeDownloadError, describeLinkFileError, type ErrorDescription } from "./errors"
 import { strings } from "./strings"
+import { addedTogether, NOTHING_ADDED } from "./torrents"
 
 /** Over this many links, adding a dropped file's asks first, since checking them all takes a while. */
 export const ASK_BEFORE_ADDING_OVER = 300
@@ -19,7 +22,11 @@ export function checkingTime(links: number): string {
 export interface LinkFilesRead {
   /** Every link the files held, each once, in order. */
   links: string[]
-  /** How many files were of a kind Tsundoku reads links from, whether or not they held any. */
+  /** Every magnet link the files held, each once, in order: they go to the torrents. */
+  magnets: string[]
+  /** What adding the dropped .torrent files did: they're added as they're read, without the network. */
+  torrents: AddedTorrents
+  /** How many files were of a kind Tsundoku reads, whether or not they held any links. */
   readable: number
   /** The names of the files that held links. */
   sources: string[]
@@ -27,27 +34,41 @@ export interface LinkFilesRead {
   problems: ErrorDescription[]
 }
 
-/** A file to read links from: its name, and how its links are read. */
+/** What one file gave: its links and magnet links, or, for a .torrent file, what adding it did. */
+interface FileRead extends FoundLinks {
+  torrents?: AddedTorrents
+}
+
+/** A file to read links from: its name, and how it's read. */
 interface LinkSource {
   name: string
-  read: () => Promise<string[]>
+  read: () => Promise<FileRead>
 }
 
 /** The files the file dialog offers: those the core reads links from (`check_link_file`), which decides anyway. */
 const LINK_FILE_EXTENSIONS = ["txt", "html", "htm", "url"]
 
 /**
- * Reads the links in files dropped on the window, one after another: the core checks each by its name and size
- * before its bytes are read, then reads its links from them (a text file, a bookmarks export or an Internet
- * shortcut).
+ * Reads files dropped on the window, one after another: the core checks each by its name and size before its bytes
+ * are read, then reads its links from them (a text file, a bookmarks export or an Internet shortcut), or adds it to
+ * the torrents (a .torrent file).
  */
 export function readLinkFiles(files: readonly File[]): Promise<LinkFilesRead> {
   return readSources(
     files.map((file) => ({
       name: file.name,
       read: async () => {
-        await checkLinkFile(file.name, file.size)
-        return linksInLinkFile(file.name, new Uint8Array(await file.arrayBuffer()))
+        const kind = await checkLinkFile(file.name, file.size)
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        if (kind !== "torrent") return linksInLinkFile(file.name, bytes)
+        const torrents = await addTorrentFile(file.name, bytes).catch((error: unknown) => {
+          throw {
+            kind: "unreadable",
+            name: file.name,
+            detail: describeDownloadError(error).message,
+          } satisfies LinkFileError
+        })
+        return { links: [], magnets: [], torrents }
       },
     })),
   )
@@ -64,14 +85,19 @@ export async function chooseLinkFiles(): Promise<LinkFilesRead | null> {
 
 async function readSources(files: readonly LinkSource[]): Promise<LinkFilesRead> {
   const links = new Set<string>()
+  const magnets = new Set<string>()
+  let torrents = NOTHING_ADDED
   const problems: ErrorDescription[] = []
   let readable = 0
   const sources: string[] = []
   for (const file of files) {
     try {
-      for (const link of await file.read()) links.add(link)
+      const read = await file.read()
+      for (const link of read.links) links.add(link)
+      for (const magnet of read.magnets) magnets.add(magnet)
+      if (read.torrents) torrents = addedTogether(torrents, read.torrents)
       readable += 1
-      sources.push(file.name)
+      if (read.links.length > 0 || read.magnets.length > 0) sources.push(file.name)
     } catch (error) {
       if ((error as Partial<LinkFileError> | null)?.kind !== "unsupportedType") readable += 1
       const problem = describeLinkFileError(error, file.name)
@@ -80,5 +106,5 @@ async function readSources(files: readonly LinkSource[]): Promise<LinkFilesRead>
       else if (problem.detail) same.detail = same.detail ? `${same.detail}, ${problem.detail}` : problem.detail
     }
   }
-  return { links: [...links], readable, sources, problems }
+  return { links: [...links], magnets: [...magnets], torrents, readable, sources, problems }
 }

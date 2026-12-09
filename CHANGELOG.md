@@ -2,6 +2,18 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.54 · 2026-12-09
+
+### Added
+
+- **Torrents tab**: magnet links and .torrent files get a tab of their own, third, beside Downloads and Pending. Paste, type or drop a magnet link, press Ctrl+V, or drop a .torrent file: it shows there with its name, its files and size, and the folder the rules give it, with Pick Files for a torrent of several files. A magnet link shows "Looking for peers…" while its file list is asked of its peers, up to 4 at once; after 3 minutes without an answer it says no peers were found, with Try Again. v1, hybrid and v2-only torrents are all read, and a torrent added twice is kept once. With Watch Clipboard on, a copied magnet link is read by itself. Nothing downloads yet: that's the next step.
+
+### Changed
+
+- **Shortcuts for the tabs**: Torrents takes Ctrl+3, so Watched, History, Presets, Rules and Settings move to Ctrl+4 to Ctrl+8.
+- **Wider window**: a new window starts 120 px wider (1360 px), so the tabs keep their names beside the Torrents tab.
+- **Building Tsundoku** needs libtorrent, the torrent engine: `Scripts\Setup-Libtorrent.ps1` sets it up (see AGENTS.md).
+
 ## 0.2.53 · 2026-12-07
 
 ### Changed

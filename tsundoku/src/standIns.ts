@@ -14,6 +14,7 @@ import type { DownloadLog } from "./bindings/DownloadLog"
 import type { DownloadSettings } from "./bindings/DownloadSettings"
 import type { FirstRunOptions } from "./bindings/FirstRunOptions"
 import type { FolderRule } from "./bindings/FolderRule"
+import type { FoundLinks } from "./bindings/FoundLinks"
 import type { HistoryFile } from "./bindings/HistoryFile"
 import type { HistoryData } from "./bindings/HistoryData"
 import type { HistoryFilters } from "./bindings/HistoryFilters"
@@ -23,6 +24,7 @@ import type { HistoryQuery } from "./bindings/HistoryQuery"
 import type { HistorySize } from "./bindings/HistorySize"
 import type { HistoryVideo } from "./bindings/HistoryVideo"
 import type { LinkFileError } from "./bindings/LinkFileError"
+import type { LinkFileKind } from "./bindings/LinkFileKind"
 import type { LinkPreview } from "./bindings/LinkPreview"
 import type { ListArrangements } from "./bindings/ListArrangements"
 import type { PickerLayouts } from "./bindings/PickerLayouts"
@@ -43,6 +45,7 @@ import type { RulePreset } from "./bindings/RulePreset"
 import type { SharedFile } from "./bindings/SharedFile"
 import type { SupportedSites } from "./bindings/SupportedSites"
 import type { ToolDownload } from "./bindings/ToolDownload"
+import type { Torrent } from "./bindings/Torrent"
 import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UnpackingRule } from "./bindings/UnpackingRule"
 import type { VideoInfo } from "./bindings/VideoInfo"
@@ -464,6 +467,59 @@ const filePostAgainStandIn: VideoPreview = {
 function withSharedFilesPicked(video: VideoInfo, picked: number[]): VideoInfo {
   return { ...video, sharedFiles: video.sharedFiles?.map((file, index) => ({ ...file, picked: picked.includes(index) })) }
 }
+
+/** A magnet link to a torrent whose hash is `hash`, named `name`. */
+function magnetStandIn(hash: string, name: string): string {
+  return `magnet:?xt=urn:btih:${hash}&dn=${encodeURIComponent(name)}`
+}
+
+/** A torrent of `files` (paths inside its folder and sizes), read: as a shared folder is, its files ticked unless
+ * `unticked` says otherwise. */
+function torrentVideoStandIn(hash: string, name: string, files: [string, number][], unticked: number[] = []): VideoInfo {
+  const sharedFiles = files.map(([path, size], index) => ({
+    path: files.length > 1 ? `${name}/${path}` : path,
+    size,
+    picked: !unticked.includes(index),
+  }))
+  return {
+    site: "torrent",
+    siteName: "Torrent",
+    videoId: hash,
+    url: magnetStandIn(hash, name),
+    title: name,
+    uploader: null,
+    durationSeconds: null,
+    uploadDate: null,
+    thumbnailUrl: null,
+    bestHeight: null,
+    post: null,
+    files: { count: sharedFiles.length, bytes: sharedFiles.reduce((sum, file) => sum + file.size, 0) },
+    sharedFiles: sharedFiles.length > 1 ? sharedFiles : [],
+  }
+}
+
+function torrentStandIn(id: number, hash: string, fields: Partial<Torrent> = {}): Torrent {
+  return {
+    id,
+    infoHash: hash,
+    v1Hash: hash.length === 40 ? hash : null,
+    v2Hash: hash.length === 64 ? hash : null,
+    link: null,
+    name: null,
+    state: "ready",
+    problem: null,
+    readingSince: null,
+    video: null,
+    destination: null,
+    folder: null,
+    ruleId: null,
+    addedAt: Math.floor(Date.now() / 1000) - id * 60,
+    copied: false,
+    ...fields,
+  }
+}
+
+const TORRENTS_FOLDER = String.raw`C:\Users\You\Downloads\Tsundoku\Torrent`
 
 function pendingStandIn(id: number, link: string, fields: Partial<PendingLink> = {}): PendingLink {
   return {
@@ -965,6 +1021,77 @@ export const standIns = {
   leftOutSharedFiles(video: VideoInfo): number[] | null {
     return video.videoId === sharedFolderAgainStandIn.video.videoId ? sharedFolderLeftOut : null
   },
+  /** A few torrents in each state: one a magnet link still asks its peers for (named by its link, and one not), one
+   * waiting its turn, one of a single file, a course of several with files unticked (a hybrid torrent), one whose
+   * peers didn't answer, a v2-only torrent read, and a dropped file that isn't a torrent. */
+  torrents: [
+    torrentStandIn(1, "e4f19cf636409b72571766c2ae89c98fc21a109d", {
+      link: magnetStandIn("e4f19cf636409b72571766c2ae89c98fc21a109d", "ubuntu-26.04.1-live-server-amd64.iso"),
+      name: "ubuntu-26.04.1-live-server-amd64.iso",
+      state: "gettingFileList",
+      readingSince: Date.now() - 12_000,
+    }),
+    torrentStandIn(2, "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c", {
+      link: "magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c",
+      state: "gettingFileList",
+      readingSince: Date.now() - 95_000,
+    }),
+    torrentStandIn(3, "08ada5a7a6183aae1e09d831df6748d566095a10", {
+      link: magnetStandIn("08ada5a7a6183aae1e09d831df6748d566095a10", "Sintel"),
+      name: "Sintel",
+      state: "gettingFileList",
+      copied: true,
+    }),
+    torrentStandIn(4, "a88fda5954e89178c372716a6a78b8180ed4dad3", {
+      link: magnetStandIn("a88fda5954e89178c372716a6a78b8180ed4dad3", "debian-13.2.0-amd64-netinst.iso"),
+      name: "debian-13.2.0-amd64-netinst.iso",
+      video: torrentVideoStandIn("a88fda5954e89178c372716a6a78b8180ed4dad3", "debian-13.2.0-amd64-netinst.iso", [
+        ["debian-13.2.0-amd64-netinst.iso", 792_723_456],
+      ]),
+      destination: { folder: TORRENTS_FOLDER, source: { kind: "rule", number: 1 } },
+    }),
+    torrentStandIn(5, "c9e15763f722f23e98a29decdfae341b98d53056", {
+      v2Hash: "5d0f2b3c4a69788e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80",
+      name: "Open Course - Rust in Practice",
+      video: torrentVideoStandIn(
+        "c9e15763f722f23e98a29decdfae341b98d53056",
+        "Open Course - Rust in Practice",
+        [
+          ["Week 1/01 Ownership.mp4", 412_000_000],
+          ["Week 1/02 Borrowing.mp4", 388_500_000],
+          ["Week 1/Slides.pdf", 4_200_000],
+          ["Week 2/03 Traits.mp4", 455_900_000],
+          ["Week 2/04 Errors.mp4", 301_000_000],
+          ["Week 2/Slides.pdf", 3_800_000],
+          ["Read Me.txt", 2_048],
+        ],
+        [2, 5],
+      ),
+      destination: { folder: String.raw`D:\Courses\Open Course - Rust in Practice`, source: { kind: "rule", number: 2 } },
+      ruleId: "rule-1",
+    }),
+    torrentStandIn(6, "4b6f0c8f5e4f2d9c1a3b7e6d5c4b3a2918f7e6d5", {
+      link: magnetStandIn("4b6f0c8f5e4f2d9c1a3b7e6d5c4b3a2918f7e6d5", "Old Mixtape (2009)"),
+      name: "Old Mixtape (2009)",
+      state: "needsAttention",
+      problem: { kind: "noPeers", seconds: 180 },
+    }),
+    torrentStandIn(7, "caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e", {
+      link: "magnet:?xt=urn:btmh:1220caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e&dn=New+Format",
+      name: "New Format",
+      video: torrentVideoStandIn("caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e", "New Format", [
+        ["Track 01.flac", 31_457_280],
+        ["Track 02.flac", 28_311_552],
+      ]),
+      destination: { folder: TORRENTS_FOLDER, source: { kind: "rule", number: 1 } },
+    }),
+    torrentStandIn(8, "", {
+      infoHash: null,
+      name: "download.torrent",
+      state: "needsAttention",
+      problem: { kind: "notATorrentFile", detail: "expected a dictionary" },
+    }),
+  ] satisfies Torrent[],
   pendingLinks: [
     pendingStandIn(1, "https://www.instagram.com/p/DfPQchkG1tg/", {
       ruleId: "rule-1",
@@ -1046,29 +1173,39 @@ export const standIns = {
     pending: { view: "list", size: 2, hideDownloaded: false },
     history: { view: "list", size: 2, hideDownloaded: false },
   } satisfies PickerLayouts,
-  /** Words that start with http:// or https://, each once: the core also takes links without them. */
-  linksInText(text: string): string[] {
-    const links = text.split(/\s+/).filter((word) => /^https?:\/\//i.test(word))
-    return [...new Set(links)]
+  /** Words that start with http:// or https://, each once (the core also takes links without them), and words that
+   * start with magnet:?. */
+  linksInText(text: string): FoundLinks {
+    const words = text.split(/\s+/)
+    const links = words.filter((word) => /^https?:\/\//i.test(word))
+    const magnets = words.filter((word) => /^magnet:\?/i.test(word))
+    return { links: [...new Set(links)], magnets: [...new Set(magnets)] }
   },
   /** The same words, or the text's one word when it has a dot in it, as the core takes "youtu.be/…". */
-  linksInCopy(text: string): string[] {
+  linksInCopy(text: string): FoundLinks {
     const words = text.split(/\s+/).filter(Boolean)
     const [only] = words
-    if (words.length === 1 && only.includes(".") && !only.includes("://")) return [`https://${only}`]
+    if (words.length === 1 && only.includes(".") && !only.includes("://") && !/^magnet:/i.test(only)) {
+      return { links: [`https://${only}`], magnets: [] }
+    }
     return standIns.linksInText(text)
   },
   /** As the core checks a dropped file: by its extension, and at most 10 MB. */
-  checkLinkFile(name: string, size: number): void {
-    if (!/\.(txt|html?|url)$/i.test(name)) throw { kind: "unsupportedType", name } satisfies LinkFileError
+  checkLinkFile(name: string, size: number): LinkFileKind {
+    const extension = /\.(txt|html?|url|torrent)$/i.exec(name)?.[1].toLowerCase()
+    if (!extension) throw { kind: "unsupportedType", name } satisfies LinkFileError
     const maxBytes = 10 * 1024 * 1024
     if (size > maxBytes) throw { kind: "tooLarge", name, maxBytes } satisfies LinkFileError
+    if (extension === "txt") return "text"
+    return extension === "url" ? "shortcut" : extension === "torrent" ? "torrent" : "bookmarks"
   },
-  /** Every http or https link in the file's text, each once, or noLinks. */
-  linksInLinkFile(name: string, bytes: Uint8Array): string[] {
-    const links = new TextDecoder().decode(bytes).match(/https?:\/\/[^\s"'<>]+/gi) ?? []
-    if (links.length === 0) throw { kind: "noLinks", name } satisfies LinkFileError
-    return [...new Set(links)]
+  /** Every http or https link and magnet link in the file's text, each once, or noLinks. */
+  linksInLinkFile(name: string, bytes: Uint8Array): FoundLinks {
+    const text = new TextDecoder().decode(bytes)
+    const links = text.match(/https?:\/\/[^\s"'<>]+/gi) ?? []
+    const magnets = text.match(/magnet:\?[^\s"'<>]+/gi) ?? []
+    if (links.length === 0 && magnets.length === 0) throw { kind: "noLinks", name } satisfies LinkFileError
+    return { links: [...new Set(links)], magnets: [...new Set(magnets)] }
   },
   /**
    * A downloaded video after a short wait; a post of images for an Instagram link; a post of files for a Gofile link

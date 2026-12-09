@@ -103,6 +103,8 @@ export const strings = {
      * download ever made. */
     queue: "Downloads",
     pending: "Pending",
+    /** Magnet links and .torrent files, from the moment they're added until they're removed (`TorrentsView`). */
+    torrents: "Torrents",
     watched: "Watched",
     history: "History",
     presets: "Presets",
@@ -185,6 +187,12 @@ export const strings = {
       other: "List added to Pending",
     },
     openInPending: "Open in Pending",
+    /** The toast for magnet links or .torrent files added on another view than Torrents, where they show. */
+    toTorrents: (count: number) => (count === 1 ? "Torrent added to Torrents" : `${count} torrents added to Torrents`),
+    /** The same, when every one of them was there already. */
+    inTorrentsAlready: (count: number) =>
+      count === 1 ? "That torrent is in Torrents already" : "Those torrents are in Torrents already",
+    openTorrents: "Open Torrents",
     /** Beside Paste Link: opens a field under it to type or edit a link. */
     typeLink: "Type a Link",
     placeholder: "Type or Paste a Link",
@@ -195,7 +203,7 @@ export const strings = {
     },
     /** A file of links dropped on the window. */
     files: {
-      unsupportedType: "Tsundoku reads links from .txt, .html and .url files.",
+      unsupportedType: "Tsundoku reads links from .txt, .html and .url files, and adds .torrent files.",
       tooLarge: (name: string, size: string) => `${name} is too large to read links from: the most is ${size}.`,
       noLinks: (name: string) => `No links found in ${name}.`,
       unreadable: (name: string) => `Couldn't read ${name}.`,
@@ -208,6 +216,28 @@ export const strings = {
       addThem: "Add Them",
       aboutMinutes: (minutes: number) => (minutes === 1 ? "about a minute" : `about ${minutes} minutes`),
       aboutHours: (hours: number) => (hours === 1 ? "about an hour" : `about ${hours.toLocaleString()} hours`),
+    },
+  },
+  torrents: {
+    emptyTitle: "No Torrents",
+    emptyBody: "Paste a magnet link or drop a .torrent file, and its files show here.",
+    /** A magnet link without a name of its own, by the start of its info hash. */
+    magnetLink: (hashStart: string) => `Magnet Link ${hashStart}`,
+    /** A magnet link waiting for a turn to have its file list read (4 are read at once). */
+    waiting: "Waiting to be read",
+    /** While a magnet link's peers are asked for its file list, with how long that has taken so far. */
+    lookingForPeers: (elapsed: string) => `Looking for peers… ${elapsed}`,
+    remove: "Remove",
+    removed: (count: number) => `Removed ${count} ${count === 1 ? "torrent" : "torrents"}`,
+    tryAgain: "Try Again",
+    /** Why a torrent needs attention (`TorrentError`). */
+    problems: {
+      noPeers: (minutes: number) =>
+        `No peers found. Nobody sharing this torrent answered within ${minutes} minutes: try again later.`,
+      notATorrentFile: "This file isn't a torrent.",
+      notAMagnet: "This isn't a magnet link.",
+      engine: "Couldn't read this torrent's file list. Try again.",
+      cancelled: "Reading its file list stopped.",
     },
   },
   queue: {

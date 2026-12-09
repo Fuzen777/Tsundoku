@@ -1,0 +1,11 @@
+{
+  "about": "What Scripts/Setup-Libtorrent.ps1 installs: vcpkg at this commit, whose ports give these versions, libtorrent without its default features (WebTorrent), for this triplet (the overlay in triplets/). The release workflow keys its cache on this folder.",
+  "vcpkgCommit": "94925a40b8eefc2a337321d7816d13fc35f2a6e6",
+  "package": "libtorrent[core]",
+  "triplet": "x64-windows-static-md",
+  "versions": {
+    "libtorrent": "2.1.3",
+    "boost-asio": "1.92.0",
+    "openssl": "3.5.10"
+  }
+}

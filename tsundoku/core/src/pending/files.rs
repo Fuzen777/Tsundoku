@@ -1,6 +1,8 @@
 //! Links read from a file dropped on the window: a text file, a browser's bookmarks export (the Netscape bookmark
 //! format Firefox, Zen and Chrome export) or an Internet shortcut (`.url`). Only http and https links are kept, each
-//! once, in the order the file has them. The UI hands over the file's name, then its bytes once `check` has passed it.
+//! once, in the order the file has them, and magnet links, which go to the torrents (`found_links`). The UI hands over
+//! the file's name, then its bytes once `check` has passed it. A dropped `.torrent` file is a torrent itself, which
+//! the UI adds to the torrents instead (`Torrents::add_file`).
 
 use std::fs;
 use std::path::Path;
@@ -10,12 +12,16 @@ use ts_rs::TS;
 
 use super::links_in;
 use crate::debug_log::{self, Area};
+use crate::found_links::FoundLinks;
+use crate::torrents::links::{is_magnet, magnets_in};
 
 /// The largest file read: a bookmarks export with a few thousand bookmarks and their icons fits.
 pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 
 /// What a dropped file is, by its extension.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub enum LinkFileKind {
     /// `.txt`: every link in the text.
     Text,
@@ -23,6 +29,8 @@ pub enum LinkFileKind {
     Bookmarks,
     /// `.url`: the `URL=` line under `[InternetShortcut]`.
     Shortcut,
+    /// `.torrent`: a torrent itself, added to the torrents rather than read for links.
+    Torrent,
 }
 
 impl LinkFileKind {
@@ -32,6 +40,7 @@ impl LinkFileKind {
             "txt" => Some(Self::Text),
             "html" | "htm" => Some(Self::Bookmarks),
             "url" => Some(Self::Shortcut),
+            "torrent" => Some(Self::Torrent),
             _ => None,
         }
     }
@@ -75,30 +84,49 @@ pub fn check(name: &str, size: u64) -> Result<LinkFileKind, LinkFileError> {
     Ok(kind)
 }
 
-/// The http and https links in a dropped file, each once. A file with none is `NoLinks`.
-pub fn links_in_file(name: &str, bytes: &[u8]) -> Result<Vec<String>, LinkFileError> {
+/// The http and https links in a dropped file, each once, and its magnet links. A file with none is `NoLinks`. A
+/// `.torrent` file isn't read for links: it's a torrent itself.
+pub fn found_in_file(name: &str, bytes: &[u8]) -> Result<FoundLinks, LinkFileError> {
     let kind = check(name, bytes.len() as u64)?;
     let text = decode(bytes);
-    let links = match kind {
-        LinkFileKind::Text => text_links(&text),
-        LinkFileKind::Bookmarks => anchor_links(&text),
+    let found = match kind {
+        LinkFileKind::Text => FoundLinks {
+            links: text_links(&text),
+            magnets: magnets_in(&text),
+        },
+        LinkFileKind::Bookmarks => {
+            let hrefs = anchor_hrefs(&text);
+            FoundLinks {
+                links: web_links_among(&hrefs),
+                magnets: magnets_in(&hrefs.join("\n")),
+            }
+        }
         LinkFileKind::Shortcut => shortcut_links(&text),
+        LinkFileKind::Torrent => {
+            return Err(LinkFileError::UnsupportedType {
+                name: name.to_owned(),
+            });
+        }
     };
     debug_log::write(
         Area::Adding,
-        format_args!("{} links found in the file {name}", links.len()),
+        format_args!(
+            "{} links and {} magnet links found in the file {name}",
+            found.links.len(),
+            found.magnets.len()
+        ),
     );
-    if links.is_empty() {
+    if found.is_empty() {
         return Err(LinkFileError::NoLinks {
             name: name.to_owned(),
         });
     }
-    Ok(links)
+    Ok(found)
 }
 
 /// The links in a file chosen on this PC (the empty views' Choose File…), checked by its name and size before it's
 /// read.
-pub fn links_in_path(path: &Path) -> Result<Vec<String>, LinkFileError> {
+pub fn found_in_path(path: &Path) -> Result<FoundLinks, LinkFileError> {
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
@@ -110,7 +138,7 @@ pub fn links_in_path(path: &Path) -> Result<Vec<String>, LinkFileError> {
     let size = fs::metadata(path).map_err(unreadable)?.len();
     check(&name, size)?;
     let bytes = fs::read(path).map_err(unreadable)?;
-    links_in_file(&name, &bytes)
+    found_in_file(&name, &bytes)
 }
 
 /// The file's text: UTF-16 when it starts with that byte order mark (Notepad's "Unicode"), else UTF-8, with any byte
@@ -155,7 +183,26 @@ fn text_links(text: &str) -> Vec<String> {
 /// Every `<a>` tag's `href` that's an http or https link (a bookmarks export also holds `place:` queries and
 /// `javascript:` bookmarklets), with its HTML entities decoded: a bookmarks export's, or a post's text (`patreon`).
 pub(crate) fn anchor_links(html: &str) -> Vec<String> {
+    web_links_among(&anchor_hrefs(html))
+}
+
+/// The http and https links among `hrefs`, each once.
+fn web_links_among(hrefs: &[String]) -> Vec<String> {
     let mut links: Vec<String> = Vec::new();
+    for href in hrefs {
+        if is_web_link(href)
+            && let Some(link) = links_in(href).into_iter().next()
+            && !links.contains(&link)
+        {
+            links.push(link);
+        }
+    }
+    links
+}
+
+/// Every `<a>` tag's `href`, in order, with its HTML entities decoded and its spaces around it trimmed.
+fn anchor_hrefs(html: &str) -> Vec<String> {
+    let mut hrefs: Vec<String> = Vec::new();
     let lowercase = html.to_ascii_lowercase();
     let mut from = 0;
     while let Some(found) = lowercase[from..].find("<a") {
@@ -168,16 +215,10 @@ pub(crate) fn anchor_links(html: &str) -> Vec<String> {
         let (href, end) = href_in_tag(html, start);
         from = end;
         if let Some(href) = href {
-            let href = decode_entities(href.trim());
-            if is_web_link(&href)
-                && let Some(link) = links_in(&href).into_iter().next()
-                && !links.contains(&link)
-            {
-                links.push(link);
-            }
+            hrefs.push(decode_entities(href.trim()));
         }
     }
-    links
+    hrefs
 }
 
 /// Reads a tag's attributes from `start` (just after its name) to its closing `>`: the `href` attribute's value, if
@@ -289,8 +330,8 @@ fn entity_char(name: &str) -> Option<char> {
 }
 
 /// The `URL=` line under `[InternetShortcut]`, as Windows and browsers write a `.url` file, if it's an http or https
-/// link.
-fn shortcut_links(text: &str) -> Vec<String> {
+/// link, or a magnet link.
+fn shortcut_links(text: &str) -> FoundLinks {
     let mut in_shortcut = false;
     for line in text.lines() {
         let line = line.trim();
@@ -306,14 +347,21 @@ fn shortcut_links(text: &str) -> Vec<String> {
         };
         if in_shortcut && key.trim().eq_ignore_ascii_case("URL") {
             let value = value.trim();
-            return if is_web_link(value) {
-                links_in(value)
-            } else {
-                Vec::new()
+            return FoundLinks {
+                links: if is_web_link(value) {
+                    links_in(value)
+                } else {
+                    Vec::new()
+                },
+                magnets: if is_magnet(value) {
+                    vec![value.to_owned()]
+                } else {
+                    Vec::new()
+                },
             };
         }
     }
-    Vec::new()
+    FoundLinks::default()
 }
 
 #[cfg(test)]
@@ -328,7 +376,9 @@ mod tests {
 
     #[test]
     fn reads_a_firefox_bookmarks_export() {
-        let links = links_in_file("bookmarks.html", &fixture("bookmarks-firefox.html")).unwrap();
+        let links = found_in_file("bookmarks.html", &fixture("bookmarks-firefox.html"))
+            .unwrap()
+            .links;
         assert_eq!(
             links,
             [
@@ -343,7 +393,9 @@ mod tests {
 
     #[test]
     fn reads_a_chrome_bookmarks_export_with_icons() {
-        let links = links_in_file("Bookmarks.HTM", &fixture("bookmarks-chrome.html")).unwrap();
+        let links = found_in_file("Bookmarks.HTM", &fixture("bookmarks-chrome.html"))
+            .unwrap()
+            .links;
         assert_eq!(
             links,
             [
@@ -355,7 +407,9 @@ mod tests {
 
     #[test]
     fn reads_every_link_in_a_text_file() {
-        let links = links_in_file("links.txt", &fixture("links.txt")).unwrap();
+        let links = found_in_file("links.txt", &fixture("links.txt"))
+            .unwrap()
+            .links;
         assert_eq!(
             links,
             [
@@ -373,7 +427,7 @@ mod tests {
         let mut bytes = vec![0xFF, 0xFE];
         bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
         assert_eq!(
-            links_in_file("notes.txt", &bytes).unwrap(),
+            found_in_file("notes.txt", &bytes).unwrap().links,
             ["https://youtu.be/jNQXAC9IVRw"]
         );
     }
@@ -383,7 +437,7 @@ mod tests {
         let mut bytes = b"caf\xE9 https://youtu.be/jNQXAC9IVRw".to_vec();
         bytes.push(b'\n');
         assert_eq!(
-            links_in_file("notes.txt", &bytes).unwrap(),
+            found_in_file("notes.txt", &bytes).unwrap().links,
             ["https://youtu.be/jNQXAC9IVRw"]
         );
     }
@@ -391,12 +445,14 @@ mod tests {
     #[test]
     fn reads_an_internet_shortcut() {
         assert_eq!(
-            links_in_file("Me at the zoo.url", &fixture("shortcut.url")).unwrap(),
+            found_in_file("Me at the zoo.url", &fixture("shortcut.url"))
+                .unwrap()
+                .links,
             ["https://www.youtube.com/watch?v=jNQXAC9IVRw"]
         );
         let elsewhere = b"[DEFAULT]\r\nBASEURL=https://example.com/\r\n[InternetShortcut]\r\nURL=file:///C:/notes.txt\r\n";
         assert_eq!(
-            links_in_file("notes.url", elsewhere),
+            found_in_file("notes.url", elsewhere),
             Err(LinkFileError::NoLinks {
                 name: "notes.url".into()
             }),
@@ -408,12 +464,12 @@ mod tests {
     fn reads_a_file_chosen_on_this_pc() {
         let path = Path::new(FIXTURES).join("shortcut.url");
         assert_eq!(
-            links_in_path(&path).unwrap(),
+            found_in_path(&path).unwrap().links,
             ["https://www.youtube.com/watch?v=jNQXAC9IVRw"]
         );
         let missing = Path::new(FIXTURES).join("missing.txt");
         assert!(matches!(
-            links_in_path(&missing),
+            found_in_path(&missing),
             Err(LinkFileError::Unreadable { name, .. }) if name == "missing.txt"
         ));
     }
@@ -421,7 +477,7 @@ mod tests {
     #[test]
     fn says_when_a_file_has_no_links() {
         assert_eq!(
-            links_in_file(
+            found_in_file(
                 "bookmarks.html",
                 b"<html><a href=\"javascript:void(0)\">x</a></html>"
             ),
@@ -453,6 +509,36 @@ mod tests {
             })
         );
         assert_eq!(check("a.TXT", MAX_FILE_BYTES), Ok(LinkFileKind::Text));
+        assert_eq!(check("Ubuntu.torrent", 10), Ok(LinkFileKind::Torrent));
+        assert_eq!(
+            found_in_file("Ubuntu.torrent", b"d4:infoe"),
+            Err(LinkFileError::UnsupportedType {
+                name: "Ubuntu.torrent".into()
+            }),
+            "a torrent is added, not read for links"
+        );
+    }
+
+    #[test]
+    fn hands_magnet_links_over_too() {
+        let magnet = "magnet:?xt=urn:btih:e4f19cf636409b72571766c2ae89c98fc21a109d&dn=Ubuntu";
+        let text = format!("The image: {magnet}\nand https://youtu.be/jNQXAC9IVRw\n");
+        let found = found_in_file("notes.txt", text.as_bytes()).unwrap();
+        assert_eq!(found.links, ["https://youtu.be/jNQXAC9IVRw"]);
+        assert_eq!(found.magnets, [magnet]);
+
+        let html = format!(
+            "<DL><DT><A HREF=\"{}\">Ubuntu</A><DT><A HREF=\"https://example.com/\">x</A></DL>",
+            magnet.replace('&', "&amp;")
+        );
+        let found = found_in_file("bookmarks.html", html.as_bytes()).unwrap();
+        assert_eq!(found.links, ["https://example.com/"]);
+        assert_eq!(found.magnets, [magnet]);
+
+        let shortcut = format!("[InternetShortcut]\r\nURL={magnet}\r\n");
+        let found = found_in_file("Ubuntu.url", shortcut.as_bytes()).unwrap();
+        assert!(found.links.is_empty());
+        assert_eq!(found.magnets, [magnet]);
     }
 
     #[test]

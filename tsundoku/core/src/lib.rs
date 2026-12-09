@@ -10,6 +10,7 @@ pub mod browsers;
 pub mod bug_report;
 pub mod cancel;
 mod cbc;
+mod change_notices;
 pub mod changelog;
 pub mod click_n_load;
 #[cfg(windows)]
@@ -21,6 +22,7 @@ pub mod downloads;
 pub mod epub;
 pub mod fanbox_account;
 pub mod first_run;
+pub mod found_links;
 pub mod gallery;
 pub mod history;
 pub mod hosts;
@@ -55,7 +57,6 @@ pub mod system;
 pub mod thumbnails;
 pub mod title_bar;
 pub mod tools;
-#[cfg(feature = "torrents")]
 pub mod torrents;
 pub mod unpack;
 pub mod watched;

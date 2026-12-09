@@ -80,6 +80,8 @@ pub enum Area {
     /// buttons, dropped files.
     Adding,
     Pending,
+    /// Torrents: magnet links and .torrent files added, and their file lists read.
+    Torrents,
     /// The preview card.
     Preview,
     Downloads,
@@ -98,6 +100,7 @@ impl Area {
             Self::App => "App",
             Self::Adding => "Adding",
             Self::Pending => "Pending",
+            Self::Torrents => "Torrents",
             Self::Preview => "Preview",
             Self::Downloads => "Downloads",
             Self::Watched => "Watched",

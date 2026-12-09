@@ -42,6 +42,7 @@ import {
   getVideoDownloads,
   getPresetArguments,
   getPendingLinks,
+  getTorrents,
   getPresetsOverview,
   getReleaseNotes,
   getQueueItems,
@@ -185,7 +186,7 @@ export function useStorePresets() {
   return useCallback(
     (overview: PresetsOverview) => {
       queryClient.setQueryData(queryKeys.presets, overview)
-      void queryClient.invalidateQueries({ queryKey: queryKeys.downloadDestination })
+      refreshDestinations(queryClient)
       // A rule's preset may have been deleted.
       void queryClient.invalidateQueries({ queryKey: queryKeys.rulePreset })
     },
@@ -195,6 +196,13 @@ export function useStorePresets() {
 
 export function useFolderRules() {
   return useQuery({ queryKey: queryKeys.folderRules, queryFn: getFolderRules, staleTime: Infinity })
+}
+
+/** Asks again where downloads go, after the rules, the presets or the download folder changed: the preview card's and
+ * Pending's folders, and the torrents', which come with them. */
+export function refreshDestinations(queryClient: QueryClient) {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.downloadDestination })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.torrents })
 }
 
 /** Where a download would go, kept while the next answer loads so the preview card doesn't flicker. */
@@ -340,6 +348,11 @@ export function useQueue() {
 /** Links waiting to be started. The core's pending-changed events keep them current (queueEvents.ts). */
 export function usePendingLinks() {
   return useQuery({ queryKey: queryKeys.pending, queryFn: getPendingLinks, staleTime: Infinity })
+}
+
+/** Every torrent, kept current by torrents-changed (`queueEvents.ts`). */
+export function useTorrents() {
+  return useQuery({ queryKey: queryKeys.torrents, queryFn: getTorrents, staleTime: Infinity })
 }
 
 /** How the Pending or Queue view groups and sorts its list (the stored order until it's read), and a change to it,

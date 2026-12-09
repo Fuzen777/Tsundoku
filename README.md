@@ -57,7 +57,7 @@ Requirements: Windows 11, 64-bit. Windows 10 should work, but hasn't been tested
 
 ## Building
 
-Requirements: [Rust](https://rustup.rs/) with the MSVC toolchain, [Node.js](https://nodejs.org/), and Visual Studio's C++ build tools.
+Requirements: [Rust](https://rustup.rs/) with the MSVC toolchain, [Node.js](https://nodejs.org/), Visual Studio's C++ build tools, and libtorrent for the torrent engine, which `Scripts\Setup-Libtorrent.ps1 -Folder <a folder off C:>` sets up through vcpkg (about 36 minutes the first time), then `VCPKG_ROOT` set to that folder.
 
 ```
 cd tsundoku
@@ -70,6 +70,8 @@ npm run tauri dev
 ## Thanks
 
 Tsundoku is built with [Tauri](https://tauri.app/) and downloads with [yt-dlp](https://github.com/yt-dlp/yt-dlp), [gallery-dl](https://codeberg.org/mikf/gallery-dl), [FFmpeg](https://ffmpeg.org/) (through [yt-dlp's builds](https://github.com/yt-dlp/FFmpeg-Builds)) and [Deno](https://deno.com/).
+
+Torrents are read with [libtorrent](https://libtorrent.org/), built in with [Boost](https://www.boost.org/) and [OpenSSL](https://www.openssl.org/); their licences are in [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES.md).
 
 Archives are unpacked with [zip](https://github.com/zip-rs/zip2), [sevenz-rust2](https://github.com/hasenbanck/sevenz-rust) and RARLAB's [UnRAR](https://www.rarlab.com/rar_add.htm) source, built in through [unrar.rs](https://github.com/muja/unrar.rs) and used only to read rar archives. Tsundoku doesn't change the UnRAR source; its licence says:
 

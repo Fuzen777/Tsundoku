@@ -26,6 +26,7 @@ use ts_rs::TS;
 
 use self::store::PendingStore;
 use crate::cancel::CancelToken;
+use crate::change_notices::{self, ChangeNotices};
 use crate::database::Database;
 use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, DownloadQueue};
@@ -276,13 +277,6 @@ fn change_gap(links: usize) -> Duration {
     }
 }
 
-/// When the last pending-changed notice went out, and whether one is due once the gap is up.
-#[derive(Default)]
-struct ChangeNotices {
-    last_sent: Option<Instant>,
-    due: bool,
-}
-
 /// Whether a link not read yet starts once it's read. Kept in `pending_links.start_when_read` as 0, 1 and 2, so a
 /// version from before 0.1.35 reads a sent link as started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -319,9 +313,7 @@ pub struct PendingLinks {
     settings: Arc<SettingsStore>,
     reader: Arc<dyn LinkReader>,
     listener: Arc<dyn PendingListener>,
-    notices: Mutex<ChangeNotices>,
-    /// Wakes the thread that sends a notice once its gap is up.
-    notices_due: Condvar,
+    notices: ChangeNotices,
 }
 
 impl PendingLinks {
@@ -343,13 +335,19 @@ impl PendingLinks {
             settings: services.settings,
             reader: services.reader,
             listener: services.listener,
-            notices: Mutex::default(),
-            notices_due: Condvar::new(),
+            notices: ChangeNotices::default(),
         });
         let reading = Arc::downgrade(&links);
         thread::spawn(move || read_links(&reading));
         let notifying = Arc::downgrade(&links);
-        thread::spawn(move || send_due_notices(&notifying));
+        thread::spawn(move || {
+            change_notices::send_due(
+                &notifying,
+                |links| &links.notices,
+                |links| change_gap(lock(&links.state).entries.len()),
+                Self::send_changes,
+            );
+        });
         Ok(links)
     }
 
@@ -1361,26 +1359,12 @@ impl PendingLinks {
     }
 
     /// Tells the listener the links changed: at once when the last notice went out a while ago (`change_gap`), else
-    /// once that's up, with the list as it is then (`send_due_notices`).
+    /// once that's up, with the list as it is then (`change_notices::send_due`).
     fn notify(&self) {
         let count = lock(&self.state).entries.len();
-        {
-            let mut notices = lock(&self.notices);
-            let now = Instant::now();
-            if notices
-                .last_sent
-                .is_some_and(|last| now.duration_since(last) < change_gap(count))
-            {
-                if !notices.due {
-                    notices.due = true;
-                    self.notices_due.notify_all();
-                }
-                return;
-            }
-            notices.last_sent = Some(now);
-            notices.due = false;
+        if self.notices.send_now(change_gap(count)) {
+            self.send_changes();
         }
-        self.send_changes();
     }
 
     fn send_changes(&self) {
@@ -1408,35 +1392,6 @@ impl PendingLinks {
             (LinkOrigin::Copied, Ok(fetched)) => self.has_video(&fetched.video),
             (LinkOrigin::File | LinkOrigin::Page, Ok(_)) => false,
         }
-    }
-}
-
-/// Sends the pending-changed notice that `notify` left for later, once its gap is up, while the pending links exist.
-fn send_due_notices(links: &Weak<PendingLinks>) {
-    while let Some(links) = links.upgrade() {
-        let count = lock(&links.state).entries.len();
-        let mut notices = lock(&links.notices);
-        if !notices.due {
-            drop(
-                links
-                    .notices_due
-                    .wait_timeout(notices, IDLE_WAIT)
-                    .unwrap_or_else(PoisonError::into_inner),
-            );
-            continue;
-        }
-        let gap = change_gap(count);
-        let since = notices.last_sent.map_or(gap, |last| last.elapsed());
-        if since < gap {
-            drop(notices);
-            drop(links);
-            thread::sleep(gap - since);
-            continue;
-        }
-        notices.due = false;
-        notices.last_sent = Some(Instant::now());
-        drop(notices);
-        links.send_changes();
     }
 }
 

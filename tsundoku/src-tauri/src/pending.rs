@@ -7,11 +7,12 @@ use std::sync::Arc;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, State};
 use tsundoku_core::downloads::DownloadError;
+use tsundoku_core::found_links::{self, FoundLinks};
 use tsundoku_core::listing::ListingKind;
 use tsundoku_core::metadata::VideoInfo;
 use tsundoku_core::passwords::Password;
-use tsundoku_core::pending::files::{self, LinkFileError};
-use tsundoku_core::pending::{self, AddedLinks, PendingLink, PendingLinks, PendingListener};
+use tsundoku_core::pending::files::{self, LinkFileError, LinkFileKind};
+use tsundoku_core::pending::{AddedLinks, PendingLink, PendingLinks, PendingListener};
 use tsundoku_core::settings::AddingSettings;
 
 use crate::{background, click_n_load};
@@ -53,32 +54,35 @@ pub fn pending_links(pending: Pending<'_>) -> Vec<PendingLink> {
     pending.list()
 }
 
-/// The links in typed or dropped text, so the app can tell one link from several.
+/// The links in typed or dropped text, so the app can tell one link from several, and its magnet links, which go to
+/// the torrents.
 #[tauri::command]
-pub fn links_in_text(text: String) -> Vec<String> {
-    pending::links_in(&text)
+pub fn links_in_text(text: String) -> FoundLinks {
+    found_links::found_in_text(&text)
 }
 
-/// The links in text that came off the clipboard without being read first: Paste Link's, and Ctrl+V's outside a
-/// text field.
+/// The links in text that came off the clipboard without being read first (Paste Link's, and Ctrl+V's outside a text
+/// field), and its magnet links.
 #[tauri::command]
-pub fn links_in_copy(text: String) -> Vec<String> {
-    pending::links_in_copy(&text)
+pub fn links_in_copy(text: String) -> FoundLinks {
+    found_links::found_in_copy(&text)
 }
 
 /// The header that names a dropped file for `links_in_link_file`: the name as a JSON string with every character
 /// past ASCII escaped, since a header value is ASCII.
 const LINK_FILE_NAME_HEADER: &str = "tsundoku-file-name";
 
-/// Whether a dropped file can be read for links, from its name and size, before the UI reads it.
+/// Whether a dropped file can be read, and as what, from its name and size, before the UI reads it: a file of links,
+/// or a .torrent file, which the UI adds to the torrents.
 #[tauri::command]
-pub fn check_link_file(name: String, size: u64) -> Result<(), LinkFileError> {
-    files::check(&name, size).map(|_| ())
+pub fn check_link_file(name: String, size: u64) -> Result<LinkFileKind, LinkFileError> {
+    files::check(&name, size)
 }
 
-/// The links in a dropped file: its bytes as the request's body, its name in `LINK_FILE_NAME_HEADER`.
+/// The links and magnet links in a dropped file: its bytes as the request's body, its name in
+/// `LINK_FILE_NAME_HEADER`.
 #[tauri::command]
-pub fn links_in_link_file(request: Request<'_>) -> Result<Vec<String>, LinkFileError> {
+pub fn links_in_link_file(request: Request<'_>) -> Result<FoundLinks, LinkFileError> {
     let name = request
         .headers()
         .get(LINK_FILE_NAME_HEADER)
@@ -89,7 +93,7 @@ pub fn links_in_link_file(request: Request<'_>) -> Result<Vec<String>, LinkFileE
         InvokeBody::Raw(bytes) => bytes.as_slice(),
         InvokeBody::Json(_) => &[],
     };
-    files::links_in_file(&name, bytes)
+    files::found_in_file(&name, bytes)
 }
 
 #[tauri::command]
@@ -100,12 +104,12 @@ pub fn add_pending_links(
     pending.add(&links)
 }
 
-/// Removes links, and answers how many: Undo puts them back (`restore_removed_pending_links`).
-/// The links in a file chosen on this PC, read off the main thread since it can be several megabytes.
+/// The links and magnet links in a file chosen on this PC, read off the main thread since it can be several
+/// megabytes.
 #[tauri::command]
-pub async fn links_in_file_at(path: String) -> Result<Vec<String>, LinkFileError> {
+pub async fn links_in_file_at(path: String) -> Result<FoundLinks, LinkFileError> {
     let name = path.clone();
-    tauri::async_runtime::spawn_blocking(move || files::links_in_path(Path::new(&path)))
+    tauri::async_runtime::spawn_blocking(move || files::found_in_path(Path::new(&path)))
         .await
         .unwrap_or_else(|error| {
             Err(LinkFileError::Unreadable {
@@ -131,6 +135,7 @@ pub fn add_pending_links_from_files(
     pending.add_from_files(&links)
 }
 
+/// Removes links, and answers how many: Undo puts them back (`restore_removed_pending_links`).
 #[tauri::command]
 pub fn remove_pending_links(pending: Pending<'_>, ids: Vec<i64>) -> Result<usize, DownloadError> {
     pending.remove(&ids)

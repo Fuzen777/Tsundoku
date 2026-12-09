@@ -6,6 +6,7 @@ import {
   onDownloadProgress,
   onPendingChanged,
   onQueueChanged,
+  onTorrentsChanged,
   onWatchedChanged,
   queryKeys,
 } from "./api"
@@ -22,7 +23,7 @@ import { checkFoundItems } from "./watchedSources"
 
 /*
   Keeps the UI's copy of the download queue, the pending links and the watched sources current from the core's events:
-  queue-changed, pending-changed and watched-changed replace them in React Query (a check that finds something also
+  queue-changed, pending-changed, torrents-changed and watched-changed replace them in React Query (a check that finds something also
   turns Watched to All New Items), and download-progress updates each running item's progress several times a second,
   outside it.
 */
@@ -79,6 +80,7 @@ export function trackQueue(queryClient: QueryClient): void {
       }
     }
   })
+  void onTorrentsChanged((torrents) => queryClient.setQueryData(queryKeys.torrents, torrents))
   void onPendingChanged((links) => {
     queryClient.setQueryData(queryKeys.pending, links)
     // A link that left Pending takes what its picker had ticked with it.

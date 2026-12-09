@@ -241,6 +241,27 @@ const MIGRATIONS: &[&str] = &[
         skipped_at INTEGER NOT NULL,
         PRIMARY KEY (listing, site, video_id)
     );",
+    // 27: the torrents (`torrents`), from the moment one is added until it's removed. `v1_hash` and `v2_hash` tell them
+    // apart (SHA-1 and SHA-256 in lowercase hex, as far as they're known: a hybrid torrent has both; both NULL for a
+    // dropped file that isn't a torrent), `link` is the magnet link one was added by, `state` "reading" (its file list asked of its peers), "ready" or
+    // "attention" with `problem` (`TorrentError`, as JSON), `files` its files once read with their ticks
+    // (`SharedFile`s, as JSON), `folder` and `rule` a folder or a rule picked for it, `origin` 0 added in the window,
+    // 1 copied, 2 a .torrent file. Its metadata is kept apart, in the data folder's `torrents\`.
+    "CREATE TABLE torrents (
+        id INTEGER PRIMARY KEY,
+        v1_hash TEXT UNIQUE,
+        v2_hash TEXT UNIQUE,
+        link TEXT,
+        name TEXT NOT NULL,
+        state TEXT NOT NULL,
+        problem TEXT,
+        files TEXT,
+        private INTEGER NOT NULL DEFAULT 0,
+        folder TEXT,
+        rule TEXT,
+        added_at INTEGER NOT NULL,
+        origin INTEGER NOT NULL DEFAULT 0
+    );",
 ];
 
 pub struct Database {

@@ -12,7 +12,7 @@ import { DEFAULT_POST_FILE_NAME, PostNameInput } from "../../components/PostName
 import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
 import { describePresetError, type ErrorDescription } from "../../errors"
-import { useDefaultDownloadFolder, usePresets, useSaveDownloadOptions, useStorePresets } from "../../queries"
+import { refreshDestinations, useDefaultDownloadFolder, usePresets, useSaveDownloadOptions, useStorePresets } from "../../queries"
 import { strings } from "../../strings"
 import { useOpenDownloadFolder } from "../../useOpenDownloadFolder"
 
@@ -66,7 +66,7 @@ export function DownloadsSection() {
   async function saveFolder(chosen: string | null) {
     if (!(await save({ folder: chosen }))) return
     // Presets without a folder of their own, rules and the preview card show the download folder.
-    void queryClient.invalidateQueries({ queryKey: queryKeys.downloadDestination })
+    refreshDestinations(queryClient)
     await queryClient.invalidateQueries({ queryKey: queryKeys.presets })
   }
 

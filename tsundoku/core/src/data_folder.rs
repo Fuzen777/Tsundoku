@@ -142,6 +142,11 @@ impl DataPaths {
         self.root.join("pictures")
     }
 
+    /// Each torrent's metadata, one `<info hash>.torrent` file per torrent in the list (`torrents::store`).
+    pub fn torrents_folder(&self) -> PathBuf {
+        self.root.join("torrents")
+    }
+
     /// Sites' icons (`site_icons`), read once and kept, one file per site.
     pub fn site_icons_folder(&self) -> PathBuf {
         self.root.join("site-icons")
