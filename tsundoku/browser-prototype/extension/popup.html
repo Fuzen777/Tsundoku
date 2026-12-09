@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tsundoku Browser Prototype</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font: 13px/1.4 'Segoe UI', system-ui, sans-serif;
+      }
+      body {
+        margin: 0;
+        padding: 12px;
+        width: 340px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 14px;
+      }
+      h2 {
+        margin: 12px 0 4px;
+        font-size: 12px;
+        opacity: 0.7;
+      }
+      p {
+        margin: 0 0 6px;
+      }
+      label {
+        display: block;
+        margin: 2px 0;
+      }
+      small {
+        display: block;
+        margin-left: 22px;
+        opacity: 0.7;
+      }
+      ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        max-height: 240px;
+        overflow-y: auto;
+      }
+      li {
+        padding: 4px 0;
+        border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+        overflow-wrap: anywhere;
+      }
+      .problem {
+        color: light-dark(#b3261e, #f2b8b5);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Tsundoku Browser Prototype</h1>
+    <p id="helper">Looking for the helper…</p>
+    <h2>Downloads</h2>
+    <form id="modes">
+      <label><input type="radio" name="mode" value="off" /> Off</label>
+      <small>The browser downloads as usual.</small>
+      <label><input type="radio" name="mode" value="observe" /> Observe</label>
+      <small>The browser downloads as usual; the helper only notes what it could have taken.</small>
+      <label><input type="radio" name="mode" value="take" /> Take</label>
+      <small>The helper takes what it can, into its own folder. The browser keeps the rest.</small>
+    </form>
+    <h2>Latest</h2>
+    <ul id="latest"></ul>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

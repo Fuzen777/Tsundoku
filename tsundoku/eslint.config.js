@@ -45,4 +45,20 @@ export default defineConfig([
       sourceType: 'script',
     },
   },
+  // The browser interception prototype (AGENTS.md → Browser Interception): its extension's pages…
+  {
+    files: ['browser-prototype/extension/**/*.js'],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      globals: { ...globals.browser, ...globals.webextensions },
+    },
+  },
+  // …and its helper and self-test, which Node runs.
+  {
+    files: ['browser-prototype/**/*.mjs'],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
 ])
