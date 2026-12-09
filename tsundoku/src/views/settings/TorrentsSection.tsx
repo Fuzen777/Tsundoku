@@ -1,15 +1,18 @@
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import type { SeedUntil } from "../../bindings/SeedUntil"
+import type { TorrentOptions } from "../../bindings/TorrentOptions"
 import { Card } from "../../components/Card"
 import { ChoiceOption } from "../../components/ChoiceOption"
-import { Field, TextInput } from "../../components/Field"
+import { Checkbox, Field, TextInput } from "../../components/Field"
 import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
 import { useFieldDraft } from "../../fieldDraft"
-import { useSaveTorrentOptions } from "../../queries"
+import { useSaveTorrentOptions, useTorrentNetworkStatus } from "../../queries"
 import { strings } from "../../strings"
 import {
   hoursField,
+  networkLines,
+  parsePortField,
   parseHoursField,
   parseRatioField,
   parseUploadLimitField,
@@ -22,12 +25,18 @@ const text = strings.settings
 /** The seeding choices, in the order shown. */
 const SEED_UNTIL: readonly SeedUntil[] = ["ratioOrTime", "stopped", "notAtAll"]
 
-/** Which of the seeding fields says it was typed wrong. */
-type WrongField = "ratio" | "hours" | "uploadLimit"
+/** Which of the fields says it was typed wrong. */
+type WrongField = "ratio" | "hours" | "uploadLimit" | "port"
 
-/** Settings → Torrents: when a torrent whose files are complete stops seeding (a ratio or a time, whichever comes first;
- * until stopped; or not at all), and the upload speed limit for every torrent together. Both apply at once, to the
- * torrents seeding now too. */
+/** Saves some of Settings → Torrents, answering whether it did. */
+type SaveOptions = (changes: Partial<TorrentOptions>) => Promise<boolean>
+
+/**
+ * Settings → Torrents: when a torrent whose files are complete stops seeding (a ratio or a time, whichever comes first;
+ * until stopped; or not at all), the speed limits for every torrent together, and the connection: the port with what
+ * the engine says of it, Forward the Port, the DHT, Local Peer Discovery and Require Encryption. Each applies at once,
+ * to the torrents running now too.
+ */
 export function TorrentsSection() {
   const { options, save, error } = useSaveTorrentOptions()
   const [wrong, setWrong] = useState<WrongField | null>(null)
@@ -50,6 +59,12 @@ export function TorrentsSection() {
     setWrong(limit === null ? "uploadLimit" : null)
     if (limit === null) return false
     return save({ uploadLimit: limit === "none" ? null : limit })
+  })
+  const port = useFieldDraft(options ? String(options.port) : "", async (typed) => {
+    const chosen = parsePortField(typed)
+    setWrong(chosen === null ? "port" : null)
+    if (chosen === null) return false
+    return save({ port: chosen })
   })
   const limitsDisabled = !seeding || seeding.until !== "ratioOrTime"
 
@@ -91,25 +106,50 @@ export function TorrentsSection() {
           ))}
           <p className="mt-0.5 text-xs text-fg-muted">{text.seedingHint}</p>
         </fieldset>
-        <Field
-          label={text.uploadLimit}
-          hint={text.uploadLimitHint}
-          error={wrong === "uploadLimit" ? text.notANumberAboveZero : undefined}
-          htmlFor="settings-upload-limit"
-        >
-          <div className="flex items-center gap-3">
-            <TextInput
-              id="settings-upload-limit"
-              inputMode="numeric"
-              className="w-32 text-right tabular-nums"
-              placeholder={text.uploadLimitPlaceholder}
-              disabled={!options}
-              {...uploadLimit.inputProps}
-            />
-            <span className="text-fg-secondary">{text.kilobytesPerSecond}</span>
-            {uploadLimit.justSaved && <StatusMessage tone="success" message={text.saved} />}
-          </div>
-        </Field>
+        <Group title={text.speedLimits}>
+          <Field
+            label={text.uploadLimit}
+            hint={text.uploadLimitHint}
+            error={wrong === "uploadLimit" ? text.notANumberAboveZero : undefined}
+            htmlFor="settings-upload-limit"
+          >
+            <div className="flex items-center gap-3">
+              <TextInput
+                id="settings-upload-limit"
+                inputMode="numeric"
+                className="w-32 text-right tabular-nums"
+                placeholder={text.uploadLimitPlaceholder}
+                disabled={!options}
+                {...uploadLimit.inputProps}
+              />
+              <span className="text-fg-secondary">{text.kilobytesPerSecond}</span>
+              {uploadLimit.justSaved && <StatusMessage tone="success" message={text.saved} />}
+            </div>
+          </Field>
+        </Group>
+        <Group title={text.connection}>
+          <Field
+            label={text.torrentPort}
+            hint={text.torrentPortHint}
+            error={wrong === "port" ? text.notAPort : undefined}
+            htmlFor="settings-torrent-port"
+          >
+            <div className="flex items-center gap-3">
+              <TextInput
+                id="settings-torrent-port"
+                inputMode="numeric"
+                className="w-24 text-right tabular-nums"
+                disabled={!options}
+                aria-invalid={wrong === "port"}
+                {...port.inputProps}
+              />
+              {port.justSaved && <StatusMessage tone="success" message={text.saved} />}
+            </div>
+          </Field>
+          {options && <NetworkStatusLines port={options.port} />}
+          <p className="text-xs text-fg-muted">{text.firewallNote}</p>
+          <ConnectionSwitches options={options} save={save} />
+        </Group>
         {error && <StatusMessage tone="danger" {...error} />}
       </Card>
     </Section>
@@ -150,5 +190,53 @@ function SeedingField({ id, label, wrong, disabled, saved, inputProps }: Seeding
         </p>
       )}
     </div>
+  )
+}
+
+/** A part of the section under a heading of its own, past a hairline. */
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3 border-t border-line pt-4">
+      <h3 className="font-medium">{title}</h3>
+      {children}
+    </div>
+  )
+}
+
+/** What the engine says of its network under the port, read again every 2 seconds: a line each. */
+function NetworkStatusLines({ port }: { port: number }) {
+  const { data: status } = useTorrentNetworkStatus()
+  if (!status) return null
+  return (
+    <div className="flex flex-col gap-1.5" aria-live="polite">
+      {networkLines(status, port).map((line) => (
+        <StatusMessage key={line.message} tone={line.tone} message={line.message} detail={line.detail} />
+      ))}
+    </div>
+  )
+}
+
+/** The connection's switches, each saved as soon as it's ticked, with what it does under it. */
+function ConnectionSwitches({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
+  const switches = [
+    { key: "portForwarding", label: text.portForwarding, hint: text.portForwardingHint },
+    { key: "dht", label: text.dht, hint: text.dhtHint },
+    { key: "localDiscovery", label: text.localDiscovery, hint: text.localDiscoveryHint },
+    { key: "requireEncryption", label: text.requireEncryption, hint: text.requireEncryptionHint },
+  ] as const
+  return (
+    <>
+      {switches.map(({ key, label, hint }) => (
+        <div key={key} className="flex flex-col gap-1">
+          <Checkbox
+            label={label}
+            checked={options?.[key] ?? false}
+            disabled={!options}
+            onChange={(checked) => void save({ [key]: checked })}
+          />
+          <p className="pl-6 text-xs text-fg-muted">{hint}</p>
+        </div>
+      ))}
+    </>
   )
 }

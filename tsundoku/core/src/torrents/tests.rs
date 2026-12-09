@@ -16,6 +16,14 @@ const HYBRID_V1: &str = "0f3cba1e5e2f7a3ed6b8a2f1b0f4c9d6e5a4b3c2";
 const HYBRID_V2: &str = "9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f30211203f4e5d6c7b8a9";
 const V2_ONLY: &str = "caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e";
 
+/// What the engine says of a magnet link no peer answered for.
+fn no_peers() -> TorrentError {
+    TorrentError::NoPeers {
+        seconds: 180,
+        without_dht: false,
+    }
+}
+
 fn magnet(hash: &str) -> String {
     format!("magnet:?xt=urn:btih:{hash}&dn=Named+by+the+Link")
 }
@@ -76,8 +84,8 @@ struct FakeEngine {
     peers: Mutex<HashMap<i64, Vec<PeerStatus>>>,
     /// Pauses, removals and asks for resume data, in order: "pause 1", "resume data [1, 2] changed only", "remove 1".
     calls: Mutex<Vec<String>>,
-    /// The upload limits it was given while it ran, each time.
-    upload_limits: Mutex<Vec<Option<u64>>>,
+    /// What it says of its network, `None` as no session runs.
+    network: Mutex<Option<EngineNetwork>>,
 }
 
 impl FakeEngine {
@@ -113,8 +121,8 @@ impl TorrentEngine for FakeEngine {
         lock(&self.configured).push(settings.clone());
     }
 
-    fn set_upload_limit(&self, limit: Option<u64>) {
-        lock(&self.upload_limits).push(limit);
+    fn network(&self) -> Option<EngineNetwork> {
+        lock(&self.network).clone()
     }
 
     fn read_file(&self, bytes: &[u8]) -> Result<TorrentContents, TorrentError> {
@@ -329,6 +337,14 @@ impl Test {
     }
 
     /// The list as the next start opens it, from what was saved.
+    /// The settings the engine was given last.
+    fn configured(&self) -> EngineSettings {
+        lock(&self.engine.configured)
+            .last()
+            .cloned()
+            .expect("the engine was given settings")
+    }
+
     fn reopened(&self) -> Arc<Torrents> {
         open(
             &self.folder,
@@ -469,12 +485,11 @@ fn a_magnet_link_gets_its_file_list_then_is_ready() {
 #[test]
 fn a_failed_read_needs_attention_and_try_again_reads_it_again() {
     let test = Test::new();
-    test.engine
-        .answer(UBUNTU, Err(TorrentError::NoPeers { seconds: 180 }));
+    test.engine.answer(UBUNTU, Err(no_peers()));
     test.torrents.add_magnets(&[magnet(UBUNTU)]).unwrap();
     let id = test.only().id;
     let failed = test.wait_for_state(id, TorrentState::NeedsAttention);
-    assert_eq!(failed.problem, Some(TorrentError::NoPeers { seconds: 180 }));
+    assert_eq!(failed.problem, Some(no_peers()));
     thread::sleep(Duration::from_millis(50));
     assert_eq!(test.engine.reads_of(UBUNTU), 1, "not read again by itself");
 
@@ -1639,7 +1654,19 @@ fn the_port_is_picked_the_first_time_and_kept() {
     assert_eq!(configured.len(), 1);
     let port = configured[0].port;
     assert!((20_000..=49_151).contains(&port), "{port}");
-    assert_eq!(configured[0], EngineSettings::starting(port));
+    assert_eq!(
+        configured[0],
+        EngineSettings {
+            port,
+            port_forwarding: true,
+            dht: true,
+            local_discovery: true,
+            download_limit: None,
+            upload_limit: None,
+            require_encryption: false,
+        },
+        "the plan's starting values, as before Settings → Torrents had them"
+    );
     assert_eq!(test.settings.get().torrents.port, Some(port));
 
     let reopened = test.reopened();
@@ -2468,13 +2495,24 @@ fn removing_a_seed_stops_it_and_undo_brings_it_back_finished() {
 fn settings_are_kept_and_applied_at_once() {
     let test = Test::new();
     let options = test.torrents.options();
+    let port = test
+        .settings
+        .get()
+        .torrents
+        .port
+        .expect("picked to be shown");
     assert_eq!(
         options,
         TorrentOptions {
             seeding: SeedingSettings::default(),
-            upload_limit: None
+            upload_limit: None,
+            port,
+            port_forwarding: true,
+            dht: true,
+            local_discovery: true,
+            require_encryption: false,
         },
-        "a ratio of 1.0 or 24 hours, and no limit, to start with"
+        "a ratio of 1.0 or 24 hours, no limit, and the network's starting values"
     );
     let saved = test
         .torrents
@@ -2485,6 +2523,7 @@ fn settings_are_kept_and_applied_at_once() {
                 minutes: 0,
             },
             upload_limit: Some(512 * 1024),
+            ..options.clone()
         })
         .unwrap();
     assert_eq!(
@@ -2493,8 +2532,8 @@ fn settings_are_kept_and_applied_at_once() {
         "a ratio and a time above nothing"
     );
     assert_eq!(
-        lock(&test.engine.upload_limits).as_slice(),
-        [Some(512 * 1024)],
+        test.configured().upload_limit,
+        Some(512 * 1024),
         "the engine's limit changes at once"
     );
     let kept = test.settings.get().torrents;
@@ -2504,19 +2543,144 @@ fn settings_are_kept_and_applied_at_once() {
     // The limit is the engine's from its start, the port kept beside it.
     let id = test.ready(UBUNTU);
     test.torrents.start(id).unwrap();
-    let configured = lock(&test.engine.configured).last().cloned().unwrap();
+    let configured = test.configured();
     assert_eq!(configured.upload_limit, Some(512 * 1024));
     assert_eq!(Some(configured.port), test.settings.get().torrents.port);
 
     test.torrents
         .save_options(TorrentOptions {
-            seeding: SeedingSettings::default(),
             upload_limit: Some(0),
+            ..options
         })
         .unwrap();
+    assert_eq!(test.configured().upload_limit, None, "0 is no limit");
+}
+
+#[test]
+fn the_connection_settings_reach_the_engine_when_saved_and_at_its_start() {
+    let test = Test::new();
+    let options = test.torrents.options();
+    let saved = test
+        .torrents
+        .save_options(TorrentOptions {
+            port: 40_000,
+            port_forwarding: false,
+            dht: false,
+            local_discovery: false,
+            require_encryption: true,
+            ..options
+        })
+        .unwrap();
+    assert_eq!(saved.port, 40_000);
+    let wanted = EngineSettings {
+        port: 40_000,
+        port_forwarding: false,
+        dht: false,
+        local_discovery: false,
+        download_limit: None,
+        upload_limit: None,
+        require_encryption: true,
+    };
+    assert_eq!(test.configured(), wanted, "at once");
+    assert_eq!(test.settings.get().torrents.port, Some(40_000));
+
+    // The next start runs with them from the first read.
+    let reopened = test.reopened();
+    lock(&test.engine.configured).clear();
+    reopened.add_magnets(&[magnet(UBUNTU)]).unwrap();
+    wait_until("it's read", || test.engine.reads_of(UBUNTU) == 1);
+    assert_eq!(test.configured(), wanted);
+    assert_eq!(reopened.options().port, 40_000, "kept");
+}
+
+#[test]
+fn a_port_the_system_keeps_is_refused() {
+    let test = Test::new();
+    let options = test.torrents.options();
+    let configured = lock(&test.engine.configured).len();
+    let refused = test.torrents.save_options(TorrentOptions {
+        port: 80,
+        dht: false,
+        ..options.clone()
+    });
+    assert!(
+        matches!(
+            refused,
+            Err(DownloadError::InvalidTorrentSetting { ref setting }) if setting == "port"
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(test.torrents.options(), options, "nothing changed");
+    assert_eq!(lock(&test.engine.configured).len(), configured);
+    assert!(
+        test.torrents
+            .save_options(TorrentOptions {
+                port: 1024,
+                ..options.clone()
+            })
+            .is_ok()
+    );
+    assert!(
+        test.torrents
+            .save_options(TorrentOptions {
+                port: 65_535,
+                ..options
+            })
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_magnet_link_no_peer_answered_without_the_dht_says_so() {
+    let test = Test::new();
+    let options = test.torrents.options();
+    test.torrents
+        .save_options(TorrentOptions {
+            dht: false,
+            ..options
+        })
+        .unwrap();
+    test.engine.answer(UBUNTU, Err(no_peers()));
+    test.torrents.add_magnets(&[magnet(UBUNTU)]).unwrap();
+    let failed = test.wait_for_state(test.only().id, TorrentState::NeedsAttention);
     assert_eq!(
-        lock(&test.engine.upload_limits).last(),
-        Some(&None),
-        "0 is no limit"
+        failed.problem,
+        Some(TorrentError::NoPeers {
+            seconds: 180,
+            without_dht: true
+        })
+    );
+}
+
+#[test]
+fn says_what_the_engine_knows_of_its_network() {
+    let test = Test::new();
+    assert_eq!(
+        test.torrents.network_status(),
+        NetworkStatus::NotRunning,
+        "no session yet"
+    );
+    let port = test.torrents.options().port;
+    *lock(&test.engine.network) = Some(EngineNetwork {
+        listening: vec![port],
+        failures: Vec::new(),
+        forwarding: PortForwarding::Forwarded {
+            port,
+            by: PortMapper::Upnp,
+        },
+        connected_in_v4: false,
+        connected_in_v6: true,
+    });
+    assert_eq!(
+        test.torrents.network_status(),
+        NetworkStatus::Running {
+            listening: PortListening::Listening,
+            forwarding: PortForwarding::Forwarded {
+                port,
+                by: PortMapper::Upnp
+            },
+            connected_in_v4: false,
+            connected_in_v6: true,
+        }
     );
 }

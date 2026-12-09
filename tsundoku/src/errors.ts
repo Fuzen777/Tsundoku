@@ -264,6 +264,8 @@ export function describeDownloadError(error: unknown): ErrorDescription {
       return { message: text.storage, detail: error.detail }
     case "invalidRateLimit":
       return { message: text.invalidRateLimit, detail: error.value }
+    case "invalidTorrentSetting":
+      return { message: text.invalidTorrentSetting, detail: error.setting }
     case "postFileName":
       return describePostNameError(error.error)
     case "nothingPicked":
@@ -342,8 +344,10 @@ export function describeBackupError(error: unknown): ErrorDescription {
 export function describeTorrentError(error: TorrentError): ErrorDescription {
   const text = strings.torrents.problems
   switch (error.kind) {
-    case "noPeers":
-      return { message: text.noPeers(Math.round(error.seconds / 60)) }
+    case "noPeers": {
+      const message = text.noPeers(Math.round(error.seconds / 60))
+      return { message: error.withoutDht ? `${message} ${text.withoutDht}` : message }
+    }
     case "notATorrentFile":
       return { message: text.notATorrentFile, detail: error.detail }
     case "notAMagnet":

@@ -27,6 +27,7 @@ import {
   getDownloadLog,
   getDownloadOptions,
   getTorrentOptions,
+  getTorrentNetworkStatus,
   getPastPasswordCount,
   getLeftOutFiles,
   getLeftOutSharedFiles,
@@ -588,9 +589,19 @@ export function useSaveDownloadOptions() {
 }
 
 /** Settings → Torrents, saved as it changes, as Settings → Downloads' options are. */
+/** Settings → Torrents as kept. */
+export function useTorrentOptions() {
+  return useQuery({ queryKey: queryKeys.torrentOptions, queryFn: getTorrentOptions, staleTime: Infinity })
+}
+
 export function useSaveTorrentOptions() {
-  const { data: options } = useQuery({ queryKey: queryKeys.torrentOptions, queryFn: getTorrentOptions, staleTime: Infinity })
+  const { data: options } = useTorrentOptions()
   return useSavedOptions(queryKeys.torrentOptions, options, saveTorrentOptions)
+}
+
+/** What the engine knows of its network, read again every 2 seconds while Settings → Torrents shows it. */
+export function useTorrentNetworkStatus() {
+  return useQuery({ queryKey: queryKeys.torrentNetwork, queryFn: getTorrentNetworkStatus, refetchInterval: 2000 })
 }
 
 /** Options read into `queryKey`, saved whole with the changes given (`write` answering what it kept), with the error

@@ -15,7 +15,9 @@ import {
   fitsFilter,
   formatRatio,
   hoursField,
+  networkLines,
   parseHoursField,
+  parsePortField,
   parseRatioField,
   parseUploadLimitField,
   ratioField,
@@ -152,7 +154,7 @@ describe("torrentContents", () => {
 describe("canTryAgain", () => {
   it("is for a magnet link whose peers didn't answer or whose read failed", () => {
     const attention = { state: "needsAttention" } as const
-    expect(canTryAgain(torrent({ ...attention, problem: { kind: "noPeers", seconds: 180 } }))).toBe(true)
+    expect(canTryAgain(torrent({ ...attention, problem: { kind: "noPeers", seconds: 180, withoutDht: false } }))).toBe(true)
     expect(canTryAgain(torrent({ ...attention, problem: { kind: "engine", detail: "boom" } }))).toBe(true)
     expect(canTryAgain(torrent({ ...attention, problem: { kind: "notAMagnet", link: "magnet:?dn=x" } }))).toBe(false)
     expect(
@@ -293,7 +295,7 @@ describe("the filters", () => {
     [started("seeding", { id: 12 }), progress({ uploadSpeed: 2000 })],
     [started("seeding", { id: 13 }), progress()],
     [started("needsAttention", { id: 10, problem: { kind: "download", detail: "disk full" } }), progress()],
-    [torrent({ id: 11, state: "needsAttention", problem: { kind: "noPeers", seconds: 180 } }), null],
+    [torrent({ id: 11, state: "needsAttention", problem: { kind: "noPeers", seconds: 180, withoutDht: false } }), null],
   ]
   const progressById = new Map(list.map(([each, value]) => [each.id, value]))
 
@@ -388,5 +390,97 @@ describe("Settings → Torrents' fields", () => {
     expect(parseUploadLimitField("")).toBe("none")
     expect(parseUploadLimitField(" 0 ")).toBe("none")
     expect(parseUploadLimitField("fast")).toBeNull()
+  })
+
+  it("read a port from 1024 to 65535, a whole number only", () => {
+    expect(parsePortField("36245")).toBe(36245)
+    expect(parsePortField(" 1024 ")).toBe(1024)
+    expect(parsePortField("65535")).toBe(65535)
+    for (const wrong of ["", "80", "1023", "65536", "3624.5", "port", "-1"]) expect(parsePortField(wrong), wrong).toBeNull()
+  })
+})
+
+describe("what Settings → Torrents says of the network", () => {
+  const text = strings.settings.network
+  const lines = (status: Parameters<typeof networkLines>[0]) =>
+    networkLines(status, 36245).map((line) => [line.tone, line.message, line.detail])
+
+  it("says nothing is known before the engine runs", () => {
+    expect(lines({ kind: "notRunning" })).toEqual([["neutral", text.notRunning, undefined]])
+  })
+
+  it("says where it listens, the router's answer and whether a peer connected in, and never more", () => {
+    expect(
+      lines({
+        kind: "running",
+        listening: { kind: "listening" },
+        forwarding: { kind: "noAnswer" },
+        connectedInV4: false,
+        connectedInV6: false,
+      }),
+    ).toEqual([
+      ["success", "Listening on port 36245.", undefined],
+      ["neutral", text.noAnswer, undefined],
+      ["neutral", text.notConnectedInYet, undefined],
+    ])
+    expect(
+      lines({
+        kind: "running",
+        listening: { kind: "listening" },
+        forwarding: { kind: "forwarded", port: 36245, by: "upnp" },
+        connectedInV4: true,
+        connectedInV6: false,
+      }),
+    ).toEqual([
+      ["success", "Listening on port 36245.", undefined],
+      ["success", "Your router forwards it (UPnP).", undefined],
+      ["success", "A peer from outside your network has connected in over IPv4, so the port can be reached.", undefined],
+    ])
+    expect(
+      lines({
+        kind: "running",
+        listening: { kind: "listening" },
+        forwarding: { kind: "noAnswer" },
+        connectedInV4: false,
+        connectedInV6: true,
+      })[2],
+      "over IPv6 alone, nothing is said of the port forwarded",
+    ).toEqual(["success", text.connectedInV6Only, undefined])
+  })
+
+  it("names another port the router or the system gave, and why the port wasn't opened when known", () => {
+    expect(
+      lines({
+        kind: "running",
+        listening: { kind: "elsewhere", port: 36246, taken: true },
+        forwarding: { kind: "forwarded", port: 51000, by: "natPmp" },
+        connectedInV4: false,
+        connectedInV6: false,
+      }).slice(0, 2),
+    ).toEqual([
+      ["warning", "Another program holds port 36245, so it listens on port 36246 instead.", undefined],
+      ["success", "Your router forwards its port 51000 to it (NAT-PMP).", undefined],
+    ])
+    expect(
+      lines({
+        kind: "running",
+        listening: { kind: "failed", taken: false, error: "access denied" },
+        forwarding: { kind: "failed", error: "conflict", by: "upnp" },
+        connectedInV4: false,
+        connectedInV6: false,
+      }).slice(0, 2),
+    ).toEqual([
+      ["danger", "Port 36245 couldn't be opened, so no peer can connect in.", "access denied"],
+      ["warning", "Your router answered, and didn't forward it (UPnP).", "conflict"],
+    ])
+    expect(
+      lines({
+        kind: "running",
+        listening: { kind: "opening" },
+        forwarding: { kind: "off" },
+        connectedInV4: false,
+        connectedInV6: false,
+      })[1],
+    ).toEqual(["neutral", text.forwardingOff, undefined])
   })
 })

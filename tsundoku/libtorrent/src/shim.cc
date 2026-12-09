@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -25,6 +26,7 @@
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/peer_info.hpp>
+#include <libtorrent/portmap.hpp>
 #include <libtorrent/read_resume_data.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/session_params.hpp>
@@ -75,6 +77,15 @@ constexpr std::uint8_t ANSWER_NOT_YET = 0;
 constexpr std::uint8_t ANSWER_WORKING = 1;
 constexpr std::uint8_t ANSWER_REFUSED = 2;
 constexpr std::uint8_t ANSWER_UNREACHABLE = 3;
+constexpr std::uint8_t FORWARDING_NOT_ASKED = 0;
+constexpr std::uint8_t FORWARDING_NO_ANSWER = 1;
+constexpr std::uint8_t FORWARDING_DONE = 2;
+constexpr std::uint8_t FORWARDING_FAILED = 3;
+constexpr std::uint8_t ENCRYPTION_REQUIRED = 1;
+constexpr std::uint8_t ENCRYPTION_REFUSED = 2;
+
+// How many listening failures are kept, the latest.
+constexpr std::size_t FAILURES_KEPT = 8;
 
 Contents failed(std::string const& why) {
     Contents contents{};
@@ -178,6 +189,19 @@ struct Download {
     std::string refused;
 };
 
+// What the session found of its network since its listening settings last changed.
+struct Observed {
+    std::set<std::uint16_t> listening;
+    std::vector<ListenFailure> failures;
+    bool forwarded = false;
+    std::uint16_t forwarded_port = 0;
+    bool forwarded_by_upnp = false;
+    std::string forwarding_error;
+    bool forwarding_error_by_upnp = false;
+    bool connected_in_v4 = false;
+    bool connected_in_v6 = false;
+};
+
 // Files being deleted, until libtorrent says they are.
 struct Deletion {
     lt::info_hash_t hashes;
@@ -185,11 +209,31 @@ struct Deletion {
     std::string error;
 };
 
+// Whether an address is outside the home network: not the loopback address, nor a private, link-local or shared
+// (carrier-grade NAT, VPNs such as Tailscale) range, IPv4 or IPv6.
+bool from_outside(lt::address const& address) {
+    if (address.is_v6()) {
+        boost::asio::ip::address_v6 const v6 = address.to_v6();
+        if (v6.is_v4_mapped()) return from_outside(boost::asio::ip::make_address_v4(boost::asio::ip::v4_mapped, v6));
+        auto const bytes = v6.to_bytes();
+        bool const unique_local = (bytes[0] & 0xfe) == 0xfc;
+        return !(v6.is_loopback() || v6.is_link_local() || v6.is_site_local() || v6.is_unspecified() || unique_local);
+    }
+    std::uint32_t const v4 = address.to_v4().to_uint();
+    auto const in = [v4](std::uint32_t network, int bits) {
+        std::uint32_t const mask = bits == 0 ? 0 : ~std::uint32_t(0) << (32 - bits);
+        return (v4 & mask) == network;
+    };
+    return !(in(0x7f000000, 8) || in(0x0a000000, 8) || in(0xac100000, 12) || in(0xc0a80000, 16) ||
+             in(0xa9fe0000, 16) || in(0x64400000, 10) || in(0x00000000, 8));
+}
+
 lt::settings_pack settings_of(SessionSettings const& settings) {
     lt::settings_pack pack;
     pack.set_int(lt::settings_pack::alert_mask, lt::alert_category::status | lt::alert_category::error |
                                                     lt::alert_category::dht | lt::alert_category::tracker |
-                                                    lt::alert_category::storage);
+                                                    lt::alert_category::storage | lt::alert_category::port_mapping |
+                                                    lt::alert_category::peer);
     pack.set_str(lt::settings_pack::listen_interfaces, std::string(settings.listen_interfaces));
     pack.set_bool(lt::settings_pack::enable_upnp, settings.port_forwarding);
     pack.set_bool(lt::settings_pack::enable_natpmp, settings.port_forwarding);
@@ -198,9 +242,19 @@ lt::settings_pack settings_of(SessionSettings const& settings) {
     if (settings.dht) pack.set_str(lt::settings_pack::dht_bootstrap_nodes, BOOTSTRAP_NODES);
     pack.set_int(lt::settings_pack::download_rate_limit, rate_limit(settings.download_limit));
     pack.set_int(lt::settings_pack::upload_rate_limit, rate_limit(settings.upload_limit));
-    int const policy = settings.require_encryption ? lt::settings_pack::pe_forced : lt::settings_pack::pe_enabled;
+    // Required: the handshake and the whole stream encrypted (RC4), never plain. Allowed: encryption offered and
+    // accepted, plain connections too.
+    int policy = lt::settings_pack::pe_enabled;
+    int level = lt::settings_pack::pe_both;
+    if (settings.encryption == ENCRYPTION_REQUIRED) {
+        policy = lt::settings_pack::pe_forced;
+        level = lt::settings_pack::pe_rc4;
+    } else if (settings.encryption == ENCRYPTION_REFUSED) {
+        policy = lt::settings_pack::pe_disabled;
+    }
     pack.set_int(lt::settings_pack::in_enc_policy, policy);
     pack.set_int(lt::settings_pack::out_enc_policy, policy);
+    pack.set_int(lt::settings_pack::allowed_enc_level, level);
     return pack;
 }
 
@@ -288,6 +342,10 @@ struct Session::State {
     std::uint64_t next_read = 1;
     std::map<std::int64_t, Download> downloads;
     std::vector<Deletion> deletions;
+    // The listening settings it runs with, and what it found of them.
+    std::string listen_interfaces;
+    bool port_forwarding = false;
+    Observed observed;
 
     Download* download_of(lt::torrent_handle const& handle) {
         for (auto& [key, download] : downloads) {
@@ -304,7 +362,43 @@ struct Session::State {
         session->pop_alerts(&alerts);
         auto const now = steady::now();
         for (lt::alert* alert : alerts) {
-            if (lt::alert_cast<lt::dht_bootstrap_alert>(alert)) {
+            if (auto* listening = lt::alert_cast<lt::listen_succeeded_alert>(alert)) {
+                if (listening->socket_type == lt::socket_type_t::tcp) {
+                    observed.listening.insert(static_cast<std::uint16_t>(listening->port));
+                }
+            } else if (auto* unheard = lt::alert_cast<lt::listen_failed_alert>(alert)) {
+                ListenFailure failure{};
+                failure.port = static_cast<std::uint16_t>(std::max(unheard->port, 0));
+                failure.taken = unheard->error == boost::system::errc::address_in_use;
+                failure.error = rust::String(unheard->error.message());
+                if (observed.failures.size() >= FAILURES_KEPT) observed.failures.erase(observed.failures.begin());
+                observed.failures.push_back(std::move(failure));
+            } else if (auto* mapped = lt::alert_cast<lt::portmap_alert>(alert)) {
+                if (mapped->map_protocol == lt::portmap_protocol::tcp) {
+                    observed.forwarded = true;
+                    observed.forwarded_port = static_cast<std::uint16_t>(std::max(mapped->external_port, 0));
+                    observed.forwarded_by_upnp = mapped->map_transport == lt::portmap_transport::upnp;
+                }
+            } else if (auto* unmapped = lt::alert_cast<lt::portmap_error_alert>(alert)) {
+                // No router found on a network (each of the PC's networks is tried, VPNs' included), or none
+                // answered in time, isn't a router's refusal.
+                bool const no_answer = unmapped->error == lt::errors::no_router ||
+                                       unmapped->error == boost::asio::error::timed_out;
+                if (!no_answer) {
+                    observed.forwarding_error = unmapped->error.message();
+                    observed.forwarding_error_by_upnp = unmapped->map_transport == lt::portmap_transport::upnp;
+                }
+            } else if (auto* incoming = lt::alert_cast<lt::incoming_connection_alert>(alert)) {
+                // Over TCP only: a uTP connection may come in through the hole the session's own UDP traffic (the
+                // DHT's) punched in the router, so it doesn't show that the port can be reached.
+                bool const tcp = incoming->socket_type == lt::socket_type_t::tcp ||
+                                 incoming->socket_type == lt::socket_type_t::tcp_ssl;
+                lt::address const address = incoming->endpoint.address();
+                if (tcp && from_outside(address)) {
+                    bool const v4 = address.is_v4() || address.to_v6().is_v4_mapped();
+                    (v4 ? observed.connected_in_v4 : observed.connected_in_v6) = true;
+                }
+            } else if (lt::alert_cast<lt::dht_bootstrap_alert>(alert)) {
                 dht_ready = true;
                 for (auto& [id, read] : reads) read.next_lookup = now;
                 for (auto& [key, download] : downloads) download.next_lookup = now;
@@ -428,6 +522,8 @@ struct Session::State {
 
 Session::Session(SessionSettings const& settings) : state(std::make_unique<State>()) {
     state->session = std::make_unique<lt::session>(lt::session_params(settings_of(settings)));
+    state->listen_interfaces = std::string(settings.listen_interfaces);
+    state->port_forwarding = settings.port_forwarding;
     // libtorrent puts peers on the local network (the loopback address included) in a class of their own, which the
     // speed limits leave out; here every address is in the global class the limits hold for.
     if (settings.limit_local_peers) {
@@ -875,16 +971,73 @@ rust::Vec<ResumeData> Session::save_resume_data(rust::Slice<const std::int64_t> 
     return answers;
 }
 
-void Session::set_upload_limit(std::uint64_t bytes) const {
+void Session::apply_settings(SessionSettings const& settings) const {
     try {
         std::lock_guard<std::mutex> lock(state->mutex);
         if (!state->session) return;
-        lt::settings_pack pack;
-        pack.set_int(lt::settings_pack::upload_rate_limit, rate_limit(bytes));
-        state->session->apply_settings(std::move(pack));
+        std::string const listen_interfaces(settings.listen_interfaces);
+        bool const listening_changed = listen_interfaces != state->listen_interfaces;
+        bool const forwarding_changed = listening_changed || settings.port_forwarding != state->port_forwarding;
+        // What came of the settings before is read first, and forgotten once they change: where it listens, and who
+        // connected in, with the port; the router's answers with the port or port forwarding. libtorrent says nothing
+        // again of sockets it keeps.
+        state->take_alerts();
+        if (listening_changed) {
+            state->observed.listening.clear();
+            state->observed.failures.clear();
+            state->observed.connected_in_v4 = false;
+            state->observed.connected_in_v6 = false;
+        }
+        if (forwarding_changed) {
+            state->observed.forwarded = false;
+            state->observed.forwarded_port = 0;
+            state->observed.forwarding_error.clear();
+        }
+        // The DHT starts again from its first nodes, and lookups wait for it.
+        if (!settings.dht) state->dht_ready = false;
+        state->listen_interfaces = listen_interfaces;
+        state->port_forwarding = settings.port_forwarding;
+        state->session->apply_settings(settings_of(settings));
     } catch (std::exception const&) {
-        // A session that's ending keeps the limit it had.
+        // A session that's ending keeps the settings it had.
     }
+}
+
+NetworkState Session::network() const {
+    NetworkState network{};
+    try {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (!state->session) return network;
+        state->take_alerts();
+        network.running = true;
+        Observed const& observed = state->observed;
+        for (std::uint16_t port : observed.listening) network.listening.push_back(port);
+        for (ListenFailure const& failure : observed.failures) {
+            ListenFailure copy{};
+            copy.port = failure.port;
+            copy.taken = failure.taken;
+            copy.error = failure.error;
+            network.failures.push_back(std::move(copy));
+        }
+        if (!state->port_forwarding) {
+            network.forwarding = FORWARDING_NOT_ASKED;
+        } else if (observed.forwarded) {
+            network.forwarding = FORWARDING_DONE;
+            network.forwarded_port = observed.forwarded_port;
+            network.by_upnp = observed.forwarded_by_upnp;
+        } else if (!observed.forwarding_error.empty()) {
+            network.forwarding = FORWARDING_FAILED;
+            network.forwarding_error = rust::String(observed.forwarding_error);
+            network.by_upnp = observed.forwarding_error_by_upnp;
+        } else {
+            network.forwarding = FORWARDING_NO_ANSWER;
+        }
+        network.connected_in_v4 = observed.connected_in_v4;
+        network.connected_in_v6 = observed.connected_in_v6;
+    } catch (std::exception const&) {
+        // What was gathered so far is all there is.
+    }
+    return network;
 }
 
 std::uint16_t Session::listen_port() const {

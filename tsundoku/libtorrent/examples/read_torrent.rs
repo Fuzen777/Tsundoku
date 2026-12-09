@@ -33,14 +33,8 @@ fn main() -> ExitCode {
     let read = if source.to_ascii_lowercase().starts_with("magnet:?") {
         // As the app's session runs, but listening on any free port and without port forwarding or local discovery.
         let session = match Session::new(&Settings {
-            listen_interfaces: Settings::listening_on(0),
-            port_forwarding: false,
             dht: true,
-            local_discovery: false,
-            download_limit: None,
-            upload_limit: None,
-            require_encryption: false,
-            limit_local_peers: false,
+            ..Settings::default()
         }) {
             Ok(session) => session,
             Err(error) => {

@@ -51,14 +51,10 @@ fn main() -> ExitCode {
     };
     let session = match Session::new(&Settings {
         listen_interfaces: "127.0.0.1:0".to_owned(),
-        port_forwarding: false,
-        dht: false,
-        local_discovery: false,
         download_limit: limit,
-        upload_limit: None,
-        require_encryption: false,
         // On the loopback address the download limit holds only so.
         limit_local_peers: true,
+        ..Settings::default()
     }) {
         Ok(session) => session,
         Err(error) => {

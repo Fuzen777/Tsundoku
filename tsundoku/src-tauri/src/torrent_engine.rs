@@ -7,11 +7,13 @@ use std::time::Duration;
 
 use tsundoku_core::cancel::CancelToken;
 use tsundoku_core::torrents::{
-    EnginePhase, EngineSettings, EngineStatus, PeerStatus, TorrentContents, TorrentEngine,
-    TorrentError, TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
+    EngineNetwork, EnginePhase, EngineSettings, EngineStatus, ListenFailure, PeerStatus,
+    PortForwarding, PortMapper, TorrentContents, TorrentEngine, TorrentError, TorrentFile,
+    TorrentJob, TrackerAnswer, TrackerStatus,
 };
 use tsundoku_libtorrent::{
-    Contents, Download, Phase, ReadError, Session, Settings, Status, Tracker,
+    Contents, Download, Encryption, Forwarding, Phase, ReadError, Session, Settings, Status,
+    Tracker,
 };
 
 /// libtorrent, its session started when it's first needed.
@@ -45,23 +47,14 @@ impl Libtorrent {
         if let Some(session) = &state.session {
             return Ok(Arc::clone(session));
         }
+        // The core configures it before its first use; until then, libtorrent's own on a port the system picks.
         let settings = state
             .settings
-            .clone()
-            .unwrap_or_else(|| EngineSettings::starting(0));
-        let session = Arc::new(
-            Session::new(&Settings {
-                listen_interfaces: Settings::listening_on(settings.port),
-                port_forwarding: settings.port_forwarding,
-                dht: settings.dht,
-                local_discovery: settings.local_discovery,
-                download_limit: settings.download_limit,
-                upload_limit: settings.upload_limit,
-                require_encryption: settings.require_encryption,
-                limit_local_peers: false,
-            })
-            .map_err(|detail| TorrentError::Engine { detail })?,
-        );
+            .as_ref()
+            .map(session_settings)
+            .unwrap_or_default();
+        let session =
+            Arc::new(Session::new(&settings).map_err(|detail| TorrentError::Engine { detail })?);
         state.session = Some(Arc::clone(&session));
         Ok(session)
     }
@@ -74,20 +67,48 @@ impl Libtorrent {
 
 impl TorrentEngine for Libtorrent {
     fn configure(&self, settings: &EngineSettings) {
-        self.lock().settings = Some(settings.clone());
-    }
-
-    fn set_upload_limit(&self, limit: Option<u64>) {
         let session = {
             let mut state = self.lock();
-            if let Some(settings) = state.settings.as_mut() {
-                settings.upload_limit = limit;
-            }
+            state.settings = Some(settings.clone());
             state.session.clone()
         };
         if let Some(session) = session {
-            session.set_upload_limit(limit);
+            session.apply(&session_settings(settings));
         }
+    }
+
+    fn network(&self) -> Option<EngineNetwork> {
+        let network = self.running()?.network();
+        let mapper = |by| match by {
+            tsundoku_libtorrent::PortMapper::Upnp => PortMapper::Upnp,
+            tsundoku_libtorrent::PortMapper::NatPmp => PortMapper::NatPmp,
+        };
+        Some(EngineNetwork {
+            listening: network.listening,
+            failures: network
+                .failures
+                .into_iter()
+                .map(|failure| ListenFailure {
+                    port: failure.port,
+                    taken: failure.taken,
+                    error: failure.error,
+                })
+                .collect(),
+            forwarding: match network.forwarding {
+                Forwarding::NotAsked => PortForwarding::Off,
+                Forwarding::NoAnswer => PortForwarding::NoAnswer,
+                Forwarding::Forwarded { port, by } => PortForwarding::Forwarded {
+                    port,
+                    by: mapper(by),
+                },
+                Forwarding::Failed { error, by } => PortForwarding::Failed {
+                    error,
+                    by: mapper(by),
+                },
+            },
+            connected_in_v4: network.connected_in_v4,
+            connected_in_v6: network.connected_in_v6,
+        })
     }
 
     fn read_file(&self, bytes: &[u8]) -> Result<TorrentContents, TorrentError> {
@@ -190,6 +211,25 @@ impl TorrentEngine for Libtorrent {
     }
 }
 
+/// The core's settings as the bridge's session takes them: listening on every address, IPv4 and IPv6, and leaving
+/// peers on the home network out of the speed limits, as libtorrent does.
+fn session_settings(settings: &EngineSettings) -> Settings {
+    Settings {
+        listen_interfaces: Settings::listening_on(settings.port),
+        port_forwarding: settings.port_forwarding,
+        dht: settings.dht,
+        local_discovery: settings.local_discovery,
+        download_limit: settings.download_limit,
+        upload_limit: settings.upload_limit,
+        encryption: if settings.require_encryption {
+            Encryption::Required
+        } else {
+            Encryption::Allowed
+        },
+        limit_local_peers: false,
+    }
+}
+
 fn contents(read: Contents) -> TorrentContents {
     TorrentContents {
         v1: read.v1,
@@ -215,6 +255,8 @@ fn problem(error: ReadError, wait: Duration) -> TorrentError {
         ReadError::NotAMagnet(link) => TorrentError::NotAMagnet { link },
         ReadError::NoPeers => TorrentError::NoPeers {
             seconds: wait.as_secs(),
+            // The core knows whether the DHT was on.
+            without_dht: false,
         },
         ReadError::Stopped => TorrentError::Cancelled,
         ReadError::Engine(detail) => TorrentError::Engine { detail },

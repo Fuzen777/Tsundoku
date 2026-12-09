@@ -12,20 +12,22 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::network::EngineNetwork;
 use crate::cancel::CancelToken;
+use crate::settings::TorrentSettings;
 
 /// How many torrents download at once; the others wait in line. Their own count, apart from the Downloads queue's.
 pub const DOWNLOADS_AT_ONCE: usize = 3;
 
 /// What reads a torrent's files, from a .torrent file's bytes or from a magnet link's peers, and downloads them.
 pub trait TorrentEngine: Send + Sync {
-    /// The settings its session starts with, given before the first read or download. A session already running
-    /// keeps its own, but for the upload limit (`set_upload_limit`).
+    /// The settings its session runs with: given before the first read or download, and again whenever Settings →
+    /// Torrents changes, applied at once to a session running, its downloads going on.
     fn configure(&self, settings: &EngineSettings);
 
-    /// The upload speed limit for every torrent together, in bytes a second (`None` for none): at once for a session
-    /// running, and for one started later.
-    fn set_upload_limit(&self, limit: Option<u64>);
+    /// What the session knows of its network: where it listens, what the router said of forwarding the port, whether a
+    /// peer from outside connected in. `None` while no session runs.
+    fn network(&self) -> Option<EngineNetwork>;
 
     /// What a .torrent file holds, read from its bytes without the network.
     fn read_file(&self, bytes: &[u8]) -> Result<TorrentContents, TorrentError>;
@@ -77,8 +79,7 @@ pub trait TorrentEngine: Send + Sync {
     fn shut_down(&self);
 }
 
-/// What the engine's session runs with. Settings for them come in a later step; until then the session runs with
-/// `EngineSettings::starting`.
+/// What the engine's session runs with: Settings → Torrents as saved (`of`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineSettings {
     /// The port peers reach it on, picked the first time the engine is used and kept in settings.json.
@@ -97,18 +98,16 @@ pub struct EngineSettings {
 }
 
 impl EngineSettings {
-    /// The plan's starting values, until the engine has settings of its own: the port given, port forwarding, the DHT
-    /// and local discovery on, no speed limits, the engine's own peer limits, encryption allowed but not required,
-    /// and no proxy. `DOWNLOADS_AT_ONCE` is the core's own.
-    pub fn starting(port: u16) -> Self {
+    /// Settings → Torrents as saved, on the port kept. `DOWNLOADS_AT_ONCE` is the core's own.
+    pub fn of(settings: &TorrentSettings, port: u16) -> Self {
         Self {
             port,
-            port_forwarding: true,
-            dht: true,
-            local_discovery: true,
+            port_forwarding: settings.port_forwarding,
+            dht: settings.dht,
+            local_discovery: settings.local_discovery,
             download_limit: None,
-            upload_limit: None,
-            require_encryption: false,
+            upload_limit: settings.upload_limit,
+            require_encryption: settings.require_encryption,
         }
     }
 }
@@ -263,7 +262,11 @@ pub struct TorrentFile {
 
 /// Why a torrent needs attention: its files couldn't be read, or its download stopped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, thiserror::Error)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 #[ts(export)]
 pub enum TorrentError {
     /// No peer sent the torrent's file list in time. Trying again may find some.
@@ -271,6 +274,9 @@ pub enum TorrentError {
     NoPeers {
         #[ts(type = "number")]
         seconds: u64,
+        /// The DHT was off (Settings → Torrents), so only its trackers and peers on the home network were asked.
+        #[serde(default)]
+        without_dht: bool,
     },
     /// A file dropped as a .torrent file that isn't one.
     #[error("not a .torrent file: {detail}")]

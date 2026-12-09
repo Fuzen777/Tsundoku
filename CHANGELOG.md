@@ -2,6 +2,17 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.63 · 2026-12-09
+
+### Added
+
+- **Settings → Torrents → Connection**: the Port peers connect in on, shown so it can be forwarded on a router by hand, and changeable (1024 to 65535). Under it, what the engine knows of it while it runs: whether it listens on that port (or on another, when it couldn't open it), what the router said of forwarding it, and whether a peer from outside your network has connected in yet. Then Forward the Port (UPnP and NAT-PMP), DHT and Local Peer Discovery, on as before, and Require Encryption, off. Every change applies at once, torrents running going on.
+- **Windows' firewall prompt**: Settings → Torrents says what it's for, and that torrents still download when it's declined, with fewer peers able to connect in.
+
+### Changed
+
+- **No Peers Found** says when the DHT was off, so only a magnet link's trackers and peers on your network were asked; a torrent's details say so for one without trackers.
+
 ## 0.2.62 · 2026-12-09
 
 ### Added

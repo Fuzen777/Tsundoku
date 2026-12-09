@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { describeHistoryError, describePreviewError, describeToolError, fixFor, isCancelled } from "./errors"
+import {
+  describeHistoryError,
+  describePreviewError,
+  describeToolError,
+  describeTorrentError,
+  fixFor,
+  isCancelled,
+} from "./errors"
 import { formatClockTime, formatMoney } from "./format"
 import { strings } from "./strings"
 
@@ -168,5 +175,15 @@ describe("a site that asks to slow down", () => {
       message: "The site asked to slow down. Try again in a few minutes.",
       detail: undefined,
     })
+  })
+})
+
+describe("describeTorrentError", () => {
+  it("says the DHT was off when no peer answered without it", () => {
+    const text = strings.torrents.problems
+    expect(describeTorrentError({ kind: "noPeers", seconds: 180, withoutDht: false }).message).toBe(text.noPeers(3))
+    expect(describeTorrentError({ kind: "noPeers", seconds: 180, withoutDht: true }).message).toBe(
+      `${text.noPeers(3)} ${text.withoutDht}`,
+    )
   })
 })

@@ -284,6 +284,10 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 **93. The upload speed limit** · 0.2.62 · Claude tried Settings → Torrents in a test copy on this PC (both themes, a wrong value, a rule change ending a seed at once, the limit saved), but the limit leaves peers on the local network out, so it couldn't be seen on this PC alone
 - [ ] Set Settings → Torrents → Upload Speed Limit to 100 while a torrent downloads or seeds with peers on the internet → its ↑ speed settles around 100 KB/s within a few seconds, and goes back up once the field is emptied.
 
+**94. The port forwarded** · 0.2.63 · Claude tried Settings → Torrents → Connection in a test copy on this PC (both themes, a wrong port, the port changed while Ubuntu's image downloaded, the switches kept through a restart), but your Freebox answered neither UPnP nor NAT-PMP, and nothing connected in over IPv4
+- [ ] With a torrent running, open Settings → Torrents and look under Port: it says "Listening on port …", what your router said of forwarding it, and whether a peer from outside your network connected in.
+- [ ] If your Freebox's settings have UPnP, turn it on → within a minute or so the line says "Your router forwards it (UPnP).", and later "A peer from outside your network has connected in over IPv4…". Or forward the port shown there by hand on the Freebox → the IPv4 line comes after a while.
+
 ## Waiting and Retrying
 
 **70. 1fichier** · 0.1.114

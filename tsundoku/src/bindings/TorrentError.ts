@@ -3,4 +3,8 @@
 /**
  * Why a torrent needs attention: its files couldn't be read, or its download stopped.
  */
-export type TorrentError = { "kind": "noPeers", seconds: number, } | { "kind": "notATorrentFile", detail: string, } | { "kind": "notAMagnet", link: string, } | { "kind": "engine", detail: string, } | { "kind": "cancelled" } | { "kind": "trackerRefused", tracker: string, message: string, } | { "kind": "download", detail: string, } | { "kind": "filesNotDeleted", detail: string, } | { "kind": "filesMissing", detail: string, };
+export type TorrentError = { "kind": "noPeers", seconds: number, 
+/**
+ * The DHT was off (Settings → Torrents), so only its trackers and peers on the home network were asked.
+ */
+withoutDht: boolean, } | { "kind": "notATorrentFile", detail: string, } | { "kind": "notAMagnet", link: string, } | { "kind": "engine", detail: string, } | { "kind": "cancelled" } | { "kind": "trackerRefused", tracker: string, message: string, } | { "kind": "download", detail: string, } | { "kind": "filesNotDeleted", detail: string, } | { "kind": "filesMissing", detail: string, };

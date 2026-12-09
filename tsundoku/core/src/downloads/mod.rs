@@ -325,6 +325,9 @@ pub enum DownloadError {
     /// A speed limit yt-dlp wouldn't understand.
     #[error("{value} isn't a speed limit")]
     InvalidRateLimit { value: String },
+    /// A value Settings → Torrents can't take, by the setting's name: a port below 1024, say.
+    #[error("not a value {setting} takes")]
+    InvalidTorrentSetting { setting: String },
     /// A name for posts' files (Settings → Posts of Images) that could lose files, or that Windows refuses.
     #[error("post file name: {error}")]
     PostFileName { error: PostNameError },

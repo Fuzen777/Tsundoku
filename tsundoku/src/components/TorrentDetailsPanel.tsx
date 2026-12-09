@@ -3,9 +3,9 @@ import { PanelBottomClose } from "lucide-react"
 import type { Torrent } from "../bindings/Torrent"
 import { describeDownloadError } from "../errors"
 import { formatBytes, formatSpeed, joinDetails } from "../format"
-import { useTorrentDetails } from "../queries"
+import { useTorrentDetails, useTorrentOptions } from "../queries"
 import { strings } from "../strings"
-import { fileProgressText, peersBySpeed, torrentStreams, torrentTitle, trackerAnswerText } from "../torrents"
+import { dhtOn, fileProgressText, peersBySpeed, torrentStreams, torrentTitle, trackerAnswerText } from "../torrents"
 import { Card } from "./Card"
 import { IconButton } from "./IconButton"
 import { StatusMessage } from "./StatusMessage"
@@ -18,6 +18,7 @@ import { StatusMessage } from "./StatusMessage"
 export function TorrentDetailsPanel({ torrent, onHide }: { torrent: Torrent; onHide: () => void }) {
   const running = torrentStreams(torrent)
   const { data: details, error } = useTorrentDetails(torrent.id, running)
+  const { data: options } = useTorrentOptions()
   const text = strings.torrents.details
   const folder = torrent.downloadFolder ?? torrent.folder ?? torrent.destination?.folder ?? null
   const peers = peersBySpeed(details?.peers ?? [])
@@ -99,7 +100,9 @@ export function TorrentDetailsPanel({ torrent, onHide }: { torrent: Torrent; onH
       {details && (
         <Section title={text.trackers}>
           {details.trackers.length === 0 ? (
-            <p className="text-xs text-fg-muted">{text.noTrackers}</p>
+            <p className="text-xs text-fg-muted">
+              {!options || dhtOn(options) ? text.noTrackers : text.noTrackersWithoutDht}
+            </p>
           ) : (
             <ul className="flex flex-col">
               {details.trackers.map((tracker) => (

@@ -8,4 +8,8 @@ export type TorrentOptions = { seeding: SeedingSettings,
 /**
  * In bytes a second, for every torrent together; `None` for no limit.
  */
-uploadLimit: number | null, };
+uploadLimit: number | null, 
+/**
+ * The port peers reach the engine on, from `LOWEST_TORRENT_PORT` to 65535.
+ */
+port: number, portForwarding: boolean, dht: boolean, localDiscovery: boolean, requireEncryption: boolean, };

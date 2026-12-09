@@ -582,6 +582,7 @@ pub fn run() {
             torrents::resume_seeding,
             torrents::torrent_options,
             torrents::save_torrent_options,
+            torrents::torrent_network_status,
             background::background_options,
             background::save_background_options,
             appearance::appearance_options,

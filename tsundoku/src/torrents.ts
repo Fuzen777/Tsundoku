@@ -1,10 +1,13 @@
 import type { AddedTorrents } from "./bindings/AddedTorrents"
+import type { NetworkStatus } from "./bindings/NetworkStatus"
 import type { Torrent } from "./bindings/Torrent"
+import type { TorrentOptions } from "./bindings/TorrentOptions"
 import type { PeerStatus } from "./bindings/PeerStatus"
 import type { SeedingTarget } from "./bindings/SeedingTarget"
 import type { TorrentFileProgress } from "./bindings/TorrentFileProgress"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { TrackerAnswer } from "./bindings/TrackerAnswer"
+import type { StatusTone } from "./components/StatusMessage"
 import { formatBytes, formatContents, formatDuration, formatSpeed } from "./format"
 import { sharedPickSummary } from "./sharedFiles"
 import { strings } from "./strings"
@@ -298,6 +301,81 @@ export function parseUploadLimitField(text: string): number | "none" | null {
   if (text.trim() === "" || Number(text.trim()) === 0) return "none"
   const value = numberTyped(text)
   return value === null ? null : Math.round(value * 1024)
+}
+
+/** The lowest port Settings → Torrents takes (`LOWEST_TORRENT_PORT` in the core). */
+const LOWEST_PORT = 1024
+
+/** A port typed in Settings → Torrents; null for anything but a whole number from 1024 to 65535. */
+export function parsePortField(text: string): number | null {
+  const trimmed = text.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const port = Number(trimmed)
+  return port >= LOWEST_PORT && port <= 65535 ? port : null
+}
+
+/** One line of what Settings → Torrents says of the engine's network. */
+export interface NetworkLine {
+  tone: StatusTone
+  message: string
+  detail?: string
+}
+
+/** What Settings → Torrents says of the engine's network under its port, a line each: where it listens, the router's
+ * answer, and whether a peer from outside connected in. Only what the engine knows. */
+export function networkLines(status: NetworkStatus, port: number): NetworkLine[] {
+  const text = strings.settings.network
+  if (status.kind === "notRunning") return [{ tone: "neutral", message: text.notRunning }]
+  const lines: NetworkLine[] = []
+  const listening = status.listening
+  switch (listening.kind) {
+    case "opening":
+      lines.push({ tone: "neutral", message: text.opening(port) })
+      break
+    case "listening":
+      lines.push({ tone: "success", message: text.listening(port) })
+      break
+    case "elsewhere":
+      lines.push({ tone: "warning", message: text.elsewhere(port, listening.port, listening.taken) })
+      break
+    case "failed":
+      lines.push({ tone: "danger", message: text.failed(port, listening.taken), detail: listening.error })
+      break
+  }
+  const forwarding = status.forwarding
+  switch (forwarding.kind) {
+    case "off":
+      lines.push({ tone: "neutral", message: text.forwardingOff })
+      break
+    case "noAnswer":
+      lines.push({ tone: "neutral", message: text.noAnswer })
+      break
+    case "forwarded": {
+      const by = text.mappers[forwarding.by]
+      const own = listening.kind === "elsewhere" ? listening.port : port
+      lines.push({
+        tone: "success",
+        message: forwarding.port === own ? text.forwarded(by) : text.forwardedAs(forwarding.port, by),
+      })
+      break
+    }
+    case "failed":
+      lines.push({ tone: "warning", message: text.notForwarded(text.mappers[forwarding.by]), detail: forwarding.error })
+      break
+  }
+  if (status.connectedInV4) {
+    lines.push({ tone: "success", message: text.connectedIn(status.connectedInV6 ? "IPv4 and IPv6" : "IPv4") })
+  } else if (status.connectedInV6) {
+    lines.push({ tone: "success", message: text.connectedInV6Only })
+  } else {
+    lines.push({ tone: "neutral", message: text.notConnectedInYet })
+  }
+  return lines
+}
+
+/** Whether the engine looks peers up through the DHT, as Settings → Torrents has it. */
+export function dhtOn(options: TorrentOptions): boolean {
+  return options.dht
 }
 
 /** A number above 0 typed with a point or a comma; null for anything else. */

@@ -26,14 +26,14 @@ use ts_rs::TS;
 
 use super::seeding::{self, SeedingTarget};
 use super::{
-    Contents, DOWNLOADS_AT_ONCE, EnginePhase, EngineSettings, EngineStatus, Entry, PeerStatus,
-    TorrentError, TorrentJob, TorrentState, Torrents, TrackerAnswer, TrackerStatus, find,
-    milliseconds_since_epoch, seconds_since_epoch, shown_name,
+    Contents, DOWNLOADS_AT_ONCE, EnginePhase, EngineSettings, EngineStatus, Entry, NetworkStatus,
+    PeerStatus, TorrentError, TorrentJob, TorrentState, Torrents, TrackerAnswer, TrackerStatus,
+    find, milliseconds_since_epoch, seconds_since_epoch, shown_name,
 };
 use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, Hold};
 use crate::room;
-use crate::settings::{SeedUntil, SeedingSettings, TorrentOptions};
+use crate::settings::{InvalidTorrentSetting, SeedUntil, SeedingSettings, TorrentOptions};
 use crate::sync::lock;
 
 /// How long a running torrent goes without anything moving before it's Stalled.
@@ -1053,52 +1053,86 @@ impl Torrents {
         }
     }
 
-    /// Gives the engine its settings, once, before it's first used: the port is picked then and kept, and the upload
-    /// limit is Settings → Torrents'.
+    /// Gives the engine its settings, once, before it's first used: the port is picked then and kept. Later changes
+    /// reach it from `save_options`.
     pub(super) fn prepare_engine(&self) {
         self.configured.call_once(|| {
-            let port = self.kept_port();
+            let settings = self.engine_settings();
             debug_log::write(
                 Area::Torrents,
-                format_args!("the engine listens on port {port}"),
+                format_args!("the engine listens on port {}", settings.port),
             );
-            let mut settings = EngineSettings::starting(port);
-            settings.upload_limit = self.settings.get().torrents.upload_limit;
             self.engine.configure(&settings);
         });
     }
 
-    /// Settings → Torrents as it is now.
+    /// Settings → Torrents as saved, for the engine, on the port kept (picked now if it has none).
+    fn engine_settings(&self) -> EngineSettings {
+        let port = self.kept_port();
+        EngineSettings::of(&self.settings.get().torrents, port)
+    }
+
+    /// Whether the engine looks peers up through the DHT, as Settings → Torrents has it now.
+    pub(super) fn dht_on(&self) -> bool {
+        EngineSettings::of(&self.settings.get().torrents, 0).dht
+    }
+
+    /// Settings → Torrents as it is now, with the port kept (picked now if it has none, so it shows).
     pub fn options(&self) -> TorrentOptions {
-        self.settings.get().torrents.options()
+        let port = self.kept_port();
+        self.settings.get().torrents.options(port)
     }
 
     /// Saves Settings → Torrents and applies it at once: the stop rule to the torrents seeding now (at the next look),
-    /// the upload limit to the engine. Answers what was kept.
+    /// the rest to the engine, its session running on with them. A value it can't take is refused, changing nothing.
+    /// Answers what was kept.
     pub fn save_options(&self, options: TorrentOptions) -> Result<TorrentOptions, DownloadError> {
+        let port = self.kept_port();
         let saved = self
             .settings
             .update(|settings| {
-                settings.torrents.apply(options);
-                settings.torrents.options()
+                settings.torrents.apply(options)?;
+                Ok::<_, InvalidTorrentSetting>(settings.torrents.clone())
             })
             .map_err(|error| DownloadError::Storage {
                 detail: error.to_string(),
-            })?;
-        self.engine.set_upload_limit(saved.upload_limit);
+            })?
+            .map_err(
+                |InvalidTorrentSetting(setting)| DownloadError::InvalidTorrentSetting {
+                    setting: setting.to_owned(),
+                },
+            )?;
+        let port = saved.port.unwrap_or(port);
+        self.engine.configure(&EngineSettings::of(&saved, port));
+        let shown_limit =
+            |limit: Option<u64>| limit.map_or("none".to_owned(), |limit| format!("{limit} B/s"));
         debug_log::write(
             Area::Torrents,
             format_args!(
-                "Settings → Torrents: seeding {:?}, ratio {}, {} minutes, upload limit {}",
+                "Settings → Torrents: seeding {:?}, ratio {}, {} minutes, upload limit {}, port {port}, port \
+                 forwarding {}, DHT {}, local discovery {}, encryption {}",
                 saved.seeding.until,
                 f64::from(saved.seeding.ratio_hundredths) / 100.0,
                 saved.seeding.minutes,
-                saved
-                    .upload_limit
-                    .map_or("none".to_owned(), |limit| format!("{limit} B/s"))
+                shown_limit(saved.upload_limit),
+                on_or_off(saved.port_forwarding),
+                on_or_off(saved.dht),
+                on_or_off(saved.local_discovery),
+                if saved.require_encryption {
+                    "required"
+                } else {
+                    "allowed"
+                },
             ),
         );
-        Ok(saved)
+        Ok(saved.options(port))
+    }
+
+    /// What Settings → Torrents says of the engine's network: where it listens, the router's answer, whether a peer
+    /// from outside connected in; nothing while no session runs.
+    pub fn network_status(&self) -> NetworkStatus {
+        let port = self.settings.get().torrents.port.unwrap_or_default();
+        NetworkStatus::of(self.engine.network(), port)
     }
 
     /// The engine's port as settings.json keeps it, picked now if it has none.
@@ -1118,4 +1152,9 @@ impl Torrents {
     pub(crate) fn check_room_again(&self) {
         self.schedule();
     }
+}
+
+/// A setting as the debug log says it.
+fn on_or_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
 }

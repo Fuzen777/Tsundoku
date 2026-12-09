@@ -51,38 +51,83 @@ pub struct Settings {
     pub last_run_version: Option<String>,
 }
 
-/// The torrents' own settings (Settings → Torrents): when seeding stops, and the upload speed limit. The engine's network
-/// settings come in a later step; until then it runs with `torrents::EngineSettings::starting`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The torrents' own settings (Settings → Torrents): when seeding stops, the speed limits, and the engine's network.
+/// Each applies at once, to the engine's session while it runs (`torrents::EngineSettings::of`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TorrentSettings {
     /// The port peers reach the engine on: picked the first time the engine is used and kept, so a port forwarded to
-    /// it by hand stays right.
+    /// it by hand stays right. Settings → Torrents changes it.
     pub port: Option<u16>,
     /// How long a torrent whose files are complete goes on sharing them.
     pub seeding: SeedingSettings,
     /// In bytes a second, for every torrent together; `None` for no limit.
     pub upload_limit: Option<u64>,
+    /// Asks the router to forward the port (UPnP and NAT-PMP).
+    pub port_forwarding: bool,
+    /// Finds peers through the DHT; a private torrent never does.
+    pub dht: bool,
+    /// Finds peers on the home network.
+    pub local_discovery: bool,
+    /// Takes only encrypted connections, both ways: fewer peers.
+    pub require_encryption: bool,
 }
 
+impl Default for TorrentSettings {
+    /// The plan's starting values, so nobody's torrents behave differently after an update: no limit, the port
+    /// forwarded, the DHT and local discovery on, encryption allowed but not required.
+    fn default() -> Self {
+        Self {
+            port: None,
+            seeding: SeedingSettings::default(),
+            upload_limit: None,
+            port_forwarding: true,
+            dht: true,
+            local_discovery: true,
+            require_encryption: false,
+        }
+    }
+}
+
+/// The lowest port Settings → Torrents takes: those below are the system's.
+pub const LOWEST_TORRENT_PORT: u16 = 1024;
+
+/// A value Settings → Torrents refuses, by the setting's name in `TorrentOptions`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidTorrentSetting(pub &'static str);
+
 impl TorrentSettings {
-    /// What Settings → Torrents shows.
-    pub fn options(&self) -> TorrentOptions {
+    /// What Settings → Torrents shows, with the port kept (picked before, `port`).
+    pub fn options(&self, port: u16) -> TorrentOptions {
         TorrentOptions {
             seeding: self.seeding.clone(),
             upload_limit: self.upload_limit,
+            port,
+            port_forwarding: self.port_forwarding,
+            dht: self.dht,
+            local_discovery: self.local_discovery,
+            require_encryption: self.require_encryption,
         }
     }
 
-    /// Takes what Settings → Torrents saves, keeping the rest (the port): a ratio and a time of at least one hundredth
-    /// and one minute, and a limit of 0 as none.
-    pub fn apply(&mut self, options: TorrentOptions) {
+    /// Takes what Settings → Torrents saves: a ratio and a time of at least one hundredth and one minute, a limit of 0
+    /// as none. A port below `LOWEST_TORRENT_PORT` is refused, changing nothing.
+    pub fn apply(&mut self, options: TorrentOptions) -> Result<(), InvalidTorrentSetting> {
+        if options.port < LOWEST_TORRENT_PORT {
+            return Err(InvalidTorrentSetting("port"));
+        }
         self.seeding = SeedingSettings {
             until: options.seeding.until,
             ratio_hundredths: options.seeding.ratio_hundredths.max(1),
             minutes: options.seeding.minutes.max(1),
         };
         self.upload_limit = options.upload_limit.filter(|limit| *limit > 0);
+        self.port = Some(options.port);
+        self.port_forwarding = options.port_forwarding;
+        self.dht = options.dht;
+        self.local_discovery = options.local_discovery;
+        self.require_encryption = options.require_encryption;
+        Ok(())
     }
 }
 
@@ -95,6 +140,12 @@ pub struct TorrentOptions {
     /// In bytes a second, for every torrent together; `None` for no limit.
     #[ts(type = "number | null")]
     pub upload_limit: Option<u64>,
+    /// The port peers reach the engine on, from `LOWEST_TORRENT_PORT` to 65535.
+    pub port: u16,
+    pub port_forwarding: bool,
+    pub dht: bool,
+    pub local_discovery: bool,
+    pub require_encryption: bool,
 }
 
 /// When a torrent whose files are complete stops sharing them. A change applies to the torrents seeding now.

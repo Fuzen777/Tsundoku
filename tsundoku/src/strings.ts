@@ -271,6 +271,8 @@ export const strings = {
       trackers: "Trackers",
       noPeers: "No peer connected.",
       noTrackers: "No trackers: peers come from the DHT alone.",
+      /** No trackers while Settings → Torrents has the DHT off. */
+      noTrackersWithoutDht: "No trackers, and the DHT is off: only peers on your network can be found.",
       /** A file's progress: "45%", or why there's none. */
       percent: (percent: number) => `${percent}%`,
       notPicked: "Left Out",
@@ -316,6 +318,8 @@ export const strings = {
     problems: {
       noPeers: (minutes: number) =>
         `No peers found. Nobody sharing this torrent answered within ${minutes} minutes: try again later.`,
+      /** After `noPeers`, when the DHT was off (Settings → Torrents). */
+      withoutDht: "The DHT is off, so only its trackers and peers on your network were asked.",
       notATorrentFile: "This file isn't a torrent.",
       notAMagnet: "This isn't a magnet link.",
       engine: "Couldn't read this torrent's file list. Try again.",
@@ -466,6 +470,7 @@ export const strings = {
       storage: "Couldn't save Downloads or the history.",
       logMissing: "This download has no log yet.",
       invalidRateLimit: "Use a number of bytes per second, with K, M or G after it if you like, such as 500K or 2M.",
+      invalidTorrentSetting: "Settings → Torrents can't take that value.",
       nothingPicked: "Tick at least one file to download it.",
       pickedFilesGone:
         "The files picked are no longer in the shared folder: they were moved, renamed or deleted. Paste the link again to pick from what it holds now.",
@@ -1913,9 +1918,53 @@ export const strings = {
     seedRatio: "Ratio",
     seedHours: "Hours",
     seedingHint: "The ratio is what a torrent uploaded over the size of its files. A change applies to the torrents seeding now.",
+    speedLimits: "Speed Limits",
     uploadLimit: "Upload Speed Limit",
     uploadLimitHint: "For every torrent together, in KB/s. Leave it empty for no limit.",
     uploadLimitPlaceholder: "No Limit",
+    connection: "Connection",
+    torrentPort: "Port",
+    torrentPortHint: "Peers connect in on this port. A change moves it at once, the torrents running going on.",
+    notAPort: "Enter a port from 1024 to 65535.",
+    portForwarding: "Forward the Port",
+    portForwardingHint: "Asks your router to open the port by itself (UPnP and NAT-PMP), when it allows that.",
+    dht: "DHT",
+    dhtHint:
+      "Finds peers without a tracker, and reads magnet links that name none. A private torrent never uses it. Off, a magnet link needs a tracker to be read.",
+    localDiscovery: "Local Peer Discovery",
+    localDiscoveryHint: "Finds peers on your home network.",
+    requireEncryption: "Require Encryption",
+    requireEncryptionHint:
+      "Only encrypted connections, both ways: fewer peers, since some don't encrypt. Connections open when it's turned on stay until they end.",
+    firewallNote:
+      "The first time a torrent runs, Windows may ask whether Tsundoku can accept connections. Declined, torrents still download, but fewer peers can connect in.",
+    /** What the engine says of its network, under the port (`NetworkStatus`). */
+    network: {
+      notRunning:
+        "Nothing listens yet: the engine starts with the first magnet link read or torrent started, and what it finds shows here.",
+      opening: (port: number) => `Opening port ${port}…`,
+      listening: (port: number) => `Listening on port ${port}.`,
+      elsewhere: (port: number, instead: number, taken: boolean) =>
+        taken
+          ? `Another program holds port ${port}, so it listens on port ${instead} instead.`
+          : `Port ${port} couldn't be opened, so it listens on port ${instead} instead.`,
+      failed: (port: number, taken: boolean) =>
+        taken
+          ? `Another program holds port ${port}, so no peer can connect in.`
+          : `Port ${port} couldn't be opened, so no peer can connect in.`,
+      forwardingOff: "Your router isn't asked to forward it.",
+      noAnswer: "No router has answered the request to forward it yet.",
+      forwarded: (by: string) => `Your router forwards it (${by}).`,
+      forwardedAs: (port: number, by: string) => `Your router forwards its port ${port} to it (${by}).`,
+      notForwarded: (by: string) => `Your router answered, and didn't forward it (${by}).`,
+      /** A peer from outside the home network connected in over TCP: by IPv4, IPv6 or both. */
+      connectedIn: (versions: string) =>
+        `A peer from outside your network has connected in over ${versions}, so the port can be reached.`,
+      connectedInV6Only: "A peer from outside your network has connected in over IPv6, none over IPv4 yet.",
+      notConnectedInYet: "No peer from outside your network has connected in yet.",
+      /** How the router was asked (`PortMapper`). */
+      mappers: { upnp: "UPnP", natPmp: "NAT-PMP" },
+    },
     kilobytesPerSecond: "KB/s",
     /** A ratio, a time or a limit that isn't a number above 0. */
     notANumberAboveZero: "Enter a number above 0.",

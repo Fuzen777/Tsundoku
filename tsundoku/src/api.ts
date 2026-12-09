@@ -66,6 +66,7 @@ import type { RuleUnpacking } from "./bindings/RuleUnpacking"
 import type { ShownError } from "./bindings/ShownError"
 import type { SupportedSites } from "./bindings/SupportedSites"
 import type { TorrentOptions } from "./bindings/TorrentOptions"
+import type { NetworkStatus } from "./bindings/NetworkStatus"
 import type { ToolCaches } from "./bindings/ToolCaches"
 import type { ToolDownload } from "./bindings/ToolDownload"
 import type { ToolId } from "./bindings/ToolId"
@@ -118,6 +119,7 @@ export const queryKeys = {
   leftOutSharedFiles: ["left-out-shared-files"],
   downloadOptions: ["download-options"],
   torrentOptions: ["torrent-options"],
+  torrentNetwork: ["torrent-network"],
   pastPasswordCount: ["past-password-count"],
   addingOptions: ["adding-options"],
   clickNLoad: ["click-n-load"],
@@ -1569,7 +1571,7 @@ export function getDownloadOptions(): Promise<DownloadSettings> {
   return invoke<DownloadSettings>("download_options")
 }
 
-/** Settings → Torrents: when seeding stops, and the upload speed limit. */
+/** Settings → Torrents: when seeding stops, the speed limits and the engine's network. */
 export function getTorrentOptions(): Promise<TorrentOptions> {
   if (!isTauri()) return Promise.resolve(standIns.torrentOptions)
   return invoke<TorrentOptions>("torrent_options")
@@ -1580,6 +1582,13 @@ export function getTorrentOptions(): Promise<TorrentOptions> {
 export function saveTorrentOptions(options: TorrentOptions): Promise<TorrentOptions> {
   if (!isTauri()) return outsideTauri()
   return invoke<TorrentOptions>("save_torrent_options", { options })
+}
+
+/** What the engine knows of its network, for Settings → Torrents: where it listens, the router's answer, whether a peer
+ * from outside connected in. */
+export function getTorrentNetworkStatus(): Promise<NetworkStatus> {
+  if (!isTauri()) return Promise.resolve(standIns.torrentNetwork)
+  return invoke<NetworkStatus>("torrent_network_status")
 }
 
 /** Saves how downloads run, and resolves to the options as saved. Rejects with a DownloadError for a speed limit

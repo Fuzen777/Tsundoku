@@ -282,13 +282,7 @@ fn a_magnet_read_asks_nobody_when_stopped_or_refused() {
     // A session on this PC only, so nothing reaches the network.
     let session = Session::new(&Settings {
         listen_interfaces: "127.0.0.1:0".to_owned(),
-        port_forwarding: false,
-        dht: false,
-        local_discovery: false,
-        download_limit: None,
-        upload_limit: None,
-        require_encryption: false,
-        limit_local_peers: false,
+        ..Settings::default()
     })
     .expect("a session");
     let started = Instant::now();

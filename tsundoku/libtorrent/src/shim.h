@@ -17,6 +17,7 @@ struct FileProgress;
 struct PeerState;
 struct Made;
 struct ResumeData;
+struct NetworkState;
 
 // libtorrent's own version, as it names itself ("2.1.3.0").
 rust::String version();
@@ -60,8 +61,11 @@ public:
     // Asks each download for its resume data and waits for the answers, letting the lock go meanwhile: one for each
     // that answered; with `changed_only`, none for one that hasn't changed since its last.
     rust::Vec<ResumeData> save_resume_data(rust::Slice<const std::int64_t> keys, bool changed_only) const;
-    // The upload speed limit for every download together, in bytes a second, 0 for none, from now on.
-    void set_upload_limit(std::uint64_t bytes) const;
+    // Runs with these settings from now on, its downloads going on (all but `limit_local_peers`, fixed at the start).
+    void apply_settings(SessionSettings const& settings) const;
+    // What it knows of its network since its listening settings last changed: where it listens, the router's answer to
+    // forwarding the port, whether a peer from outside connected in.
+    NetworkState network() const;
 
     // The port it listens on, 0 when it doesn't.
     std::uint16_t listen_port() const;

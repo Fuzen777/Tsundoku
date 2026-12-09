@@ -8,7 +8,8 @@ use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::pending::files::{self, LinkFileKind};
 use tsundoku_core::settings::TorrentOptions;
 use tsundoku_core::torrents::{
-    AddedTorrents, Torrent, TorrentDetails, TorrentListener, TorrentProgress, Torrents,
+    AddedTorrents, NetworkStatus, Torrent, TorrentDetails, TorrentListener, TorrentProgress,
+    Torrents,
 };
 
 use crate::background;
@@ -155,19 +156,25 @@ pub async fn stop_seeding(torrents: TorrentList<'_>, id: i64) -> Result<(), Down
     off_the_window(move || torrents.stop_seeding(id)).await
 }
 
-/// Settings → Torrents: when seeding stops, and the upload speed limit.
+/// Settings → Torrents: when seeding stops, the speed limits and the engine's network.
 #[tauri::command]
 pub fn torrent_options(torrents: TorrentList<'_>) -> TorrentOptions {
     torrents.options()
 }
 
-/// Saves Settings → Torrents, applied at once to the torrents seeding and the engine; answers what was kept.
+/// Saves Settings → Torrents, applied at once to the torrents seeding and the engine's session; answers what was kept.
 #[tauri::command]
 pub fn save_torrent_options(
     torrents: TorrentList<'_>,
     options: TorrentOptions,
 ) -> Result<TorrentOptions, DownloadError> {
     torrents.save_options(options)
+}
+
+/// What Settings → Torrents says of the engine's network, under its port.
+#[tauri::command]
+pub fn torrent_network_status(torrents: TorrentList<'_>) -> NetworkStatus {
+    torrents.network_status()
 }
 
 /// Resume Seeding, for a finished torrent: it seeds until its target, or until stopped if that's behind it.

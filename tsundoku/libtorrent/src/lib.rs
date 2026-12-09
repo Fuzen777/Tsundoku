@@ -53,8 +53,34 @@ mod ffi {
         /// In bytes a second, 0 for none.
         download_limit: u64,
         upload_limit: u64,
-        require_encryption: bool,
+        /// 0 allowed, 1 required, 2 refused (`Encryption`).
+        encryption: u8,
         limit_local_peers: bool,
+    }
+
+    /// Listening on a port failed.
+    struct ListenFailure {
+        port: u16,
+        /// Another program holds it.
+        taken: bool,
+        error: String,
+    }
+
+    /// What the session knows of its network since its listening settings last changed.
+    struct NetworkState {
+        running: bool,
+        /// The ports it listens on for peers (TCP), each once.
+        listening: Vec<u16>,
+        failures: Vec<ListenFailure>,
+        /// 0 not asked, 1 asked and no answer yet, 2 forwarded, 3 failed.
+        forwarding: u8,
+        forwarded_port: u16,
+        /// The router answered through UPnP, else NAT-PMP.
+        by_upnp: bool,
+        forwarding_error: String,
+        /// A peer from outside the home network connected in over TCP, by IPv4 or IPv6.
+        connected_in_v4: bool,
+        connected_in_v6: bool,
     }
 
     struct DownloadParams {
@@ -145,7 +171,8 @@ mod ffi {
         fn file_progress(self: &Session, key: i64) -> FileProgress;
         fn download_peers(self: &Session, key: i64) -> Vec<PeerState>;
         fn save_resume_data(self: &Session, keys: &[i64], changed_only: bool) -> Vec<ResumeData>;
-        fn set_upload_limit(self: &Session, bytes: u64);
+        fn apply_settings(self: &Session, settings: &SessionSettings);
+        fn network(self: &Session) -> NetworkState;
         fn listen_port(self: &Session) -> u16;
         fn connect_peer(self: &Session, key: i64, address: &str, port: u16);
         fn close(self: &Session);
@@ -196,7 +223,7 @@ pub enum ReadError {
     Engine(String),
 }
 
-/// What a session runs with.
+/// What a session runs with. Everything but `limit_local_peers` can change while it runs (`Session::apply`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     /// Where it listens, as libtorrent's `listen_interfaces` takes it: "0.0.0.0:6881,[::]:6881".
@@ -208,9 +235,9 @@ pub struct Settings {
     /// In bytes a second, `None` for no limit.
     pub download_limit: Option<u64>,
     pub upload_limit: Option<u64>,
-    pub require_encryption: bool,
+    pub encryption: Encryption,
     /// Whether the speed limits hold for peers on the local network too. libtorrent leaves them out, and so does the
-    /// app; tests on the loopback address need them in.
+    /// app; tests on the loopback address need them in. Only when the session starts.
     pub limit_local_peers: bool,
 }
 
@@ -219,6 +246,79 @@ impl Settings {
     pub fn listening_on(port: u16) -> String {
         format!("0.0.0.0:{port},[::]:{port}")
     }
+}
+
+impl Default for Settings {
+    /// Listening on a port the system picks, every address, and nothing else: no port forwarding, DHT or local
+    /// discovery, no limits, encryption allowed.
+    fn default() -> Self {
+        Self {
+            listen_interfaces: Self::listening_on(0),
+            port_forwarding: false,
+            dht: false,
+            local_discovery: false,
+            download_limit: None,
+            upload_limit: None,
+            encryption: Encryption::Allowed,
+            limit_local_peers: false,
+        }
+    }
+}
+
+/// Protocol encryption, for connections both ways.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encryption {
+    /// Offered and accepted, never required: a peer that doesn't encrypt connects in plain.
+    Allowed,
+    /// Only encrypted connections, their whole stream (RC4): fewer peers.
+    Required,
+    /// Only plain connections. For tests.
+    Refused,
+}
+
+/// What a session knows of its network: where it listens, what the router said, whether a peer connected in. Since its
+/// listening settings last changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Network {
+    /// The ports it listens on for peers, each once: the one asked for, or one the system picked when that was taken.
+    pub listening: Vec<u16>,
+    /// Ports it couldn't listen on.
+    pub failures: Vec<ListenFailure>,
+    pub forwarding: Forwarding,
+    /// A peer from outside the home network (not the loopback address, a private, link-local or shared range) has
+    /// connected in over TCP, by IPv4 or by IPv6. Over uTP proves nothing: it may come through the hole the session's
+    /// own UDP traffic punched in the router.
+    pub connected_in_v4: bool,
+    pub connected_in_v6: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListenFailure {
+    pub port: u16,
+    /// Another program holds it.
+    pub taken: bool,
+    /// Why, in the system's words.
+    pub error: String,
+}
+
+/// What the router said of forwarding the port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Forwarding {
+    /// Port forwarding is off.
+    NotAsked,
+    /// Asked, and no router answered yet: there may be none that takes such requests.
+    NoAnswer,
+    /// A router forwards this port of its own to the session's.
+    Forwarded { port: u16, by: PortMapper },
+    /// A router answered, and didn't forward it.
+    Failed { error: String, by: PortMapper },
+}
+
+/// How a router was asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortMapper {
+    Upnp,
+    NatPmp,
 }
 
 /// A torrent to download.
@@ -362,20 +462,54 @@ pub struct Session {
 
 impl Session {
     pub fn new(settings: &Settings) -> Result<Self, String> {
-        let inner = ffi::new_session(&ffi::SessionSettings {
-            listen_interfaces: settings.listen_interfaces.clone(),
-            port_forwarding: settings.port_forwarding,
-            dht: settings.dht,
-            local_discovery: settings.local_discovery,
-            download_limit: settings.download_limit.unwrap_or(0),
-            upload_limit: settings.upload_limit.unwrap_or(0),
-            require_encryption: settings.require_encryption,
-            limit_local_peers: settings.limit_local_peers,
-        });
+        let inner = ffi::new_session(&session_settings(settings));
         if inner.is_null() {
             return Err("libtorrent's session couldn't start".to_owned());
         }
         Ok(Self { inner })
+    }
+
+    /// Runs with these settings from now on, its downloads and reads going on: a new port moves its listening sockets
+    /// and the router's forwarding with it, the speed limits change at once, and so on. `limit_local_peers` stays as
+    /// it started.
+    pub fn apply(&self, settings: &Settings) {
+        self.session().apply_settings(&session_settings(settings));
+    }
+
+    /// What it knows of its network now.
+    pub fn network(&self) -> Network {
+        let state = self.session().network();
+        let by = if state.by_upnp {
+            PortMapper::Upnp
+        } else {
+            PortMapper::NatPmp
+        };
+        Network {
+            listening: state.listening,
+            failures: state
+                .failures
+                .into_iter()
+                .map(|failure| ListenFailure {
+                    port: failure.port,
+                    taken: failure.taken,
+                    error: failure.error,
+                })
+                .collect(),
+            forwarding: match state.forwarding {
+                1 => Forwarding::NoAnswer,
+                2 => Forwarding::Forwarded {
+                    port: state.forwarded_port,
+                    by,
+                },
+                3 => Forwarding::Failed {
+                    error: state.forwarding_error,
+                    by,
+                },
+                _ => Forwarding::NotAsked,
+            },
+            connected_in_v4: state.connected_in_v4,
+            connected_in_v6: state.connected_in_v6,
+        }
     }
 
     fn session(&self) -> &ffi::Session {
@@ -511,11 +645,6 @@ impl Session {
             .collect()
     }
 
-    /// The upload speed limit for every download together, in bytes a second (`None` for none), from now on.
-    pub fn set_upload_limit(&self, limit: Option<u64>) {
-        self.session().set_upload_limit(limit.unwrap_or(0));
-    }
-
     /// The port it listens on, `None` until it does.
     pub fn listen_port(&self) -> Option<u16> {
         Some(self.session().listen_port()).filter(|port| *port != 0)
@@ -542,6 +671,23 @@ struct EndRead<'a> {
 impl Drop for EndRead<'_> {
     fn drop(&mut self) {
         self.session.end_read(self.id);
+    }
+}
+
+fn session_settings(settings: &Settings) -> ffi::SessionSettings {
+    ffi::SessionSettings {
+        listen_interfaces: settings.listen_interfaces.clone(),
+        port_forwarding: settings.port_forwarding,
+        dht: settings.dht,
+        local_discovery: settings.local_discovery,
+        download_limit: settings.download_limit.unwrap_or(0),
+        upload_limit: settings.upload_limit.unwrap_or(0),
+        encryption: match settings.encryption {
+            Encryption::Allowed => 0,
+            Encryption::Required => 1,
+            Encryption::Refused => 2,
+        },
+        limit_local_peers: settings.limit_local_peers,
     }
 }
 

@@ -22,6 +22,7 @@ mod downloading;
 mod engine;
 mod finishing;
 pub mod links;
+mod network;
 mod seeding;
 mod store;
 
@@ -44,6 +45,9 @@ pub use self::engine::{
     TorrentEngine, TorrentError, TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
 };
 use self::links::MagnetLink;
+pub use self::network::{
+    EngineNetwork, ListenFailure, NetworkStatus, PortForwarding, PortListening, PortMapper,
+};
 pub use self::seeding::SeedingTarget;
 use self::store::TorrentStore;
 use crate::cancel::CancelToken;
@@ -1017,7 +1021,11 @@ impl Torrents {
             format_args!("#{} asking peers for its file list", turn.id),
         );
         self.prepare_engine();
-        let outcome = self.engine.read_magnet(&turn.link, READ_WAIT, &turn.cancel);
+        let mut outcome = self.engine.read_magnet(&turn.link, READ_WAIT, &turn.cancel);
+        // Without the DHT, only its trackers and the home network could answer: the error says so.
+        if let Err(TorrentError::NoPeers { without_dht, .. }) = &mut outcome {
+            *without_dht = !self.dht_on();
+        }
         match &outcome {
             Ok(contents) => debug_log::write(
                 Area::Torrents,

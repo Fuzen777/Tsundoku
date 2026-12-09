@@ -45,6 +45,7 @@ import type { RulePreset } from "./bindings/RulePreset"
 import type { SharedFile } from "./bindings/SharedFile"
 import type { SupportedSites } from "./bindings/SupportedSites"
 import type { TorrentOptions } from "./bindings/TorrentOptions"
+import type { NetworkStatus } from "./bindings/NetworkStatus"
 import type { ToolDownload } from "./bindings/ToolDownload"
 import type { Torrent } from "./bindings/Torrent"
 import type { TorrentDetails } from "./bindings/TorrentDetails"
@@ -777,7 +778,19 @@ export const standIns = {
   torrentOptions: {
     seeding: { until: "ratioOrTime", ratioHundredths: 100, minutes: 24 * 60 },
     uploadLimit: null,
+    port: 36245,
+    portForwarding: true,
+    dht: true,
+    localDiscovery: true,
+    requireEncryption: false,
   } satisfies TorrentOptions,
+  torrentNetwork: {
+    kind: "running",
+    listening: { kind: "listening" },
+    forwarding: { kind: "noAnswer" },
+    connectedInV4: false,
+    connectedInV6: false,
+  } satisfies NetworkStatus,
   downloadOptions: {
     folder: null,
     atOnce: 2,
@@ -1141,7 +1154,7 @@ export const standIns = {
       link: magnetStandIn("4b6f0c8f5e4f2d9c1a3b7e6d5c4b3a2918f7e6d5", "Old Mixtape (2009)"),
       name: "Old Mixtape (2009)",
       state: "needsAttention",
-      problem: { kind: "noPeers", seconds: 180 },
+      problem: { kind: "noPeers", seconds: 180, withoutDht: false },
     }),
     torrentStandIn(7, "caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e", {
       link: "magnet:?xt=urn:btmh:1220caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e&dn=New+Format",
