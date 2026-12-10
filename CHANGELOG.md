@@ -2,6 +2,13 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.85 · 2026-12-10
+
+### Changed
+
+- **Torrent Files Picker**: Pick Files on a torrent now opens its files in a picker of their own instead of the details panel, over the whole Torrents view, or as a card over the list with Settings → Adding Links → Pick in Full Page off. It shows them as a list or as a card per file (Gallery, with − and + for the cards' size), with the type boxes, the filter, Start and Done. Once a torrent has started, Show Files opens it to show how far each file has downloaded, and right-clicking a file copies its path.
+- **Torrent Contents at a Glance**: the details panel no longer lists a torrent's files. It sums them up instead: how many files it holds, their size and folders, then a line per type (Videos, Subtitles…) with its files and size, and how far each type has downloaded once it started.
+
 ## 0.2.84 · 2026-12-10
 
 ### Changed

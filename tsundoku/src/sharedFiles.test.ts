@@ -8,8 +8,11 @@ import {
   defaultSharedPick,
   fileTypeOf,
   filesByType,
+  folderCount,
   folderPaths,
   folderState,
+  galleryBlocks,
+  isDiscImage,
   matchingFiles,
   pickedBytes,
   pickState,
@@ -17,6 +20,7 @@ import {
   sharedPickedOf,
   sharedTree,
   shownPaths,
+  typeTotals,
   visibleRows,
   withFiles,
   withSharedPicked,
@@ -97,6 +101,19 @@ describe("visibleRows", () => {
     const byFolder = matchingFiles(shownPaths(pack), "music/")
     expect(outline(visibleRows(tree, pack, new Set(), byFolder))).toEqual(["Music/", "  01 Intro.flac"])
     expect(visibleRows(tree, pack, new Set(), matchingFiles(shownPaths(pack), "nothing"))).toEqual([])
+  })
+
+  it("puts each folder's files before its folders for Gallery", () => {
+    expect(outline(visibleRows(tree, pack, new Set(), null, true))).toEqual([
+      "readme.txt",
+      "Art/",
+      "  cover.png",
+      "  back.png",
+      "  Sketches/",
+      "    one.png",
+      "Music/",
+      "  01 Intro.flac",
+    ])
   })
 
   it("filters by the path the list shows, not the folder every file is in", () => {
@@ -227,5 +244,56 @@ describe("the type boxes", () => {
     expect(pickState([1, 3], new Set([1, 3, 4]))).toBe("all")
     expect(pickState([1, 3], new Set([3]))).toBe("some")
     expect(pickState([1, 3], new Set([0]))).toBe("none")
+  })
+})
+
+describe("Gallery's blocks", () => {
+  it("gives each folder its line and each run of its files one block", () => {
+    const rows = visibleRows(sharedTree(pack), pack, new Set(["Music"]), null, true)
+    expect(
+      galleryBlocks(rows).map((block) =>
+        block.kind === "folder"
+          ? `${block.row.folder.name}/`
+          : `${block.depth}: ${block.files.map((file) => file.name).join(", ")}`,
+      ),
+    ).toEqual(["0: readme.txt", "Art/", "1: cover.png, back.png", "Sketches/", "2: one.png", "Music/"])
+  })
+
+  it("is empty when nothing shows", () => {
+    expect(galleryBlocks([])).toEqual([])
+  })
+})
+
+describe("the contents' summary", () => {
+  it("counts each type's files, those picked and their sizes, in the boxes' order", () => {
+    const files = [
+      { path: "Show/E01.mkv", size: 700, picked: true, done: 350 },
+      { path: "Show/E01.srt", size: 2, picked: true, done: 2 },
+      { path: "Show/E02.mkv", size: 800, picked: false, done: null },
+      { path: "Show/E02.srt", size: 3, picked: true, done: 0 },
+      { path: "Show/info.nfo", size: 1, picked: false, done: null },
+    ]
+    expect(typeTotals(files)).toEqual([
+      { type: "videos", files: 2, picked: 1, bytes: 1500, pickedBytes: 700, doneBytes: 350 },
+      { type: "subtitles", files: 2, picked: 2, bytes: 5, pickedBytes: 5, doneBytes: 2 },
+      { type: "documents", files: 1, picked: 0, bytes: 1, pickedBytes: 0, doneBytes: 0 },
+    ])
+  })
+
+  it("doesn't say how much is downloaded while a file picked doesn't", () => {
+    expect(typeTotals([{ path: "a.mkv", size: 5, picked: true, done: null }])[0].doneBytes).toBeNull()
+    expect(typeTotals([{ path: "a.mkv", size: 5, picked: true }])[0].doneBytes).toBeNull()
+  })
+
+  it("counts the folders under the one every file is in", () => {
+    expect(folderCount(pack)).toBe(3)
+    expect(folderCount([file("Album/1.flac"), file("Album/2.flac")])).toBe(0)
+    expect(folderCount([file("one.iso")])).toBe(0)
+  })
+
+  it("tells disc images by their extension", () => {
+    expect(isDiscImage("Game/setup.ISO")).toBe(true)
+    expect(isDiscImage("Game/disc.cue")).toBe(true)
+    expect(isDiscImage("Game/readme.txt")).toBe(false)
   })
 })

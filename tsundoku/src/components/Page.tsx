@@ -1,4 +1,5 @@
 import type { ReactNode, Ref, UIEventHandler } from "react"
+import { classes } from "./styles"
 
 interface PageProps {
   title: string
@@ -7,6 +8,9 @@ interface PageProps {
   /** How the view shows its list (`PickerViewControls`), at the header's right end, after the actions, so it stays
    * where it is whatever the actions are, and in sight however far the list is scrolled. */
   viewControls?: ReactNode
+  /** Between the header and the content, not scrolling with it: a card the view lays over its list, such as the
+   * Torrents view's files picker, which takes at most 60% of the window and leaves the rest to the list. */
+  top?: ReactNode
   /** The element that scrolls, for a view that draws only the rows on screen. */
   scrollRef?: Ref<HTMLDivElement>
   /** Called as the content scrolls, such as for Settings to tell the sidebar which section shows. */
@@ -15,7 +19,7 @@ interface PageProps {
 }
 
 /** A view's frame: its title, then content that scrolls on its own. */
-export function Page({ title, actions, viewControls, scrollRef, onScroll, children }: PageProps) {
+export function Page({ title, actions, viewControls, top, scrollRef, onScroll, children }: PageProps) {
   return (
     <section className="flex h-full flex-col">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-6 pt-5 pb-3">
@@ -28,9 +32,19 @@ export function Page({ title, actions, viewControls, scrollRef, onScroll, childr
           </div>
         )}
       </header>
+      {/* Hidden while it has nothing to show (or shows it elsewhere, as a full page), so it takes no room. It gives up
+          room before the content does, which keeps 10 rem under it (the details panel may take the rest). */}
+      {top && <div className="flex min-h-0 flex-col px-6 pb-3 empty:hidden">{top}</div>}
       {/* The scrollbar's room is kept while there's nothing to scroll, so nothing moves sideways when it comes: a list
           growing longer, or the details panel taking room from it. */}
-      <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-6 pb-6 [scrollbar-gutter:stable]">
+      <div
+        ref={scrollRef}
+        onScroll={onScroll}
+        className={classes(
+          "flex-1 overflow-auto px-6 pb-6 [scrollbar-gutter:stable]",
+          top ? "min-h-40" : "min-h-0",
+        )}
+      >
         {children}
       </div>
     </section>

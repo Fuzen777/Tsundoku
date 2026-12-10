@@ -25,4 +25,9 @@ pending: PickerLayout,
 /**
  * Every video in the History view.
  */
-history: PickerLayout, };
+history: PickerLayout, 
+/**
+ * A torrent's files in the files picker: List, or a card per file in Gallery (Masonry isn't offered, a file having
+ * no picture of its own).
+ */
+torrentFiles: PickerLayout, };

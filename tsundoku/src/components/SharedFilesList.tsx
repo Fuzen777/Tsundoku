@@ -1,5 +1,17 @@
-import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react"
 import { Check, ChevronDown, ChevronRight, Folder } from "lucide-react"
+import { FILE_ICONS, fileIconKind } from "../fileIcons"
 import { formatBytes } from "../format"
 import {
   FOLDED_ABOVE,
@@ -7,6 +19,7 @@ import {
   filesByType,
   folderPaths,
   folderState,
+  galleryBlocks,
   matchingFiles,
   pickedBytes,
   pickState,
@@ -17,12 +30,14 @@ import {
   type FileType,
   type ListedFile,
   type SharedFolder,
+  type SharedRow,
 } from "../sharedFiles"
 import { strings } from "../strings"
 import { useVirtualRows } from "../virtualRows"
 import { TextInput } from "./Field"
+import { TiledItems, type TileLabels } from "./MediaTiles"
 import { Tooltip } from "./Tooltip"
-import { classes } from "./styles"
+import { classes, LIFTED_SHADOW, LIFTS_ON_HOVER } from "./styles"
 
 const text = strings.sharedFiles
 
@@ -50,6 +65,13 @@ const OVERSCAN_PX = 280
 /** What a file says about a folder downloaded before: taken then, or not; a post's file says it wasn't picked. */
 type Mark = "downloaded" | "notDownloaded" | "notPicked"
 
+/** How far a file is downloaded (a torrent's, once it started): its words ("45%", Left Out), and its share for its
+ * bar, null without one. */
+export interface FileProgress {
+  text: string
+  fraction: number | null
+}
+
 interface SharedFilesListProps {
   files: readonly ListedFile[]
   /** The places of the files ticked, in `files`. */
@@ -62,14 +84,35 @@ interface SharedFilesListProps {
   /** A post's files (`postListFiles`), whose files left out say Not Picked, as the strip's tiles do. */
   ofPost?: boolean
   disabled?: boolean
+  /** Only shows the files, and which are picked: no box ticks them, and there are no type boxes (a torrent's files
+   * once it started). */
+  readOnly?: boolean
+  /** List, a row per file in a tree of folders, or Gallery, a card per file under its folder's row (the files picker's
+   * views). */
+  view?: "list" | "gallery"
+  /** Gallery's size: a step of `TILE_WIDTHS`. */
+  size?: number
+  /** The files take the height the column around them leaves (the files picker's card or full page), rather than at
+   * most `min(24rem, 45vh)`. */
+  fill?: boolean
+  /** At the end of the line over the files, after the filter: the files picker's view controls. */
+  controls?: ReactNode
+  /** Each file's progress (a torrent's, once it started), shown in place of a mark: its words after its size in List,
+   * its bar along the bottom of its card and its words under it in Gallery. */
+  progressOf?: (index: number) => FileProgress | null
+  /** A file's right-click, with its place. */
+  onFileMenu?: (index: number, event: MouseEvent<HTMLElement>) => void
   onChange: (picked: Set<number>) => void
 }
 
 /**
  * A shared folder's files as a tree, or a post's files as a flat list with their numbers (`ofPost`), each file and
- * folder with a box to tick it, a folder's ticking everything under it. Above them, a box for all of them with how many are ticked and their size, and a filter for a folder of many
- * files; then, when they're of several types, a box for each type (Videos, Images…) ticking all of its files. For a folder downloaded before, each file says whether it was downloaded then. The list scrolls on its own and
- * draws only the rows on screen (`useVirtualRows`), so a folder of thousands of files ticks and scrolls smoothly.
+ * folder with a box to tick it, a folder's ticking everything under it. Above them, a box for all of them with how many
+ * are ticked and their size, and a filter for a folder of many files; then, when they're of several types, a box for
+ * each type (Videos, Images…) ticking all of its files. For a folder downloaded before, each file says whether it was
+ * downloaded then. The list scrolls on its own and draws only the rows on screen (`useVirtualRows`), so a folder of
+ * thousands of files ticks and scrolls smoothly. In Gallery (the files picker), each file is a card with its type's icon,
+ * its name and size, under its folder's row, the folders folding and ticking as in List.
  */
 export function SharedFilesList({
   files,
@@ -77,9 +120,17 @@ export function SharedFilesList({
   leftOut,
   downloadedBefore,
   ofPost = false,
-  disabled,
+  disabled: disabledByOwner,
+  readOnly = false,
+  view = "list",
+  size = 2,
+  fill = false,
+  controls,
+  progressOf,
+  onFileMenu,
   onChange,
 }: SharedFilesListProps) {
+  const disabled = disabledByOwner || readOnly
   const tree = useMemo(() => sharedTree(files), [files])
   const paths = useMemo(() => shownPaths(files), [files])
   const [folded, setFolded] = useState<ReadonlySet<string>>(
@@ -88,23 +139,17 @@ export function SharedFilesList({
   const [filter, setFilter] = useState("")
   const deferredFilter = useDeferredValue(filter)
   const matching = useMemo(() => matchingFiles(paths, deferredFilter), [paths, deferredFilter])
-  const rows = useMemo(() => visibleRows(tree, files, folded, matching), [tree, files, folded, matching])
+  const gallery = view === "gallery"
+  const rows = useMemo(
+    () => visibleRows(tree, files, folded, matching, gallery),
+    [tree, files, folded, matching, gallery],
+  )
   const leftOutSet = useMemo(() => (leftOut ? new Set(leftOut) : null), [leftOut])
-  const scroller = useRef<HTMLUListElement>(null)
-  // Every row is as tall as the estimate, so the rows are never measured and their keys are only their places.
-  const rowKeys = useMemo(() => rows.map((_, place) => place), [rows])
-  const drawn = useVirtualRows({
-    keys: rowKeys,
-    scroller,
-    offset: 0,
-    estimate: ROW_HEIGHT_PX,
-    overscan: OVERSCAN_PX,
-  })
 
   // The rows' handlers stay the same between renders, so ticking one file redraws only the rows it changes.
-  const latest = useRef({ picked, onChange, matching })
+  const latest = useRef({ picked, onChange, matching, onFileMenu })
   useLayoutEffect(() => {
-    latest.current = { picked, onChange, matching }
+    latest.current = { picked, onChange, matching, onFileMenu }
   })
   const toggleFile = useCallback((index: number, on: boolean) => {
     const { picked, onChange } = latest.current
@@ -115,6 +160,9 @@ export function SharedFilesList({
     // While filtering, a folder ticks the files shown under it.
     const files = matching ? folder.allFiles.filter((index) => matching.has(index)) : folder.allFiles
     onChange(withFiles(picked, files, on))
+  }, [])
+  const openFileMenu = useCallback((index: number, event: MouseEvent<HTMLElement>) => {
+    latest.current.onFileMenu?.(index, event)
   }, [])
   const fold = useCallback((path: string) => {
     setFolded((before) => {
@@ -136,45 +184,67 @@ export function SharedFilesList({
   const allLabel = matching ? text.selectShown : text.selectAll
   const types = useMemo(() => filesByType(files, scope), [files, scope])
 
-  function markOf(index: number): Mark | null {
+  const markOf = (index: number): Mark | null => {
     if (leftOutSet) return leftOutSet.has(index) ? (ofPost ? "notPicked" : "notDownloaded") : "downloaded"
     return downloadedBefore ? "downloaded" : null
   }
   // A post's files may come without sizes: the count then leaves the size out.
   const sized = useMemo(() => allSized(files), [files])
+  const filtered = files.length > FILTER_ABOVE
+  const shown: ShownFiles = {
+    files,
+    paths,
+    picked,
+    matching,
+    disabled,
+    markOf,
+    progressOf,
+    onToggleFile: toggleFile,
+    onToggleFolder: toggleFolder,
+    onFold: fold,
+    onFileMenu: onFileMenu ? openFileMenu : undefined,
+  }
+  const height = fill ? "min-h-0 flex-1" : "max-h-[min(24rem,45vh)]"
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-3">
+    <div className={classes("flex flex-col gap-2", fill && "min-h-0 flex-1")}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <label className="flex min-w-0 items-center gap-2 text-fg-secondary">
-          <input
-            ref={allBox}
-            type="checkbox"
-            className="size-4 shrink-0 accent-accent"
-            aria-label={allLabel}
-            data-tooltip={allLabel}
-            checked={scope.length > 0 && ticked === scope.length}
-            disabled={disabled || scope.length === 0}
-            onChange={(event) => onChange(withFiles(picked, scope, event.target.checked))}
-          />
+          {!readOnly && (
+            <input
+              ref={allBox}
+              type="checkbox"
+              className="size-4 shrink-0 accent-accent"
+              aria-label={allLabel}
+              data-tooltip={allLabel}
+              checked={scope.length > 0 && ticked === scope.length}
+              disabled={disabled || scope.length === 0}
+              onChange={(event) => onChange(withFiles(picked, scope, event.target.checked))}
+            />
+          )}
           <span className="truncate tabular-nums">
             {sized
               ? text.count(picked.size, files.length, formatBytes(pickedBytes(files, picked)))
               : strings.postFiles.count(picked.size, files.length)}
           </span>
         </label>
-        {files.length > FILTER_ABOVE && (
-          <TextInput
-            type="search"
-            className="ml-auto w-56"
-            placeholder={text.filter}
-            aria-label={text.filter}
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-          />
+        {(filtered || controls) && (
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            {filtered && (
+              <TextInput
+                type="search"
+                className="w-56"
+                placeholder={text.filter}
+                aria-label={text.filter}
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              />
+            )}
+            {controls}
+          </div>
         )}
       </div>
-      {types.length > 1 && (
+      {!readOnly && types.length > 1 && (
         <div role="group" aria-label={text.types.label} className="flex flex-wrap items-center gap-x-4 gap-y-1">
           {types.map(({ type, files: ofType }) => (
             <TypeBox
@@ -190,42 +260,145 @@ export function SharedFilesList({
       )}
       {rows.length === 0 ? (
         <p className="text-fg-muted">{text.noMatches}</p>
+      ) : gallery ? (
+        <FileCards rows={rows} shown={shown} size={size} className={height} />
       ) : (
-        <ul ref={scroller} className="-mx-2 max-h-[min(24rem,45vh)] overflow-y-auto">
-          {drawn.before > 0 && <li aria-hidden style={{ height: drawn.before }} />}
-          {rows.slice(drawn.first, drawn.last + 1).map((row) =>
-            row.kind === "folder" ? (
-              <FolderRow
-                key={`folder:${row.folder.path}`}
-                folder={row.folder}
-                depth={row.depth}
-                open={row.open}
-                state={folderState(row.folder, picked, matching)}
-                // While filtering, every folder is open and can't be folded.
-                canFold={matching === null}
-                disabled={disabled}
-                onToggle={toggleFolder}
-                onFold={fold}
-              />
-            ) : (
-              <FileRow
-                key={`file:${row.index}`}
-                index={row.index}
-                name={row.name}
-                shownPath={paths[row.index]}
-                path={files[row.index].path}
-                number={files[row.index].number}
-                size={files[row.index].size}
-                depth={row.depth}
-                picked={picked.has(row.index)}
-                mark={markOf(row.index)}
-                disabled={disabled}
-                onToggle={toggleFile}
-              />
-            ),
-          )}
-          {drawn.after > 0 && <li aria-hidden style={{ height: drawn.after }} />}
-        </ul>
+        // A list of its own while there are rows, so its scrolling is followed from the moment it's drawn.
+        <FileRows rows={rows} shown={shown} className={height} />
+      )}
+    </div>
+  )
+}
+
+/** What the list's rows and cards draw from, and what they do. */
+interface ShownFiles {
+  files: readonly ListedFile[]
+  /** Each file's path from the list's top: its box's name. */
+  paths: readonly string[]
+  picked: ReadonlySet<number>
+  /** While filtering, the files that match. */
+  matching: ReadonlySet<number> | null
+  disabled: boolean
+  markOf: (index: number) => Mark | null
+  progressOf?: (index: number) => FileProgress | null
+  onToggleFile: (index: number, on: boolean) => void
+  onToggleFolder: (folder: SharedFolder, on: boolean) => void
+  onFold: (path: string) => void
+  onFileMenu?: (index: number, event: MouseEvent<HTMLElement>) => void
+}
+
+/** List: a row per folder and file, only those on screen drawn. */
+function FileRows({ rows, shown, className }: { rows: readonly SharedRow[]; shown: ShownFiles; className: string }) {
+  const scroller = useRef<HTMLUListElement>(null)
+  // Every row is as tall as the estimate, so the rows are never measured and their keys are only their places.
+  const rowKeys = useMemo(() => rows.map((_, place) => place), [rows])
+  const drawn = useVirtualRows({
+    keys: rowKeys,
+    scroller,
+    offset: 0,
+    estimate: ROW_HEIGHT_PX,
+    overscan: OVERSCAN_PX,
+  })
+  return (
+    <ul ref={scroller} className={classes("-mx-2 overflow-y-auto", className)}>
+      {drawn.before > 0 && <li aria-hidden style={{ height: drawn.before }} />}
+      {rows.slice(drawn.first, drawn.last + 1).map((row) =>
+        row.kind === "folder" ? (
+          <ShownFolderRow key={`folder:${row.folder.path}`} row={row} shown={shown} />
+        ) : (
+          <FileRow
+            key={`file:${row.index}`}
+            index={row.index}
+            name={row.name}
+            shownPath={shown.paths[row.index]}
+            path={shown.files[row.index].path}
+            number={shown.files[row.index].number}
+            size={shown.files[row.index].size}
+            depth={row.depth}
+            picked={shown.picked.has(row.index)}
+            mark={shown.markOf(row.index)}
+            progress={shown.progressOf?.(row.index) ?? null}
+            disabled={shown.disabled}
+            onToggle={shown.onToggleFile}
+            onMenu={shown.onFileMenu}
+          />
+        ),
+      )}
+      {drawn.after > 0 && <li aria-hidden style={{ height: drawn.after }} />}
+    </ul>
+  )
+}
+
+/** A folder's row, as List and Gallery both show it. */
+function ShownFolderRow({ row, shown }: { row: Extract<SharedRow, { kind: "folder" }>; shown: ShownFiles }) {
+  return (
+    <FolderRow
+      folder={row.folder}
+      depth={row.depth}
+      open={row.open}
+      state={folderState(row.folder, shown.picked, shown.matching)}
+      // While filtering, every folder is open and can't be folded.
+      canFold={shown.matching === null}
+      disabled={shown.disabled}
+      onToggle={shown.onToggleFolder}
+      onFold={shown.onFold}
+    />
+  )
+}
+
+/** Gallery: each folder's row, with its files as cards under it, in as many columns as fit at the size picked. Each
+ * folder's cards are laid out only once scrolled near (`content-visibility`). */
+function FileCards({
+  rows,
+  shown,
+  size,
+  className,
+}: {
+  rows: readonly SharedRow[]
+  shown: ShownFiles
+  size: number
+  className: string
+}) {
+  const blocks = useMemo(() => galleryBlocks(rows), [rows])
+  return (
+    // The scrollbar's room is kept, so its coming and going never changes how many columns fit.
+    <div className={classes("-mx-2 overflow-y-auto [scrollbar-gutter:stable]", className)}>
+      {blocks.map((block) =>
+        block.kind === "folder" ? (
+          <ul key={`folder:${block.row.folder.path}`}>
+            <ShownFolderRow row={block.row} shown={shown} />
+          </ul>
+        ) : (
+          <div
+            key={`files:${block.files[0].index}`}
+            className="pt-1 pr-2 pb-3 [contain-intrinsic-size:auto_10rem] [content-visibility:auto]"
+            // In line with a folder's files in List: past the chevrons' column, one level in.
+            style={{ paddingLeft: 8 + block.depth * INDENT_PX + (block.depth > 0 ? INDENT_PX + 4 : 0) }}
+          >
+            <TiledItems
+              items={block.files}
+              view="gallery"
+              size={size}
+              render={(file, labels) => (
+                <FileCard
+                  key={file.index}
+                  index={file.index}
+                  name={file.name}
+                  shownPath={shown.paths[file.index]}
+                  path={shown.files[file.index].path}
+                  size={shown.files[file.index].size}
+                  picked={shown.picked.has(file.index)}
+                  mark={shown.markOf(file.index)}
+                  progress={shown.progressOf?.(file.index) ?? null}
+                  labels={labels}
+                  disabled={shown.disabled}
+                  onToggle={shown.onToggleFile}
+                  onMenu={shown.onFileMenu}
+                />
+              )}
+            />
+          </div>
+        ),
       )}
     </div>
   )
@@ -347,12 +520,15 @@ interface FileRowProps {
   depth: number
   picked: boolean
   mark: Mark | null
+  /** How far it's downloaded (a torrent's file, once it started), after its size. */
+  progress?: FileProgress | null
   disabled?: boolean
   onToggle: (index: number, on: boolean) => void
+  onMenu?: (index: number, event: MouseEvent<HTMLElement>) => void
 }
 
-/** A file: its box, a post's file's number, its name (muted while unticked), whether it was downloaded before, and its
- * size when known. */
+/** A file: its box, a post's file's number, its name (muted while unticked), whether it was downloaded before, its size
+ * when known, and how far it's downloaded, for a torrent's once it started. */
 const FileRow = memo(function FileRow({
   index,
   name,
@@ -363,11 +539,13 @@ const FileRow = memo(function FileRow({
   depth,
   picked,
   mark,
+  progress = null,
   disabled,
   onToggle,
+  onMenu,
 }: FileRowProps) {
   return (
-    <li>
+    <li onContextMenu={onMenu && ((event) => onMenu(index, event))}>
       <label
         className={classes(
           "flex h-7 items-center gap-2 rounded-md pr-2 transition-colors",
@@ -404,7 +582,117 @@ const FileRow = memo(function FileRow({
         <span className="w-18 shrink-0 text-right text-xs text-fg-secondary tabular-nums">
           {size !== null && formatBytes(size)}
         </span>
+        {progress && (
+          <span className="w-16 shrink-0 text-right text-xs text-fg-secondary tabular-nums">{progress.text}</span>
+        )}
       </label>
+    </li>
+  )
+})
+
+interface FileCardProps {
+  index: number
+  name: string
+  /** Its path from the list's top: its box's name. */
+  shownPath: string
+  /** Its whole path, for its hover text. */
+  path: string
+  size: number | null
+  picked: boolean
+  mark: Mark | null
+  progress: FileProgress | null
+  /** Its words as they fit at the size the cards came to. */
+  labels: TileLabels
+  disabled: boolean
+  onToggle: (index: number, on: boolean) => void
+  onMenu?: (index: number, event: MouseEvent<HTMLElement>) => void
+}
+
+/** A file in Gallery: a 4:3 card (square once too small for its words) with its box at the top left, its type's icon (`fileIconKind`), its name (three lines
+ * at most) and its size, dimmed while unticked; on a small card two lines and no size, on a tiny one the icon alone. A
+ * torrent's file once started has its bar along the card's bottom; its mark, or how far it's downloaded, goes under the
+ * card. Its whole path, size and mark are its hover text. */
+const FileCard = memo(function FileCard({
+  index,
+  name,
+  shownPath,
+  path,
+  size,
+  picked,
+  mark,
+  progress,
+  labels,
+  disabled,
+  onToggle,
+  onMenu,
+}: FileCardProps) {
+  const Icon = FILE_ICONS[fileIconKind(path)]
+  const note = progress?.text ?? (mark && markLabel[mark])
+  const sizeText = size !== null ? formatBytes(size) : null
+  return (
+    <li
+      data-file={index}
+      className={classes("min-w-0", !disabled && LIFTS_ON_HOVER)}
+      onContextMenu={onMenu && ((event) => onMenu(index, event))}
+    >
+      <label
+        data-tooltip={[path, sizeText, progress?.text ?? (mark && markHint[mark])].filter(Boolean).join("\n")}
+        className={classes(
+          "relative flex w-full flex-col items-center justify-center overflow-hidden rounded-md bg-input p-2 text-center",
+          // Wider than tall while it has its words, as a file has no picture to fill it.
+          labels === "full" ? "aspect-[4/3]" : "aspect-square",
+          !disabled && LIFTED_SHADOW,
+          "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent",
+          disabled ? "cursor-default" : "cursor-pointer",
+        )}
+      >
+        <span
+          className={classes(
+            "flex w-full min-w-0 flex-col items-center gap-1 transition-opacity",
+            !picked && "opacity-35",
+          )}
+        >
+          <Icon size={labels === "full" ? 28 : 20} strokeWidth={1.5} className="shrink-0 text-fg-muted" aria-hidden />
+          {labels !== "hidden" && (
+            <span
+              className={classes(
+                "w-full text-xs font-medium wrap-anywhere text-fg-secondary",
+                labels === "full" ? "line-clamp-3" : "line-clamp-2",
+              )}
+            >
+              {name}
+            </span>
+          )}
+          {labels === "full" && sizeText && <span className="text-xs text-fg-muted tabular-nums">{sizeText}</span>}
+        </span>
+        <input
+          type="checkbox"
+          className="absolute top-1.5 left-1.5 size-4 accent-accent"
+          aria-label={shownPath}
+          checked={picked}
+          disabled={disabled}
+          onChange={(event) => onToggle(index, event.target.checked)}
+        />
+        {progress && progress.fraction !== null && (
+          <span className="absolute inset-x-0 bottom-0 h-1 bg-line" aria-hidden>
+            <span
+              className="block h-full bg-accent transition-[width]"
+              style={{ width: `${Math.min(Math.max(progress.fraction, 0), 1) * 100}%` }}
+            />
+          </span>
+        )}
+      </label>
+      {note && (
+        <p
+          className={classes(
+            "mt-1 flex items-center gap-1 text-xs tabular-nums",
+            mark === "notDownloaded" || mark === "notPicked" ? "font-medium text-accent" : "text-fg-muted",
+          )}
+        >
+          {!progress && mark === "downloaded" && <Check size={12} className="shrink-0 text-success" aria-hidden />}
+          <span className="min-w-0 truncate">{note}</span>
+        </p>
+      )}
     </li>
   )
 })

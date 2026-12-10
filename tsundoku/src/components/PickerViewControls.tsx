@@ -15,8 +15,20 @@ const VIEWS: readonly { value: PickerView; label: string; icon: LucideIcon }[] =
   { value: "gallery", label: text.views.gallery, icon: LayoutGrid },
 ]
 
+/** The size buttons' group name and hover texts. */
+interface SizeLabels {
+  size: string
+  smaller: string
+  larger: string
+}
+
 interface PickerViewControlsProps {
   layout: PickerLayout
+  /** The views it offers, in their order: all three to start with; a picker without pictures (a torrent's files)
+   * leaves Masonry out, its cards being all of one shape. */
+  views?: readonly PickerView[]
+  /** What − and + say they resize: pictures to start with; a torrent's files say cards. */
+  sizeLabels?: SizeLabels
   /** Changes the latest layout, which a quick second click builds on. */
   onChange: (update: (layout: PickerLayout) => PickerLayout) => void
 }
@@ -25,19 +37,24 @@ interface PickerViewControlsProps {
  * A picker's view as icons (List, Masonry, Gallery) and, in the two views of pictures, − and + before them, which make
  * the pictures smaller or larger. They sit before the views, so the views stay where they are when they come and go.
  */
-export function PickerViewControls({ layout, onChange }: PickerViewControlsProps) {
+export function PickerViewControls({ layout, views, sizeLabels = text, onChange }: PickerViewControlsProps) {
   const step = (by: 1 | -1) => resized(layout, by) && (() => onChange((latest) => resized(latest, by) ?? latest))
+  const offered = views ? VIEWS.filter((option) => views.includes(option.value)) : VIEWS
   return (
     <div className="flex shrink-0 items-center gap-2">
       {layout.view !== "list" && (
-        <div role="group" aria-label={text.size} className="inline-flex rounded-md border border-line bg-input p-0.5">
-          <StepButton label={text.smaller} icon={Minus} onClick={step(-1)} />
-          <StepButton label={text.larger} icon={Plus} onClick={step(1)} />
+        <div
+          role="group"
+          aria-label={sizeLabels.size}
+          className="inline-flex rounded-md border border-line bg-input p-0.5"
+        >
+          <StepButton label={sizeLabels.smaller} icon={Minus} onClick={step(-1)} />
+          <StepButton label={sizeLabels.larger} icon={Plus} onClick={step(1)} />
         </div>
       )}
       <SegmentedControl
         label={text.view}
-        options={VIEWS}
+        options={offered}
         value={layout.view}
         onChange={(view) => onChange((latest) => ({ ...latest, view }))}
       />

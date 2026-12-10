@@ -10,6 +10,7 @@ import {
   canResumeSeeding,
   canStop,
   canTryAgain,
+  fileProgress,
   fileProgressText,
   filesChangedNotice,
   filterCounts,
@@ -35,6 +36,9 @@ import {
   trackerCopies,
   trackerName,
   picksFiles,
+  showsFiles,
+  torrentContentsSummary,
+  typeProgressText,
   offersDefaultApps,
   openedByLine,
   readingStatus,
@@ -950,5 +954,70 @@ describe("a downloading torrent's piece map", () => {
     ])
     expect(pieceRuns("")).toEqual([])
     expect(pieceRuns("x"), "a letter from a newer version").toEqual([{ kind: "missing", length: 1 }])
+  })
+})
+
+describe("the files picker and the details panel's summary", () => {
+  const files = (picked: boolean[], done: (number | null)[]) =>
+    ["Album/1.flac", "Album/2.flac", "Album/Scans/cover.jpg"].map((path, index) => ({
+      path,
+      size: [30 * MB, 20 * MB, 2 * MB][index],
+      picked: picked[index],
+      done: done[index],
+    }))
+
+  it("shows the files of a torrent of several, before it starts and after", () => {
+    expect(showsFiles(torrent({ state: "ready", video: read([5, 7]) }))).toBe(true)
+    expect(showsFiles(started("downloading"))).toBe(true)
+    expect(showsFiles(torrent({ state: "ready", video: read([5]) }))).toBe(false)
+    expect(showsFiles(torrent())).toBe(false)
+  })
+
+  it("sums up a torrent's files before it starts, by its ticks, and its types", () => {
+    const summary = torrentContentsSummary(torrent({ state: "ready", video: read([30 * MB, 20 * MB], [1]) }), null)
+    expect(summary?.line).toBe("1 of 2 files · 30.0 MB of 50.0 MB")
+    expect(summary?.whole).toBe("2 files · 50.0 MB")
+    expect(summary?.started).toBe(false)
+    expect(summary?.types.map((total) => [total.type, total.picked, total.files])).toEqual([["audio", 1, 2]])
+  })
+
+  it("says the size once when leaving a small file out doesn't change it as it reads", () => {
+    const summary = torrentContentsSummary(torrent({ state: "ready", video: read([30 * MB, 1024], [1]) }), null)
+    expect(summary?.line).toBe("1 of 2 files · 30.0 MB")
+  })
+
+  it("goes by its details' files once started, with how much of each type is downloaded", () => {
+    const summary = torrentContentsSummary(
+      started("downloading"),
+      files([true, false, true], [15 * MB, null, 2 * MB]),
+    )
+    expect(summary?.line).toBe("2 of 3 files · 32.0 MB of 52.0 MB · 1 folder")
+    expect(summary?.started).toBe(true)
+    expect(summary?.types.map(typeProgressText)).toEqual(["50%", "100%"])
+  })
+
+  it("reads a one-file torrent's file from its details, and nothing before either is read", () => {
+    const one = torrent({ state: "ready", video: read([5 * MB]) })
+    expect(torrentContentsSummary({ ...one, video: { ...one.video!, sharedFiles: [] } }, null)).toBeNull()
+    expect(
+      torrentContentsSummary({ ...one, video: { ...one.video!, sharedFiles: [] } }, [
+        { path: "Album.flac", size: 5 * MB, picked: true, done: null },
+      ])?.line,
+    ).toBe("1 file · 5.0 MB")
+    expect(torrentContentsSummary(torrent(), null)).toBeNull()
+  })
+
+  it("says a type left out, or not known yet", () => {
+    const [audio, images] = torrentContentsSummary(started("stopped"), files([false, false, true], [null, null, null]))!
+      .types
+    expect(typeProgressText(audio)).toBe(strings.torrents.details.notPicked)
+    expect(typeProgressText(images)).toBe(strings.torrents.details.notKnown)
+  })
+
+  it("gives a file's bar only while it's picked and its progress is known", () => {
+    expect(fileProgress({ path: "a", size: 200, picked: true, done: 50 })).toEqual({ text: "25%", fraction: 0.25 })
+    expect(fileProgress({ path: "a", size: 0, picked: true, done: 0 }).fraction).toBe(1)
+    expect(fileProgress({ path: "a", size: 200, picked: false, done: null }).fraction).toBeNull()
+    expect(fileProgress({ path: "a", size: 200, picked: true, done: null }).fraction).toBeNull()
   })
 })

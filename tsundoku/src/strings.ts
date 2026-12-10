@@ -338,9 +338,31 @@ export const strings = {
       finished: "Date Finished",
     },
     showDetails: "Show Details",
+    /** Opens the files picker on a torrent that started, showing how much of each file is downloaded (Pick Files ticks
+     * them, before it starts). */
+    showFiles: "Show Files",
+    /** The files picker (TorrentFilesPicker.tsx): a torrent's files to tick before it starts, in full page or a card over
+     * the list. */
+    filesPicker: {
+      /** Closes it: the ticks are saved as they change. */
+      done: "Done",
+      /** − and + in Gallery, which make the files' cards smaller or larger (a listing's picker says Pictures). */
+      sizes: { size: "Card Size", smaller: "Smaller Cards", larger: "Larger Cards" },
+    },
     /** The details panel. */
     details: {
-      files: "Files",
+      /** Its summary of what the torrent holds, which Pick Files or Show Files opens in full. */
+      contents: "Contents",
+      /** "24 files", or "12 of 24 files" while some are left out. */
+      contentsFiles: (picked: number, total: number) =>
+        picked === total
+          ? `${total.toLocaleString()} ${total === 1 ? "file" : "files"}`
+          : `${picked.toLocaleString()} of ${total.toLocaleString()} files`,
+      /** The size of the files picked, then of all of them while some are left out: once when both read the same, as
+       * when only a small file is left out ("66.0 MB", not "66.0 MB of 66.0 MB"). */
+      contentsSize: (picked: string, total: string | null) =>
+        total === null || total === picked ? picked : `${picked} of ${total}`,
+      folders: (count: number) => `${count.toLocaleString()} ${count === 1 ? "folder" : "folders"}`,
       folder: "Folder",
       hashes: "Info Hashes",
       v1Hash: "v1",

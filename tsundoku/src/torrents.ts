@@ -14,8 +14,17 @@ import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { TorrentTracker } from "./bindings/TorrentTracker"
 import type { TrackerAnswer } from "./bindings/TrackerAnswer"
 import type { StatusTone } from "./components/StatusMessage"
-import { formatBytes, formatContents, formatDuration, formatSpeed } from "./format"
-import { fileTypeOf, sharedPickSummary, type FileType } from "./sharedFiles"
+import { formatBytes, formatContents, formatDuration, formatSpeed, joinDetails } from "./format"
+import {
+  fileTypeOf,
+  folderCount,
+  isDiscImage,
+  sharedPickSummary,
+  typeTotals,
+  type CountedFile,
+  type FileType,
+  type TypeTotal,
+} from "./sharedFiles"
 import { strings } from "./strings"
 
 /** How much of an info hash names a magnet link that has no name. */
@@ -43,6 +52,12 @@ export function torrentContents(torrent: Torrent): string | null {
 /** Whether a torrent has several files to pick from, before it starts: its ticks stay once it has. */
 export function picksFiles(torrent: Torrent): boolean {
   return (torrent.video?.sharedFiles?.length ?? 0) > 1 && !hasStarted(torrent)
+}
+
+/** Whether a torrent has files to show in the files picker: several of them. Before it starts, they're ticked there
+ * (`picksFiles`); after, it shows each one's progress. */
+export function showsFiles(torrent: Torrent): boolean {
+  return (torrent.video?.sharedFiles?.length ?? 0) > 1
 }
 
 /** Whether a torrent has started: it has a folder of its own, and what it downloaded is there. */
@@ -141,9 +156,6 @@ export function torrentTone(torrent: Torrent, progress: TorrentProgress | null):
  * types count as Other); or Mixed when no type holds most of it. */
 export type TorrentKind = FileType | "discImages" | "mixed"
 
-/** Disc images, by their name's extension. */
-const DISC_IMAGE = /\.(iso|img|bin|cue|nrg|mdf|mds)$/i
-
 /** The share of its size one type needs for its tile to show that type rather than Mixed. */
 const MOSTLY = 0.6
 
@@ -159,7 +171,7 @@ export function torrentKind(torrent: Torrent): TorrentKind | null {
   let total = 0
   for (const file of picked) {
     const type = fileTypeOf(file.path)
-    const kind: TorrentKind = type === "other" && DISC_IMAGE.test(file.path) ? "discImages" : type
+    const kind: TorrentKind = type === "other" && isDiscImage(file.path) ? "discImages" : type
     // An empty file still counts, so a torrent of empty files has a type.
     const size = Math.max(file.size, 1)
     sizes.set(kind, (sizes.get(kind) ?? 0) + size)
@@ -413,6 +425,69 @@ export function fileProgressText(file: TorrentFileProgress): string {
   if (!file.picked) return text.notPicked
   if (file.done === null) return text.notKnown
   return text.percent(file.size > 0 ? Math.floor((file.done / file.size) * 100) : 100)
+}
+
+/** A file's progress as the files picker shows it: its words (`fileProgressText`), and how far it is for its bar, null
+ * for a file left out or while that isn't known. */
+export function fileProgress(file: TorrentFileProgress): { text: string; fraction: number | null } {
+  return {
+    text: fileProgressText(file),
+    fraction: file.picked && file.done !== null ? (file.size > 0 ? file.done / file.size : 1) : null,
+  }
+}
+
+/** What the details panel says a torrent holds, at a glance (`torrentContentsSummary`). */
+export interface TorrentContentsSummary {
+  /** "24 files · 8.4 GB · 3 folders", or "12 of 24 files · 3.1 GB of 8.4 GB" while some are left out. */
+  line: string
+  /** What the whole torrent holds, ticked or not: "24 files · 8.4 GB · 3 folders" (the files picker's header, over
+   * its own count of the files ticked). */
+  whole: string
+  /** Each type's files, in the type boxes' order. */
+  types: TypeTotal[]
+  /** It started: each type says how much of it is downloaded. */
+  started: boolean
+}
+
+/** What a torrent holds: its files picked of all of them, their size and how many folders they're in, then each type's
+ * files with their size and, once it started, how much of them is downloaded. Before it starts, by its file list and its
+ * ticks as they change (`Torrent.video`); after, by its details' files (`TorrentDetails.files`), which say how much of
+ * each is downloaded, as do a one-file torrent's, whose file list lists none. Null while neither has a file. */
+export function torrentContentsSummary(
+  torrent: Torrent,
+  detailed: readonly TorrentFileProgress[] | null,
+): TorrentContentsSummary | null {
+  const started = hasStarted(torrent)
+  const listed = torrent.video?.sharedFiles ?? []
+  const files: readonly CountedFile[] =
+    (started || listed.length === 0) && detailed && detailed.length > 0 ? detailed : listed
+  if (files.length === 0) return null
+  const text = strings.torrents.details
+  const types = typeTotals(files)
+  const count = files.length
+  const picked = files.filter((file) => file.picked).length
+  const bytes = types.reduce((sum, type) => sum + type.bytes, 0)
+  const pickedBytes = types.reduce((sum, type) => sum + type.pickedBytes, 0)
+  const folders = folderCount(files)
+  return {
+    line: joinDetails([
+      text.contentsFiles(picked, count),
+      text.contentsSize(formatBytes(pickedBytes), picked < count ? formatBytes(bytes) : null),
+      folders > 0 && text.folders(folders),
+    ]),
+    whole: joinDetails([text.contentsFiles(count, count), formatBytes(bytes), folders > 0 && text.folders(folders)]),
+    types,
+    started,
+  }
+}
+
+/** How much of a type's files picked is downloaded, "45%", once a torrent started: Left Out when none is picked, a
+ * dash while it isn't known. */
+export function typeProgressText(total: TypeTotal): string {
+  const text = strings.torrents.details
+  if (total.picked === 0) return text.notPicked
+  if (total.doneBytes === null) return text.notKnown
+  return text.percent(total.pickedBytes > 0 ? Math.floor((total.doneBytes / total.pickedBytes) * 100) : 100)
 }
 
 /** A tracker's last answer, in words. */

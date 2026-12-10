@@ -1258,6 +1258,38 @@ export const standIns = {
       progress: torrentProgressStandIn(14, 701_000_000, 701_000_000, { uploaded: 96_000_000 }),
       finishedAt: Math.floor(Date.now() / 1000) - 3_600,
     }),
+    torrentStandIn(16, "6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c", {
+      link: magnetStandIn("6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c", "Coastlines S01 1080p"),
+      name: "Coastlines S01 1080p",
+      state: "downloading",
+      video: torrentVideoStandIn(
+        "6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c",
+        "Coastlines S01 1080p",
+        [
+          ["Coastlines.S01E01.Cliffs.1080p.WEB-DL.mkv", 1_610_000_000],
+          ["Coastlines.S01E01.Cliffs.1080p.WEB-DL.en.srt", 61_000],
+          ["Coastlines.S01E02.Estuaries.1080p.WEB-DL.mkv", 1_540_000_000],
+          ["Coastlines.S01E02.Estuaries.1080p.WEB-DL.en.srt", 58_000],
+          ["Coastlines.S01E03.Reefs.1080p.WEB-DL.mkv", 1_720_000_000],
+          ["Coastlines.S01E03.Reefs.1080p.WEB-DL.en.srt", 64_000],
+          ["Extras/Behind the Scenes.mkv", 410_000_000],
+          ["Extras/Poster.jpg", 2_400_000],
+          ["Coastlines.nfo", 3_100],
+        ],
+        [6],
+      ),
+      destination: { folder: TORRENTS_FOLDER, source: { kind: "rule", number: 1 } },
+      downloadFolder: TORRENTS_FOLDER,
+      trackers: [{ url: "https://torrent.example.org/announce", name: "torrent.example.org" }],
+      progress: torrentProgressStandIn(16, 2_030_000_000, 4_872_586_100, {
+        downloadSpeed: 5_400_000,
+        uploadSpeed: 220_000,
+        peers: 24,
+        seeds: 19,
+        secondsLeft: 526,
+        health: "good",
+      }),
+    }),
     startedTorrentStandIn(15, "5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b", "Members Only Pack.rar", 3_200_000_000, {
       state: "needsAttention",
       progress: torrentProgressStandIn(15, 0, 3_200_000_000),
@@ -1385,6 +1417,7 @@ export const standIns = {
     queueSources: { view: "gallery", size: 2, hideDownloaded: false },
     pending: { view: "list", size: 2, hideDownloaded: false },
     history: { view: "list", size: 2, hideDownloaded: false },
+    torrentFiles: { view: "gallery", size: 3, hideDownloaded: false },
   } satisfies PickerLayouts,
   /** Words that start with http:// or https://, each once (the core also takes links without them), with those whose
    * path ends in .torrent apart, and words that start with magnet:?. */

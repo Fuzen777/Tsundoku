@@ -92,29 +92,63 @@ export function matchingFiles(paths: readonly string[], filter: string): Set<num
 }
 
 /** The lines the list shows: open folders' contents under them, folded ones without. While filtering (`matching`),
- * only the files that match, under every folder that holds one, all open. */
+ * only the files that match, under every folder that holds one, all open. Each folder's folders come before its files,
+ * as in List; Gallery takes its files first (`filesFirst`), so a folder's cards sit right under its line. */
 export function visibleRows(
   top: SharedFolder,
   files: readonly ListedFile[],
   folded: ReadonlySet<string>,
   matching: ReadonlySet<number> | null,
+  filesFirst = false,
 ): SharedRow[] {
   const rows: SharedRow[] = []
   const nameOf = (index: number) => files[index].path.slice(files[index].path.lastIndexOf("/") + 1)
   const walk = (folder: SharedFolder, depth: number) => {
-    for (const inner of folder.folders) {
-      if (matching && !inner.allFiles.some((index) => matching.has(index))) continue
-      const open = matching !== null || !folded.has(inner.path)
-      rows.push({ kind: "folder", folder: inner, depth, open })
-      if (open) walk(inner, depth + 1)
+    const walkFolders = () => {
+      for (const inner of folder.folders) {
+        if (matching && !inner.allFiles.some((index) => matching.has(index))) continue
+        const open = matching !== null || !folded.has(inner.path)
+        rows.push({ kind: "folder", folder: inner, depth, open })
+        if (open) walk(inner, depth + 1)
+      }
     }
-    for (const index of folder.files) {
-      if (matching && !matching.has(index)) continue
-      rows.push({ kind: "file", index, name: nameOf(index), depth })
+    const walkFiles = () => {
+      for (const index of folder.files) {
+        if (matching && !matching.has(index)) continue
+        rows.push({ kind: "file", index, name: nameOf(index), depth })
+      }
+    }
+    if (filesFirst) {
+      walkFiles()
+      walkFolders()
+    } else {
+      walkFolders()
+      walkFiles()
     }
   }
   walk(top, 0)
   return rows
+}
+
+/** What Gallery shows of the lines (`visibleRows` with its files first): each folder's line, and each run of files in
+ * one folder as one block of cards. */
+export type GalleryBlock =
+  | { kind: "folder"; row: Extract<SharedRow, { kind: "folder" }> }
+  | { kind: "files"; depth: number; files: { index: number; name: string }[] }
+
+/** The lines grouped for Gallery: a folder's line alone, the files after it together, so its cards share one grid. */
+export function galleryBlocks(rows: readonly SharedRow[]): GalleryBlock[] {
+  const blocks: GalleryBlock[] = []
+  for (const row of rows) {
+    if (row.kind === "folder") {
+      blocks.push({ kind: "folder", row })
+      continue
+    }
+    const last = blocks.at(-1)
+    if (last?.kind === "files" && last.depth === row.depth) last.files.push({ index: row.index, name: row.name })
+    else blocks.push({ kind: "files", depth: row.depth, files: [{ index: row.index, name: row.name }] })
+  }
+  return blocks
 }
 
 /** Whether a folder's files are all ticked, some, or none: only those `matching`, while filtering. */
@@ -154,6 +188,15 @@ function extensions(list: string): ReadonlySet<string> {
   return new Set(list.split(" "))
 }
 
+/** Disc images, by their name's extension: the file types count them as Other, a torrent's tile and a file's card show
+ * them apart. */
+const DISC_IMAGE = /\.(iso|img|bin|cue|nrg|mdf|mds)$/i
+
+/** Whether a file is a disc image, by its name. */
+export function isDiscImage(path: string): boolean {
+  return DISC_IMAGE.test(path)
+}
+
 /** A file's type by its name's extension, in any case. A split archive's parts (.r00, .001) are archives too. */
 export function fileTypeOf(path: string): FileType {
   const name = path.slice(path.lastIndexOf("/") + 1)
@@ -180,6 +223,53 @@ export function filesByType(
     else byType.set(type, [index])
   }
   return FILE_TYPES.filter((type) => byType.has(type)).map((type) => ({ type, files: byType.get(type) ?? [] }))
+}
+
+/** A file as a summary counts it: its path, size, whether it's picked, and, for a torrent's, how much of it is
+ * downloaded (null while that isn't known). */
+export interface CountedFile {
+  path: string
+  size: number
+  picked: boolean
+  done?: number | null
+}
+
+/** One type's files, as a summary of what's in a folder or a torrent says them. */
+export interface TypeTotal {
+  type: FileType
+  files: number
+  picked: number
+  bytes: number
+  pickedBytes: number
+  /** How much of the files picked is downloaded, null while it isn't known for one of them (or none was asked). */
+  doneBytes: number | null
+}
+
+/** The files of each type, in `FILE_TYPES`' order, those with none left out: how many, how many picked, and their
+ * sizes. */
+export function typeTotals(files: readonly CountedFile[]): TypeTotal[] {
+  const byType = new Map<FileType, TypeTotal>()
+  for (const file of files) {
+    const type = fileTypeOf(file.path)
+    let total = byType.get(type)
+    if (!total) {
+      total = { type, files: 0, picked: 0, bytes: 0, pickedBytes: 0, doneBytes: 0 }
+      byType.set(type, total)
+    }
+    total.files += 1
+    total.bytes += file.size
+    if (!file.picked) continue
+    total.picked += 1
+    total.pickedBytes += file.size
+    const done = file.done ?? null
+    total.doneBytes = total.doneBytes === null || done === null ? null : total.doneBytes + done
+  }
+  return FILE_TYPES.flatMap((type) => byType.get(type) ?? [])
+}
+
+/** How many folders a list of files spreads over, below the one every file is in. */
+export function folderCount(files: readonly ListedFile[]): number {
+  return folderPaths(sharedTree(files)).length
 }
 
 /** Whether `files` are all ticked, some, or none. */

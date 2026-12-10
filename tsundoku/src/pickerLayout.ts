@@ -25,6 +25,7 @@ export const DEFAULT_PICKER_LAYOUTS: PickerLayouts = {
   queueSources: { view: "gallery", size: 2, hideDownloaded: false },
   pending: { view: "list", size: 2, hideDownloaded: false },
   history: { view: "list", size: 2, hideDownloaded: false },
+  torrentFiles: { view: "gallery", size: 3, hideDownloaded: false },
 }
 
 /** A size kept by an older or newer version, brought within this one's steps. */

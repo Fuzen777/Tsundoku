@@ -1,20 +1,12 @@
 import type { ReactNode } from "react"
 import {
-  Archive,
   ArrowDown,
   ArrowDownUp,
   ArrowUp,
-  AudioLines,
-  BookOpen,
-  Captions,
   Check,
   Clock,
-  Disc3,
-  File,
-  Film,
   Globe,
   HardDrive,
-  Images,
   Layers,
   Magnet,
   Users,
@@ -22,6 +14,7 @@ import {
 } from "lucide-react"
 import type { Torrent } from "../bindings/Torrent"
 import type { TorrentProgress } from "../bindings/TorrentProgress"
+import { DISC_IMAGE_ICON, FILE_TYPE_ICONS } from "../fileIcons"
 import { formatBytes } from "../format"
 import { strings } from "../strings"
 import {
@@ -51,14 +44,8 @@ const TONES: Record<TorrentTone, { tint: string; text: string; dot: string; stro
 
 /** The icon of what a torrent holds (`TorrentKind`). */
 const KIND_ICONS: Record<TorrentKind, LucideIcon> = {
-  videos: Film,
-  audio: AudioLines,
-  images: Images,
-  subtitles: Captions,
-  archives: Archive,
-  documents: BookOpen,
-  other: File,
-  discImages: Disc3,
+  ...FILE_TYPE_ICONS,
+  discImages: DISC_IMAGE_ICON,
   mixed: Layers,
 }
 

@@ -1,10 +1,11 @@
-import { useMemo } from "react"
+import { useMemo, type ReactNode } from "react"
 import type { VideoInfo } from "../bindings/VideoInfo"
 import { useHeldTicks } from "../heldTicks"
 import { useLeftOutSharedFiles } from "../queries"
 import { sharedLeftOutMessage, sharedPickedOf } from "../sharedFiles"
 import { SharedFilesList } from "./SharedFilesList"
 import { StatusMessage } from "./StatusMessage"
+import { classes } from "./styles"
 
 interface SavedSharedFilesProps {
   video: VideoInfo
@@ -12,23 +13,42 @@ interface SavedSharedFilesProps {
   downloadedBefore: boolean
   save: (picked: Set<number>) => Promise<void>
   onError: (error: unknown) => void
+  /** In the files picker: its view (List or Gallery) and size, filling its card or full page, with its view controls
+   * over the files. */
+  view?: "list" | "gallery"
+  size?: number
+  fill?: boolean
+  controls?: ReactNode
 }
 
 /** A read shared folder's files to pick from, as on the preview card, with ticks kept on what they belong to (a
  * pending link, a torrent), saved as they change. */
-export function SavedSharedFiles({ video, downloadedBefore, save, onError }: SavedSharedFilesProps) {
+export function SavedSharedFiles({
+  video,
+  downloadedBefore,
+  save,
+  onError,
+  view,
+  size,
+  fill = false,
+  controls,
+}: SavedSharedFilesProps) {
   const { data: leftOut } = useLeftOutSharedFiles(video, downloadedBefore)
   const files = video.sharedFiles
   const saved = useMemo(() => sharedPickedOf(files ?? []), [files])
   const [picked, change] = useHeldTicks(saved, save, onError)
   return (
-    <div className="flex flex-col gap-2 pt-1">
+    <div className={classes("flex flex-col gap-2 pt-1", fill && "min-h-0 flex-1")}>
       {leftOut && <StatusMessage tone="neutral" message={sharedLeftOutMessage(leftOut, picked)} />}
       <SharedFilesList
         files={files ?? []}
         picked={picked}
         leftOut={leftOut ?? null}
         downloadedBefore={downloadedBefore}
+        view={view}
+        size={size}
+        fill={fill}
+        controls={controls}
         onChange={change}
       />
     </div>

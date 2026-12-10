@@ -3,6 +3,7 @@ import {
   CircleStop,
   ClipboardCopy,
   Download,
+  Files,
   ListChecks,
   Loader2,
   Magnet,
@@ -46,6 +47,7 @@ import { Page } from "../components/Page"
 import { ProgressBar } from "../components/ProgressBar"
 import { StatusMessage } from "../components/StatusMessage"
 import { TorrentDetailsPanel } from "../components/TorrentDetailsPanel"
+import { TorrentFilesPicker } from "../components/TorrentFilesPicker"
 import {
   TORRENT_COLUMNS,
   TorrentChips,
@@ -65,7 +67,7 @@ import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, describeTorrentError, type ErrorDescription } from "../errors"
 import { formatDay, joinDetails } from "../format"
 import { describeHold, useNowEverySecond } from "../holds"
-import { useRuleGroupOf, useTorrentArrangement, useTorrents } from "../queries"
+import { useAddingOptions, useRuleGroupOf, useTorrentArrangement, useTorrents } from "../queries"
 import { useTorrentProgress, useTorrentsComputed } from "../queueEvents"
 import { onAControl } from "../queueItems"
 import { strings } from "../strings"
@@ -81,6 +83,7 @@ import {
   isTorrentFilter,
   picksFiles,
   readingStatus,
+  showsFiles,
   torrentContents,
   torrentFraction,
   torrentRuns,
@@ -112,7 +115,8 @@ let keptFilter: TorrentFilter = "all"
  * started how its download comes along; or why it needs attention. The sidebar lists its filters with their counts; the
  * torrents the one picked shows are grouped and sorted as the toolbar says (by their latest progress for a sort that
  * follows it, such as Download Speed), and, grouped, the sidebar lists their groups under the filter. A torrent clicked
- * shows its details in the panel along the bottom.
+ * shows its details in the panel along the bottom. Pick Files (or Show Files) opens its files in the files picker, in
+ * full page or as a card over the list (Settings → Adding Links' Pick in Full Page, as for a listing).
  */
 export function TorrentsView() {
   const { data: torrents = [] } = useTorrents()
@@ -121,8 +125,9 @@ export function TorrentsView() {
     keptFilter = filter
   }, [filter])
   const [detailsId, setDetailsId] = useState<number | null>(null)
-  // Pick Files' last press: the details panel then shows that torrent's files, which it scrolls to.
-  const [filesAsked, setFilesAsked] = useState<FilesAsked | null>(null)
+  // The torrent whose files the picker shows.
+  const [filesOf, setFilesOf] = useState<number | null>(null)
+  const { data: addingOptions } = useAddingOptions()
   const { arrangement, ready, change: changeArrangement, error: arrangeError } = useTorrentArrangement()
   const { group, byStatus, sort, descending, layout } = arrangement
   const ruleGroupOf = useRuleGroupOf(group === "rule")
@@ -162,21 +167,26 @@ export function TorrentsView() {
     // The top-level groups: the sidebar holds two levels, the filters and these.
     groups: grouped ? chaptersOf(groups).map((chapter) => ({ ...chapter, subchapters: undefined })) : undefined,
   })
-  // Gone from the list, its details close.
+  // Gone from the list, its details close, and so does its files picker.
   const detailed = torrents.find((torrent) => torrent.id === detailsId) ?? null
-  const toggleDetails = (id: number) => {
-    setFilesAsked(null)
-    setDetailsId((current) => (current === id ? null : id))
-  }
-  const pickFiles = (id: number) => {
-    setDetailsId(id)
-    setFilesAsked((before) => ({ id, press: (before?.press ?? 0) + 1 }))
-  }
+  const filesShown = torrents.find((torrent) => torrent.id === filesOf) ?? null
+  const toggleDetails = (id: number) => setDetailsId((current) => (current === id ? null : id))
   return (
     <Page
       title={strings.nav.torrents}
       scrollRef={scrollRef}
       onScroll={markShown}
+      top={
+        filesShown && (
+          <TorrentFilesPicker
+            // A picker of its own for each torrent, starting as Settings says.
+            key={filesShown.id}
+            torrent={filesShown}
+            startFullPage={addingOptions?.pickInFullPage ?? true}
+            onClose={() => setFilesOf(null)}
+          />
+        )
+      }
       viewControls={
         torrents.length > 0 && (
           <SegmentedControl
@@ -224,7 +234,7 @@ export function TorrentsView() {
                     layout={layout}
                     detailsShown={torrent.id === detailsId}
                     onToggleDetails={() => toggleDetails(torrent.id)}
-                    onPickFiles={() => pickFiles(torrent.id)}
+                    onShowFiles={() => setFilesOf(torrent.id)}
                   />
                 )}
               />
@@ -236,7 +246,7 @@ export function TorrentsView() {
         {detailed && (
           <TorrentDetailsPanel
             torrent={detailed}
-            filesAsked={filesAsked?.id === detailed.id ? filesAsked.press : null}
+            onShowFiles={() => setFilesOf(detailed.id)}
             onHide={() => setDetailsId(null)}
           />
         )}
@@ -253,33 +263,28 @@ interface TorrentRowProps {
   detailsShown: boolean
   /** Shows its details in the panel, or hides them. */
   onToggleDetails: () => void
-  /** Pick Files: shows its details in the panel, at its files, which are ticked there. */
-  onPickFiles: () => void
+  /** Pick Files, or Show Files once it started: opens the files picker on it. */
+  onShowFiles: () => void
 }
 
-/** Pick Files pressed on a torrent, by its ID, and which press it was, counted while the view is open. */
-interface FilesAsked {
-  id: number
-  press: number
-}
-
-/** One of a torrent's actions: in its right-click menu, and on its row as an icon button or in More Actions. */
+/** One of a torrent's actions: in its right-click menu, and on its row as an icon button, in More Actions, or in the
+ * right-click menu only (`menu`). */
 interface RowAction extends MenuItem {
   icon: LucideIcon
-  on: "button" | "more"
+  on: "button" | "more" | "menu"
   variant?: ButtonVariant
   /** For a button that shows or hides something: whether it's shown. */
   expanded?: boolean
 }
 
 /** A torrent's row: its name, what it holds or how its file list is read; before it starts, where it goes, with Pick
- * Files and Start; once started, how far it is, its speeds, peers, ratio and time left, with Pause or Resume; why it
+ * Files (the files picker) and Start; once started, Show Files in its right-click menu for several files, how far it is, its speeds, peers, ratio and time left, with Pause or Resume; why it
  * needs attention; then Show Details, Copy (its magnet link, name, hashes, folder and trackers) and Remove. A click
  * anywhere but a control shows its details too. Its right-click menu (or the menu key's, or Shift+F10's) has the
  * same actions, Copy as a submenu. As `layout` says (DESIGN.md → layout 13): Slots, a tile and its stats in slots under
  * its name over its bar; Rings, a ring in place of the tile and the bar, its stats as chips, and while it downloads its
  * pieces along the card's bottom edge; Compact, one line in the list's columns, with what needs saying under it. */
-function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onPickFiles }: TorrentRowProps) {
+function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFiles }: TorrentRowProps) {
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
   const copies = useTorrentCopies(torrent)
   const menu = useContextMenu()
@@ -315,14 +320,16 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onPickFile
     ...(pickable
       ? [
           {
-            // Its files are ticked in the details panel, which this opens at them.
+            // Its files are ticked in the files picker, which this opens.
             label: strings.postFiles.pickFiles,
             icon: ListChecks,
             on: "button" as const,
-            onSelect: onPickFiles,
+            onSelect: onShowFiles,
           },
         ]
-      : []),
+      : started && showsFiles(torrent)
+        ? [{ label: strings.torrents.showFiles, icon: Files, on: "menu" as const, onSelect: onShowFiles }]
+        : []),
     ...(torrent.state === "ready" || (reading && !torrent.startWhenRead)
       ? [
           {

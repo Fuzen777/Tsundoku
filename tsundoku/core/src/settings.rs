@@ -1521,6 +1521,9 @@ pub struct PickerLayouts {
     pub pending: PickerLayout,
     /// Every video in the History view.
     pub history: PickerLayout,
+    /// A torrent's files in the files picker: List, or a card per file in Gallery (Masonry isn't offered, a file having
+    /// no picture of its own).
+    pub torrent_files: PickerLayout,
 }
 
 impl Default for PickerLayouts {
@@ -1535,6 +1538,11 @@ impl Default for PickerLayouts {
             queue_sources: PickerLayout::default(),
             pending: PickerLayout::rows(),
             history: PickerLayout::rows(),
+            torrent_files: PickerLayout {
+                view: PickerView::Gallery,
+                size: 3,
+                hide_downloaded: false,
+            },
         }
     }
 }
@@ -1947,6 +1955,11 @@ mod tests {
                     size: 2,
                     hide_downloaded: false,
                 },
+                torrent_files: PickerLayout {
+                    view: PickerView::Gallery,
+                    size: 3,
+                    hide_downloaded: false,
+                },
             }
         );
 
@@ -1974,6 +1987,9 @@ mod tests {
         // From before Pending and History had views: they keep their rows.
         assert_eq!(pickers.pending.view, PickerView::List);
         assert_eq!(pickers.history.view, PickerView::List);
+        // From before the files picker: its cards, at 160 px.
+        assert_eq!(pickers.torrent_files.view, PickerView::Gallery);
+        assert_eq!(pickers.torrent_files.size, 3);
     }
 
     #[test]
@@ -2021,6 +2037,11 @@ mod tests {
             history: PickerLayout {
                 view: PickerView::Masonry,
                 size: 4,
+                hide_downloaded: false,
+            },
+            torrent_files: PickerLayout {
+                view: PickerView::List,
+                size: 1,
                 hide_downloaded: false,
             },
         };
