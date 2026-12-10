@@ -17,6 +17,8 @@ import type { ButtonPlace } from "./bindings/ButtonPlace"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
 import type { LibtorrentNotice } from "./bindings/LibtorrentNotice"
 import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
+import type { BrowserStatus } from "./bindings/BrowserStatus"
+import type { SeenDownload } from "./bindings/SeenDownload"
 import type { AccountError } from "./bindings/AccountError"
 import type { FanboxSignIn } from "./bindings/FanboxSignIn"
 import type { PixivAccount } from "./bindings/PixivAccount"
@@ -131,6 +133,8 @@ export const queryKeys = {
   pastPasswordCount: ["past-password-count"],
   addingOptions: ["adding-options"],
   clickNLoad: ["click-n-load"],
+  browserStatus: ["browser-status"],
+  browserSeen: ["browser-seen"],
   pixivAccount: ["pixiv-account"],
   pixivWarning: ["pixiv-warning"],
   fanboxSignIn: ["fanbox-sign-in"],
@@ -165,6 +169,10 @@ const WATCHED_CHANGED_EVENT = "watched-changed"
 const ADDING_OPTIONS_CHANGED_EVENT = "adding-options-changed"
 /** Sent by the app when the Click'n'Load receiver starts or stops listening, or can't. */
 const CLICK_N_LOAD_CHANGED_EVENT = "click-n-load-changed"
+/** Sent by the app with a download in Settings → Browser's Seen in the Browser whenever it changes. */
+const BROWSER_SEEN_EVENT = "browser-seen"
+/** Sent by the app when a browser connects or leaves. */
+const BROWSER_STATUS_EVENT = "browser-status-changed"
 const PIXIV_ACCOUNT_CHANGED_EVENT = "pixiv-account-changed"
 const PIXIV_SIGN_IN_FAILED_EVENT = "pixiv-sign-in-failed"
 const PIXIV_WARNING_CHANGED_EVENT = "pixiv-warning-changed"
@@ -1125,6 +1133,39 @@ export function getClickNLoadStatus(): Promise<ClickNLoadStatus> {
 export function onClickNLoadChanged(handler: (status: ClickNLoadStatus) => void): Promise<UnlistenFn> {
   if (!isTauri()) return Promise.resolve(() => {})
   return listen<ClickNLoadStatus>(CLICK_N_LOAD_CHANGED_EVENT, (event) => handler(event.payload))
+}
+
+/** Where the browser's hand-over stands: the helper's registration, the last browser connected, the extension shipped.
+ * In a browser, `?noBrowser` shows none connected yet. */
+export function getBrowserStatus(): Promise<BrowserStatus> {
+  if (!isTauri()) {
+    return Promise.resolve(
+      addressHas("noBrowser") ? { ...standIns.browserStatus, last: null, connected: false } : standIns.browserStatus,
+    )
+  }
+  return invoke<BrowserStatus>("browser_status")
+}
+
+/** What the browser showed Tsundoku since it started, newest first. In a browser, `?noBrowser` shows none. */
+export function getBrowserSeen(): Promise<SeenDownload[]> {
+  if (!isTauri()) return Promise.resolve(addressHas("noBrowser") ? [] : standIns.browserSeen())
+  return invoke<SeenDownload[]>("browser_seen")
+}
+
+/** Shows the packed extension in its folder. Rejects with why. */
+export async function showBrowserExtension(): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("show_browser_extension")
+}
+
+export function onBrowserSeen(handler: (download: SeenDownload) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<SeenDownload>(BROWSER_SEEN_EVENT, (event) => handler(event.payload))
+}
+
+export function onBrowserStatusChanged(handler: () => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen(BROWSER_STATUS_EVENT, () => handler())
 }
 
 /** The pixiv account Tsundoku is signed in to (Settings → Sign-Ins), or `null`. In a browser, `?pixiv` shows one. */

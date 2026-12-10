@@ -8,6 +8,8 @@ import {
   getFirstRunOptions,
   getToolsNeedSetup,
   onAddingOptionsChanged,
+  onBrowserSeen,
+  onBrowserStatusChanged,
   onClickNLoadChanged,
   onFanboxSignInChanged,
   onPixivAccountChanged,
@@ -15,6 +17,8 @@ import {
   onToolsChanged,
   queryKeys,
 } from "./api"
+import type { SeenDownload } from "./bindings/SeenDownload"
+import { withSeen } from "./browserSeen"
 import { trackQueue } from "./queueEvents"
 import { limitPageMenu } from "./shortcuts"
 import { applyAppearance } from "./theme"
@@ -47,6 +51,10 @@ void onToolsChanged(() => void queryClient.invalidateQueries({ queryKey: queryKe
 // The tray's Watch Clipboard changes the options outside the UI.
 void onAddingOptionsChanged((options) => queryClient.setQueryData(queryKeys.addingOptions, options))
 void onClickNLoadChanged((status) => queryClient.setQueryData(queryKeys.clickNLoad, status))
+void onBrowserSeen((download) =>
+  queryClient.setQueryData<SeenDownload[]>(queryKeys.browserSeen, (seen) => withSeen(seen, download)),
+)
+void onBrowserStatusChanged(() => void queryClient.invalidateQueries({ queryKey: queryKeys.browserStatus }))
 void onPixivAccountChanged((account) => queryClient.setQueryData(queryKeys.pixivAccount, account))
 void onPixivWarningChanged((status) => queryClient.setQueryData(queryKeys.pixivWarning, status))
 void onFanboxSignInChanged((signIn) => queryClient.setQueryData(queryKeys.fanboxSignIn, signIn))

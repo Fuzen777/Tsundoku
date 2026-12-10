@@ -28,6 +28,7 @@ use super::look::{self, LeftReason, LookAnswer, reason_in_words};
 use super::offer::Offer;
 use super::registration::HelperRegistration;
 use super::seen::{BrowserOutcome, SeenDownload, SeenList};
+use crate::app_info::compare_versions;
 use crate::atomic_file::write_atomically;
 use crate::debug_log::{self, Area};
 use crate::site_limits::now_ms;
@@ -70,6 +71,33 @@ pub struct BrowserStatus {
     pub connected: bool,
     /// The extension this app ships.
     pub extension: ShippedExtension,
+    /// The extension that connected last is older than the one this app ships.
+    pub extension_outdated: bool,
+}
+
+impl BrowserStatus {
+    pub fn new(
+        helper: HelperRegistration,
+        pipe_error: Option<String>,
+        last: Option<BrowserConnection>,
+        connected: bool,
+        extension: ShippedExtension,
+    ) -> Self {
+        let extension_outdated = last
+            .as_ref()
+            .and_then(|last| last.extension.as_deref())
+            .is_some_and(|installed| {
+                compare_versions(installed, &extension.version) == std::cmp::Ordering::Less
+            });
+        Self {
+            helper,
+            pipe_error,
+            last,
+            connected,
+            extension,
+            extension_outdated,
+        }
+    }
 }
 
 /// The extension this app ships, packed in the data folder (`extension::write`).
@@ -538,5 +566,35 @@ mod tests {
         let written = fs::read_to_string(folder.path().join(LAST_CONNECTION_FILE)).unwrap();
         assert!(!written.contains("a=1"), "{written}");
         assert!(heard.changes.load(Ordering::SeqCst) >= 3);
+    }
+
+    #[test]
+    fn says_when_the_installed_extension_is_older() {
+        let shipped = |version: &str| ShippedExtension {
+            version: version.to_owned(),
+            file: None,
+            error: None,
+        };
+        let last = |extension: Option<&str>| BrowserConnection {
+            browser: Some("Zen".to_owned()),
+            engine: None,
+            extension: extension.map(str::to_owned),
+            mode: Some("look".to_owned()),
+            at: 0,
+        };
+        let status = |installed, ships| {
+            BrowserStatus::new(
+                HelperRegistration::Registered,
+                None,
+                Some(last(installed)),
+                false,
+                shipped(ships),
+            )
+            .extension_outdated
+        };
+        assert!(status(Some("0.1.0"), "0.1.1"));
+        assert!(!status(Some("0.1.1"), "0.1.1"));
+        assert!(!status(Some("0.2.0"), "0.1.9"));
+        assert!(!status(None, "0.1.1"));
     }
 }

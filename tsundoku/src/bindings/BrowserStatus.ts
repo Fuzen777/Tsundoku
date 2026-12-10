@@ -26,4 +26,8 @@ connected: boolean,
 /**
  * The extension this app ships.
  */
-extension: ShippedExtension, };
+extension: ShippedExtension, 
+/**
+ * The extension that connected last is older than the one this app ships.
+ */
+extensionOutdated: boolean, };

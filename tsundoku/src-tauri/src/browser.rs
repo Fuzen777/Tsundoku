@@ -124,19 +124,19 @@ fn listen(_bridge: &Arc<Bridge>, _identifier: &str) -> Result<(), String> {
 /// Where the hand-over stands.
 #[tauri::command]
 pub fn browser_status(browser: State<'_, Browser>) -> BrowserStatus {
-    BrowserStatus {
-        helper: browser.helper.clone(),
-        pipe_error: browser.pipe_error.clone(),
-        last: browser
+    BrowserStatus::new(
+        browser.helper.clone(),
+        browser.pipe_error.clone(),
+        browser
             .bridge
             .as_ref()
             .and_then(|bridge| bridge.last_connection()),
-        connected: browser
+        browser
             .bridge
             .as_ref()
             .is_some_and(|bridge| bridge.is_connected()),
-        extension: browser.extension.clone(),
-    }
+        browser.extension.clone(),
+    )
 }
 
 /// Shows the packed extension in its folder, for installing it in the browser.

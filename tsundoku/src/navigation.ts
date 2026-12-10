@@ -47,6 +47,7 @@ export const SETTINGS_SECTIONS = [
   { id: "settings-archives", title: strings.settings.archives },
   { id: "settings-passwords", title: strings.settings.passwords },
   { id: "settings-adding", title: strings.settings.adding },
+  { id: "settings-browser", title: strings.settings.browser.title },
   { id: "settings-watched", title: strings.settings.watched },
   { id: "settings-background", title: strings.settings.backgroundShort },
   { id: "settings-appearance", title: strings.settings.appearance },

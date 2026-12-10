@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.88 · 2026-12-10
+
+### Added
+
+- **Settings → Browser**: a new section for the browser extension. It says which browser connected last, with its extension's version and when, and warns when the installed extension is older than the one Tsundoku ships. Show Extension File shows the file to install, with the steps for Zen beside it. Seen in the Browser lists each download the browser showed Tsundoku since it started, newest first, as it happens: Would Take, or Left to the Browser with why (the site refused Tsundoku, a web page came instead of the file, another size, an answer too late…), how long Tsundoku's answer took, and what the browser did with it.
+
 ## 0.2.87 · 2026-12-10
 
 ### Changed

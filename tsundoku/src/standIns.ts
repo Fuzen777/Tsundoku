@@ -8,6 +8,8 @@ import type { AppearanceSettings } from "./bindings/AppearanceSettings"
 import type { BackgroundSettings } from "./bindings/BackgroundSettings"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
 import type { LibtorrentNotice } from "./bindings/LibtorrentNotice"
+import type { BrowserStatus } from "./bindings/BrowserStatus"
+import type { SeenDownload } from "./bindings/SeenDownload"
 import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
 import type { Destination } from "./bindings/Destination"
 import type { DetectedTool } from "./bindings/DetectedTool"
@@ -670,6 +672,52 @@ export const standIns = {
     { version: "0.0.9", date: null, body: "- **Before the first release**: a section without a date." },
   ] satisfies ChangelogSection[],
   /** A copy that looks: its word on libtorrent, with `?libtorrent` in the address: a newer release, announced. */
+  browserStatus: {
+    helper: { kind: "registered" },
+    pipeError: null,
+    last: {
+      browser: "Zen",
+      engine: "Firefox 161.0.1",
+      extension: "0.1.0",
+      mode: "look",
+      at: Date.now() - 4 * 60_000,
+    },
+    connected: true,
+    extension: {
+      version: "0.1.0",
+      file: String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku\browser-extension\Tsundoku Extension 0.1.0.xpi`,
+      error: null,
+    },
+    extensionOutdated: false,
+  } satisfies BrowserStatus,
+  /** What the browser showed, as Settings → Browser lists it: each verdict and reason once. */
+  browserSeen: (): SeenDownload[] => {
+    const now = Date.now()
+    const seen = (
+      id: string,
+      minutesAgo: number,
+      fields: Partial<SeenDownload> & Pick<SeenDownload, "name" | "site" | "verdict">,
+    ): SeenDownload => ({
+      id,
+      at: now - minutesAgo * 60_000,
+      via: "headers",
+      size: 48_200_000,
+      kind: "application/zip",
+      redirected: false,
+      answeredIn: 180,
+      browser: { kind: "finished", size: 48_200_000 },
+      ...fields,
+    })
+    return [
+      seen("o7", 0, { name: "Release 2.4.zip", site: "github.com", verdict: { kind: "looking" }, answeredIn: null, browser: null }),
+      seen("o6", 1, { name: "Photos.7z", site: "drive.google.com", redirected: true, verdict: { kind: "wouldTake" } }),
+      seen("o5", 3, { name: "Patch Notes.pdf", site: "example.com", verdict: { kind: "left", reason: { kind: "refused", status: 410 } } }),
+      seen("o4", 8, { name: "Setup.exe", site: "example.org", verdict: { kind: "left", reason: { kind: "page" } }, browser: { kind: "cancelled" } }),
+      seen("o3", 15, { name: "Archive.rar", site: "files.example.net", verdict: { kind: "left", reason: { kind: "otherSize", browser: 48_200_000, site: 1_024 } } }),
+      seen("o2", 32, { name: "Notes.txt", site: "example.com", via: "downloads", size: null, verdict: { kind: "left", reason: { kind: "late", ms: 4200 } } }),
+      seen("n1", 47, { name: "Statement.pdf", site: "bank.example", via: null, size: null, answeredIn: null, browser: null, verdict: { kind: "left", reason: { kind: "form", method: "POST" } } }),
+    ]
+  },
   libtorrentRelease: {
     linked: "2.1.3",
     newer: { version: "2.1.4", page: "https://github.com/arvidn/libtorrent/releases/tag/v2.1.4" },

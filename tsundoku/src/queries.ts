@@ -14,6 +14,8 @@ import {
   dismissWhatsNew,
   getAddingOptions,
   getClickNLoadStatus,
+  getBrowserSeen,
+  getBrowserStatus,
   getFanboxSignIn,
   getPixivAccount,
   getPixivWarningStatus,
@@ -679,6 +681,16 @@ export function useFanboxSignIn() {
 /** The check of Pixiv's messages for a warning; the app's event keeps it current (main.tsx). */
 export function usePixivWarning() {
   return useQuery({ queryKey: queryKeys.pixivWarning, queryFn: getPixivWarningStatus, staleTime: Infinity })
+}
+
+/** Where the browser's hand-over stands; the app's event keeps it current (main.tsx). */
+export function useBrowserStatus() {
+  return useQuery({ queryKey: queryKeys.browserStatus, queryFn: getBrowserStatus, staleTime: Infinity })
+}
+
+/** What the browser showed Tsundoku, newest first; the app's event keeps it current (main.tsx). */
+export function useBrowserSeen() {
+  return useQuery({ queryKey: queryKeys.browserSeen, queryFn: getBrowserSeen, staleTime: Infinity })
 }
 
 /** Whether Click'n'Load buttons can send links here; the app's event keeps it current (main.tsx). */

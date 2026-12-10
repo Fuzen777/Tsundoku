@@ -20,6 +20,7 @@ import { AddingSection } from "./settings/AddingSection"
 import { AppearanceSection } from "./settings/AppearanceSection"
 import { ArchivesSection } from "./settings/ArchivesSection"
 import { BackgroundSection } from "./settings/BackgroundSection"
+import { BrowserSection } from "./settings/BrowserSection"
 import { DebugLogRow } from "./settings/DebugLogRow"
 import { LibtorrentRow } from "./settings/LibtorrentRow"
 import { PasswordsSection } from "./settings/PasswordsSection"
@@ -80,6 +81,7 @@ const SECTION_CONTENTS: Record<SettingsSectionId, () => ReactNode> = {
   "settings-archives": ArchivesSection,
   "settings-passwords": PasswordsSection,
   "settings-adding": AddingSection,
+  "settings-browser": BrowserSection,
   "settings-watched": WatchedSection,
   "settings-background": BackgroundSection,
   "settings-appearance": AppearanceSection,
