@@ -56,10 +56,7 @@ impl Torrents {
         let Some(entry) = lock(&self.state)
             .entries
             .iter()
-            .find(|entry| {
-                entry.id == id
-                    && matches!(entry.state, TorrentState::Finished | TorrentState::Seeding)
-            })
+            .find(|entry| entry.id == id && is_finished(entry.state))
             .cloned()
         else {
             return;
@@ -104,7 +101,10 @@ impl Torrents {
         match self.history.record(&video, &download) {
             Ok(history_id) => {
                 let mut state = lock(&self.state);
-                if let Ok(kept) = find(&mut state.entries, id) {
+                // Unless Restart sent it back in line meanwhile: its next entry comes once it's complete again.
+                if let Ok(kept) = find(&mut state.entries, id)
+                    && is_finished(kept.state)
+                {
                     kept.history_id = Some(history_id);
                     let _ = self.store.update(kept);
                 }
@@ -139,7 +139,13 @@ impl Torrents {
         {
             let mut state = lock(&self.state);
             state.unpacking.remove(&id);
-            if let Some(problem) = problem {
+            let still_finished = state
+                .entries
+                .iter()
+                .any(|entry| entry.id == id && is_finished(entry.state));
+            if let Some(problem) = problem
+                && still_finished
+            {
                 state.unpack_problems.insert(id, problem);
             }
         }
@@ -240,6 +246,11 @@ impl Torrents {
         }
         first_problem
     }
+}
+
+/// Whether a torrent's files are complete in its folder: it seeds, or it's Finished.
+fn is_finished(state: TorrentState) -> bool {
+    matches!(state, TorrentState::Finished | TorrentState::Seeding)
 }
 
 /// A file's place in a torrent's folder: its path in the torrent, "/" between its parts.

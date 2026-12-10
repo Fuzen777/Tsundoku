@@ -40,7 +40,7 @@ const IN_USE_RETRY: Duration = Duration::from_millis(250);
 const COPY_CHUNK: usize = 8 * 1024 * 1024;
 
 /// The end of a file's temporary name while it's copied to another drive.
-const COPYING_SUFFIX: &str = ".tsundoku-moving";
+pub(super) const COPYING_SUFFIX: &str = ".tsundoku-moving";
 
 /// Where a torrent bound for `destination` downloads until its files are complete, or `None` to download straight into
 /// it: the folder picked in Settings, else Unfinished Torrents on the destination's drive (`default_unfinished_folder`).
@@ -82,7 +82,7 @@ pub fn same_drive(one: &Path, other: &Path) -> bool {
 }
 
 /// The top of a folder's drive: "G:\", "\\server\share\", or "/" elsewhere.
-fn drive_root(folder: &Path) -> PathBuf {
+pub(super) fn drive_root(folder: &Path) -> PathBuf {
     folder
         .components()
         .take_while(|part| matches!(part, Component::Prefix(_) | Component::RootDir))
@@ -90,13 +90,13 @@ fn drive_root(folder: &Path) -> PathBuf {
 }
 
 /// Whether `inner` is `outer` or inside it, letter case aside, as Windows compares paths.
-fn within(inner: &Path, outer: &Path) -> bool {
+pub(super) fn within(inner: &Path, outer: &Path) -> bool {
     let (inner, outer) = (path_key(inner), path_key(outer));
     inner.len() >= outer.len() && inner[..outer.len()] == outer[..]
 }
 
 /// A path's parts in lowercase, without "." parts, to compare paths as Windows does.
-fn path_key(path: &Path) -> Vec<String> {
+pub(super) fn path_key(path: &Path) -> Vec<String> {
     path.components()
         .filter(|part| !matches!(part, Component::CurDir))
         .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
@@ -104,7 +104,7 @@ fn path_key(path: &Path) -> Vec<String> {
 }
 
 /// A file's place in a folder: its path in the torrent, "/" between its parts.
-fn inside(folder: &Path, path: &str) -> PathBuf {
+pub(super) fn inside(folder: &Path, path: &str) -> PathBuf {
     path.split('/')
         .filter(|part| !part.is_empty())
         .fold(folder.to_path_buf(), |whole, part| whole.join(part))
@@ -112,7 +112,7 @@ fn inside(folder: &Path, path: &str) -> PathBuf {
 
 /// The files libtorrent keeps the parts of pieces a file left out shares with a file picked in, at the top of a
 /// torrent's folder: ".<hash>.parts", by its v1 hash, else the first half of its v2 hash.
-fn part_file_names(entry: &Entry) -> Vec<String> {
+pub(super) fn part_file_names(entry: &Entry) -> Vec<String> {
     [
         entry.v1.as_deref(),
         entry.v2.as_deref().and_then(|v2| v2.get(..40)),
@@ -133,6 +133,12 @@ pub(super) struct MoveJob {
     /// pieces need them, and are deleted otherwise.
     pub part_files: Vec<String>,
     pub keep_part_files: bool,
+    /// Other files in its folder that go along: what was unpacked in a torrent's own folder, when a started torrent's
+    /// files move to another (`relocating`). Their paths, as `files`', and their sizes.
+    pub extras: Vec<(String, u64)>,
+    /// A file that isn't there is passed by, rather than stopping the move: a torrent still downloading hasn't all of
+    /// them yet.
+    pub skip_absent: bool,
 }
 
 /// Why a move stopped.
@@ -154,7 +160,8 @@ impl MoveJob {
         progress: &mut dyn FnMut(u64),
     ) -> Result<(), MoveError> {
         let mut moved = 0_u64;
-        for (path, size) in &self.files {
+        let extras = self.extras.iter().map(|extra| (extra, true));
+        for ((path, size), extra) in self.files.iter().map(|file| (file, false)).chain(extras) {
             if cancel.is_cancelled() {
                 return Err(MoveError::Cancelled);
             }
@@ -164,6 +171,9 @@ impl MoveJob {
                 if target.exists() {
                     moved += size;
                     progress(moved);
+                    continue;
+                }
+                if self.skip_absent || extra {
                     continue;
                 }
                 return Err(MoveError::Failed(format!(
@@ -475,7 +485,9 @@ impl Torrents {
     }
 
     /// Moves a torrent's files into its folder, then records it in the history and seeds it from there, or finishes
-    /// it. Failing, it needs attention, with Try Again; cancelled (the app closing), it moves on at the next start.
+    /// it. Failing, it needs attention, with Try Again; cancelled (the app closing), it moves on at the next start. A
+    /// started torrent whose folder or rule changed (`relocating`) goes back to where it was instead, its history entry
+    /// following its files.
     fn move_files(&self, id: i64, cancel: &CancelToken) {
         let rule = self.settings.get().torrents.seeding;
         let prepared = {
@@ -487,7 +499,9 @@ impl Torrents {
                 .and_then(|entry| {
                     let from = PathBuf::from(entry.download_folder.as_deref()?);
                     let to = PathBuf::from(entry.move_to.as_deref()?);
-                    let seeds = self.seeds_once_complete(entry, &rule);
+                    let then = entry.moving_then;
+                    // A torrent that moves before it's complete, or that may seed again, keeps its parts of pieces.
+                    let seeds = then.is_some() || self.seeds_once_complete(entry, &rule);
                     let job = MoveJob {
                         from,
                         to,
@@ -500,18 +514,32 @@ impl Torrents {
                             .collect(),
                         part_files: part_file_names(entry),
                         keep_part_files: seeds,
+                        extras: Vec::new(),
+                        skip_absent: then.is_some_and(|then| {
+                            !matches!(then, TorrentState::Seeding | TorrentState::Finished)
+                        }),
                     };
-                    Some((job, seeds, shown_name(entry).to_owned()))
+                    let top = then.and_then(|_| super::relocating::top_folder(entry));
+                    Some((job, seeds, then, top, shown_name(entry).to_owned()))
                 })
         };
-        let Some((job, seeds, name)) = prepared else {
+        let Some((mut job, seeds, then, top, name)) = prepared else {
             lock(&self.state).moving.remove(&id);
             return;
         };
+        if let Some(top) = &top {
+            // What else is in its own folder (what was unpacked there) goes along.
+            job.extras = super::relocating::extras_in(&job, top);
+        }
         debug_log::write(
             Area::Torrents,
             format_args!(
-                "#{id} {name} complete: its files move from {} to {}",
+                "#{id} {name}{}: its files move from {} to {}",
+                if then.is_some() {
+                    ", its folder changed"
+                } else {
+                    " complete"
+                },
                 job.from.display(),
                 job.to.display()
             ),
@@ -524,8 +552,15 @@ impl Torrents {
                 self.notify();
             })
         });
+        if outcome.is_ok()
+            && let Some(top) = &top
+        {
+            // Its own folder, once nothing's left in it.
+            let _ = fs::remove_dir(inside(&job.from, top));
+        }
         let moved = outcome.is_ok();
         let seeding_started;
+        let mut relocated = None;
         {
             let mut state = lock(&self.state);
             state.moving.remove(&id);
@@ -555,6 +590,11 @@ impl Torrents {
                 }
                 // Handled above.
                 Err(MoveError::Cancelled) => return,
+                Ok(()) if then.is_some() => {
+                    let outcome = self.relocated(&mut state, id, &job.to, &rule);
+                    seeding_started = outcome.seeds;
+                    relocated = Some(outcome);
+                }
                 Ok(()) => {
                     entry.download_folder = Some(job.to.display().to_string());
                     entry.move_to = None;
@@ -583,7 +623,9 @@ impl Torrents {
                 }
             }
         }
-        if moved {
+        if let Some(relocated) = relocated {
+            self.after_relocating(id, &relocated, &job.from, &job.to);
+        } else if moved {
             // Its history entry, with its files where they are now, then its archives.
             self.spawn_finishing(id);
         }
@@ -602,6 +644,7 @@ impl Torrents {
         let left: u64 = job
             .files
             .iter()
+            .chain(&job.extras)
             .filter(|(path, _)| inside(&job.from, path).exists())
             .map(|(_, size)| size)
             .sum();
@@ -774,6 +817,8 @@ mod tests {
             ],
             part_files: vec![".abc.parts".to_owned(), ".def.parts".to_owned()],
             keep_part_files: true,
+            extras: Vec::new(),
+            skip_absent: false,
         };
         let mut seen = Vec::new();
         job.run(&CancelToken::new(), &mut |moved| seen.push(moved))
@@ -822,6 +867,8 @@ mod tests {
             files: vec![("one.mkv".to_owned(), 3)],
             part_files: vec![".abc.parts".to_owned()],
             keep_part_files: false,
+            extras: Vec::new(),
+            skip_absent: false,
         };
         let cancelled = CancelToken::new();
         cancelled.cancel();

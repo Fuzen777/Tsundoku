@@ -2,6 +2,15 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.93 · 2026-12-10
+
+### Added
+
+- **Restart a Torrent**: in a started torrent's More Actions and right-click menu, Restart deletes what it downloaded and downloads it again from the start, after asking first.
+- **Files Missing**: Tsundoku now notices when a finished, seeding or paused torrent's files are moved or deleted outside it. A finished or seeding one says Files Missing in a quiet group of its own just above Finished, and stops seeding; a paused one needs attention. Either says which files went, and a torrent shown missing isn't looked at again until it's found, so long lists stay light.
+- **Locate Files…**: point a torrent whose files went missing at the folder they're in now; once they're found there, it takes that folder and goes back to seeding, Finished or paused.
+- **Move a Started Torrent's Files**: Change Folder…, Apply a Rule…, Use the Usual Folder and Use the Matching Rules now work after a torrent starts, from its right-click menu or its details panel, and its files move there from the app, unpacked files included, then it goes on as it was. One still downloading into Unfinished Torrents just moves there once complete.
+
 ## 0.2.92 · 2026-12-10
 
 ### Fixed

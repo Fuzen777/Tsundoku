@@ -53,7 +53,8 @@ use tsundoku_core::thumbnails::{FfmpegMaker, Thumbnails};
 use tsundoku_core::tools::ToolManager;
 use tsundoku_core::torrents::handlers::{self, Handler, WindowsAssociations};
 use tsundoku_core::torrents::{
-    FOLDER_LOOK_EVERY, FOLLOW_EVERY, SystemRecycleBin, TorrentServices, Torrents,
+    FOLDER_LOOK_EVERY, FOLLOW_EVERY, MISSING_LOOK_EVERY, SystemRecycleBin, TorrentServices,
+    Torrents,
 };
 use tsundoku_core::watched::{WatchedChoices, WatchedServices, WatchedSources};
 
@@ -283,6 +284,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         disks: Arc::new(SystemDisks),
         follow_every: Some(FOLLOW_EVERY),
         folder_look_every: Some(FOLDER_LOOK_EVERY),
+        missing_look_every: Some(MISSING_LOOK_EVERY),
         recycle_bin: Arc::new(SystemRecycleBin),
         associations: Arc::new(WindowsAssociations),
         exe: std::env::current_exe()?,
@@ -621,6 +623,8 @@ pub fn run() {
             torrents::set_torrent_shared_files,
             torrents::set_torrent_folder,
             torrents::set_torrent_rule,
+            torrents::restart_torrent,
+            torrents::locate_torrent_files,
             torrents::start_torrent,
             torrents::torrent_details,
             torrents::stop_torrent,

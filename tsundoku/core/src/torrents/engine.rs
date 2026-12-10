@@ -335,10 +335,30 @@ pub enum TorrentError {
     /// Remove with its files couldn't delete some of them: a file open in another app, say.
     #[error("couldn't delete its files: {detail}")]
     FilesNotDeleted { detail: String },
-    /// Its files went missing or changed while it seeded, or before it seeded again, so it stopped seeding: what the
-    /// engine found.
-    #[error("its files are missing or changed, so it stopped seeding: {detail}")]
-    FilesMissing { detail: String },
+    /// Its files went missing or changed since they were complete (Files Missing): moved or deleted while it was
+    /// finished, or found so by the engine while it seeded or before it seeded again. Which, or what the engine found.
+    /// Locate Files… takes the folder they're in now.
+    #[error("its files are missing or changed: {detail}")]
+    FilesMissing {
+        detail: String,
+        /// It was seeding: once its files are found, it seeds again.
+        #[serde(default)]
+        seeding: bool,
+    },
+    /// Some of what it downloaded went missing from `folder` before it was complete: moved or deleted. Try Again
+    /// downloads it again; Locate Files… takes the folder it's in now.
+    #[error("some of what it downloaded is no longer in {folder}: {detail}")]
+    FilesGone { folder: String, detail: String },
+    /// Locate Files… didn't find its files in `folder`: none of them, or for a torrent whose files were complete, not
+    /// all of them at their size. Which.
+    #[error("its files aren't in {folder}: {detail}")]
+    NotLocated { folder: String, detail: String },
+    /// Moving its files would replace a file of the same name in the folder they go to: nothing moved.
+    #[error("{path} is there already, so nothing moved")]
+    NameTaken { path: String },
+    /// The folder picked for its files is inside its own folder, which moves.
+    #[error("{folder} is inside its own folder")]
+    InsideItself { folder: String },
     /// Its files are complete, but couldn't all move from the folder they downloaded into apart to its own `folder`: a
     /// file another app holds, a drive without room. Those that moved stay there.
     #[error("its files couldn't move to {folder}: {detail}")]
@@ -355,6 +375,7 @@ impl TorrentError {
                 | Self::TrackerRefused { .. }
                 | Self::Download { .. }
                 | Self::FilesMissing { .. }
+                | Self::FilesGone { .. }
                 | Self::MoveFailed { .. }
         )
     }

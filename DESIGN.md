@@ -183,6 +183,9 @@ Use `<Button>` from `tsundoku/src/components/Button.tsx`: a `variant` and a `siz
 | Expand, Collapse (a folder in a shared folder's list, a source's downloads in the Downloads view) | `ChevronRight`, `ChevronDown` |
 | Pause All, Resume All, Retry Failed, then Cancel All or Clear Finished (a source's heading in the Downloads view) | `Pause`, `Play`, `RefreshCw`, `X` |
 | In a download picture's right-click menu, beside the row's own icons: Open Check, Enter Password, Show Details, Hide Details, Download Next, Change Folder…, Use the Usual Folder | `ShieldCheck`, `KeyRound`, `PanelTopOpen`, `ChevronUp`, `ListStart`, `FolderInput`, `RotateCcw` |
+| The destination line (the preview card, Pending, a torrent's details) and a started torrent's moves (its right-click menu and details panel): Change Folder…, Apply a Rule…, Use the Usual Folder or Use the Matching Rules | `FolderPen`, `FolderTree`, `Undo2` |
+| Restart (a started torrent, in More Actions and its right-click menu) | `RotateCcw` |
+| Locate Files… (a torrent whose files are missing) | `FolderSearch` |
 | Edit | `Pencil` |
 | Move Up, Move Down | `ArrowUp`, `ArrowDown` |
 | Duplicate | `Copy` |

@@ -142,7 +142,10 @@ fn run_state(torrent: &Torrent) -> Option<QueueState> {
             Some(QueueState::Running)
         }
         TorrentState::Stopped => Some(QueueState::Stopped),
-        TorrentState::Seeding | TorrentState::Finished => Some(QueueState::Done),
+        // Its files gone by hand once complete: done all the same.
+        TorrentState::Seeding | TorrentState::Finished | TorrentState::FilesMissing => {
+            Some(QueueState::Done)
+        }
         TorrentState::NeedsAttention if torrent.download_folder.is_some() => {
             Some(QueueState::Failed)
         }

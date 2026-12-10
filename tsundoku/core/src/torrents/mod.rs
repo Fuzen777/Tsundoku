@@ -25,9 +25,11 @@ mod finishing;
 mod folder;
 pub mod handlers;
 pub mod links;
+mod missing;
 pub mod moving;
 mod network;
 mod proxy;
+mod relocating;
 mod seeding;
 mod store;
 pub mod web_links;
@@ -58,6 +60,7 @@ pub use self::folder::{
 };
 use self::handlers::Associations;
 use self::links::MagnetLink;
+pub use self::missing::LOOK_EVERY as MISSING_LOOK_EVERY;
 pub use self::network::{
     EngineNetwork, ListenFailure, NetworkStatus, PortForwarding, PortListening, PortMapper,
 };
@@ -122,6 +125,11 @@ pub enum TorrentState {
     /// Every file picked is downloaded, and it doesn't seed: it never did, its stop rule ended it, or it was stopped by
     /// hand (Resume Seeding then).
     Finished,
+    /// Its files were complete, and some are no longer in its folder, or of another size: moved or deleted by hand,
+    /// mostly, so it comes just above Finished rather than needing attention (`Torrent::problem` says which). It's out
+    /// of the engine, and its files aren't looked at again until Locate Files… finds them, or Restart downloads them
+    /// again.
+    FilesMissing,
     /// Its files couldn't be read, or its download stopped on an error: `Torrent::problem` says why.
     NeedsAttention,
 }
@@ -296,6 +304,9 @@ pub struct TorrentServices {
     /// How often a thread looks at the folder .torrent files are taken from (`FOLDER_LOOK_EVERY`). `None` in tests,
     /// which call `look_in_folder` themselves.
     pub folder_look_every: Option<Duration>,
+    /// How often a thread looks for torrents' missing files (`MISSING_LOOK_EVERY`). `None` in tests, which call
+    /// `look_for_missing_files` themselves.
+    pub missing_look_every: Option<Duration>,
     /// Where a .torrent file taken from the folder goes once added, when Settings says so.
     pub recycle_bin: Arc<dyn RecycleBin>,
     /// The current user's registry, where opening magnet links and .torrent files with Tsundoku is registered.
@@ -346,6 +357,9 @@ struct Entry {
     seed_past_target: bool,
     /// While it downloads apart: the folder its files move into once complete (`moving`).
     move_to: Option<String>,
+    /// While its files move to another folder of its own (Apply a Rule… or Choose Folder… once started): the state it
+    /// goes back to once they're there. `None` for a move out of the folder apart once complete.
+    moving_then: Option<TorrentState>,
 }
 
 impl Entry {
@@ -377,6 +391,7 @@ impl Entry {
             seeding_ms: 0,
             seed_past_target: false,
             move_to: None,
+            moving_then: None,
         }
     }
 
@@ -487,6 +502,11 @@ struct Contents {
     resume_kept: HashMap<i64, Instant>,
     /// The torrents whose files move into their folders now (`moving`), by ID.
     moving: HashMap<i64, moving::Mover>,
+    /// The torrents Restart is deleting the files of, waiting in line but not started until they're gone.
+    restarting: HashSet<i64>,
+    /// The files picked that the look for missing files saw in the folder of each torrent still downloading, by ID:
+    /// one of them gone later means what it downloaded went.
+    present_files: HashMap<i64, HashSet<usize>>,
     /// The app is closing: nothing starts any more.
     closed: bool,
     /// What Pause Everything paused, as settings.json has it (`set_paused`, `set_seeding_paused`): the torrents
@@ -537,6 +557,17 @@ impl Torrents {
         );
         let store = TorrentStore::new(services.database, services.metadata_folder);
         let mut entries = store.load()?;
+        // A seed whose files went missing needed attention before Files Missing was a state of its own.
+        for entry in entries.iter_mut().filter(|entry| {
+            entry.state == TorrentState::NeedsAttention
+                && matches!(entry.problem, Some(TorrentError::FilesMissing { .. }))
+        }) {
+            if let Some(TorrentError::FilesMissing { seeding, .. }) = &mut entry.problem {
+                *seeding = true;
+            }
+            entry.state = TorrentState::FilesMissing;
+            let _ = store.update(entry);
+        }
         // Torrents kept before their trackers were: a .torrent file's are in its kept metadata, a link's in it.
         for entry in entries.iter_mut().filter(|entry| entry.trackers.is_empty()) {
             if let Some(magnet) = entry.link.as_deref().and_then(MagnetLink::parse) {
@@ -600,6 +631,22 @@ impl Torrents {
                             return;
                         }
                         torrents.look_in_folder(Instant::now());
+                        drop(torrents);
+                        thread::sleep(every);
+                    }
+                });
+        }
+        // Files gone while the app was closed, then now and then.
+        if let Some(every) = services.missing_look_every {
+            let looking = Arc::downgrade(&torrents);
+            let _ = thread::Builder::new()
+                .name("torrent-missing-files".to_owned())
+                .spawn(move || {
+                    while let Some(torrents) = looking.upgrade() {
+                        if lock(&torrents.state).closed {
+                            return;
+                        }
+                        torrents.look_for_missing_files();
                         drop(torrents);
                         thread::sleep(every);
                     }
@@ -1034,18 +1081,24 @@ impl Torrents {
 
     /// Try Again, for a magnet link whose peers didn't answer or whose read failed (its file list is read again), for
     /// a download that stopped on an error or a tracker's refusal (it goes back in line, and on from where it was), or
-    /// for a torrent that stopped seeding because its files went missing (it seeds again, its files checked first), or
-    /// for one whose files couldn't move into its folder (they move again).
+    /// for a torrent whose files went missing (Files Missing: it seeds, its files checked first, which puts it back if
+    /// they're back), for one some of whose download went (it goes back in line, its files checked), or for one whose
+    /// files couldn't move into its folder (they move again).
     pub fn try_again(&self, id: i64) -> Result<(), DownloadError> {
-        let problem = lock(&self.state)
+        let (state, problem) = lock(&self.state)
             .entries
             .iter()
-            .find(|entry| entry.id == id && entry.state == TorrentState::NeedsAttention)
-            .and_then(|entry| entry.problem.clone());
+            .find(|entry| {
+                entry.id == id
+                    && matches!(
+                        entry.state,
+                        TorrentState::NeedsAttention | TorrentState::FilesMissing
+                    )
+            })
+            .map(|entry| (entry.state, entry.problem.clone()))
+            .unwrap_or((TorrentState::NeedsAttention, None));
         match problem {
-            Some(TorrentError::FilesMissing { .. }) => {
-                return self.seed(id, TorrentState::NeedsAttention);
-            }
+            Some(TorrentError::FilesMissing { .. }) => return self.seed(id, state),
             Some(TorrentError::MoveFailed { .. }) => return self.move_again(id),
             _ => {}
         }
@@ -1113,7 +1166,7 @@ impl Torrents {
     }
 
     /// Picks a torrent's folder, or `None` for the one the rules give. One that isn't a full path is inside the
-    /// download folder. Only before it starts: then its files are there.
+    /// download folder. Before it starts, only saved; once started, its files move there (`relocating`).
     pub fn set_folder(&self, id: i64, folder: Option<String>) -> Result<(), DownloadError> {
         let folder = folder
             .map(|folder| folder.trim().to_owned())
@@ -1127,36 +1180,17 @@ impl Torrents {
                     downloads.join(path).display().to_string()
                 }
             });
-        {
-            let mut state = lock(&self.state);
-            let entry = find(&mut state.entries, id)?;
-            if entry.download_folder.is_some() {
-                return Err(DownloadError::WrongState);
-            }
-            entry.folder = folder;
-            self.store.update(entry)?;
-        }
-        self.notify();
-        Ok(())
+        self.change_placement(id, |entry| entry.folder = folder)
     }
 
-    /// Picks the rule that decides first what it sets for a torrent, by its ID, or `None` for the rules as usual. Only
-    /// before it starts.
+    /// Picks the rule that decides first what it sets for a torrent, by its ID, or `None` for the rules as usual.
+    /// Before it starts, only saved; once started, its files move to the folder the rules then give it, unless a
+    /// folder was picked for it (`relocating`).
     pub fn set_rule(&self, id: i64, rule_id: Option<String>) -> Result<(), DownloadError> {
         let rule_id = rule_id
             .map(|rule_id| rule_id.trim().to_owned())
             .filter(|rule_id| !rule_id.is_empty());
-        {
-            let mut state = lock(&self.state);
-            let entry = find(&mut state.entries, id)?;
-            if entry.download_folder.is_some() {
-                return Err(DownloadError::WrongState);
-            }
-            entry.rule_id = rule_id;
-            self.store.update(entry)?;
-        }
-        self.notify();
-        Ok(())
+        self.change_placement(id, |entry| entry.rule_id = rule_id)
     }
 
     /// Adds magnet links, saved together in one go.
@@ -1759,7 +1793,7 @@ fn seconds_since_epoch() -> i64 {
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
-fn milliseconds_since_epoch() -> i64 {
+pub(super) fn milliseconds_since_epoch() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64)

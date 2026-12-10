@@ -7,7 +7,7 @@ use super::folder::SETTLE;
 use super::handlers::fake::FakeAssociations;
 use super::handlers::{Opened, Opener};
 use super::*;
-use crate::history::History;
+use crate::history::{History, HistoryQuery};
 use crate::room::{DiskSpace, DriveSpace};
 use crate::rules::{ConditionJoin, DestinationSource, FolderRule, MissingValues, RuleCondition};
 use crate::rules::{RuleField, RuleOperator};
@@ -466,6 +466,7 @@ fn open(with: &Opening<'_>) -> Arc<Torrents> {
         disks: Arc::clone(disks) as Arc<dyn DiskSpace>,
         follow_every: None,
         folder_look_every: None,
+        missing_look_every: None,
         recycle_bin: Arc::clone(recycle_bin) as Arc<dyn RecycleBin>,
         associations: Arc::clone(associations) as Arc<dyn handlers::Associations>,
         exe: PathBuf::from(TEST_EXE),
@@ -1239,18 +1240,10 @@ fn start_downloads_into_the_rules_folder_and_stops_once_complete() {
         holiday(Some(UBUNTU), None).torrent,
         "from its kept metadata"
     );
-    assert!(
-        matches!(
-            test.torrents
-                .set_folder(id, Some(r"D:\Elsewhere".to_owned())),
-            Err(DownloadError::WrongState)
-        ),
-        "its files are in its folder once started"
-    );
-    assert!(matches!(
-        test.torrents.set_rule(id, None),
-        Err(DownloadError::WrongState)
-    ));
+    // The rules as they were: nothing moves.
+    test.torrents.set_rule(id, None).unwrap();
+    assert_eq!(test.state_of(id), TorrentState::Downloading);
+    assert!(lock(&test.engine.removed).is_empty());
 
     let started = Instant::now();
     test.engine.set(id, |status| {
@@ -2785,7 +2778,7 @@ fn seeds_dont_count_among_the_downloads_at_once_nor_for_the_close_question() {
 }
 
 #[test]
-fn a_seed_whose_files_went_missing_needs_attention_and_try_again_checks_them() {
+fn a_seed_whose_files_went_missing_is_files_missing_and_try_again_checks_them() {
     let test = Test::new();
     let started = Instant::now();
     let id = test.complete(UBUNTU, started);
@@ -2799,11 +2792,12 @@ fn a_seed_whose_files_went_missing_needs_attention_and_try_again_checks_them() {
     });
     test.torrents.tick(started + Duration::from_secs(1));
     let missing = test.torrent(id);
-    assert_eq!(missing.state, TorrentState::NeedsAttention);
+    assert_eq!(missing.state, TorrentState::FilesMissing);
     assert_eq!(
         missing.problem,
         Some(TorrentError::FilesMissing {
-            detail: "Holiday/notes.txt: The system cannot find the file specified.".to_owned()
+            detail: "Holiday/notes.txt: The system cannot find the file specified.".to_owned(),
+            seeding: true,
         })
     );
     assert!(lock(&test.engine.removed).contains(&(id, false)));
@@ -2826,7 +2820,8 @@ fn a_seed_whose_files_went_missing_needs_attention_and_try_again_checks_them() {
     assert_eq!(
         test.torrent(id).problem,
         Some(TorrentError::FilesMissing {
-            detail: "file too short (Holiday/notes.txt)".to_owned()
+            detail: "file too short (Holiday/notes.txt)".to_owned(),
+            seeding: true,
         })
     );
 }
@@ -4434,4 +4429,554 @@ fn one_complete_while_seeding_is_paused_waits_to_seed_even_through_a_restart() {
     reopened.set_seeding_paused(false).unwrap();
     assert_eq!(test.engine.started_ids(), [id, id]);
     assert!(lock(&test.engine.started)[1].upload_only);
+}
+
+#[test]
+fn restart_deletes_what_a_download_has_and_starts_it_again_from_nothing() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    assert!(
+        matches!(test.torrents.restart(id), Err(DownloadError::WrongState)),
+        "nothing to restart before it starts"
+    );
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |status| {
+        status.done = 6;
+        status.downloaded = 7;
+        status.uploaded = 2;
+    });
+    test.torrents.tick(Instant::now());
+    test.torrents.stop(id).unwrap();
+    test.torrents.resume(id).unwrap();
+    assert!(
+        lock(&test.engine.started)[1].resume_data.is_some(),
+        "resumed from what was kept"
+    );
+
+    test.torrents.restart(id).unwrap();
+    assert_eq!(
+        lock(&test.engine.removed).last(),
+        Some(&(id, true)),
+        "the engine deletes its files"
+    );
+    assert_eq!(
+        test.metadata_files(),
+        [format!("{UBUNTU}.torrent")],
+        "what was kept of it is forgotten"
+    );
+    let restarted = test.torrent(id);
+    assert_eq!(
+        restarted.state,
+        TorrentState::Downloading,
+        "back in line, and its turn came"
+    );
+    assert_eq!(
+        restarted.download_folder,
+        Some(test.torrent_folder().display().to_string())
+    );
+    let job = lock(&test.engine.started).last().cloned().unwrap();
+    assert_eq!(job.resume_data, None, "from nothing");
+    assert!(!job.upload_only);
+    let progress = restarted.progress.unwrap();
+    assert_eq!(
+        (progress.done, progress.downloaded, progress.uploaded),
+        (0, 0, 0),
+        "its counts start over"
+    );
+    assert_eq!(test.reopened().list()[0].state, TorrentState::Stopped);
+}
+
+#[test]
+fn restart_deletes_a_finished_torrents_files_and_records_it_again_once_complete() {
+    let test = Test::new();
+    test.dont_seed();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.complete_holiday(id, Instant::now());
+    assert_eq!(test.state_of(id), TorrentState::Finished);
+    wait_until("it's in the history", || {
+        test.torrent(id).last_download.is_some()
+    });
+
+    test.torrents.restart(id).unwrap();
+    let deleted = lock(&test.engine.deleted).clone();
+    assert_eq!(deleted.len(), 1, "{deleted:?}");
+    assert_eq!(deleted[0].folder, test.torrent_folder());
+    let restarted = test.torrent(id);
+    assert_eq!(restarted.state, TorrentState::Downloading);
+    assert_eq!(restarted.finished_at, None);
+    assert_eq!(lock(&test.engine.started).len(), 2);
+
+    let downloads = || {
+        test.history
+            .page(&HistoryQuery::default(), 0, 10)
+            .unwrap()
+            .videos
+            .iter()
+            .map(|video| video.download_count)
+            .sum::<u32>()
+    };
+    assert_eq!(downloads(), 1);
+    test.complete_holiday(id, Instant::now());
+    assert_eq!(test.state_of(id), TorrentState::Finished);
+    wait_until("its second download is in the history", || downloads() == 2);
+}
+
+#[test]
+fn restart_while_a_torrent_moves_deletes_its_files_in_both_folders() {
+    let test = Test::new();
+    let (apart, folder) = test.download_apart();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    // Only one of its files is there: the move stops partway.
+    std::fs::create_dir_all(apart.join("Holiday")).unwrap();
+    std::fs::write(apart.join("Holiday").join("notes.txt"), b"notes").unwrap();
+    test.complete_holiday(id, Instant::now());
+    test.wait_for_state(id, TorrentState::NeedsAttention);
+
+    test.torrents.restart(id).unwrap();
+    let folders: Vec<PathBuf> = lock(&test.engine.deleted)
+        .iter()
+        .map(|job| job.folder.clone())
+        .collect();
+    assert_eq!(folders, [folder.clone(), apart.clone()]);
+    let restarted = test.torrent(id);
+    assert_eq!(restarted.problem, None);
+    assert_eq!(restarted.download_folder, Some(apart.display().to_string()));
+    assert_eq!(restarted.move_to, Some(folder.display().to_string()));
+
+    // Paused before its move, and out of the engine (the app started again): nothing of it is in its own folder yet,
+    // so only the folder apart is deleted.
+    test.torrents.stop(id).unwrap();
+    let reopened = test.reopened();
+    lock(&test.engine.deleted).clear();
+    reopened.restart(id).unwrap();
+    let folders: Vec<PathBuf> = lock(&test.engine.deleted)
+        .iter()
+        .map(|job| job.folder.clone())
+        .collect();
+    assert_eq!(folders, [apart]);
+}
+
+impl Test {
+    /// Unfinished torrents straight into their folders, in a download folder of the test's own: its "Torrent" folder.
+    fn download_here(&self) -> PathBuf {
+        let downloads = self.folder.path().join("downloads");
+        self.settings
+            .update(|settings| settings.downloads.folder = Some(downloads.display().to_string()))
+            .unwrap();
+        downloads.join("Torrent")
+    }
+
+    /// The holiday torrent started, its files written in its folder and complete: its ID.
+    fn finished_holiday(&self, hash: &str) -> (i64, PathBuf) {
+        let folder = self.download_here();
+        let id = self.ready(hash);
+        self.torrents.start(id).unwrap();
+        self.write_holiday(&folder);
+        self.complete_holiday(id, Instant::now());
+        self.recorded(id);
+        (id, folder)
+    }
+
+    /// Waits until a torrent complete is in the history, and done with.
+    fn recorded(&self, id: i64) {
+        wait_until("it's in the history", || {
+            self.torrent(id).last_download.is_some()
+                && !lock(&self.torrents.state).finishing.contains_key(&id)
+        });
+    }
+
+    /// The paths the history has for a torrent's download, its first file's first.
+    fn history_paths(&self) -> Vec<String> {
+        let connection = self.database.lock();
+        let mut paths: Vec<String> = connection
+            .prepare("SELECT file_path FROM downloads")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let mut files: Vec<String> = connection
+            .prepare("SELECT file_path FROM download_files ORDER BY position")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        paths.append(&mut files);
+        paths
+    }
+}
+
+#[test]
+fn files_gone_from_a_finished_torrent_make_it_files_missing_and_it_isnt_looked_at_again() {
+    let test = Test::new();
+    test.dont_seed();
+    let (id, folder) = test.finished_holiday(UBUNTU);
+    test.torrents.look_for_missing_files();
+    assert_eq!(
+        test.state_of(id),
+        TorrentState::Finished,
+        "nothing is missing"
+    );
+
+    std::fs::remove_file(folder.join("Holiday").join("notes.txt")).unwrap();
+    std::fs::write(
+        folder.join("Holiday").join("photos").join("beach.jpg"),
+        b"beach",
+    )
+    .unwrap();
+    test.torrents.look_for_missing_files();
+    let missing = test.torrent(id);
+    assert_eq!(missing.state, TorrentState::FilesMissing);
+    assert_eq!(
+        missing.problem,
+        Some(TorrentError::FilesMissing {
+            detail: "Holiday/notes.txt and 1 other file".to_owned(),
+            seeding: false,
+        })
+    );
+
+    // Put back, it isn't looked at again: Locate Files… takes it back.
+    test.write_holiday(&folder);
+    test.torrents.look_for_missing_files();
+    assert_eq!(test.state_of(id), TorrentState::FilesMissing);
+    test.torrents
+        .locate(id, &folder.display().to_string())
+        .unwrap();
+    let found = test.torrent(id);
+    assert_eq!(found.state, TorrentState::Finished);
+    assert_eq!(found.problem, None);
+    assert_eq!(found.download_folder, Some(folder.display().to_string()));
+}
+
+#[test]
+fn locate_files_takes_the_folder_they_moved_to_and_the_history_follows() {
+    let test = Test::new();
+    test.dont_seed();
+    let (id, folder) = test.finished_holiday(UBUNTU);
+    let elsewhere = test.folder.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::rename(folder.join("Holiday"), elsewhere.join("Holiday")).unwrap();
+    test.torrents.look_for_missing_files();
+    assert_eq!(test.state_of(id), TorrentState::FilesMissing);
+
+    // A folder without them is refused, and nothing changes.
+    let empty = test.folder.path().join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let refused = test.torrents.locate(id, &empty.display().to_string());
+    assert!(
+        matches!(
+            refused,
+            Err(DownloadError::Torrent {
+                error: TorrentError::NotLocated { .. }
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(test.state_of(id), TorrentState::FilesMissing);
+
+    // The torrent's own folder picked rather than the one holding it: its parent is taken.
+    test.torrents
+        .locate(id, &elsewhere.join("Holiday").display().to_string())
+        .unwrap();
+    let found = test.torrent(id);
+    assert_eq!(found.state, TorrentState::Finished);
+    assert_eq!(found.download_folder, Some(elsewhere.display().to_string()));
+    let paths = test.history_paths();
+    assert!(!paths.is_empty());
+    for path in paths {
+        assert!(
+            Path::new(&path).starts_with(elsewhere.join("Holiday")),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_seed_whose_files_went_leaves_the_engine_and_seeds_again_once_located() {
+    let test = Test::new();
+    let folder = test.download_here();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.write_holiday(&folder);
+    test.complete_holiday(id, Instant::now());
+    assert_eq!(test.state_of(id), TorrentState::Seeding);
+    test.recorded(id);
+    let started = lock(&test.engine.started).len();
+
+    std::fs::remove_dir_all(folder.join("Holiday")).unwrap();
+    test.torrents.look_for_missing_files();
+    let missing = test.torrent(id);
+    assert_eq!(missing.state, TorrentState::FilesMissing);
+    assert!(matches!(
+        missing.problem,
+        Some(TorrentError::FilesMissing { seeding: true, .. })
+    ));
+    assert!(lock(&test.engine.removed).contains(&(id, false)));
+    assert_eq!(test.torrents.running_count(), 0);
+
+    test.write_holiday(&folder);
+    test.torrents
+        .locate(id, &folder.display().to_string())
+        .unwrap();
+    assert_eq!(test.state_of(id), TorrentState::Seeding);
+    let jobs = lock(&test.engine.started).clone();
+    assert_eq!(jobs.len(), started + 1);
+    let job = jobs.last().unwrap();
+    assert!(job.upload_only);
+    assert_eq!(job.resume_data, None, "its files are checked first");
+}
+
+#[test]
+fn files_gone_from_a_paused_download_need_attention_and_try_again_goes_on() {
+    let test = Test::new();
+    let folder = test.download_here();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |status| {
+        status.phase = EnginePhase::Downloading;
+        status.done = 5;
+    });
+    test.torrents.tick(Instant::now());
+    test.torrents.stop(id).unwrap();
+    // Nothing downloaded is there yet, and it had some: the whole of it went.
+    test.torrents.look_for_missing_files();
+    assert_eq!(test.state_of(id), TorrentState::NeedsAttention);
+    assert!(matches!(
+        test.torrent(id).problem,
+        Some(TorrentError::FilesGone { .. })
+    ));
+    test.torrents.try_again(id).unwrap();
+    assert_eq!(test.state_of(id), TorrentState::Downloading);
+    test.torrents.stop(id).unwrap();
+
+    // A file seen there before, gone.
+    std::fs::create_dir_all(folder.join("Holiday")).unwrap();
+    std::fs::write(folder.join("Holiday").join("notes.txt"), b"not").unwrap();
+    test.torrents.look_for_missing_files();
+    assert_eq!(
+        test.state_of(id),
+        TorrentState::Stopped,
+        "a file half there"
+    );
+    std::fs::remove_file(folder.join("Holiday").join("notes.txt")).unwrap();
+    test.torrents.look_for_missing_files();
+    let gone = test.torrent(id);
+    assert_eq!(gone.state, TorrentState::NeedsAttention);
+    assert_eq!(
+        gone.problem,
+        Some(TorrentError::FilesGone {
+            folder: folder.display().to_string(),
+            detail: "Holiday/notes.txt".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn a_finished_torrents_files_move_to_the_folder_picked_with_what_was_unpacked_there() {
+    let test = Test::new();
+    test.dont_seed();
+    let (id, folder) = test.finished_holiday(UBUNTU);
+    std::fs::write(
+        folder.join("Holiday").join("unpacked.txt"),
+        b"out of an archive",
+    )
+    .unwrap();
+    let elsewhere = test.folder.path().join("elsewhere");
+
+    test.torrents
+        .set_folder(id, Some(elsewhere.display().to_string()))
+        .unwrap();
+    let moved = test.wait_for_state(id, TorrentState::Finished);
+    assert_eq!(moved.download_folder, Some(elsewhere.display().to_string()));
+    assert_eq!(moved.move_to, None);
+    assert_eq!(
+        std::fs::read(elsewhere.join("Holiday").join("notes.txt")).unwrap(),
+        b"notes"
+    );
+    assert!(
+        elsewhere
+            .join("Holiday")
+            .join("photos")
+            .join("beach.jpg")
+            .exists()
+    );
+    assert!(elsewhere.join("Holiday").join("unpacked.txt").exists());
+    assert!(
+        !folder.join("Holiday").exists(),
+        "its folder left nothing behind"
+    );
+    for path in test.history_paths() {
+        assert!(
+            Path::new(&path).starts_with(elsewhere.join("Holiday")),
+            "{path}"
+        );
+    }
+    let downloads: u32 = test
+        .history
+        .page(&HistoryQuery::default(), 0, 10)
+        .unwrap()
+        .videos
+        .iter()
+        .map(|video| video.download_count)
+        .sum();
+    assert_eq!(downloads, 1, "a move isn't recorded again");
+}
+
+#[test]
+fn a_seed_moved_elsewhere_leaves_the_engine_and_seeds_again_from_there() {
+    let test = Test::new();
+    let folder = test.download_here();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.write_holiday(&folder);
+    test.complete_holiday(id, Instant::now());
+    assert_eq!(test.state_of(id), TorrentState::Seeding);
+    test.recorded(id);
+    let elsewhere = test.folder.path().join("elsewhere");
+
+    test.torrents
+        .set_folder(id, Some(elsewhere.display().to_string()))
+        .unwrap();
+    assert!(lock(&test.engine.removed).contains(&(id, false)));
+    let seeding = test.wait_for_state(id, TorrentState::Seeding);
+    assert_eq!(
+        seeding.download_folder,
+        Some(elsewhere.display().to_string())
+    );
+    let job = lock(&test.engine.started).last().cloned().unwrap();
+    assert_eq!(job.folder, elsewhere);
+    assert!(job.upload_only);
+    assert!(job.resume_data.is_some(), "its files aren't checked again");
+}
+
+#[test]
+fn a_paused_download_moves_what_it_has_and_stays_paused() {
+    let test = Test::new();
+    let folder = test.download_here();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.torrents.stop(id).unwrap();
+    std::fs::create_dir_all(folder.join("Holiday")).unwrap();
+    std::fs::write(folder.join("Holiday").join("notes.txt"), b"not").unwrap();
+    let elsewhere = test.folder.path().join("elsewhere");
+
+    test.torrents
+        .set_folder(id, Some(elsewhere.display().to_string()))
+        .unwrap();
+    let moved = test.wait_for_state(id, TorrentState::Stopped);
+    assert_eq!(moved.download_folder, Some(elsewhere.display().to_string()));
+    assert_eq!(
+        std::fs::read(elsewhere.join("Holiday").join("notes.txt")).unwrap(),
+        b"not"
+    );
+    test.torrents.resume(id).unwrap();
+    let job = lock(&test.engine.started).last().cloned().unwrap();
+    assert_eq!(job.folder, elsewhere);
+}
+
+#[test]
+fn a_download_moved_while_it_runs_goes_back_in_line_from_the_new_folder() {
+    let test = Test::new();
+    let folder = test.download_here();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |status| {
+        status.phase = EnginePhase::Downloading;
+        status.done = 3;
+    });
+    test.torrents.tick(Instant::now());
+    std::fs::create_dir_all(folder.join("Holiday")).unwrap();
+    std::fs::write(folder.join("Holiday").join("notes.txt"), b"not").unwrap();
+    let elsewhere = test.folder.path().join("elsewhere");
+
+    test.torrents
+        .set_folder(id, Some(elsewhere.display().to_string()))
+        .unwrap();
+    wait_until("it runs again", || {
+        lock(&test.engine.started)
+            .last()
+            .is_some_and(|job| job.folder == elsewhere)
+    });
+    let running = test.torrent(id);
+    assert_eq!(
+        running.download_folder,
+        Some(elsewhere.display().to_string())
+    );
+    assert!(elsewhere.join("Holiday").join("notes.txt").exists());
+}
+
+#[test]
+fn a_download_apart_only_changes_where_it_moves_once_complete() {
+    let test = Test::new();
+    let (apart, _) = test.download_apart();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    let elsewhere = test.folder.path().join("elsewhere");
+    test.torrents
+        .set_folder(id, Some(elsewhere.display().to_string()))
+        .unwrap();
+    let torrent = test.torrent(id);
+    assert_eq!(torrent.state, TorrentState::Downloading);
+    assert_eq!(torrent.download_folder, Some(apart.display().to_string()));
+    assert_eq!(torrent.move_to, Some(elsewhere.display().to_string()));
+    assert!(!lock(&test.engine.removed).contains(&(id, false)));
+}
+
+#[test]
+fn a_name_taken_or_a_folder_inside_its_own_stops_the_move_before_anything_moves() {
+    let test = Test::new();
+    test.dont_seed();
+    let (id, folder) = test.finished_holiday(UBUNTU);
+    let elsewhere = test.folder.path().join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join("Holiday")).unwrap();
+    let taken = test
+        .torrents
+        .set_folder(id, Some(elsewhere.display().to_string()));
+    assert!(
+        matches!(
+            taken,
+            Err(DownloadError::Torrent {
+                error: TorrentError::NameTaken { .. }
+            })
+        ),
+        "{taken:?}"
+    );
+    let inside = folder.join("Holiday").join("photos");
+    let refused = test
+        .torrents
+        .set_folder(id, Some(inside.display().to_string()));
+    assert!(
+        matches!(
+            refused,
+            Err(DownloadError::Torrent {
+                error: TorrentError::InsideItself { .. }
+            })
+        ),
+        "{refused:?}"
+    );
+    let torrent = test.torrent(id);
+    assert_eq!(torrent.state, TorrentState::Finished);
+    assert_eq!(torrent.download_folder, Some(folder.display().to_string()));
+    assert!(folder.join("Holiday").join("notes.txt").exists());
+}
+
+#[test]
+fn files_missing_can_be_restarted_and_isnt_moved() {
+    let test = Test::new();
+    test.dont_seed();
+    let (id, folder) = test.finished_holiday(UBUNTU);
+    std::fs::remove_dir_all(folder.join("Holiday")).unwrap();
+    test.torrents.look_for_missing_files();
+    assert_eq!(test.state_of(id), TorrentState::FilesMissing);
+    let elsewhere = test.folder.path().join("elsewhere");
+    assert!(matches!(
+        test.torrents
+            .set_folder(id, Some(elsewhere.display().to_string())),
+        Err(DownloadError::WrongState)
+    ));
+    test.torrents.restart(id).unwrap();
+    assert_eq!(test.state_of(id), TorrentState::Downloading);
 }

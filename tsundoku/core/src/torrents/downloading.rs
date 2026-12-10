@@ -27,9 +27,9 @@ use ts_rs::TS;
 
 use super::seeding::{self, SeedingTarget};
 use super::{
-    Contents, EnginePhase, EnginePiece, EngineSettings, EngineStatus, Entry, NetworkStatus,
-    PeerStatus, TorrentError, TorrentJob, TorrentState, Torrents, TrackerAnswer, TrackerStatus,
-    find, milliseconds_since_epoch, proxy, seconds_since_epoch, shown_name,
+    Contents, Deletion, EnginePhase, EnginePiece, EngineSettings, EngineStatus, Entry,
+    NetworkStatus, PeerStatus, TorrentError, TorrentJob, TorrentState, Torrents, TrackerAnswer,
+    TrackerStatus, find, milliseconds_since_epoch, proxy, seconds_since_epoch, shown_name,
 };
 use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, Hold};
@@ -438,15 +438,7 @@ impl Torrents {
             if !entry.files.iter().flatten().any(|file| file.picked) {
                 return Err(DownloadError::NothingPicked);
             }
-            let folder = match &entry.folder {
-                Some(folder) => folder.clone(),
-                None => {
-                    let video = super::video_of(entry).ok_or(DownloadError::WrongState)?;
-                    self.destination(&video, entry.rule_id.as_deref()).folder
-                }
-            };
-            // Into a folder apart until complete, as Settings → Torrents says, then moved into its own.
-            let (download_folder, move_to) = self.unfinished_for(id, &folder);
+            let (download_folder, move_to) = self.placed(entry)?;
             debug_log::write(
                 Area::Torrents,
                 format_args!(
@@ -469,6 +461,156 @@ impl Torrents {
         self.schedule();
         self.notify();
         Ok(())
+    }
+
+    /// Where a torrent starting now downloads: the folder picked for it, else the one the rules give it now, or a
+    /// folder apart until complete as Settings → Torrents says (`moving`), with the folder it moves into then.
+    fn placed(&self, entry: &Entry) -> Result<(String, Option<String>), DownloadError> {
+        let folder = self.wanted_folder(entry)?;
+        // Into a folder apart until complete, as Settings → Torrents says, then moved into its own.
+        Ok(self.unfinished_for(entry.id, &folder))
+    }
+
+    /// A torrent's own folder: the one picked for it, else the one the rules give it now.
+    pub(super) fn wanted_folder(&self, entry: &Entry) -> Result<String, DownloadError> {
+        Ok(match &entry.folder {
+            Some(folder) => folder.clone(),
+            None => {
+                let video = super::video_of(entry).ok_or(DownloadError::WrongState)?;
+                self.destination(&video, entry.rule_id.as_deref()).folder
+            }
+        })
+    }
+
+    /// Restart, for a torrent started (waiting, downloading, paused, moving, seeding, finished, or needing attention
+    /// once started): what it downloaded is deleted, in the folder apart and in its own, what was kept of it (its resume
+    /// data, its counts, how long it seeded) is forgotten, and it goes back in line as if Start had just been pressed,
+    /// into the folder picked for it or the one the rules give it now. Its history entry stays, since it was downloaded,
+    /// and the next one is recorded once it's complete again. Returns once its files are deleted; when they can't all
+    /// be, it's left paused, with nothing kept, so Resume downloads again what's gone, and the error says why.
+    pub fn restart(&self, id: i64) -> Result<(), DownloadError> {
+        let mut deletions = Vec::new();
+        {
+            let mut state = lock(&self.state);
+            if state.closed {
+                return Err(DownloadError::WrongState);
+            }
+            let index = state
+                .entries
+                .iter()
+                .position(|entry| entry.id == id)
+                .ok_or(DownloadError::NotFound)?;
+            let entry = &state.entries[index];
+            if entry.download_folder.is_none()
+                || matches!(
+                    entry.state,
+                    TorrentState::GettingFileList | TorrentState::Ready
+                )
+            {
+                return Err(DownloadError::WrongState);
+            }
+            let (download_folder, move_to) = self.placed(entry)?;
+            // Its files stop moving, and its archives unpacking: they're about to go.
+            if let Some(mover) = state.moving.remove(&id) {
+                mover.cancel();
+            }
+            if let Some(finishing) = state.finishing.get(&id) {
+                finishing.cancel();
+            }
+            if state.in_engine.remove(&id) {
+                deletions.push(Deletion::InEngine(id));
+            } else if let Ok(job) = self.job_for(&state.entries[index]) {
+                // Moving, or stopped partway through a move: those already in its own folder too. Before it moves,
+                // nothing of it is there.
+                let entry = &state.entries[index];
+                let moved_some = entry.state == TorrentState::Moving
+                    || matches!(entry.problem, Some(TorrentError::MoveFailed { .. }));
+                if let Some(folder) = entry.move_to.as_ref().filter(|_| moved_some) {
+                    deletions.push(Deletion::Left(TorrentJob {
+                        folder: PathBuf::from(folder),
+                        ..job.clone()
+                    }));
+                }
+                deletions.push(Deletion::Left(job));
+            }
+            state.live.remove(&id);
+            state.holds.remove(&id);
+            state.unpack_problems.remove(&id);
+            state.files_changed.remove(&id);
+            state.resume_kept.remove(&id);
+            state.present_files.remove(&id);
+            // Started again once its files are gone (`schedule` passes it by meanwhile).
+            state.restarting.insert(id);
+            let entry = &mut state.entries[index];
+            if let Some(hash) = entry.hash() {
+                self.store.forget_resume_data(hash);
+            }
+            debug_log::write(
+                Area::Torrents,
+                format_args!(
+                    "#{id} {} restarted from zero: its files deleted, then into {download_folder}{}",
+                    shown_name(entry),
+                    match &move_to {
+                        Some(folder) => format!(", to move into {folder} once complete"),
+                        None => String::new(),
+                    }
+                ),
+            );
+            entry.download_folder = Some(download_folder);
+            entry.move_to = move_to;
+            entry.moving_then = None;
+            entry.state = TorrentState::Waiting;
+            entry.queued_at = Some(milliseconds_since_epoch());
+            entry.problem = None;
+            entry.start_when_read = false;
+            entry.done = 0;
+            entry.downloaded = 0;
+            entry.uploaded = 0;
+            entry.finished_at = None;
+            entry.history_id = None;
+            entry.seeding_ms = 0;
+            entry.seed_past_target = false;
+            if let Err(error) = self.store.update(entry) {
+                state.restarting.remove(&id);
+                return Err(error);
+            }
+        }
+        self.notify();
+        // Outside the lock: deleting waits until the files are gone.
+        let mut first_error = None;
+        for deletion in deletions {
+            let deleted = match &deletion {
+                Deletion::InEngine(id) => self.engine.remove(*id, true),
+                Deletion::Left(job) => self.engine.delete_files(job),
+            };
+            if let Err(error) = deleted {
+                debug_log::write(
+                    Area::Torrents,
+                    format_args!("#{id}: couldn't delete a restarted torrent's files: {error}"),
+                );
+                first_error.get_or_insert(DownloadError::Torrent {
+                    error: TorrentError::FilesNotDeleted {
+                        detail: error.to_string(),
+                    },
+                });
+            }
+        }
+        {
+            let mut state = lock(&self.state);
+            state.restarting.remove(&id);
+            // What's left is checked when it's resumed, and what's gone downloaded again.
+            if first_error.is_some()
+                && let Ok(entry) = find(&mut state.entries, id)
+                && entry.state == TorrentState::Waiting
+            {
+                entry.state = TorrentState::Stopped;
+                entry.queued_at = None;
+                let _ = self.store.update(entry);
+            }
+        }
+        self.schedule();
+        self.notify();
+        first_error.map_or(Ok(()), Err)
     }
 
     /// Stop, for a torrent running or waiting in line: it's paused, keeping what it downloaded and its resume data, and
@@ -894,7 +1036,7 @@ impl Torrents {
 
     /// Asks the engine how its torrents are, at `now`: their progress goes to the listener; a download complete is
     /// recorded at once and seeds, or leaves the engine Finished when Settings → Torrents says not to seed; a seed whose
-    /// stop rule is met leaves it Finished, and one whose files went missing needs attention; one stopped on an error or
+    /// stop rule is met leaves it Finished, and one whose files went missing is Files Missing; one stopped on an error or
     /// refused by its trackers needs attention; and the line moves on. The following thread calls it every second; tests
     /// call it with the time they want.
     pub fn tick(&self, now: Instant) {
@@ -996,14 +1138,18 @@ impl Torrents {
                             leaving.push(entry.id);
                         }
                         seeding::Seeds::FilesMissing(error) => {
+                            // Files Missing, just above Finished: mostly the user's own doing.
                             self.engine.pause(entry.id);
-                            entry.state = TorrentState::NeedsAttention;
+                            entry.state = TorrentState::FilesMissing;
                             entry.seed_past_target = false;
                             // The engine's error, else what changed when it checked them.
                             let detail = error
                                 .or_else(|| files_changed.get(&entry.id).cloned())
                                 .unwrap_or_else(|| "some of its pieces are missing".to_owned());
-                            entry.problem = Some(TorrentError::FilesMissing { detail });
+                            entry.problem = Some(TorrentError::FilesMissing {
+                                detail,
+                                seeding: true,
+                            });
                             missing.push(entry.id);
                         }
                     }
@@ -1073,6 +1219,8 @@ impl Torrents {
                             match (&entry.state, &entry.problem) {
                                 (TorrentState::NeedsAttention, Some(problem)) =>
                                     format!("needs attention, {problem}"),
+                                (TorrentState::FilesMissing, Some(problem)) =>
+                                    format!("Files Missing, no longer seeding: {problem}"),
                                 (TorrentState::Seeding, _) if seeding_paused => format!(
                                     "complete, {} downloaded, {} uploaded: it seeds once seeding is resumed",
                                     entry.downloaded, entry.uploaded
@@ -1216,7 +1364,9 @@ impl Torrents {
             let mut line: Vec<(i64, i64)> = state
                 .entries
                 .iter()
-                .filter(|entry| entry.state == TorrentState::Waiting)
+                .filter(|entry| {
+                    entry.state == TorrentState::Waiting && !state.restarting.contains(&entry.id)
+                })
                 .map(|entry| (entry.queued_at.unwrap_or(0), entry.id))
                 .collect();
             line.sort_unstable();

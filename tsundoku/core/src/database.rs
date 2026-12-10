@@ -289,6 +289,11 @@ const MIGRATIONS: &[&str] = &[
     // complete, while `download_folder` is where they are until then. `state` gains "moving", which moves on at the next
     // start.
     "ALTER TABLE torrents ADD COLUMN move_to TEXT;",
+    // 33: a started torrent's files move to another folder of its own (Apply a Rule… or Choose Folder… once started,
+    // torrents/moving.rs): `moving_then` the state it goes back to once they're there ("waiting", "stopped", "seeding",
+    // "finished" or "attention"), NULL for a move out of the folder apart once complete. `state` gains "missing", a
+    // torrent whose files went missing once complete (torrents/missing.rs).
+    "ALTER TABLE torrents ADD COLUMN moving_then TEXT;",
 ];
 
 pub struct Database {

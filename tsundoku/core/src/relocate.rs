@@ -51,6 +51,26 @@ fn same_component(first: &Component, second: &Component) -> bool {
     first.as_os_str().eq_ignore_ascii_case(second.as_os_str())
 }
 
+/// Where `file` is once what's in `from` moved to `to`: `None` when it isn't inside `from`. Letter case aside, as
+/// Windows compares paths.
+pub fn moved_within(file: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    let mut parts = file.components();
+    for part in from.components() {
+        if matches!(part, Component::CurDir) {
+            continue;
+        }
+        if !same_component(&part, &parts.next()?) {
+            return None;
+        }
+    }
+    let rest = parts.as_path();
+    Some(if rest.as_os_str().is_empty() {
+        to.to_path_buf()
+    } else {
+        to.join(rest)
+    })
+}
+
 /// Where `file` goes when what's in `from` moves to `to`.
 pub fn destination_of(file: &Path, from: &Path, to: &Path) -> PathBuf {
     match file.strip_prefix(from) {

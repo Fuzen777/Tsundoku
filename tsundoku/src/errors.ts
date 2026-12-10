@@ -366,6 +366,14 @@ export function describeTorrentError(error: TorrentError): ErrorDescription {
       return { message: text.filesNotDeleted, detail: error.detail }
     case "filesMissing":
       return { message: text.filesMissing, detail: error.detail }
+    case "filesGone":
+      return { message: text.filesGone(error.folder), detail: error.detail }
+    case "notLocated":
+      return { message: text.notLocated(error.folder), detail: error.detail }
+    case "nameTaken":
+      return { message: text.nameTaken(error.path) }
+    case "insideItself":
+      return { message: text.insideItself(error.folder) }
     case "moveFailed":
       return { message: text.moveFailed(error.folder), detail: error.detail }
   }

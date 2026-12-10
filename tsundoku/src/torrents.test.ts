@@ -7,6 +7,10 @@ import {
   addedMessage,
   addedTogether,
   dhtOn,
+  TORRENT_FILTERS,
+  canLocateFiles,
+  canMoveFiles,
+  canRestart,
   canResumeSeeding,
   canStop,
   canTryAgain,
@@ -323,14 +327,58 @@ describe("a started torrent's row", () => {
     expect(torrentSlots(seeding, progress({ checked: 0.3 })).percent).toBe("30%")
   })
 
-  it("says its files changed, unless it stopped seeding because they're missing", () => {
+  it("says its files changed, unless they're found missing", () => {
     const changed = "notes.txt: another size than it had"
     expect(filesChangedNotice(started("downloading", { filesChanged: changed }))).toBe(changed)
     expect(
       filesChangedNotice(
-        started("needsAttention", { filesChanged: changed, problem: { kind: "filesMissing", detail: changed } }),
+        started("filesMissing", {
+          filesChanged: changed,
+          problem: { kind: "filesMissing", detail: changed, seeding: true },
+        }),
       ),
     ).toBeNull()
+    expect(
+      filesChangedNotice(
+        started("needsAttention", {
+          filesChanged: changed,
+          problem: { kind: "filesGone", folder: "D:\\Torrents", detail: "notes.txt" },
+        }),
+      ),
+    ).toBeNull()
+  })
+
+  it("says Files Missing, offers Locate Files… and Restart, and files it just above Finished", () => {
+    const missing = started("filesMissing", { problem: { kind: "filesMissing", detail: "gone", seeding: false } })
+    expect(torrentStage(missing, progress())).toBe(strings.torrents.stages.filesMissing)
+    expect(fitsFilter(missing, null, "filesMissing")).toBe(true)
+    expect(fitsFilter(missing, null, "needsAttention")).toBe(false)
+    expect(fitsFilter(missing, null, "finished")).toBe(false)
+    expect(TORRENT_FILTERS.indexOf("filesMissing")).toBe(TORRENT_FILTERS.indexOf("finished") - 1)
+    expect(canLocateFiles(missing)).toBe(true)
+    expect(canRestart(missing)).toBe(true)
+    expect(canTryAgain(missing), "Locate Files… or Restart").toBe(false)
+    expect(canMoveFiles(missing), "Locate Files… first").toBe(false)
+    const gone = started("needsAttention", { problem: { kind: "filesGone", folder: "D:\\T", detail: "a.txt" } })
+    expect(canLocateFiles(gone)).toBe(true)
+    expect(canTryAgain(gone)).toBe(true)
+    expect(canMoveFiles(gone)).toBe(false)
+    expect(canLocateFiles(started("finished"))).toBe(false)
+  })
+
+  it("moves a started torrent's files unless they move, unpack, went missing or failed to move", () => {
+    for (const state of ["waiting", "checking", "downloading", "stopped", "seeding", "finished"] as const) {
+      expect(canMoveFiles(started(state)), state).toBe(true)
+    }
+    expect(canMoveFiles(torrent({ state: "ready" })), "before Start, the destination line picks it").toBe(false)
+    expect(canMoveFiles(started("moving"))).toBe(false)
+    expect(canMoveFiles(started("finished", { unpacking: true }))).toBe(false)
+    expect(canMoveFiles(started("needsAttention", { problem: { kind: "download", detail: "disk full" } }))).toBe(true)
+    expect(
+      canMoveFiles(started("needsAttention", { problem: { kind: "moveFailed", folder: "D:\\T", detail: "in use" } })),
+    ).toBe(false)
+    expect(canRestart(started("moving"))).toBe(true)
+    expect(canRestart(torrent({ state: "ready" }))).toBe(false)
   })
 
   it("offers Stop Seeding while it seeds, and Resume Seeding once finished", () => {
@@ -340,7 +388,9 @@ describe("a started torrent's row", () => {
     expect(canStop(started("seeding")), "Stop Seeding, not Pause").toBe(false)
     expect(torrentRuns(started("seeding")), "the close question doesn't ask").toBe(false)
     expect(torrentStreams(started("seeding"))).toBe(true)
-    expect(canTryAgain(started("needsAttention", { problem: { kind: "filesMissing", detail: "gone" } }))).toBe(true)
+    expect(
+      canTryAgain(started("needsAttention", { problem: { kind: "filesMissing", detail: "gone", seeding: true } })),
+    ).toBe(true)
   })
 
   it("fills its bar with what's done, or checked while checking", () => {
@@ -432,6 +482,7 @@ describe("the filters", () => {
       active: 2,
       stalled: 1,
       stopped: 1,
+      filesMissing: 0,
       finished: 1,
       needsAttention: 2,
     })

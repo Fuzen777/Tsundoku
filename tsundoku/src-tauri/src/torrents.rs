@@ -257,22 +257,45 @@ pub fn set_torrent_shared_files(
     torrents.set_shared_files(id, &picked)
 }
 
-/// Picks a torrent's folder, or `None` for the one the rules give.
+/// Picks a torrent's folder, or `None` for the one the rules give. Once started, its files move there, the engine
+/// waited for off the window's thread.
 #[tauri::command]
-pub fn set_torrent_folder(
+pub async fn set_torrent_folder(
     torrents: TorrentList<'_>,
     id: i64,
     folder: Option<String>,
 ) -> Result<(), DownloadError> {
-    torrents.set_folder(id, folder)
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || torrents.set_folder(id, folder)).await
 }
 
-/// Picks the rule that decides first what it sets for a torrent, by its ID, or `None` for the rules as usual.
+/// Picks the rule that decides first what it sets for a torrent, by its ID, or `None` for the rules as usual. Once
+/// started, its files move to the folder that gives it.
 #[tauri::command]
-pub fn set_torrent_rule(
+pub async fn set_torrent_rule(
     torrents: TorrentList<'_>,
     id: i64,
     rule_id: Option<String>,
 ) -> Result<(), DownloadError> {
-    torrents.set_rule(id, rule_id)
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || torrents.set_rule(id, rule_id)).await
+}
+
+/// Restart, for a torrent started: what it downloaded is deleted and it downloads again from the start. Returns once
+/// its files are deleted.
+#[tauri::command]
+pub async fn restart_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || torrents.restart(id)).await
+}
+
+/// Locate Files…, for a torrent whose files went missing: the folder they're in now, looked at before it's taken.
+#[tauri::command]
+pub async fn locate_torrent_files(
+    torrents: TorrentList<'_>,
+    id: i64,
+    folder: String,
+) -> Result<(), DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || torrents.locate(id, &folder)).await
 }

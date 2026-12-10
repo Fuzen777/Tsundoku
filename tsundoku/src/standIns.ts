@@ -1338,6 +1338,12 @@ export const standIns = {
         health: "good",
       }),
     }),
+    startedTorrentStandIn(17, "7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d", "Lecture Notes 2025.pdf", 48_000_000, {
+      state: "filesMissing",
+      progress: torrentProgressStandIn(17, 48_000_000, 48_000_000, { uploaded: 12_000_000 }),
+      finishedAt: Math.floor(Date.now() / 1000) - 86_400,
+      problem: { kind: "filesMissing", detail: "Lecture Notes 2025.pdf", seeding: false },
+    }),
     startedTorrentStandIn(15, "5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b", "Members Only Pack.rar", 3_200_000_000, {
       state: "needsAttention",
       progress: torrentProgressStandIn(15, 0, 3_200_000_000),

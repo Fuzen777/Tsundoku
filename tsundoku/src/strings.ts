@@ -291,6 +291,19 @@ export const strings = {
     stopSeeding: "Stop Seeding",
     resumeSeeding: "Resume Seeding",
     moreActions: "More Actions",
+    /** Restart: what it downloaded is deleted, and it downloads again from the start, after a confirmation. */
+    restart: "Restart",
+    restartTitle: "Restart This Torrent?",
+    restartMessage: (name: string, folder: string) =>
+      `What ${name} downloaded into ${folder} is deleted, and it downloads again from the start. This can't be undone.`,
+    restartConfirm: "Delete and Restart",
+    /** Locate Files…: the folder its missing files are in now, picked in Windows' dialog. */
+    locateFiles: "Locate Files…",
+    locateFilesTitle: "Where Are This Torrent's Files Now?",
+    /** Moving a started torrent's files: Choose Folder… and Apply a Rule… as before it starts, its files following. */
+    moveTitle: "Move This Torrent's Files To",
+    /** While it downloads apart (Settings → Torrents → Unfinished Torrents), where its files go once complete. */
+    movesOnceComplete: (folder: string) => `Moves to ${folder} once complete`,
     /** Copy: a torrent's Copy submenu in its right-click menu, and the Copy button on its row and in the details panel,
      * which opens the same list; a file's, a tracker's and a peer's right-click menus in the details panel. Each with
      * what the toast says once copied, or once copying failed (copyLink.ts). */
@@ -334,6 +347,7 @@ export const strings = {
       active: "Active",
       stalled: "Stalled",
       stopped: "Paused",
+      filesMissing: "Files Missing",
       finished: "Finished",
       needsAttention: "Needs Attention",
     },
@@ -350,6 +364,7 @@ export const strings = {
       ready: "Ready",
       stopped: "Paused",
       needsAttention: "Needs Attention",
+      filesMissing: "Files Missing",
       finished: "Finished",
     },
     /** The toolbar's sorts (`TorrentSort`). */
@@ -441,7 +456,9 @@ export const strings = {
       /** Seeding, held back by the title bar's Pause button. */
       seedingPaused: "Seeding Paused",
       finished: "Finished",
-      /** Its files complete in Unfinished Torrents, moving into its folder. */
+      /** Its files were complete, and some went: moved or deleted outside Tsundoku. */
+      filesMissing: "Files Missing",
+      /** Its files moving into its folder: complete in Unfinished Torrents, or its folder changed. */
       moving: "Moving",
     },
     /** A started torrent's stats, each in its own slot on its row; the names are the slots' hover text. */
@@ -525,7 +542,16 @@ export const strings = {
       trackerRefused: (tracker: string) => `${tracker} refused this torrent, and no peer came from anywhere else.`,
       download: "Its download stopped on an error. Try again once it's dealt with.",
       filesNotDeleted: "Some of its files couldn't be deleted. Close any app using them, then delete them yourself.",
-      filesMissing: "Its files are missing or changed, so it stopped seeding. Put them back, then try again.",
+      /** Files Missing: some of its files went, or changed size; which are the detail. */
+      filesMissing:
+        "Some of its files are missing or changed since it finished. Locate Files… if they moved, or Restart to download it again.",
+      /** Some of what it downloaded went before it was complete; which files are the detail. */
+      filesGone: (folder: string) =>
+        `Some of what it downloaded is no longer in ${folder}. Locate Files… if it moved, or Try Again to download what's missing.`,
+      /** Locate Files… didn't find them in the folder picked; the first file missing is the detail. */
+      notLocated: (folder: string) => `Its files aren't in ${folder}.`,
+      nameTaken: (path: string) => `${path} is there already, so its files didn't move.`,
+      insideItself: (folder: string) => `${folder} is inside its own folder, so its files can't move there.`,
       /** Its files are complete, but couldn't all move into its folder; what failed is the detail. */
       moveFailed: (folder: string) =>
         `Its files are complete, but couldn't all move to ${folder}. Close any app using them, or make room, then try again.`,

@@ -1092,16 +1092,32 @@ export async function setTorrentSharedFiles(id: number, picked: number[]): Promi
   await invoke("set_torrent_shared_files", { id, picked })
 }
 
-/** Picks a torrent's folder, or `null` for the one the rules give. */
+/** Picks a torrent's folder, or `null` for the one the rules give. Once it started, its files move there. Rejects
+ * with a DownloadError. */
 export async function setTorrentFolder(id: number, folder: string | null): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("set_torrent_folder", { id, folder })
 }
 
-/** Picks the rule that decides first what it sets for a torrent, or null for the matching rules. */
+/** Picks the rule that decides first what it sets for a torrent, or null for the matching rules. Once it started, its
+ * files move to the folder that gives it. Rejects with a DownloadError. */
 export async function setTorrentRule(id: number, ruleId: string | null): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("set_torrent_rule", { id, ruleId })
+}
+
+/** Restart, for a torrent started: what it downloaded is deleted and it downloads again from the start. Rejects with a
+ * DownloadError. */
+export async function restartTorrent(id: number): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("restart_torrent", { id })
+}
+
+/** Locate Files…, for a torrent whose files went missing: the folder they're in now. Rejects with a DownloadError
+ * (`notLocated` when they aren't there). */
+export async function locateTorrentFiles(id: number, folder: string): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("locate_torrent_files", { id, folder })
 }
 
 /** How links get added besides pasting them: the clipboard watcher and Download Right Away. */
@@ -1487,9 +1503,9 @@ export function onDownloadProgress(handler: (event: DownloadProgressEvent) => vo
 }
 
 /** Asks for a folder. Resolves to its path, or null if the user cancelled. */
-export async function pickFolder(title: string): Promise<string | null> {
+export async function pickFolder(title: string, defaultPath?: string): Promise<string | null> {
   if (!isTauri()) return null
-  return open({ title, directory: true, multiple: false })
+  return open({ title, directory: true, multiple: false, defaultPath })
 }
 
 interface Confirmation {

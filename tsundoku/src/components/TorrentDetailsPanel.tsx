@@ -1,14 +1,15 @@
 import { useState, type MouseEvent, type ReactNode } from "react"
-import { ClipboardCopy, Files, ListChecks, PanelBottomClose } from "lucide-react"
+import { ClipboardCopy, Files, FolderPen, FolderTree, ListChecks, PanelBottomClose, Undo2 } from "lucide-react"
 import type { Torrent } from "../bindings/Torrent"
 import type { TorrentFileProgress } from "../bindings/TorrentFileProgress"
 import { useCopy } from "../copyLink"
-import { describeDownloadError } from "../errors"
+import { describeDownloadError, type ErrorDescription } from "../errors"
 import { FILE_TYPE_ICONS } from "../fileIcons"
 import { formatBytes, formatSpeed, joinDetails } from "../format"
 import { useTorrentDetails, useTorrentOptions } from "../queries"
 import { strings } from "../strings"
 import { useTorrentCopies } from "../torrentCopies"
+import { useTorrentMoves } from "../torrentMoves"
 import {
   dhtOn,
   peersBySpeed,
@@ -27,7 +28,7 @@ import { Button } from "./Button"
 import { Card } from "./Card"
 import { ContextMenu } from "./ContextMenu"
 import { IconButton } from "./IconButton"
-import type { MenuItem } from "./Menu"
+import { Menu, type MenuItem } from "./Menu"
 import { MenuButton } from "./MenuButton"
 import { StatusMessage } from "./StatusMessage"
 import { classes } from "./styles"
@@ -59,6 +60,11 @@ export function TorrentDetailsPanel({
   const text = strings.torrents.details
   const copyText = strings.torrents.copy
   const folder = torrentFolder(torrent)
+  const [moveError, setMoveError] = useState<ErrorDescription | null>(null)
+  const moves = useTorrentMoves(torrent, (action) => {
+    setMoveError(null)
+    action().catch((failure: unknown) => setMoveError(describeDownloadError(failure)))
+  })
   const peers = peersBySpeed(details?.peers ?? [])
   /** A line's right-click: its own Copy actions, at the pointer. */
   const openLineMenu = (event: MouseEvent<HTMLElement>, items: MenuItem[]) => {
@@ -79,8 +85,30 @@ export function TorrentDetailsPanel({
         <ContentsSummary torrent={torrent} files={details?.files ?? null} onShowFiles={onShowFiles} />
         <div className="flex min-w-0 flex-col gap-3">
           {folder && (
-            <Section title={text.folder}>
+            <Section
+              title={text.folder}
+              action={
+                moves.movable && (
+                  <span className="-my-1 flex shrink-0 items-center">
+                    <IconButton label={strings.preview.chooseFolder} icon={FolderPen} onClick={moves.chooseFolder} />
+                    {moves.usualFolder && (
+                      <IconButton label={strings.preview.usualFolder} icon={Undo2} onClick={moves.usualFolder} />
+                    )}
+                    {moves.rules && moves.rules.length > 0 && (
+                      <Menu label={strings.preview.applyRule} icon={FolderTree} items={moves.rules} />
+                    )}
+                    {moves.matchingRules && (
+                      <IconButton label={strings.preview.matchingRules} icon={Undo2} onClick={moves.matchingRules} />
+                    )}
+                  </span>
+                )
+              }
+            >
               <p className="font-mono text-xs break-all text-fg-secondary select-text">{folder}</p>
+              {torrent.moveTo && torrent.state !== "moving" && (
+                <p className="text-xs break-all text-fg-muted">{strings.torrents.movesOnceComplete(torrent.moveTo)}</p>
+              )}
+              {moveError && <StatusMessage tone="danger" {...moveError} />}
             </Section>
           )}
           <Section title={text.hashes}>

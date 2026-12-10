@@ -4,6 +4,7 @@ import {
   ClipboardCopy,
   Download,
   Files,
+  FolderSearch,
   ListChecks,
   Loader2,
   Magnet,
@@ -12,16 +13,20 @@ import {
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   Trash2,
   X,
   type LucideIcon,
 } from "lucide-react"
 import {
   confirmWithUser,
+  locateTorrentFiles,
+  pickFolder,
   removeTorrents,
   restoreRemovedTorrents,
   resumeSeeding,
   resumeTorrent,
+  restartTorrent,
   setTorrentFolder,
   setTorrentRule,
   startTorrent,
@@ -73,6 +78,8 @@ import { onAControl } from "../queueItems"
 import { strings } from "../strings"
 import {
   TORRENT_FILTERS,
+  canLocateFiles,
+  canRestart,
   canResumeSeeding,
   canStop,
   canTryAgain,
@@ -85,11 +92,13 @@ import {
   readingStatus,
   showsFiles,
   torrentContents,
+  torrentFolder,
   torrentHold,
   torrentTitle,
   type TorrentFilter,
 } from "../torrents"
 import { useTorrentCopies } from "../torrentCopies"
+import { useTorrentMoves } from "../torrentMoves"
 import { TORRENT_GROUPS, TORRENT_SORTS, torrentGroup, torrentSortKey, torrentStatusGroup } from "../torrentList"
 import { useOfferUndo } from "../undo"
 import { useContextMenu } from "../useContextMenu"
@@ -314,6 +323,20 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
     })
     if (confirmed) await removeTorrents([torrent.id], true)
   }
+  const restart = async () => {
+    const confirmed = await confirmWithUser({
+      title: strings.torrents.restartTitle,
+      message: strings.torrents.restartMessage(title, torrent.downloadFolder ?? ""),
+      confirmLabel: strings.torrents.restartConfirm,
+      cancelLabel: strings.dialogs.cancel,
+    })
+    if (confirmed) await restartTorrent(torrent.id)
+  }
+  const locateFiles = async () => {
+    const folder = await pickFolder(strings.torrents.locateFilesTitle, torrentFolder(torrent) ?? undefined)
+    if (folder) await locateTorrentFiles(torrent.id, folder)
+  }
+  const moves = useTorrentMoves(torrent, act)
 
   const actions: RowAction[] = [
     ...(pickable
@@ -384,6 +407,17 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
           },
         ]
       : []),
+    ...(canLocateFiles(torrent)
+      ? [
+          {
+            label: strings.torrents.locateFiles,
+            icon: FolderSearch,
+            on: "button" as const,
+            variant: "secondary" as const,
+            onSelect: () => act(locateFiles),
+          },
+        ]
+      : []),
     ...(canTryAgain(torrent)
       ? [
           {
@@ -404,6 +438,9 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
     },
   ]
   const removals: RowAction[] = [
+    ...(canRestart(torrent)
+      ? [{ label: strings.torrents.restart, icon: RotateCcw, on: "more" as const, onSelect: () => act(restart) }]
+      : []),
     {
       label: started ? strings.torrents.removeKeepingFiles : strings.torrents.remove,
       icon: X,
@@ -440,8 +477,10 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
   const warnsDownloaded = Boolean(torrent.lastDownload) && !started
   const placing = Boolean(video) && torrent.state === "ready"
   const problem = torrent.state === "needsAttention" ? torrent.problem : null
+  // Files Missing doesn't need attention: mostly moved or deleted by hand.
+  const missing = torrent.state === "filesMissing" ? torrent.problem : null
   const hasMessages = Boolean(
-    warnsDownloaded || placing || hold || filesChanged || problem || torrent.unpackProblem || actionError,
+    warnsDownloaded || placing || hold || filesChanged || problem || missing || torrent.unpackProblem || actionError,
   )
   const messages = (
     <>
@@ -469,18 +508,18 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
       {hold && <StatusMessage tone="neutral" message={hold} />}
       {filesChanged && <StatusMessage tone="warning" message={strings.torrents.filesChanged} detail={filesChanged} />}
       {problem && <StatusMessage tone="danger" {...describeTorrentError(problem)} />}
+      {missing && <StatusMessage tone="warning" {...describeTorrentError(missing)} />}
       {torrent.unpackProblem && <StatusMessage tone="danger" {...describeDownloadError(torrent.unpackProblem)} />}
       {actionError && <StatusMessage tone="danger" {...actionError} />}
     </>
   )
+  const moreActions = removals.filter((action) => action.on === "more")
   const buttons = (
     <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
       <RowButtons actions={actions} />
       {copies.length > 0 && <MenuButton label={strings.torrents.copy.label} icon={ClipboardCopy} items={copies} />}
       <RowButtons actions={removals} />
-      {removals.some((action) => action.on === "more") && (
-        <Menu label={strings.torrents.moreActions} items={removals.filter((action) => action.on === "more")} />
-      )}
+      {moreActions.length > 0 && <Menu label={strings.torrents.moreActions} items={moreActions} />}
     </div>
   )
   const contextMenu = menu.at && (
@@ -488,6 +527,7 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
       label={strings.tiles.menu(title)}
       items={[
         ...actions,
+        ...moves.menuItems,
         ...(copies.length > 0 ? [{ label: strings.torrents.copy.label, icon: ClipboardCopy, items: copies }] : []),
         ...removals,
       ]}

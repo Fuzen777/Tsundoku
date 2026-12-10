@@ -1014,6 +1014,46 @@ impl History {
         Ok(outcome)
     }
 
+    /// Records that a download's files moved from one folder to another by Tsundoku itself (a torrent's, moved once
+    /// started or found elsewhere by Locate Files…): each path recorded inside `from` is recorded inside `to` instead,
+    /// keeping its place there; the others stay as they were. Letter case aside, as Windows compares paths.
+    pub fn files_moved(
+        &self,
+        download_id: i64,
+        from: &Path,
+        to: &Path,
+    ) -> Result<(), HistoryError> {
+        let mut connection = self.database.lock();
+        let transaction = connection.transaction()?;
+        let recorded: Vec<(Option<i64>, String)> = {
+            let mut statement = transaction.prepare(
+                "SELECT position, file_path FROM download_files WHERE download = ?1
+                UNION ALL
+                SELECT NULL, file_path FROM downloads WHERE id = ?1",
+            )?;
+            let rows = statement.query_map([download_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for (position, old) in recorded {
+            let Some(new) = relocate::moved_within(Path::new(&old), from, to) else {
+                continue;
+            };
+            let new = new.display().to_string();
+            match position {
+                Some(position) => transaction.execute(
+                    "UPDATE download_files SET file_path = ?3 WHERE download = ?1 AND position = ?2",
+                    params![download_id, position, new],
+                )?,
+                None => transaction.execute(
+                    "UPDATE downloads SET file_path = ?2 WHERE id = ?1",
+                    params![download_id, new],
+                )?,
+            };
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// Removes a video and its downloads from the history and from `archive.txt`, so it can be downloaded again.
     /// Its files stay where they are.
     pub fn forget(&self, video_row: i64) -> Result<(), HistoryError> {
