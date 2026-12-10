@@ -25,12 +25,14 @@ import type { TorrentProgress } from "../bindings/TorrentProgress"
 import { formatBytes } from "../format"
 import { strings } from "../strings"
 import {
+  pieceRuns,
   torrentFraction,
   torrentKind,
   torrentRing,
   torrentSlots,
   torrentTone,
   type TorrentCulprit,
+  type PieceKind,
   type TorrentKind,
   type TorrentSlots,
   type TorrentTone,
@@ -185,6 +187,33 @@ function Note({ note }: { note: string }) {
     <span className="min-w-0 flex-1 truncate text-xs text-fg-secondary" data-tooltip={note}>
       {note}
     </span>
+  )
+}
+
+/** Each kind of cell's fill on the bar's `--color-line` track: what it has in the accent (half of it where some
+ * pieces are missing), what no peer connected has in red, the rest bare. */
+const PIECE_FILLS: Record<PieceKind, string> = {
+  had: "bg-accent",
+  some: "bg-accent/50",
+  missing: "",
+  unavailable: "bg-danger/60",
+  leftOut: "",
+}
+
+/** A downloading torrent's bar drawn from its pieces (`TorrentProgress::pieces`), in place of its progress bar
+ * (Slots, Compact): each run of cells of a kind one stretch, as wide as its share; 4 px high, as the progress bar. */
+export function TorrentPieceBar({ pieces }: { pieces: string }) {
+  return (
+    <div
+      role="img"
+      aria-label={strings.torrents.pieces}
+      data-tooltip={strings.torrents.pieces}
+      className="flex h-1 overflow-hidden rounded-full bg-line"
+    >
+      {pieceRuns(pieces).map((run, index) => (
+        <div key={index} className={PIECE_FILLS[run.kind]} style={{ flex: `${run.length} 1 0` }} />
+      ))}
+    </div>
   )
 }
 
@@ -415,15 +444,19 @@ export function TorrentColumnCells({ torrent, progress }: TorrentPartProps) {
           <span className="text-fg">{text.percent(Math.floor(fraction * 100))}</span>
           <span className="truncate text-fg-muted">{progress ? formatBytes(progress.wanted) : ""}</span>
         </div>
-        <div className="h-1 overflow-hidden rounded-full bg-line">
-          <div
-            className={classes(
-              "h-full rounded-full transition-[width] duration-500 ease-linear motion-reduce:transition-none",
-              torrent.state === "finished" ? "bg-fg-muted" : "bg-accent",
-            )}
-            style={{ width: `${fraction * 100}%` }}
-          />
-        </div>
+        {torrent.state === "downloading" && progress?.pieces ? (
+          <TorrentPieceBar pieces={progress.pieces} />
+        ) : (
+          <div className="h-1 overflow-hidden rounded-full bg-line">
+            <div
+              className={classes(
+                "h-full rounded-full transition-[width] duration-500 ease-linear motion-reduce:transition-none",
+                torrent.state === "finished" ? "bg-fg-muted" : "bg-accent",
+              )}
+              style={{ width: `${fraction * 100}%` }}
+            />
+          </div>
+        )}
       </div>
       <Cell name={text.downloadSpeed} value={slots.downloadSpeed} tone={toneOf(slots, tone, "downloadSpeed")} />
       <Cell name={text.uploadSpeed} value={slots.uploadSpeed} className={WIDE_ONLY} />

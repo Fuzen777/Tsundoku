@@ -179,6 +179,19 @@ pub struct EngineStatus {
     /// Why the resume data it was started from didn't fit its files any more, in the engine's words (a file gone, or of
     /// another size): it checks them all again instead.
     pub files_changed: Option<String>,
+    /// While it downloads, each of its pieces in order (`downloading::piece_map` draws them); empty otherwise.
+    pub pieces: Vec<EnginePiece>,
+}
+
+/// One of a downloading torrent's pieces, as the engine says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnginePiece {
+    /// Only in files left out.
+    NotWanted,
+    Had,
+    Missing,
+    /// Missing, and no peer connected has it: only said while some are connected.
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

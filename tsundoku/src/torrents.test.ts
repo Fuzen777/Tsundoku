@@ -45,6 +45,7 @@ import {
   torrentFolder,
   torrentFraction,
   torrentKind,
+  pieceRuns,
   torrentRing,
   torrentSlots,
   torrentTone,
@@ -112,6 +113,7 @@ function progress(fields: Partial<TorrentProgress> = {}): TorrentProgress {
     seededSeconds: 0,
     seedingTarget: null,
     health: null,
+    pieces: null,
     ...fields,
   }
 }
@@ -933,5 +935,20 @@ describe("a torrent's ring", () => {
 
   it("isn't drawn before it starts", () => {
     expect(torrentRing(torrent({ state: "ready" }), null)).toBeNull()
+  })
+})
+
+describe("a downloading torrent's piece map", () => {
+  it("draws runs of the same kind of cell together", () => {
+    expect(pieceRuns("hhhpmmuu-h")).toEqual([
+      { kind: "had", length: 3 },
+      { kind: "some", length: 1 },
+      { kind: "missing", length: 2 },
+      { kind: "unavailable", length: 2 },
+      { kind: "leftOut", length: 1 },
+      { kind: "had", length: 1 },
+    ])
+    expect(pieceRuns("")).toEqual([])
+    expect(pieceRuns("x"), "a letter from a newer version").toEqual([{ kind: "missing", length: 1 }])
   })
 })

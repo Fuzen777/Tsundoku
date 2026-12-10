@@ -74,6 +74,12 @@ constexpr std::uint8_t PHASE_DOWNLOADING = 1;
 constexpr std::uint8_t PHASE_COMPLETE = 2;
 constexpr std::uint8_t PHASE_PAUSED = 3;
 constexpr std::uint8_t PHASE_STARTING = 4;
+
+// A piece's state in `DownloadStatus::pieces`.
+constexpr std::uint8_t PIECE_NOT_WANTED = 0;
+constexpr std::uint8_t PIECE_HAD = 1;
+constexpr std::uint8_t PIECE_MISSING = 2;
+constexpr std::uint8_t PIECE_UNAVAILABLE = 3;
 constexpr std::uint8_t ANSWER_NOT_YET = 0;
 constexpr std::uint8_t ANSWER_WORKING = 1;
 constexpr std::uint8_t ANSWER_REFUSED = 2;
@@ -809,8 +815,8 @@ rust::Vec<DownloadStatus> Session::download_statuses() const {
         state->look_up();
         for (auto& [key, download] : state->downloads) {
             if (!download.handle.is_valid()) continue;
-            lt::torrent_status const status =
-                download.handle.status(lt::torrent_handle::query_accurate_download_counters);
+            lt::torrent_status const status = download.handle.status(
+                lt::torrent_handle::query_accurate_download_counters | lt::torrent_handle::query_pieces);
             DownloadStatus shown{};
             shown.key = key;
             if (status.errc) {
@@ -871,6 +877,28 @@ rust::Vec<DownloadStatus> Session::download_statuses() const {
             shown.uploaded = static_cast<std::uint64_t>(std::max<std::int64_t>(status.total_payload_upload, 0));
             shown.peers = static_cast<std::uint32_t>(std::max(status.num_peers, 0));
             shown.seeds = static_cast<std::uint32_t>(std::max(status.num_seeds, 0));
+            // While it downloads, each piece: not wanted, had, missing, or missing and no peer connected has it. That
+            // last only with peers connected: without any, none has any piece, which the core says otherwise.
+            if (shown.phase == PHASE_DOWNLOADING) {
+                std::vector<int> availability;
+                if (status.num_peers > 0) download.handle.piece_availability(availability);
+                std::vector<lt::download_priority_t> priorities;
+                if (download.leaves_some_out) priorities = download.handle.get_piece_priorities();
+                int const count = status.pieces.size();
+                shown.pieces.reserve(static_cast<std::size_t>(std::max(count, 0)));
+                for (int index = 0; index < count; ++index) {
+                    auto const place = static_cast<std::size_t>(index);
+                    std::uint8_t code = PIECE_MISSING;
+                    if (place < priorities.size() && priorities[place] == lt::dont_download) {
+                        code = PIECE_NOT_WANTED;
+                    } else if (status.pieces.get_bit(lt::piece_index_t{index})) {
+                        code = PIECE_HAD;
+                    } else if (place < availability.size() && availability[place] == 0) {
+                        code = PIECE_UNAVAILABLE;
+                    }
+                    shown.pieces.push_back(code);
+                }
+            }
             for (lt::announce_entry const& tracker : download.handle.trackers()) {
                 TrackerState known{};
                 known.url = rust::String(tracker.url);

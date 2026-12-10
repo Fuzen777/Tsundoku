@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.81 · 2026-12-10
+
+### Added
+
+- **Torrent Piece Map**: a downloading torrent's bar now shows its pieces, in Slots and Compact: what it has, what it still needs, and in red the pieces no connected peer has, so a torrent that can't finish with the peers it has stands out.
+
 ## 0.2.80 · 2026-12-10
 
 ### Added

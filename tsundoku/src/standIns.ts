@@ -563,6 +563,7 @@ function torrentProgressStandIn(
     seededSeconds: 0,
     seedingTarget: null,
     health: null,
+    pieces: null,
     ...fields,
   }
 }

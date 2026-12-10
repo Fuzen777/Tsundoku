@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use tsundoku_core::cancel::CancelToken;
 use tsundoku_core::torrents::{
-    EngineNetwork, EnginePhase, EngineSettings, EngineStatus, ListenFailure, PeerStatus,
-    PortForwarding, PortMapper, TorrentContents, TorrentEngine, TorrentError, TorrentFile,
-    TorrentJob, TrackerAnswer, TrackerStatus,
+    EngineNetwork, EnginePhase, EnginePiece, EngineSettings, EngineStatus, ListenFailure,
+    PeerStatus, PortForwarding, PortMapper, TorrentContents, TorrentEngine, TorrentError,
+    TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
 };
 use tsundoku_libtorrent::{
-    Contents, Download, Encryption, Forwarding, Phase, Proxy, ReadError, Session, Settings, Status,
-    Tracker,
+    Contents, Download, Encryption, Forwarding, Phase, Piece, Proxy, ReadError, Session, Settings,
+    Status, Tracker,
 };
 
 /// libtorrent, its session started when it's first needed.
@@ -296,6 +296,16 @@ fn status(status: Status) -> EngineStatus {
         trackers: status.trackers.into_iter().map(tracker).collect(),
         error: status.error,
         files_changed: status.files_changed,
+        pieces: status
+            .pieces
+            .into_iter()
+            .map(|piece| match piece {
+                Piece::NotWanted => EnginePiece::NotWanted,
+                Piece::Had => EnginePiece::Had,
+                Piece::Missing => EnginePiece::Missing,
+                Piece::Unavailable => EnginePiece::Unavailable,
+            })
+            .collect(),
     }
 }
 

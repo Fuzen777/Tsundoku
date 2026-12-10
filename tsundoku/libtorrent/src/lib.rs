@@ -130,6 +130,9 @@ mod ffi {
         trackers: Vec<TrackerState>,
         /// Why the resume data it was started from was refused, empty when it wasn't.
         files_changed: String,
+        /// While it downloads, each piece: 0 not wanted, 1 had, 2 missing, 3 missing and no peer connected has it
+        /// (only with peers connected). Empty otherwise.
+        pieces: Vec<u8>,
     }
 
     struct FileProgress {
@@ -405,6 +408,19 @@ pub struct Status {
     /// Why the resume data it was started from was refused, in libtorrent's words (a file missing, another size): its
     /// files changed since, and it checks them all again.
     pub files_changed: Option<String>,
+    /// While it downloads, each of its pieces in order; empty otherwise.
+    pub pieces: Vec<Piece>,
+}
+
+/// One of a downloading torrent's pieces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Piece {
+    /// Only in files left out.
+    NotWanted,
+    Had,
+    Missing,
+    /// Missing, and no peer connected has it: only said while some are connected.
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -808,5 +824,15 @@ fn status_of(status: ffi::DownloadStatus) -> Status {
             .collect(),
         error: Some(status.error).filter(|error| !error.is_empty()),
         files_changed: Some(status.files_changed).filter(|why| !why.is_empty()),
+        pieces: status
+            .pieces
+            .iter()
+            .map(|code| match code {
+                0 => Piece::NotWanted,
+                1 => Piece::Had,
+                3 => Piece::Unavailable,
+                _ => Piece::Missing,
+            })
+            .collect(),
     }
 }

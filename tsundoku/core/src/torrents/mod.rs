@@ -47,8 +47,9 @@ pub use self::downloading::{
     TorrentHealth, TorrentProgress,
 };
 pub use self::engine::{
-    EnginePhase, EngineProxy, EngineSettings, EngineStatus, PeerStatus, TorrentContents,
-    TorrentEngine, TorrentError, TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
+    EnginePhase, EnginePiece, EngineProxy, EngineSettings, EngineStatus, PeerStatus,
+    TorrentContents, TorrentEngine, TorrentError, TorrentFile, TorrentJob, TrackerAnswer,
+    TrackerStatus,
 };
 use self::folder::FolderWatch;
 pub use self::folder::{

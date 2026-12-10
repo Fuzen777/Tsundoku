@@ -253,6 +253,7 @@ fn fresh_status(id: i64) -> EngineStatus {
         trackers: Vec::new(),
         error: None,
         files_changed: None,
+        pieces: Vec::new(),
     }
 }
 
@@ -1835,6 +1836,54 @@ fn a_downloads_health_follows_its_speed_and_peers_for_as_long_as_set() {
         test.torrent(id).progress.unwrap().health,
         None,
         "only while it downloads"
+    );
+}
+
+#[test]
+fn a_downloads_pieces_are_drawn_in_cells_only_while_it_downloads() {
+    use EnginePiece::{Had, Missing, Unavailable};
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    let started = Instant::now();
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |status| {
+        status.pieces = vec![Had, Had, Had, Missing, Had, Missing, Missing, Unavailable];
+    });
+    test.torrents.tick(started + Duration::from_secs(1));
+    assert_eq!(
+        test.torrent(id).progress.unwrap().pieces.as_deref(),
+        Some("hhhmhmmu"),
+        "one cell a piece, fewer than the cells"
+    );
+    test.torrents.stop(id).unwrap();
+    assert_eq!(test.torrent(id).progress.unwrap().pieces, None, "paused");
+}
+
+#[test]
+fn a_piece_map_groups_pieces_and_shows_those_nobody_has() {
+    use EnginePiece::{Had, Missing, NotWanted, Unavailable};
+    let pieces = [
+        Had,
+        Had, // all had
+        Had,
+        Missing, // some
+        Missing,
+        Missing, // none
+        Had,
+        Unavailable, // one nobody has, whatever else
+        NotWanted,
+        NotWanted, // left out
+        NotWanted,
+        Had, // left out pieces don't count
+    ];
+    assert_eq!(downloading::piece_map(&pieces, 6), "hpmu-h");
+    assert_eq!(downloading::piece_map(&pieces, 100), "hhhmmmhu---h");
+    assert_eq!(downloading::piece_map(&pieces, 1), "u");
+    assert_eq!(downloading::piece_map(&[], 6), "-", "no pieces known yet");
+    // An uneven split: 7 pieces in 3 cells take 2, 2 and 3.
+    assert_eq!(
+        downloading::piece_map(&[Had, Had, Missing, Missing, Had, Had, Had], 3),
+        "hmh"
     );
 }
 

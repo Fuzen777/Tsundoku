@@ -11,8 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tsundoku_libtorrent::{
-    Download, Encryption, Forwarding, Kind, Phase, Proxy, Session, Settings, Status, make_torrent,
-    read_file,
+    Download, Encryption, Forwarding, Kind, Phase, Piece, Proxy, Session, Settings, Status,
+    make_torrent, read_file,
 };
 
 const PIECE: u32 = 16 * 1024;
@@ -323,9 +323,29 @@ fn pauses_and_resumes_partway() {
     let target = tempfile::tempdir().unwrap();
     let session = local_session(None);
     start_downloading(&session, 5, &torrent, target.path(), &[true], peer);
-    wait_for("some of it is downloaded", Duration::from_secs(30), || {
-        status(&session, 5).done > 0
+    // A whole piece, checked: `done` counts the parts of pieces under way too.
+    wait_for("a piece is downloaded", Duration::from_secs(30), || {
+        status(&session, 5).pieces.contains(&Piece::Had)
     });
+    // Its pieces while it downloads: a piece each 64 KiB, some had, and none that no peer has, the seeder having
+    // them all (libtorrent counts a seed in each piece's availability).
+    let partway = status(&session, 5);
+    assert_eq!(partway.phase, Phase::Downloading);
+    assert_eq!(partway.pieces.len(), 96);
+    let had = partway
+        .pieces
+        .iter()
+        .filter(|piece| **piece == Piece::Had)
+        .count();
+    assert!((1..96).contains(&had), "{had} had");
+    assert!(
+        partway
+            .pieces
+            .iter()
+            .all(|piece| matches!(piece, Piece::Had | Piece::Missing)),
+        "{:?}",
+        partway.pieces
+    );
     let peers = session.peers(5);
     assert_eq!(peers.len(), 1, "{peers:?}");
     assert_eq!(peers[0].address, peer.to_string(), "the seeder");
@@ -340,6 +360,7 @@ fn pauses_and_resumes_partway() {
     });
     let paused = status(&session, 5);
     assert!(paused.done < paused.wanted, "{paused:?}");
+    assert!(paused.pieces.is_empty(), "only while it downloads");
     thread::sleep(Duration::from_secs(2));
     let later = status(&session, 5);
     assert_eq!(

@@ -580,6 +580,7 @@ mod tests {
                 seeded_seconds: 0,
                 seeding_target: None,
                 health: None,
+                pieces: None,
             }),
             hold: None,
             added_at: 0,

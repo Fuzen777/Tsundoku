@@ -54,6 +54,7 @@ import {
   TorrentHealthDot,
   TorrentKindIcon,
   TorrentNameLine,
+  TorrentPieceBar,
   TorrentRing,
   TorrentStatSlots,
   TorrentTile,
@@ -540,9 +541,17 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onPickFile
         ) : (
           lead
         )}
-        {layout === "slots" && (torrentRuns(torrent) || torrent.state === "moving") && (
-          <ProgressBar value={torrentFraction(torrent, progress)} label={stage ?? strings.torrents.stages.downloading} />
-        )}
+        {layout === "slots" &&
+          (torrent.state === "downloading" && progress?.pieces ? (
+            <TorrentPieceBar pieces={progress.pieces} />
+          ) : (
+            (torrentRuns(torrent) || torrent.state === "moving") && (
+              <ProgressBar
+                value={torrentFraction(torrent, progress)}
+                label={stage ?? strings.torrents.stages.downloading}
+              />
+            )
+          ))}
         {messages}
       </div>
       {buttons}

@@ -27,9 +27,9 @@ use ts_rs::TS;
 
 use super::seeding::{self, SeedingTarget};
 use super::{
-    Contents, EnginePhase, EngineSettings, EngineStatus, Entry, NetworkStatus, PeerStatus,
-    TorrentError, TorrentJob, TorrentState, Torrents, TrackerAnswer, TrackerStatus, find,
-    milliseconds_since_epoch, proxy, seconds_since_epoch, shown_name,
+    Contents, EnginePhase, EnginePiece, EngineSettings, EngineStatus, Entry, NetworkStatus,
+    PeerStatus, TorrentError, TorrentJob, TorrentState, Torrents, TrackerAnswer, TrackerStatus,
+    find, milliseconds_since_epoch, proxy, seconds_since_epoch, shown_name,
 };
 use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, Hold};
@@ -42,6 +42,9 @@ use crate::sync::lock;
 
 /// How long a running torrent goes without anything moving before it's Stalled.
 pub const STALLED_AFTER: Duration = Duration::from_secs(60);
+
+/// The most cells a downloading torrent's piece map has (`piece_map`): fewer for a torrent of fewer pieces.
+pub const PIECE_CELLS: usize = 200;
 
 /// How often the engine is asked how its torrents are, while any runs or waits.
 pub const FOLLOW_EVERY: Duration = Duration::from_secs(1);
@@ -99,6 +102,10 @@ pub struct TorrentProgress {
     /// While it downloads, once known: its row's color (`TorrentHealth`). `None` otherwise, and from each start until
     /// it's known.
     pub health: Option<TorrentHealth>,
+    /// While it downloads, its pieces in order, in up to `PIECE_CELLS` cells, a letter each (`piece_map`): `h` all
+    /// had, `p` some, `m` none, `u` one at least that no peer connected has (only said while some are connected), `-`
+    /// only pieces left out. `None` otherwise.
+    pub pieces: Option<String>,
 }
 
 /// How a downloading torrent is doing, by Settings → Torrents → Health Colors (`TorrentHealthSettings`): its row's
@@ -186,6 +193,7 @@ impl Live {
                 seeded_seconds: entry.seeding_ms / 1000,
                 seeding_target: None,
                 health: None,
+                pieces: None,
             },
             base_downloaded: entry.downloaded,
             base_uploaded: entry.uploaded,
@@ -258,6 +266,9 @@ impl Live {
         progress.stalled = status.phase == EnginePhase::Downloading
             && now.saturating_duration_since(self.last_moved) >= STALLED_AFTER;
         self.progress.health = self.judge(status, health, now);
+        self.progress.pieces = (status.phase == EnginePhase::Downloading
+            && !status.pieces.is_empty())
+        .then(|| piece_map(&status.pieces, PIECE_CELLS));
     }
 
     /// Its health now (`TorrentHealth`): only while it downloads, the times counted from when it started or was last
@@ -322,7 +333,36 @@ pub(super) fn progress_kept(entry: &Entry) -> Option<TorrentProgress> {
         seeded_seconds: entry.seeding_ms / 1000,
         seeding_target: None,
         health: None,
+        pieces: None,
     })
+}
+
+/// A downloading torrent's pieces drawn in `cells` cells at most, each over an equal run of pieces in order, as
+/// `TorrentProgress::pieces` says: one with a piece no peer connected has is `u`, whatever else it holds, so a stretch
+/// nobody can send shows; pieces left out don't count, and a cell of only those is `-`.
+pub(super) fn piece_map(pieces: &[EnginePiece], cells: usize) -> String {
+    let count = cells.min(pieces.len()).max(1);
+    (0..count)
+        .map(|cell| {
+            let run = &pieces[cell * pieces.len() / count..(cell + 1) * pieces.len() / count];
+            let wanted = run.iter().filter(|piece| **piece != EnginePiece::NotWanted);
+            let (mut had, mut total) = (0, 0);
+            for piece in wanted {
+                match piece {
+                    EnginePiece::Unavailable => return 'u',
+                    EnginePiece::Had => had += 1,
+                    _ => {}
+                }
+                total += 1;
+            }
+            match (had, total) {
+                (_, 0) => '-',
+                (0, _) => 'm',
+                (had, total) if had == total => 'h',
+                _ => 'p',
+            }
+        })
+        .collect()
 }
 
 /// Its trackers' refusal, when one refused it and none works: the first refusal, in the tracker's own words.

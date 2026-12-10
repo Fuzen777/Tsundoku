@@ -268,6 +268,30 @@ export function torrentSlots(torrent: Torrent, progress: TorrentProgress | null)
   }
 }
 
+/** A cell of a downloading torrent's piece map (`TorrentProgress::pieces`): its pieces all had, some, none, one at
+ * least that no peer connected has, or only pieces of files left out. */
+export type PieceKind = "had" | "some" | "missing" | "unavailable" | "leftOut"
+
+const PIECE_KINDS: Record<string, PieceKind> = { h: "had", p: "some", m: "missing", u: "unavailable", "-": "leftOut" }
+
+/** A run of cells of the same kind, drawn as one stretch of the bar. */
+export interface PieceRun {
+  kind: PieceKind
+  length: number
+}
+
+/** The piece map's cells as runs, in order; a letter it doesn't know counts as missing. */
+export function pieceRuns(map: string): PieceRun[] {
+  const runs: PieceRun[] = []
+  for (const letter of map) {
+    const kind = PIECE_KINDS[letter] ?? "missing"
+    const last = runs.at(-1)
+    if (last?.kind === kind) last.length += 1
+    else runs.push({ kind, length: 1 })
+  }
+  return runs
+}
+
 /** What a started torrent's ring shows (Rings): how far it is, from 0 to 1, and the text inside it. */
 export interface TorrentRingValue {
   value: number

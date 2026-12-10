@@ -47,4 +47,10 @@ seedingTarget: SeedingTarget | null,
  * While it downloads, once known: its row's color (`TorrentHealth`). `None` otherwise, and from each start until
  * it's known.
  */
-health: TorrentHealth | null, };
+health: TorrentHealth | null, 
+/**
+ * While it downloads, its pieces in order, in up to `PIECE_CELLS` cells, a letter each (`piece_map`): `h` all
+ * had, `p` some, `m` none, `u` one at least that no peer connected has (only said while some are connected), `-`
+ * only pieces left out. `None` otherwise.
+ */
+pieces: string | null, };
