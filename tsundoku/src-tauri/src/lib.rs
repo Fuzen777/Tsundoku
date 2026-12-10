@@ -515,6 +515,7 @@ pub fn run() {
             downloads::rule_preset,
             downloads::rule_download_right_away,
             downloads::rule_unpacking,
+            downloads::rule_suggestions,
             downloads::queue_items,
             downloads::add_to_queue,
             downloads::add_post_to_queue,

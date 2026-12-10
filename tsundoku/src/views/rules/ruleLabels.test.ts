@@ -5,6 +5,7 @@ import {
   capturedGroups,
   describeConditions,
   describeManualConditions,
+  fieldSuggestions,
   looksForTags,
   mindsCase,
   newCondition,
@@ -13,6 +14,7 @@ import {
   shownFolder,
   sizeParts,
   sizeValue,
+  takesTagList,
   withOperator,
 } from "./ruleLabels"
 
@@ -99,10 +101,10 @@ describe("Tags conditions", () => {
     expect(describeConditions([tags("doesNotContain", "cat")], [])).toBe("When no tag contains “cat”")
   })
 
-  it("turns a list of tags into text and back when the comparison changes", () => {
-    expect(withOperator(tags("is", "cats\ndogs"), "contains").value).toBe("cats")
-    expect(withOperator(tags("contains", " cat "), "isNot").value).toBe("cat")
-    expect(withOperator(tags("is", "cats\ndogs"), "isNot").value).toBe("cats\ndogs")
+  it("turns a list of tags into a pattern and back when the comparison changes", () => {
+    expect(withOperator(tags("is", "cats\ndogs"), "contains").value).toBe("cats\ndogs")
+    expect(withOperator(tags("is", "cats\ndogs"), "matches").value).toBe("cats")
+    expect(withOperator(tags("matches", " ^cat "), "isNot").value).toBe("^cat")
   })
 
   it("offers {tag} only when a condition looks for tags", () => {
@@ -191,5 +193,68 @@ describe("Size conditions", () => {
 
   it("keep a rule checking the size from picking the preset", () => {
     expect(canPickPreset([size("over", "1 GB")])).toBe(false)
+  })
+})
+
+describe("conditions with several values", () => {
+  const listed = (field: RuleCondition["field"], operator: RuleCondition["operator"], value: string): RuleCondition => ({
+    field,
+    operator,
+    value,
+    caseSensitive: false,
+    join: "all",
+  })
+  const presets = [
+    { id: "best-video", name: "Best Video" },
+    { id: "audio-mp3", name: "Audio MP3" },
+  ] as unknown as Parameters<typeof describeConditions>[1]
+
+  it("take a list for every comparison but a pattern's and a size's", () => {
+    expect(takesTagList({ field: "site", operator: "is" })).toBe(true)
+    expect(takesTagList({ field: "title", operator: "doesNotContain" })).toBe(true)
+    expect(takesTagList({ field: "kind", operator: "isNot" })).toBe(true)
+    expect(takesTagList({ field: "title", operator: "matches" })).toBe(false)
+    expect(takesTagList({ field: "size", operator: "over" })).toBe(false)
+  })
+
+  it("read as alternatives", () => {
+    expect(describeConditions([listed("site", "is", "X\nBluesky\nTumblr")], [])).toBe(
+      "When the site is X, Bluesky or Tumblr",
+    )
+    expect(describeConditions([listed("title", "doesNotContain", "cat\ndog")], [])).toBe(
+      "When the title doesn't contain “cat” or “dog”",
+    )
+    expect(describeConditions([listed("kind", "isNot", "video\naudio")], [])).toBe("When it isn't a video or audio")
+    expect(describeConditions([listed("preset", "is", "best-video\naudio-mp3")], presets)).toBe(
+      "When the preset is Best Video or Audio MP3",
+    )
+    expect(describeConditions([listed("tracker", "contains", "ubuntu\nopentrackr")], [])).toBe(
+      "When a tracker contains “ubuntu” or “opentrackr”",
+    )
+    expect(describeConditions([listed("site", "is", "YouTube")], [])).toBe("When the site is YouTube")
+  })
+
+  it("offer the history's sites before every supported one, each once, and each kind and preset", () => {
+    const known = { sites: ["YouTube", "MEGA"], uploaders: ["jawed"], titles: ["Ubuntu"], trackers: ["torrent.ubuntu.com"] }
+    expect(fieldSuggestions("site", known, ["youtube", "vimeo"], []).map((choice) => choice.value)).toEqual([
+      "YouTube",
+      "MEGA",
+      "vimeo",
+    ])
+    expect(fieldSuggestions("tracker", known, [], [])).toEqual([
+      { value: "torrent.ubuntu.com", label: "torrent.ubuntu.com" },
+    ])
+    expect(fieldSuggestions("kind", undefined, [], []).map((choice) => choice.label)).toEqual([
+      "Video",
+      "Audio",
+      "Post of Images",
+      "Shared File",
+      "Torrent",
+    ])
+    expect(fieldSuggestions("preset", undefined, [], presets)).toEqual([
+      { value: "best-video", label: "Best Video" },
+      { value: "audio-mp3", label: "Audio MP3" },
+    ])
+    expect(fieldSuggestions("link", known, [], [])).toEqual([])
   })
 })

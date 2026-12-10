@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.73 · 2026-12-10
+
+### Added
+
+- **Several Values per Rule Condition**: Is, Is Not, Contains and Doesn't Contain now take several values as tags, such as "Site is X, Bluesky, Tumblr": Is matches when any of them does, Is Not when none does. Type each and press Enter or a comma, or pick one from the list under the field: the sites and uploaders in your history, and the names and trackers of the torrents in Torrents, so you can make a rule for a torrent before downloading it. Kind and Preset take several too. Matches and Doesn't Match still take one pattern, and existing rules keep working as they were.
+
 ## 0.2.72 · 2026-12-10
 
 ### Added

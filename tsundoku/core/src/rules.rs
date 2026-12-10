@@ -24,6 +24,8 @@ use crate::room;
 use crate::settings::{SettingsError, SettingsStore, UnpackPlace};
 use crate::sites;
 
+pub mod suggestions;
+
 /// The ID of the catch-all, the rule every install starts with: every download the other rules don't take goes in a
 /// folder for its site. It's always the first rule, so every other rule overrides it, has no conditions, and comes
 /// after a preset's own folder. It can be edited or turned off but not deleted.
@@ -157,7 +159,9 @@ pub enum MissingValues {
 pub struct RuleCondition {
     pub field: RuleField,
     pub operator: RuleOperator,
-    /// For `Kind`, a `DownloadKind` ("post"); for `Preset`, a preset's ID; for `Size`, a number and its unit
+    /// What it compares to: for Is, Is Not, Contains and Doesn't Contain, a list, one value a line, of which any is
+    /// enough (`listed_values`; one value without a line break, as before 0.2.73); for Matches and Doesn't Match, one
+    /// pattern. For `Kind`, `DownloadKind`s ("post"); for `Preset`, presets' IDs; for `Size`, a number and its unit
     /// ("30 GB", `size_limit`).
     pub value: String,
     /// Whether the text, or the pattern, must match letter case too. Off by default, and for conditions saved
@@ -186,8 +190,8 @@ pub enum RuleField {
     Kind,
     /// The preset, by its ID or its name. A post has none.
     Preset,
-    /// Its tags, each by its name or its English one (`VideoInfo::tags`). Is and Is Not take a list, one tag a line:
-    /// the download has one of them, or none of them.
+    /// Its tags, each by its name or its English one (`VideoInfo::tags`): the download has one of the condition's, or
+    /// none of them.
     Tags,
     /// A torrent's trackers, each by its address or its site ("tracker.example.org"): any of them matches, and Is Not
     /// or Doesn't Contain means none does. Anything but a torrent has none.
@@ -466,12 +470,18 @@ pub fn posts_folder_rule(folder: &str) -> FolderRule {
 /// The site a download is from, as `{site}` gives it: its sign-in name ("X"), else the file host's ("MEGA"), else
 /// the tool's name for it ("tumblr"), made safe as a folder's or file's name.
 pub fn site_name(video: &VideoInfo) -> String {
-    let site = sites::sign_in_site(&video.url)
+    site_name_of(&video.site, &video.url, file_host(video))
+}
+
+/// `site_name` for a download known by yt-dlp's name for its site, its link, and the file host it comes from when
+/// Tsundoku reads it itself.
+fn site_name_of(site: &str, url: &str, host: Option<Host>) -> String {
+    let name = sites::sign_in_site(url)
         .map(|site| site.name)
-        .or_else(|| file_host(video).map(Host::name))
-        .or_else(|| (video.site == crate::torrents::SITE).then_some(crate::torrents::SITE_NAME))
-        .unwrap_or(video.site.as_str());
-    safe_folder_name(site, "Other")
+        .or_else(|| host.map(Host::name))
+        .or_else(|| (site == crate::torrents::SITE).then_some(crate::torrents::SITE_NAME))
+        .unwrap_or(site);
+    safe_folder_name(name, "Other")
 }
 
 /// The file host a download comes from, when Tsundoku reads it itself: a link on archive.org that yt-dlp read (a
@@ -729,10 +739,12 @@ impl RuleCondition {
                 text.to_lowercase()
             }
         };
-        let wanted = folded(self.value.trim());
         let listed: Vec<String> = self.listed_values().map(folded).collect();
         let is = |value: &str| listed.contains(&folded(value));
-        let contains = |value: &str| folded(value).contains(&wanted);
+        let contains = |value: &str| {
+            let value = folded(value);
+            listed.iter().any(|wanted| value.contains(wanted.as_str()))
+        };
         match self.operator {
             RuleOperator::Is => found(&is),
             RuleOperator::IsNot => !found(&is),
@@ -781,21 +793,41 @@ impl RuleCondition {
                 && !value.chars().any(|character| character.is_ascii_digit()))
     }
 
-    /// What Is and Is Not compare to: on tags, each line of its value (a list of tags), else its whole value. Trimmed,
-    /// blank lines left out.
+    /// Whether its value is a list, one value a line: for every comparison but a pattern's and a size's.
+    fn takes_list(&self) -> bool {
+        !self.is_pattern() && !self.compares_size() && self.field != RuleField::Size
+    }
+
+    /// What Is, Is Not, Contains and Doesn't Contain compare to: each line of its value, trimmed, blank lines left out.
+    /// A pattern or a size is its whole value.
     fn listed_values(&self) -> Box<dyn Iterator<Item = &str> + '_> {
         let value = self.value.trim();
-        if self.field == RuleField::Tags {
+        if self.takes_list() {
             Box::new(value.lines().map(str::trim).filter(|line| !line.is_empty()))
         } else {
             Box::new(std::iter::once(value))
         }
     }
 
+    /// Its value as saved: a list's values trimmed, each once, in their order, blank ones left out; anything else
+    /// trimmed.
+    fn tidied_value(&self) -> String {
+        if !self.takes_list() {
+            return self.value.trim().to_owned();
+        }
+        let mut kept: Vec<&str> = Vec::new();
+        for value in self.listed_values() {
+            if !kept.contains(&value) {
+                kept.push(value);
+            }
+        }
+        kept.join("\n")
+    }
+
     /// For a Tags condition that looks for tags (Is, Contains, Matches), the tag it found, for `{tag}`: for Is, the
     /// first of its own list the download has, as written in the condition (so a tag found by its English name is
-    /// spelled as the condition spells it); otherwise the first of the download's tags it found, by the name it was
-    /// found by. `None` when it found none.
+    /// spelled as the condition spells it); otherwise the first of the download's tags it found (containing any of
+    /// its list, or matching its pattern), by the name it was found by. `None` when it found none.
     fn found_tag(&self, subject: &RuleSubject<'_>) -> Option<String> {
         let values = subject.values(RuleField::Tags);
         let folded = |text: &str| {
@@ -811,10 +843,13 @@ impl RuleCondition {
                 .find(|wanted| values.iter().any(|value| folded(value) == folded(wanted)))
                 .map(str::to_owned),
             RuleOperator::Contains => {
-                let wanted = folded(self.value.trim());
+                let listed: Vec<String> = self.listed_values().map(folded).collect();
                 values
                     .into_iter()
-                    .find(|value| folded(value).contains(&wanted))
+                    .find(|value| {
+                        let value = folded(value);
+                        listed.iter().any(|wanted| value.contains(wanted.as_str()))
+                    })
                     .map(str::to_owned)
             }
             RuleOperator::Matches => {
@@ -1504,7 +1539,7 @@ impl RuleManager {
                 .map(|id| id.trim().to_owned())
                 .filter(|id| !id.is_empty());
             for condition in &mut rule.conditions {
-                condition.value = condition.value.trim().to_owned();
+                condition.value = condition.tidied_value();
             }
             rule.validate(rule_number(index))?;
         }
@@ -3528,6 +3563,131 @@ mod tests {
                 .map(|pick| pick.rule),
             Some(2)
         );
+    }
+
+    #[test]
+    fn a_condition_takes_several_values_any_of_which_is_enough() {
+        let zoo = video();
+        let subject = RuleSubject {
+            video: &zoo,
+            preset: None,
+        };
+        let matches =
+            |field, operator, value: &str| condition(field, operator, value).matches(&subject);
+        // Is: any of them; Is Not: none of them. A value from before lists, without a line break, is a list of one.
+        assert!(matches(
+            RuleField::Site,
+            RuleOperator::Is,
+            "Instagram\nYouTube"
+        ));
+        assert!(!matches(
+            RuleField::Site,
+            RuleOperator::Is,
+            "Instagram\nVimeo"
+        ));
+        assert!(!matches(
+            RuleField::Site,
+            RuleOperator::IsNot,
+            "Instagram\n youtube.com "
+        ));
+        assert!(matches(
+            RuleField::Site,
+            RuleOperator::IsNot,
+            "Instagram\nVimeo"
+        ));
+        assert!(matches(RuleField::Uploader, RuleOperator::Is, "jawed"));
+        // Contains: any of them is in it; Doesn't Contain: none is.
+        assert!(matches(
+            RuleField::Title,
+            RuleOperator::Contains,
+            "cat\nzoo"
+        ));
+        assert!(!matches(
+            RuleField::Title,
+            RuleOperator::Contains,
+            "cat\ndog"
+        ));
+        assert!(!matches(
+            RuleField::Title,
+            RuleOperator::DoesNotContain,
+            "cat\nZOO"
+        ));
+        assert!(matches(
+            RuleField::Title,
+            RuleOperator::DoesNotContain,
+            "cat\ndog"
+        ));
+        // The kind and the preset too.
+        let best = preset("best-video");
+        let with_preset = RuleSubject {
+            video: &zoo,
+            preset: Some(&best),
+        };
+        assert!(condition(RuleField::Kind, RuleOperator::Is, "audio\nvideo").matches(&with_preset));
+        assert!(
+            !condition(RuleField::Kind, RuleOperator::IsNot, "audio\nvideo").matches(&with_preset)
+        );
+        assert!(
+            condition(RuleField::Preset, RuleOperator::Is, "audio-mp3\nbest-video")
+                .matches(&with_preset)
+        );
+        // A pattern is one, whole.
+        assert!(!matches(
+            RuleField::Title,
+            RuleOperator::Matches,
+            "zoo\n^Me"
+        ));
+        assert!(matches(RuleField::Title, RuleOperator::Matches, "^Me at"));
+    }
+
+    #[test]
+    fn saves_each_value_of_a_list_once_trimmed() {
+        let folder = tempfile::tempdir().unwrap();
+        let manager = manager_in(&folder);
+        let saved = manager
+            .save(vec![rule(
+                vec![
+                    condition(
+                        RuleField::Site,
+                        RuleOperator::Is,
+                        " YouTube \n\nInstagram\nYouTube\n",
+                    ),
+                    condition(RuleField::Title, RuleOperator::Matches, " ^a\\s+b "),
+                    condition(RuleField::Size, RuleOperator::Over, " 1 GB "),
+                ],
+                r"D:\x",
+            )])
+            .unwrap();
+        let values: Vec<&str> = saved[1]
+            .conditions
+            .iter()
+            .map(|condition| condition.value.as_str())
+            .collect();
+        assert_eq!(values, ["YouTube\nInstagram", "^a\\s+b", "1 GB"]);
+        assert_eq!(
+            manager.save(vec![rule(
+                vec![condition(RuleField::Site, RuleOperator::Is, " \n \n")],
+                r"D:\x",
+            )]),
+            Err(RuleError::EmptyValue { rule: 2 }),
+            "a list of blank lines is empty"
+        );
+    }
+
+    #[test]
+    fn a_tags_condition_finds_a_tag_containing_any_of_its_list() {
+        let tagged = tagged();
+        let subject = RuleSubject {
+            video: &tagged,
+            preset: None,
+        };
+        let contains = condition(
+            RuleField::Tags,
+            RuleOperator::Contains,
+            "nothing like it\nELEPH",
+        );
+        assert!(contains.matches(&subject));
+        assert_eq!(contains.found_tag(&subject).as_deref(), Some("Elephants"));
     }
 
     fn tagged() -> VideoInfo {

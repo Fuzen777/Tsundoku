@@ -5,6 +5,8 @@ import type { Preset } from "../../bindings/Preset"
 import type { RuleCondition } from "../../bindings/RuleCondition"
 import type { RuleField } from "../../bindings/RuleField"
 import type { RuleOperator } from "../../bindings/RuleOperator"
+import type { RuleSuggestions } from "../../bindings/RuleSuggestions"
+import type { TagChoice } from "../../components/TagInput"
 import { strings } from "../../strings"
 
 const text = strings.rules
@@ -96,13 +98,51 @@ export function operatorLabel(field: RuleField, operator: RuleOperator): string 
     : text.operators[operator]
 }
 
-/** Whether a condition's value is a list of tags, one a line: a Tags condition's Has or Doesn't Have
- * (`RuleCondition::listed_values` in the core). */
+/** Whether a condition's value is a list, one value a line, shown as tags: every comparison but a pattern's and a
+ * size's (`RuleCondition::takes_list` in the core). A value from before lists, without a line break, is a list of one. */
 export function takesTagList({ field, operator }: Pick<RuleCondition, "field" | "operator">): boolean {
-  return field === "tags" && (operator === "is" || operator === "isNot")
+  return field !== "size" && !isPattern(operator) && operator !== "over" && operator !== "under"
 }
 
-/** A Tags condition's list, one tag a line, as `components/TagInput.tsx` takes it. */
+/** What a condition on `field` offers as values: the history's sites, then every supported one; the history's
+ * uploaders; the torrents' names and their trackers' sites (`known`, from the core's `rules::suggestions`); each kind
+ * and each preset. A link or a tag offers none. */
+export function fieldSuggestions(
+  field: RuleField,
+  known: RuleSuggestions | undefined,
+  supportedSites: readonly string[],
+  presets: readonly Preset[],
+): TagChoice[] {
+  const asChoices = (values: readonly string[]) => {
+    const seen = new Set<string>()
+    return values.flatMap((value) => {
+      const key = value.toLowerCase()
+      if (seen.has(key)) return []
+      seen.add(key)
+      return [{ value, label: value }]
+    })
+  }
+  switch (field) {
+    case "site":
+      return asChoices([...(known?.sites ?? []), ...supportedSites])
+    case "uploader":
+      return asChoices(known?.uploaders ?? [])
+    case "title":
+      return asChoices(known?.titles ?? [])
+    case "tracker":
+      return asChoices(known?.trackers ?? [])
+    case "kind":
+      return DOWNLOAD_KINDS.map((kind) => ({ value: kind, label: text.kinds[kind] }))
+    case "preset":
+      return presets.map((preset) => ({ value: preset.id, label: preset.name }))
+    case "link":
+    case "tags":
+    case "size":
+      return []
+  }
+}
+
+/** A condition's list, one value a line, as `components/TagInput.tsx` takes it. */
 export function tagList(value: string): string[] {
   return value
     .split(/\r?\n/)
@@ -110,8 +150,8 @@ export function tagList(value: string): string[] {
     .filter(Boolean)
 }
 
-/** A condition with another comparison, its value turned into a list of tags or back into text when that changes: a
- * list's first tag, or the text as a list's one tag. */
+/** A condition with another comparison, its value turned into a list or back into a pattern when that changes: a
+ * list's first value, or the pattern as a list's one value. */
 export function withOperator(condition: RuleCondition, operator: RuleOperator): RuleCondition {
   const changed = { ...condition, operator }
   if (takesTagList(condition) === takesTagList(changed)) return changed
@@ -289,26 +329,30 @@ function describeComparison({ field, operator, value }: RuleCondition, presets: 
     const { amount, unit } = sizeParts(value)
     return `${sentence.fields.size} ${sentence.operators[operator]} ${amount} ${sizeUnitLabel(unit)}`
   }
+  // Several values read as alternatives: "the site is X, Bluesky or Tumblr", "the title doesn't contain “cat” or
+  // “dog”" (neither).
+  const listed = takesTagList({ field, operator }) ? tagList(value) : [value.trim()]
   if (field === "kind") {
-    const kind = isDownloadKind(value) ? sentence.kinds[value] : value
-    return sentence.kind(operator === "isNot" || operator === "doesNotContain", kind)
+    const kinds = listed.map((kind) => (isDownloadKind(kind) ? sentence.kinds[kind] : kind))
+    return sentence.kind(operator === "isNot" || operator === "doesNotContain", sentence.anyOf(kinds))
   }
   if (field === "tracker") {
-    return `${sentence.trackerOperators[operator]} ${sentence.quoted(value)}`
+    return `${sentence.trackerOperators[operator]} ${sentence.anyOf(listed.map(sentence.quoted))}`
   }
   if (field === "tags") {
     if (operator === "is" || operator === "isNot") {
-      return sentence.hasTags(tagList(value).map(sentence.quoted), operator === "isNot")
+      return sentence.hasTags(listed.map(sentence.quoted), operator === "isNot")
     }
-    return `${sentence.tagOperators[operator]} ${sentence.quoted(value)}`
+    return `${sentence.tagOperators[operator]} ${sentence.anyOf(listed.map(sentence.quoted))}`
   }
-  const shown =
+  const shown = listed.map((one) =>
     field === "preset"
-      ? (presets.find((preset) => preset.id === value)?.name ?? value)
+      ? (presets.find((preset) => preset.id === one)?.name ?? one)
       : field === "site" && !isPattern(operator)
-        ? value
-        : sentence.quoted(value)
-  return `${sentence.fields[field]} ${sentence.operators[operator]} ${shown}`
+        ? one
+        : sentence.quoted(one),
+  )
+  return `${sentence.fields[field]} ${sentence.operators[operator]} ${sentence.anyOf(shown)}`
 }
 
 function isDownloadKind(value: string): value is DownloadKind {

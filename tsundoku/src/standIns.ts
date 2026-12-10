@@ -44,6 +44,7 @@ import type { QueueItem } from "./bindings/QueueItem"
 import type { QueueSource } from "./bindings/QueueSource"
 import type { RightAwayRule } from "./bindings/RightAwayRule"
 import type { RulePreset } from "./bindings/RulePreset"
+import type { RuleSuggestions } from "./bindings/RuleSuggestions"
 import type { SharedFile } from "./bindings/SharedFile"
 import type { SupportedSites } from "./bindings/SupportedSites"
 import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
@@ -773,6 +774,12 @@ export const standIns = {
   } satisfies HistoryFilters,
   videoDownloads: pastDownloadStandIns,
   downloadFiles: downloadFileStandIns,
+  ruleSuggestions: {
+    sites: ["YouTube", "Instagram", "Torrent"],
+    uploaders: ["jawed", "National Geographic"],
+    titles: ["Ubuntu 26.04.1 Live Server"],
+    trackers: ["torrent.ubuntu.com"],
+  } satisfies RuleSuggestions,
   supportedSites: {
     sites: [
       { name: "abc.net.au", signedIn: null },

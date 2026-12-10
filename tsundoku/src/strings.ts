@@ -1386,7 +1386,8 @@ export const strings = {
       name: "Shown instead of the rule's number, such as “Rule 3”, wherever the rule is named, such as beside a download's folder. Leave it empty to use its number.",
       when: [
         "Conditions joined by OR are alternatives, of which one must match; AND joins those, and each must. So “site is X OR site is Bluesky AND title contains cat” takes a cat from either site. A rule without conditions matches every download.",
-        "Text is compared ignoring case and the spaces around it, unless Match Case is on. Matches takes a regular expression, found anywhere in the text; what it captures in parentheses can go in the folder and the file name as {1}, {2} and so on.",
+        "Is, Is Not, Contains and Doesn't Contain take several values: type each, then Enter or a comma, or pick one of those offered, from your history and the torrents in Torrents. Is matches when any of them does, Is Not when none does; Contains when the text holds any of them, Doesn't Contain when it holds none.",
+        "Text is compared ignoring case and the spaces around it, unless Match Case is on. Matches takes one regular expression, found anywhere in the text; what it captures in parentheses can go in the folder and the file name as {1}, {2} and so on.",
         "Size is what a download takes, counted as Windows counts it (1 GB is 1024 MB): the files ticked of a torrent, once its file list is read, or of a shared folder; for a video, yt-dlp's estimate for the preset it starts as. A download whose size isn't known, such as a post, a video whose site gives none or one read before Tsundoku last started, matches neither Is Over nor Is Under, so the rules above decide for it.",
       ],
       saveIn: (downloadFolder: string) => [
@@ -1561,6 +1562,8 @@ export const strings = {
       tags: "Part of a Tag",
       tracker: "Tracker's Site or Address",
       tagList: "Tags, Enter After Each",
+      kind: "Add a Kind",
+      preset: "Add a Preset",
       pattern: String.raw`Pattern, such as ^\[(.+?)\]`,
     },
     /** Is and Is Not, as a Tags condition says them: it looks for one of a list of tags. */
@@ -1637,6 +1640,9 @@ export const strings = {
         torrent: "a torrent",
       },
       quoted: (value: string) => `“${value}”`,
+      /** A condition's values as alternatives: "X", "X or Bluesky", "X, Bluesky or Tumblr". */
+      anyOf: (values: readonly string[]) =>
+        values.length < 2 ? (values[0] ?? "") : `${values.slice(0, -1).join(", ")} or ${values[values.length - 1]}`,
     },
     deleteTitle: "Delete Rule?",
     deleteMessage: (rule: string) => `Delete ${rule}? Downloads added already keep their folder.`,

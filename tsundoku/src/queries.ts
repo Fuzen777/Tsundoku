@@ -38,6 +38,7 @@ import {
   getListArrangements,
   getPickerLayouts,
   getSupportedSites,
+  getRuleSuggestions,
   getHistoryFilters,
   getHistoryDataSize,
   getHistoryGroups,
@@ -562,6 +563,11 @@ export function useVideoDownloads(videoId: number, enabled: boolean) {
 }
 
 /** The supported sites, read again when Settings opens after a minute, since sign-ins change in the browser. */
+/** What the Rules editor suggests for conditions' values, read again each time the editor opens. */
+export function useRuleSuggestions() {
+  return useQuery({ queryKey: queryKeys.ruleSuggestions, queryFn: getRuleSuggestions })
+}
+
 export function useSupportedSites() {
   return useQuery({ queryKey: queryKeys.supportedSites, queryFn: getSupportedSites, staleTime: 60_000 })
 }

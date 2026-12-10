@@ -18,22 +18,21 @@ import { SITE_PLACEHOLDERS } from "../../placeholders"
 import { DEFAULT_POST_FILE_NAME, PostNameInput } from "../../components/PostNameInput"
 import { StatusMessage } from "../../components/StatusMessage"
 import { SegmentedControl } from "../../components/SegmentedControl"
-import { TagInput } from "../../components/TagInput"
+import { TagInput, type TagChoice } from "../../components/TagInput"
 import { Tooltip } from "../../components/Tooltip"
 import type { ErrorDescription } from "../../errors"
-import { useDownloadOptions, useSupportedSites } from "../../queries"
+import { useDownloadOptions, useRuleSuggestions, useSupportedSites } from "../../queries"
 import { strings } from "../../strings"
 import {
   CATCH_ALL_RULE_ID,
-  DOWNLOAD_KINDS,
   FOLDER_PLACEHOLDERS,
   RULE_FIELDS,
   SIZE_UNITS,
   newCondition,
   canPickPreset,
   capturedGroups,
+  fieldSuggestions,
   hasCase,
-  isPattern,
   looksForTags,
   mindsCase,
   operatorLabel,
@@ -63,9 +62,6 @@ const MISSING_VALUE_CHOICES: readonly { value: MissingValues; label: string }[] 
   { value: "leaveOut", label: text.missingValueChoices.leaveOut },
 ]
 
-/** The site field's suggestions: every supported site. */
-const SITES_LIST_ID = "rule-sites"
-
 interface RuleEditorProps {
   draft: FolderRule
   /** The rule's place in the list, from 1. */
@@ -94,6 +90,9 @@ export function RuleEditor({
   onDiscard,
 }: RuleEditorProps) {
   const { data: supportedSites } = useSupportedSites()
+  const { data: knownValues } = useRuleSuggestions()
+  const siteNames = supportedSites?.sites.map((site) => site.name) ?? []
+  const suggestionsFor = (field: RuleField) => fieldSuggestions(field, knownValues, siteNames, presets)
   const folderInput = useRef<HTMLInputElement>(null)
   const { data: downloadOptions } = useDownloadOptions()
   const settingsPostName = downloadOptions?.postFileName.trim() || DEFAULT_POST_FILE_NAME
@@ -135,7 +134,7 @@ export function RuleEditor({
                 key={index}
                 condition={condition}
                 first={index === 0}
-                presets={presets}
+                suggestions={suggestionsFor(condition.field)}
                 defaultPresetId={defaultPresetId}
                 onChange={(changed) => setCondition(index, changed)}
                 onRemove={() => update({ conditions: draft.conditions.filter((_, at) => at !== index) })}
@@ -207,11 +206,6 @@ export function RuleEditor({
           {text.save}
         </Button>
       </div>
-      <datalist id={SITES_LIST_ID}>
-        {supportedSites?.sites.map((site) => (
-          <option key={site.name} value={site.name} />
-        ))}
-      </datalist>
     </Card>
   )
 }
@@ -290,7 +284,8 @@ interface ConditionRowProps {
   condition: RuleCondition
   /** The first condition has no AND or OR before it. */
   first: boolean
-  presets: readonly Preset[]
+  /** The values its field offers (`fieldSuggestions`); for a kind or a preset, the only ones it takes. */
+  suggestions: readonly TagChoice[]
   defaultPresetId: string
   onChange: (condition: RuleCondition) => void
   onRemove: () => void
@@ -312,8 +307,10 @@ function folderPlaceholders(conditions: readonly RuleCondition[]): {
   }
 }
 
-/** What to check, how to compare it, and what to compare it to. Picking another field starts the condition over. */
-function ConditionRow({ condition, first, presets, defaultPresetId, onChange, onRemove }: ConditionRowProps) {
+/** What to check, how to compare it, and what to compare it to: a list of values as tags, with those its field offers
+ * (a kind or a preset only from those), or for Matches one pattern, or a size. Picking another field starts the
+ * condition over. */
+function ConditionRow({ condition, first, suggestions, defaultPresetId, onChange, onRemove }: ConditionRowProps) {
   const { field, operator, value } = condition
   const setValue = (changed: string) => onChange({ ...condition, value: changed })
 
@@ -354,37 +351,24 @@ function ConditionRow({ condition, first, presets, defaultPresetId, onChange, on
           </option>
         ))}
       </SelectInput>
-      {field === "kind" ? (
-        <SelectInput aria-label={text.value} value={value} onChange={(event) => setValue(event.target.value)}>
-          {DOWNLOAD_KINDS.map((kind) => (
-            <option key={kind} value={kind}>
-              {text.kinds[kind]}
-            </option>
-          ))}
-        </SelectInput>
-      ) : field === "preset" ? (
-        <SelectInput aria-label={text.value} value={value} onChange={(event) => setValue(event.target.value)}>
-          {presets.map((preset) => (
-            <option key={preset.id} value={preset.id}>
-              {preset.name}
-            </option>
-          ))}
-        </SelectInput>
-      ) : field === "size" ? (
+      {field === "size" ? (
         <SizeInput value={value} onChange={setValue} />
       ) : takesTagList(condition) ? (
         <TagInput
+          label={text.value}
           values={tagList(value)}
-          placeholder={text.placeholders.tagList}
+          placeholder={valuesPlaceholder(field)}
           removeLabel={text.removeTag}
-          onChange={(tags) => setValue(tags.join("\n"))}
+          suggestions={suggestions}
+          onlySuggestions={field === "kind" || field === "preset"}
+          splitOnComma
+          onChange={(values) => setValue(values.join("\n"))}
         />
       ) : (
         <TextInput
           aria-label={text.value}
-          className={isPattern(operator) ? "font-mono" : undefined}
-          list={field === "site" && !isPattern(operator) ? SITES_LIST_ID : undefined}
-          placeholder={isPattern(operator) ? text.placeholders.pattern : text.placeholders[field]}
+          className="font-mono"
+          placeholder={text.placeholders.pattern}
           value={value}
           onChange={(event) => setValue(event.target.value)}
         />
@@ -405,6 +389,11 @@ function ConditionRow({ condition, first, presets, defaultPresetId, onChange, on
       <IconButton label={text.removeCondition} icon={X} onClick={onRemove} />
     </div>
   )
+}
+
+/** What a list of values asks for while it's empty, or after its tags. */
+function valuesPlaceholder(field: Exclude<RuleField, "size">): string {
+  return field === "tags" ? text.placeholders.tagList : text.placeholders[field]
 }
 
 /** A Size condition's value: its number, then its unit (KB to TB), kept together as "30 GB". */

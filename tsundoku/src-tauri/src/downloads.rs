@@ -4,13 +4,16 @@
 use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, State};
+use tsundoku_core::database::Database;
 use tsundoku_core::downloads::{
     DownloadError, DownloadLog, DownloadProgress, DownloadProgressEvent, DownloadQueue, QueueItem,
     QueueListener, QueuePick, QueueSource,
 };
+use tsundoku_core::history::HistoryError;
 use tsundoku_core::metadata::VideoInfo;
 use tsundoku_core::passwords::Password;
 use tsundoku_core::presets::{Preset, PresetError, PresetManager, PresetsOverview};
+use tsundoku_core::rules::suggestions::{self, RuleSuggestions};
 use tsundoku_core::rules::{
     self, Destination, FolderRule, RightAwayRule, RuleError, RuleManager, RulePreset, RuleSubject,
     UnpackingRule,
@@ -185,6 +188,15 @@ pub fn rule_unpacking(
         preset: preset.as_ref(),
     };
     rules::unpacking_rule(&manager.list(), &subject, rule_id.as_deref())
+}
+
+/// What the Rules editor suggests for conditions' values: the history's sites and uploaders, the torrents' names and
+/// their trackers' sites.
+#[tauri::command]
+pub fn rule_suggestions(
+    database: State<'_, Arc<Database>>,
+) -> Result<RuleSuggestions, HistoryError> {
+    suggestions::suggestions(&database)
 }
 
 #[tauri::command]

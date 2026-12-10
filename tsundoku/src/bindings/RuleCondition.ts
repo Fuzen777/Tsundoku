@@ -8,7 +8,9 @@ import type { RuleOperator } from "./RuleOperator";
  */
 export type RuleCondition = { field: RuleField, operator: RuleOperator, 
 /**
- * For `Kind`, a `DownloadKind` ("post"); for `Preset`, a preset's ID; for `Size`, a number and its unit
+ * What it compares to: for Is, Is Not, Contains and Doesn't Contain, a list, one value a line, of which any is
+ * enough (`listed_values`; one value without a line break, as before 0.2.73); for Matches and Doesn't Match, one
+ * pattern. For `Kind`, `DownloadKind`s ("post"); for `Preset`, presets' IDs; for `Size`, a number and its unit
  * ("30 GB", `size_limit`).
  */
 value: string, 

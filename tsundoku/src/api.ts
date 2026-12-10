@@ -64,6 +64,7 @@ import type { QueuePick } from "./bindings/QueuePick"
 import type { QueueSource } from "./bindings/QueueSource"
 import type { RightAwayRule } from "./bindings/RightAwayRule"
 import type { RulePreset } from "./bindings/RulePreset"
+import type { RuleSuggestions } from "./bindings/RuleSuggestions"
 import type { RuleUnpacking } from "./bindings/RuleUnpacking"
 import type { ShownError } from "./bindings/ShownError"
 import type { SupportedSites } from "./bindings/SupportedSites"
@@ -107,6 +108,7 @@ export const queryKeys = {
   rulePreset: ["rule-preset"],
   ruleRightAway: ["rule-right-away"],
   ruleUnpacking: ["rule-unpacking"],
+  ruleSuggestions: ["rule-suggestions"],
   queue: ["queue"],
   pending: ["pending"],
   torrents: ["torrents"],
@@ -1571,6 +1573,13 @@ export async function openWebPage(url: string): Promise<void> {
 
 /** Every site the tools can read, with the browser profiles signed in to the sites that need an account. Takes a
  * few seconds: it runs both tools and reads the browsers' cookie names. */
+/** What the Rules editor suggests for conditions' values: the history's sites and uploaders, the torrents' names and
+ * their trackers' sites, the most used first. */
+export function getRuleSuggestions(): Promise<RuleSuggestions> {
+  if (!isTauri()) return Promise.resolve(standIns.ruleSuggestions)
+  return invoke<RuleSuggestions>("rule_suggestions")
+}
+
 export function getSupportedSites(): Promise<SupportedSites> {
   if (!isTauri()) return Promise.resolve(standIns.supportedSites)
   return invoke<SupportedSites>("supported_sites")
