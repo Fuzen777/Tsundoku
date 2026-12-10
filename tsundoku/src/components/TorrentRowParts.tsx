@@ -19,6 +19,7 @@ import { strings } from "../strings"
 import {
   pieceRuns,
   torrentFraction,
+  torrentIdle,
   torrentKind,
   torrentRuns,
   torrentRing,
@@ -40,6 +41,7 @@ const TONES: Record<TorrentTone, { tint: string; text: string; dot: string; stro
   slow: { tint: "bg-warning/15 text-warning", text: "text-warning", dot: "bg-warning", stroke: "stroke-warning" },
   noPeers: { tint: "bg-danger/15 text-danger", text: "text-danger", dot: "bg-danger", stroke: "stroke-danger" },
   seeding: { tint: "bg-accent/15 text-accent", text: "text-accent", dot: "bg-accent", stroke: "stroke-accent" },
+  finished: { tint: "bg-success/15 text-success", text: "text-success", dot: "bg-success", stroke: "stroke-success" },
 }
 
 /** The icon of what a torrent holds (`TorrentKind`). */
@@ -246,7 +248,7 @@ const RING_STROKE = 3.5
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS
 
 /** A started torrent's 44 px ring (`torrentRing`), in place of the tile and the bar (Rings): its arc in its tone's
- * color (the accent without one, muted once finished), filling as it downloads, is checked or moves, or toward its
+ * color (green once finished; without one, gray while it waits on someone and the accent while it works), filling as it downloads, is checked or moves, or toward its
  * target ratio as it seeds; inside, its percent, its ratio while it seeds, or a check once finished. */
 export function TorrentRing({ torrent, progress }: TorrentPartProps) {
   const ring = torrentRing(torrent, progress)
@@ -276,12 +278,12 @@ export function TorrentRing({ torrent, progress }: TorrentPartProps) {
           strokeDasharray={`${RING_LENGTH * ring.value} ${RING_LENGTH}`}
           className={classes(
             "transition-[stroke-dasharray] duration-500 ease-linear motion-reduce:transition-none",
-            tone ? TONES[tone].stroke : finished ? "stroke-fg-muted" : "stroke-accent",
+            tone ? TONES[tone].stroke : torrentIdle(torrent) ? "stroke-fg-muted" : "stroke-accent",
           )}
         />
       </svg>
       {finished ? (
-        <Check size={16} className="text-fg-muted" aria-hidden />
+        <Check size={16} className={tone ? TONES[tone].text : "text-fg-muted"} aria-hidden />
       ) : (
         <span className={classes("text-[11px] font-semibold tabular-nums", tone ? "text-fg" : "text-fg-secondary")}>
           {ring.center}

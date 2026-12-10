@@ -139,9 +139,9 @@ export function torrentStage(torrent: Torrent, progress: TorrentProgress | null)
 
 /** A torrent's color, on its tile and its stage (DESIGN.md → Torrent Health): while it downloads, its health once the
  * core knows it (`TorrentHealth`: green, amber or red), amber at least once it's Stalled (nothing moved for a minute,
- * which may come before Slow when For at Least is longer), and the accent while it seeds; none otherwise, a seed being
- * checked included. */
-export type TorrentTone = TorrentHealth | "seeding"
+ * which may come before Slow when For at Least is longer); the accent while it seeds; green once it's finished (0.2.89,
+ * Fuzen's pick: gray read as inactive), unless it's unpacking; none otherwise, a seed being checked included. */
+export type TorrentTone = TorrentHealth | "seeding" | "finished"
 
 export function torrentTone(torrent: Torrent, progress: TorrentProgress | null): TorrentTone | null {
   if (torrent.state === "downloading") {
@@ -149,7 +149,14 @@ export function torrentTone(torrent: Torrent, progress: TorrentProgress | null):
     return progress?.stalled && health !== "noPeers" ? "slow" : health
   }
   if (torrent.state === "seeding" && (progress?.checked ?? null) === null) return "seeding"
+  if (torrent.state === "finished" && !torrent.unpacking) return "finished"
   return null
+}
+
+/** Whether a torrent waits on someone rather than works (paused, waiting in line, needing attention): a ring without a
+ * tone is then gray rather than the accent (Rings, 0.2.89, as the mock-up had it). */
+export function torrentIdle(torrent: Torrent): boolean {
+  return torrent.state === "stopped" || torrent.state === "waiting" || torrent.state === "needsAttention"
 }
 
 /** What a torrent's tile says it holds: the type of most of its files picked, by size; a disc image (which the file

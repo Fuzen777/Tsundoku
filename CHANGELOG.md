@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.89 · 2026-12-10
+
+### Changed
+
+- **Finished Torrents in Green**: a finished torrent's tile, ring, check, stage and dot are now green, so it reads as done rather than inactive, and in Rings a paused or waiting torrent's ring is gray rather than the accent of a running one.
+
 ## 0.2.88 · 2026-12-10
 
 ### Added

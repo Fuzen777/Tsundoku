@@ -48,6 +48,7 @@ import {
   torrentFilePath,
   torrentFolder,
   torrentFraction,
+  torrentIdle,
   torrentKind,
   pieceRuns,
   torrentRing,
@@ -233,7 +234,12 @@ describe("a started torrent's row", () => {
     expect(torrentTone(started("seeding"), progress())).toBe("seeding")
     expect(torrentTone(started("seeding"), progress({ checked: 0.5 })), "checked again").toBeNull()
     expect(torrentTone(started("stopped"), progress({ health: "good" }))).toBeNull()
-    expect(torrentTone(started("finished"), progress())).toBeNull()
+    expect(torrentTone(started("finished"), progress()), "done, and done well").toBe("finished")
+    expect(torrentTone(started("finished", { unpacking: true }), progress()), "still at work").toBeNull()
+    expect(torrentIdle(started("stopped"))).toBe(true)
+    expect(torrentIdle(started("waiting"))).toBe(true)
+    expect(torrentIdle(started("checking"))).toBe(false)
+    expect(torrentIdle(started("finished"))).toBe(false)
   })
 
   it("puts each stat in its own slot while it downloads, the ones its health is about marked", () => {

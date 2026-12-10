@@ -56,6 +56,7 @@ A downloading torrent's tile and stage take its health's color (`TorrentHealth`,
 | Slow | `--color-warning` | Slower than that for For at Least's time, peers connected: "Slow", or "Stalled" once nothing moved for a minute |
 | No Peers | `--color-danger` | No peer connected for For at Least's time: "No Peers" |
 | Seeding | `--color-accent` | Seeding, unless its files are being checked |
+| Finished | `--color-success` | Finished and not unpacking (0.2.89, Fuzen's pick A: gray read as inactive): the ring full with a green check in Rings |
 | None | `--color-input` tile, secondary stage | Before its health is known (the first minute of a run), paused, waiting, checking, moving, finished |
 
 ### Rules
