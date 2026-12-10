@@ -2,7 +2,7 @@
 import type { LibtorrentRelease } from "./LibtorrentRelease";
 
 /**
- * What a dev build says about libtorrent: the version it links, and a newer release once one is out.
+ * What a copy that looks says about libtorrent: the version it links, and a newer release once one is out.
  */
 export type LibtorrentNotice = { 
 /**
