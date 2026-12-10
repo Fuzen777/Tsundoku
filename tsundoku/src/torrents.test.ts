@@ -31,6 +31,8 @@ import {
   peersBySpeed,
   trackerAnswerText,
   picksFiles,
+  offersDefaultApps,
+  openedByLine,
   readingStatus,
   seedingTargetText,
   shownTorrentFolder,
@@ -558,5 +560,40 @@ describe("the folder .torrent files are taken from", () => {
     expect(torrentFolderMissing({ folder: downloads, state: "missing" })).toBe(true)
     expect(torrentFolderMissing({ folder: downloads, state: "looking" })).toBe(false)
     expect(torrentFolderMissing(undefined)).toBe(false)
+  })
+})
+
+describe("who opens magnet links and .torrent files", () => {
+  it("says Tsundoku as a success, another app as a warning only while the switch asks for Tsundoku", () => {
+    expect(openedByLine("magnet", { kind: "thisCopy" }, true)).toEqual({
+      tone: "success",
+      message: "Windows opens magnet links with Tsundoku.",
+    })
+    expect(openedByLine("torrentFiles", { kind: "otherApp", name: "qBittorrent" }, true)).toEqual({
+      tone: "warning",
+      message: "Windows opens .torrent files with qBittorrent.",
+    })
+    expect(openedByLine("torrentFiles", { kind: "otherApp", name: "qBittorrent" }, false).tone).toBe("neutral")
+    expect(openedByLine("magnet", { kind: "otherCopy", path: "E:/Portable/Tsundoku.exe" }, true)).toEqual({
+      tone: "warning",
+      message: "Windows opens magnet links with another copy of Tsundoku.",
+      detail: "E:/Portable/Tsundoku.exe",
+    })
+    expect(openedByLine("magnet", { kind: "windowsAsks" }, true)).toEqual({
+      tone: "neutral",
+      message: "Windows asks which app to open magnet links with.",
+    })
+    expect(openedByLine("torrentFiles", { kind: "nobody" }, false).message).toBe("No app opens .torrent files.")
+  })
+
+  it("offers Windows' settings only while a switch is on and Tsundoku doesn't open them", () => {
+    const status = {
+      magnet: { kind: "thisCopy" },
+      torrentFiles: { kind: "otherApp", name: "qBittorrent" },
+      defaultAppsPage: "ms-settings:defaultapps?registeredAppUser=Tsundoku",
+    } as const
+    expect(offersDefaultApps(status, { magnet: true, torrentFiles: false })).toBe(false)
+    expect(offersDefaultApps(status, { magnet: true, torrentFiles: true })).toBe(true)
+    expect(offersDefaultApps(status, { magnet: false, torrentFiles: false })).toBe(false)
   })
 })

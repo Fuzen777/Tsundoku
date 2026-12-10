@@ -22,6 +22,7 @@ mod downloading;
 mod engine;
 mod finishing;
 mod folder;
+pub mod handlers;
 pub mod links;
 mod network;
 mod proxy;
@@ -52,6 +53,7 @@ pub use self::folder::{
     LOOK_EVERY as FOLDER_LOOK_EVERY, RecycleBin, SystemRecycleBin, TorrentFolderState,
     TorrentFolderStatus,
 };
+use self::handlers::Associations;
 use self::links::MagnetLink;
 pub use self::network::{
     EngineNetwork, ListenFailure, NetworkStatus, PortForwarding, PortListening, PortMapper,
@@ -257,6 +259,10 @@ pub struct TorrentServices {
     pub folder_look_every: Option<Duration>,
     /// Where a .torrent file taken from the folder goes once added, when Settings says so.
     pub recycle_bin: Arc<dyn RecycleBin>,
+    /// The current user's registry, where opening magnet links and .torrent files with Tsundoku is registered.
+    pub associations: Arc<dyn Associations>,
+    /// This copy's exe, which that registration names.
+    pub exe: PathBuf,
 }
 
 /// A torrent as it's kept.
@@ -377,6 +383,9 @@ enum Origin {
     /// A .torrent file saved in the folder Settings → Torrents names (`folder`): announced and started as a copied
     /// magnet link is.
     Folder,
+    /// A magnet link clicked, or a .torrent file opened, that Windows opened with Tsundoku (`handlers`): started once
+    /// read when Download Right Away says so, as one the clipboard shortcut sent.
+    Opened,
 }
 
 impl Origin {
@@ -388,6 +397,7 @@ impl Origin {
             Self::File => "dropped as a .torrent file",
             Self::Sent => "sent by the clipboard shortcut",
             Self::Folder => "saved in the folder files are taken from",
+            Self::Opened => "opened with Tsundoku",
         }
     }
 }
@@ -466,6 +476,8 @@ pub struct Torrents {
     /// The folder .torrent files are taken from, between looks.
     folder: Mutex<FolderWatch>,
     recycle_bin: Arc<dyn RecycleBin>,
+    associations: Arc<dyn Associations>,
+    exe: PathBuf,
 }
 
 impl Torrents {
@@ -510,6 +522,8 @@ impl Torrents {
             notices: ChangeNotices::default(),
             folder: Mutex::new(FolderWatch::default()),
             recycle_bin: services.recycle_bin,
+            associations: services.associations,
+            exe: services.exe,
         });
         let notifying = Arc::downgrade(&torrents);
         thread::spawn(move || {
@@ -523,6 +537,7 @@ impl Torrents {
         torrents.read_waiting();
         torrents.schedule();
         torrents.seed_again();
+        torrents.claim_handlers();
         // The folder .torrent files are taken from: at once, for those saved while Tsundoku was closed, then now and
         // then.
         if let Some(every) = services.folder_look_every {
@@ -1394,7 +1409,10 @@ impl Torrents {
         if entry.start_when_read {
             return true;
         }
-        if !matches!(entry.origin, Origin::Copied | Origin::Sent | Origin::Folder) {
+        if !matches!(
+            entry.origin,
+            Origin::Copied | Origin::Sent | Origin::Folder | Origin::Opened
+        ) {
             return false;
         }
         let settings = self.settings.get();

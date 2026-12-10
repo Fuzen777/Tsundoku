@@ -47,6 +47,7 @@ use tsundoku_core::settings::SettingsStore;
 use tsundoku_core::site_icons::SiteIcons;
 use tsundoku_core::thumbnails::{FfmpegMaker, Thumbnails};
 use tsundoku_core::tools::ToolManager;
+use tsundoku_core::torrents::handlers::{self, Handler, WindowsAssociations};
 use tsundoku_core::torrents::{
     FOLDER_LOOK_EVERY, FOLLOW_EVERY, SystemRecycleBin, TorrentServices, Torrents,
 };
@@ -277,6 +278,8 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         follow_every: Some(FOLLOW_EVERY),
         folder_look_every: Some(FOLDER_LOOK_EVERY),
         recycle_bin: Arc::new(SystemRecycleBin),
+        associations: Arc::new(WindowsAssociations),
+        exe: std::env::current_exe()?,
     })?;
     // Links copied in other apps, while Settings → Adding Links has the watcher on: magnet links go to the torrents.
     #[cfg(windows)]
@@ -332,6 +335,16 @@ fn make_portable_if_marked(context: &mut tauri::Context) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // The uninstaller's last word: what this exe registered for magnet links and .torrent files goes, and nothing
+    // starts.
+    if std::env::args().nth(1).as_deref() == Some(handlers::REMOVE_HANDLERS_ARG) {
+        if let Ok(exe) = std::env::current_exe() {
+            for handler in Handler::ALL {
+                let _ = handlers::unregister(&WindowsAssociations, handler, &exe);
+            }
+        }
+        return;
+    }
     let mut context = tauri::generate_context!();
     make_portable_if_marked(&mut context);
     tauri::Builder::default()
@@ -346,6 +359,9 @@ pub fn run() {
                 if request == &format!("--quit-for-publish={}", std::process::id()) {
                     background::quit(app);
                 }
+            } else if let Some(opened) = handlers::opened_in(&args) {
+                // A magnet link clicked or a .torrent file opened, which Windows opened with Tsundoku.
+                background::open_with_tsundoku(app, opened);
             } else if !background::is_sent_link(&args) {
                 focus_main_window(app);
             }
@@ -591,6 +607,9 @@ pub fn run() {
             torrents::save_torrent_options,
             torrents::torrent_network_status,
             torrents::torrent_folder_status,
+            torrents::torrent_handlers_status,
+            torrents::open_default_apps,
+            torrents::opened_at_start,
             background::background_options,
             background::save_background_options,
             appearance::appearance_options,

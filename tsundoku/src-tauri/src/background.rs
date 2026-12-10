@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, State, Url, Wry};
+use tauri::{AppHandle, Emitter, Manager, State, Url, Wry};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -28,10 +28,16 @@ use tsundoku_core::listing::ListingKind;
 use tsundoku_core::pending::{self, PendingLink, PendingLinks};
 use tsundoku_core::presets::PresetManager;
 use tsundoku_core::settings::{BackgroundSettings, ClipboardShortcut, SettingsStore};
+use tsundoku_core::torrents::handlers::{self, Opened};
 use tsundoku_core::torrents::{AddedTorrents, Torrents};
 
 use crate::focus_main_window;
 use crate::queue_status::QueueStatus;
+use crate::torrents::OpenedAtStart;
+
+/// Sent with what adding a magnet link or a .torrent file Windows opened with Tsundoku did, for the UI to show
+/// Torrents and say so.
+const TORRENTS_OPENED_EVENT: &str = "torrents-opened";
 
 /// The argument Windows starts Tsundoku with at sign-in (Start with Windows), so it starts in the tray.
 pub const IN_TRAY_ARG: &str = "--in-tray";
@@ -266,9 +272,42 @@ pub fn start(app: &AppHandle, settings: &SettingsStore) {
     if let Some(urls) = sent {
         add_sent_from_browser(app, &urls);
     }
+
+    // Started by Windows for a magnet link clicked or a .torrent file opened: added before the UI asks for it.
+    let args: Vec<String> = std::env::args().collect();
+    let opened = handlers::opened_in(&args).and_then(|opened| {
+        debug_log::write(
+            Area::Adding,
+            format_args!("Started for {}", described(&opened)),
+        );
+        app.state::<Arc<Torrents>>().add_opened(&opened)
+    });
+    app.manage(OpenedAtStart(std::sync::Mutex::new(opened)));
     let handle = app.clone();
     app.deep_link()
         .on_open_url(move |event| add_sent_from_browser(&handle, &event.urls()));
+}
+
+/// A magnet link clicked or a .torrent file opened while Tsundoku runs, which Windows opened with it: the window comes
+/// forward, and it's added as a pasted link or a dropped file is, the UI showing Torrents and saying what came of it.
+pub fn open_with_tsundoku(app: &AppHandle, opened: Opened) {
+    focus_main_window(app);
+    let app = app.clone();
+    // Off the main thread: a file is read, and saving may wait for the torrents' lock.
+    thread::spawn(move || {
+        debug_log::write(Area::Adding, format_args!("Handed {}", described(&opened)));
+        if let Some(added) = app.state::<Arc<Torrents>>().add_opened(&opened) {
+            let _ = app.emit(TORRENTS_OPENED_EVENT, added);
+        }
+    });
+}
+
+/// What Windows handed Tsundoku, for the debug log.
+fn described(opened: &Opened) -> String {
+    match opened {
+        Opened::Magnet(link) => format!("a magnet link: {link}"),
+        Opened::File(path) => format!("a file: {}", path.display()),
+    }
 }
 
 /// Whether a launch's arguments are a page a browser sent, which adds it without bringing the window forward.

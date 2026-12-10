@@ -30,6 +30,7 @@ import type { FirstRunChoices } from "./bindings/FirstRunChoices"
 import type { FirstRunOptions } from "./bindings/FirstRunOptions"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { FoundLinks } from "./bindings/FoundLinks"
+import type { HandlersStatus } from "./bindings/HandlersStatus"
 import type { HistoryData } from "./bindings/HistoryData"
 import type { HistoryFile } from "./bindings/HistoryFile"
 import type { HistoryFilters } from "./bindings/HistoryFilters"
@@ -123,6 +124,7 @@ export const queryKeys = {
   torrentOptions: ["torrent-options"],
   torrentNetwork: ["torrent-network"],
   torrentFolder: ["torrent-folder"],
+  torrentHandlers: ["torrent-handlers"],
   pastPasswordCount: ["past-password-count"],
   addingOptions: ["adding-options"],
   clickNLoad: ["click-n-load"],
@@ -1605,6 +1607,32 @@ export function getTorrentNetworkStatus(): Promise<NetworkStatus> {
 export function getTorrentFolderStatus(): Promise<TorrentFolderStatus> {
   if (!isTauri()) return Promise.resolve(standIns.torrentFolder)
   return invoke<TorrentFolderStatus>("torrent_folder_status")
+}
+
+/** Who Windows opens magnet links and .torrent files with, for Settings → Torrents. */
+export function getTorrentHandlersStatus(): Promise<HandlersStatus> {
+  if (!isTauri()) return Promise.resolve(standIns.torrentHandlers)
+  return invoke<HandlersStatus>("torrent_handlers_status")
+}
+
+/** Opens Windows' Default Apps settings at Tsundoku's page. Rejects with Windows' reason. */
+export function openDefaultApps(): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<void>("open_default_apps")
+}
+
+/** What adding the magnet link or .torrent file Windows started Tsundoku with did, once; null otherwise. */
+export function takeOpenedTorrents(): Promise<AddedTorrents | null> {
+  if (!isTauri()) return Promise.resolve(null)
+  return invoke<AddedTorrents | null>("opened_at_start")
+}
+
+const TORRENTS_OPENED_EVENT = "torrents-opened"
+
+/** A magnet link clicked or a .torrent file opened while Tsundoku runs, which Windows opened with it, was added. */
+export function onTorrentsOpened(handler: (added: AddedTorrents) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<AddedTorrents>(TORRENTS_OPENED_EVENT, (event) => handler(event.payload))
 }
 
 /** Saves how downloads run, and resolves to the options as saved. Rejects with a DownloadError for a speed limit

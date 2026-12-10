@@ -1959,6 +1959,28 @@ export const strings = {
     fromFolderTitle: "Choose the Folder .torrent Files Are Taken From",
     fromFolderMissing: "This folder can't be found. Tsundoku looks for it again every few seconds, and adds what was saved there once it's back.",
     fromFolderRecycle: "Move Each File to the Recycle Bin Once Added",
+    /** Settings → Torrents' switches for what Windows opens with Tsundoku. */
+    openWith: "Open with Tsundoku",
+    openMagnets: "Open Magnet Links with Tsundoku",
+    openMagnetsHint:
+      "A magnet link clicked in your browser or another app is added to Torrents as a pasted one. It's taken from the app that opens them now, such as qBittorrent.",
+    openTorrentFiles: "Open .torrent Files with Tsundoku",
+    openTorrentFilesHint: "A .torrent file opened in File Explorer or your browser is added to Torrents as a dropped one.",
+    openWithHint:
+      "Windows keeps the app you chose for them: while another one opens them, choose Tsundoku in Windows' Default Apps settings.",
+    chooseInWindows: "Choose in Windows Settings…",
+    defaultAppsFailed: "Couldn't open Windows' Default Apps settings.",
+    /** Who Windows opens them with now (`OpenedBy`). */
+    openedBy: (what: "magnet" | "torrentFiles") => {
+      const them = what === "magnet" ? "magnet links" : ".torrent files"
+      return {
+        thisCopy: `Windows opens ${them} with Tsundoku.`,
+        otherCopy: `Windows opens ${them} with another copy of Tsundoku.`,
+        otherApp: (name: string) => `Windows opens ${them} with ${name}.`,
+        windowsAsks: `Windows asks which app to open ${them} with.`,
+        nobody: `No app opens ${them}.`,
+      }
+    },
     fromFolderRecycleHint:
       "Otherwise it stays where it is. A file whose torrent is in Torrents already or was downloaded before is left where it is.",
     connection: "Connection",

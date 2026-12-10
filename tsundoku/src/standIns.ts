@@ -16,6 +16,7 @@ import type { FetchedTorrentLinks } from "./bindings/FetchedTorrentLinks"
 import type { FirstRunOptions } from "./bindings/FirstRunOptions"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { FoundLinks } from "./bindings/FoundLinks"
+import type { HandlersStatus } from "./bindings/HandlersStatus"
 import type { HistoryFile } from "./bindings/HistoryFile"
 import type { HistoryData } from "./bindings/HistoryData"
 import type { HistoryFilters } from "./bindings/HistoryFilters"
@@ -796,7 +797,14 @@ export const standIns = {
     requireEncryption: false,
     proxy: null,
     folder: { on: false, folder: null, recycle: false },
+    handlers: { magnet: false, torrentFiles: false },
   } satisfies TorrentOptions,
+  /** Who opens magnet links and .torrent files: Windows asks, and qBittorrent. */
+  torrentHandlers: {
+    magnet: { kind: "windowsAsks" },
+    torrentFiles: { kind: "otherApp", name: "qBittorrent" },
+    defaultAppsPage: "ms-settings:defaultapps?registeredAppUser=Tsundoku",
+  } satisfies HandlersStatus,
   /** The folder .torrent files are taken from: Downloads, off. */
   torrentFolder: { folder: ["C:", "Users", "You", "Downloads"].join("\\"), state: "off" } satisfies TorrentFolderStatus,
   torrentNetwork: {

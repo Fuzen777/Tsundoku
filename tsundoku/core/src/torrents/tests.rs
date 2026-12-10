@@ -4,13 +4,16 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use super::folder::SETTLE;
+use super::handlers::fake::FakeAssociations;
+use super::handlers::{Opened, Opener};
 use super::*;
 use crate::history::History;
 use crate::room::{DiskSpace, DriveSpace};
 use crate::rules::{ConditionJoin, DestinationSource, FolderRule, MissingValues, RuleCondition};
 use crate::rules::{RuleField, RuleOperator};
 use crate::settings::{
-    ProxyOptions, SeedUntil, SeedingSettings, TorrentFolderSettings, TorrentOptions,
+    ProxyOptions, SeedUntil, SeedingSettings, TorrentFolderSettings, TorrentHandlers,
+    TorrentOptions,
 };
 
 const UBUNTU: &str = "e4f19cf636409b72571766c2ae89c98fc21a109d";
@@ -323,6 +326,7 @@ struct Test {
     disks: Arc<FakeDisks>,
     history: Arc<History>,
     recycle_bin: Arc<FakeRecycleBin>,
+    associations: Arc<FakeAssociations>,
     torrents: Arc<Torrents>,
 }
 
@@ -340,6 +344,7 @@ impl Test {
             History::new(Arc::clone(&database), folder.path().join("archive.txt")).unwrap(),
         );
         let recycle_bin = Arc::new(FakeRecycleBin::default());
+        let associations = Arc::new(FakeAssociations::default());
         let torrents = open(&Opening {
             folder: &folder,
             database: &database,
@@ -349,6 +354,7 @@ impl Test {
             disks: &disks,
             history: &history,
             recycle_bin: &recycle_bin,
+            associations: &associations,
         });
         Self {
             folder,
@@ -359,6 +365,7 @@ impl Test {
             disks,
             history,
             recycle_bin,
+            associations,
             torrents,
         }
     }
@@ -382,6 +389,7 @@ impl Test {
             disks: &self.disks,
             history: &self.history,
             recycle_bin: &self.recycle_bin,
+            associations: &self.associations,
         })
     }
 
@@ -426,6 +434,7 @@ struct Opening<'a> {
     disks: &'a Arc<FakeDisks>,
     history: &'a Arc<History>,
     recycle_bin: &'a Arc<FakeRecycleBin>,
+    associations: &'a Arc<FakeAssociations>,
 }
 
 fn open(with: &Opening<'_>) -> Arc<Torrents> {
@@ -438,6 +447,7 @@ fn open(with: &Opening<'_>) -> Arc<Torrents> {
         disks,
         history,
         recycle_bin,
+        associations,
     } = *with;
     Torrents::open(TorrentServices {
         database: Arc::clone(database),
@@ -451,6 +461,8 @@ fn open(with: &Opening<'_>) -> Arc<Torrents> {
         follow_every: None,
         folder_look_every: None,
         recycle_bin: Arc::clone(recycle_bin) as Arc<dyn RecycleBin>,
+        associations: Arc::clone(associations) as Arc<dyn handlers::Associations>,
+        exe: PathBuf::from(TEST_EXE),
     })
     .unwrap()
 }
@@ -2698,8 +2710,9 @@ fn settings_are_kept_and_applied_at_once() {
             require_encryption: false,
             proxy: None,
             folder: TorrentFolderSettings::default(),
+            handlers: TorrentHandlers::default(),
         },
-        "a ratio of 1.0 or 24 hours, no limit, and the network's starting values, no folder"
+        "a ratio of 1.0 or 24 hours, no limit, and the network's starting values, no folder, no handler"
     );
     let saved = test
         .torrents
@@ -3545,4 +3558,154 @@ fn a_folder_that_isnt_a_full_path_is_refused() {
         Err(DownloadError::InvalidTorrentSetting { setting }) if setting == "folder"
     ));
     assert!(!test.settings.get().torrents.folder.on);
+}
+
+/// The exe the tests' torrents run as, which the handlers register.
+const TEST_EXE: &str = r"C:\Tsundoku\Tsundoku.exe";
+
+#[test]
+fn the_switches_register_this_copy_and_a_start_takes_it_back() {
+    let test = Test::new();
+    let options = test.torrents.options();
+    test.torrents
+        .save_options(TorrentOptions {
+            handlers: TorrentHandlers {
+                magnet: true,
+                torrent_files: true,
+            },
+            ..options.clone()
+        })
+        .unwrap();
+    let registry = test.associations.as_ref();
+    let command = format!("\"{TEST_EXE}\" \"%1\"");
+    assert_eq!(
+        handlers::Associations::get(
+            registry,
+            r"Software\Classes\Tsundoku.Magnet\shell\open\command",
+            ""
+        )
+        .as_deref(),
+        Some(command.as_str())
+    );
+    assert_eq!(
+        handlers::Associations::get(registry, r"Software\Classes\.torrent", "").as_deref(),
+        Some("Tsundoku.Torrent")
+    );
+
+    // Another copy took magnet links; this one's next start takes them back.
+    handlers::register(
+        registry,
+        handlers::Handler::Magnet,
+        Path::new(r"E:\Portable\Tsundoku.exe"),
+    )
+    .unwrap();
+    let _next = test.reopened();
+    assert_eq!(
+        handlers::holder(registry, handlers::Handler::Magnet),
+        Some(PathBuf::from(TEST_EXE))
+    );
+
+    // Off: nothing of Tsundoku's is left.
+    test.torrents
+        .save_options(TorrentOptions {
+            handlers: TorrentHandlers::default(),
+            ..test.torrents.options()
+        })
+        .unwrap();
+    assert_eq!(registry.values(), Vec::<String>::new());
+}
+
+#[test]
+fn settings_say_who_opens_them() {
+    let test = Test::new();
+    lock(&test.associations.openers).insert(
+        "magnet",
+        Opener {
+            executable: TEST_EXE.to_owned(),
+            name: Some("Tsundoku".to_owned()),
+            prog_id: Some("Tsundoku.Magnet".to_owned()),
+        },
+    );
+    lock(&test.associations.openers).insert(
+        ".torrent",
+        Opener {
+            executable: r"D:\Apps\qBittorrent\qbittorrent.exe".to_owned(),
+            name: Some("qBittorrent".to_owned()),
+            prog_id: Some("qBittorrent.File.Torrent".to_owned()),
+        },
+    );
+    let status = test.torrents.handlers_status();
+    assert_eq!(status.magnet, handlers::OpenedBy::ThisCopy);
+    assert_eq!(
+        status.torrent_files,
+        handlers::OpenedBy::OtherApp {
+            name: "qBittorrent".to_owned()
+        }
+    );
+    assert_eq!(
+        status.default_apps_page,
+        "ms-settings:defaultapps?registeredAppUser=Tsundoku"
+    );
+}
+
+#[test]
+fn what_windows_opens_with_tsundoku_is_added_as_pasted_and_junk_is_left_alone() {
+    let test = Test::new();
+    let added = test
+        .torrents
+        .add_opened(&Opened::Magnet(magnet(UBUNTU)))
+        .unwrap();
+    assert_eq!(added.added, 1);
+    let read = test.wait_for_state(test.only().id, TorrentState::Ready);
+    assert!(!read.copied);
+    assert!(
+        lock(&test.listener.announced).is_empty(),
+        "the window comes forward instead"
+    );
+    assert_eq!(
+        test.torrents
+            .add_opened(&Opened::Magnet(magnet(UBUNTU)))
+            .unwrap()
+            .already_here,
+        1
+    );
+
+    let folder = test.folder.path().join("Opened");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("Holiday.torrent");
+    std::fs::write(
+        &file,
+        test.engine.torrent_file(holiday(Some(&hash(1)), None)),
+    )
+    .unwrap();
+    assert_eq!(
+        test.torrents
+            .add_opened(&Opened::File(file.clone()))
+            .unwrap()
+            .added,
+        1
+    );
+    assert!(file.exists(), "the file opened stays where it is");
+
+    let page = folder.join("page.torrent");
+    std::fs::write(&page, b"<html>Not a torrent</html>").unwrap();
+    assert_eq!(test.torrents.add_opened(&Opened::File(page)), None);
+    assert_eq!(
+        test.torrents.list().len(),
+        2,
+        "nothing for a file that isn't one"
+    );
+}
+
+#[test]
+fn download_right_away_starts_what_windows_opened_with_tsundoku() {
+    let test = Test::new();
+    test.settings
+        .update(|settings| settings.adding.download_right_away = true)
+        .unwrap();
+    test.torrents
+        .add_opened(&Opened::Magnet(magnet(&hash(1))))
+        .unwrap();
+    let id = test.only().id;
+    test.wait_for_state(id, TorrentState::Downloading);
 }

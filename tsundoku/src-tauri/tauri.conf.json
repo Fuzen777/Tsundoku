@@ -49,7 +49,8 @@
     "longDescription": "Tsundoku downloads videos with yt-dlp and keeps a history of everything it has downloaded, so it warns before downloading the same video twice.",
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "./windows/hooks.nsh"
       },
       "webviewInstallMode": {
         "type": "downloadBootstrapper"

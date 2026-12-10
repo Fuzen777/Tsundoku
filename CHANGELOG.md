@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.68 · 2026-12-10
+
+### Added
+
+- **Settings → Torrents → Open with Tsundoku**: Open Magnet Links with Tsundoku and Open .torrent Files with Tsundoku, both off to start with. Turned on, Tsundoku registers itself with Windows for your account, with no administrator rights, installed or portable: a magnet link clicked in your browser, or a .torrent file opened, then comes to Tsundoku, which shows Torrents and adds it as a pasted link or a dropped file, whether it was running or not; Download Right Away decides whether it starts. Windows keeps the app you chose for them, so each switch says who opens them now (Tsundoku, another app, another copy of Tsundoku, or Windows asking which), and while another app does, Choose in Windows Settings… opens Windows' Default Apps settings at Tsundoku. Turned off, Tsundoku removes what it registered and nothing else; uninstalling does too. A portable copy moved elsewhere puts its own place back at its next start.
+
 ## 0.2.67 · 2026-12-10
 
 ### Added

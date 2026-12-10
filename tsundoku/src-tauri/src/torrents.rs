@@ -1,12 +1,14 @@
 //! The torrents' commands: `tsundoku_core`'s torrents exposed to the UI, with their changes sent as an event.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_opener::OpenerExt;
 use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::pending::files::{self, LinkFileKind};
 use tsundoku_core::settings::TorrentOptions;
+use tsundoku_core::torrents::handlers::HandlersStatus;
 use tsundoku_core::torrents::{
     AddedTorrents, FetchedTorrentLinks, NetworkStatus, Torrent, TorrentDetails,
     TorrentFolderStatus, TorrentListener, TorrentProgress, Torrents,
@@ -192,6 +194,39 @@ pub fn torrent_network_status(torrents: TorrentList<'_>) -> NetworkStatus {
 #[tauri::command]
 pub fn torrent_folder_status(torrents: TorrentList<'_>) -> TorrentFolderStatus {
     torrents.folder_status()
+}
+
+/// Who Windows opens magnet links and .torrent files with, for Settings → Torrents.
+#[tauri::command]
+pub fn torrent_handlers_status(torrents: TorrentList<'_>) -> HandlersStatus {
+    torrents.handlers_status()
+}
+
+/// Opens Windows' Default Apps settings at Tsundoku's page, off the window's thread. Fails with Windows' reason.
+#[tauri::command]
+pub async fn open_default_apps(app: AppHandle, torrents: TorrentList<'_>) -> Result<(), String> {
+    let page = torrents.handlers_status().default_apps_page;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.opener()
+            .open_url(page, None::<&str>)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .unwrap_or_else(|error| Err(error.to_string()))
+}
+
+/// What Windows opened Tsundoku with when it started (a magnet link clicked, a .torrent file opened), once, for the
+/// UI to show: `None` once asked, or when it started otherwise.
+#[derive(Default)]
+pub struct OpenedAtStart(pub Mutex<Option<AddedTorrents>>);
+
+#[tauri::command]
+pub fn opened_at_start(opened: State<'_, OpenedAtStart>) -> Option<AddedTorrents> {
+    opened
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
 }
 
 /// Resume Seeding, for a finished torrent: it seeds until its target, or until stopped if that's behind it.

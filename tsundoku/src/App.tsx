@@ -11,8 +11,10 @@ import {
   linksInCopy,
   linksInText,
   listingKind,
+  onTorrentsOpened,
   pendingLinkPicked,
   showMainWindow,
+  takeOpenedTorrents,
 } from "./api"
 import type { AddedTorrents } from "./bindings/AddedTorrents"
 import type { FoundLinks } from "./bindings/FoundLinks"
@@ -280,6 +282,21 @@ export function App() {
     },
     [offerToast, setView],
   )
+  // A magnet link clicked or a .torrent file opened, which Windows opened with Tsundoku as it started or while it runs:
+  // Torrents shows, and a toast says what came of it.
+  const showOpened = useCallback(
+    (added: AddedTorrents) => {
+      setView("torrents")
+      const message = addedMessage(added)
+      if (message) offerToast({ message })
+    },
+    [offerToast, setView],
+  )
+  useEffect(() => {
+    void takeOpenedTorrents().then((added) => added && showOpened(added))
+    const listening = onTorrentsOpened(showOpened)
+    return () => void listening.then((unlisten) => unlisten())
+  }, [showOpened])
   // Magnet links go to the torrents, which read their file lists at once, and web links to .torrent files are fetched
   // first: those that are torrents join them, and the others go on as the web links they are. One toast says what
   // was added, with what `before` added (a drop's .torrent files). Answers the web links left, in order.

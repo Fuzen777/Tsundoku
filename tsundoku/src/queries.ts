@@ -28,6 +28,7 @@ import {
   getDownloadOptions,
   getTorrentOptions,
   getTorrentFolderStatus,
+  getTorrentHandlersStatus,
   getTorrentNetworkStatus,
   getPastPasswordCount,
   getLeftOutFiles,
@@ -608,6 +609,12 @@ export function useTorrentNetworkStatus() {
 /** The folder .torrent files are taken from, read again every 2 seconds while Settings → Torrents shows it. */
 export function useTorrentFolderStatus() {
   return useQuery({ queryKey: queryKeys.torrentFolder, queryFn: getTorrentFolderStatus, refetchInterval: 2000 })
+}
+
+/** Who Windows opens magnet links and .torrent files with, read again every 2 seconds while Settings → Torrents shows
+ * it. */
+export function useTorrentHandlersStatus() {
+  return useQuery({ queryKey: queryKeys.torrentHandlers, queryFn: getTorrentHandlersStatus, refetchInterval: 2000 })
 }
 
 /** Options read into `queryKey`, saved whole with the changes given (`write` answering what it kept), with the error

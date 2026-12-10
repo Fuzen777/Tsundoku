@@ -2,6 +2,7 @@
 import type { ProxyOptions } from "./ProxyOptions";
 import type { SeedingSettings } from "./SeedingSettings";
 import type { TorrentFolderSettings } from "./TorrentFolderSettings";
+import type { TorrentHandlers } from "./TorrentHandlers";
 
 /**
  * Settings → Torrents, as the UI reads and saves it.
@@ -30,4 +31,8 @@ proxy: ProxyOptions | null,
 /**
  * .torrent files saved in a folder, added by themselves; a folder that isn't a full path is refused.
  */
-folder: TorrentFolderSettings, };
+folder: TorrentFolderSettings, 
+/**
+ * Magnet links and .torrent files opened with Tsundoku.
+ */
+handlers: TorrentHandlers, };

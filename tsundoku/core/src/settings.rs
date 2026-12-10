@@ -82,6 +82,18 @@ pub struct TorrentSettings {
     pub proxy: Option<TorrentProxy>,
     /// .torrent files saved in a folder, added by themselves (`torrents::folder`).
     pub folder: TorrentFolderSettings,
+    /// Magnet links and .torrent files opened with Tsundoku (`torrents::handlers`).
+    pub handlers: TorrentHandlers,
+}
+
+/// Settings → Torrents' switches that have Windows open magnet links and .torrent files with Tsundoku. Off to start
+/// with, since turning one on takes them away from another client.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct TorrentHandlers {
+    pub magnet: bool,
+    pub torrent_files: bool,
 }
 
 /// Settings → Torrents → Add from a Folder: .torrent files saved in a folder (a browser's downloads, say) are added by
@@ -135,6 +147,7 @@ impl Default for TorrentSettings {
             require_encryption: false,
             proxy: None,
             folder: TorrentFolderSettings::default(),
+            handlers: TorrentHandlers::default(),
         }
     }
 }
@@ -176,6 +189,7 @@ impl TorrentSettings {
                 password: None,
             }),
             folder: self.folder.clone(),
+            handlers: self.handlers,
         }
     }
 
@@ -236,6 +250,7 @@ impl TorrentSettings {
             folder: folder.map(str::to_owned),
             recycle: options.folder.recycle,
         };
+        self.handlers = options.handlers;
         Ok(())
     }
 }
@@ -265,6 +280,8 @@ pub struct TorrentOptions {
     pub proxy: Option<ProxyOptions>,
     /// .torrent files saved in a folder, added by themselves; a folder that isn't a full path is refused.
     pub folder: TorrentFolderSettings,
+    /// Magnet links and .torrent files opened with Tsundoku.
+    pub handlers: TorrentHandlers,
 }
 
 /// Settings → Torrents' proxy, as the UI reads and saves it.

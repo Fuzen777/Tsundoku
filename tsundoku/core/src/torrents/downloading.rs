@@ -1099,7 +1099,7 @@ impl Torrents {
     /// a proxy and a user name: without either, none is kept. Answers what was kept.
     pub fn save_options(&self, options: TorrentOptions) -> Result<TorrentOptions, DownloadError> {
         let port = self.kept_port();
-        let folder_before = self.settings.get().torrents.folder;
+        let before = self.settings.get().torrents;
         let typed_password = options
             .proxy
             .as_ref()
@@ -1149,8 +1149,21 @@ impl Torrents {
         // More at once starts those waiting in line; fewer stops nothing, and the next ones wait.
         self.schedule();
         // Turned on, or another folder: what's there now is remembered at once, to be left alone.
-        if saved.folder != folder_before {
+        if saved.folder != before.folder {
             self.look_in_folder(Instant::now());
+        }
+        // Opening magnet links and .torrent files: registered with Windows, or not, at once. Failing, the switches
+        // stay as they were.
+        if saved.handlers != before.handlers
+            && let Err(error) = self.switch_handlers(before.handlers, saved.handlers)
+        {
+            let _ = self.switch_handlers(saved.handlers, before.handlers);
+            let _ = self
+                .settings
+                .update(|settings| settings.torrents.handlers = before.handlers);
+            return Err(DownloadError::Storage {
+                detail: format!("couldn't register with Windows: {error}"),
+            });
         }
         Ok(saved.options(port, has_password))
     }

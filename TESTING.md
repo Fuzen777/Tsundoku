@@ -302,6 +302,13 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 - [ ] Quit Tsundoku, save it again in Zen, then start Tsundoku → it's added at the start.
 - [ ] Turn on Move Each File to the Recycle Bin Once Added and save it once more → it's added, and the file is in the Recycle Bin. Turn both off afterwards if you don't want them.
 
+**98. Magnet links and .torrent files opened with Tsundoku** · 0.2.68 · Claude tried both switches in a test copy on this PC (what they write and remove, the line about who opens them, the exe started with a magnet link, a .torrent file and junk, running and closed), but only inside Claude's app, whose registry writes never reach yours, and couldn't run the uninstaller
+- [ ] In your portable copy, turn on Settings → Torrents → Open with Tsundoku → Open Magnet Links with Tsundoku. The line under it says who opens magnet links now (on this PC Windows asks, as Prism and others registered them); press Choose in Windows Settings…, find MAGNET under Tsundoku, and pick Tsundoku → the line says "Windows opens magnet links with Tsundoku."
+- [ ] In Zen, click a magnet link (Ubuntu's: `magnet:?xt=urn:btih:e4f19cf636409b72571766c2ae89c98fc21a109d&dn=ubuntu-26.04.1-live-server-amd64.iso`) → Tsundoku comes forward on Torrents with "Torrent added to Torrents", once with Tsundoku running and once with it closed. Remove it.
+- [ ] Turn on Open .torrent Files with Tsundoku; the line says qBittorrent opens them. Choose Tsundoku for .torrent the same way, then double-click a .torrent file in Directory Opus or File Explorer → it's added the same way.
+- [ ] Turn both off → magnet links and .torrent files go back to what opened them before, or Windows asks.
+- [ ] At the next release, install it, turn a switch on, then uninstall it → magnet links (or .torrent files) don't point at the uninstalled Tsundoku: Windows asks or uses the other app. (`reg query HKCU\Software\Classes\Tsundoku.Magnet` says it's gone.)
+
 ## Waiting and Retrying
 
 **70. 1fichier** · 0.1.114

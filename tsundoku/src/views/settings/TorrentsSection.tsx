@@ -1,5 +1,5 @@
 import { useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react"
-import { pickFolder } from "../../api"
+import { openDefaultApps, pickFolder } from "../../api"
 import type { SeedUntil } from "../../bindings/SeedUntil"
 import type { TorrentOptions } from "../../bindings/TorrentOptions"
 import { Button } from "../../components/Button"
@@ -9,12 +9,19 @@ import { Checkbox, Field, SelectInput, TextInput } from "../../components/Field"
 import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
 import { useFieldDraft } from "../../fieldDraft"
-import { useSaveTorrentOptions, useTorrentFolderStatus, useTorrentNetworkStatus } from "../../queries"
+import {
+  useSaveTorrentOptions,
+  useTorrentFolderStatus,
+  useTorrentHandlersStatus,
+  useTorrentNetworkStatus,
+} from "../../queries"
 import { strings } from "../../strings"
 import {
   hoursField,
   MOST_TORRENTS_AT_ONCE,
   networkLines,
+  offersDefaultApps,
+  openedByLine,
   parseHoursField,
   parsePeersField,
   parsePortField,
@@ -48,8 +55,8 @@ type SaveOptions = (changes: Partial<TorrentOptions>) => Promise<boolean>
  * Settings → Torrents: when a torrent whose files are complete stops seeding (a ratio or a time, whichever comes first;
  * until stopped; or not at all), the speed limits for every torrent together and how many download at once, and the
  * connection: the port with what the engine says of it, Forward the Port, the DHT, Local Peer Discovery, Require
- * Encryption and the most peers per torrent; a SOCKS5 proxy; and .torrent files saved in a folder, added by themselves.
- * Each applies at once, to the torrents running now too.
+ * Encryption and the most peers per torrent; a SOCKS5 proxy; .torrent files saved in a folder, added by themselves; and
+ * Windows opening magnet links and .torrent files with Tsundoku. Each applies at once, to the torrents running now too.
  */
 export function TorrentsSection() {
   const { options, save, error } = useSaveTorrentOptions()
@@ -216,6 +223,7 @@ export function TorrentsSection() {
         </Group>
         <ProxyGroup options={options} save={save} />
         <FolderGroup options={options} save={save} />
+        <OpenWithGroup options={options} save={save} />
         {error && <StatusMessage tone="danger" {...error} />}
       </Card>
     </Section>
@@ -531,6 +539,65 @@ function FolderGroup({ options, save }: { options: TorrentOptions | undefined; s
         />
         <p className="pl-6 text-xs text-fg-muted">{text.fromFolderRecycleHint}</p>
       </div>
+    </Group>
+  )
+}
+
+/**
+ * Open with Tsundoku: a switch each for magnet links and .torrent files, saved at once, each with who Windows opens
+ * them with now, read every 2 seconds; while a switch is on and another app opens them, Windows' Default Apps
+ * settings, where the user's choice is made.
+ */
+function OpenWithGroup({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
+  const { data: status } = useTorrentHandlersStatus()
+  const [openFailed, setOpenFailed] = useState<string | null>(null)
+  const handlers = options?.handlers ?? { magnet: false, torrentFiles: false }
+  const switches = [
+    { key: "magnet", label: text.openMagnets, hint: text.openMagnetsHint },
+    { key: "torrentFiles", label: text.openTorrentFiles, hint: text.openTorrentFilesHint },
+  ] as const
+
+  async function chooseInWindows() {
+    setOpenFailed(null)
+    try {
+      await openDefaultApps()
+    } catch (caught) {
+      setOpenFailed(String(caught))
+    }
+  }
+
+  return (
+    <Group title={text.openWith}>
+      {switches.map(({ key, label, hint }) => {
+        const line = status ? openedByLine(key, status[key], handlers[key]) : null
+        return (
+          <div key={key} className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1">
+              <Checkbox
+                label={label}
+                checked={handlers[key]}
+                disabled={!options}
+                onChange={(on) => void save({ handlers: { ...handlers, [key]: on } })}
+              />
+              <p className="pl-6 text-xs text-fg-muted">{hint}</p>
+            </div>
+            {line && (
+              <div className="pl-6" aria-live="polite">
+                <StatusMessage tone={line.tone} message={line.message} detail={line.detail} />
+              </div>
+            )}
+          </div>
+        )
+      })}
+      <p className="text-xs text-fg-muted">{text.openWithHint}</p>
+      {status && offersDefaultApps(status, handlers) && (
+        <div>
+          <Button size="sm" onClick={() => void chooseInWindows()}>
+            {text.chooseInWindows}
+          </Button>
+        </div>
+      )}
+      {openFailed !== null && <StatusMessage tone="danger" message={text.defaultAppsFailed} detail={openFailed} />}
     </Group>
   )
 }
