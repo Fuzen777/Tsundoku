@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { FileText, FolderOpen, Link, PanelBottomClose, Pause, Play, RefreshCw, X } from "lucide-react"
+import { FileText, FolderOpen, Link, PanelBottomClose, Pause, Play, RefreshCw, Trash2 } from "lucide-react"
 import {
   cancelDownload,
   downloadNext,
@@ -206,9 +206,9 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
         )}
         <IconButton label={strings.copyLink.label} icon={Link} onClick={() => copyLink(item.video.url)} />
         {item.state === "done" ? (
-          <IconButton label={strings.queue.removeFinished} icon={X} onClick={() => act(removeWithUndo)} />
+          <IconButton label={strings.queue.removeFinished} icon={Trash2} onClick={() => act(removeWithUndo)} />
         ) : (
-          <IconButton label={strings.queue.cancel} icon={X} onClick={() => act(cancelDownload)} />
+          <IconButton label={strings.queue.cancel} icon={Trash2} onClick={() => act(cancelDownload)} />
         )}
         {(item.state === "waiting" || item.state === "stopped" || item.state === "failed") && (
           <Menu

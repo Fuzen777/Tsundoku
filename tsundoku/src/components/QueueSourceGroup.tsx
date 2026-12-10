@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { ChevronDown, ChevronRight, Pause, Play, RefreshCw, X } from "lucide-react"
+import { ChevronDown, ChevronRight, Pause, Play, RefreshCw, Trash2 } from "lucide-react"
 import { resumeTheseDownloads, retryTheseDownloads, stopTheseDownloads } from "../api"
 import type { QueueItem } from "../bindings/QueueItem"
 import type { QueueSource } from "../bindings/QueueSource"
@@ -124,9 +124,9 @@ export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueS
               />
             )}
             {unfinished > 0 ? (
-              <IconButton label={text.cancelAll(source.name)} icon={X} onClick={() => act(cancelAll)} />
+              <IconButton label={text.cancelAll(source.name)} icon={Trash2} onClick={() => act(cancelAll)} />
             ) : (
-              <IconButton label={text.clearFinished(source.name)} icon={X} onClick={() => act(clearFinished)} />
+              <IconButton label={text.clearFinished(source.name)} icon={Trash2} onClick={() => act(clearFinished)} />
             )}
           </div>
         </div>

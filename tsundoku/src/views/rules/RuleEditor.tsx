@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { CaseSensitive, Check, CircleAlert, Loader2, Plus, TriangleAlert, X } from "lucide-react"
+import { CaseSensitive, Check, CircleAlert, Loader2, Plus, Trash2, TriangleAlert, X } from "lucide-react"
 import { pickFolder } from "../../api"
 import { UNPACKING_CHOICES } from "../../archives"
 import type { ConditionJoin } from "../../bindings/ConditionJoin"
@@ -482,7 +482,7 @@ function ConditionRow({ condition, first, suggestions, defaultPresetId, onChange
           onClick={() => onChange({ ...condition, caseSensitive: !condition.caseSensitive })}
         />
       )}
-      <IconButton label={text.removeCondition} icon={X} onClick={onRemove} />
+      <IconButton label={text.removeCondition} icon={Trash2} onClick={onRemove} />
     </div>
   )
 }
