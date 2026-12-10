@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { ChevronDown, ChevronRight, CircleStop, Play, RefreshCw, X } from "lucide-react"
+import { ChevronDown, ChevronRight, Pause, Play, RefreshCw, X } from "lucide-react"
 import {
   cancelTheseDownloads,
   clearTheseDownloads,
@@ -113,7 +113,7 @@ export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueS
             {active && (
               <IconButton
                 label={text.pauseAll(source.name)}
-                icon={CircleStop}
+                icon={Pause}
                 variant="secondary"
                 onClick={() => act(() => stopTheseDownloads(ids))}
               />

@@ -371,7 +371,8 @@ impl RunSummary {
         let parts: Vec<String> = [
             counted(self.downloading, "downloading"),
             counted(self.waiting, "waiting"),
-            counted(self.stopped, "stopped"),
+            // Stopped is Paused wherever the person sees it.
+            counted(self.stopped, "paused"),
             self.percent
                 .filter(|percent| *percent > 0)
                 .map(|percent| format!("{percent}%")),
@@ -832,7 +833,7 @@ mod tests {
         run.progress(1, &at(DownloadStage::Downloading, 0.5, None));
         run.update(&[item(1, QueueState::Stopped), item(2, QueueState::Stopped)]);
         assert_eq!(run.summary().taskbar(), TaskbarProgress::Paused(25));
-        assert_eq!(run.summary().tooltip().as_deref(), Some("2 stopped · 25%"));
+        assert_eq!(run.summary().tooltip().as_deref(), Some("2 paused · 25%"));
 
         run.update(&[item(1, QueueState::Running), item(2, QueueState::Failed)]);
         assert_eq!(

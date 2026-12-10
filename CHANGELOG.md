@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.77 · 2026-12-10
+
+### Changed
+
+- **Pause Instead of Stop**: a download's and a torrent's Stop is now Pause, with a pause icon, and what it leaves is Paused (in the Torrents filter, the groups and the tray's tooltip too), since it keeps what was downloaded and Resume goes on from there. Stop Seeding, Stop Watching and a list's Stop while it loads keep their names: they end something rather than pause it.
+
 ## 0.2.76 · 2026-12-10
 
 ### Changed

@@ -2,7 +2,6 @@ import { useState } from "react"
 import {
   Check,
   CircleAlert,
-  CircleStop,
   ClipboardCopy,
   Clock,
   Download,
@@ -16,6 +15,7 @@ import {
   ListStart,
   PanelBottomClose,
   PanelBottomOpen,
+  Pause,
   Play,
   RefreshCw,
   RotateCcw,
@@ -115,7 +115,7 @@ interface QueueTileProps {
 const STATE_ICONS: Record<QueueState, { icon: LucideIcon; className: string }> = {
   running: { icon: Download, className: "text-accent" },
   waiting: { icon: Clock, className: "text-fg-secondary" },
-  stopped: { icon: CircleStop, className: "text-fg-secondary" },
+  stopped: { icon: Pause, className: "text-fg-secondary" },
   failed: { icon: CircleAlert, className: "text-danger" },
   done: { icon: Check, className: "text-success" },
 }
@@ -156,7 +156,7 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
     const queue = strings.queue
     switch (action) {
       case "stop":
-        return { label: queue.stop, icon: CircleStop, onSelect: () => act(stopDownload) }
+        return { label: queue.pause, icon: Pause, onSelect: () => act(stopDownload) }
       case "tryNow":
         return { label: queue.tryNow, icon: RefreshCw, onSelect: () => act(tryDownloadNow) }
       case "openCheck":

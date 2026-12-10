@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { CircleStop, FileText, FolderOpen, Link, PanelBottomClose, Play, RefreshCw, X } from "lucide-react"
+import { FileText, FolderOpen, Link, PanelBottomClose, Pause, Play, RefreshCw, X } from "lucide-react"
 import {
   cancelDownload,
   downloadNext,
@@ -153,8 +153,8 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
       <div className="flex shrink-0 flex-wrap items-start justify-end gap-1">
         {(item.state === "running" || item.state === "waiting") && (
           <IconButton
-            label={strings.queue.stop}
-            icon={CircleStop}
+            label={strings.queue.pause}
+            icon={Pause}
             variant="secondary"
             onClick={() => act(stopDownload)}
           />

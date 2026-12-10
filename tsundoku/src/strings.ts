@@ -243,8 +243,10 @@ export const strings = {
     start: "Start",
     /** Start, for a torrent the history has: its files not downloaded then are ticked. */
     downloadAgain: "Download Again",
-    stop: "Stop",
+    /** Pause: what it downloaded is kept, and Resume goes on from there. */
+    pause: "Pause",
     resume: "Resume",
+    /** Stop Seeding ends its sharing (it's Finished, as when its target is reached); Resume Seeding seeds it again. */
     stopSeeding: "Stop Seeding",
     resumeSeeding: "Resume Seeding",
     moreActions: "More Actions",
@@ -290,7 +292,7 @@ export const strings = {
       seeding: "Seeding",
       active: "Active",
       stalled: "Stalled",
-      stopped: "Stopped",
+      stopped: "Paused",
       finished: "Finished",
       needsAttention: "Needs Attention",
     },
@@ -305,7 +307,7 @@ export const strings = {
       seeding: "Seeding",
       reading: "Reading File List",
       ready: "Ready",
-      stopped: "Stopped",
+      stopped: "Paused",
       needsAttention: "Needs Attention",
       finished: "Finished",
     },
@@ -360,7 +362,7 @@ export const strings = {
       unpacking: "Unpacking",
       downloading: "Downloading",
       stalled: "Stalled",
-      stopped: "Stopped",
+      stopped: "Paused",
       seeding: "Seeding",
       finished: "Finished",
       /** Its files complete in Unfinished Torrents, moving into its folder. */
@@ -433,10 +435,11 @@ export const strings = {
       countdown: "Counting Down",
       unpacking: "Unpacking",
       done: "Done",
-      stopped: "Stopped",
+      stopped: "Paused",
       failed: "Failed",
     },
-    stop: "Stop",
+    /** Pause: a running download keeps its partial files, and Resume goes on from there; a waiting one is held. */
+    pause: "Pause",
     resume: "Resume",
     cancel: "Cancel",
     retry: "Retry",
@@ -466,7 +469,7 @@ export const strings = {
     groups: {
       running: "Downloading",
       waiting: "Waiting",
-      stopped: "Stopped",
+      stopped: "Paused",
       failed: "Failed",
       done: "Done",
     },
@@ -478,7 +481,7 @@ export const strings = {
       states: {
         running: (count: number) => `${count} downloading`,
         waiting: (count: number) => `${count} waiting`,
-        stopped: (count: number) => `${count} stopped`,
+        stopped: (count: number) => `${count} paused`,
         failed: (count: number) => `${count} failed`,
       },
       progress: (name: string) => `Downloading from ${name}`,
@@ -513,7 +516,7 @@ export const strings = {
           ? `${site} wants to check you're a person before ${files} of these files. They wait here until you open the check and start each one's download on ${site}'s page.`
           : `${site} wants to check you're a person before this download. It waits here until you open the check and start the download on ${site}'s page.`,
       windowDownload: (site: string) =>
-        `Downloading in ${site}'s check window, which saves the file itself. Stopping this download stops it.`,
+        `Downloading in ${site}'s check window, which saves the file itself. Pausing stops that download, so Resume starts it over.`,
       pixivWarning:
         "Pixiv warned your account about downloading too much. This download waits until you go on, from the notice at the top.",
       needsPassword: (wrong: boolean, tried: number) =>
@@ -529,7 +532,7 @@ export const strings = {
     closeMessage: (count: number) =>
       `${count === 1 ? "A download is" : `${count} downloads are`} still running. Close Tsundoku anyway? Next time, ${
         count === 1 ? "it" : "they"
-      } can continue where ${count === 1 ? "it" : "they"} stopped.`,
+      } can continue where ${count === 1 ? "it" : "they"} left off.`,
     closeConfirm: "Close",
     errors: {
       folder: "Couldn't create the download folder.",
@@ -752,7 +755,7 @@ export const strings = {
   pixivWarning: {
     title: "Pixiv Warned Your Account",
     body: (sent: string) =>
-      `Pixiv sent your account a warning about downloading too much (${sent}). Pixiv may lock or delete an account it has to warn again, so Tsundoku stopped every Pixiv download and check, and asks Pixiv nothing until you go on. Read the warning first, and consider slowing Pixiv down.`,
+      `Pixiv sent your account a warning about downloading too much (${sent}). Pixiv may lock or delete an account it has to warn again, so Tsundoku paused every Pixiv download and check, and asks Pixiv nothing until you go on. Read the warning first, and consider slowing Pixiv down.`,
     openMessages: "Open Pixiv's Messages",
     pacing: "Pacing Settings",
     goOn: "Go On",
@@ -2255,7 +2258,7 @@ export const strings = {
       fanboxWaiting: "Finish signing in in Fanbox's window.",
       fanboxFailed: "Fanbox's sign-in didn't work.",
       checkHint:
-        "Tsundoku reads your Pixiv messages for a warning about downloading too much when it starts using Pixiv, then every hour and every 100 files while it goes on, and stops Pixiv's downloads when it finds one.",
+        "Tsundoku reads your Pixiv messages for a warning about downloading too much when it starts using Pixiv, then every hour and every 100 files while it goes on, and pauses Pixiv's downloads when it finds one.",
       checked: (ago: string) => `Messages checked ${ago}: no warning.`,
       notChecked: "Messages not checked yet.",
       checking: "Reading your Pixiv messages…",
@@ -2349,7 +2352,7 @@ export const strings = {
     backupSaved: "Backup saved.",
     restoreTitle: "Restore This Backup?",
     restoreMessage:
-      "Your settings, presets, folder rules and history will be replaced by the backup's. They're saved first as a backup in the data folder's backups folder, so restoring that undoes this. Tsundoku then restarts: downloads running now stop, and can be resumed.",
+      "Your settings, presets, folder rules and history will be replaced by the backup's. They're saved first as a backup in the data folder's backups folder, so restoring that undoes this. Tsundoku then restarts: downloads running now are paused, and can be resumed.",
     restoreConfirm: "Restore",
     backupErrors: {
       write: "Couldn't save the backup.",

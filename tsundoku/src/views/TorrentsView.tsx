@@ -8,6 +8,7 @@ import {
   Magnet,
   PanelBottomClose,
   PanelBottomOpen,
+  Pause,
   Play,
   RefreshCw,
   Trash2,
@@ -272,8 +273,8 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
     ...(canStop(torrent)
       ? [
           {
-            label: strings.torrents.stop,
-            icon: CircleStop,
+            label: strings.torrents.pause,
+            icon: Pause,
             on: "button" as const,
             variant: "secondary" as const,
             onSelect: () => act(() => stopTorrent(torrent.id)),

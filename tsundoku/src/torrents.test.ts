@@ -268,7 +268,7 @@ describe("a started torrent's row", () => {
     expect(canResumeSeeding(started("finished"))).toBe(true)
     expect(canResumeSeeding(started("seeding"))).toBe(false)
     expect(canResumeSeeding(torrent({ state: "finished" })), "never started here").toBe(false)
-    expect(canStop(started("seeding")), "Stop Seeding, not Stop").toBe(false)
+    expect(canStop(started("seeding")), "Stop Seeding, not Pause").toBe(false)
     expect(torrentRuns(started("seeding")), "the close question doesn't ask").toBe(false)
     expect(torrentStreams(started("seeding"))).toBe(true)
     expect(canTryAgain(started("needsAttention", { problem: { kind: "filesMissing", detail: "gone" } }))).toBe(true)
@@ -281,7 +281,7 @@ describe("a started torrent's row", () => {
     expect(torrentFraction(started("downloading"), null)).toBeUndefined()
   })
 
-  it("offers Stop while it runs or waits", () => {
+  it("offers Pause while it runs or waits", () => {
     expect(["waiting", "checking", "downloading"].every((state) => canStop(started(state as Torrent["state"])))).toBe(true)
     expect(canStop(started("stopped"))).toBe(false)
     expect(canStop(started("finished"))).toBe(false)

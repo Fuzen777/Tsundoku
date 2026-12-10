@@ -135,7 +135,7 @@ Use `<Button>` from `tsundoku/src/components/Button.tsx`: a `variant` and a `siz
 
 ### Icons or Text
 
-- **An icon** for an action repeated on every row or card of a list, when a common icon says it plainly: starting, removing, stopping, resuming, retrying, cancelling, opening a file or a page, showing a folder, editing, moving, duplicating, deleting.
+- **An icon** for an action repeated on every row or card of a list, when a common icon says it plainly: starting, removing, pausing, resuming, retrying, cancelling, opening a file or a page, showing a folder, editing, moving, duplicating, deleting.
 - **Text** for a view's main and page-wide actions (Paste Link, which has its icon too, Add, Download, Start All, Start Selected, Pause All, Resume All, Retry Failed, Clear Finished, Add Rule), Save and Discard, the fixes under a message (Update yt-dlp, Set Up Cookies), Settings, the first-run setup, and any action no icon says plainly (Set as Default, Choose Folder, Use Default Folder).
 - An icon-only button is an `IconButton` (`tsundoku/src/components/IconButton.tsx`): `ghost` by default, `secondary` for a row's main action. Its `label`, from `strings.ts`, is both its tooltip and its `aria-label`, so the two never differ. The tooltip listens on a wrapper, so a disabled one still says what it is.
 - Any other control that shows only an icon or a color (the accent swatches) gets the same `Tooltip` (below).
@@ -145,8 +145,9 @@ Use `<Button>` from `tsundoku/src/components/Button.tsx`: a `variant` and a `siz
 | --- | --- |
 | Start, Download Again (a pending link) | `Download` |
 | Open File | `Play` |
-| Resume | `Play` |
-| Stop | `CircleStop` |
+| Resume, Resume Seeding | `Play` |
+| Pause (a download, a torrent) | `Pause` |
+| Stop Seeding | `CircleStop` |
 | Retry, Try Again | `RefreshCw` |
 | Try Now | `RefreshCw` |
 | Cancel, Remove, Dismiss, Close | `X` |
@@ -164,7 +165,7 @@ Use `<Button>` from `tsundoku/src/components/Button.tsx`: a `variant` and a `siz
 | List, Masonry, Gallery (a picker's view) | `LayoutList`, `LayoutDashboard`, `LayoutGrid` |
 | Smaller Pictures, Larger Pictures (a picker's size) | `Minus`, `Plus` |
 | Expand, Collapse (a folder in a shared folder's list, a source's downloads in the Downloads view) | `ChevronRight`, `ChevronDown` |
-| Pause All, Resume All, Retry Failed, then Cancel All or Clear Finished (a source's heading in the Downloads view) | `CircleStop`, `Play`, `RefreshCw`, `X` |
+| Pause All, Resume All, Retry Failed, then Cancel All or Clear Finished (a source's heading in the Downloads view) | `Pause`, `Play`, `RefreshCw`, `X` |
 | In a download picture's right-click menu, beside the row's own icons: Open Check, Enter Password, Show Details, Hide Details, Download Next, Change Folder…, Use the Usual Folder | `ShieldCheck`, `KeyRound`, `PanelTopOpen`, `ChevronUp`, `ListStart`, `FolderInput`, `RotateCcw` |
 | Edit | `Pencil` |
 | Move Up, Move Down | `ArrowUp`, `ArrowDown` |

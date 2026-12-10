@@ -87,18 +87,18 @@ mod text {
 
     pub fn quit_message(count: usize) -> String {
         if count == 1 {
-            "A download is still running. Quit Tsundoku anyway? Next time, it can continue where it stopped.".to_owned()
+            "A download is still running. Quit Tsundoku anyway? Next time, it can continue where it left off.".to_owned()
         } else {
             format!(
                 "{count} downloads are still running. Quit Tsundoku anyway? Next time, they can continue where they \
-                 stopped."
+                 left off."
             )
         }
     }
 
     pub const DOWNLOADING: &str = "Downloading";
     pub const PIXIV_WARNED: &str = "Pixiv Warned Your Account";
-    pub const PIXIV_WARNED_BODY: &str = "Pixiv sent your account a warning about downloading too much. Tsundoku stopped its Pixiv \
+    pub const PIXIV_WARNED_BODY: &str = "Pixiv sent your account a warning about downloading too much. Tsundoku paused its Pixiv \
         downloads until you go on.";
     pub const ADDED_TO_PENDING: &str = "Added to Pending";
     pub const ADDED_TO_TORRENTS: &str = "Added to Torrents";

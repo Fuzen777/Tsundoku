@@ -4,7 +4,7 @@ type: Documentation
 # Download Pipeline
 
 > [!abstract]
-> How a video goes from the preview card's Download to a file in its folder and a row in the history: the queue, the yt-dlp process and its arguments, progress, temporary folders, and what Stop, Resume, Cancel and Retry do. The code is in `tsundoku/core/src/downloads/`.
+> How a video goes from the preview card's Download to a file in its folder and a row in the history: the queue, the yt-dlp process and its arguments, progress, temporary folders, and what Pause, Resume, Cancel and Retry do. The code is in `tsundoku/core/src/downloads/`.
 
 ## Overview
 
@@ -49,13 +49,13 @@ Downloads don't pass `--download-archive`, which would make Download Again skip 
 stateDiagram-v2
     [*] --> Waiting: Download
     Waiting --> Running: a slot frees
-    Waiting --> Stopped: Stop
+    Waiting --> Stopped: Pause
     Running --> Done: the file is in place
     Running --> Failed: yt-dlp failed
     Running --> Waiting: the site asked to slow down
     Running --> Waiting: the connection dropped, or the download limit is used up
     Running --> Waiting: its link needs a password
-    Running --> Stopped: Stop, or the app closed
+    Running --> Stopped: Pause, or the app closed
     Stopped --> Waiting: Resume
     Failed --> Waiting: Retry
     Waiting --> [*]: Cancel
@@ -66,9 +66,10 @@ stateDiagram-v2
 ```
 
 - The queue is saved in `tsundoku.db` (`queue_items`). An item that was running when the app closed or crashed comes back Stopped; waiting ones start again.
-- Stop and Cancel both end the process (the whole job object, ffmpeg included). The run's thread then settles the item: Stop leaves it Stopped with its partial files; Cancel deletes its temporary folder and removes it.
+- The state is `Stopped` in the code (`QueueState::Stopped`, the `stop_*` commands), but Paused, with Pause, wherever the person sees it since 0.2.77: a stopped download keeps what it got and Resume goes on from there.
+- Pause and Cancel both end the process (the whole job object, ffmpeg included). The run's thread then settles the item: Pause leaves it Stopped with its partial files; Cancel deletes its temporary folder and removes it.
 - Retry and Resume put the item back in line. yt-dlp continues `.part` files by default, so neither starts over.
-- Pause All, Resume All and Retry Failed (`stop_all`, `resume_all`, `retry_failed`) do Stop, Resume and Retry for every item in the state each acts on, through the same code as the single-item actions. Pause All holds the waiting items before it ends the running ones, so none starts in between, and leaves an item being cancelled to its cancel.
+- Pause All, Resume All and Retry Failed (`stop_all`, `resume_all`, `retry_failed`) do Pause, Resume and Retry for every item in the state each acts on, through the same code as the single-item actions. Pause All holds the waiting items before it ends the running ones, so none starts in between, and leaves an item being cancelled to its cancel.
 - Download Next (`download_next`) moves a waiting item to the front. `queue_items.position` is 0 for a new item and one less than the lowest for a moved one; the queue loads and starts by position, then ID, so the order holds through a restart.
 
 ## The Run
@@ -109,7 +110,7 @@ With Settings → Archives' Unpack Archives After Downloading on (`UnpackSetting
 - **Passwords**: each archive is tried without one, then with each password Tsundoku knows, in order, until one opens it: Settings → Passwords' list, the one typed for this download's archives and the one that opened its link, then, while Save Past Passwords is on, every password used before, its site's first (`UnpackJob.passwords`, of which the first `listed` are the list's). A reader that can't tell a wrong password from damage (ZipCrypto, rar 4's data) counts damage under a password as a wrong one. With none left, `UnpackProblem::NeedsPassword` (there was none to try) or `WrongPassword { tried }`; the failed row's password field then takes one for that download (`DownloadQueue::enter_archive_password`), and Retry only unpacks. The log says which one opened it by its place in the list, or that it isn't in the list, never the password; one that isn't the list's is told back to the queue (`UnpackJob.opened`), which keeps it as a past password while Save Past Passwords is on.
 - **Where it goes**: what the directory lists is checked against the drive's free space (`room::shortfall`, the same margin as the queue's check), then unpacked into `<temporary folder>\unpacking`, on the archive's drive. Entries whose names go up out of that folder (`..`) and links are left out (`left_out`, logged); a name starting at a root stays inside it, and names Windows refuses are made safe (`files::safe_relative`: `CON` → `_CON`, `?` and `:` → `_`). Then it's put beside the archive as `UnpackPlace` says (Settings → Archives' Where to Unpack, or the rule's, or the watched source's): `Smart` moves one file or folder at its top beside the archive as it is and puts several in a folder named after the archive's stem, `ArchiveFolder` always puts them in that folder, `InPlace` moves each thing at its top beside the archive as it is (folders first, then files, each by name; should one fail to move, those moved go back so nothing is left half-placed). A name already taken gets " (2)", " (3)"… Progress is the bytes written of the listed size, as the stage Unpacking.
 - **After**: the archive's parts move to the Recycle Bin (`SHFileOperationW` with `FOF_ALLOWUNDO`), are deleted, or kept (`AfterUnpacking`). One that can't be moved or deleted stays, with a line in the log. The run's files, as the History records them, are what each archive held in place of its first part, then the parts kept and those of sets left as they are.
-- **When one isn't unpacked**: the run ends as `JobOutcome::NotUnpacked`, with every file kept and the item's `unpack_files` set: the files already settled and the archives still to unpack. One that failed is Failed with `DownloadError::Unpack { archive, problem }` (the first problem; the others are still tried); one stopped while unpacking is Stopped, what it had unpacked removed. Retry and Resume then send `JobSpec::unpack_only`, which only unpacks, while its archives are all still there; otherwise, and after a restart (`unpack_files` lives in memory), the item downloads again and finds its files already there. Changing an item's folder clears it. With unpacking turned off meanwhile, an unpack-only run finishes with the files as they are.
+- **When one isn't unpacked**: the run ends as `JobOutcome::NotUnpacked`, with every file kept and the item's `unpack_files` set: the files already settled and the archives still to unpack. One that failed is Failed with `DownloadError::Unpack { archive, problem }` (the first problem; the others are still tried); one paused while unpacking is Stopped, what it had unpacked removed. Retry and Resume then send `JobSpec::unpack_only`, which only unpacks, while its archives are all still there; otherwise, and after a restart (`unpack_files` lives in memory), the item downloads again and finds its files already there. Changing an item's folder clears it. With unpacking turned off meanwhile, an unpack-only run finishes with the files as they are.
 - Tests: `unpack/tests.rs` makes zip and 7z archives itself (with AES, hidden names and pieces) and unpacks the real rar parts in `core/tests/fixtures/archives` (rar 5 parts, rar 3's older naming, passwords on names and data, a missing part), whose `README.md` says where each comes from; `downloads/unpacking.rs` tests the order of the files, kept parts, a part waiting for the rest, and a failure kept for Retry.
 
 ## Arguments
@@ -186,7 +187,7 @@ A shared folder whose files were picked (`VideoInfo.shared_files`, some unticked
 - Every request a host's reader or a download sends goes through one step that knows the checking service's markers (`hosts::checked`: Cloudflare's `cf-mitigated: challenge`, or its "Just a moment..." page on a 403 or 503), so every site meets a check the same way. Nothing about a site's pages is involved.
 - A link whose own page is behind a check, or a link from a site read only through the check window (Workupload, Buzzheavier: `hosts::window_sites`), reads as one file named after the link, its size unknown. A file whose address or download meets a check is left for later while the share's other files download, when it has a page a person can open (MediaFire's and Yandex Disk's file pages, the link's own for a share of one file). The run then ends as `NeedsCheck`, and the item waits with `Hold::BrowserCheck`, which never ends by itself and never fails.
 - Open Check shows those files' pages in the check window, one after another (`src-tauri/src/check_window.rs`). The person does what the check asks and starts the download on the page. The window takes the first download whose address is on the link's site, from the page, one of its frames or a window it opened (others are stopped), holds it, and offers it to the item (`DownloadQueue::offer_window_download`), which starts at once.
-- The item's run asks that address itself, as every download is asked (`file_runner::open_file`). When the answer is strictly the file (a success that isn't a page, its size the one the window saw), the window stops its own download and the run downloads the file with its progress, keeping the address for its next runs (`caught_links`). Otherwise, or when no run takes the offer within 20 seconds, the window saves the file itself into the item's temporary folder and hides; the row shows that download's progress (`Hold::WindowDownload`), and the next run moves the file into place. Stop or Remove stops either; closing the window before the window saves anything puts the item back to waiting for its check.
+- The item's run asks that address itself, as every download is asked (`file_runner::open_file`). When the answer is strictly the file (a success that isn't a page, its size the one the window saw), the window stops its own download and the run downloads the file with its progress, keeping the address for its next runs (`caught_links`). Otherwise, or when no run takes the offer within 20 seconds, the window saves the file itself into the item's temporary folder and hides; the row shows that download's progress (`Hold::WindowDownload`), and the next run moves the file into place. Pause or Remove stops either; closing the window before the window saves anything puts the item back to waiting for its check.
 - An address that has run out by then sends the run back to the page, which may ask again. Resume and Retry try afresh. Like the other holds, it lives in memory: after a restart, the run finds the check again.
 
 ## When a Link Needs a Password
@@ -199,7 +200,7 @@ A shared folder whose files were picked (`VideoInfo.shared_files`, some unticked
 ## Temporary Folders
 
 - Each item works in `<destination>\.tsundoku-<id>\`: on the same drive as the destination, so yt-dlp's final move is a rename, not a copy of a large file. The ID never repeats (`AUTOINCREMENT`).
-- Stop keeps the folder, so Resume continues; Cancel deletes it; success deletes it once the file has moved out.
+- Pause keeps the folder, so Resume continues; Cancel deletes it; success deletes it once the file has moved out.
 - Unpacking works in its `unpacking` folder, emptied before each archive and removed after.
 - A folder that can't be deleted (a file open in another app) is left behind rather than failing the download.
 

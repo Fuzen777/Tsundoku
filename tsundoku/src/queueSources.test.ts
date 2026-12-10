@@ -34,7 +34,7 @@ describe("sourceSummary", () => {
   it("says how many are done, then the others standing elsewhere, leaving out the states none is in", () => {
     const items = [item(1, "done"), item(2, "running"), item(3, "waiting"), item(4, "waiting"), item(5, "failed")]
     expect(sourceSummary(items)).toBe("1 of 5 done · 1 downloading · 2 waiting · 1 failed")
-    expect(sourceSummary([item(1, "stopped"), item(2, "waiting")])).toBe("0 of 2 done · 1 waiting · 1 stopped")
+    expect(sourceSummary([item(1, "stopped"), item(2, "waiting")])).toBe("0 of 2 done · 1 waiting · 1 paused")
   })
 
   it("only counts them when they all stand in one place", () => {
