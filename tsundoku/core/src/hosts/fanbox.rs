@@ -23,6 +23,7 @@ use super::{
     check_cancel, probe, safe_name,
 };
 use crate::cancel::CancelToken;
+use crate::creator_pictures::Creator;
 use crate::fanbox_account;
 use crate::metadata::{FanboxDetails, FileContents, PreviewError, VideoInfo, VideoTag, tags_from};
 use crate::sites;
@@ -280,6 +281,10 @@ fn with_files(post: Post) -> Result<Post, PreviewError> {
 pub fn read_post(client: &Client, link: &str, cancel: &CancelToken) -> Result<Post, PreviewError> {
     let id = post_id(link).ok_or_else(|| Host::Fanbox.link_not_recognized())?;
     let answer = ask(&format!("{POST_INFO}{id}"))?;
+    // Its creator, with their picture and its cover, also for a post the account can't open.
+    if let Some(creator) = creator_of(&answer) {
+        crate::creator_pictures::note(creator);
+    }
     let listed = listed_post(&answer).map_err(|error| match error {
         // Locked: for a plan the account doesn't support, or for anyone signed out, as Fanbox shows a post for
         // supporters to everyone signed out. Fanbox is asked which, since its session can end without Tsundoku knowing.
@@ -416,6 +421,21 @@ fn locked_for(error: PreviewError, signed_in: bool) -> PreviewError {
         }
         other => other,
     }
+}
+
+/// The creator of a post from `post.info`'s body, known by their creator ID, with their picture and the post's cover,
+/// which Fanbox gives also for a post the account can't open. `None` without a creator ID.
+fn creator_of(body: &Value) -> Option<Creator> {
+    let post = body.get("post").unwrap_or(body);
+    let user = post.get("user");
+    Some(Creator {
+        site: FACTS.site.to_owned(),
+        id: text(post, "creatorId")?,
+        name: user.and_then(|user| text(user, "name")),
+        picture_url: user.and_then(|user| text(user, "iconUrl")),
+        cover_url: text(post, "coverImageUrl"),
+        post_id: text(post, "id"),
+    })
 }
 
 /// A post from `post.info`'s body: a locked one is `FanboxLocked`, with its plan's fee.
@@ -867,6 +887,41 @@ mod tests {
             PreviewError::FanboxSignInNeeded { refused: false }
         );
         assert_eq!(locked_for(locked.clone(), true), locked);
+    }
+
+    #[test]
+    fn knows_a_posts_creator_open_or_locked() {
+        let open = creator_of(&article()).unwrap();
+        assert_eq!(
+            open,
+            Creator {
+                site: "fanbox".to_owned(),
+                id: "someone".to_owned(),
+                name: Some("Some One".to_owned()),
+                picture_url: Some("https://pixiv.pximg.net/x.jpeg".to_owned()),
+                cover_url: Some(
+                    "https://pixiv.pximg.net/c/1200x630_90_a2_g5/fanbox/public/images/post/12961757/cover/x.jpeg"
+                        .to_owned()
+                ),
+                post_id: Some("12961757".to_owned()),
+            }
+        );
+        // Locked, Fanbox still gives its creator and cover, though not its body.
+        let locked = serde_json::json!({"post": {
+            "id": "7", "title": "For Supporters", "creatorId": "someone", "type": "image",
+            "isRestricted": true, "feeRequired": 500, "body": null,
+            "coverImageUrl": "https://pixiv.pximg.net/c/1200x630_90_a2_g5/fanbox/public/images/post/7/cover/y.jpeg",
+            "user": {"userId": "1", "name": "Some One", "iconUrl": "https://pixiv.pximg.net/x.jpeg"}
+        }});
+        assert!(listed_post(&locked).is_err());
+        let found = creator_of(&locked).unwrap();
+        assert_eq!(found.id, "someone");
+        assert_eq!(
+            found.picture_url.as_deref(),
+            Some("https://pixiv.pximg.net/x.jpeg")
+        );
+        assert!(found.cover_url.unwrap().ends_with("/7/cover/y.jpeg"));
+        assert_eq!(creator_of(&serde_json::json!({"post": {"id": "7"}})), None);
     }
 
     #[test]

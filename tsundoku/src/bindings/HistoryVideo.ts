@@ -21,6 +21,11 @@ firstDownloadedAt: number, lastDownload: PastDownload, downloadCount: number,
  */
 thumbnailFile: string | null, 
 /**
+ * Its creator's picture (a Patreon or Fanbox post's), kept in the data folder's `creator-pictures\`
+ * (`creator_pictures`), by its file name: what shows when it has no picture of its own.
+ */
+creatorPicture: string | null, 
+/**
  * yt-dlp's name for the site, in lowercase, as in its download archive ("youtube").
  */
 site: string, 

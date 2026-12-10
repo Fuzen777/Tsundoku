@@ -1595,6 +1595,13 @@ export function siteIconUrl(page: string): string | null {
   return convertFileSrc(host, "siteicon")
 }
 
+/** Where the window reads a creator's picture kept in the data folder (`PendingLink.creatorPicture`,
+ * `HistoryVideo.creatorPicture`): the app's `creatorpicture` protocol. None in a browser. */
+export function creatorPictureUrl(fileName: string): string | null {
+  if (!isTauri()) return null
+  return convertFileSrc(fileName, "creatorpicture")
+}
+
 export function keptThumbnailUrl(fileName: string): string | null {
   if (!isTauri()) return null
   return convertFileSrc(fileName, "thumbnail")

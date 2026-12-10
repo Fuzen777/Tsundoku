@@ -83,6 +83,8 @@ import { PresetRuleLink } from "../components/PresetRuleLink"
 import { StatusMessage } from "../components/StatusMessage"
 import { classes } from "../components/styles"
 import { Thumbnail } from "../components/Thumbnail"
+import { CreatorThumbnail } from "../components/CreatorThumbnail"
+import { pendingPicture } from "../creatorPictures"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, describePreviewError, fixFor, needsPassword, type ErrorDescription } from "../errors"
 import { useFoldedGroups } from "../foldedGroups"
@@ -554,6 +556,8 @@ function PendingRow({
   const listed = useListed(link)
   const preview = link.preview
   const video = preview?.video ?? null
+  // The post's own picture, else its creator's, as long as it can't be read or has none of its own.
+  const picture = pendingPicture(link)
   const presetId = link.presetId ?? allPresetId
   // Videos Start As's preset shows as Default, unless a rule picks the link's preset, which the rule's link says.
   const showsDefault = presetId !== null && presetId === batchPresetId && !rulePreset
@@ -584,8 +588,10 @@ function PendingRow({
         <div className="flex aspect-video w-24 shrink-0 items-center justify-center">
           <ListingPicture listing={listed.listing} size="row" />
         </div>
+      ) : picture?.kind === "creator" ? (
+        <CreatorThumbnail url={picture.url} className="w-24" />
       ) : (
-        <Thumbnail key={video?.thumbnailUrl ?? link.link} url={video?.thumbnailUrl ?? null} className="w-24" />
+        <Thumbnail key={picture?.url ?? link.link} url={picture?.url ?? null} className="w-24" />
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="truncate font-medium" data-tooltip={listed ? link.link : (video?.title ?? link.link)}>
@@ -606,7 +612,10 @@ function PendingRow({
             ])}
           </p>
         ) : (
-          <ReadingStatus link={link} />
+          <>
+            {link.creator?.name && <p className="truncate text-xs text-fg-secondary">{link.creator.name}</p>}
+            <ReadingStatus link={link} />
+          </>
         )}
         {hold && <StatusMessage tone="neutral" message={describeSiteWait(hold)} detail={holdTimeLeft ?? undefined} />}
         {video && !preview?.inQueue && (
@@ -860,6 +869,7 @@ function PendingTile({
   const { pickFromPending } = useAppActions()
   const listed = useListed(link)
   const video = link.preview?.video ?? null
+  const picture = pendingPicture(link)
   const status = pendingStatus(link)
   const shownStatus = status === "notRead" ? (link.state === "reading" ? "reading" : "waiting") : status
   // Needs Attention is always a heading of its own.
@@ -875,7 +885,7 @@ function PendingTile({
           video.durationSeconds !== null && formatDuration(video.durationSeconds),
           pickSummary(video) ?? formatContents(video),
         ])
-      : null
+      : (link.creator?.name ?? null)
   const statusText = shownStatus === "reading" ? strings.pending.reading : strings.pending.groups[status]
   const hint = [title, details, statusText, strings.tiles.hint].filter(Boolean).join("\n")
   const act = (action: () => Promise<void>) => {
@@ -914,9 +924,18 @@ function PendingTile({
       id={link.id}
       place={place}
       title={title}
-      thumbnailUrl={video?.thumbnailUrl ?? null}
-      // Once listed, its own small picture, as the picker's folded line shows it, rather than the whole of it.
-      picture={listed && <ListingPicture listing={listed.listing} size="small" />}
+      thumbnailUrl={picture?.kind === "thumbnail" ? picture.url : null}
+      // Once listed, its own small picture, as the picker's folded line shows it, rather than the whole of it; a
+      // creator's, round, for a post without a picture of its own.
+      picture={
+        listed ? (
+          <ListingPicture listing={listed.listing} size="small" />
+        ) : (
+          picture?.kind === "creator" && (
+            <ListingPicture listing={{ kind: "channel", thumbnailUrl: picture.url }} size="small" />
+          )
+        )
+      }
       fallbackIcon={isPost ? Images : Film}
       shape={isPost ? 4 / 5 : 16 / 9}
       hint={hint}

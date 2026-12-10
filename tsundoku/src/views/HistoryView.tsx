@@ -56,6 +56,9 @@ import { Page } from "../components/Page"
 import { PickerViewControls } from "../components/PickerViewControls"
 import { StatusMessage, type StatusTone } from "../components/StatusMessage"
 import { Thumbnail } from "../components/Thumbnail"
+import { CreatorThumbnail } from "../components/CreatorThumbnail"
+import { ListingPicture } from "../components/ListingPicker"
+import { historyCreatorPicture } from "../creatorPictures"
 import { describeHistoryError, type ErrorDescription } from "../errors"
 import { groupPath } from "../arrange"
 import { useFoldedGroups } from "../foldedGroups"
@@ -699,6 +702,8 @@ function HistoryTile({
   const queryClient = useQueryClient()
   const { lastDownload } = video
   const kept = video.thumbnailFile && keptThumbnailUrl(video.thumbnailFile)
+  // Without a picture of its own, its creator's (a Patreon or Fanbox post's), round.
+  const creator = historyCreatorPicture(video)
   const exists = lastDownload.fileExists
   const isPost = video.post !== null
   const run = (action: () => Promise<void>) => {
@@ -748,6 +753,7 @@ function HistoryTile({
       place={place}
       title={video.title}
       thumbnailUrl={kept || video.thumbnailUrl}
+      picture={creator && <ListingPicture listing={{ kind: "channel", thumbnailUrl: creator }} size="small" />}
       fallbackIcon={isPost ? Images : Film}
       shape={isPost ? 4 / 5 : 16 / 9}
       hint={hint}
@@ -853,8 +859,9 @@ const HistoryRow = memo(function HistoryRow({
   const queryClient = useQueryClient()
   const [error, setError] = useState<ErrorDescription | null>(null)
   const { lastDownload } = video
-  // The thumbnail kept in the data folder, else the site's picture, which may have stopped loading.
+  // The thumbnail kept in the data folder, else the site's picture, which may have stopped loading, else its creator's.
   const kept = video.thumbnailFile && keptThumbnailUrl(video.thumbnailFile)
+  const creator = historyCreatorPicture(video)
 
   const run = (action: () => Promise<void>) => {
     setError(null)
@@ -873,12 +880,16 @@ const HistoryRow = memo(function HistoryRow({
           checked={selected}
           onChange={(event) => onSelect(video.id, event.target.checked)}
         />
-        <Thumbnail
-          key={`${video.thumbnailFile}|${video.thumbnailUrl}`}
-          url={kept ?? video.thumbnailUrl}
-          fallbackUrl={kept && video.thumbnailUrl}
-          className="w-28"
-        />
+        {creator ? (
+          <CreatorThumbnail url={creator} className="w-28" />
+        ) : (
+          <Thumbnail
+            key={`${video.thumbnailFile}|${video.thumbnailUrl}`}
+            url={kept ?? video.thumbnailUrl}
+            fallbackUrl={kept && video.thumbnailUrl}
+            className="w-28"
+          />
+        )}
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <p className="truncate font-medium select-text" data-tooltip={video.title}>
             {video.title}

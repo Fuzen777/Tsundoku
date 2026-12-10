@@ -22,7 +22,7 @@ use tsundoku_core::relocate::MovedFiles;
 use tsundoku_core::site_icons::SiteIcons;
 use tsundoku_core::tools::ToolManager;
 use tsundoku_core::watched::{ItemKey, WatchedSources};
-use tsundoku_core::{site_pictures, thumbnails};
+use tsundoku_core::{creator_pictures, site_pictures, thumbnails};
 
 use crate::{DataFolder, shell};
 
@@ -411,6 +411,42 @@ pub fn serve_thumbnail<R: Runtime>(
             Some(bytes) => Response::builder()
                 .header(header::CONTENT_TYPE, "image/jpeg")
                 .header(header::CACHE_CONTROL, "max-age=3600")
+                .body(bytes),
+            None => Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(Vec::new()),
+        };
+        if let Ok(response) = response {
+            responder.respond(response);
+        }
+    });
+}
+
+/// Where creators' pictures are kept, for the `creatorpicture` protocol.
+pub struct CreatorPicturesFolder(pub PathBuf);
+
+/// Serves a creator's picture to the window, at `creatorpicture://localhost/<name>`
+/// (`http://creatorpicture.localhost/<name>` in WebView2), read off the async runtime's threads. Only names
+/// `creator_pictures::file_name` gives are served, from that folder alone. A new picture of a creator gets a new name,
+/// so the window may keep one a day.
+pub fn serve_creator_picture<R: Runtime>(
+    context: UriSchemeContext<'_, R>,
+    request: Request<Vec<u8>>,
+    responder: UriSchemeResponder,
+) {
+    let folder = context
+        .app_handle()
+        .try_state::<CreatorPicturesFolder>()
+        .map(|folder| folder.0.clone());
+    let name = request.uri().path().trim_start_matches('/').to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = folder
+            .filter(|_| creator_pictures::is_file_name(&name))
+            .and_then(|folder| fs::read(folder.join(&name)).ok());
+        let response = match bytes {
+            Some(bytes) => Response::builder()
+                .header(header::CONTENT_TYPE, creator_pictures::content_type(&name))
+                .header(header::CACHE_CONTROL, "max-age=86400")
                 .body(bytes),
             None => Response::builder()
                 .status(StatusCode::NOT_FOUND)

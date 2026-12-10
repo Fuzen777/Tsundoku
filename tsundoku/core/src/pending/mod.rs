@@ -27,6 +27,7 @@ use ts_rs::TS;
 use self::store::PendingStore;
 use crate::cancel::CancelToken;
 use crate::change_notices::{self, ChangeNotices};
+use crate::creator_pictures::Creator;
 use crate::database::Database;
 use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, DownloadQueue};
@@ -106,6 +107,11 @@ pub struct PendingLink {
     /// For a link that needs picking: what its address says it is, or `None` when only reading it said it lists
     /// several items (another site's playlist, or a short link to a listing).
     pub listing: Option<ListingKind>,
+    /// The creator of the post it links to (Patreon's, Fanbox's), once a read found them, also when the post can't be
+    /// read: their name, and the post's cover when the site shows it anyway.
+    pub creator: Option<Creator>,
+    /// The creator's picture, kept in the data folder's `creator-pictures\` (`creator_pictures`), by its file name.
+    pub creator_picture: Option<String>,
 }
 
 /// What adding links did.
@@ -234,6 +240,9 @@ struct Entry {
     /// The password that opens the link: typed on its row, or the one that opened it when it was read (the history's
     /// for the link, or one Tsundoku knows and tried by itself).
     password: Option<Password>,
+    /// The creator of the post it links to, as its last read noted them (`creator_pictures::noting`), also when the
+    /// post couldn't be read: their picture shows while the post has none of its own.
+    creator: Option<Creator>,
 }
 
 /// Where a link came from, which decides how it's read and whether it stays once read (`leaves_once_read`). Kept in
@@ -360,6 +369,12 @@ impl PendingLinks {
             .collect()
     }
 
+    /// Tells the listener the links changed when a creator's picture was kept or deleted (`creator_pictures`), so
+    /// their rows show it.
+    pub fn creator_pictures_changed(&self) {
+        self.notify();
+    }
+
     /// Adds links to read, skipping those already here and anything that isn't a link.
     pub fn add(&self, links: &[String]) -> Result<AddedLinks, DownloadError> {
         self.insert(links, LinkOrigin::Added, StartWhenRead::No)
@@ -451,6 +466,7 @@ impl PendingLinks {
                     added_at: seconds_since_epoch(),
                     origin: LinkOrigin::Added,
                     password: None,
+                    creator: None,
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -582,6 +598,7 @@ impl PendingLinks {
                     added_at,
                     origin,
                     password: None,
+                    creator: None,
                 });
             }
             self.store.insert_all(&mut new)?;
@@ -666,6 +683,12 @@ impl PendingLinks {
                     Area::Pending,
                     format_args!("#{} {} put back by Undo", entry.id, entry.link),
                 );
+                // Its creator's picture may have been deleted with the link: kept again.
+                if let (Some(creator), Some(pictures)) =
+                    (&entry.creator, crate::creator_pictures::pictures())
+                {
+                    pictures.remember(creator);
+                }
                 let index = state.entries.partition_point(|other| other.id < entry.id);
                 state.entries.insert(index, entry);
                 restored += 1;
@@ -1103,20 +1126,22 @@ impl PendingLinks {
                 }
             ),
         );
-        let read = passwords::read_trying(
-            turn.password.clone(),
-            turn.typed,
-            || self.queue.passwords().for_link(&turn.link),
-            &turn.cancel,
-            |password| {
-                self.reader.read(
-                    &turn.link,
-                    turn.origin == LinkOrigin::Added,
-                    password,
-                    &turn.cancel,
-                )
-            },
-        );
+        let (read, creator) = crate::creator_pictures::noting(|| {
+            passwords::read_trying(
+                turn.password.clone(),
+                turn.typed,
+                || self.queue.passwords().for_link(&turn.link),
+                &turn.cancel,
+                |password| {
+                    self.reader.read(
+                        &turn.link,
+                        turn.origin == LinkOrigin::Added,
+                        password,
+                        &turn.cancel,
+                    )
+                },
+            )
+        });
         let (outcome, opened) = match read {
             Ok((fetched, opened)) => (Ok(fetched), opened),
             Err(error) => (Err(error), None),
@@ -1179,6 +1204,9 @@ impl PendingLinks {
             let Some(index) = state.entries.iter().position(|entry| entry.id == turn.id) else {
                 return;
             };
+            if creator.is_some() {
+                state.entries[index].creator = creator;
+            }
             // Why it leaves, when it does.
             let leaves = match &outcome {
                 Ok(fetched) => {
@@ -1367,6 +1395,9 @@ impl PendingLinks {
         let listing = (entry.state == PendingState::NeedsPicking)
             .then(|| listing_kind_of(&entry.link))
             .flatten();
+        let creator_picture = entry.creator.as_ref().and_then(|creator| {
+            crate::creator_pictures::pictures()?.file_of(&creator.site, &creator.id)
+        });
         PendingLink {
             id: entry.id,
             link: entry.link,
@@ -1383,6 +1414,8 @@ impl PendingLinks {
             from_page: entry.origin == LinkOrigin::Page,
             hold,
             listing,
+            creator: entry.creator,
+            creator_picture,
         }
     }
 
@@ -1395,6 +1428,10 @@ impl PendingLinks {
     /// Tells the listener the links changed: at once when the last notice went out a while ago (`change_gap`), else
     /// once that's up, with the list as it is then (`change_notices::send_due`).
     fn notify(&self) {
+        // A link gone may have been the last to refer to its creator's picture.
+        if let Some(pictures) = crate::creator_pictures::pictures() {
+            pictures.prune_soon();
+        }
         let count = lock(&self.state).entries.len();
         if self.notices.send_now(change_gap(count)) {
             self.send_changes();

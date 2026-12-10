@@ -167,6 +167,10 @@ fn ask_post(link: &str) -> Result<(Value, PostFacts), PreviewError> {
             detail: format!("Patreon couldn't be asked: {detail}"),
         })?;
     let post = patreon::post_from_api(&answer_json(&answer)?)?;
+    // Its creator, with their picture, also for a post the account can't open.
+    if let Some(creator) = patreon::creator(&post) {
+        crate::creator_pictures::note(creator);
+    }
     let facts = patreon::facts(&post);
     Ok((post, facts))
 }

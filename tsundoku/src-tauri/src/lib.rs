@@ -38,6 +38,7 @@ use tauri::utils::config::AppDirectoriesOverride;
 use tauri::{App, AppHandle, Manager, RunEvent, State, WebviewWindow};
 use tauri_plugin_window_state::StateFlags;
 use tsundoku_core::app_info::AppInfo;
+use tsundoku_core::creator_pictures::{self, CreatorPictures, FfmpegPictureMaker};
 use tsundoku_core::data_folder::{self, BuildKind, DataPaths};
 use tsundoku_core::database::Database;
 use tsundoku_core::debug_log::{self, Area, DebugLog};
@@ -197,6 +198,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     let logs_folder = paths.logs_folder();
     let pictures_folder = paths.pictures_folder();
     let torrents_folder = paths.torrents_folder();
+    let creator_pictures_folder = paths.creator_pictures_folder();
     let torrent_accounts_folder = paths.accounts_folder();
     // Sites' icons, for the `siteicon` protocol.
     app.manage(Arc::new(SiteIcons::new(paths.site_icons_folder())));
@@ -216,6 +218,18 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     )
     .start();
     app.manage(history::ThumbnailsFolder(thumbnails_folder));
+    // Creators' pictures, kept once per creator for their posts that show none of their own, for the
+    // `creatorpicture` protocol.
+    let creator_pictures = CreatorPictures::new(
+        Arc::clone(&database),
+        creator_pictures_folder.clone(),
+        Arc::new(FfmpegPictureMaker {
+            tools: Arc::clone(&tools),
+        }),
+    );
+    creator_pictures::start(Arc::clone(&creator_pictures));
+    creator_pictures.start();
+    app.manage(history::CreatorPicturesFolder(creator_pictures_folder));
     // The taskbar's progress and the tray's tooltip, from the queue's changes.
     let queue_status = Arc::new(queue_status::QueueStatus::default());
     app.manage(Arc::clone(&queue_status));
@@ -265,6 +279,13 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
             app: app.handle().clone(),
         }),
     })?;
+    // A creator's picture kept or deleted shows on their links' rows.
+    let pending_for_pictures = Arc::downgrade(&pending);
+    creator_pictures.on_change(Box::new(move || {
+        if let Some(pending) = pending_for_pictures.upgrade() {
+            pending.creator_pictures_changed();
+        }
+    }));
     // The links inside a downloaded Fanbox or Patreon post go to Pending, read as links a page sent.
     let pending_for_posts = Arc::downgrade(&pending);
     tsundoku_core::post_links::on_post_links(Box::new(move |links| {
@@ -421,6 +442,7 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("picture", watched::serve_picture)
         .register_asynchronous_uri_scheme_protocol("sitepicture", history::serve_site_picture)
         .register_asynchronous_uri_scheme_protocol("siteicon", history::serve_site_icon)
+        .register_asynchronous_uri_scheme_protocol("creatorpicture", history::serve_creator_picture)
         .setup(|app| {
             // A publish request can race with the original process exiting.
             if std::env::args()

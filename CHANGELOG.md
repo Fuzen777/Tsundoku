@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.100 · 2026-12-10
+
+### Added
+
+- **Creators' Pictures**: Patreon and Fanbox posts that need an account now show their creator's profile picture in Pending, with the creator's name, instead of an empty picture; a locked Fanbox post shows its cover when Fanbox gives it. Once a post can be read, its own picture replaces it, and a post or History item without one shows the creator's. Each creator's picture is saved once and shared by all their links, updated when it changes, and deleted when nothing of theirs is left in Pending, Downloads or the History.
+
 ## 0.2.99 · 2026-12-10
 
 ### Added

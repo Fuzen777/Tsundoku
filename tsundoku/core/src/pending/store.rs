@@ -26,7 +26,7 @@ impl PendingStore {
         let mut statement = connection
             .prepare(
                 "SELECT id, link, state, video, missing_js_runtime, error, preset, start_when_read, added_at, caught,
-                    folder, rule, password
+                    folder, rule, password, creator
                 FROM pending_links ORDER BY id",
             )
             .map_err(storage_error)?;
@@ -46,6 +46,7 @@ impl PendingStore {
                     row.get::<_, Option<String>>(10)?,
                     row.get::<_, Option<String>>(11)?,
                     row.get::<_, Option<String>>(12)?,
+                    row.get::<_, Option<String>>(13)?,
                 ))
             })
             .map_err(storage_error)?;
@@ -66,6 +67,7 @@ impl PendingStore {
                 folder,
                 rule_id,
                 password,
+                creator,
             ) = row.map_err(storage_error)?;
             let fetched = video
                 .and_then(|json| serde_json::from_str(&json).ok())
@@ -95,6 +97,7 @@ impl PendingStore {
                 added_at,
                 origin,
                 password: password.and_then(Password::new),
+                creator: creator.and_then(|json| serde_json::from_str(&json).ok()),
             });
         }
         Ok(entries)
@@ -124,7 +127,7 @@ impl PendingStore {
         connection
             .execute(
                 "UPDATE pending_links SET state = ?2, video = ?3, missing_js_runtime = ?4, error = ?5, preset = ?6,
-                    start_when_read = ?7, folder = ?8, rule = ?9, password = ?10
+                    start_when_read = ?7, folder = ?8, rule = ?9, password = ?10, creator = ?11
                 WHERE id = ?1",
                 params![
                     entry.id,
@@ -137,6 +140,7 @@ impl PendingStore {
                     entry.folder,
                     entry.rule_id,
                     entry.password.as_ref().map(Password::reveal),
+                    entry.creator.as_ref().map(to_json),
                 ],
             )
             .map_err(storage_error)?;
@@ -157,8 +161,8 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
         .query_row(
             "INSERT INTO pending_links
                 (id, link, state, video, missing_js_runtime, error, preset, start_when_read, added_at, caught, folder,
-                rule, password)
-            VALUES (?10, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13) RETURNING id",
+                rule, password, creator)
+            VALUES (?10, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14) RETURNING id",
             params![
                 entry.link,
                 state_name(entry.state),
@@ -173,6 +177,7 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
                 entry.folder,
                 entry.rule_id,
                 entry.password.as_ref().map(Password::reveal),
+                entry.creator.as_ref().map(to_json),
             ],
             |row| row.get(0),
         )

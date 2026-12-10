@@ -16,6 +16,7 @@ pub mod changelog;
 pub mod click_n_load;
 #[cfg(windows)]
 pub mod clipboard;
+pub mod creator_pictures;
 pub mod data_folder;
 pub mod database;
 pub mod debug_log;

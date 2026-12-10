@@ -294,6 +294,24 @@ const MIGRATIONS: &[&str] = &[
     // "finished" or "attention"), NULL for a move out of the folder apart once complete. `state` gains "missing", a
     // torrent whose files went missing once complete (torrents/missing.rs).
     "ALTER TABLE torrents ADD COLUMN moving_then TEXT;",
+    // 34: creators' pictures (creator_pictures.rs): one file per creator in the data folder's `creator-pictures\`, by
+    // site and the site's ID for them, with the address it came from; `creator_posts` which creator each post read is
+    // by, so a History item finds its creator's; `pending_links.creator` the creator a link's read noted (`Creator`,
+    // as JSON), also when the post couldn't be read.
+    "CREATE TABLE creator_pictures (
+        site TEXT NOT NULL,
+        creator TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        file TEXT NOT NULL,
+        PRIMARY KEY (site, creator)
+    );
+    CREATE TABLE creator_posts (
+        site TEXT NOT NULL,
+        video_id TEXT NOT NULL,
+        creator TEXT NOT NULL,
+        PRIMARY KEY (site, video_id)
+    );
+    ALTER TABLE pending_links ADD COLUMN creator TEXT;",
 ];
 
 pub struct Database {

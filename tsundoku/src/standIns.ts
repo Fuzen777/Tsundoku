@@ -198,6 +198,7 @@ function historyStandIn(id: number, title: string, preset: string, count: number
     },
     downloadCount: count,
     thumbnailFile: null,
+    creatorPicture: null,
   }
 }
 
@@ -324,6 +325,7 @@ function watchedHistoryStandIns(sourceId: number): HistoryVideo[] {
     },
     downloadCount: 1,
     thumbnailFile: null,
+    creatorPicture: null,
   }))
 }
 
@@ -604,6 +606,8 @@ function pendingStandIn(id: number, link: string, fields: Partial<PendingLink> =
     fromPage: false,
     hold: null,
     listing: null,
+    creator: null,
+    creatorPicture: null,
     ...fields,
   }
 }

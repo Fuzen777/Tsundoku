@@ -152,6 +152,11 @@ impl DataPaths {
         self.root.join("site-icons")
     }
 
+    /// Creators' pictures (`creator_pictures`), one file per creator, kept while a link or a History item of theirs is.
+    pub fn creator_pictures_folder(&self) -> PathBuf {
+        self.root.join("creator-pictures")
+    }
+
     /// The check window's browser profile (its cookies, such as a check passed, and its cache), kept apart from the
     /// app's own WebView.
     pub fn browser_folder(&self) -> PathBuf {

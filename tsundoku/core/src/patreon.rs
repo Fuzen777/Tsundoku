@@ -13,6 +13,7 @@
 use reqwest::Url;
 use serde_json::Value;
 
+use crate::creator_pictures::Creator;
 use crate::metadata::{self, PreviewError};
 use crate::pending::files::{anchor_links, decode_entities};
 use crate::sites;
@@ -101,8 +102,8 @@ pub(crate) fn api_address(id: &str) -> String {
     format!(
         "https://www.patreon.com/api/posts/{id}?include=campaign,attachments,attachments_media,images,user,\
          user_defined_tags&fields[post]=content,content_json_string,current_user_can_view,embed,image,\
-         min_cents_pledged_to_view,post_file,post_type,published_at,title,url&fields[campaign]=currency,name,url\
-         &fields[user]=full_name,url,vanity&fields[media]=download_url,file_name,image_urls\
+         min_cents_pledged_to_view,post_file,post_type,published_at,title,url&fields[campaign]=avatar_photo_url,currency,name,url\
+         &fields[user]=full_name,image_url,url,vanity&fields[media]=download_url,file_name,image_urls\
          &fields[post_tag]=tag_type,value&json-api-version=1.0"
     )
 }
@@ -568,6 +569,22 @@ pub(crate) fn creator_name(post: &Value) -> Option<String> {
         .or_else(|| object(post, "creator").and_then(|creator| text(creator, "full_name")))
 }
 
+/// The creator of a post (`post_from_api`), known by their campaign's ID, with their picture: the campaign's, else
+/// its owner's. Patreon gives them also for a post the account can't open. `None` without a campaign.
+pub(crate) fn creator(post: &Value) -> Option<Creator> {
+    let campaign = object(post, "campaign")?;
+    let owner = object(post, "creator");
+    Some(Creator {
+        site: "patreon".to_owned(),
+        id: text(campaign, "id")?,
+        name: creator_name(post),
+        picture_url: text(campaign, "avatar_photo_url")
+            .or_else(|| owner.and_then(|owner| text(owner, "image_url"))),
+        cover_url: None,
+        post_id: text(post, "id"),
+    })
+}
+
 /// The creator's handle, as in their page's address (`patreon.com/<handle>`): its owner's `vanity`, else the last part
 /// of the campaign's or the owner's page, unless that's a number's page (`/user?u=…`).
 pub(crate) fn creator_handle(post: &Value) -> Option<String> {
@@ -784,14 +801,50 @@ mod tests {
                 }
             },
             "included": [
-                {"id": "70261", "type": "campaign", "attributes": {"name": "Sam's Art", "currency": "EUR", "url": "https://www.patreon.com/samsart"}},
-                {"id": "2931440", "type": "user", "attributes": {"full_name": "Sam", "url": "https://www.patreon.com/samsart", "vanity": "samsart"}},
+                {"id": "70261", "type": "campaign", "attributes": {"name": "Sam's Art", "currency": "EUR", "url": "https://www.patreon.com/samsart", "avatar_photo_url": "https://c10.patreonusercontent.com/campaign/70261/avatar.png"}},
+                {"id": "2931440", "type": "user", "attributes": {"full_name": "Sam", "url": "https://www.patreon.com/samsart", "vanity": "samsart", "image_url": "https://c10.patreonusercontent.com/user/2931440/face.png"}},
                 {"id": "1", "type": "media", "attributes": {"file_name": "sketch.png", "download_url": "https://c10.patreonusercontent.com/4/patreon-media/p/post/12497641/0123456789abcdef0123456789abcdef/eyJhIjoxfQ%3D%3D/1.png?token-hash=a"}},
                 {"id": "2", "type": "media", "attributes": {"file_name": "colors.jpeg", "download_url": "https://c10.patreonusercontent.com/4/patreon-media/p/post/12497641/fedcba9876543210fedcba9876543210/eyJhIjoxfQ%3D%3D/1.jpeg?token-hash=b"}},
                 {"id": "3", "type": "media", "attributes": {"file_name": "brushes.zip", "download_url": "https://www.patreon.com/media-u/abc"}},
                 {"id": "user_defined;sketch", "type": "post_tag", "attributes": {"tag_type": "user_defined", "value": "sketch"}}
             ]
         })
+    }
+
+    #[test]
+    fn knows_a_posts_creator_by_their_campaign_open_or_locked() {
+        let read = post_from_api(&api_answer()).unwrap();
+        assert_eq!(
+            creator(&read),
+            Some(Creator {
+                site: "patreon".to_owned(),
+                id: "70261".to_owned(),
+                name: Some("Sam's Art".to_owned()),
+                picture_url: Some(
+                    "https://c10.patreonusercontent.com/campaign/70261/avatar.png".to_owned()
+                ),
+                cover_url: None,
+                post_id: Some("12497641".to_owned()),
+            })
+        );
+        // A post for paying members still names its campaign; without the campaign's picture, its owner's.
+        let mut answer = api_answer();
+        answer["data"]["attributes"]["current_user_can_view"] = json!(false);
+        answer["data"]["attributes"]["min_cents_pledged_to_view"] = json!(300);
+        answer["included"][0]["attributes"]
+            .as_object_mut()
+            .unwrap()
+            .remove("avatar_photo_url");
+        let locked = post_from_api(&answer).unwrap();
+        assert!(facts(&locked).locked.is_some());
+        let found = creator(&locked).unwrap();
+        assert_eq!(found.id, "70261");
+        assert_eq!(
+            found.picture_url.as_deref(),
+            Some("https://c10.patreonusercontent.com/user/2931440/face.png")
+        );
+        // No campaign, no creator to keep a picture for.
+        assert_eq!(creator(&post(json!({"campaign": null}))), None);
     }
 
     #[test]

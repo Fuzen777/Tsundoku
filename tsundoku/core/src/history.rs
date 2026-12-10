@@ -130,6 +130,9 @@ pub struct HistoryVideo {
     pub download_count: u32,
     /// The thumbnail kept in the data folder's `thumbnails\`, by its name (`thumbnails::file_name`), once made.
     pub thumbnail_file: Option<String>,
+    /// Its creator's picture (a Patreon or Fanbox post's), kept in the data folder's `creator-pictures\`
+    /// (`creator_pictures`), by its file name: what shows when it has no picture of its own.
+    pub creator_picture: Option<String>,
 }
 
 /// One page of the history view's results.
@@ -662,7 +665,10 @@ impl History {
             values.push(Value::Integer(offset.into()));
             let mut statement = connection.prepare(&format!(
                 "SELECT {VIDEO_COLUMNS}, {DOWNLOAD_COLUMNS}, (SELECT COUNT(*) FROM downloads c WHERE c.video = v.id),
-                    nullif(v.thumbnail_file, '')
+                    nullif(v.thumbnail_file, ''),
+                    (SELECT p.file FROM creator_posts cp
+                        JOIN creator_pictures p ON p.site = cp.site AND p.creator = cp.creator
+                        WHERE cp.site = v.site AND cp.video_id = v.video_id)
                 {VIDEOS_WITH_LATEST_DOWNLOAD}
                 {filter}
                 ORDER BY {groups}{column} {direction}, d.downloaded_at DESC, v.id DESC
@@ -681,6 +687,7 @@ impl History {
                         last_download: download_from_row(row, DOWNLOAD_OFFSET)?,
                         download_count: row.get(DOWNLOAD_OFFSET + DOWNLOAD_WIDTH)?,
                         thumbnail_file: row.get(DOWNLOAD_OFFSET + DOWNLOAD_WIDTH + 1)?,
+                        creator_picture: row.get(DOWNLOAD_OFFSET + DOWNLOAD_WIDTH + 2)?,
                     })
                 })?
                 .collect::<Result<_, _>>()?;
@@ -1087,11 +1094,15 @@ impl History {
         }
         transaction.commit()?;
         self.write_archive(&connection)?;
-        // Its thumbnail goes with it; one left behind would only take room.
+        // Its thumbnail goes with it; one left behind would only take room. So does its creator's picture, when no
+        // other link, download or History item refers to them.
         if let Some(folder) = &self.thumbnails_folder {
             for name in thumbnails {
                 let _ = std::fs::remove_file(folder.join(name));
             }
+        }
+        if let Some(pictures) = crate::creator_pictures::pictures() {
+            pictures.prune_soon();
         }
         Ok(removed as u32)
     }
