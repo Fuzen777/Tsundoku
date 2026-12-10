@@ -4339,7 +4339,19 @@ fn pause_everything_stops_seeding_without_counting_its_time_until_resumed() {
         (paused.state, paused.hold),
         (TorrentState::Seeding, Some(Hold::Paused))
     );
-    assert_eq!(paused.progress.as_ref().unwrap().uploaded, 7);
+    let kept = paused.progress.as_ref().unwrap();
+    assert_eq!(kept.uploaded, 7);
+    assert_eq!(
+        (kept.upload_speed, kept.seeding_target.clone()),
+        (
+            0,
+            Some(SeedingTarget::RatioOrTime {
+                ratio_hundredths: 1000,
+                seconds_left: 60 * 60 - 10
+            })
+        ),
+        "it shares nothing, and still says when it stops"
+    );
     assert!(
         lock(&test.engine.calls).ends_with(&[
             format!("pause {id}"),

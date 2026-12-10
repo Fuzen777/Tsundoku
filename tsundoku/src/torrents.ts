@@ -71,9 +71,10 @@ export function torrentRuns(torrent: Torrent): boolean {
   return torrent.state === "checking" || torrent.state === "downloading"
 }
 
-/** Whether the engine runs a torrent now, downloading or seeding, so its progress streams. */
+/** Whether the engine runs a torrent now, downloading or seeding, so its progress streams: not a seed the Pause button
+ * holds back, which shows what was kept of it. */
 export function torrentStreams(torrent: Torrent): boolean {
-  return torrentRuns(torrent) || torrent.state === "seeding"
+  return torrentRuns(torrent) || (torrent.state === "seeding" && !seedingPaused(torrent))
 }
 
 /** Why its files were checked again when it started, while it says so: not once it stopped seeding because they're

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.92 · 2026-12-10
+
+### Fixed
+
+- **A Paused Seed's Row**: a torrent whose seeding is paused now shows no upload speed while it shares nothing, and still shows its ratio target and time left after a restart.
+
 ## 0.2.91 · 2026-12-10
 
 ### Added

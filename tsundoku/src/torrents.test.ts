@@ -1042,6 +1042,8 @@ describe("a torrent the Pause button holds back", () => {
 
   it("isn't shown seeding while it shares nothing", () => {
     const seed = started("seeding", { hold: paused })
+    expect(torrentStreams(seed)).toBe(false)
+    expect(torrentStreams(started("seeding"))).toBe(true)
     expect(torrentStage(seed, progress())).toBe(strings.torrents.stages.seedingPaused)
     expect(torrentTone(seed, progress())).toBeNull()
     expect(torrentTone(started("seeding"), progress())).toBe("seeding")

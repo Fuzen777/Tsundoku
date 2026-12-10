@@ -1435,7 +1435,17 @@ impl Torrents {
         let destination = video
             .as_ref()
             .map(|video| self.destination(video, entry.rule_id.as_deref()));
-        let progress = progress.or_else(|| downloading::progress_kept(&entry));
+        let progress = progress.or_else(|| {
+            let mut kept = downloading::progress_kept(&entry)?;
+            // A seed out of the engine while seeding is paused still says when it stops.
+            if entry.state == TorrentState::Seeding {
+                kept.seeding_target = Some(seeding::target(
+                    &entry,
+                    &self.settings.get().torrents.seeding,
+                ));
+            }
+            Some(kept)
+        });
         let magnet_link = entry
             .link
             .clone()
