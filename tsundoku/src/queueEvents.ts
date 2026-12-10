@@ -187,6 +187,6 @@ export function useTorrentsComputed<Result>(
   compute: (progressOf: (torrent: Torrent) => TorrentProgress | null) => Result,
 ): Result {
   return torrentProgress.useComputed((latest) =>
-    compute((torrent) => (torrentRuns(torrent) ? (latest.get(torrent.id) ?? torrent.progress) : torrent.progress)),
+    compute((torrent) => (torrentStreams(torrent) ? (latest.get(torrent.id) ?? torrent.progress) : torrent.progress)),
   )
 }

@@ -49,6 +49,10 @@ import {
   torrentStreams,
   torrentTitle,
 } from "./torrents"
+import { AFTER_GROUPS, groupSortedNested, NO_GROUP, sortedBy, type GroupPlace } from "./arrange"
+import type { Destination } from "./bindings/Destination"
+import type { TorrentSort } from "./bindings/TorrentSort"
+import { torrentGroup, torrentSize, torrentSortKey, torrentStatusGroup } from "./torrentList"
 
 const HASH = "e4f19cf636409b72571766c2ae89c98fc21a109d"
 const MB = 1024 * 1024
@@ -663,5 +667,152 @@ describe("who opens magnet links and .torrent files", () => {
     expect(offersDefaultApps(status, { magnet: true, torrentFiles: false })).toBe(false)
     expect(offersDefaultApps(status, { magnet: true, torrentFiles: true })).toBe(true)
     expect(offersDefaultApps(status, { magnet: false, torrentFiles: false })).toBe(false)
+  })
+})
+
+describe("the Torrents view's sorts", () => {
+  const order = (torrents: Torrent[], sort: TorrentSort, descending = false) =>
+    sortedBy(torrents, descending, (each) => torrentSortKey(each, each.progress, sort)).map((each) => each.id)
+
+  it("sorts by name as people read it, a nameless one by its hash", () => {
+    const torrents = [
+      torrent({ id: 1, name: "Part 10" }),
+      torrent({ id: 2, name: "Part 2" }),
+      torrent({ id: 3, name: null }),
+    ]
+    expect(order(torrents, "name")).toEqual([3, 2, 1])
+  })
+
+  it("sorts by the size of the files picked, those not read yet last whichever the direction", () => {
+    const torrents = [
+      torrent({ id: 1 }),
+      torrent({ id: 2, state: "ready", video: read([300 * MB, 200 * MB], [0]) }),
+      started("downloading", { id: 3, progress: progress({ wanted: 900 * MB }) }),
+      torrent({ id: 4, state: "ready", video: read([500 * MB]) }),
+    ]
+    expect(torrentSize(torrents[1], null)).toBe(200 * MB)
+    expect(order(torrents, "size")).toEqual([2, 4, 3, 1])
+    expect(order(torrents, "size", true)).toEqual([3, 4, 2, 1])
+  })
+
+  it("counts a torrent that hasn't started as nothing downloaded", () => {
+    const torrents = [
+      started("finished", { id: 1, progress: progress({ done: 1200 * MB }) }),
+      torrent({ id: 2, state: "ready", video: read([5]) }),
+      started("downloading", { id: 3, progress: progress() }),
+    ]
+    expect(order(torrents, "progress", true)).toEqual([1, 3, 2])
+  })
+
+  it("sorts by speed, peers and seeds only those running, by their latest progress", () => {
+    const fast = started("downloading", { id: 1, progress: progress({ downloadSpeed: 900, peers: 3, seeds: 1 }) })
+    const slow = started("downloading", { id: 2, progress: progress({ downloadSpeed: 100, peers: 8, seeds: 4 }) })
+    const seeding = started("seeding", { id: 3, progress: progress({ uploadSpeed: 500, peers: 2 }) })
+    // What a stopped torrent kept of its last run doesn't count.
+    const stopped = started("stopped", { id: 4, progress: progress({ downloadSpeed: 5000, uploadSpeed: 5000 }) })
+    const torrents = [stopped, slow, seeding, fast]
+    expect(order(torrents, "downloadSpeed", true)).toEqual([1, 2, 3, 4])
+    expect(order(torrents, "downloadSpeed")).toEqual([3, 2, 1, 4])
+    expect(order(torrents, "uploadSpeed", true)).toEqual([3, 2, 1, 4])
+    expect(order(torrents, "peers", true)).toEqual([2, 1, 3, 4])
+    expect(order(torrents, "seeds", true)).toEqual([2, 1, 3, 4])
+
+    const latest = progress({ downloadSpeed: 2000 })
+    expect(torrentSortKey(slow, latest, "downloadSpeed").value).toBe(2000)
+  })
+
+  it("sorts by ratio, time left and when it finished, those without one last", () => {
+    const torrents = [
+      started("downloading", { id: 1, progress: progress({ uploaded: 600 * MB, secondsLeft: 90 }) }),
+      started("seeding", { id: 2, progress: progress({ uploaded: 1800 * MB, secondsLeft: 10 }), finishedAt: 50 }),
+      torrent({ id: 3, state: "ready", video: read([5]) }),
+      started("finished", { id: 4, progress: progress({ uploaded: 0 }), finishedAt: 20 }),
+    ]
+    expect(order(torrents, "ratio", true)).toEqual([2, 1, 4, 3])
+    expect(order(torrents, "timeLeft")).toEqual([1, 2, 3, 4])
+    expect(order(torrents, "finished")).toEqual([4, 2, 1, 3])
+  })
+})
+
+describe("the Torrents view's groups", () => {
+  const FOLDER = String.raw`D:\Torrents`
+  const ruleGroupOf = (destination: Destination): GroupPlace => ({
+    key: `rule:${destination.folder}`,
+    label: destination.folder,
+    rank: 0,
+  })
+  const keys = (torrents: Torrent[], group: "tracker" | "destination" | "rule", byStatus = false) =>
+    groupSortedNested(
+      torrents,
+      byStatus ? torrentStatusGroup : null,
+      (each) => torrentGroup(each, group, ruleGroupOf, byStatus),
+    ).map((each) => [each.key, ...(each.subgroups ?? []).map((subgroup) => subgroup.key)])
+
+  it("groups where torrents stand, those moving data first and waiting or checking as downloading", () => {
+    const statuses = [
+      started("finished", { id: 1 }),
+      started("waiting", { id: 2 }),
+      started("checking", { id: 3 }),
+      torrent({ id: 4 }),
+      started("seeding", { id: 5 }),
+    ].map(torrentStatusGroup)
+    expect(statuses.map((status) => status.key)).toEqual(["finished", "downloading", "downloading", "reading", "seeding"])
+    expect(statuses[3].label).toBe(strings.torrents.statusGroups.reading)
+    expect(statuses[1].rank).toBeLessThan(statuses[4].rank)
+    expect(statuses[4].rank).toBeLessThan(statuses[0].rank)
+  })
+
+  it("groups by the first tracker's name, those without a tracker after the others", () => {
+    const tracker = (url: string, name: string) => ({ url, name })
+    const torrents = [
+      torrent({ id: 1, trackers: [] }),
+      torrent({ id: 2, trackers: [tracker("udp://b.example.org:80", "b.example.org"), tracker("udp://a.example.org", "a.example.org")] }),
+      torrent({ id: 3, trackers: [tracker("https://A.example.org/announce", "A.example.org")] }),
+    ]
+    expect(keys(torrents, "tracker")).toEqual([["tracker:a.example.org"], ["tracker:b.example.org"], ["no-tracker"]])
+  })
+
+  it("groups by folder, one not read yet under where it stands, after the others", () => {
+    const torrents = [
+      torrent({ id: 1 }),
+      torrent({ id: 2, state: "ready", video: read([5]), destination: { folder: FOLDER, source: { kind: "downloadFolder" } } }),
+      started("downloading", { id: 3 }),
+    ]
+    const groups = groupSortedNested(torrents, null, (each) => torrentGroup(each, "destination", ruleGroupOf, false))
+    expect(groups.map((group) => group.items.map((each) => each.id))).toEqual([[2, 3], [1]])
+    expect(groups[1].key).toBe("reading")
+    expect(groups[1].rank).toBeGreaterThan(AFTER_GROUPS)
+    expect(torrentGroup(torrents[0], "destination", ruleGroupOf, true)).toBe(NO_GROUP)
+  })
+
+  it("groups by rule: the folder picked, what the rules say while they give the folder it started in, else an unknown rule", () => {
+    const destination: Destination = { folder: FOLDER, source: { kind: "rule", number: 1 } }
+    const picked = torrent({ id: 1, state: "ready", video: read([5]), destination, folder: String.raw`E:\Picked` })
+    const ready = torrent({ id: 2, state: "ready", video: read([5]), destination })
+    const same = started("downloading", { id: 3, destination, downloadFolder: String.raw`d:\torrents` })
+    const moved = started("seeding", { id: 4, destination, downloadFolder: String.raw`D:\Elsewhere` })
+    expect(torrentGroup(picked, "rule", ruleGroupOf, false).key).toBe(String.raw`chosen:e:\picked`)
+    expect(torrentGroup(ready, "rule", ruleGroupOf, false).key).toBe(`rule:${FOLDER}`)
+    expect(torrentGroup(same, "rule", ruleGroupOf, false).key).toBe(`rule:${FOLDER}`)
+    expect(torrentGroup(moved, "rule", ruleGroupOf, false).key).toBe(String.raw`unknown-rule:d:\elsewhere`)
+    // Downloading in the Unfinished folder, by the folder its files move into.
+    const apart = started("downloading", { id: 5, destination, downloadFolder: String.raw`D:\Unfinished\abc`, moveTo: FOLDER })
+    expect(torrentGroup(apart, "rule", ruleGroupOf, false).key).toBe(`rule:${FOLDER}`)
+    expect(torrentGroup(apart, "destination", ruleGroupOf, false).key).toBe(String.raw`folder:d:\torrents`)
+    expect(torrentStatusGroup(started("moving", { moveTo: FOLDER })).key).toBe("downloading")
+    // Until the rules are read, under where it stands.
+    expect(torrentGroup(ready, "rule", null, false).key).toBe("ready")
+  })
+
+  it("groups by status, then by the other grouping within each", () => {
+    const torrents = [
+      started("seeding", { id: 1, trackers: [{ url: "udp://x.org", name: "x.org" }] }),
+      started("downloading", { id: 2, trackers: [] }),
+      started("seeding", { id: 3, trackers: [] }),
+    ]
+    expect(keys(torrents, "tracker", true)).toEqual([
+      ["downloading", "no-tracker"],
+      ["seeding", "tracker:x.org", "no-tracker"],
+    ])
   })
 })

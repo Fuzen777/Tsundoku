@@ -1222,7 +1222,8 @@ where
     Ok(T::deserialize(value).unwrap_or_default())
 }
 
-/// How the Pending, Queue, Watched and History views group and sort their lists, each chosen in its own toolbar.
+/// How the Pending, Queue, Watched, History and Torrents views group and sort their lists, each chosen in its own
+/// toolbar.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
@@ -1231,6 +1232,63 @@ pub struct ListArrangements {
     pub queue: ListArrangement,
     pub watched: WatchedArrangement,
     pub history: HistoryArrangement,
+    pub torrents: TorrentArrangement,
+}
+
+/// How the Torrents view groups and sorts the torrents its filter shows. By default, ungrouped and oldest first, as
+/// they're stored.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct TorrentArrangement {
+    pub group: TorrentGroup,
+    /// Grouped by where each torrent stands first (downloading, seeding, finished…), then by `group` within each.
+    pub by_status: bool,
+    pub sort: TorrentSort,
+    /// Newest, largest, fastest or Z first.
+    pub descending: bool,
+}
+
+/// What the torrents are grouped by, besides where they stand (`TorrentArrangement::by_status`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum TorrentGroup {
+    #[default]
+    None,
+    /// Its first tracker's site, as `{tracker}` gives it.
+    Tracker,
+    /// The folder it downloads into.
+    Destination,
+    /// The folder rule that picks its folder, or the download folder.
+    Rule,
+}
+
+/// What the torrents are sorted by, within their groups. Those of a running torrent (its speeds, peers and time left)
+/// follow its progress as it comes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum TorrentSort {
+    /// When it was added.
+    #[default]
+    Added,
+    Name,
+    /// The size of its files picked.
+    Size,
+    /// How much of its files picked is downloaded.
+    Progress,
+    DownloadSpeed,
+    UploadSpeed,
+    /// What it uploaded over the size of its files picked.
+    Ratio,
+    /// The peers connected that have the whole torrent.
+    Seeds,
+    /// The peers connected.
+    Peers,
+    TimeLeft,
+    /// When it finished.
+    Finished,
 }
 
 /// How the History view groups and sorts the videos, which the core does as it reads them a page at a time. By
@@ -1667,6 +1725,41 @@ mod tests {
                 descending: true,
             },
             "a file from before History kept its arrangement: the latest downloaded first"
+        );
+        assert_eq!(
+            lists.torrents,
+            TorrentArrangement::default(),
+            "a file from before Torrents had its arrangement: ungrouped, the oldest first"
+        );
+    }
+
+    #[test]
+    fn reads_the_torrent_arrangement() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{ "lists": { "torrents": { "group": "tracker", "byStatus": true, "sort": "uploadSpeed", "descending": true } } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store_in(&folder).get().lists.torrents,
+            TorrentArrangement {
+                group: TorrentGroup::Tracker,
+                by_status: true,
+                sort: TorrentSort::UploadSpeed,
+                descending: true,
+            }
+        );
+
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{ "lists": { "queue": { "group": "rule" }, "torrents": { "sort": "fromANewerVersion" } } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store_in(&folder).get().lists,
+            ListArrangements::default(),
+            "a sort from a newer version resets the arrangements"
         );
     }
 

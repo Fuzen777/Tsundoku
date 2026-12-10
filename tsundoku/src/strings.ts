@@ -296,6 +296,33 @@ export const strings = {
     },
     /** A filter that holds no torrent. */
     noneInFilter: "No torrent fits this filter.",
+    /** How many torrents the filter picked shows, before the toolbar's grouping and sorting. */
+    count: (count: number) => `${count} ${count === 1 ? "torrent" : "torrents"}`,
+    /** The groups of where torrents stand, grouped by Status (torrentList.ts). Downloading holds those waiting in line
+     * and checking their files too, as the filter does. */
+    statusGroups: {
+      downloading: "Downloading",
+      seeding: "Seeding",
+      reading: "Reading File List",
+      ready: "Ready",
+      stopped: "Stopped",
+      needsAttention: "Needs Attention",
+      finished: "Finished",
+    },
+    /** The toolbar's sorts (`TorrentSort`). */
+    sorts: {
+      added: "Date Added",
+      name: "Name",
+      size: "Size",
+      progress: "Progress",
+      downloadSpeed: "Download Speed",
+      uploadSpeed: "Upload Speed",
+      ratio: "Ratio",
+      seeds: "Seeds",
+      peers: "Peers",
+      timeLeft: "Time Left",
+      finished: "Date Finished",
+    },
     showDetails: "Show Details",
     /** The details panel. */
     details: {
@@ -691,9 +718,12 @@ export const strings = {
       rule: "Rule",
       uploader: "Uploader",
       month: "Month",
+      tracker: "Tracker",
     },
     /** The history's videos without an uploader, grouped by uploader. */
     noUploader: "No Uploader",
+    /** The torrents found through the DHT alone, grouped by tracker. */
+    noTracker: "No Tracker",
     byStatus: "Status",
     byStatusHint: "Group by where each one stands first",
     ruleGroup: (rule: string, folder: string) => `${rule} · ${folder}`,

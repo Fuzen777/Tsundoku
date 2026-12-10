@@ -10,7 +10,8 @@ import { ruleLabel } from "./views/rules/ruleLabels"
 
 /*
   Grouping and sorting the Pending and Queue views' lists, as each view's toolbar chose (ListArrangement, saved in
-  settings.json). Each view says what an item's title, site… are and which group it falls in; this does the rest.
+  settings.json). Each view says what an item's title, site… are and which group it falls in; this does the rest. The
+  Torrents view sorts by keys of its own (`sortedBy`, `torrentList.ts`), then groups the same way (`groupSortedNested`).
 */
 
 /** The Pending and Downloads views' groupings and sorts, in their toolbars' order. */
@@ -68,33 +69,7 @@ export function arrange<Item>(
   factsOf: (item: Item) => SortFacts,
   groupOf: ((item: Item) => GroupPlace) | null,
 ): ItemGroup<Item>[] {
-  const direction = arrangement.descending ? -1 : 1
-  const sorted = items
-    .map((item) => ({ item, facts: factsOf(item) }))
-    .sort((first, second) => {
-      const firstValue = sortValue(first.facts, arrangement.sort)
-      const secondValue = sortValue(second.facts, arrangement.sort)
-      if (firstValue === null || secondValue === null) {
-        if (firstValue !== secondValue) return firstValue === null ? 1 : -1
-      } else {
-        const order = compareValues(firstValue, secondValue)
-        if (order !== 0) return order * direction
-      }
-      return (first.facts.id - second.facts.id) * direction
-    })
-    .map(({ item }) => item)
-
-  if (!groupOf) return [{ key: "", label: "", rank: 0, items: sorted }]
-  const groups = new Map<string, ItemGroup<Item>>()
-  for (const item of sorted) {
-    const place = groupOf(item)
-    const group = groups.get(place.key)
-    if (group) group.items.push(item)
-    else groups.set(place.key, { ...place, items: [item] })
-  }
-  return [...groups.values()].sort(
-    (first, second) => first.rank - second.rank || collator.compare(first.label, second.label),
-  )
+  return groupSorted(sortedBy(items, arrangement.descending, factsKey(factsOf, arrangement.sort)), groupOf)
 }
 
 /**
@@ -108,10 +83,77 @@ export function arrangeNested<Item>(
   statusOf: ((item: Item) => GroupPlace) | null,
   groupOf: ((item: Item) => GroupPlace) | null,
 ): ItemGroup<Item>[] {
-  if (!statusOf) return arrange(items, arrangement, factsOf, groupOf)
-  const byStatus = arrange(items, arrangement, factsOf, statusOf)
+  const sorted = sortedBy(items, arrangement.descending, factsKey(factsOf, arrangement.sort))
+  return groupSortedNested(sorted, statusOf, groupOf)
+}
+
+/** Where an item comes in a sorted list: its value for the sort picked, null when it has none, and the order it was
+ * added in, which breaks ties. */
+export interface SortKey {
+  value: string | number | null
+  id: number
+}
+
+/**
+ * The items sorted by their keys: numbers as numbers, text as people read it ("Part 2" before "Part 10"). Missing
+ * values come last whichever the direction, and ties go by the order items were added, in the same direction.
+ */
+export function sortedBy<Item>(items: readonly Item[], descending: boolean, keyOf: (item: Item) => SortKey): Item[] {
+  const direction = descending ? -1 : 1
+  return items
+    .map((item) => ({ item, key: keyOf(item) }))
+    .sort((first, second) => {
+      const firstValue = first.key.value
+      const secondValue = second.key.value
+      if (firstValue === null || secondValue === null) {
+        if (firstValue !== secondValue) return firstValue === null ? 1 : -1
+      } else {
+        const order = compareValues(firstValue, secondValue)
+        if (order !== 0) return order * direction
+      }
+      return (first.key.id - second.key.id) * direction
+    })
+    .map(({ item }) => item)
+}
+
+/** Sorted items split into groups, in the order they come in within each. Ungrouped (`groupOf` null), the list is one
+ * group with an empty key and label. */
+export function groupSorted<Item>(
+  sorted: readonly Item[],
+  groupOf: ((item: Item) => GroupPlace) | null,
+): ItemGroup<Item>[] {
+  if (!groupOf) return [{ key: "", label: "", rank: 0, items: [...sorted] }]
+  const groups = new Map<string, ItemGroup<Item>>()
+  for (const item of sorted) {
+    const place = groupOf(item)
+    const group = groups.get(place.key)
+    if (group) group.items.push(item)
+    else groups.set(place.key, { ...place, items: [item] })
+  }
+  return [...groups.values()].sort(
+    (first, second) => first.rank - second.rank || collator.compare(first.label, second.label),
+  )
+}
+
+/** Sorted items grouped first by `statusOf` when given, then by `groupOf` within each of those groups (or alone,
+ * without `statusOf`). */
+export function groupSortedNested<Item>(
+  sorted: readonly Item[],
+  statusOf: ((item: Item) => GroupPlace) | null,
+  groupOf: ((item: Item) => GroupPlace) | null,
+): ItemGroup<Item>[] {
+  if (!statusOf) return groupSorted(sorted, groupOf)
+  const byStatus = groupSorted(sorted, statusOf)
   if (!groupOf) return byStatus
-  return byStatus.map((group) => ({ ...group, subgroups: arrange(group.items, arrangement, factsOf, groupOf) }))
+  return byStatus.map((group) => ({ ...group, subgroups: groupSorted(group.items, groupOf) }))
+}
+
+/** An item's key for one of the Pending and Downloads views' sorts, from what sorting needs to know of it. */
+function factsKey<Item>(factsOf: (item: Item) => SortFacts, sort: ListSort): (item: Item) => SortKey {
+  return (item) => {
+    const facts = factsOf(item)
+    return { value: sortValue(facts, sort), id: facts.id }
+  }
 }
 
 /** Items that came from one source, such as the downloads picked from one channel, kept together in a list. */

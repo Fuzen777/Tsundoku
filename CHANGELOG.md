@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.75 · 2026-12-10
+
+### Added
+
+- **Group and Sort Torrents**: the Torrents tab has the toolbar Downloads and Pending have, over the torrents the filter picked shows. Group By has Status (Downloading, Seeding, Reading File List, Ready, Stopped, Needs Attention, Finished) and None, Tracker, Folder or Rule, with both nesting as elsewhere; the sidebar lists the groups under the filter picked, to jump to. Sort By has Date Added, Name, Size, Progress, Download Speed, Upload Speed, Ratio, Seeds, Peers, Time Left and Date Finished, either way, and the list follows the speeds and peers as they change. The choice is kept through a restart.
+
+### Fixed
+
+- **Active Filter and Seeding Torrents**: the Active filter now counts a seeding torrent by its upload speed as it comes, rather than by what the list last kept of it.
+
 ## 0.2.74 · 2026-12-10
 
 ### Added

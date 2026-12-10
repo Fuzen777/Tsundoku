@@ -4,10 +4,11 @@ import { scrollWithin } from "./scrollWithin"
 
 /*
   A view's chapters: the parts the sidebar lists under the view while it's open, to jump to, marking the one at the top
-  as the view scrolls. Settings' sections, Rules' lists, the Downloads, Pending and History views' groups. A view lists
-  them with `useChapters`, each chapter's element marked with `data-chapter` (or placed by `place`, for a list that draws
-  only what's on screen), and passes `scrollRef` and `markShown` to its `Page`; the app passes them to the sidebar
-  (`ChaptersContext`). Clicking the open view in the sidebar takes it back to its top the same way.
+  as the view scrolls. Settings' sections, Rules' lists, the Downloads, Pending and History views' groups (Torrents lists
+  its filters instead, its groups under the one picked: `useFilterChapters`). A view lists them with `useChapters`, each
+  chapter's element marked with `data-chapter` (or placed by `place`, for a list that draws only what's on screen), and
+  passes `scrollRef` and `markShown` to its `Page`; the app passes them to the sidebar (`ChaptersContext`). Clicking the
+  open view in the sidebar takes it back to its top the same way.
 */
 
 /** A part of a view, as the sidebar lists it. */
@@ -94,22 +95,17 @@ export function useChapters({ view, chapters, reveal, place }: ChaptersOptions) 
     const area = scrollRef.current
     if (asked.current !== null || !area) return asked.current
     const ids = everyId(latest.current.chapters)
-    // The last one whose heading has reached the top, else the first.
-    let found = ids[0] ?? null
     const placed = latest.current.place
     if (placed) {
+      // The last one whose heading has reached the top, else the first.
+      let found = ids[0] ?? null
       for (const id of ids) {
         const top = placed(id)
         if (top !== null && top <= area.scrollTop + REACHED_TOP) found = id
       }
       return found
     }
-    const reached = area.getBoundingClientRect().top + REACHED_TOP
-    for (const id of ids) {
-      const element = chapterElement(area, id)
-      if (element && element.getBoundingClientRect().top <= reached) found = id
-    }
-    return found
+    return chapterAtTop(area, ids)
   }, [])
   const markShown = useCallback(() => {
     const now = atTop()
@@ -167,7 +163,14 @@ export function useChapters({ view, chapters, reveal, place }: ChaptersOptions) 
     else goTo(target.id)
   }, [target, view, goTo, goToTop])
 
-  // Scrolling by hand (the wheel, a drag on the scrollbar, the keyboard) goes back to marking the one at the top.
+  useForgetOnScrollByHand(scrollRef, asked)
+
+  return { scrollRef, markShown, goTo }
+}
+
+/** Scrolling by hand (the wheel, a drag on the scrollbar, the keyboard) forgets the chapter gone to (`asked`), so the
+ * one at the top is marked again. */
+function useForgetOnScrollByHand(scrollRef: RefObject<HTMLDivElement | null>, asked: RefObject<string | null>) {
   useEffect(() => {
     const area = scrollRef.current
     if (!area) return
@@ -179,9 +182,7 @@ export function useChapters({ view, chapters, reveal, place }: ChaptersOptions) 
     return () => {
       for (const input of inputs) area.removeEventListener(input, scrolledByHand)
     }
-  }, [])
-
-  return { scrollRef, markShown, goTo }
+  }, [scrollRef, asked])
 }
 
 interface FilterChaptersOptions {
@@ -194,34 +195,111 @@ interface FilterChaptersOptions {
   onPick: (id: string) => void
   /** The view's scrolling area, which goes back to its top when the open view is clicked again. */
   scrollRef: RefObject<HTMLDivElement | null>
+  /** While the list is grouped, its groups, listed under the filter picked: each gone to as `useChapters` goes to a
+   * chapter (its heading's `data-chapter`), and the one at the top marked as the view scrolls. None can share a
+   * filter's ID. */
+  groups?: readonly Chapter[]
 }
+
+const NO_GROUPS: readonly Chapter[] = []
 
 /**
  * Lists a view's filters in the sidebar where other views list their chapters, for a view that shows part of its list
- * rather than scrolling to it (Torrents): each with its count, the one picked marked, and a click picking it. The open
- * view clicked again takes it back to its top, as other views do.
+ * rather than scrolling to it (Torrents): each with its count, the one picked marked, and a click picking it. While the
+ * list is grouped, the filter picked has its groups under it, which the sidebar goes to as it goes to other views'
+ * chapters, marking the one at the top as the view scrolls (`markShown`, for `Page`'s `onScroll`). The open view
+ * clicked again takes it back to its top, as other views do.
  */
-export function useFilterChapters({ view, filters, picked, onPick, scrollRef }: FilterChaptersOptions) {
+export function useFilterChapters({
+  view,
+  filters,
+  picked,
+  onPick,
+  scrollRef,
+  groups = NO_GROUPS,
+}: FilterChaptersOptions) {
   const { publish, withdraw, target } = useContext(ChaptersContext)
-  const latest = useRef({ filters, onPick })
+  const latest = useRef({ filters, groups, picked, onPick })
   useLayoutEffect(() => {
-    latest.current = { filters, onPick }
+    latest.current = { filters, groups, picked, onPick }
   })
-  const listed = JSON.stringify(filters)
+  // The group at the top of the view, null when the list isn't grouped.
+  const shown = useRef<string | null>(null)
+  // The group gone to last, marked until the user scrolls.
+  const asked = useRef<string | null>(null)
+
+  const tell = useCallback(() => {
+    const current = latest.current
+    publish({
+      view,
+      chapters: current.filters.map((filter) =>
+        filter.id === current.picked && current.groups.length > 0 ? { ...filter, subchapters: current.groups } : filter,
+      ),
+      shown: shown.current ?? current.picked,
+    })
+  }, [publish, view])
+  const groupAtTop = useCallback((): string | null => {
+    const area = scrollRef.current
+    if (asked.current !== null || !area) return asked.current
+    return chapterAtTop(area, latest.current.groups.map((group) => group.id))
+  }, [scrollRef])
+  const markShown = useCallback(() => {
+    const now = groupAtTop()
+    if (now === shown.current) return
+    shown.current = now
+    tell()
+  }, [groupAtTop, tell])
+
+  // The sidebar's filters and groups follow the view's, and the group at the top with them.
+  const listed = JSON.stringify([filters, groups])
   useLayoutEffect(() => {
-    publish({ view, chapters: latest.current.filters, shown: picked })
-  }, [listed, picked, view, publish])
+    if (asked.current !== null && !latest.current.groups.some((group) => group.id === asked.current)) {
+      asked.current = null
+    }
+    shown.current = groupAtTop()
+    tell()
+  }, [listed, picked, groupAtTop, tell])
   useEffect(() => () => withdraw(view), [withdraw, view])
+
   useEffect(() => {
     if (target?.view !== view) return
-    if (target.id === null) scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })
-    else latest.current.onPick(target.id)
-  }, [target, view, scrollRef])
+    const area = scrollRef.current
+    if (target.id === null) {
+      asked.current = null
+      area?.scrollTo({ top: 0, behavior: "smooth" })
+      return
+    }
+    if (latest.current.filters.some((filter) => filter.id === target.id)) {
+      latest.current.onPick(target.id)
+      return
+    }
+    const element = area && chapterElement(area, target.id)
+    if (!element) return
+    asked.current = target.id
+    scrollWithin(element, "start", "smooth")
+    markShown()
+  }, [target, view, scrollRef, markShown])
+
+  useForgetOnScrollByHand(scrollRef, asked)
+
+  return { markShown }
 }
 
 /** Every chapter's ID in the order they come, each one's subchapters after it. */
 function everyId(chapters: readonly Chapter[]): string[] {
   return chapters.flatMap((chapter) => [chapter.id, ...everyId(chapter.subchapters ?? [])])
+}
+
+/** Of these chapters, the last whose heading has reached the top of the scrolling area, else the first; null for
+ * none. */
+function chapterAtTop(area: HTMLElement, ids: readonly string[]): string | null {
+  const reached = area.getBoundingClientRect().top + REACHED_TOP
+  let found = ids[0] ?? null
+  for (const id of ids) {
+    const element = chapterElement(area, id)
+    if (element && element.getBoundingClientRect().top <= reached) found = id
+  }
+  return found
 }
 
 function chapterElement(area: HTMLElement, id: string): HTMLElement | null {

@@ -77,6 +77,7 @@ import { folderFromGroup, ruleGroup, STORED_ORDER, type GroupPlace } from "./arr
 import { DEFAULT_PICKER_LAYOUTS, sizeStep } from "./pickerLayout"
 import { DEFAULT_WATCHED_ARRANGEMENT, LATEST_DOWNLOADS, latestDownloadsQuery } from "./watchedSources"
 import { DEFAULT_HISTORY_ARRANGEMENT } from "./historyList"
+import { DEFAULT_TORRENT_ARRANGEMENT } from "./torrentList"
 import { ruleLabel } from "./views/rules/ruleLabels"
 import type { AddingSettings } from "./bindings/AddingSettings"
 import type { AppearanceSettings } from "./bindings/AppearanceSettings"
@@ -98,6 +99,7 @@ import type { ToolStatus } from "./bindings/ToolStatus"
 import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UpdateChannel } from "./bindings/UpdateChannel"
 import type { VideoInfo } from "./bindings/VideoInfo"
+import type { TorrentArrangement } from "./bindings/TorrentArrangement"
 import type { WatchedArrangement } from "./bindings/WatchedArrangement"
 import type { WatchedSettings } from "./bindings/WatchedSettings"
 import { describeDownloadError, type ErrorDescription } from "./errors"
@@ -405,6 +407,19 @@ export function useWatchedArrangement() {
     ready: arrangements !== undefined,
     change: (changes: Partial<WatchedArrangement>) =>
       change((current) => ({ ...current, watched: { ...current.watched, ...changes } })),
+    error,
+  }
+}
+
+/** How the Torrents view groups and sorts the torrents (the stored order until it's read), and a change to it, saved as
+ * the lists' arrangements are. */
+export function useTorrentArrangement() {
+  const { arrangements, change, error } = useListArrangements()
+  return {
+    arrangement: arrangements?.torrents ?? DEFAULT_TORRENT_ARRANGEMENT,
+    ready: arrangements !== undefined,
+    change: (changes: Partial<TorrentArrangement>) =>
+      change((current) => ({ ...current, torrents: { ...current.torrents, ...changes } })),
     error,
   }
 }

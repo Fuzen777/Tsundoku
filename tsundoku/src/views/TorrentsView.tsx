@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   CircleStop,
   ClipboardCopy,
@@ -32,7 +32,9 @@ import type { Torrent } from "../bindings/Torrent"
 import type { ButtonVariant } from "../components/Button"
 import { Card } from "../components/Card"
 import { ContextMenu } from "../components/ContextMenu"
+import { chaptersOf, groupSortedNested, sortedBy } from "../arrange"
 import { useFilterChapters } from "../chapters"
+import { ArrangeControls, GroupedList } from "../components/ArrangedList"
 import { DetailsDock } from "../components/DetailsDock"
 import { DestinationLine, PickedRuleWarning } from "../components/DestinationLine"
 import { EmptyState } from "../components/EmptyState"
@@ -40,7 +42,6 @@ import { IconButton } from "../components/IconButton"
 import { Menu, type MenuItem } from "../components/Menu"
 import { MenuButton } from "../components/MenuButton"
 import { Page } from "../components/Page"
-import { PresentItem } from "../components/PresentItem"
 import { ProgressBar } from "../components/ProgressBar"
 import { SavedSharedFiles } from "../components/SavedSharedFiles"
 import { StatusMessage } from "../components/StatusMessage"
@@ -50,8 +51,7 @@ import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, describeTorrentError, type ErrorDescription } from "../errors"
 import { formatDay, joinDetails } from "../format"
 import { describeHold, useNowEverySecond } from "../holds"
-import { ListKeysContext, useListKeys } from "../presence"
-import { useTorrents } from "../queries"
+import { useRuleGroupOf, useTorrentArrangement, useTorrents } from "../queries"
 import { useTorrentProgress, useTorrentsComputed } from "../queueEvents"
 import { onAControl } from "../queueItems"
 import { strings } from "../strings"
@@ -76,6 +76,7 @@ import {
   type TorrentFilter,
 } from "../torrents"
 import { useTorrentCopies } from "../torrentCopies"
+import { TORRENT_GROUPS, TORRENT_SORTS, torrentGroup, torrentSortKey, torrentStatusGroup } from "../torrentList"
 import { useOfferUndo } from "../undo"
 import { useContextMenu } from "../useContextMenu"
 
@@ -88,65 +89,100 @@ let keptFilter: TorrentFilter = "all"
 /**
  * Magnet links and .torrent files, from the moment they're added until they're removed: a magnet link while its file
  * list is asked of its peers, then each torrent with its files, its size and where the rules send it, Start, and once
- * started how its download comes along; or why it needs attention. The sidebar lists its filters with their counts; a
- * torrent clicked shows its details in the panel along the bottom.
+ * started how its download comes along; or why it needs attention. The sidebar lists its filters with their counts; the
+ * torrents the one picked shows are grouped and sorted as the toolbar says (by their latest progress for a sort that
+ * follows it, such as Download Speed), and, grouped, the sidebar lists their groups under the filter. A torrent clicked
+ * shows its details in the panel along the bottom.
  */
 export function TorrentsView() {
   const { data: torrents = [] } = useTorrents()
   const [filter, setFilter] = useState<TorrentFilter>(keptFilter)
+  useEffect(() => {
+    keptFilter = filter
+  }, [filter])
   const [detailsId, setDetailsId] = useState<number | null>(null)
+  const { arrangement, ready, change: changeArrangement, error: arrangeError } = useTorrentArrangement()
+  const { group, byStatus, sort, descending } = arrangement
+  const ruleGroupOf = useRuleGroupOf(group === "rule")
   const scrollRef = useRef<HTMLDivElement>(null)
   const counted = useTorrentsComputed((progressOf) => JSON.stringify(filterCounts(torrents, progressOf)))
   const counts = JSON.parse(counted) as Record<TorrentFilter, number>
-  const fitting = useTorrentsComputed((progressOf) =>
-    torrents
-      .filter((torrent) => fitsFilter(torrent, progressOf(torrent), filter))
+  // The torrents the filter shows, in the sort's order, worked out again as their progress comes: the view draws again
+  // only when that order changes.
+  const ordered = useTorrentsComputed((progressOf) =>
+    sortedBy(
+      torrents.filter((torrent) => fitsFilter(torrent, progressOf(torrent), filter)),
+      descending,
+      (torrent) => torrentSortKey(torrent, progressOf(torrent), sort),
+    )
       .map((torrent) => torrent.id)
       .join(","),
   )
-  const shownIds = new Set(fitting.split(",").filter(Boolean).map(Number))
-  const shown = torrents.filter((torrent) => shownIds.has(torrent.id))
-  useFilterChapters({
+  const byId = new Map(torrents.map((torrent) => [torrent.id, torrent]))
+  const shown = ordered
+    .split(",")
+    .filter(Boolean)
+    .flatMap((id) => byId.get(Number(id)) ?? [])
+  const grouped = group !== "none" || byStatus
+  const groups = groupSortedNested(
+    shown,
+    byStatus ? torrentStatusGroup : null,
+    group === "none" ? null : (torrent) => torrentGroup(torrent, group, ruleGroupOf, byStatus),
+  )
+  const { markShown } = useFilterChapters({
     view: "torrents",
     filters: TORRENT_FILTERS.map((id) => ({ id, title: strings.torrents.filters[id], count: counts[id] })),
     picked: filter,
     onPick: (id) => {
-      if (!isTorrentFilter(id)) return
-      keptFilter = id
-      setFilter(id)
+      if (isTorrentFilter(id)) setFilter(id)
     },
     scrollRef,
+    // The top-level groups: the sidebar holds two levels, the filters and these.
+    groups: grouped ? chaptersOf(groups).map((chapter) => ({ ...chapter, subchapters: undefined })) : undefined,
   })
-  const listKeys = useListKeys(
-    "torrents",
-    shown.map((torrent) => torrent.id),
-  )
   // Gone from the list, its details close.
   const detailed = torrents.find((torrent) => torrent.id === detailsId) ?? null
   const toggleDetails = (id: number) => setDetailsId((current) => (current === id ? null : id))
   return (
-    <Page title={strings.nav.torrents} scrollRef={scrollRef}>
+    <Page title={strings.nav.torrents} scrollRef={scrollRef} onScroll={markShown}>
       {torrents.length === 0 ? (
         <EmptyState icon={Magnet} title={strings.torrents.emptyTitle} body={strings.torrents.emptyBody}>
           <WaysToAdd ways={TORRENT_WAYS} />
         </EmptyState>
-      ) : shown.length === 0 ? (
-        <p className="text-sm text-fg-muted">{strings.torrents.noneInFilter}</p>
       ) : (
-        <ListKeysContext value={listKeys}>
-          {/* Padded so the ring of the row whose details show isn't cut off at the top. */}
-          <div className="flex flex-col gap-2 pt-0.5">
-            {shown.map((torrent) => (
-              <PresentItem key={torrent.id} itemKey={torrent.id}>
-                <TorrentRow
-                  torrent={torrent}
-                  detailsShown={torrent.id === detailsId}
-                  onToggleDetails={() => toggleDetails(torrent.id)}
-                />
-              </PresentItem>
-            ))}
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <p className="text-fg-secondary">{strings.torrents.count(shown.length)}</p>
+            <ArrangeControls
+              arrangement={arrangement}
+              groups={TORRENT_GROUPS}
+              sorts={TORRENT_SORTS}
+              disabled={!ready}
+              onChange={(changes) => void changeArrangement(changes)}
+            />
           </div>
-        </ListKeysContext>
+          {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
+          {shown.length === 0 ? (
+            <p className="text-sm text-fg-muted">{strings.torrents.noneInFilter}</p>
+          ) : (
+            // Padded so the ring of the row whose details show isn't cut off at the top.
+            <div className="pt-0.5">
+              <GroupedList
+                view="torrents"
+                groups={groups}
+                grouped={grouped}
+                keyOf={(torrent) => torrent.id}
+                renderItem={(torrent) => (
+                  <TorrentRow
+                    torrent={torrent}
+                    detailsShown={torrent.id === detailsId}
+                    onToggleDetails={() => toggleDetails(torrent.id)}
+                  />
+                )}
+              />
+            </div>
+          )}
+        </div>
       )}
       <DetailsDock>
         {detailed && <TorrentDetailsPanel torrent={detailed} onHide={() => setDetailsId(null)} />}

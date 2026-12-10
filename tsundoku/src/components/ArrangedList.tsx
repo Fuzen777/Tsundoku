@@ -35,8 +35,8 @@ interface ArrangeControlsProps<Group extends GroupName, Sort extends string> {
 }
 
 /**
- * How the Pending, Downloads and History views group and sort their lists: Status, a switch of its own, where the list
- * has it, then the groupings side by side, then the sort and its direction.
+ * How the Pending, Downloads, History and Torrents views group and sort their lists: Status, a switch of its own, where
+ * the list has it, then the groupings side by side, then the sort and its direction.
  */
 export function ArrangeControls<Group extends GroupName, Sort extends string>({
   arrangement,
