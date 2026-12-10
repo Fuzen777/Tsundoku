@@ -291,8 +291,8 @@ Use `<Button>` from `tsundoku/src/components/Button.tsx`: a `variant` and a `siz
 
 ## App Icon
 
-- A placeholder: three books piled up (積ん読) on an ai-iro rounded square, cream, amber and light indigo, drawn bold enough to read at 16 px.
-- `tsundoku/src-tauri/icons/source.svg` is the source; `npm run tauri icon src-tauri/icons/source.svg` in `tsundoku/` makes every size (delete the `android` and `ios` folders it adds). A designed icon is in [TODO](./TODO.md).
+- A stack of two rounded bars under a down arrow in Ai-iro Indigo (`#79b4da`) on the shared dark rounded tile (`#111111` fill, `#404040` border).
+- `tsundoku/src-tauri/icons/source.svg` is the source; `npm run tauri icon src-tauri/icons/source.svg` in `tsundoku/` makes every size (delete the `android` and `ios` folders it adds).
 
 ---
 

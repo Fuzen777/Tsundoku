@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.69 · 2026-12-10
+
+### Changed
+
+- **New App Icon** (APPS-001, APPS-002): Replaced the placeholder book pile on a solid indigo tile with a monochrome Ai-iro Indigo (`#79b4da`) stack-and-down-arrow glyph on the shared dark rounded tile (`#111111` fill, `#404040` border).
+
+### Fixed
+
+- **Fresh Embedded App Icon on Rebuilds**: Watched the generated icon files explicitly in `tsundoku/src-tauri/build.rs` so Cargo always recompiles the Windows resource icon when icons change without a version or config edit.
+
 ## 0.2.68 · 2026-12-10
 
 ### Added
