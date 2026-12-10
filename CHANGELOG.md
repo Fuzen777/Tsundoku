@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.71 · 2026-12-10
+
+### Added
+
+- **Size Rule Condition**: A rule can now check a download's size, with Is Over or Is Under and a number in KB, MB, GB or TB, such as "When the size is over 30 GB, save in E:\Torrents". It counts the files ticked of a torrent, once its file list is read, or of a shared folder, and for a video yt-dlp's estimate for the preset it starts as. A download whose size isn't known, such as a post, matches neither, so the rules above decide for it. A rule that checks the size can't pick the preset, since a video's size depends on it.
+
 ## 0.2.70 · 2026-12-10
 
 ### Added

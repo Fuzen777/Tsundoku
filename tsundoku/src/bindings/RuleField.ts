@@ -3,4 +3,4 @@
 /**
  * What a condition looks at.
  */
-export type RuleField = "site" | "uploader" | "title" | "link" | "kind" | "preset" | "tags" | "tracker";
+export type RuleField = "site" | "uploader" | "title" | "link" | "kind" | "preset" | "tags" | "tracker" | "size";

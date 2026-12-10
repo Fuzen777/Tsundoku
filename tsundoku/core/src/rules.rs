@@ -20,6 +20,7 @@ use crate::metadata::{PixivWorkType, TagLanguage, VideoInfo, tag_list};
 use crate::name_parts::{NamePart, join_leaving_out};
 use crate::post_names::{self, PostNameError};
 use crate::presets::Preset;
+use crate::room;
 use crate::settings::{SettingsError, SettingsStore, UnpackPlace};
 use crate::sites;
 
@@ -156,10 +157,11 @@ pub enum MissingValues {
 pub struct RuleCondition {
     pub field: RuleField,
     pub operator: RuleOperator,
-    /// For `Kind`, a `DownloadKind` ("post"); for `Preset`, a preset's ID.
+    /// For `Kind`, a `DownloadKind` ("post"); for `Preset`, a preset's ID; for `Size`, a number and its unit
+    /// ("30 GB", `size_limit`).
     pub value: String,
     /// Whether the text, or the pattern, must match letter case too. Off by default, and for conditions saved
-    /// before 0.1.90. The kind and the preset ignore it.
+    /// before 0.1.90. The kind, the preset and the size ignore it.
     #[serde(default)]
     pub case_sensitive: bool,
     /// How it joins the condition before it (AND unless set, and for conditions saved before 0.1.92); the first
@@ -190,6 +192,9 @@ pub enum RuleField {
     /// A torrent's trackers, each by its address or its site ("tracker.example.org"): any of them matches, and Is Not
     /// or Doesn't Contain means none does. Anything but a torrent has none.
     Tracker,
+    /// What the download takes (`RuleSubject::size`), compared with Over or Under. One whose size isn't known matches
+    /// neither.
+    Size,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -204,6 +209,10 @@ pub enum RuleOperator {
     /// captures can go in the rule's folder as `{1}` to `{9}`.
     Matches,
     DoesNotMatch,
+    /// For the size alone: larger than the value.
+    Over,
+    /// For the size alone: smaller than the value.
+    Under,
 }
 
 /// What a download is: a video or audio by its preset, a post of images, a file host's files, or a torrent.
@@ -321,8 +330,8 @@ pub enum RuleError {
     /// A rule that picks neither a folder, a file name, a preset, whether to download right away nor how to unpack.
     #[error("rule {rule} does nothing")]
     NoAction { rule: u32 },
-    /// A rule that picks the preset but checks the kind or the preset, which both depend on it.
-    #[error("rule {rule} picks the preset but checks the kind or the preset")]
+    /// A rule that picks the preset but checks the kind, the preset or the size, which all depend on it.
+    #[error("rule {rule} picks the preset but checks the kind, the preset or the size")]
     CircularPreset { rule: u32 },
     /// A condition with nothing to compare to.
     #[error("a condition of rule {rule} is empty")]
@@ -333,6 +342,9 @@ pub enum RuleError {
     /// A condition's pattern that isn't a valid regular expression, and what's wrong with it.
     #[error("a pattern of rule {rule} isn't valid: {detail}")]
     InvalidPattern { rule: u32, detail: String },
+    /// A Size condition whose value isn't a number and a unit (`size_limit`).
+    #[error("a size of rule {rule} isn't valid")]
+    InvalidSize { rule: u32 },
     #[error("couldn't save: {detail}")]
     Storage { detail: String },
 }
@@ -490,7 +502,15 @@ impl RuleSubject<'_> {
         }
     }
 
-    /// What a condition on `field` compares to: every name the download's value goes by.
+    /// What the download takes, as the drive's room is checked for it (`room::expected_bytes`): a torrent's or a file
+    /// host's files ticked, a video's size by yt-dlp's estimate for its preset. `None` when it isn't known: a post, a
+    /// video before its preset is known, one whose site gives no size, or one read before the app last started.
+    pub fn size(&self) -> Option<u64> {
+        room::expected_bytes(self.video, self.preset)
+    }
+
+    /// What a condition on `field` compares as text: every name the download's value goes by. The size is a number,
+    /// compared by `RuleCondition::size_matches` alone.
     fn values(&self, field: RuleField) -> Vec<&str> {
         let video = self.video;
         match field {
@@ -523,6 +543,7 @@ impl RuleSubject<'_> {
                 .iter()
                 .flat_map(|tracker| std::iter::once(tracker.as_str()).chain(tracker_site(tracker)))
                 .collect(),
+            RuleField::Size => Vec::new(),
         }
     }
 }
@@ -631,17 +652,20 @@ impl FolderRule {
         !self.folder.trim().is_empty()
     }
 
-    /// Whether it may pick the preset: not when it checks the kind (video or audio) or the preset, which both depend
-    /// on the preset it would pick.
+    /// Whether it may pick the preset: not when it checks the kind (video or audio), the preset or the size (a video's
+    /// is estimated for its preset), which all depend on the preset it would pick.
     pub fn can_pick_preset(&self) -> bool {
-        !self
-            .conditions
-            .iter()
-            .any(|condition| matches!(condition.field, RuleField::Kind | RuleField::Preset))
+        !self.conditions.iter().any(|condition| {
+            matches!(
+                condition.field,
+                RuleField::Kind | RuleField::Preset | RuleField::Size
+            )
+        })
     }
 
     /// Checks the rule can be saved: it does something (the catch-all picks a folder), doesn't pick the preset while
-    /// checking it, every condition has a value, and every pattern is valid. `number` counts from 1.
+    /// checking it, every condition has a value, every pattern is valid, and every size is a number and a unit.
+    /// `number` counts from 1.
     fn validate(&self, number: u32) -> Result<(), RuleError> {
         if self.is_catch_all() && !self.picks_folder() {
             return Err(RuleError::EmptyFolder { rule: number });
@@ -665,11 +689,7 @@ impl FolderRule {
         if self.preset_id.is_some() && !self.can_pick_preset() {
             return Err(RuleError::CircularPreset { rule: number });
         }
-        if self
-            .conditions
-            .iter()
-            .any(|condition| condition.value.trim().is_empty())
-        {
+        if self.conditions.iter().any(RuleCondition::is_empty) {
             return Err(RuleError::EmptyValue { rule: number });
         }
         if let Some(error) = self
@@ -683,6 +703,11 @@ impl FolderRule {
                 detail: pattern_problem(&error),
             });
         }
+        if self.conditions.iter().any(|condition| {
+            condition.field == RuleField::Size && size_limit(&condition.value).is_none()
+        }) {
+            return Err(RuleError::InvalidSize { rule: number });
+        }
         Ok(())
     }
 }
@@ -690,8 +715,11 @@ impl FolderRule {
 impl RuleCondition {
     /// Whether any of the field's values passes the comparison. A field without a value (no uploader) passes only
     /// the negative ones. A pattern that isn't valid, which only a settings.json edited by hand can hold, matches
-    /// nothing either way.
+    /// nothing either way. The size is compared as a number (`size_matches`).
     pub fn matches(&self, subject: &RuleSubject<'_>) -> bool {
+        if self.field == RuleField::Size || self.compares_size() {
+            return self.size_matches(subject);
+        }
         let found = |test: &dyn Fn(&str) -> bool| subject.values(self.field).into_iter().any(test);
         let case_sensitive = self.minds_case();
         let folded = |text: &str| {
@@ -716,7 +744,41 @@ impl RuleCondition {
             RuleOperator::DoesNotMatch => self
                 .pattern()
                 .is_ok_and(|pattern| !found(&|value: &str| pattern.is_match(value))),
+            // Handled above: a size's comparisons.
+            RuleOperator::Over | RuleOperator::Under => false,
         }
+    }
+
+    /// Whether its comparison is a size's: Over or Under.
+    fn compares_size(&self) -> bool {
+        matches!(self.operator, RuleOperator::Over | RuleOperator::Under)
+    }
+
+    /// A Size condition: the download's size over or under its value. Neither matches a download whose size isn't
+    /// known, so a rule asking for one leaves it to the rules before it. A size with a text comparison, or Over or
+    /// Under on text, which only a settings.json edited by hand can hold, matches nothing, as does a value that isn't
+    /// a size.
+    fn size_matches(&self, subject: &RuleSubject<'_>) -> bool {
+        if self.field != RuleField::Size {
+            return false;
+        }
+        let (Some(limit), Some(size)) = (size_limit(&self.value), subject.size()) else {
+            return false;
+        };
+        match self.operator {
+            RuleOperator::Over => size > limit,
+            RuleOperator::Under => size < limit,
+            _ => false,
+        }
+    }
+
+    /// Whether it has nothing to compare to: an empty value, or a size without its number ("GB", as the editor keeps
+    /// a size whose number was cleared).
+    fn is_empty(&self) -> bool {
+        let value = self.value.trim();
+        value.is_empty()
+            || (self.field == RuleField::Size
+                && !value.chars().any(|character| character.is_ascii_digit()))
     }
 
     /// What Is and Is Not compare to: on tags, each line of its value (a list of tags), else its whole value. Trimmed,
@@ -762,7 +824,11 @@ impl RuleCondition {
                     .find(|value| pattern.is_match(value))
                     .map(str::to_owned)
             }
-            RuleOperator::IsNot | RuleOperator::DoesNotContain | RuleOperator::DoesNotMatch => None,
+            RuleOperator::IsNot
+            | RuleOperator::DoesNotContain
+            | RuleOperator::DoesNotMatch
+            | RuleOperator::Over
+            | RuleOperator::Under => None,
         }
     }
 
@@ -775,9 +841,13 @@ impl RuleCondition {
     }
 
     /// Whether it compares letter case: when it asks to, on a field of text (not the kind or the preset, whose values
-    /// are picked from a list).
+    /// are picked from a list, nor the size).
     fn minds_case(&self) -> bool {
-        self.case_sensitive && !matches!(self.field, RuleField::Kind | RuleField::Preset)
+        self.case_sensitive
+            && !matches!(
+                self.field,
+                RuleField::Kind | RuleField::Preset | RuleField::Size
+            )
     }
 
     /// Its value as a pattern, ignoring case unless it minds it.
@@ -803,6 +873,36 @@ impl RuleCondition {
             })
         })
     }
+}
+
+/// The units a Size condition's value takes, as the UI shows sizes: 1024-based, as Windows does (`formatBytes`).
+const SIZE_UNITS: [(&str, u64); 4] = [
+    ("KB", 1 << 10),
+    ("MB", 1 << 20),
+    ("GB", 1 << 30),
+    ("TB", 1 << 40),
+];
+
+/// A Size condition's value in bytes: a number, with a dot or a comma before its decimals, then its unit, KB to TB in
+/// any case ("30 GB", "1,5 tb"). `None` for anything else, such as a number without a unit.
+pub fn size_limit(value: &str) -> Option<u64> {
+    let value = value.trim();
+    let unit_start = value.find(|character: char| character.is_ascii_alphabetic())?;
+    let (number, unit) = value.split_at(unit_start);
+    let number = number.trim().replace(',', ".");
+    if number.is_empty()
+        || !number
+            .chars()
+            .all(|character| character.is_ascii_digit() || character == '.')
+    {
+        return None;
+    }
+    let amount: f64 = number.parse().ok()?;
+    let (_, unit_bytes) = SIZE_UNITS
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(unit.trim()))?;
+    // Finite and not negative, and a cast past u64's range saturates.
+    Some((amount * *unit_bytes as f64).round() as u64)
 }
 
 /// What's wrong with a pattern, in a line ("unclosed group"), without the copy of the pattern and the caret under it
@@ -1431,7 +1531,7 @@ impl RuleManager {
 mod tests {
     use super::*;
     use crate::metadata::VideoTag;
-    use crate::metadata::{FileContents, PostContents};
+    use crate::metadata::{FileContents, PostContents, SharedFile};
     use crate::presets::built_in_presets;
 
     fn video() -> VideoInfo {
@@ -1598,6 +1698,128 @@ mod tests {
                 preset: None
             })
         );
+    }
+
+    const GB: u64 = 1 << 30;
+
+    /// A torrent of three files, 30, 8 and 2 GB, each ticked unless `unticked`.
+    fn big_torrent(unticked: &[usize]) -> VideoInfo {
+        let sizes = [30 * GB, 8 * GB, 2 * GB];
+        VideoInfo {
+            files: Some(FileContents {
+                count: 3,
+                bytes: sizes.iter().sum(),
+            }),
+            shared_files: sizes
+                .iter()
+                .enumerate()
+                .map(|(index, size)| SharedFile {
+                    path: format!("Big/{index}.mkv"),
+                    size: *size,
+                    picked: !unticked.contains(&index),
+                })
+                .collect(),
+            ..torrent(&[])
+        }
+    }
+
+    #[test]
+    fn a_size_condition_compares_what_the_download_takes() {
+        let over = |value: &str| condition(RuleField::Size, RuleOperator::Over, value);
+        let under = |value: &str| condition(RuleField::Size, RuleOperator::Under, value);
+        let matches = |condition: &RuleCondition, video: &VideoInfo, preset: Option<&Preset>| {
+            condition.matches(&RuleSubject { video, preset })
+        };
+
+        // A torrent: the files ticked.
+        let whole = big_torrent(&[]);
+        assert!(matches(&over("30 GB"), &whole, None), "40 GB");
+        assert!(!matches(&under("30 GB"), &whole, None));
+        assert!(matches(&over("39,5 gb"), &whole, None));
+        assert!(!matches(&over("40 GB"), &whole, None), "over, not as large");
+        let some = big_torrent(&[0]);
+        assert!(!matches(&over("30 GB"), &some, None), "10 GB ticked");
+        assert!(matches(&under("30 GB"), &some, None));
+        // A file host's one file, by its size.
+        assert!(
+            !matches(&under("2 KB"), &mega_file(), None),
+            "2048 bytes is 2 KB"
+        );
+        assert!(matches(&over("1.5 KB"), &mega_file(), None));
+
+        // A video: yt-dlp's estimate for its preset, unknown before it's known or without one.
+        let mut clip = video();
+        clip.video_id = "size-condition-test".to_owned();
+        room::remember_sizes(
+            &clip,
+            room::FormatSizes {
+                formats: vec![
+                    room::FormatSize {
+                        height: Some(2160),
+                        audio: false,
+                        bytes: Some(5 * GB),
+                    },
+                    room::FormatSize {
+                        height: None,
+                        audio: true,
+                        bytes: Some(GB / 4),
+                    },
+                ],
+            },
+        );
+        let best = preset("best-video");
+        assert!(matches(&over("5 GB"), &clip, Some(&best)), "5.25 GB");
+        assert!(!matches(&over("5 GB"), &clip, None), "no preset yet");
+        assert!(!matches(&under("5 GB"), &clip, None));
+
+        // Neither matches a download whose size isn't known: a post, a video read before the app started.
+        for unknown in [tweet(), video()] {
+            assert!(!matches(&over("0 KB"), &unknown, Some(&best)));
+            assert!(!matches(&under("1000 TB"), &unknown, Some(&best)));
+        }
+
+        // A rule on the size sends big torrents elsewhere, and leaves the others, and what has no size, to the rules
+        // before it.
+        let rules = [
+            rule(Vec::new(), r"D:\Torrents"),
+            rule(vec![over("30 GB")], r"E:\Big"),
+        ];
+        let folder = |video: &VideoInfo| folder_of(&rules, video, None).folder;
+        assert_eq!(folder(&whole), r"E:\Big");
+        assert_eq!(folder(&some), r"D:\Torrents");
+        assert_eq!(folder(&tweet()), r"D:\Torrents");
+
+        // Only Over and Under compare a size, and only a size: anything else, as a settings.json edited by hand
+        // could hold, matches nothing.
+        assert!(!matches(
+            &condition(RuleField::Size, RuleOperator::IsNot, "30 GB"),
+            &whole,
+            None
+        ));
+        assert!(!matches(
+            &condition(RuleField::Title, RuleOperator::Over, "1 B"),
+            &whole,
+            None
+        ));
+        assert!(!matches(&over("thirty GB"), &whole, None));
+
+        // The size of a video depends on its preset, so a rule checking it can't pick one.
+        let circular = preset_rule(vec![over("1 GB")], "audio-mp3");
+        assert!(!circular.can_pick_preset());
+    }
+
+    #[test]
+    fn reads_a_size_as_a_number_and_its_unit() {
+        assert_eq!(size_limit("30 GB"), Some(30 * GB));
+        assert_eq!(size_limit(" 1,5 tb "), Some(1536 * GB));
+        assert_eq!(size_limit("1.5TB"), Some(1536 * GB));
+        assert_eq!(size_limit("512 MB"), Some(GB / 2));
+        assert_eq!(size_limit("0 KB"), Some(0));
+        for wrong in [
+            "30", "GB", "", "-1 GB", "1.2.3 GB", "30 PB", "100 B", "1e3 GB", "GB 30", ". GB",
+        ] {
+            assert_eq!(size_limit(wrong), None, "{wrong}");
+        }
     }
 
     #[test]
@@ -3250,7 +3472,30 @@ mod tests {
             manager.save(circular),
             Err(RuleError::CircularPreset { rule: 2 })
         );
+        let size = |value: &str| {
+            vec![rule(
+                vec![condition(RuleField::Size, RuleOperator::Over, value)],
+                r"D:\x",
+            )]
+        };
+        assert_eq!(
+            manager.save(size("GB")),
+            Err(RuleError::EmptyValue { rule: 2 }),
+            "a size whose number was cleared"
+        );
+        for wrong in ["30", "3x GB", "30 PB"] {
+            assert_eq!(
+                manager.save(size(wrong)),
+                Err(RuleError::InvalidSize { rule: 2 }),
+                "{wrong}"
+            );
+        }
         assert_eq!(manager.list(), vec![catch_all_rule()], "nothing saved");
+        let saved = manager.save(size(" 1,5 TB ")).unwrap();
+        assert_eq!(
+            saved[1].conditions[0].value, "1,5 TB",
+            "trimmed as other values"
+        );
     }
 
     #[test]

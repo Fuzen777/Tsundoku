@@ -1353,6 +1353,7 @@ export const strings = {
       when: [
         "Conditions joined by OR are alternatives, of which one must match; AND joins those, and each must. So “site is X OR site is Bluesky AND title contains cat” takes a cat from either site. A rule without conditions matches every download.",
         "Text is compared ignoring case and the spaces around it, unless Match Case is on. Matches takes a regular expression, found anywhere in the text; what it captures in parentheses can go in the folder and the file name as {1}, {2} and so on.",
+        "Size is what a download takes, counted as Windows counts it (1 GB is 1024 MB): the files ticked of a torrent, once its file list is read, or of a shared folder; for a video, yt-dlp's estimate for the preset it starts as. A download whose size isn't known, such as a post, a video whose site gives none or one read before Tsundoku last started, matches neither Is Over nor Is Under, so the rules above decide for it.",
       ],
       saveIn: (downloadFolder: string) => [
         "Placeholders such as {site} become the download's own: click one to put it where the cursor is, and hover over it to see what it becomes.",
@@ -1369,7 +1370,7 @@ export const strings = {
       ],
       startAs: [
         "The preset matching videos start with, unless you pick another. Posts and shared files have none.",
-        "A rule that checks the kind or the preset can't pick the preset, since both depend on it.",
+        "A rule that checks the kind, the preset or the size can't pick the preset, since all three depend on it.",
       ],
       downloadRightAway:
         "Whether matching links you copy, or that the clipboard shortcut or your browser send, start downloading once they're read. Leave as Is follows Settings.",
@@ -1395,7 +1396,7 @@ export const strings = {
     moveToAutomatic: "Move to Automatic Rules",
     emptyTitle: "No Rules",
     emptyBody:
-      "Add a rule to pick the folder, the preset, Download Right Away or unpacking for downloads by site, uploader, title, link, tags, tracker, kind or preset.",
+      "Add a rule to pick the folder, the preset, Download Right Away or unpacking for downloads by site, uploader, title, link, tags, tracker, size, kind or preset.",
     otherwise: (folder: string) => `The download folder is ${folder}.`,
     changeDownloadFolder: "Change Download Folder",
     tester: {
@@ -1489,7 +1490,7 @@ export const strings = {
     missingValues: "When a Placeholder Has No Value",
     missingValueChoices: { standIn: "Write Unknown", leaveOut: "Leave Out" },
     startAs: "Start As",
-    startAsUnavailable: "A rule that checks the kind or the preset can't pick the preset, since both depend on it.",
+    startAsUnavailable: "A rule that checks the kind, the preset or the size can't pick the preset, since all three depend on it.",
     leaveAsIs: "Leave as Is",
     deletedPreset: "Deleted Preset",
     downloadRightAway: "Download Right Away",
@@ -1513,7 +1514,11 @@ export const strings = {
       preset: "Preset",
       tags: "Tags",
       tracker: "Tracker",
+      size: "Size",
     },
+    /** A Size condition's number and unit, side by side in place of one value. */
+    sizeAmount: "Size",
+    sizeUnit: "Unit",
     placeholders: {
       site: "Site Name",
       uploader: "Account or Channel",
@@ -1534,6 +1539,8 @@ export const strings = {
       doesNotContain: "Doesn't Contain",
       matches: "Matches",
       doesNotMatch: "Doesn't Match",
+      over: "Is Over",
+      under: "Is Under",
     },
     kinds: {
       video: "Video",
@@ -1555,6 +1562,7 @@ export const strings = {
         title: "the title",
         link: "the link",
         preset: "the preset",
+        size: "the size",
       },
       operators: {
         is: "is",
@@ -1563,6 +1571,8 @@ export const strings = {
         doesNotContain: "doesn't contain",
         matches: "matches",
         doesNotMatch: "doesn't match",
+        over: "is over",
+        under: "is under",
       },
       kind: (isNot: boolean, kind: string) => (isNot ? `it isn't ${kind}` : `it's ${kind}`),
       /** A Tags condition: "it has the tag “cats”", "it has one of the tags “cats”, “dogs”". */
@@ -1601,9 +1611,10 @@ export const strings = {
       noAction: (rule: number) =>
         `Rule ${rule} doesn't do anything yet. Pick a folder, a file name, a preset to start with, Download Right Away or how to unpack archives.`,
       circularPreset: (rule: number) =>
-        `Rule ${rule} checks the kind or the preset, so it can't pick the preset too. Remove that condition, or set Start As to Leave as Is.`,
+        `Rule ${rule} checks the kind, the preset or the size, so it can't pick the preset too. Remove that condition, or set Start As to Leave as Is.`,
       emptyValue: (rule: number) => `A condition of rule ${rule} is empty. Fill it in or remove it.`,
       invalidPattern: (rule: number) => `A pattern in rule ${rule} isn't a valid regular expression.`,
+      invalidSize: (rule: number) => `A size in rule ${rule} isn't a number. Type one such as 30 or 1.5.`,
       fileName: (rule: number, problem: string) => `Rule ${rule}'s file name can't be used: ${problem}`,
       storage: "Couldn't save the rules.",
     },

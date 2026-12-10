@@ -231,6 +231,8 @@ export function describeRuleError(error: unknown): ErrorDescription {
       return { message: text.emptyValue(error.rule) }
     case "invalidPattern":
       return { message: text.invalidPattern(error.rule), detail: error.detail }
+    case "invalidSize":
+      return { message: text.invalidSize(error.rule) }
     case "fileName":
       return { message: text.fileName(error.rule, describePostNameError(error.error).message) }
     case "storage":

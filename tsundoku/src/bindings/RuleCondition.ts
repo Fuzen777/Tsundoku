@@ -8,12 +8,13 @@ import type { RuleOperator } from "./RuleOperator";
  */
 export type RuleCondition = { field: RuleField, operator: RuleOperator, 
 /**
- * For `Kind`, a `DownloadKind` ("post"); for `Preset`, a preset's ID.
+ * For `Kind`, a `DownloadKind` ("post"); for `Preset`, a preset's ID; for `Size`, a number and its unit
+ * ("30 GB", `size_limit`).
  */
 value: string, 
 /**
  * Whether the text, or the pattern, must match letter case too. Off by default, and for conditions saved
- * before 0.1.90. The kind and the preset ignore it.
+ * before 0.1.90. The kind, the preset and the size ignore it.
  */
 caseSensitive: boolean, 
 /**

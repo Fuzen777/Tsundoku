@@ -46,17 +46,47 @@ export const RULE_FIELDS: readonly RuleField[] = [
   "link",
   "tags",
   "tracker",
+  "size",
   "kind",
   "preset",
 ]
 export const DOWNLOAD_KINDS: readonly DownloadKind[] = ["video", "audio", "post", "file", "torrent"]
 
-/** The comparisons that fit a field: a kind or a preset is picked from a list, so it's either equal or not. Text can
- * also be matched with a pattern. */
+/** The comparisons that fit a field: a kind or a preset is picked from a list, so it's either equal or not; a size is
+ * over or under one. Text can also be matched with a pattern. */
 export function operatorsFor(field: RuleField): readonly RuleOperator[] {
+  if (field === "size") return ["over", "under"]
   return field === "kind" || field === "preset"
     ? ["is", "isNot"]
     : ["is", "isNot", "contains", "doesNotContain", "matches", "doesNotMatch"]
+}
+
+/** The units a Size condition's value takes, 1024-based as sizes are shown (`formatBytes`, and `rules::size_limit` in
+ * the core). */
+export const SIZE_UNITS = ["KB", "MB", "GB", "TB"] as const
+export type SizeUnit = (typeof SIZE_UNITS)[number]
+
+/** The unit a new Size condition starts with. */
+const DEFAULT_SIZE_UNIT: SizeUnit = "GB"
+
+/** A unit's label, as `formatBytes` writes it. */
+export function sizeUnitLabel(unit: SizeUnit): string {
+  return strings.units.bytes[SIZE_UNITS.indexOf(unit) + 1] ?? unit
+}
+
+/** A Size condition's value split into its number, as typed, and its unit: "30 GB" is 30 and GB. A value without a
+ * unit the editor offers takes GB. */
+export function sizeParts(value: string): { amount: string; unit: SizeUnit } {
+  const [, amount = "", unitText = ""] = /^\s*([^a-z]*?)\s*([a-z]*)\s*$/i.exec(value) ?? ["", value.trim()]
+  const unit = SIZE_UNITS.find((candidate) => candidate === unitText.toUpperCase()) ?? DEFAULT_SIZE_UNIT
+  return { amount, unit }
+}
+
+/** A Size condition's value from its number and unit, "30 GB": only digits, dots and commas are kept of the number. With
+ * the number empty, the unit alone, so it stays picked; the core calls that empty (`RuleCondition::is_empty`). */
+export function sizeValue(amount: string, unit: SizeUnit): string {
+  const number = amount.replace(/[^\d.,]/g, "")
+  return number ? `${number} ${unit}` : unit
 }
 
 /** A comparison's label for a field: a Tags condition Has or Doesn't Have one of its list rather than Is or Is Not. */
@@ -139,6 +169,8 @@ export function newCondition(field: RuleField, defaultPresetId: string): RuleCon
     case "tags":
     case "tracker":
       return { field, operator: "is", value: "", caseSensitive: false, join: "all" }
+    case "size":
+      return { field, operator: "over", value: DEFAULT_SIZE_UNIT, caseSensitive: false, join: "all" }
   }
 }
 
@@ -182,10 +214,10 @@ export function movedRule(rules: readonly FolderRule[], from: number, before: nu
   return list
 }
 
-/** Whether a rule with these conditions may pick the preset: not when it checks the kind or the preset, which both
- * depend on it (`FolderRule::can_pick_preset` in the core). */
+/** Whether a rule with these conditions may pick the preset: not when it checks the kind, the preset or the size (a
+ * video's is estimated for its preset), which all depend on it (`FolderRule::can_pick_preset` in the core). */
 export function canPickPreset(conditions: readonly RuleCondition[]): boolean {
-  return !conditions.some((condition) => condition.field === "kind" || condition.field === "preset")
+  return !conditions.some(({ field }) => field === "kind" || field === "preset" || field === "size")
 }
 
 /** What a rule does besides picking a folder, as short phrases: how it names files, whether it leaves out placeholders
@@ -241,11 +273,22 @@ function describeCondition(condition: RuleCondition, presets: readonly Preset[])
 /** Whether a condition compares letter case: when it asks to, on a field of text (`RuleCondition::minds_case` in the
  * core). */
 export function mindsCase({ field, caseSensitive }: RuleCondition): boolean {
-  return caseSensitive && field !== "kind" && field !== "preset"
+  return caseSensitive && hasCase(field)
+}
+
+/** Whether a field's values have letter case: not a kind or a preset, picked from a list, nor a size. */
+export function hasCase(field: RuleField): boolean {
+  return field !== "kind" && field !== "preset" && field !== "size"
 }
 
 function describeComparison({ field, operator, value }: RuleCondition, presets: readonly Preset[]): string {
   const sentence = text.sentence
+  // A size's comparisons are its own; Over or Under on another field, which only a settings.json edited by hand can
+  // hold, reads as one too.
+  if (field === "size" || operator === "over" || operator === "under") {
+    const { amount, unit } = sizeParts(value)
+    return `${sentence.fields.size} ${sentence.operators[operator]} ${amount} ${sizeUnitLabel(unit)}`
+  }
   if (field === "kind") {
     const kind = isDownloadKind(value) ? sentence.kinds[value] : value
     return sentence.kind(operator === "isNot" || operator === "doesNotContain", kind)

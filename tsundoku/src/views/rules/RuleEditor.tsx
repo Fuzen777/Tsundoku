@@ -28,17 +28,23 @@ import {
   DOWNLOAD_KINDS,
   FOLDER_PLACEHOLDERS,
   RULE_FIELDS,
+  SIZE_UNITS,
   newCondition,
   canPickPreset,
   capturedGroups,
+  hasCase,
   isPattern,
   looksForTags,
   mindsCase,
   operatorLabel,
   operatorsFor,
+  sizeParts,
+  sizeUnitLabel,
+  sizeValue,
   tagList,
   takesTagList,
   withOperator,
+  type SizeUnit,
 } from "./ruleLabels"
 
 const text = strings.rules
@@ -364,6 +370,8 @@ function ConditionRow({ condition, first, presets, defaultPresetId, onChange, on
             </option>
           ))}
         </SelectInput>
+      ) : field === "size" ? (
+        <SizeInput value={value} onChange={setValue} />
       ) : takesTagList(condition) ? (
         <TagInput
           values={tagList(value)}
@@ -381,8 +389,8 @@ function ConditionRow({ condition, first, presets, defaultPresetId, onChange, on
           onChange={(event) => setValue(event.target.value)}
         />
       )}
-      {field === "kind" || field === "preset" ? (
-        // Values picked from a list have no case to match.
+      {!hasCase(field) ? (
+        // Values picked from a list, and sizes, have no case to match.
         <span className="size-8" />
       ) : (
         <IconButton
@@ -395,6 +403,34 @@ function ConditionRow({ condition, first, presets, defaultPresetId, onChange, on
         />
       )}
       <IconButton label={text.removeCondition} icon={X} onClick={onRemove} />
+    </div>
+  )
+}
+
+/** A Size condition's value: its number, then its unit (KB to TB), kept together as "30 GB". */
+function SizeInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const { amount, unit } = sizeParts(value)
+  return (
+    <div className="flex gap-2">
+      <TextInput
+        aria-label={text.sizeAmount}
+        inputMode="decimal"
+        className="w-24 text-right tabular-nums"
+        placeholder={text.sizeAmount}
+        value={amount}
+        onChange={(event) => onChange(sizeValue(event.target.value, unit))}
+      />
+      <SelectInput
+        aria-label={text.sizeUnit}
+        value={unit}
+        onChange={(event) => onChange(sizeValue(amount, event.target.value as SizeUnit))}
+      >
+        {SIZE_UNITS.map((option) => (
+          <option key={option} value={option}>
+            {sizeUnitLabel(option)}
+          </option>
+        ))}
+      </SelectInput>
     </div>
   )
 }

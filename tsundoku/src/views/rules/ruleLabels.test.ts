@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest"
 import type { RuleCondition } from "../../bindings/RuleCondition"
 import {
+  canPickPreset,
   capturedGroups,
   describeConditions,
   describeManualConditions,
   looksForTags,
+  mindsCase,
+  newCondition,
   newRule,
+  operatorsFor,
   shownFolder,
+  sizeParts,
+  sizeValue,
   withOperator,
 } from "./ruleLabels"
 
@@ -148,5 +154,42 @@ describe("a torrent's rules", () => {
     expect(
       describeConditions([{ ...tracker("is", "torrent"), field: "kind" }, tracker("matches", "^udp")], []),
     ).toBe("When it's a torrent AND a tracker matches “^udp”")
+  })
+})
+
+describe("Size conditions", () => {
+  const size = (operator: RuleCondition["operator"], value: string): RuleCondition => ({
+    field: "size",
+    operator,
+    value,
+    caseSensitive: true,
+    join: "all",
+  })
+
+  it("start as Is Over in GB, and offer only Is Over and Is Under", () => {
+    expect(newCondition("size", "")).toMatchObject({ operator: "over", value: "GB" })
+    expect(operatorsFor("size")).toEqual(["over", "under"])
+  })
+
+  it("split a size into its number and unit, and join them back", () => {
+    expect(sizeParts("30 GB")).toEqual({ amount: "30", unit: "GB" })
+    expect(sizeParts("1,5tb")).toEqual({ amount: "1,5", unit: "TB" })
+    expect(sizeParts("GB")).toEqual({ amount: "", unit: "GB" })
+    expect(sizeParts("12")).toEqual({ amount: "12", unit: "GB" })
+    expect(sizeValue("30", "TB")).toBe("30 TB")
+    expect(sizeValue(" 1.5x ", "MB")).toBe("1.5 MB")
+    expect(sizeValue("", "MB")).toBe("MB")
+  })
+
+  it("say what a Size condition compares, without matching case", () => {
+    expect(describeConditions([size("over", "30 GB")], [])).toBe("When the size is over 30 GB")
+    expect(describeConditions([{ ...size("is", "torrent"), field: "kind" }, size("under", "1,5 TB")], [])).toBe(
+      "When it's a torrent AND the size is under 1,5 TB",
+    )
+    expect(mindsCase(size("over", "1 GB"))).toBe(false)
+  })
+
+  it("keep a rule checking the size from picking the preset", () => {
+    expect(canPickPreset([size("over", "1 GB")])).toBe(false)
   })
 })
