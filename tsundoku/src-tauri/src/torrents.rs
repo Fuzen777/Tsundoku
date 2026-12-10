@@ -8,8 +8,8 @@ use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::pending::files::{self, LinkFileKind};
 use tsundoku_core::settings::TorrentOptions;
 use tsundoku_core::torrents::{
-    AddedTorrents, FetchedTorrentLinks, NetworkStatus, Torrent, TorrentDetails, TorrentListener,
-    TorrentProgress, Torrents,
+    AddedTorrents, FetchedTorrentLinks, NetworkStatus, Torrent, TorrentDetails,
+    TorrentFolderStatus, TorrentListener, TorrentProgress, Torrents,
 };
 
 use crate::background;
@@ -186,6 +186,12 @@ pub fn save_torrent_options(
 #[tauri::command]
 pub fn torrent_network_status(torrents: TorrentList<'_>) -> NetworkStatus {
     torrents.network_status()
+}
+
+/// What Settings → Torrents says of the folder .torrent files are taken from: which it is, and whether it's there.
+#[tauri::command]
+pub fn torrent_folder_status(torrents: TorrentList<'_>) -> TorrentFolderStatus {
+    torrents.folder_status()
 }
 
 /// Resume Seeding, for a finished torrent: it seeds until its target, or until stopped if that's behind it.

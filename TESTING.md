@@ -296,6 +296,12 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 - [ ] With Watch Clipboard on and Tsundoku's window hidden, copy `https://releases.ubuntu.com/26.04.1/ubuntu-26.04.1-live-server-amd64.iso.torrent` in Zen → a notification says "Added to Torrents" with `ubuntu-26.04.1-live-server-amd64.iso`, and it's in Torrents, Ready, without going through Pending. Remove it.
 - [ ] Copy it again and press the Clipboard Shortcut instead (Watch Clipboard off) → "Added to Torrents: A torrent from the clipboard." Remove it.
 
+**97. Torrents saved in your Downloads folder** · 0.2.67 · Claude tried Add from a Folder in a test copy on a folder of its own under `D:\Dev\tsundoku` (temporary names, a file saved while closed, the Recycle Bin, the folder gone and back), but never on your Downloads folder nor with a browser saving into it
+- [ ] Turn on Settings → Torrents → Add from a Folder → Add .torrent Files Saved in This Folder, with your Downloads folder as its folder → the .torrent files already in Downloads stay where they are and nothing is added.
+- [ ] In Zen, click the link to Ubuntu's .torrent file on releases.ubuntu.com (`ubuntu-26.04.1-live-server-amd64.iso.torrent`) so Zen saves it in Downloads → within a few seconds it's in Torrents, Ready, and with the window hidden a notification says "Added to Torrents". Remove it.
+- [ ] Quit Tsundoku, save it again in Zen, then start Tsundoku → it's added at the start.
+- [ ] Turn on Move Each File to the Recycle Bin Once Added and save it once more → it's added, and the file is in the Recycle Bin. Turn both off afterwards if you don't want them.
+
 ## Waiting and Retrying
 
 **70. 1fichier** · 0.1.114

@@ -21,6 +21,7 @@
 mod downloading;
 mod engine;
 mod finishing;
+mod folder;
 pub mod links;
 mod network;
 mod proxy;
@@ -45,6 +46,11 @@ pub use self::downloading::{
 pub use self::engine::{
     EnginePhase, EngineProxy, EngineSettings, EngineStatus, PeerStatus, TorrentContents,
     TorrentEngine, TorrentError, TorrentFile, TorrentJob, TrackerAnswer, TrackerStatus,
+};
+use self::folder::FolderWatch;
+pub use self::folder::{
+    LOOK_EVERY as FOLDER_LOOK_EVERY, RecycleBin, SystemRecycleBin, TorrentFolderState,
+    TorrentFolderStatus,
 };
 use self::links::MagnetLink;
 pub use self::network::{
@@ -246,6 +252,11 @@ pub struct TorrentServices {
     /// How often a thread asks the engine how its torrents are (`FOLLOW_EVERY`). `None` in tests, which call `tick`
     /// themselves.
     pub follow_every: Option<Duration>,
+    /// How often a thread looks at the folder .torrent files are taken from (`FOLDER_LOOK_EVERY`). `None` in tests,
+    /// which call `look_in_folder` themselves.
+    pub folder_look_every: Option<Duration>,
+    /// Where a .torrent file taken from the folder goes once added, when Settings says so.
+    pub recycle_bin: Arc<dyn RecycleBin>,
 }
 
 /// A torrent as it's kept.
@@ -363,6 +374,9 @@ enum Origin {
     File,
     /// A magnet link the clipboard shortcut sent: started once read when Download Right Away says so, as a copied one.
     Sent,
+    /// A .torrent file saved in the folder Settings → Torrents names (`folder`): announced and started as a copied
+    /// magnet link is.
+    Folder,
 }
 
 impl Origin {
@@ -373,6 +387,7 @@ impl Origin {
             Self::Copied => "copied, caught by the clipboard watcher",
             Self::File => "dropped as a .torrent file",
             Self::Sent => "sent by the clipboard shortcut",
+            Self::Folder => "saved in the folder files are taken from",
         }
     }
 }
@@ -448,6 +463,9 @@ pub struct Torrents {
     accounts_folder: PathBuf,
     proxy_password: Mutex<Option<Password>>,
     notices: ChangeNotices,
+    /// The folder .torrent files are taken from, between looks.
+    folder: Mutex<FolderWatch>,
+    recycle_bin: Arc<dyn RecycleBin>,
 }
 
 impl Torrents {
@@ -490,6 +508,8 @@ impl Torrents {
             proxy_password: Mutex::new(proxy::read(&services.accounts_folder)),
             accounts_folder: services.accounts_folder,
             notices: ChangeNotices::default(),
+            folder: Mutex::new(FolderWatch::default()),
+            recycle_bin: services.recycle_bin,
         });
         let notifying = Arc::downgrade(&torrents);
         thread::spawn(move || {
@@ -503,6 +523,23 @@ impl Torrents {
         torrents.read_waiting();
         torrents.schedule();
         torrents.seed_again();
+        // The folder .torrent files are taken from: at once, for those saved while Tsundoku was closed, then now and
+        // then.
+        if let Some(every) = services.folder_look_every {
+            let looking = Arc::downgrade(&torrents);
+            let _ = thread::Builder::new()
+                .name("torrent-folder".to_owned())
+                .spawn(move || {
+                    while let Some(torrents) = looking.upgrade() {
+                        if lock(&torrents.state).closed {
+                            return;
+                        }
+                        torrents.look_in_folder(Instant::now());
+                        drop(torrents);
+                        thread::sleep(every);
+                    }
+                });
+        }
         // One that finished as the app closed, before its history entry was made.
         let unrecorded: Vec<i64> = lock(&torrents.state)
             .entries
@@ -674,7 +711,7 @@ impl Torrents {
                     entry.private = contents.private;
                     self.tick_left_out(&mut entry);
                     start_now = self.starts_once_read(&entry);
-                    if origin == Origin::Copied {
+                    if matches!(origin, Origin::Copied | Origin::Folder) {
                         announce = Some(entry.clone());
                     }
                 }
@@ -1277,7 +1314,8 @@ impl Torrents {
         true
     }
 
-    /// Tells the listener a torrent copied in another app is in the list, to tell the user while the window is hidden.
+    /// Tells the listener a torrent copied in another app, or saved in the folder files are taken from, is in the list,
+    /// to tell the user while the window is hidden.
     fn announce(&self, entry: Entry) {
         self.listener.copied_magnet_read(&self.present(Shown {
             entry,
@@ -1356,7 +1394,7 @@ impl Torrents {
         if entry.start_when_read {
             return true;
         }
-        if !matches!(entry.origin, Origin::Copied | Origin::Sent) {
+        if !matches!(entry.origin, Origin::Copied | Origin::Sent | Origin::Folder) {
             return false;
         }
         let settings = self.settings.get();

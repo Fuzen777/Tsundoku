@@ -271,6 +271,12 @@ fn problem(failure: Failure) -> UnpackProblem {
     }
 }
 
+/// Moves files to the Recycle Bin, where they can be put back: an archive's parts, a .torrent file taken from a folder
+/// (`torrents::folder`). Windows deletes for good what has no Recycle Bin (a network folder).
+pub fn recycle(paths: &[&Path]) -> io::Result<()> {
+    files::recycle(paths)
+}
+
 /// Puts an unpacked archive's parts away as Settings → Archives says: kept, in the Recycle Bin, or deleted. Answers why
 /// they weren't, when they weren't.
 pub fn put_away(set: &ArchiveSet, after: AfterUnpacking) -> Result<(), String> {

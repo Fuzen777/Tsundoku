@@ -66,6 +66,7 @@ import type { RulePreset } from "./bindings/RulePreset"
 import type { RuleUnpacking } from "./bindings/RuleUnpacking"
 import type { ShownError } from "./bindings/ShownError"
 import type { SupportedSites } from "./bindings/SupportedSites"
+import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
 import type { TorrentOptions } from "./bindings/TorrentOptions"
 import type { NetworkStatus } from "./bindings/NetworkStatus"
 import type { ToolCaches } from "./bindings/ToolCaches"
@@ -121,6 +122,7 @@ export const queryKeys = {
   downloadOptions: ["download-options"],
   torrentOptions: ["torrent-options"],
   torrentNetwork: ["torrent-network"],
+  torrentFolder: ["torrent-folder"],
   pastPasswordCount: ["past-password-count"],
   addingOptions: ["adding-options"],
   clickNLoad: ["click-n-load"],
@@ -1597,6 +1599,12 @@ export function saveTorrentOptions(options: TorrentOptions): Promise<TorrentOpti
 export function getTorrentNetworkStatus(): Promise<NetworkStatus> {
   if (!isTauri()) return Promise.resolve(standIns.torrentNetwork)
   return invoke<NetworkStatus>("torrent_network_status")
+}
+
+/** The folder .torrent files are taken from, for Settings → Torrents: which it is, and whether it's there. */
+export function getTorrentFolderStatus(): Promise<TorrentFolderStatus> {
+  if (!isTauri()) return Promise.resolve(standIns.torrentFolder)
+  return invoke<TorrentFolderStatus>("torrent_folder_status")
 }
 
 /** Saves how downloads run, and resolves to the options as saved. Rejects with a DownloadError for a speed limit

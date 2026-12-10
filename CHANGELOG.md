@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.67 · 2026-12-10
+
+### Added
+
+- **Settings → Torrents → Add from a Folder**: Add .torrent Files Saved in This Folder, off to start with, takes each .torrent file saved in a folder, your Downloads folder unless you choose another, by your browser for example, and adds it by itself as a copied magnet link is: a notification says so while the window is hidden, and Download Right Away decides whether it starts. Files already there when it's turned on are left alone; one saved while Tsundoku was closed is taken at the next start; none is taken twice, and one whose torrent is in Torrents already or was downloaded before is left alone. A browser's download is read once it's whole and carries the .torrent name. Subfolders aren't looked in. Move Each File to the Recycle Bin Once Added, off to start with; otherwise the file stays where it is. A folder that can't be found, such as an unplugged drive's, says so, and what was saved there is added once it's back.
+
 ## 0.2.66 · 2026-12-10
 
 ### Added

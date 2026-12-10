@@ -3,12 +3,15 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
+use super::folder::SETTLE;
 use super::*;
 use crate::history::History;
 use crate::room::{DiskSpace, DriveSpace};
 use crate::rules::{ConditionJoin, DestinationSource, FolderRule, MissingValues, RuleCondition};
 use crate::rules::{RuleField, RuleOperator};
-use crate::settings::{ProxyOptions, SeedUntil, SeedingSettings, TorrentOptions};
+use crate::settings::{
+    ProxyOptions, SeedUntil, SeedingSettings, TorrentFolderSettings, TorrentOptions,
+};
 
 const UBUNTU: &str = "e4f19cf636409b72571766c2ae89c98fc21a109d";
 /// A hybrid torrent's two hashes, and a v2-only torrent's.
@@ -265,6 +268,20 @@ impl FakeEngine {
     }
 }
 
+/// A Recycle Bin that deletes what it's given, noting it.
+#[derive(Default)]
+struct FakeRecycleBin {
+    recycled: Mutex<Vec<PathBuf>>,
+}
+
+impl RecycleBin for FakeRecycleBin {
+    fn recycle(&self, path: &Path) -> std::io::Result<()> {
+        std::fs::remove_file(path)?;
+        lock(&self.recycled).push(path.to_owned());
+        Ok(())
+    }
+}
+
 /// Drives with as much room as a test gives them.
 struct FakeDisks {
     free: Mutex<u64>,
@@ -305,6 +322,7 @@ struct Test {
     listener: Arc<Listener>,
     disks: Arc<FakeDisks>,
     history: Arc<History>,
+    recycle_bin: Arc<FakeRecycleBin>,
     torrents: Arc<Torrents>,
 }
 
@@ -321,9 +339,17 @@ impl Test {
         let history = Arc::new(
             History::new(Arc::clone(&database), folder.path().join("archive.txt")).unwrap(),
         );
-        let torrents = open(
-            &folder, &database, &settings, &engine, &listener, &disks, &history,
-        );
+        let recycle_bin = Arc::new(FakeRecycleBin::default());
+        let torrents = open(&Opening {
+            folder: &folder,
+            database: &database,
+            settings: &settings,
+            engine: &engine,
+            listener: &listener,
+            disks: &disks,
+            history: &history,
+            recycle_bin: &recycle_bin,
+        });
         Self {
             folder,
             database,
@@ -332,6 +358,7 @@ impl Test {
             listener,
             disks,
             history,
+            recycle_bin,
             torrents,
         }
     }
@@ -346,15 +373,16 @@ impl Test {
     }
 
     fn reopened(&self) -> Arc<Torrents> {
-        open(
-            &self.folder,
-            &self.database,
-            &self.settings,
-            &self.engine,
-            &self.listener,
-            &self.disks,
-            &self.history,
-        )
+        open(&Opening {
+            folder: &self.folder,
+            database: &self.database,
+            settings: &self.settings,
+            engine: &self.engine,
+            listener: &self.listener,
+            disks: &self.disks,
+            history: &self.history,
+            recycle_bin: &self.recycle_bin,
+        })
     }
 
     fn only(&self) -> Torrent {
@@ -388,15 +416,29 @@ impl Test {
     }
 }
 
-fn open(
-    folder: &tempfile::TempDir,
-    database: &Arc<Database>,
-    settings: &Arc<SettingsStore>,
-    engine: &Arc<FakeEngine>,
-    listener: &Arc<Listener>,
-    disks: &Arc<FakeDisks>,
-    history: &Arc<History>,
-) -> Arc<Torrents> {
+/// What a test's torrents are opened with.
+struct Opening<'a> {
+    folder: &'a tempfile::TempDir,
+    database: &'a Arc<Database>,
+    settings: &'a Arc<SettingsStore>,
+    engine: &'a Arc<FakeEngine>,
+    listener: &'a Arc<Listener>,
+    disks: &'a Arc<FakeDisks>,
+    history: &'a Arc<History>,
+    recycle_bin: &'a Arc<FakeRecycleBin>,
+}
+
+fn open(with: &Opening<'_>) -> Arc<Torrents> {
+    let Opening {
+        folder,
+        database,
+        settings,
+        engine,
+        listener,
+        disks,
+        history,
+        recycle_bin,
+    } = *with;
     Torrents::open(TorrentServices {
         database: Arc::clone(database),
         settings: Arc::clone(settings),
@@ -407,6 +449,8 @@ fn open(
         accounts_folder: folder.path().join("accounts"),
         disks: Arc::clone(disks) as Arc<dyn DiskSpace>,
         follow_every: None,
+        folder_look_every: None,
+        recycle_bin: Arc::clone(recycle_bin) as Arc<dyn RecycleBin>,
     })
     .unwrap()
 }
@@ -2653,8 +2697,9 @@ fn settings_are_kept_and_applied_at_once() {
             local_discovery: true,
             require_encryption: false,
             proxy: None,
+            folder: TorrentFolderSettings::default(),
         },
-        "a ratio of 1.0 or 24 hours, no limit, and the network's starting values"
+        "a ratio of 1.0 or 24 hours, no limit, and the network's starting values, no folder"
     );
     let saved = test
         .torrents
@@ -3146,7 +3191,12 @@ fn the_proxys_password_is_never_in_settings_json_nor_in_the_debug_log() {
         !line.contains("pa55word") && !line.contains("someone"),
         "{line}"
     );
-    assert!(line.ends_with("proxy proxy.example.org:1080, with a user name and a password"));
+    assert!(
+        line.ends_with(
+            "proxy proxy.example.org:1080, with a user name and a password, files from a folder off"
+        ),
+        "{line}"
+    );
 
     // Kept across a restart, and kept when saved again without one typed.
     let reopened = test.reopened();
@@ -3187,4 +3237,312 @@ fn the_proxys_password_is_never_in_settings_json_nor_in_the_debug_log() {
             .join("torrent-proxy.json")
             .exists()
     );
+}
+
+/// The folder .torrent files are taken from, in the test's own folder, and what reading one there gives.
+impl Test {
+    /// Turns the folder on (or off), as `folder` with the Recycle Bin as said, without a look.
+    fn take_from_folder(&self, on: bool, recycle: bool) -> PathBuf {
+        let folder = self.folder.path().join("Saved");
+        std::fs::create_dir_all(&folder).unwrap();
+        let shown = folder.display().to_string();
+        self.settings
+            .update(|settings| {
+                settings.torrents.folder = TorrentFolderSettings {
+                    on,
+                    folder: Some(shown),
+                    recycle,
+                }
+            })
+            .unwrap();
+        folder
+    }
+
+    /// Saves a .torrent file of the holiday torrent with this v1 hash in the folder, under `name`.
+    fn save_in(&self, folder: &Path, name: &str, hash: &str) -> Vec<u8> {
+        let bytes = self.engine.torrent_file(holiday(Some(hash), None));
+        std::fs::write(folder.join(name), &bytes).unwrap();
+        bytes
+    }
+
+    fn hashes(&self) -> Vec<String> {
+        self.torrents
+            .list()
+            .into_iter()
+            .filter_map(|torrent| torrent.info_hash)
+            .collect()
+    }
+
+    /// The names the folder's kept file remembers.
+    fn remembered(&self) -> Vec<String> {
+        let kept: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(self.folder.path().join("torrents").join("folder.json")).unwrap(),
+        )
+        .unwrap();
+        let mut names: Vec<String> = kept["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["name"].as_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+#[test]
+fn files_in_the_folder_when_its_turned_on_are_left_alone_and_those_saved_after_taken() {
+    let test = Test::new();
+    let folder = test.take_from_folder(false, false);
+    test.save_in(&folder, "old.torrent", &hash(1));
+    test.torrents.look_in_folder(Instant::now());
+    assert_eq!(test.torrents.folder_status().state, TorrentFolderState::Off);
+
+    // Turned on through Settings: what's there is remembered at once.
+    let options = test.torrents.options();
+    test.torrents
+        .save_options(TorrentOptions {
+            folder: TorrentFolderSettings {
+                on: true,
+                ..options.folder.clone()
+            },
+            ..options
+        })
+        .unwrap();
+    assert_eq!(test.remembered(), ["old.torrent"]);
+    let status = test.torrents.folder_status();
+    assert_eq!(status.state, TorrentFolderState::Looking);
+    assert_eq!(status.folder, Some(folder.display().to_string()));
+    test.torrents.look_in_folder(Instant::now());
+    assert!(
+        test.torrents.list().is_empty(),
+        "the old file is left alone"
+    );
+
+    test.save_in(&folder, "new.torrent", &hash(2));
+    std::fs::write(folder.join("notes.txt"), "not a torrent's name").unwrap();
+    std::fs::create_dir(folder.join("sub")).unwrap();
+    test.save_in(&folder.join("sub"), "deeper.torrent", &hash(3));
+    test.torrents.look_in_folder(Instant::now());
+    assert_eq!(test.hashes(), [hash(2)], "subfolders aren't looked in");
+    let taken = test.only();
+    assert_eq!(taken.state, TorrentState::Ready);
+    assert!(!taken.copied);
+    assert_eq!(lock(&test.listener.announced).as_slice(), ["Holiday"]);
+    assert!(folder.join("new.torrent").exists(), "it stays where it is");
+    assert_eq!(test.remembered(), ["new.torrent", "old.torrent"]);
+
+    test.torrents.look_in_folder(Instant::now());
+    assert_eq!(test.torrents.list().len(), 1, "nothing is taken twice");
+}
+
+#[test]
+fn a_temporary_name_is_read_once_renamed_and_a_file_half_written_once_whole() {
+    let test = Test::new();
+    let folder = test.take_from_folder(true, false);
+    let now = Instant::now();
+    test.torrents.look_in_folder(now);
+
+    // Firefox: an empty placeholder under the final name, the download under ".part", renamed over it at the end.
+    let bytes = test.save_in(&folder, "Holiday.torrent.part", &hash(1));
+    std::fs::write(folder.join("Holiday.torrent"), b"").unwrap();
+    test.torrents.look_in_folder(now);
+    assert!(test.torrents.list().is_empty());
+    std::fs::rename(
+        folder.join("Holiday.torrent.part"),
+        folder.join("Holiday.torrent"),
+    )
+    .unwrap();
+    test.torrents.look_in_folder(now + Duration::from_secs(1));
+    assert_eq!(test.hashes(), [hash(1)]);
+
+    // A copy under way: read again at each look until it's whole.
+    let whole = test.engine.torrent_file(holiday(Some(&hash(2)), None));
+    std::fs::write(folder.join("Copied.torrent"), &whole[..whole.len() / 2]).unwrap();
+    test.torrents.look_in_folder(now + Duration::from_secs(2));
+    test.torrents.look_in_folder(now + Duration::from_secs(4));
+    assert_eq!(test.torrents.list().len(), 1);
+    std::fs::write(folder.join("Copied.torrent"), &whole).unwrap();
+    test.torrents.look_in_folder(now + Duration::from_secs(6));
+    assert_eq!(test.hashes(), [hash(1), hash(2)]);
+    drop(bytes);
+}
+
+#[test]
+fn a_file_that_isnt_a_torrent_is_left_alone_once_it_stops_changing() {
+    let test = Test::new();
+    let folder = test.take_from_folder(true, false);
+    let now = Instant::now();
+    test.torrents.look_in_folder(now);
+    std::fs::write(folder.join("page.torrent"), b"<html>Sign in</html>").unwrap();
+    test.torrents.look_in_folder(now);
+    test.torrents
+        .look_in_folder(now + SETTLE - Duration::from_millis(1));
+    assert_eq!(test.remembered(), Vec::<String>::new(), "given time");
+    test.torrents.look_in_folder(now + SETTLE);
+    assert_eq!(test.remembered(), ["page.torrent"], "left alone");
+
+    // Never read again while it's there unchanged, whatever it would read as now.
+    lock(&test.engine.files).insert(
+        b"<html>Sign in</html>".to_vec(),
+        holiday(Some(&hash(1)), None),
+    );
+    test.torrents.look_in_folder(now + SETTLE * 2);
+    assert!(
+        test.torrents.list().is_empty(),
+        "says nothing, adds nothing"
+    );
+}
+
+#[test]
+fn a_file_taken_isnt_taken_again_and_one_saved_while_closed_is_taken_at_the_next_start() {
+    let test = Test::new();
+    let folder = test.take_from_folder(true, false);
+    test.torrents.look_in_folder(Instant::now());
+    test.save_in(&folder, "first.torrent", &hash(1));
+    test.torrents.look_in_folder(Instant::now());
+    let first = test.only().id;
+    test.torrents.remove(&[first], false).unwrap();
+
+    // The next start: the file left in place isn't added again, one saved meanwhile is.
+    test.save_in(&folder, "while closed.torrent", &hash(2));
+    let next = test.reopened();
+    next.look_in_folder(Instant::now());
+    let hashes: Vec<String> = next
+        .list()
+        .into_iter()
+        .filter_map(|torrent| torrent.info_hash)
+        .collect();
+    assert_eq!(hashes, [hash(2)]);
+
+    // Rewritten under the same name, it's another file.
+    test.save_in(&folder, "first.torrent", &hash(3));
+    next.look_in_folder(Instant::now());
+    assert_eq!(next.list().len(), 2);
+}
+
+#[test]
+fn turned_off_and_on_again_what_was_saved_meanwhile_is_left_alone() {
+    let test = Test::new();
+    let folder = test.take_from_folder(true, false);
+    test.torrents.look_in_folder(Instant::now());
+    test.take_from_folder(false, false);
+    test.torrents.look_in_folder(Instant::now());
+    test.save_in(&folder, "while off.torrent", &hash(1));
+    test.torrents.look_in_folder(Instant::now());
+    test.take_from_folder(true, false);
+    test.torrents.look_in_folder(Instant::now());
+    test.torrents.look_in_folder(Instant::now());
+    assert!(test.torrents.list().is_empty());
+    assert_eq!(test.remembered(), ["while off.torrent"]);
+}
+
+#[test]
+fn one_here_already_or_downloaded_before_is_left_alone_where_it_is() {
+    let test = Test::new();
+    let (id, _) = finished_course(&test);
+    wait_until("it's in the history", || {
+        test.torrent(id).last_download.is_some()
+    });
+    wait_until("its finishing ends", || {
+        lock(&test.torrents.state).finishing.is_empty()
+    });
+    test.torrents.remove(&[id], false).unwrap();
+    test.ready_with(holiday(Some(&hash(1)), None));
+
+    let folder = test.take_from_folder(true, true);
+    test.torrents.look_in_folder(Instant::now());
+    test.save_in(&folder, "downloaded before.torrent", UBUNTU);
+    test.save_in(&folder, "here already.torrent", &hash(1));
+    test.torrents.look_in_folder(Instant::now());
+    assert_eq!(test.hashes(), [hash(1)]);
+    assert!(
+        lock(&test.recycle_bin.recycled).is_empty(),
+        "only one added goes"
+    );
+    assert_eq!(
+        test.remembered(),
+        ["downloaded before.torrent", "here already.torrent"]
+    );
+}
+
+#[test]
+fn the_recycle_bin_switch_sends_each_file_there_once_added() {
+    let test = Test::new();
+    let folder = test.take_from_folder(true, true);
+    test.torrents.look_in_folder(Instant::now());
+    test.save_in(&folder, "Holiday.torrent", &hash(1));
+    test.torrents.look_in_folder(Instant::now());
+    assert_eq!(test.hashes(), [hash(1)]);
+    assert_eq!(
+        lock(&test.recycle_bin.recycled).as_slice(),
+        [folder.join("Holiday.torrent")]
+    );
+    test.torrents.look_in_folder(Instant::now());
+    assert_eq!(
+        test.remembered(),
+        Vec::<String>::new(),
+        "a file gone is forgotten"
+    );
+}
+
+#[test]
+fn a_folder_gone_says_so_and_what_arrives_once_its_back_is_taken() {
+    let test = Test::new();
+    let folder = test.take_from_folder(true, false);
+    test.save_in(&folder, "before.torrent", &hash(1));
+    test.torrents.look_in_folder(Instant::now());
+
+    let away = test.folder.path().join("Unplugged");
+    std::fs::rename(&folder, &away).unwrap();
+    test.torrents.look_in_folder(Instant::now());
+    assert_eq!(
+        test.torrents.folder_status().state,
+        TorrentFolderState::Missing
+    );
+    test.save_in(&away, "meanwhile.torrent", &hash(2));
+    std::fs::rename(&away, &folder).unwrap();
+    test.torrents.look_in_folder(Instant::now());
+    assert_eq!(
+        test.torrents.folder_status().state,
+        TorrentFolderState::Looking
+    );
+    assert_eq!(
+        test.hashes(),
+        [hash(2)],
+        "what it had before stays left alone"
+    );
+}
+
+#[test]
+fn download_right_away_starts_one_taken_from_the_folder() {
+    let test = Test::new();
+    test.settings
+        .update(|settings| settings.adding.download_right_away = true)
+        .unwrap();
+    let folder = test.take_from_folder(true, false);
+    test.torrents.look_in_folder(Instant::now());
+    test.save_in(&folder, "Holiday.torrent", &hash(1));
+    test.torrents.look_in_folder(Instant::now());
+    let id = test.only().id;
+    test.wait_for_state(id, TorrentState::Downloading);
+}
+
+#[test]
+fn a_folder_that_isnt_a_full_path_is_refused() {
+    let test = Test::new();
+    let options = test.torrents.options();
+    let refused = test.torrents.save_options(TorrentOptions {
+        folder: TorrentFolderSettings {
+            on: true,
+            folder: Some("Downloads".to_owned()),
+            recycle: false,
+        },
+        ..options
+    });
+    assert!(matches!(
+        refused,
+        Err(DownloadError::InvalidTorrentSetting { setting }) if setting == "folder"
+    ));
+    assert!(!test.settings.get().torrents.folder.on);
 }

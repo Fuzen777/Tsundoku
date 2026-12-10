@@ -33,6 +33,8 @@ import {
   picksFiles,
   readingStatus,
   seedingTargetText,
+  shownTorrentFolder,
+  torrentFolderMissing,
   torrentContents,
   torrentDetails,
   torrentFraction,
@@ -537,5 +539,24 @@ describe("the proxy in Settings → Torrents", () => {
     expect(dhtOn({ dht: true, proxy: null })).toBe(true)
     expect(dhtOn({ dht: true, proxy })).toBe(false)
     expect(dhtOn({ dht: false, proxy: null })).toBe(false)
+  })
+})
+
+describe("the folder .torrent files are taken from", () => {
+  const downloads = "C:\\Users\\You\\Downloads"
+  const off = { on: false, folder: null, recycle: false }
+
+  it("shows the folder picked, else the one the core gives", () => {
+    expect(shownTorrentFolder(off, { folder: downloads, state: "off" })).toBe(downloads)
+    expect(shownTorrentFolder({ ...off, folder: "D:\\Torrents" }, { folder: downloads, state: "off" })).toBe(
+      "D:\\Torrents",
+    )
+    expect(shownTorrentFolder(off, undefined)).toBe("")
+  })
+
+  it("says it can't be found only when the core says so", () => {
+    expect(torrentFolderMissing({ folder: downloads, state: "missing" })).toBe(true)
+    expect(torrentFolderMissing({ folder: downloads, state: "looking" })).toBe(false)
+    expect(torrentFolderMissing(undefined)).toBe(false)
   })
 })

@@ -1,4 +1,5 @@
 import { useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react"
+import { pickFolder } from "../../api"
 import type { SeedUntil } from "../../bindings/SeedUntil"
 import type { TorrentOptions } from "../../bindings/TorrentOptions"
 import { Button } from "../../components/Button"
@@ -8,7 +9,7 @@ import { Checkbox, Field, SelectInput, TextInput } from "../../components/Field"
 import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
 import { useFieldDraft } from "../../fieldDraft"
-import { useSaveTorrentOptions, useTorrentNetworkStatus } from "../../queries"
+import { useSaveTorrentOptions, useTorrentFolderStatus, useTorrentNetworkStatus } from "../../queries"
 import { strings } from "../../strings"
 import {
   hoursField,
@@ -24,7 +25,9 @@ import {
   peersField,
   proxyAddress,
   ratioField,
+  shownTorrentFolder,
   speedLimitField,
+  torrentFolderMissing,
 } from "../../torrents"
 
 const text = strings.settings
@@ -45,7 +48,8 @@ type SaveOptions = (changes: Partial<TorrentOptions>) => Promise<boolean>
  * Settings → Torrents: when a torrent whose files are complete stops seeding (a ratio or a time, whichever comes first;
  * until stopped; or not at all), the speed limits for every torrent together and how many download at once, and the
  * connection: the port with what the engine says of it, Forward the Port, the DHT, Local Peer Discovery, Require
- * Encryption and the most peers per torrent; and a SOCKS5 proxy. Each applies at once, to the torrents running now too.
+ * Encryption and the most peers per torrent; a SOCKS5 proxy; and .torrent files saved in a folder, added by themselves.
+ * Each applies at once, to the torrents running now too.
  */
 export function TorrentsSection() {
   const { options, save, error } = useSaveTorrentOptions()
@@ -211,6 +215,7 @@ export function TorrentsSection() {
           </Field>
         </Group>
         <ProxyGroup options={options} save={save} />
+        <FolderGroup options={options} save={save} />
         {error && <StatusMessage tone="danger" {...error} />}
       </Card>
     </Section>
@@ -469,6 +474,63 @@ function ProxyGroup({ options, save }: { options: TorrentOptions | undefined; sa
         </Field>
       </div>
       <p className="text-xs text-fg-muted">{text.proxyHint}</p>
+    </Group>
+  )
+}
+
+/**
+ * Add from a Folder: the switch, the folder (the Downloads folder unless another is chosen, with Choose Folder… and Use
+ * Default), whether it can be found while the switch is on, and Move Each File to the Recycle Bin Once Added. Each is
+ * saved at once; turning it on or choosing another folder leaves the files already there alone.
+ */
+function FolderGroup({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
+  const { data: status } = useTorrentFolderStatus()
+  const settings = options?.folder ?? { on: false, folder: null, recycle: false }
+  const shown = shownTorrentFolder(settings, status)
+
+  async function chooseFolder() {
+    const chosen = await pickFolder(text.fromFolderTitle)
+    if (chosen) await save({ folder: { ...settings, folder: chosen } })
+  }
+
+  return (
+    <Group title={text.fromFolder}>
+      <div className="flex flex-col gap-1">
+        <Checkbox
+          label={text.fromFolderOn}
+          checked={settings.on}
+          disabled={!options}
+          onChange={(on) => void save({ folder: { ...settings, on } })}
+        />
+        <p className="pl-6 text-xs text-fg-muted">{text.fromFolderOnHint}</p>
+      </div>
+      <Field label={text.fromFolderFolder} hint={text.fromFolderFolderHint}>
+        <div className="flex gap-2">
+          <TextInput readOnly className="flex-1" value={shown} data-tooltip={shown} />
+          <Button disabled={!options} onClick={() => void chooseFolder()}>
+            {text.chooseFolder}
+          </Button>
+          {settings.folder && (
+            <Button variant="ghost" onClick={() => void save({ folder: { ...settings, folder: null } })}>
+              {text.useDefaultFolder}
+            </Button>
+          )}
+        </div>
+      </Field>
+      {settings.on && torrentFolderMissing(status) && (
+        <div aria-live="polite">
+          <StatusMessage tone="warning" message={text.fromFolderMissing} />
+        </div>
+      )}
+      <div className="flex flex-col gap-1">
+        <Checkbox
+          label={text.fromFolderRecycle}
+          checked={settings.recycle}
+          disabled={!options}
+          onChange={(recycle) => void save({ folder: { ...settings, recycle } })}
+        />
+        <p className="pl-6 text-xs text-fg-muted">{text.fromFolderRecycleHint}</p>
+      </div>
     </Group>
   )
 }

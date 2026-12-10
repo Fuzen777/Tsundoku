@@ -1099,6 +1099,7 @@ impl Torrents {
     /// a proxy and a user name: without either, none is kept. Answers what was kept.
     pub fn save_options(&self, options: TorrentOptions) -> Result<TorrentOptions, DownloadError> {
         let port = self.kept_port();
+        let folder_before = self.settings.get().torrents.folder;
         let typed_password = options
             .proxy
             .as_ref()
@@ -1147,6 +1148,10 @@ impl Torrents {
         );
         // More at once starts those waiting in line; fewer stops nothing, and the next ones wait.
         self.schedule();
+        // Turned on, or another folder: what's there now is remembered at once, to be left alone.
+        if saved.folder != folder_before {
+            self.look_in_folder(Instant::now());
+        }
         Ok(saved.options(port, has_password))
     }
 
@@ -1205,7 +1210,8 @@ impl std::fmt::Display for SettingsLine<'_> {
         write!(
             formatter,
             "seeding {:?}, ratio {}, {} minutes, download limit {}, upload limit {}, {} at once, {} peers per \
-             torrent, port {}, port forwarding {}, DHT {}, local discovery {}, encryption {}, proxy {}",
+             torrent, port {}, port forwarding {}, DHT {}, local discovery {}, encryption {}, proxy {}, files from a \
+             folder {}",
             saved.seeding.until,
             f64::from(saved.seeding.ratio_hundredths) / 100.0,
             saved.seeding.minutes,
@@ -1239,6 +1245,18 @@ impl std::fmt::Display for SettingsLine<'_> {
                         ", with a user name"
                     }
                 )),
+            match (&saved.folder.on, &saved.folder.folder) {
+                (false, _) => "off".to_owned(),
+                (true, folder) => format!(
+                    "from {}{}",
+                    folder.as_deref().unwrap_or("Downloads"),
+                    if saved.folder.recycle {
+                        ", to the Recycle Bin once added"
+                    } else {
+                        ""
+                    }
+                ),
+            },
         )
     }
 }

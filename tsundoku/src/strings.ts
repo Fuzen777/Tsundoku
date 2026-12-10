@@ -1949,6 +1949,18 @@ export const strings = {
     notAProxyHost: "Enter the proxy's name or address, without spaces.",
     notAProxyPort: "Enter a port from 1 to 65535.",
     proxyOverrides: "While a proxy is set, Forward the Port, DHT and Local Peer Discovery are off, whatever they say here.",
+    /** Settings → Torrents' group for .torrent files saved in a folder, apart from the Watched tab's sources. */
+    fromFolder: "Add from a Folder",
+    fromFolderOn: "Add .torrent Files Saved in This Folder",
+    fromFolderOnHint:
+      "A .torrent file saved there, by your browser for example, is added by itself, as a copied magnet link is, also one saved while Tsundoku was closed. Files already there when this is turned on are left alone, and so are subfolders.",
+    fromFolderFolder: "Folder",
+    fromFolderFolderHint: "Your Downloads folder, unless you choose another.",
+    fromFolderTitle: "Choose the Folder .torrent Files Are Taken From",
+    fromFolderMissing: "This folder can't be found. Tsundoku looks for it again every few seconds, and adds what was saved there once it's back.",
+    fromFolderRecycle: "Move Each File to the Recycle Bin Once Added",
+    fromFolderRecycleHint:
+      "Otherwise it stays where it is. A file whose torrent is in Torrents already or was downloaded before is left where it is.",
     connection: "Connection",
     torrentPort: "Port",
     torrentPortHint: "Peers connect in on this port. A change moves it at once, the torrents running going on.",

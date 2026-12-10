@@ -27,6 +27,7 @@ import {
   getDownloadLog,
   getDownloadOptions,
   getTorrentOptions,
+  getTorrentFolderStatus,
   getTorrentNetworkStatus,
   getPastPasswordCount,
   getLeftOutFiles,
@@ -602,6 +603,11 @@ export function useSaveTorrentOptions() {
 /** What the engine knows of its network, read again every 2 seconds while Settings → Torrents shows it. */
 export function useTorrentNetworkStatus() {
   return useQuery({ queryKey: queryKeys.torrentNetwork, queryFn: getTorrentNetworkStatus, refetchInterval: 2000 })
+}
+
+/** The folder .torrent files are taken from, read again every 2 seconds while Settings → Torrents shows it. */
+export function useTorrentFolderStatus() {
+  return useQuery({ queryKey: queryKeys.torrentFolder, queryFn: getTorrentFolderStatus, refetchInterval: 2000 })
 }
 
 /** Options read into `queryKey`, saved whole with the changes given (`write` answering what it kept), with the error

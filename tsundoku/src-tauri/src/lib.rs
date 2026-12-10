@@ -47,7 +47,9 @@ use tsundoku_core::settings::SettingsStore;
 use tsundoku_core::site_icons::SiteIcons;
 use tsundoku_core::thumbnails::{FfmpegMaker, Thumbnails};
 use tsundoku_core::tools::ToolManager;
-use tsundoku_core::torrents::{FOLLOW_EVERY, TorrentServices, Torrents};
+use tsundoku_core::torrents::{
+    FOLDER_LOOK_EVERY, FOLLOW_EVERY, SystemRecycleBin, TorrentServices, Torrents,
+};
 use tsundoku_core::watched::{WatchedChoices, WatchedServices, WatchedSources};
 
 /// How long the hidden main window waits for the UI to show it before showing itself, so a UI that fails to start
@@ -273,6 +275,8 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         accounts_folder: torrent_accounts_folder,
         disks: Arc::new(SystemDisks),
         follow_every: Some(FOLLOW_EVERY),
+        folder_look_every: Some(FOLDER_LOOK_EVERY),
+        recycle_bin: Arc::new(SystemRecycleBin),
     })?;
     // Links copied in other apps, while Settings → Adding Links has the watcher on: magnet links go to the torrents.
     #[cfg(windows)]
@@ -586,6 +590,7 @@ pub fn run() {
             torrents::torrent_options,
             torrents::save_torrent_options,
             torrents::torrent_network_status,
+            torrents::torrent_folder_status,
             background::background_options,
             background::save_background_options,
             appearance::appearance_options,

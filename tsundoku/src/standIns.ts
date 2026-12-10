@@ -45,6 +45,7 @@ import type { RightAwayRule } from "./bindings/RightAwayRule"
 import type { RulePreset } from "./bindings/RulePreset"
 import type { SharedFile } from "./bindings/SharedFile"
 import type { SupportedSites } from "./bindings/SupportedSites"
+import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
 import type { TorrentOptions } from "./bindings/TorrentOptions"
 import type { NetworkStatus } from "./bindings/NetworkStatus"
 import type { ToolDownload } from "./bindings/ToolDownload"
@@ -794,7 +795,10 @@ export const standIns = {
     localDiscovery: true,
     requireEncryption: false,
     proxy: null,
+    folder: { on: false, folder: null, recycle: false },
   } satisfies TorrentOptions,
+  /** The folder .torrent files are taken from: Downloads, off. */
+  torrentFolder: { folder: ["C:", "Users", "You", "Downloads"].join("\\"), state: "off" } satisfies TorrentFolderStatus,
   torrentNetwork: {
     kind: "running",
     listening: { kind: "listening" },

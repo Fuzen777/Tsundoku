@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rusqlite::types::{FromSql, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
@@ -105,6 +105,11 @@ impl TorrentStore {
             .execute("DELETE FROM torrents WHERE id = ?1", [id])
             .map_err(storage_error)?;
         Ok(())
+    }
+
+    /// The folder each torrent's files are kept in: the data folder's `torrents\`.
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     /// Keeps a torrent's metadata, by its ID, replacing it whole or not at all.
@@ -263,7 +268,8 @@ fn state_name(state: TorrentState) -> &'static str {
 }
 
 /// Where a torrent came from, in the `origin` column: 0 added in the window, 1 copied, 2 a .torrent file, 3 sent by
-/// the clipboard shortcut (which a version before 0.2.58 reads as added).
+/// the clipboard shortcut (which a version before 0.2.58 reads as added), 4 a .torrent file saved in the folder
+/// Settings → Torrents names (0.2.67; read as added before).
 impl ToSql for Origin {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         Ok(ToSqlOutput::from(match self {
@@ -271,6 +277,7 @@ impl ToSql for Origin {
             Self::Copied => 1,
             Self::File => 2,
             Self::Sent => 3,
+            Self::Folder => 4,
         }))
     }
 }
@@ -281,6 +288,7 @@ impl FromSql for Origin {
             1 => Self::Copied,
             2 => Self::File,
             3 => Self::Sent,
+            4 => Self::Folder,
             _ => Self::Added,
         })
     }

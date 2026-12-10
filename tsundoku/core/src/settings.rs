@@ -80,6 +80,21 @@ pub struct TorrentSettings {
     pub require_encryption: bool,
     /// A SOCKS5 proxy everything goes through; its password is kept apart, encrypted (`torrents::proxy`).
     pub proxy: Option<TorrentProxy>,
+    /// .torrent files saved in a folder, added by themselves (`torrents::folder`).
+    pub folder: TorrentFolderSettings,
+}
+
+/// Settings → Torrents → Add from a Folder: .torrent files saved in a folder (a browser's downloads, say) are added by
+/// themselves. Off to start with.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct TorrentFolderSettings {
+    pub on: bool,
+    /// The folder, as a full path; `None` for the user's Downloads folder.
+    pub folder: Option<String>,
+    /// Each file goes to the Recycle Bin once its torrent is added; otherwise it stays where it is.
+    pub recycle: bool,
 }
 
 /// A SOCKS5 proxy for the torrents, as settings.json keeps it: without its password.
@@ -119,6 +134,7 @@ impl Default for TorrentSettings {
             local_discovery: true,
             require_encryption: false,
             proxy: None,
+            folder: TorrentFolderSettings::default(),
         }
     }
 }
@@ -159,6 +175,7 @@ impl TorrentSettings {
                 has_password: proxy_password && !proxy.user.is_empty(),
                 password: None,
             }),
+            folder: self.folder.clone(),
         }
     }
 
@@ -186,6 +203,15 @@ impl TorrentSettings {
                 return Err(InvalidTorrentSetting("proxyPort"));
             }
         }
+        let folder = options
+            .folder
+            .folder
+            .as_deref()
+            .map(str::trim)
+            .filter(|folder| !folder.is_empty());
+        if folder.is_some_and(|folder| !std::path::Path::new(folder).is_absolute()) {
+            return Err(InvalidTorrentSetting("folder"));
+        }
         self.seeding = SeedingSettings {
             until: options.seeding.until,
             ratio_hundredths: options.seeding.ratio_hundredths.max(1),
@@ -205,6 +231,11 @@ impl TorrentSettings {
             port: proxy.port,
             user: proxy.user.trim().to_owned(),
         });
+        self.folder = TorrentFolderSettings {
+            on: options.folder.on,
+            folder: folder.map(str::to_owned),
+            recycle: options.folder.recycle,
+        };
         Ok(())
     }
 }
@@ -232,6 +263,8 @@ pub struct TorrentOptions {
     pub require_encryption: bool,
     /// A SOCKS5 proxy everything goes through; `None` for none.
     pub proxy: Option<ProxyOptions>,
+    /// .torrent files saved in a folder, added by themselves; a folder that isn't a full path is refused.
+    pub folder: TorrentFolderSettings,
 }
 
 /// Settings → Torrents' proxy, as the UI reads and saves it.

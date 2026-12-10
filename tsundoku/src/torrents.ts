@@ -1,6 +1,8 @@
 import type { AddedTorrents } from "./bindings/AddedTorrents"
 import type { NetworkStatus } from "./bindings/NetworkStatus"
 import type { Torrent } from "./bindings/Torrent"
+import type { TorrentFolderSettings } from "./bindings/TorrentFolderSettings"
+import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
 import type { TorrentOptions } from "./bindings/TorrentOptions"
 import type { PeerStatus } from "./bindings/PeerStatus"
 import type { SeedingTarget } from "./bindings/SeedingTarget"
@@ -342,6 +344,17 @@ export interface NetworkLine {
   tone: StatusTone
   message: string
   detail?: string
+}
+
+/** The folder .torrent files are taken from, as Settings → Torrents shows it: the one picked, else the one the core
+ * gives (the Downloads folder), empty while neither is known. */
+export function shownTorrentFolder(settings: TorrentFolderSettings, status: TorrentFolderStatus | undefined): string {
+  return settings.folder ?? status?.folder ?? ""
+}
+
+/** Whether Settings → Torrents says the folder can't be found: only while files are taken from it. */
+export function torrentFolderMissing(status: TorrentFolderStatus | undefined): boolean {
+  return status?.state === "missing"
 }
 
 /** What Settings → Torrents says of the engine's network under its port, a line each: where it listens, the router's
