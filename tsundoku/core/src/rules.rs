@@ -15,6 +15,7 @@ use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::file_types::{self, FileType, FileTypeList};
 use crate::hosts::Host;
 use crate::metadata::{PixivWorkType, TagLanguage, VideoInfo, tag_list};
 use crate::name_parts::{NamePart, join_leaving_out};
@@ -168,11 +169,11 @@ pub struct RuleCondition {
     pub operator: RuleOperator,
     /// What it compares to: for Is, Is Not, Contains and Doesn't Contain, a list, one value a line, of which any is
     /// enough (`listed_values`; one value without a line break, as before 0.2.73); for Matches and Doesn't Match, one
-    /// pattern. For `Kind`, `DownloadKind`s ("post"); for `Preset`, presets' IDs; for `Size`, a number and its unit
-    /// ("30 GB", `size_limit`).
+    /// pattern. For `Kind`, file types' IDs ("videos", `FileType::id`); for `Source`, `DownloadSource`s ("post"); for
+    /// `Preset`, presets' IDs; for `Size`, a number and its unit ("30 GB", `size_limit`).
     pub value: String,
     /// Whether the text, or the pattern, must match letter case too. Off by default, and for conditions saved
-    /// before 0.1.90. The kind, the preset and the size ignore it.
+    /// before 0.1.90. The kind, the source, the preset and the size ignore it.
     #[serde(default)]
     pub case_sensitive: bool,
     /// How it joins the condition before it (AND unless set, and for conditions saved before 0.1.92); the first
@@ -193,8 +194,12 @@ pub enum RuleField {
     Title,
     /// The link to the video or post.
     Link,
-    /// Video, audio, a post of images or a file host's files (`DownloadKind`).
+    /// What it holds, as a file type (Settings → File Types): Videos, Images, Archives… (`file_types::content_type`).
+    /// Before 0.2.95 it was video, audio, a post, a file host's files or a torrent, which `FolderRule::with_kinds_split`
+    /// turns into Kind and Source conditions.
     Kind,
+    /// Where it comes from: a video site, a post, a file host or a torrent (`DownloadSource`).
+    Source,
     /// The preset, by its ID or its name. A post has none.
     Preset,
     /// Its tags, each by its name or its English one (`VideoInfo::tags`): the download has one of the condition's, or
@@ -226,7 +231,8 @@ pub enum RuleOperator {
     Under,
 }
 
-/// What a download is: a video or audio by its preset, a post of images, a file host's files, or a torrent.
+/// What a download is: a video or audio by its preset, a post of images, a file host's files, or a torrent. The
+/// history keeps it for its Kind filter; the rules' Kind condition looked at it before 0.2.95.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -239,7 +245,8 @@ pub enum DownloadKind {
 }
 
 impl DownloadKind {
-    /// As `{kind}` puts it in a folder: "Videos", "Audio", "Posts", "Files" or "Torrents".
+    /// As `{kind}` put it in a folder before 0.2.95, and `{preset}` still does for what has no preset: "Videos",
+    /// "Audio", "Posts", "Files" or "Torrents".
     pub fn folder_name(self) -> &'static str {
         match self {
             Self::Video => "Videos",
@@ -258,6 +265,42 @@ impl DownloadKind {
             Self::Post => "post",
             Self::File => "file",
             Self::Torrent => "torrent",
+        }
+    }
+}
+
+/// Where a download comes from, for the rules' Source condition and `{source}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum DownloadSource {
+    /// A video site's video or audio, through yt-dlp.
+    Media,
+    /// A post of images, videos or files, through gallery-dl or Tsundoku's own readers.
+    Post,
+    /// A file host's file or shared folder (`hosts`).
+    FileHost,
+    Torrent,
+}
+
+impl DownloadSource {
+    /// As a condition's value holds it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Media => "media",
+            Self::Post => "post",
+            Self::FileHost => "fileHost",
+            Self::Torrent => "torrent",
+        }
+    }
+
+    /// As `{source}` puts it in a folder.
+    pub fn folder_name(self) -> &'static str {
+        match self {
+            Self::Media => "Video Sites",
+            Self::Post => "Posts",
+            Self::FileHost => "File Hosts",
+            Self::Torrent => "Torrents",
         }
     }
 }
@@ -465,9 +508,9 @@ pub fn posts_folder_rule(folder: &str) -> FolderRule {
         enabled: true,
         manual: false,
         conditions: vec![RuleCondition {
-            field: RuleField::Kind,
+            field: RuleField::Source,
             operator: RuleOperator::Is,
-            value: DownloadKind::Post.as_str().to_owned(),
+            value: DownloadSource::Post.as_str().to_owned(),
             case_sensitive: false,
             join: ConditionJoin::All,
         }],
@@ -508,25 +551,51 @@ fn file_host(video: &VideoInfo) -> Option<Host> {
     video.files.and(Host::of(&video.url))
 }
 
+/// What the history keeps a download as, with its preset (`None` for a post, a file host's files and a torrent).
+pub fn download_kind(video: &VideoInfo, preset: Option<&Preset>) -> DownloadKind {
+    if video.site == crate::torrents::SITE {
+        DownloadKind::Torrent
+    } else if video.post.is_some() {
+        DownloadKind::Post
+    } else if video.files.is_some() {
+        DownloadKind::File
+    } else if preset.is_some_and(Preset::is_audio) {
+        DownloadKind::Audio
+    } else {
+        DownloadKind::Video
+    }
+}
+
 /// A download about to be queued, as rules see it.
 pub struct RuleSubject<'a> {
     pub video: &'a VideoInfo,
     /// `None` for a post, which has no preset.
     pub preset: Option<&'a Preset>,
+    /// Settings → File Types, which name what it holds (`content_type`).
+    pub file_types: &'a [FileType],
 }
 
-impl RuleSubject<'_> {
-    pub fn kind(&self) -> DownloadKind {
+impl<'a> RuleSubject<'a> {
+    /// What the history keeps it as (`download_kind`).
+    pub fn download_kind(&self) -> DownloadKind {
+        download_kind(self.video, self.preset)
+    }
+
+    /// What it holds, as a file type's ID: the Kind condition's value (`file_types::content_type`).
+    pub fn content_type(&self) -> &'a str {
+        file_types::content_type(self.file_types, self.video, self.preset)
+    }
+
+    /// Where it comes from: the Source condition's value.
+    pub fn source(&self) -> DownloadSource {
         if self.video.site == crate::torrents::SITE {
-            DownloadKind::Torrent
+            DownloadSource::Torrent
         } else if self.video.post.is_some() {
-            DownloadKind::Post
+            DownloadSource::Post
         } else if self.video.files.is_some() {
-            DownloadKind::File
-        } else if self.preset.is_some_and(Preset::is_audio) {
-            DownloadKind::Audio
+            DownloadSource::FileHost
         } else {
-            DownloadKind::Video
+            DownloadSource::Media
         }
     }
 
@@ -556,7 +625,8 @@ impl RuleSubject<'_> {
                 .collect(),
             RuleField::Title => vec![video.title.as_str()],
             RuleField::Link => vec![video.url.as_str()],
-            RuleField::Kind => vec![self.kind().as_str()],
+            RuleField::Kind => vec![self.content_type()],
+            RuleField::Source => vec![self.source().as_str()],
             RuleField::Preset => self
                 .preset
                 .map(|preset| vec![preset.id.as_str(), preset.name.as_str()])
@@ -628,6 +698,64 @@ impl FolderRule {
             }
         }
         self.join = ConditionJoin::All;
+        self
+    }
+
+    /// The rule with its Kind conditions from before 0.2.95, whose values were video, audio, post, file or torrent, read
+    /// as they are since: video and audio are the Videos and Audio file types, while post, file and torrent are where a
+    /// download comes from, a Source condition's post, fileHost and torrent. A condition holding both turns into a Kind
+    /// and a Source condition in its place: joined by OR when it looks for any of them (Is, Contains), since OR binds
+    /// first; joined by AND when it looks for none (Is Not, Doesn't Contain), which only keeps its meaning when nothing
+    /// else is ORed with it, so in an OR group it keeps only its Kind part. A rule read since is left as it is.
+    pub fn with_kinds_split(mut self) -> Self {
+        let old = std::mem::take(&mut self.conditions);
+        let mut conditions = Vec::with_capacity(old.len());
+        for (index, condition) in old.iter().enumerate() {
+            if condition.field != RuleField::Kind || !condition.takes_list() {
+                conditions.push(condition.clone());
+                continue;
+            }
+            let mut kinds: Vec<&str> = Vec::new();
+            let mut sources: Vec<&str> = Vec::new();
+            for value in condition.listed_values() {
+                match value.to_ascii_lowercase().as_str() {
+                    "video" => kinds.push(file_types::VIDEOS),
+                    "post" => sources.push(DownloadSource::Post.as_str()),
+                    "file" => sources.push(DownloadSource::FileHost.as_str()),
+                    "torrent" => sources.push(DownloadSource::Torrent.as_str()),
+                    _ => kinds.push(value),
+                }
+            }
+            let with = |field: RuleField, values: &[&str], join: ConditionJoin| RuleCondition {
+                field,
+                value: values.join("\n"),
+                join,
+                ..condition.clone()
+            };
+            if sources.is_empty() {
+                conditions.push(with(RuleField::Kind, &kinds, condition.join));
+                continue;
+            }
+            if kinds.is_empty() {
+                conditions.push(with(RuleField::Source, &sources, condition.join));
+                continue;
+            }
+            let looks_for_none = matches!(
+                condition.operator,
+                RuleOperator::IsNot | RuleOperator::DoesNotContain
+            );
+            let alone_in_group = (index == 0 || condition.join == ConditionJoin::All)
+                && old
+                    .get(index + 1)
+                    .is_none_or(|next| next.join == ConditionJoin::All);
+            conditions.push(with(RuleField::Kind, &kinds, condition.join));
+            if !looks_for_none {
+                conditions.push(with(RuleField::Source, &sources, ConditionJoin::Any));
+            } else if alone_in_group {
+                conditions.push(with(RuleField::Source, &sources, ConditionJoin::All));
+            }
+        }
+        self.conditions = conditions;
         self
     }
 
@@ -894,13 +1022,13 @@ impl RuleCondition {
         )
     }
 
-    /// Whether it compares letter case: when it asks to, on a field of text (not the kind or the preset, whose values
-    /// are picked from a list, nor the size).
+    /// Whether it compares letter case: when it asks to, on a field of text (not the kind, the source or the preset,
+    /// whose values are picked from a list, nor the size).
     fn minds_case(&self) -> bool {
         self.case_sensitive
             && !matches!(
                 self.field,
-                RuleField::Kind | RuleField::Preset | RuleField::Size
+                RuleField::Kind | RuleField::Source | RuleField::Preset | RuleField::Size
             )
     }
 
@@ -1084,9 +1212,11 @@ pub fn start_preset(
     if video.post.is_some() || video.files.is_some() {
         return None;
     }
+    // A rule that checks the kind can't pick the preset, so the file types the kind is told by don't change the answer.
     let subject = RuleSubject {
         video,
         preset: None,
+        file_types: file_types::defaults(),
     };
     let preset_of = |index: usize, rule: &FolderRule| {
         let preset_id = rule.preset_id.as_deref()?;
@@ -1392,7 +1522,8 @@ fn placeholder_value(
 ) -> Option<NamePart> {
     let video = subject.video;
     let uploaded = video.upload_date.as_deref();
-    let kind = subject.kind().folder_name();
+    let kind = file_types::type_name(subject.file_types, subject.content_type()).unwrap_or("Other");
+    let without_preset = subject.download_kind().folder_name();
     let pixiv = video.pixiv.as_ref();
     let pages = file_count(video).map(|count| count.to_string());
     let (value, stand_in): (Option<&str>, &str) = match name.to_ascii_lowercase().as_str() {
@@ -1408,8 +1539,15 @@ fn placeholder_value(
         "title" => (Some(video.title.as_str()), "Untitled"),
         "id" => (Some(video.video_id.as_str()), "Unknown"),
         "kind" => (Some(kind), kind),
-        // A post or a file host's files have no preset.
-        "preset" => (subject.preset.map(|preset| preset.name.as_str()), kind),
+        "source" => {
+            let source = subject.source().folder_name();
+            (Some(source), source)
+        }
+        // A post, a file host's files and a torrent have no preset.
+        "preset" => (
+            subject.preset.map(|preset| preset.name.as_str()),
+            without_preset,
+        ),
         "year" => (uploaded.and_then(|date| date.get(..4)), "Unknown"),
         "month" => (uploaded.and_then(|date| date.get(5..7)), "Unknown"),
         "date" => (uploaded, "Unknown"),
@@ -1558,6 +1696,11 @@ impl RuleManager {
         self.settings.get().rules.list
     }
 
+    /// Settings → File Types, which the rules' Kind condition and `{kind}` name what a download holds by.
+    pub fn file_types(&self) -> FileTypeList {
+        self.settings.get().file_types
+    }
+
     /// The preset a rule picks for `video`, if any, among those for which `exists` holds, the rule `picked` for it
     /// first (`start_preset`).
     pub fn start_preset(
@@ -1674,6 +1817,15 @@ mod tests {
         }
     }
 
+    /// A download as the rules see it, with the default file types.
+    fn subject_of<'a>(video: &'a VideoInfo, preset: Option<&'a Preset>) -> RuleSubject<'a> {
+        RuleSubject {
+            video,
+            preset,
+            file_types: file_types::defaults(),
+        }
+    }
+
     /// A torrent of three files, as `torrents` describes one, with these trackers.
     fn torrent(trackers: &[&str]) -> VideoInfo {
         VideoInfo {
@@ -1706,10 +1858,14 @@ mod tests {
         let subject = RuleSubject {
             video: &ubuntu,
             preset: None,
+            file_types: file_types::defaults(),
         };
-        assert_eq!(subject.kind(), DownloadKind::Torrent);
-        assert!(condition(RuleField::Kind, RuleOperator::Is, "torrent").matches(&subject));
-        assert!(!condition(RuleField::Kind, RuleOperator::Is, "file").matches(&subject));
+        assert_eq!(subject.download_kind(), DownloadKind::Torrent);
+        assert_eq!(subject.source(), DownloadSource::Torrent);
+        assert!(condition(RuleField::Source, RuleOperator::Is, "torrent").matches(&subject));
+        assert!(!condition(RuleField::Source, RuleOperator::Is, "fileHost").matches(&subject));
+        // Its one file's name has no extension.
+        assert!(condition(RuleField::Kind, RuleOperator::Is, "other").matches(&subject));
         let today = "2026-12-09";
         let folder = |template: &str| {
             destination_on(
@@ -1722,8 +1878,8 @@ mod tests {
             .folder
         };
         assert_eq!(
-            folder(r"D:\T\{kind}\{tracker}\{site}\{title}\{id}\{pages}\{added}"),
-            r"D:\T\Torrents\torrent.ubuntu.com\Torrent\Ubuntu Server\e4f19cf636409b72571766c2ae89c98fc21a109d\3\2026-12-09"
+            folder(r"D:\T\{kind}\{source}\{tracker}\{site}\{title}\{id}\{pages}\{added}"),
+            r"D:\T\Other\Torrents\torrent.ubuntu.com\Torrent\Ubuntu Server\e4f19cf636409b72571766c2ae89c98fc21a109d\3\2026-12-09"
         );
 
         // A Tracker condition looks at every tracker, by its address or its site.
@@ -1752,6 +1908,7 @@ mod tests {
         let trackerless = RuleSubject {
             video: &dht_only,
             preset: None,
+            file_types: file_types::defaults(),
         };
         assert_eq!(
             destination_on(
@@ -1774,7 +1931,8 @@ mod tests {
             )
             .matches(&RuleSubject {
                 video: &mega,
-                preset: None
+                preset: None,
+                file_types: file_types::defaults(),
             })
         );
     }
@@ -1807,7 +1965,11 @@ mod tests {
         let over = |value: &str| condition(RuleField::Size, RuleOperator::Over, value);
         let under = |value: &str| condition(RuleField::Size, RuleOperator::Under, value);
         let matches = |condition: &RuleCondition, video: &VideoInfo, preset: Option<&Preset>| {
-            condition.matches(&RuleSubject { video, preset })
+            condition.matches(&RuleSubject {
+                video,
+                preset,
+                file_types: file_types::defaults(),
+            })
         };
 
         // A torrent: the files ticked.
@@ -1999,7 +2161,11 @@ mod tests {
     fn folder_of(rules: &[FolderRule], video: &VideoInfo, preset: Option<&Preset>) -> Destination {
         destination(
             rules,
-            &RuleSubject { video, preset },
+            &RuleSubject {
+                video,
+                preset,
+                file_types: file_types::defaults(),
+            },
             None,
             Path::new(DOWNLOADS),
         )
@@ -2011,6 +2177,7 @@ mod tests {
         let subject = RuleSubject {
             video: &tweet,
             preset: None,
+            file_types: file_types::defaults(),
         };
         for name in ["X", "twitter", "x.com", "TWITTER"] {
             assert!(
@@ -2029,6 +2196,7 @@ mod tests {
         let subject = RuleSubject {
             video: &file,
             preset: None,
+            file_types: file_types::defaults(),
         };
         for name in ["MEGA", "mega", "mega.nz"] {
             assert!(
@@ -2046,6 +2214,7 @@ mod tests {
         let subject = RuleSubject {
             video: &video,
             preset: None,
+            file_types: file_types::defaults(),
         };
         assert!(condition(RuleField::Title, RuleOperator::Contains, " ZOO ").matches(&subject));
         assert!(
@@ -2063,6 +2232,7 @@ mod tests {
         let subject = RuleSubject {
             video: &video,
             preset: None,
+            file_types: file_types::defaults(),
         };
         assert!(!condition(RuleField::Uploader, RuleOperator::Contains, "a").matches(&subject));
         assert!(condition(RuleField::Uploader, RuleOperator::IsNot, "a").matches(&subject));
@@ -2072,36 +2242,76 @@ mod tests {
     fn tells_videos_audio_and_posts_apart() {
         let video = video();
         let tweet = tweet();
+        let mega = mega_file();
         let best_audio = preset("best-audio");
         let best_video = preset("best-video");
-        let kind =
-            |video: &VideoInfo, preset: Option<&Preset>| RuleSubject { video, preset }.kind();
-        assert_eq!(kind(&video, Some(&best_video)), DownloadKind::Video);
-        assert_eq!(kind(&video, Some(&best_audio)), DownloadKind::Audio);
-        assert_eq!(kind(&tweet, None), DownloadKind::Post);
-        assert_eq!(kind(&mega_file(), None), DownloadKind::File);
+        let shown = |video: &VideoInfo, preset: Option<&Preset>| {
+            let subject = subject_of(video, preset);
+            (
+                subject.download_kind(),
+                subject.content_type().to_owned(),
+                subject.source(),
+            )
+        };
+        assert_eq!(
+            shown(&video, Some(&best_video)),
+            (
+                DownloadKind::Video,
+                "videos".to_owned(),
+                DownloadSource::Media
+            )
+        );
+        assert_eq!(
+            shown(&video, Some(&best_audio)),
+            (
+                DownloadKind::Audio,
+                "audio".to_owned(),
+                DownloadSource::Media
+            )
+        );
+        assert_eq!(
+            shown(&tweet, None),
+            (
+                DownloadKind::Post,
+                "images".to_owned(),
+                DownloadSource::Post
+            )
+        );
+        assert_eq!(
+            shown(&mega, None),
+            (
+                DownloadKind::File,
+                "archives".to_owned(),
+                DownloadSource::FileHost
+            )
+        );
         assert!(
-            condition(RuleField::Kind, RuleOperator::Is, "file").matches(&RuleSubject {
-                video: &mega_file(),
-                preset: None
-            })
+            condition(RuleField::Source, RuleOperator::Is, "fileHost")
+                .matches(&subject_of(&mega, None))
+        );
+        assert!(
+            condition(RuleField::Kind, RuleOperator::Is, "archives")
+                .matches(&subject_of(&mega, None))
         );
 
         let is_audio = condition(RuleField::Kind, RuleOperator::Is, "audio");
         assert!(is_audio.matches(&RuleSubject {
             video: &video,
-            preset: Some(&best_audio)
+            preset: Some(&best_audio),
+            file_types: file_types::defaults(),
         }));
         let by_name = condition(RuleField::Preset, RuleOperator::Is, "best audio");
         let by_id = condition(RuleField::Preset, RuleOperator::Is, "best-audio");
         for preset_condition in [by_name, by_id] {
             assert!(preset_condition.matches(&RuleSubject {
                 video: &video,
-                preset: Some(&best_audio)
+                preset: Some(&best_audio),
+                file_types: file_types::defaults(),
             }));
             assert!(!preset_condition.matches(&RuleSubject {
                 video: &tweet,
-                preset: None
+                preset: None,
+                file_types: file_types::defaults(),
             }));
         }
     }
@@ -2137,6 +2347,7 @@ mod tests {
         let subject = RuleSubject {
             video: &video,
             preset: None,
+            file_types: file_types::defaults(),
         };
         let title = video.title.clone();
         let exact = |operator: RuleOperator, value: &str| RuleCondition {
@@ -2160,7 +2371,7 @@ mod tests {
         assert!(exact(RuleOperator::Matches, &format!("^{title}$")).matches(&subject));
         let kind = RuleCondition {
             case_sensitive: true,
-            ..condition(RuleField::Kind, RuleOperator::Is, "VIDEO")
+            ..condition(RuleField::Kind, RuleOperator::Is, "VIDEOS")
         };
         assert!(kind.matches(&subject), "the kind ignores it");
 
@@ -2179,6 +2390,7 @@ mod tests {
         let subject = RuleSubject {
             video: &post,
             preset: None,
+            file_types: file_types::defaults(),
         };
         let named = |name: &str| FolderRule {
             file_name: name.to_owned(),
@@ -2203,6 +2415,7 @@ mod tests {
         let video_subject = RuleSubject {
             video: &video,
             preset: None,
+            file_types: file_types::defaults(),
         };
         assert_eq!(
             file_name(&rules, &video_subject, None),
@@ -2213,6 +2426,7 @@ mod tests {
         let file_subject = RuleSubject {
             video: &files,
             preset: None,
+            file_types: file_types::defaults(),
         };
         assert_eq!(
             file_name(&rules, &file_subject, None).as_deref(),
@@ -2235,6 +2449,7 @@ mod tests {
         let subject = RuleSubject {
             video: &shared,
             preset: None,
+            file_types: file_types::defaults(),
         };
         assert_eq!(
             file_name(&[named("{1}")], &subject, None).as_deref(),
@@ -2253,6 +2468,7 @@ mod tests {
         let post_subject = RuleSubject {
             video: &post,
             preset: None,
+            file_types: file_types::defaults(),
         };
         assert_eq!(
             file_name(&[named("{account} {1}")], &post_subject, None).as_deref(),
@@ -2299,6 +2515,7 @@ mod tests {
         let subject = RuleSubject {
             video: &tweet,
             preset: None,
+            file_types: file_types::defaults(),
         };
         let folder = |picked| destination(&rules, &subject, picked, Path::new(DOWNLOADS));
         let by_rule = |folder: &str, number| Destination {
@@ -2386,6 +2603,7 @@ mod tests {
             RuleSubject {
                 video,
                 preset: None,
+                file_types: file_types::defaults(),
             }
         }
         let folder = |video: &VideoInfo, picked: Option<&str>| {
@@ -2479,6 +2697,7 @@ mod tests {
         let subject = RuleSubject {
             video: &video,
             preset: None,
+            file_types: file_types::defaults(),
         };
         let mismatch = |picked| {
             destination(&rules, &subject, Some(picked), Path::new(DOWNLOADS)).picked_mismatch
@@ -2582,6 +2801,7 @@ mod tests {
         let subject = RuleSubject {
             video: &video,
             preset: None,
+            file_types: file_types::defaults(),
         };
         assert!(either.matches(&subject));
         let neither = FolderRule {
@@ -2615,6 +2835,7 @@ mod tests {
         let subject = RuleSubject {
             video: &video,
             preset: None,
+            file_types: file_types::defaults(),
         };
         let site = |name: &str| condition(RuleField::Site, RuleOperator::Is, name);
         let title = |text: &str| condition(RuleField::Title, RuleOperator::Contains, text);
@@ -2671,11 +2892,13 @@ mod tests {
         );
         assert!(!both.matches(&RuleSubject {
             video: &video,
-            preset: None
+            preset: None,
+            file_types: file_types::defaults(),
         }));
         assert!(rule(Vec::new(), r"D:\All").matches(&RuleSubject {
             video: &video,
-            preset: None
+            preset: None,
+            file_types: file_types::defaults(),
         }));
     }
 
@@ -2739,7 +2962,11 @@ mod tests {
     fn folder_on(rules: &[FolderRule], video: &VideoInfo, preset: Option<&Preset>) -> String {
         destination_on(
             rules,
-            &RuleSubject { video, preset },
+            &RuleSubject {
+                video,
+                preset,
+                file_types: file_types::defaults(),
+            },
             None,
             Path::new(DOWNLOADS),
             "2026-11-06",
@@ -2773,10 +3000,10 @@ mod tests {
         let expected_title = "a_b".repeat(40).chars().take(80).collect::<String>();
         assert_eq!(
             folder_on(&rules, &tweet, None),
-            format!(r"D:\{expected_title}\1\Posts\Posts\Unknown\Unknown\Unknown\2026-11-06"),
-            "a post has no preset or, here, upload date, and a long title is cut"
+            format!(r"D:\{expected_title}\1\Images\Posts\Unknown\Unknown\Unknown\2026-11-06"),
+            "a post of images has no preset or, here, upload date, and a long title is cut"
         );
-        assert!(folder_on(&rules, &mega_file(), None).contains(r"\Files\Files\"));
+        assert!(folder_on(&rules, &mega_file(), None).contains(r"\Archives\Files\"));
     }
 
     #[test]
@@ -2787,6 +3014,7 @@ mod tests {
         let subject = RuleSubject {
             video: &post,
             preset: None,
+            file_types: file_types::defaults(),
         };
         assert!(condition(RuleField::Uploader, RuleOperator::Is, "NatGeo").matches(&subject));
         assert!(
@@ -2819,6 +3047,7 @@ mod tests {
         let subject = RuleSubject {
             video: &video,
             preset: None,
+            file_types: file_types::defaults(),
         };
         let matches = |field, pattern| condition(field, RuleOperator::Matches, pattern);
         assert!(matches(RuleField::Title, r"^me AT\s").matches(&subject));
@@ -2828,7 +3057,8 @@ mod tests {
         assert!(
             matches(RuleField::Site, "^x$").matches(&RuleSubject {
                 video: &tweet(),
-                preset: None
+                preset: None,
+                file_types: file_types::defaults(),
             }),
             "any of the site's names"
         );
@@ -2838,6 +3068,7 @@ mod tests {
         let nobody = RuleSubject {
             video: &nobody,
             preset: None,
+            file_types: file_types::defaults(),
         };
         assert!(!matches(RuleField::Uploader, ".*").matches(&nobody));
         assert!(condition(RuleField::Uploader, RuleOperator::DoesNotMatch, "a").matches(&nobody));
@@ -2913,7 +3144,7 @@ mod tests {
             (r"{site}\{preset}", r"D:\Tsundoku\MEGA"),
             (
                 r"{site}\{kind}\{added}",
-                r"D:\Tsundoku\MEGA\Files\2026-11-06",
+                r"D:\Tsundoku\MEGA\Archives\2026-11-06",
             ),
             (r"{site}\{other}\{account}", r"D:\Tsundoku\MEGA\{other}"),
         ] {
@@ -2990,6 +3221,7 @@ mod tests {
         let shared_subject = RuleSubject {
             video: &shared,
             preset: None,
+            file_types: file_types::defaults(),
         };
         assert_eq!(
             file_name(&[named("{account} - {1}")], &shared_subject, None).as_deref(),
@@ -3022,6 +3254,7 @@ mod tests {
         let post_subject = RuleSubject {
             video: &post,
             preset: None,
+            file_types: file_types::defaults(),
         };
         assert_eq!(
             file_name(&[named("{account}_{post} {number}")], &post_subject, None).as_deref(),
@@ -3050,6 +3283,7 @@ mod tests {
                         ..tweet()
                     },
                     preset: None,
+                    file_types: file_types::defaults(),
                 },
                 None
             )
@@ -3081,7 +3315,7 @@ mod tests {
         let rules = vec![
             catch_all_rule(),
             rule(
-                vec![condition(RuleField::Kind, RuleOperator::Is, "post")],
+                vec![condition(RuleField::Source, RuleOperator::Is, "post")],
                 r"D:\Posts",
             ),
         ];
@@ -3240,6 +3474,7 @@ mod tests {
         let subject = RuleSubject {
             video: &track,
             preset: Some(&audio),
+            file_types: file_types::defaults(),
         };
         let right_away = |on: bool, conditions: Vec<RuleCondition>| FolderRule {
             download_right_away: Some(on),
@@ -3263,6 +3498,7 @@ mod tests {
                 &RuleSubject {
                     video: &track,
                     preset: Some(&preset("best-video")),
+                    file_types: file_types::defaults(),
                 }
             ),
             Some(false)
@@ -3284,6 +3520,7 @@ mod tests {
         let subject = RuleSubject {
             video: &file,
             preset: None,
+            file_types: file_types::defaults(),
         };
         let unpacking = |unpack: RuleUnpacking, conditions: Vec<RuleCondition>| FolderRule {
             id: format!("{unpack:?}"),
@@ -3344,6 +3581,7 @@ mod tests {
         let subject = RuleSubject {
             video: &torrent,
             preset: None,
+            file_types: file_types::defaults(),
         };
         let seeding = |id: &str, seed: bool, conditions: Vec<RuleCondition>| FolderRule {
             id: id.to_owned(),
@@ -3416,11 +3654,13 @@ mod tests {
         assert_eq!(posts.folder, r"D:\Posts\{site}");
         assert!(posts.matches(&RuleSubject {
             video: &tweet(),
-            preset: None
+            preset: None,
+            file_types: file_types::defaults(),
         }));
         assert!(!posts.matches(&RuleSubject {
             video: &mega_file(),
-            preset: None
+            preset: None,
+            file_types: file_types::defaults(),
         }));
     }
 
@@ -3532,12 +3772,132 @@ mod tests {
     }
 
     #[test]
+    fn kind_conditions_from_before_file_types_become_kinds_and_sources() {
+        let joined = |field: RuleField,
+                      operator: RuleOperator,
+                      value: &str,
+                      join: ConditionJoin| RuleCondition {
+            join,
+            ..condition(field, operator, value)
+        };
+        let split = |conditions: Vec<RuleCondition>| {
+            rule(conditions, r"D:\X").with_kinds_split().conditions
+        };
+        use ConditionJoin::{All, Any};
+        use RuleField::{Kind, Site, Source};
+        use RuleOperator::{Is, IsNot};
+
+        assert_eq!(
+            split(vec![condition(Kind, Is, "video\naudio")]),
+            vec![condition(Kind, Is, "videos\naudio")],
+            "video and audio are kinds of files"
+        );
+        assert_eq!(
+            split(vec![condition(Kind, IsNot, "torrent\nfile")]),
+            vec![condition(Source, IsNot, "torrent\nfileHost")],
+            "torrents and file hosts are sources"
+        );
+        assert_eq!(
+            split(vec![
+                condition(Site, Is, "x"),
+                joined(Kind, Is, "video\npost", All),
+                joined(Site, Is, "y", Any),
+            ]),
+            vec![
+                condition(Site, Is, "x"),
+                joined(Kind, Is, "videos", All),
+                joined(Source, Is, "post", Any),
+                joined(Site, Is, "y", Any),
+            ],
+            "Is looks for either, so the two are ORed, in the same group"
+        );
+        assert_eq!(
+            split(vec![
+                joined(Kind, IsNot, "Video\nPost", All),
+                joined(Site, Is, "x", All),
+            ]),
+            vec![
+                joined(Kind, IsNot, "videos", All),
+                joined(Source, IsNot, "post", All),
+                joined(Site, Is, "x", All),
+            ],
+            "Is Not looks for neither, so the two are ANDed while nothing is ORed with it"
+        );
+        assert_eq!(
+            split(vec![
+                condition(Site, Is, "x"),
+                joined(Kind, IsNot, "video\npost", Any)
+            ]),
+            vec![condition(Site, Is, "x"), joined(Kind, IsNot, "videos", Any)],
+            "in an OR group, only its kind is kept"
+        );
+        let read_since = vec![
+            condition(Kind, Is, "videos\ncustom-1"),
+            condition(Source, Is, "post"),
+        ];
+        assert_eq!(
+            split(read_since.clone()),
+            read_since,
+            "a rule read since stays"
+        );
+    }
+
+    #[test]
+    fn kind_is_the_type_of_its_files_by_name_and_source_where_it_comes_from() {
+        let mut types = file_types::default_file_types();
+        types.insert(
+            0,
+            FileType {
+                id: "custom-1".to_owned(),
+                name: "Comics".to_owned(),
+                extensions: vec!["cbz".to_owned()],
+                decides_kind: true,
+            },
+        );
+        let types = file_types::tidied(types);
+        let mut comic = mega_file();
+        comic.title = "Issue 1.CBZ".to_owned();
+        let subject = RuleSubject {
+            video: &comic,
+            preset: None,
+            file_types: &types,
+        };
+        assert!(condition(RuleField::Kind, RuleOperator::Is, "custom-1").matches(&subject));
+        assert!(!condition(RuleField::Kind, RuleOperator::Is, "documents").matches(&subject));
+        let folder = destination_on(
+            &[rule(Vec::new(), r"{kind}\{source}\{preset}")],
+            &subject,
+            None,
+            Path::new(r"D:\Downloads"),
+            "2026-12-10",
+        )
+        .folder;
+        assert_eq!(folder, r"D:\Downloads\Comics\File Hosts\Files");
+        let video = video();
+        let best = preset("best-video");
+        let watched = RuleSubject {
+            video: &video,
+            preset: Some(&best),
+            file_types: &types,
+        };
+        assert!(condition(RuleField::Source, RuleOperator::Is, "media").matches(&watched));
+        assert!(
+            rule(
+                vec![condition(RuleField::Source, RuleOperator::Is, "media")],
+                ""
+            )
+            .can_pick_preset(),
+            "the source doesn't depend on the preset"
+        );
+    }
+
+    #[test]
     fn the_posts_rule_becomes_the_catch_all() {
         let posts = FolderRule {
             id: "posts".to_owned(),
             enabled: false,
             ..rule(
-                vec![condition(RuleField::Kind, RuleOperator::Is, "post")],
+                vec![condition(RuleField::Source, RuleOperator::Is, "post")],
                 r"D:\Hydrus\{site}",
             )
         };
@@ -3671,6 +4031,7 @@ mod tests {
         let subject = RuleSubject {
             video: &zoo,
             preset: None,
+            file_types: file_types::defaults(),
         };
         let matches =
             |field, operator, value: &str| condition(field, operator, value).matches(&subject);
@@ -3722,10 +4083,13 @@ mod tests {
         let with_preset = RuleSubject {
             video: &zoo,
             preset: Some(&best),
+            file_types: file_types::defaults(),
         };
-        assert!(condition(RuleField::Kind, RuleOperator::Is, "audio\nvideo").matches(&with_preset));
         assert!(
-            !condition(RuleField::Kind, RuleOperator::IsNot, "audio\nvideo").matches(&with_preset)
+            condition(RuleField::Kind, RuleOperator::Is, "audio\nvideos").matches(&with_preset)
+        );
+        assert!(
+            !condition(RuleField::Kind, RuleOperator::IsNot, "audio\nvideos").matches(&with_preset)
         );
         assert!(
             condition(RuleField::Preset, RuleOperator::Is, "audio-mp3\nbest-video")
@@ -3780,6 +4144,7 @@ mod tests {
         let subject = RuleSubject {
             video: &tagged,
             preset: None,
+            file_types: file_types::defaults(),
         };
         let contains = condition(
             RuleField::Tags,
@@ -3809,6 +4174,7 @@ mod tests {
         let subject = RuleSubject {
             video: &tagged,
             preset: None,
+            file_types: file_types::defaults(),
         };
         let has = |list: &str| condition(RuleField::Tags, RuleOperator::Is, list);
         assert!(
@@ -3829,6 +4195,7 @@ mod tests {
         let bare = RuleSubject {
             video: &untagged,
             preset: None,
+            file_types: file_types::defaults(),
         };
         assert!(
             !has("zoo").matches(&bare),
@@ -3932,6 +4299,7 @@ mod tests {
         let subject = RuleSubject {
             video: &post,
             preset: None,
+            file_types: file_types::defaults(),
         };
         let named = FolderRule {
             file_name: "{tag} {tags} {post} {number}".to_owned(),

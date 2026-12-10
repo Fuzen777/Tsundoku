@@ -165,9 +165,11 @@ pub fn rule_download_right_away(
     preset_id: Option<String>,
 ) -> Option<RightAwayRule> {
     let preset = preset_id.and_then(|id| presets.get(&id));
+    let file_types = manager.file_types();
     let subject = RuleSubject {
         video: &video,
         preset: preset.as_ref(),
+        file_types: &file_types,
     };
     rules::right_away_rule(&manager.list(), &subject)
 }
@@ -183,9 +185,11 @@ pub fn rule_unpacking(
     rule_id: Option<String>,
 ) -> Option<UnpackingRule> {
     let preset = preset_id.and_then(|id| presets.get(&id));
+    let file_types = manager.file_types();
     let subject = RuleSubject {
         video: &video,
         preset: preset.as_ref(),
+        file_types: &file_types,
     };
     rules::unpacking_rule(&manager.list(), &subject, rule_id.as_deref())
 }

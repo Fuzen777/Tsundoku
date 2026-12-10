@@ -16,16 +16,9 @@ import type { TrackerAnswer } from "./bindings/TrackerAnswer"
 import type { StatusTone } from "./components/StatusMessage"
 import { formatBytes, formatContents, formatDuration, formatSpeed, joinDetails } from "./format"
 import { describeHold } from "./holds"
-import {
-  fileTypeOf,
-  folderCount,
-  isDiscImage,
-  sharedPickSummary,
-  typeTotals,
-  type CountedFile,
-  type FileType,
-  type TypeTotal,
-} from "./sharedFiles"
+import type { FileType } from "./bindings/FileType"
+import { contentType } from "./fileTypes"
+import { folderCount, sharedPickSummary, typeTotals, type CountedFile, type TypeTotal } from "./sharedFiles"
 import { strings } from "./strings"
 
 /** How much of an info hash names a magnet link that has no name. */
@@ -230,40 +223,13 @@ export function torrentHold(torrent: Torrent): string | null {
   return torrent.state === "waiting" && hold ? describeHold(hold) : null
 }
 
-/** What a torrent's tile says it holds: the type of most of its files picked, by size; a disc image (which the file
- * types count as Other); or Mixed when no type holds most of it. */
-export type TorrentKind = FileType | "discImages" | "mixed"
-
-/** The share of its size one type needs for its tile to show that type rather than Mixed. */
-const MOSTLY = 0.6
-
-/** What a torrent holds, by its files picked (all of them while none is), or by its name for a torrent of one file
- * (which lists none); null before its file list is read. */
-export function torrentKind(torrent: Torrent): TorrentKind | null {
+/** What a torrent holds, as a file type's ID (Settings → File Types), as the rules' Kind sees it (`contentType`): the
+ * type of most of its files picked, or Mixed; by its name for a torrent of one file (which lists none). Null before
+ * its file list is read. */
+export function torrentKind(torrent: Torrent, types: readonly FileType[]): string | null {
   const video = torrent.video
   if (!video) return null
-  const listed = video.sharedFiles ?? []
-  const files = listed.length > 0 ? listed : [{ path: torrent.name ?? video.title ?? "", size: 1, picked: true }]
-  const picked = files.some((file) => file.picked) ? files.filter((file) => file.picked) : files
-  const sizes = new Map<TorrentKind, number>()
-  let total = 0
-  for (const file of picked) {
-    const type = fileTypeOf(file.path)
-    const kind: TorrentKind = type === "other" && isDiscImage(file.path) ? "discImages" : type
-    // An empty file still counts, so a torrent of empty files has a type.
-    const size = Math.max(file.size, 1)
-    sizes.set(kind, (sizes.get(kind) ?? 0) + size)
-    total += size
-  }
-  let top: TorrentKind = "other"
-  let most = 0
-  for (const [kind, size] of sizes) {
-    if (size > most) {
-      top = kind
-      most = size
-    }
-  }
-  return most / total >= MOSTLY ? top : "mixed"
+  return contentType(types, { ...video, title: torrent.name ?? video.title }, null)
 }
 
 /** A stat its tone is about, tinted with it. */
@@ -538,6 +504,7 @@ export interface TorrentContentsSummary {
 export function torrentContentsSummary(
   torrent: Torrent,
   detailed: readonly TorrentFileProgress[] | null,
+  fileTypes: readonly FileType[],
 ): TorrentContentsSummary | null {
   const started = hasStarted(torrent)
   const listed = torrent.video?.sharedFiles ?? []
@@ -545,7 +512,7 @@ export function torrentContentsSummary(
     (started || listed.length === 0) && detailed && detailed.length > 0 ? detailed : listed
   if (files.length === 0) return null
   const text = strings.torrents.details
-  const types = typeTotals(files)
+  const types = typeTotals(files, fileTypes)
   const count = files.length
   const picked = files.filter((file) => file.picked).length
   const bytes = types.reduce((sum, type) => sum + type.bytes, 0)

@@ -11,11 +11,14 @@ use ts_rs::TS;
 use crate::atomic_file::write_atomically;
 use crate::data_folder;
 use crate::debug_log::DebugLogSettings;
+use crate::file_types::FileTypeList;
 use crate::history::{HistoryGroup, HistorySort};
 use crate::pause::Paused;
 use crate::post_names;
 use crate::presets::PresetsSettings;
-use crate::rules::{RulesSettings, catch_all_rule, posts_folder_rule, with_catch_all_first};
+use crate::rules::{
+    FolderRule, RulesSettings, catch_all_rule, posts_folder_rule, with_catch_all_first,
+};
 use crate::sites::{self, PacedSite};
 use crate::sync::lock;
 use crate::tools::ToolId;
@@ -30,6 +33,9 @@ pub struct Settings {
     pub presets: PresetsSettings,
     pub downloads: DownloadSettings,
     pub rules: RulesSettings,
+    /// Settings → File Types. A list from a newer version, which this one can't read, puts the defaults back.
+    #[serde(deserialize_with = "default_if_unreadable")]
+    pub file_types: FileTypeList,
     /// A choice from a newer version, which this one can't read, only resets the lists' arrangements.
     #[serde(deserialize_with = "default_if_unreadable")]
     pub lists: ListArrangements,
@@ -461,7 +467,11 @@ impl Settings {
             settings.rules.list.reverse();
             settings.rules.last_wins = true;
         }
-        settings.rules.list = with_catch_all_first(std::mem::take(&mut settings.rules.list));
+        settings.rules.list = with_catch_all_first(std::mem::take(&mut settings.rules.list))
+            .into_iter()
+            .map(FolderRule::with_kinds_split)
+            .collect();
+        settings.file_types = FileTypeList::read(std::mem::take(&mut settings.file_types.0));
         // Pixiv's pace as every paced site started before Pixiv could be read takes Pixiv's own, once: a copy that
         // ran this version or a later one keeps what's saved.
         if settings.downloads.pacing.pixiv == SitePace::default()
@@ -1668,7 +1678,6 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::FolderRule;
 
     fn store_in(folder: &tempfile::TempDir) -> SettingsStore {
         SettingsStore::open(folder.path().join("settings.json")).unwrap()
@@ -1678,6 +1687,38 @@ mod tests {
     fn starts_from_the_defaults_without_a_file() {
         let folder = tempfile::tempdir().unwrap();
         assert_eq!(store_in(&folder).get(), Settings::default());
+    }
+
+    #[test]
+    fn older_settings_get_the_file_types_and_their_kind_conditions_split() {
+        let read = Settings::from_json(
+            br#"{ "rules": { "lastWins": true, "list": [
+                { "id": "catch-all", "enabled": true, "conditions": [], "folder": "{site}" },
+                { "id": "rule-1", "enabled": true, "folder": "D:\\Posts",
+                  "conditions": [{ "field": "kind", "operator": "is", "value": "post" }] }
+            ] } }"#,
+        )
+        .unwrap();
+        assert_eq!(read.file_types.0, crate::file_types::default_file_types());
+        let condition = &read.rules.list[1].conditions[0];
+        assert_eq!(
+            (condition.field, condition.value.as_str()),
+            (crate::rules::RuleField::Source, "post")
+        );
+
+        let unreadable = Settings::from_json(br#"{ "fileTypes": [{ "id": 3 }] }"#).unwrap();
+        assert_eq!(unreadable.file_types, FileTypeList::default());
+        let without_other = Settings::from_json(
+            br#"{ "fileTypes": [{ "id": "videos", "name": "Clips", "extensions": ["MP4"] }] }"#,
+        )
+        .unwrap();
+        let ids: Vec<&str> = without_other
+            .file_types
+            .iter()
+            .map(|file_type| file_type.id.as_str())
+            .collect();
+        assert_eq!(ids, ["videos", "mixed", "other"]);
+        assert_eq!(without_other.file_types[0].extensions, ["mp4"]);
     }
 
     #[test]

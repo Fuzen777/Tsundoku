@@ -1,18 +1,17 @@
 import { describe, expect, it } from "vitest"
 import type { SharedFile } from "./bindings/SharedFile"
 import type { VideoInfo } from "./bindings/VideoInfo"
+import { DEFAULT_FILE_TYPES } from "./fileTypes"
 import { pickSummary } from "./postFiles"
 import { strings } from "./strings"
 import {
   allSized,
   defaultSharedPick,
-  fileTypeOf,
   filesByType,
   folderCount,
   folderPaths,
   folderState,
   galleryBlocks,
-  isDiscImage,
   matchingFiles,
   pickedBytes,
   pickState,
@@ -206,24 +205,6 @@ describe("sharedLeftOutMessage", () => {
 })
 
 describe("the type boxes", () => {
-  it("tells a file's type by its extension, in any case", () => {
-    expect(fileTypeOf("Show/S01E01.MKV")).toBe("videos")
-    expect(fileTypeOf("Album/01 Intro.flac")).toBe("audio")
-    expect(fileTypeOf("Art/cover.JPEG")).toBe("images")
-    expect(fileTypeOf("Show/S01E01.en.srt")).toBe("subtitles")
-    expect(fileTypeOf("Pack/readme.nfo")).toBe("documents")
-    expect(fileTypeOf("Pack/data.bin")).toBe("other")
-    expect(fileTypeOf("Pack/.hidden")).toBe("other")
-    expect(fileTypeOf("Pack/LICENSE")).toBe("other")
-  })
-
-  it("counts a split archive's parts as archives", () => {
-    expect(["set.rar", "set.r00", "set.r17", "set.part2.rar", "set.7z.001", "set.zip.002"].map(fileTypeOf)).toEqual(
-      Array(6).fill("archives"),
-    )
-    expect(fileTypeOf("Season 1/r2d2.mp4")).toBe("videos")
-  })
-
   it("groups the files in scope by type, in the boxes' order, leaving out the types with none", () => {
     const mixed = [
       file("Mixed/b.png"),
@@ -232,12 +213,14 @@ describe("the type boxes", () => {
       file("Mixed/d.mkv"),
       file("Mixed/e.jpg"),
     ]
-    expect(filesByType(mixed, [0, 1, 2, 3, 4])).toEqual([
+    const byType = (scope: number[]) =>
+      filesByType(mixed, scope, DEFAULT_FILE_TYPES).map(({ type, files }) => ({ type: type.id, files }))
+    expect(byType([0, 1, 2, 3, 4])).toEqual([
       { type: "videos", files: [1, 3] },
       { type: "images", files: [0, 4] },
       { type: "subtitles", files: [2] },
     ])
-    expect(filesByType(mixed, [1, 3])).toEqual([{ type: "videos", files: [1, 3] }])
+    expect(byType([1, 3])).toEqual([{ type: "videos", files: [1, 3] }])
   })
 
   it("says whether a type's files are all ticked, some, or none", () => {
@@ -273,27 +256,21 @@ describe("the contents' summary", () => {
       { path: "Show/E02.srt", size: 3, picked: true, done: 0 },
       { path: "Show/info.nfo", size: 1, picked: false, done: null },
     ]
-    expect(typeTotals(files)).toEqual([
+    expect(typeTotals(files, DEFAULT_FILE_TYPES).map((total) => ({ ...total, type: total.type.id }))).toEqual([
       { type: "videos", files: 2, picked: 1, bytes: 1500, pickedBytes: 700, doneBytes: 350 },
-      { type: "subtitles", files: 2, picked: 2, bytes: 5, pickedBytes: 5, doneBytes: 2 },
       { type: "documents", files: 1, picked: 0, bytes: 1, pickedBytes: 0, doneBytes: 0 },
+      { type: "subtitles", files: 2, picked: 2, bytes: 5, pickedBytes: 5, doneBytes: 2 },
     ])
   })
 
   it("doesn't say how much is downloaded while a file picked doesn't", () => {
-    expect(typeTotals([{ path: "a.mkv", size: 5, picked: true, done: null }])[0].doneBytes).toBeNull()
-    expect(typeTotals([{ path: "a.mkv", size: 5, picked: true }])[0].doneBytes).toBeNull()
+    expect(typeTotals([{ path: "a.mkv", size: 5, picked: true, done: null }], DEFAULT_FILE_TYPES)[0].doneBytes).toBeNull()
+    expect(typeTotals([{ path: "a.mkv", size: 5, picked: true }], DEFAULT_FILE_TYPES)[0].doneBytes).toBeNull()
   })
 
   it("counts the folders under the one every file is in", () => {
     expect(folderCount(pack)).toBe(3)
     expect(folderCount([file("Album/1.flac"), file("Album/2.flac")])).toBe(0)
     expect(folderCount([file("one.iso")])).toBe(0)
-  })
-
-  it("tells disc images by their extension", () => {
-    expect(isDiscImage("Game/setup.ISO")).toBe(true)
-    expect(isDiscImage("Game/disc.cue")).toBe(true)
-    expect(isDiscImage("Game/readme.txt")).toBe(false)
   })
 })

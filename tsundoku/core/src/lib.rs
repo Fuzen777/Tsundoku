@@ -22,6 +22,7 @@ pub mod debug_log;
 pub mod downloads;
 pub mod epub;
 pub mod fanbox_account;
+pub mod file_types;
 pub mod first_run;
 pub mod found_links;
 pub mod gallery;

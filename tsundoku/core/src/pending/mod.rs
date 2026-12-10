@@ -1019,6 +1019,7 @@ impl PendingLinks {
         let subject = RuleSubject {
             video,
             preset: preset.as_ref(),
+            file_types: &settings.file_types,
         };
         rules::download_right_away(&settings.rules.list, &subject)
             .unwrap_or(settings.adding.download_right_away)

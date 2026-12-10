@@ -22,7 +22,7 @@ import { TagInput, type TagChoice } from "../../components/TagInput"
 import { Tooltip } from "../../components/Tooltip"
 import { classes } from "../../components/styles"
 import type { ErrorDescription } from "../../errors"
-import { useDownloadOptions, useRuleSuggestions, useSupportedSites } from "../../queries"
+import { useDownloadOptions, useFileTypes, useRuleSuggestions, useSupportedSites } from "../../queries"
 import { strings } from "../../strings"
 import type { RuleEditorTab, RuleSaveStatus } from "./ruleEditing"
 import {
@@ -34,6 +34,8 @@ import {
   canPickPreset,
   capturedGroups,
   fieldSuggestions,
+  isPicked,
+  withRemovedTypes,
   hasCase,
   looksForTags,
   mindsCase,
@@ -118,7 +120,9 @@ export function RuleEditor({
   const { data: supportedSites } = useSupportedSites()
   const { data: knownValues } = useRuleSuggestions()
   const siteNames = supportedSites?.sites.map((site) => site.name) ?? []
-  const suggestionsFor = (field: RuleField) => fieldSuggestions(field, knownValues, siteNames, presets)
+  const fileTypes = useFileTypes()
+  const suggestionsFor = (condition: RuleCondition) =>
+    withRemovedTypes(fieldSuggestions(condition.field, knownValues, siteNames, presets, fileTypes), condition)
   const folderInput = useRef<HTMLInputElement>(null)
   const { data: downloadOptions } = useDownloadOptions()
   const settingsPostName = downloadOptions?.postFileName.trim() || DEFAULT_POST_FILE_NAME
@@ -187,7 +191,7 @@ export function RuleEditor({
                     key={index}
                     condition={condition}
                     first={index === 0}
-                    suggestions={suggestionsFor(condition.field)}
+                    suggestions={suggestionsFor(condition)}
                     defaultPresetId={defaultPresetId}
                     onChange={(changed) => setCondition(index, changed)}
                     onRemove={() => update({ conditions: draft.conditions.filter((_, at) => at !== index) })}
@@ -380,7 +384,7 @@ interface ConditionRowProps {
   condition: RuleCondition
   /** The first condition has no AND or OR before it. */
   first: boolean
-  /** The values its field offers (`fieldSuggestions`); for a kind or a preset, the only ones it takes. */
+  /** The values its field offers (`fieldSuggestions`); for a kind, a source or a preset, the only ones it takes. */
   suggestions: readonly TagChoice[]
   defaultPresetId: string
   onChange: (condition: RuleCondition) => void
@@ -456,7 +460,7 @@ function ConditionRow({ condition, first, suggestions, defaultPresetId, onChange
           placeholder={valuesPlaceholder(field)}
           removeLabel={text.removeTag}
           suggestions={suggestions}
-          onlySuggestions={field === "kind" || field === "preset"}
+          onlySuggestions={isPicked(field)}
           splitOnComma
           onChange={(values) => setValue(values.join("\n"))}
         />

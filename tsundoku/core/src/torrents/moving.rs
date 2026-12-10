@@ -430,11 +430,13 @@ impl Torrents {
         let Some(video) = video_of(entry) else {
             return true;
         };
+        let settings = self.settings.get();
         rules::seeding_rule(
-            &self.settings.get().rules.list,
+            &settings.rules.list,
             &RuleSubject {
                 video: &video,
                 preset: None,
+                file_types: &settings.file_types,
             },
             entry.rule_id.as_deref(),
         )

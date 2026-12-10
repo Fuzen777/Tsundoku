@@ -733,9 +733,11 @@ impl WatchedSources {
         });
         let folder = source.folder.as_deref().map(|template| {
             let preset = preset_id.as_deref().and_then(|id| self.presets.get(id));
+            let file_types = self.settings.get().file_types;
             let subject = RuleSubject {
                 video,
                 preset: preset.as_ref(),
+                file_types: &file_types,
             };
             rules::filled_folder(template, &subject, download_folder)
                 .display()

@@ -22,6 +22,7 @@ import { ArchivesSection } from "./settings/ArchivesSection"
 import { BackgroundSection } from "./settings/BackgroundSection"
 import { BrowserSection } from "./settings/BrowserSection"
 import { DebugLogRow } from "./settings/DebugLogRow"
+import { FileTypesSection } from "./settings/FileTypesSection"
 import { LibtorrentRow } from "./settings/LibtorrentRow"
 import { PasswordsSection } from "./settings/PasswordsSection"
 import { BackupRow } from "./settings/BackupRow"
@@ -79,6 +80,7 @@ const SECTION_CONTENTS: Record<SettingsSectionId, () => ReactNode> = {
   "settings-downloads": DownloadsSection,
   "settings-torrents": TorrentsSection,
   "settings-archives": ArchivesSection,
+  "settings-file-types": FileTypesSection,
   "settings-passwords": PasswordsSection,
   "settings-adding": AddingSection,
   "settings-browser": BrowserSection,

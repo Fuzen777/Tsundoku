@@ -1548,6 +1548,7 @@ impl Torrents {
             &RuleSubject {
                 video: &video,
                 preset: None,
+                file_types: &settings.file_types,
             },
         )
         .unwrap_or(settings.adding.download_right_away)
@@ -1578,6 +1579,7 @@ impl Torrents {
             &RuleSubject {
                 video,
                 preset: None,
+                file_types: &settings.file_types,
             },
             picked,
             &settings.downloads.resolved_folder(),

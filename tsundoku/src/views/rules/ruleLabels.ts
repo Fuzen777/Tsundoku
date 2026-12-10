@@ -1,5 +1,7 @@
 import { describeUnpacking } from "../../archives"
 import type { DownloadKind } from "../../bindings/DownloadKind"
+import type { DownloadSource } from "../../bindings/DownloadSource"
+import type { FileType } from "../../bindings/FileType"
 import type { FolderRule } from "../../bindings/FolderRule"
 import type { Preset } from "../../bindings/Preset"
 import type { RuleCondition } from "../../bindings/RuleCondition"
@@ -7,6 +9,7 @@ import type { RuleField } from "../../bindings/RuleField"
 import type { RuleOperator } from "../../bindings/RuleOperator"
 import type { RuleSuggestions } from "../../bindings/RuleSuggestions"
 import type { TagChoice } from "../../components/TagInput"
+import { DEFAULT_FILE_TYPES, findType } from "../../fileTypes"
 import { strings } from "../../strings"
 
 const text = strings.rules
@@ -28,6 +31,7 @@ export const FOLDER_PLACEHOLDERS = [
   "title",
   "id",
   "kind",
+  "source",
   "preset",
   "year",
   "month",
@@ -50,17 +54,26 @@ export const RULE_FIELDS: readonly RuleField[] = [
   "tracker",
   "size",
   "kind",
+  "source",
   "preset",
 ]
+/** What the history keeps a download as, for its Kind filter. */
 export const DOWNLOAD_KINDS: readonly DownloadKind[] = ["video", "audio", "post", "file", "torrent"]
+/** Where a download comes from, a Source condition's values (`DownloadSource`). */
+export const DOWNLOAD_SOURCES: readonly DownloadSource[] = ["media", "post", "fileHost", "torrent"]
 
-/** The comparisons that fit a field: a kind or a preset is picked from a list, so it's either equal or not; a size is
- * over or under one. Text can also be matched with a pattern. */
+/** The comparisons that fit a field: a kind, a source or a preset is picked from a list, so it's either equal or not; a
+ * size is over or under one. Text can also be matched with a pattern. */
 export function operatorsFor(field: RuleField): readonly RuleOperator[] {
   if (field === "size") return ["over", "under"]
-  return field === "kind" || field === "preset"
+  return isPicked(field)
     ? ["is", "isNot"]
     : ["is", "isNot", "contains", "doesNotContain", "matches", "doesNotMatch"]
+}
+
+/** Whether a field's values are picked from a list (a kind, a source, a preset) rather than typed. */
+export function isPicked(field: RuleField): boolean {
+  return field === "kind" || field === "source" || field === "preset"
 }
 
 /** The units a Size condition's value takes, 1024-based as sizes are shown (`formatBytes`, and `rules::size_limit` in
@@ -105,13 +118,14 @@ export function takesTagList({ field, operator }: Pick<RuleCondition, "field" | 
 }
 
 /** What a condition on `field` offers as values: the history's sites, then every supported one; the history's
- * uploaders; the torrents' names and their trackers' sites (`known`, from the core's `rules::suggestions`); each kind
- * and each preset. A link or a tag offers none. */
+ * uploaders; the torrents' names and their trackers' sites (`known`, from the core's `rules::suggestions`); each file
+ * type (Settings → File Types), each source and each preset. A link or a tag offers none. */
 export function fieldSuggestions(
   field: RuleField,
   known: RuleSuggestions | undefined,
   supportedSites: readonly string[],
   presets: readonly Preset[],
+  fileTypes: readonly FileType[] = DEFAULT_FILE_TYPES,
 ): TagChoice[] {
   const asChoices = (values: readonly string[]) => {
     const seen = new Set<string>()
@@ -132,7 +146,9 @@ export function fieldSuggestions(
     case "tracker":
       return asChoices(known?.trackers ?? [])
     case "kind":
-      return DOWNLOAD_KINDS.map((kind) => ({ value: kind, label: text.kinds[kind] }))
+      return fileTypes.map((type) => ({ value: type.id, label: type.name }))
+    case "source":
+      return DOWNLOAD_SOURCES.map((source) => ({ value: source, label: text.sources[source] }))
     case "preset":
       return presets.map((preset) => ({ value: preset.id, label: preset.name }))
     case "link":
@@ -140,6 +156,14 @@ export function fieldSuggestions(
     case "size":
       return []
   }
+}
+
+/** A Kind condition's choices with each of its values whose type was removed since, as Removed Type, so it shows by
+ * that rather than its ID. */
+export function withRemovedTypes(choices: readonly TagChoice[], condition: RuleCondition): TagChoice[] {
+  if (condition.field !== "kind") return [...choices]
+  const removed = tagList(condition.value).filter((id) => !choices.some((choice) => choice.value === id))
+  return [...choices, ...removed.map((id) => ({ value: id, label: text.removedType }))]
 }
 
 /** A condition's list, one value a line, as `components/TagInput.tsx` takes it. */
@@ -198,7 +222,9 @@ function countGroups(pattern: string): number {
 export function newCondition(field: RuleField, defaultPresetId: string): RuleCondition {
   switch (field) {
     case "kind":
-      return { field, operator: "is", value: "video", caseSensitive: false, join: "all" }
+      return { field, operator: "is", value: "videos", caseSensitive: false, join: "all" }
+    case "source":
+      return { field, operator: "is", value: "media", caseSensitive: false, join: "all" }
     case "preset":
       return { field, operator: "is", value: defaultPresetId, caseSensitive: false, join: "all" }
     case "title":
@@ -282,9 +308,13 @@ export function describeActions(rule: FolderRule, presets: readonly Preset[]): s
 
 /** A rule's conditions as a sentence, each after the AND or OR that joins it to the one before: "When the site is
  * Instagram AND the uploader is “natgeo”". */
-export function describeConditions(conditions: readonly RuleCondition[], presets: readonly Preset[]): string {
+export function describeConditions(
+  conditions: readonly RuleCondition[],
+  presets: readonly Preset[],
+  fileTypes: readonly FileType[] = DEFAULT_FILE_TYPES,
+): string {
   if (conditions.length === 0) return text.sentence.every
-  return text.sentence.when(joinedConditions(conditions, presets))
+  return text.sentence.when(joinedConditions(conditions, presets, fileTypes))
 }
 
 /** A manual rule's conditions, which don't decide when it applies: "Conditions: the title matches “(RJ\d+)”", or
@@ -292,22 +322,27 @@ export function describeConditions(conditions: readonly RuleCondition[], presets
 export function describeManualConditions(
   conditions: readonly RuleCondition[],
   presets: readonly Preset[],
+  fileTypes: readonly FileType[] = DEFAULT_FILE_TYPES,
 ): string | null {
-  return conditions.length === 0 ? null : text.sentence.manual(joinedConditions(conditions, presets))
+  return conditions.length === 0 ? null : text.sentence.manual(joinedConditions(conditions, presets, fileTypes))
 }
 
-function joinedConditions(conditions: readonly RuleCondition[], presets: readonly Preset[]): string {
+function joinedConditions(
+  conditions: readonly RuleCondition[],
+  presets: readonly Preset[],
+  fileTypes: readonly FileType[],
+): string {
   return conditions
     .map((condition, index) =>
       index === 0
-        ? describeCondition(condition, presets)
-        : `${text.join[condition.join]} ${describeCondition(condition, presets)}`,
+        ? describeCondition(condition, presets, fileTypes)
+        : `${text.join[condition.join]} ${describeCondition(condition, presets, fileTypes)}`,
     )
     .join(" ")
 }
 
-function describeCondition(condition: RuleCondition, presets: readonly Preset[]): string {
-  const described = describeComparison(condition, presets)
+function describeCondition(condition: RuleCondition, presets: readonly Preset[], fileTypes: readonly FileType[]): string {
+  const described = describeComparison(condition, presets, fileTypes)
   return mindsCase(condition) ? `${described} ${text.sentence.matchingCase}` : described
 }
 
@@ -317,12 +352,16 @@ export function mindsCase({ field, caseSensitive }: RuleCondition): boolean {
   return caseSensitive && hasCase(field)
 }
 
-/** Whether a field's values have letter case: not a kind or a preset, picked from a list, nor a size. */
+/** Whether a field's values have letter case: not a kind, a source or a preset, picked from a list, nor a size. */
 export function hasCase(field: RuleField): boolean {
-  return field !== "kind" && field !== "preset" && field !== "size"
+  return !isPicked(field) && field !== "size"
 }
 
-function describeComparison({ field, operator, value }: RuleCondition, presets: readonly Preset[]): string {
+function describeComparison(
+  { field, operator, value }: RuleCondition,
+  presets: readonly Preset[],
+  fileTypes: readonly FileType[],
+): string {
   const sentence = text.sentence
   // A size's comparisons are its own; Over or Under on another field, which only a settings.json edited by hand can
   // hold, reads as one too.
@@ -333,9 +372,13 @@ function describeComparison({ field, operator, value }: RuleCondition, presets: 
   // Several values read as alternatives: "the site is X, Bluesky or Tumblr", "the title doesn't contain “cat” or
   // “dog”" (neither).
   const listed = takesTagList({ field, operator }) ? tagList(value) : [value.trim()]
+  const isNot = operator === "isNot" || operator === "doesNotContain"
   if (field === "kind") {
-    const kinds = listed.map((kind) => (isDownloadKind(kind) ? sentence.kinds[kind] : kind))
-    return sentence.kind(operator === "isNot" || operator === "doesNotContain", sentence.anyOf(kinds))
+    return sentence.kind(isNot, sentence.anyOf(listed.map((id) => kindLabel(id, fileTypes))))
+  }
+  if (field === "source") {
+    const sources = listed.map((source) => (isDownloadSource(source) ? sentence.sources[source] : source))
+    return sentence.source(isNot, sentence.anyOf(sources))
   }
   if (field === "tracker") {
     return `${sentence.trackerOperators[operator]} ${sentence.anyOf(listed.map(sentence.quoted))}`
@@ -356,8 +399,13 @@ function describeComparison({ field, operator, value }: RuleCondition, presets: 
   return `${sentence.fields[field]} ${sentence.operators[operator]} ${sentence.anyOf(shown)}`
 }
 
-function isDownloadKind(value: string): value is DownloadKind {
-  return (DOWNLOAD_KINDS as readonly string[]).includes(value)
+function isDownloadSource(value: string): value is DownloadSource {
+  return (DOWNLOAD_SOURCES as readonly string[]).includes(value)
+}
+
+/** A Kind condition's value by its file type's name, or Removed Type for a type removed since. */
+export function kindLabel(id: string, fileTypes: readonly FileType[]): string {
+  return findType(fileTypes, id)?.name ?? text.removedType
 }
 
 /** A rule's folder as it will be used: inside the download folder unless it's a full path ("D:\…" or "\\server\…"). */

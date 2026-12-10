@@ -75,17 +75,10 @@ export const strings = {
     selectShown: "Select the Files Shown",
     filter: "Filter Files",
     noMatches: "No files match.",
-    /** The boxes over a list holding several types of file (`FILE_TYPES`), each ticking or unticking every file of its
-     * type: those shown, while filtering. */
+    /** The boxes over a list holding several types of file (Settings → File Types, named by each type's name), each
+     * ticking or unticking every file of its type: those shown, while filtering. */
     types: {
       label: "File Types",
-      videos: "Videos",
-      audio: "Audio",
-      images: "Images",
-      subtitles: "Subtitles",
-      archives: "Archives",
-      documents: "Documents",
-      other: "Other",
     },
     folderContents: (count: number, size: string) => `${count} ${count === 1 ? "file" : "files"} · ${size}`,
     expand: (folder: string) => `Expand ${folder}`,
@@ -517,18 +510,6 @@ export const strings = {
     pieces: "Its pieces: downloaded, missing, and in red those no peer connected has",
     /** Rings, as a chip: the time left. */
     timeLeftChip: (time: string) => `${time} left`,
-    /** What a torrent's tile says it holds (`TorrentKind`), as its hover text. */
-    kinds: {
-      videos: "Videos",
-      audio: "Audio",
-      images: "Images",
-      subtitles: "Subtitles",
-      archives: "Archives",
-      documents: "Documents",
-      other: "Other Files",
-      discImages: "Disc Image",
-      mixed: "Mixed Files",
-    },
     /** While its files move into its folder: where. */
     movingTo: (folder: string) => `to ${folder}`,
     /** How far a torrent's files picked are downloaded: "1.2 GB of 2.9 GB". */
@@ -1611,6 +1592,41 @@ export const strings = {
       storage: "Couldn't save the presets.",
     },
   },
+  /** Settings → File Types (FileTypesSection.tsx): the kinds of file told apart by their extensions. */
+  fileTypes: {
+    intro:
+      "Each type lists the extensions of its files. They name what a download holds: {kind} in a rule's folder, the rules' Kind condition, a torrent's tile and the boxes over a list of files. An extension belongs to one type.",
+    name: "Name",
+    extensions: "Extensions",
+    extensionsPlaceholder: "Add an Extension",
+    removeExtension: (extension: string) => `Remove ${extension}`,
+    /** Shown when an extension added to a type was another's. */
+    moved: (extension: string, from: string, to: string) => `${extension} moved from ${from} to ${to}.`,
+    decidesKind: "Decides the Kind",
+    decidesKindHint: "Off for files that come with others, such as subtitles with a video: they don't make a download Mixed.",
+    splitParts: "Split archives' parts, such as .001 and .r00, count too.",
+    mixedHint: "A download of several files, none of whose types holds at least half of them.",
+    otherHint: "A file whose extension no type lists.",
+    addType: "Add Type",
+    newTypeName: "New Type",
+    removeType: (name: string) => `Remove ${name}`,
+    moveUp: (name: string) => `Move ${name} Up`,
+    moveDown: (name: string) => `Move ${name} Down`,
+    resetToDefaults: "Reset to Defaults",
+    resetTitle: "Reset File Types?",
+    resetMessage:
+      "Put the file types every install starts with back? Types you added, and your changes to names and extensions, are lost. Rules checking a removed type stop matching.",
+    resetConfirm: "Reset File Types",
+    saved: "Saved.",
+    savedHint: "Changes save as you make them.",
+    removed: (name: string) => `${name} was removed.`,
+    undo: "Undo",
+    cancel: "Cancel",
+    errors: {
+      emptyName: (number: number) => `File type ${number} needs a name.`,
+      storage: "Couldn't save the file types.",
+    },
+  },
   rules: {
     intro:
       "Rules pick where downloads go, the preset videos start with, whether copied links download right away, and how archives are unpacked. For each, the last rule that matches and picks it decides, so a rule overrides those above it. A preset with a folder of its own comes before the first rule, which takes everything else.",
@@ -1622,6 +1638,7 @@ export const strings = {
         "Conditions joined by OR are alternatives, of which one must match; AND joins those, and each must. So “site is X OR site is Bluesky AND title contains cat” takes a cat from either site. A rule without conditions matches every download.",
         "Is, Is Not, Contains and Doesn't Contain take several values: type each, then Enter or a comma, or pick one of those offered, from your history and the torrents in Torrents. Is matches when any of them does, Is Not when none does; Contains when the text holds any of them, Doesn't Contain when it holds none.",
         "Text is compared ignoring case and the spaces around it, unless Match Case is on. Matches takes one regular expression, found anywhere in the text; what it captures in parentheses can go in the folder and the file name as {1}, {2} and so on.",
+        "Kind is what a download holds, by Settings → File Types: the type holding at least half of its files picked (by size when it's known, else by count), Subtitles left out, or Mixed when none does. A video's is its preset's file, such as Videos for MKV and Audio for MP3. Source is where it comes from: a video site, a post, a file host or a torrent.",
         "Size is what a download takes, counted as Windows counts it (1 GB is 1024 MB): the files ticked of a torrent, once its file list is read, or of a shared folder; for a video, yt-dlp's estimate for the preset it starts as. A download whose size isn't known, such as a post, a video whose site gives none or one read before Tsundoku last started, matches neither Is Over nor Is Under, so the rules above decide for it.",
       ],
       saveIn: (downloadFolder: string) => [
@@ -1665,7 +1682,7 @@ export const strings = {
     moveToAutomatic: "Move to Automatic Rules",
     emptyTitle: "No Rules",
     emptyBody:
-      "Add a rule to pick the folder, the preset, Download Right Away or unpacking for downloads by site, uploader, title, link, tags, tracker, size, kind or preset.",
+      "Add a rule to pick the folder, the preset, Download Right Away or unpacking for downloads by site, uploader, title, link, tags, tracker, size, kind, source or preset.",
     otherwise: (folder: string) => `The download folder is ${folder}.`,
     changeDownloadFolder: "Change Download Folder",
     tester: {
@@ -1757,7 +1774,8 @@ export const strings = {
       playlist: "The playlist, channel or account you picked it from, or No Playlist.",
       title: "The download's title, or a shared file or folder's name, cut to 80 characters.",
       id: "The ID its site gives it, such as jNQXAC9IVRw.",
-      kind: "Videos, Audio, Posts, Files or Torrents.",
+      kind: "What it holds, by Settings → File Types: Videos, Images, Archives, Mixed and so on.",
+      source: "Where it comes from: Video Sites, Posts, File Hosts or Torrents.",
       preset: "The preset's name. Posts, shared files and torrents have none, so they get Posts, Files or Torrents.",
       year: "The year it was uploaded, such as 2026, or Unknown.",
       month: "The month it was uploaded, from 01 to 12, or Unknown.",
@@ -1817,6 +1835,7 @@ export const strings = {
       title: "Title",
       link: "Link",
       kind: "Kind",
+      source: "Source",
       preset: "Preset",
       tags: "Tags",
       tracker: "Tracker",
@@ -1834,6 +1853,7 @@ export const strings = {
       tracker: "Tracker's Site or Address",
       tagList: "Tags, Enter After Each",
       kind: "Add a Kind",
+      source: "Add a Source",
       preset: "Add a Preset",
       pattern: String.raw`Pattern, such as ^\[(.+?)\]`,
     },
@@ -1850,13 +1870,15 @@ export const strings = {
       over: "Is Over",
       under: "Is Under",
     },
-    kinds: {
-      video: "Video",
-      audio: "Audio",
-      post: "Post of Images",
-      file: "Shared File",
+    /** A Source condition's values, by where a download comes from (`DownloadSource`). */
+    sources: {
+      media: "Video Site",
+      post: "Post",
+      fileHost: "File Host",
       torrent: "Torrent",
     },
+    /** A Kind condition's file type that was removed from Settings → File Types since: it matches nothing. */
+    removedType: "Removed Type",
     sentence: {
       every: "Every download",
       matchingCase: "(matching case)",
@@ -1883,6 +1905,8 @@ export const strings = {
         under: "is under",
       },
       kind: (isNot: boolean, kind: string) => (isNot ? `it isn't ${kind}` : `it's ${kind}`),
+      source: (isNot: boolean, source: string) =>
+        isNot ? `it doesn't come from ${source}` : `it comes from ${source}`,
       /** A Tags condition: "it has the tag “cats”", "it has one of the tags “cats”, “dogs”". */
       hasTags: (tags: readonly string[], none: boolean) =>
         tags.length === 1
@@ -1903,11 +1927,10 @@ export const strings = {
         matches: "a tracker matches",
         doesNotMatch: "no tracker matches",
       },
-      kinds: {
-        video: "a video",
-        audio: "audio",
-        post: "a post of images",
-        file: "a shared file",
+      sources: {
+        media: "a video site",
+        post: "a post",
+        fileHost: "a file host",
         torrent: "a torrent",
       },
       quoted: (value: string) => `“${value}”`,
@@ -2374,6 +2397,7 @@ export const strings = {
     /** A ratio, a time or a limit that isn't a number above 0. */
     notANumberAboveZero: "Enter a number above 0.",
     archives: "Archives",
+    fileTypes: "File Types",
     unpackArchives: "Unpack Archives After Downloading",
     unpackArchivesHint:
       "Zip, 7z and rar archives, in one file or split into parts, are unpacked beside them. An archive split over several links is unpacked once its last part is downloaded. A rule can say otherwise for the downloads it matches, and a watched source for its own.",

@@ -91,11 +91,7 @@ impl Torrents {
             file_size: i64::try_from(picked.iter().map(|(_, _, size)| size).sum::<u64>()).ok(),
             format: None,
             downloaded_at: entry.finished_at.unwrap_or_else(seconds_since_epoch),
-            kind: RuleSubject {
-                video: &video,
-                preset: None,
-            }
-            .kind(),
+            kind: rules::download_kind(&video, None),
             share_paths: picked.iter().map(|(path, _, _)| path.clone()).collect(),
         };
         match self.history.record(&video, &download) {
@@ -161,6 +157,7 @@ impl Torrents {
             &RuleSubject {
                 video,
                 preset: None,
+                file_types: &settings.file_types,
             },
             rule_id.as_deref(),
         )

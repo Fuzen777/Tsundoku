@@ -45,6 +45,7 @@ export const SETTINGS_SECTIONS = [
   { id: "settings-downloads", title: strings.settings.downloads },
   { id: "settings-torrents", title: strings.settings.torrents },
   { id: "settings-archives", title: strings.settings.archives },
+  { id: "settings-file-types", title: strings.settings.fileTypes },
   { id: "settings-passwords", title: strings.settings.passwords },
   { id: "settings-adding", title: strings.settings.adding },
   { id: "settings-browser", title: strings.settings.browser.title },

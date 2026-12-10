@@ -9,6 +9,7 @@ mod check_window;
 mod click_n_load;
 mod debug_logs;
 mod downloads;
+mod file_types;
 mod history;
 mod libtorrent_release;
 mod pause;
@@ -41,6 +42,7 @@ use tsundoku_core::data_folder::{self, BuildKind, DataPaths};
 use tsundoku_core::database::Database;
 use tsundoku_core::debug_log::{self, Area, DebugLog};
 use tsundoku_core::downloads::{DownloadQueue, QueueServices, ToolRunner};
+use tsundoku_core::file_types::FileTypeManager;
 use tsundoku_core::history::History;
 use tsundoku_core::pending::{PendingLinks, PendingServices};
 use tsundoku_core::presets::PresetManager;
@@ -191,6 +193,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     );
     let presets = Arc::new(PresetManager::new(Arc::clone(&settings)));
     let rules = Arc::new(RuleManager::new(Arc::clone(&settings)));
+    let file_type_manager = Arc::new(FileTypeManager::new(Arc::clone(&settings)));
     let logs_folder = paths.logs_folder();
     let pictures_folder = paths.pictures_folder();
     let torrents_folder = paths.torrents_folder();
@@ -301,6 +304,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     app.manage(history);
     app.manage(presets);
     app.manage(rules);
+    app.manage(file_type_manager);
     app.manage(queue);
     // Fanbox's API, read from the sign-in window's session.
     accounts::start_fanbox(app.handle(), accounts_profile.clone());
@@ -530,6 +534,9 @@ pub fn run() {
             downloads::preset_arguments,
             downloads::folder_rules,
             downloads::save_folder_rules,
+            file_types::file_types,
+            file_types::save_file_types,
+            file_types::reset_file_types,
             downloads::download_destination,
             downloads::rule_preset,
             downloads::rule_download_right_away,

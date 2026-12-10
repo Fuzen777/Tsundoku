@@ -19,7 +19,14 @@ import { classes } from "../components/styles"
 import { describeRuleError, type ErrorDescription } from "../errors"
 import { joinDetails } from "../format"
 import { useAppActions } from "../navigation"
-import { refreshDestinations, useDefaultDownloadFolder, useDownloadOptions, useFolderRules, usePresets } from "../queries"
+import {
+  refreshDestinations,
+  useDefaultDownloadFolder,
+  useDownloadOptions,
+  useFileTypes,
+  useFolderRules,
+  usePresets,
+} from "../queries"
 import { strings } from "../strings"
 import { useOpenDownloadFolder } from "../useOpenDownloadFolder"
 import { RuleEditor } from "./rules/RuleEditor"
@@ -573,11 +580,12 @@ function RuleRow({
   onDelete,
 }: RuleRowProps) {
   const isCatchAll = rule.id === CATCH_ALL_RULE_ID
+  const fileTypes = useFileTypes()
   const sentence = isCatchAll
     ? text.sentence.everythingElse
     : rule.manual
-      ? describeManualConditions(rule.conditions, presets)
-      : describeConditions(rule.conditions, presets)
+      ? describeManualConditions(rule.conditions, presets, fileTypes)
+      : describeConditions(rule.conditions, presets, fileTypes)
   const actions = describeActions(rule, presets)
   const toggleItem: MenuItem = { label: rule.enabled ? text.turnOff : text.turnOn, onSelect: onToggle }
   const deleteItem: MenuItem = { label: text.delete, onSelect: onDelete, danger: true }

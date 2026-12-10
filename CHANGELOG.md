@@ -2,6 +2,17 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.99 · 2026-12-10
+
+### Added
+
+- **File Types**: Settings → File Types lists the kinds of file Tsundoku tells apart by their extensions: Videos, Images, Audio, Archives, Disc Images, Documents, Programs, Subtitles, Mixed and Other. Rename them, add or remove extensions (an extension added to one type moves there from the type that had it), add your own types, remove or reorder them, or Reset to Defaults. Changes save as you make them, and Saved. says so.
+- **Source in Rules**: a new Source condition and `{source}` placeholder say where a download comes from: Video Sites, Posts, File Hosts or Torrents.
+
+### Changed
+
+- **Kind Is What a Download Holds**: the rules' Kind and `{kind}` now name what a download holds, by your file types: the type of at least half of its files (by size when known), Subtitles left out, else Mixed. A post of images is Images, a torrent of videos Videos, an ISO Disc Images. Rules checking Kind post, file or torrent now check Source instead, with the same result, and `{kind}` in a folder takes its new meaning. Torrent tiles, their details and the boxes over a list of files follow your file types and their order.
+
 ## 0.2.98 · 2026-12-10
 
 ### Changed

@@ -2133,7 +2133,7 @@ fn download_right_away_starts_a_copied_or_sent_torrent_once_read() {
     // A rule's word wins over Settings': off for torrents.
     let mut no = FolderRule {
         conditions: vec![RuleCondition {
-            field: RuleField::Kind,
+            field: RuleField::Source,
             operator: RuleOperator::Is,
             value: "torrent".to_owned(),
             case_sensitive: false,

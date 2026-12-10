@@ -8,7 +8,7 @@ import type { Torrent } from "../bindings/Torrent"
 import type { TorrentFileProgress } from "../bindings/TorrentFileProgress"
 import { useCopy } from "../copyLink"
 import { describeDownloadError, type ErrorDescription } from "../errors"
-import { usePickerLayout, useTorrentDetails } from "../queries"
+import { useFileTypes, usePickerLayout, useTorrentDetails } from "../queries"
 import { useTorrentProgress } from "../queueEvents"
 import { sharedPickedOf, type ListedFile } from "../sharedFiles"
 import { strings } from "../strings"
@@ -58,7 +58,7 @@ export function TorrentFilesPicker({ torrent, startFullPage, onClose }: TorrentF
   const { data: details, error: detailsError } = useTorrentDetails(torrent.id, torrentStreams(torrent))
   const picking = picksFiles(torrent) ? torrent.video : null
   const title = torrentTitle(torrent)
-  const summary = torrentContentsSummary(torrent, details?.files ?? null)
+  const summary = torrentContentsSummary(torrent, details?.files ?? null, useFileTypes())
 
   // Escape leaves the full page.
   useEffect(() => {

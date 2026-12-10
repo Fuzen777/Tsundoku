@@ -6,6 +6,7 @@ import type { PostNameError } from "./bindings/PostNameError"
 import type { PresetError } from "./bindings/PresetError"
 import type { PreviewError } from "./bindings/PreviewError"
 import type { RuleError } from "./bindings/RuleError"
+import type { FileTypeError } from "./bindings/FileTypeError"
 import type { SignInCookies } from "./bindings/SignInCookies"
 import type { ToolError } from "./bindings/ToolError"
 import type { ToolId } from "./bindings/ToolId"
@@ -235,6 +236,17 @@ export function describeRuleError(error: unknown): ErrorDescription {
       return { message: text.invalidSize(error.rule) }
     case "fileName":
       return { message: text.fileName(error.rule, describePostNameError(error.error).message) }
+    case "storage":
+      return { message: text.storage, detail: error.detail }
+  }
+}
+
+export function describeFileTypeError(error: unknown): ErrorDescription {
+  if (!isCoreError<FileTypeError>(error)) return unexpected(error)
+  const text = strings.fileTypes.errors
+  switch (error.kind) {
+    case "emptyName":
+      return { message: text.emptyName(error.number) }
     case "storage":
       return { message: text.storage, detail: error.detail }
   }

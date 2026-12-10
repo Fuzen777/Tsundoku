@@ -1289,11 +1289,13 @@ impl DownloadQueue {
     /// How a post's files, or a file host's one file, are named by the rules, the one `picked` for it first
     /// (`rules::file_name`).
     fn rule_file_name(&self, video: &VideoInfo, picked: Option<&str>) -> Option<String> {
+        let settings = self.settings.get();
         rules::file_name(
-            &self.settings.get().rules.list,
+            &settings.rules.list,
             &RuleSubject {
                 video,
                 preset: None,
+                file_types: &settings.file_types,
             },
             picked,
         )
@@ -1311,7 +1313,11 @@ impl DownloadQueue {
         let settings = self.settings.get();
         rules::destination(
             &settings.rules.list,
-            &RuleSubject { video, preset },
+            &RuleSubject {
+                video,
+                preset,
+                file_types: &settings.file_types,
+            },
             picked,
             &settings.downloads.resolved_folder(),
         )
@@ -1329,7 +1335,11 @@ impl DownloadQueue {
         let rules = &settings.rules.list;
         let destination = rules::destination(
             rules,
-            &RuleSubject { video, preset },
+            &RuleSubject {
+                video,
+                preset,
+                file_types: &settings.file_types,
+            },
             picked,
             &settings.downloads.resolved_folder(),
         );
@@ -1580,11 +1590,13 @@ impl DownloadQueue {
             .as_ref()
             .and_then(|source| self.source_choices.unpacking(source))
             .or_else(|| {
+                let settings = self.settings.get();
                 rules::unpacking_rule(
-                    &self.settings.get().rules.list,
+                    &settings.rules.list,
                     &RuleSubject {
                         video: &item.video,
                         preset: item.preset.as_ref(),
+                        file_types: &settings.file_types,
                     },
                     item.rule_id.as_deref(),
                 )
@@ -1813,11 +1825,7 @@ impl DownloadQueue {
         format: Option<String>,
     ) -> Result<DownloadResult, DownloadError> {
         let video = &item.video;
-        let kind = RuleSubject {
-            video,
-            preset: item.preset.as_ref(),
-        }
-        .kind();
+        let kind = rules::download_kind(video, item.preset.as_ref());
         let file_path = files.first().ok_or(DownloadError::NoFile)?;
         let saved: Vec<SavedFile> = files
             .iter()

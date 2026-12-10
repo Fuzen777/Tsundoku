@@ -3,6 +3,8 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { ask, open, save } from "@tauri-apps/plugin-dialog"
 import { openUrl } from "@tauri-apps/plugin-opener"
+import type { FileType } from "./bindings/FileType"
+import { DEFAULT_FILE_TYPES } from "./fileTypes"
 import { relaunch } from "@tauri-apps/plugin-process"
 import { check } from "@tauri-apps/plugin-updater"
 import type { AddedLinks } from "./bindings/AddedLinks"
@@ -107,6 +109,7 @@ export const queryKeys = {
   presets: ["presets"],
   presetArguments: ["preset-arguments"],
   folderRules: ["folder-rules"],
+  fileTypes: ["file-types"],
   downloadDestination: ["download-destination"],
   downloadLog: ["download-log"],
   rulePreset: ["rule-preset"],
@@ -632,6 +635,25 @@ export function addManyToQueue(picks: QueuePick[], source: QueueSource | null): 
 export function getFolderRules(): Promise<FolderRule[]> {
   if (!isTauri()) return Promise.resolve(standIns.folderRules)
   return invoke<FolderRule[]>("folder_rules")
+}
+
+/** Settings → File Types, in their order. */
+export function getFileTypes(): Promise<FileType[]> {
+  if (!isTauri()) return Promise.resolve([...DEFAULT_FILE_TYPES])
+  return invoke<FileType[]>("file_types")
+}
+
+/** Replaces every file type, and resolves to them as saved: tidied, new ones with their ID. Rejects with a
+ * FileTypeError for a type without a name. */
+export function saveFileTypes(types: FileType[]): Promise<FileType[]> {
+  if (!isTauri()) return Promise.resolve(types)
+  return invoke<FileType[]>("save_file_types", { types })
+}
+
+/** Puts the file types every install starts with back, and resolves to them. */
+export function resetFileTypes(): Promise<FileType[]> {
+  if (!isTauri()) return Promise.resolve([...DEFAULT_FILE_TYPES])
+  return invoke<FileType[]>("reset_file_types")
 }
 
 /** Replaces every folder rule, and resolves to them as saved. Rejects with a RuleError for a rule without a folder

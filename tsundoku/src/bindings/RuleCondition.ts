@@ -10,13 +10,13 @@ export type RuleCondition = { field: RuleField, operator: RuleOperator,
 /**
  * What it compares to: for Is, Is Not, Contains and Doesn't Contain, a list, one value a line, of which any is
  * enough (`listed_values`; one value without a line break, as before 0.2.73); for Matches and Doesn't Match, one
- * pattern. For `Kind`, `DownloadKind`s ("post"); for `Preset`, presets' IDs; for `Size`, a number and its unit
- * ("30 GB", `size_limit`).
+ * pattern. For `Kind`, file types' IDs ("videos", `FileType::id`); for `Source`, `DownloadSource`s ("post"); for
+ * `Preset`, presets' IDs; for `Size`, a number and its unit ("30 GB", `size_limit`).
  */
 value: string, 
 /**
  * Whether the text, or the pattern, must match letter case too. Off by default, and for conditions saved
- * before 0.1.90. The kind, the preset and the size ignore it.
+ * before 0.1.90. The kind, the source, the preset and the size ignore it.
  */
 caseSensitive: boolean, 
 /**

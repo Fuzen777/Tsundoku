@@ -11,7 +11,10 @@ import {
   type ReactNode,
 } from "react"
 import { Check, ChevronDown, ChevronRight, Folder } from "lucide-react"
-import { FILE_ICONS, fileIconKind } from "../fileIcons"
+import type { FileType } from "../bindings/FileType"
+import { typeOfFile } from "../fileTypes"
+import { FileTypeIcon } from "./FileTypeIcon"
+import { useFileTypes } from "../queries"
 import { formatBytes } from "../format"
 import {
   FOLDED_ABOVE,
@@ -27,7 +30,6 @@ import {
   shownPaths,
   visibleRows,
   withFiles,
-  type FileType,
   type ListedFile,
   type SharedFolder,
   type SharedRow,
@@ -182,7 +184,8 @@ export function SharedFilesList({
     if (allBox.current) allBox.current.indeterminate = some
   }, [some])
   const allLabel = matching ? text.selectShown : text.selectAll
-  const types = useMemo(() => filesByType(files, scope), [files, scope])
+  const fileTypes = useFileTypes()
+  const types = useMemo(() => filesByType(files, scope, fileTypes), [files, scope, fileTypes])
 
   const markOf = (index: number): Mark | null => {
     if (leftOutSet) return leftOutSet.has(index) ? (ofPost ? "notPicked" : "notDownloaded") : "downloaded"
@@ -248,7 +251,7 @@ export function SharedFilesList({
         <div role="group" aria-label={text.types.label} className="flex flex-wrap items-center gap-x-4 gap-y-1">
           {types.map(({ type, files: ofType }) => (
             <TypeBox
-              key={type}
+              key={type.id}
               type={type}
               count={ofType.length}
               state={pickState(ofType, picked)}
@@ -429,7 +432,7 @@ function TypeBox({ type, count, state, disabled, onChange }: TypeBoxProps) {
         disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
       />
-      <span>{text.types[type]}</span>
+      <span>{type.name}</span>
       <span className="text-fg-muted tabular-nums">{count.toLocaleString()}</span>
     </label>
   )
@@ -608,7 +611,7 @@ interface FileCardProps {
   onMenu?: (index: number, event: MouseEvent<HTMLElement>) => void
 }
 
-/** A file in Gallery: a 4:3 card (square once too small for its words) with its box at the top left, its type's icon (`fileIconKind`), its name (three lines
+/** A file in Gallery: a 4:3 card (square once too small for its words) with its box at the top left, its type's icon (`FileTypeIcon`), its name (three lines
  * at most) and its size, dimmed while unticked; on a small card two lines and no size, on a tiny one the icon alone. A
  * torrent's file once started has its bar along the card's bottom; its mark, or how far it's downloaded, goes under the
  * card. Its whole path, size and mark are its hover text. */
@@ -626,7 +629,7 @@ const FileCard = memo(function FileCard({
   onToggle,
   onMenu,
 }: FileCardProps) {
-  const Icon = FILE_ICONS[fileIconKind(path)]
+  const typeId = typeOfFile(useFileTypes(), path)
   const note = progress?.text ?? (mark && markLabel[mark])
   const sizeText = size !== null ? formatBytes(size) : null
   return (
@@ -652,7 +655,13 @@ const FileCard = memo(function FileCard({
             !picked && "opacity-35",
           )}
         >
-          <Icon size={labels === "full" ? 28 : 20} strokeWidth={1.5} className="shrink-0 text-fg-muted" aria-hidden />
+          <FileTypeIcon
+            id={typeId}
+            size={labels === "full" ? 28 : 20}
+            strokeWidth={1.5}
+            className="shrink-0 text-fg-muted"
+            aria-hidden
+          />
           {labels !== "hidden" && (
             <span
               className={classes(

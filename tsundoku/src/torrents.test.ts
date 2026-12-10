@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { Torrent } from "./bindings/Torrent"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { VideoInfo } from "./bindings/VideoInfo"
+import { DEFAULT_FILE_TYPES } from "./fileTypes"
 import { strings } from "./strings"
 import {
   addedMessage,
@@ -946,25 +947,25 @@ describe("a torrent's tile", () => {
       },
     })
 
-  it("shows the type of most of its files picked, by size", () => {
-    expect(torrentKind(holding([["Movie/movie.mkv", 900], ["Movie/movie.srt", 1], ["Movie/info.nfo", 1]]))).toBe("videos")
-    expect(torrentKind(holding([["Album/1.flac", 25], ["Album/2.flac", 25], ["Album/booklet.jpg", 50]]))).toBe("mixed")
-    expect(torrentKind(holding([["debian.iso", 4000], ["SHA256SUMS", 1]]))).toBe("discImages")
+  it("shows the type of at least half of its files picked, by size", () => {
+    expect(torrentKind(holding([["Movie/movie.mkv", 900], ["Movie/movie.srt", 1], ["Movie/info.nfo", 1]]), DEFAULT_FILE_TYPES)).toBe("videos")
+    expect(torrentKind(holding([["Album/1.flac", 40], ["Album/booklet.jpg", 35], ["Album/scans.zip", 25]]), DEFAULT_FILE_TYPES)).toBe("mixed")
+    expect(torrentKind(holding([["debian.iso", 4000], ["SHA256SUMS", 1]]), DEFAULT_FILE_TYPES)).toBe("discImages")
     expect(
-      torrentKind(holding([["Pack/video.mp4", 900, false], ["Pack/a.png", 10], ["Pack/b.png", 10]])),
+      torrentKind(holding([["Pack/video.mp4", 900, false], ["Pack/a.png", 10], ["Pack/b.png", 10]]), DEFAULT_FILE_TYPES),
       "only the files picked",
     ).toBe("images")
-    expect(torrentKind(holding([["Pack/a.bin.txt", 0], ["Pack/b.txt", 0]])), "empty files count").toBe("documents")
+    expect(torrentKind(holding([["Pack/a.bin.txt", 0], ["Pack/b.txt", 0]]), DEFAULT_FILE_TYPES), "empty files count").toBe("documents")
   })
 
   it("goes by its name for a torrent of one file, which lists none", () => {
-    expect(torrentKind(torrent({ name: "debian-13.2.0-amd64-DVD-1.iso", video: read([4000]) }))).toBe("discImages")
-    expect(torrentKind(torrent({ name: "Sintel.2010.4K.mkv", video: read([900]) }))).toBe("videos")
-    expect(torrentKind(torrent({ name: "A Folder", video: read([900]) }))).toBe("other")
+    expect(torrentKind(torrent({ name: "debian-13.2.0-amd64-DVD-1.iso", video: read([4000]) }), DEFAULT_FILE_TYPES)).toBe("discImages")
+    expect(torrentKind(torrent({ name: "Sintel.2010.4K.mkv", video: read([900]) }), DEFAULT_FILE_TYPES)).toBe("videos")
+    expect(torrentKind(torrent({ name: "A Folder", video: read([900]) }), DEFAULT_FILE_TYPES)).toBe("other")
   })
 
   it("shows a magnet before its file list is read", () => {
-    expect(torrentKind(torrent({ video: null }))).toBeNull()
+    expect(torrentKind(torrent({ video: null }), DEFAULT_FILE_TYPES)).toBeNull()
   })
 })
 
@@ -1032,15 +1033,15 @@ describe("the files picker and the details panel's summary", () => {
   })
 
   it("sums up a torrent's files before it starts, by its ticks, and its types", () => {
-    const summary = torrentContentsSummary(torrent({ state: "ready", video: read([30 * MB, 20 * MB], [1]) }), null)
+    const summary = torrentContentsSummary(torrent({ state: "ready", video: read([30 * MB, 20 * MB], [1]) }), null, DEFAULT_FILE_TYPES)
     expect(summary?.line).toBe("1 of 2 files · 30.0 MB of 50.0 MB")
     expect(summary?.whole).toBe("2 files · 50.0 MB")
     expect(summary?.started).toBe(false)
-    expect(summary?.types.map((total) => [total.type, total.picked, total.files])).toEqual([["audio", 1, 2]])
+    expect(summary?.types.map((total) => [total.type.id, total.picked, total.files])).toEqual([["audio", 1, 2]])
   })
 
   it("says the size once when leaving a small file out doesn't change it as it reads", () => {
-    const summary = torrentContentsSummary(torrent({ state: "ready", video: read([30 * MB, 1024], [1]) }), null)
+    const summary = torrentContentsSummary(torrent({ state: "ready", video: read([30 * MB, 1024], [1]) }), null, DEFAULT_FILE_TYPES)
     expect(summary?.line).toBe("1 of 2 files · 30.0 MB")
   })
 
@@ -1048,25 +1049,26 @@ describe("the files picker and the details panel's summary", () => {
     const summary = torrentContentsSummary(
       started("downloading"),
       files([true, false, true], [15 * MB, null, 2 * MB]),
+      DEFAULT_FILE_TYPES,
     )
     expect(summary?.line).toBe("2 of 3 files · 32.0 MB of 52.0 MB · 1 folder")
     expect(summary?.started).toBe(true)
-    expect(summary?.types.map(typeProgressText)).toEqual(["50%", "100%"])
+    expect(summary?.types.map(typeProgressText)).toEqual(["100%", "50%"])
   })
 
   it("reads a one-file torrent's file from its details, and nothing before either is read", () => {
     const one = torrent({ state: "ready", video: read([5 * MB]) })
-    expect(torrentContentsSummary({ ...one, video: { ...one.video!, sharedFiles: [] } }, null)).toBeNull()
+    expect(torrentContentsSummary({ ...one, video: { ...one.video!, sharedFiles: [] } }, null, DEFAULT_FILE_TYPES)).toBeNull()
     expect(
       torrentContentsSummary({ ...one, video: { ...one.video!, sharedFiles: [] } }, [
         { path: "Album.flac", size: 5 * MB, picked: true, done: null },
-      ])?.line,
+      ], DEFAULT_FILE_TYPES)?.line,
     ).toBe("1 file · 5.0 MB")
-    expect(torrentContentsSummary(torrent(), null)).toBeNull()
+    expect(torrentContentsSummary(torrent(), null, DEFAULT_FILE_TYPES)).toBeNull()
   })
 
   it("says a type left out, or not known yet", () => {
-    const [audio, images] = torrentContentsSummary(started("stopped"), files([false, false, true], [null, null, null]))!
+    const [images, audio] = torrentContentsSummary(started("stopped"), files([false, false, true], [null, null, null]), DEFAULT_FILE_TYPES)!
       .types
     expect(typeProgressText(audio)).toBe(strings.torrents.details.notPicked)
     expect(typeProgressText(images)).toBe(strings.torrents.details.notKnown)

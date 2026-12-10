@@ -1,29 +1,40 @@
-import { Archive, AudioLines, BookOpen, Captions, Disc3, File, Film, Images, type LucideIcon } from "lucide-react"
-import { fileTypeOf, isDiscImage, type FileType } from "./sharedFiles"
+import {
+  AppWindow,
+  Archive,
+  AudioLines,
+  BookOpen,
+  Captions,
+  Disc3,
+  File,
+  Film,
+  Images,
+  Layers,
+  type LucideIcon,
+} from "lucide-react"
+import type { FileType } from "./bindings/FileType"
+import { typeOfFile } from "./fileTypes"
 
-/** Each type of file's icon, as a torrent's tile, a file's card and the details panel's summary show it (DESIGN.md →
- * layout 13). */
-export const FILE_TYPE_ICONS: Record<FileType, LucideIcon> = {
+/** The built-in file types' icons, by their IDs, as a torrent's tile, a file's card and the details panel's summary
+ * show them (DESIGN.md → layout 13). A type the person added has the plain file's. */
+const BUILT_IN_ICONS: Readonly<Record<string, LucideIcon>> = {
   videos: Film,
-  audio: AudioLines,
   images: Images,
-  subtitles: Captions,
+  audio: AudioLines,
   archives: Archive,
+  discImages: Disc3,
   documents: BookOpen,
+  programs: AppWindow,
+  subtitles: Captions,
+  mixed: Layers,
   other: File,
 }
 
-/** A disc image's icon: the file types count it as Other, but it shows apart. */
-export const DISC_IMAGE_ICON: LucideIcon = Disc3
+/** A file type's icon, by its ID: a built-in's own, else the plain file's. */
+export function fileTypeIcon(id: string): LucideIcon {
+  return BUILT_IN_ICONS[id] ?? File
+}
 
-/** What a file's icon shows: its type, or a disc image. */
-export type FileIconKind = FileType | "discImage"
-
-/** Each kind's icon (`fileIconKind`). */
-export const FILE_ICONS: Record<FileIconKind, LucideIcon> = { ...FILE_TYPE_ICONS, discImage: DISC_IMAGE_ICON }
-
-/** What a file's icon shows, by its name: its type, or a disc image. */
-export function fileIconKind(path: string): FileIconKind {
-  const type = fileTypeOf(path)
-  return type === "other" && isDiscImage(path) ? "discImage" : type
+/** A file's icon, by its name's type. */
+export function fileIcon(types: readonly FileType[], path: string): LucideIcon {
+  return fileTypeIcon(typeOfFile(types, path))
 }

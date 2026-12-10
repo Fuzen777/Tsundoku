@@ -6,6 +6,7 @@ import {
   describeConditions,
   describeManualConditions,
   fieldSuggestions,
+  withRemovedTypes,
   looksForTags,
   mindsCase,
   newCondition,
@@ -65,8 +66,11 @@ describe("describeConditions", () => {
   it("says when a condition matches case", () => {
     const title = { ...condition("title", "Zoo"), caseSensitive: true }
     expect(describeConditions([title], [])).toBe("When the title contains “Zoo” (matching case)")
-    expect(describeConditions([{ ...title, field: "kind", operator: "is", value: "video" }], [])).toBe(
-      "When it's a video",
+    expect(describeConditions([{ ...title, field: "kind", operator: "is", value: "videos" }], [])).toBe(
+      "When it's Videos",
+    )
+    expect(describeConditions([{ ...title, field: "kind", operator: "is", value: "custom-9" }], [])).toBe(
+      "When it's Removed Type",
     )
   })
 
@@ -152,10 +156,10 @@ describe("a torrent's rules", () => {
     )
   })
 
-  it("name the Torrent kind", () => {
+  it("name the Torrent source", () => {
     expect(
-      describeConditions([{ ...tracker("is", "torrent"), field: "kind" }, tracker("matches", "^udp")], []),
-    ).toBe("When it's a torrent AND a tracker matches “^udp”")
+      describeConditions([{ ...tracker("is", "torrent"), field: "source" }, tracker("matches", "^udp")], []),
+    ).toBe("When it comes from a torrent AND a tracker matches “^udp”")
   })
 })
 
@@ -185,8 +189,8 @@ describe("Size conditions", () => {
 
   it("say what a Size condition compares, without matching case", () => {
     expect(describeConditions([size("over", "30 GB")], [])).toBe("When the size is over 30 GB")
-    expect(describeConditions([{ ...size("is", "torrent"), field: "kind" }, size("under", "1,5 TB")], [])).toBe(
-      "When it's a torrent AND the size is under 1,5 TB",
+    expect(describeConditions([{ ...size("is", "torrent"), field: "source" }, size("under", "1,5 TB")], [])).toBe(
+      "When it comes from a torrent AND the size is under 1,5 TB",
     )
     expect(mindsCase(size("over", "1 GB"))).toBe(false)
   })
@@ -224,7 +228,10 @@ describe("conditions with several values", () => {
     expect(describeConditions([listed("title", "doesNotContain", "cat\ndog")], [])).toBe(
       "When the title doesn't contain “cat” or “dog”",
     )
-    expect(describeConditions([listed("kind", "isNot", "video\naudio")], [])).toBe("When it isn't a video or audio")
+    expect(describeConditions([listed("kind", "isNot", "videos\naudio")], [])).toBe("When it isn't Videos or Audio")
+    expect(describeConditions([listed("source", "isNot", "post\nfileHost")], [])).toBe(
+      "When it doesn't come from a post or a file host",
+    )
     expect(describeConditions([listed("preset", "is", "best-video\naudio-mp3")], presets)).toBe(
       "When the preset is Best Video or Audio MP3",
     )
@@ -245,12 +252,26 @@ describe("conditions with several values", () => {
       { value: "torrent.ubuntu.com", label: "torrent.ubuntu.com" },
     ])
     expect(fieldSuggestions("kind", undefined, [], []).map((choice) => choice.label)).toEqual([
-      "Video",
+      "Videos",
+      "Images",
       "Audio",
-      "Post of Images",
-      "Shared File",
-      "Torrent",
+      "Archives",
+      "Disc Images",
+      "Documents",
+      "Programs",
+      "Subtitles",
+      "Mixed",
+      "Other",
     ])
+    expect(fieldSuggestions("source", undefined, [], []).map((choice) => choice.value)).toEqual([
+      "media",
+      "post",
+      "fileHost",
+      "torrent",
+    ])
+    expect(
+      withRemovedTypes(fieldSuggestions("kind", undefined, [], []), { ...newCondition("kind", ""), value: "custom-9\nvideos" }).at(-1),
+    ).toEqual({ value: "custom-9", label: "Removed Type" })
     expect(fieldSuggestions("preset", undefined, [], presets)).toEqual([
       { value: "best-video", label: "Best Video" },
       { value: "audio-mp3", label: "Audio MP3" },

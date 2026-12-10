@@ -7,14 +7,15 @@ import {
   Clock,
   Globe,
   HardDrive,
-  Layers,
   Magnet,
   Users,
   type LucideIcon,
 } from "lucide-react"
 import type { Torrent } from "../bindings/Torrent"
 import type { TorrentProgress } from "../bindings/TorrentProgress"
-import { DISC_IMAGE_ICON, FILE_TYPE_ICONS } from "../fileIcons"
+import { fileTypeIcon } from "../fileIcons"
+import { typeName } from "../fileTypes"
+import { useFileTypes } from "../queries"
 import { strings } from "../strings"
 import {
   pieceRuns,
@@ -27,7 +28,6 @@ import {
   torrentTone,
   type TorrentCulprit,
   type PieceKind,
-  type TorrentKind,
   type TorrentSlots,
   type TorrentTone,
 } from "../torrents"
@@ -44,11 +44,11 @@ const TONES: Record<TorrentTone, { tint: string; text: string; dot: string; stro
   finished: { tint: "bg-success/15 text-success", text: "text-success", dot: "bg-success", stroke: "stroke-success" },
 }
 
-/** The icon of what a torrent holds (`TorrentKind`). */
-const KIND_ICONS: Record<TorrentKind, LucideIcon> = {
-  ...FILE_TYPE_ICONS,
-  discImages: DISC_IMAGE_ICON,
-  mixed: Layers,
+/** What a torrent holds (`torrentKind`): its file type's icon and name. Null before its file list is read. */
+function useTorrentKind(torrent: Torrent): { Icon: LucideIcon; name: string } | null {
+  const types = useFileTypes()
+  const kind = torrentKind(torrent, types)
+  return kind === null ? null : { Icon: fileTypeIcon(kind), name: typeName(types, kind, kind) }
 }
 
 interface TorrentPartProps {
@@ -60,16 +60,16 @@ interface TorrentPartProps {
  * or a magnet while its file list is read; tinted with its tone (`torrentTone`): green, amber or red as it downloads,
  * the accent as it seeds. */
 export function TorrentTile({ torrent, progress }: TorrentPartProps) {
-  const kind = torrentKind(torrent)
+  const kind = useTorrentKind(torrent)
   const tone = torrentTone(torrent, progress)
-  const Icon = kind ? KIND_ICONS[kind] : Magnet
+  const Icon = kind?.Icon ?? Magnet
   return (
     <div
       className={classes(
         "flex size-10 shrink-0 items-center justify-center rounded-md transition-colors",
         tone ? TONES[tone].tint : "bg-input text-fg-muted",
       )}
-      data-tooltip={kind ? strings.torrents.kinds[kind] : undefined}
+      data-tooltip={kind?.name}
     >
       <Icon size={20} strokeWidth={1.5} aria-hidden />
     </div>
@@ -78,10 +78,10 @@ export function TorrentTile({ torrent, progress }: TorrentPartProps) {
 
 /** What a torrent holds as a muted 16 px icon, named by its hover text (Compact). */
 export function TorrentKindIcon({ torrent }: { torrent: Torrent }) {
-  const kind = torrentKind(torrent)
-  const Icon = kind ? KIND_ICONS[kind] : Magnet
+  const kind = useTorrentKind(torrent)
+  const Icon = kind?.Icon ?? Magnet
   return (
-    <span className="flex text-fg-muted" data-tooltip={kind ? strings.torrents.kinds[kind] : undefined}>
+    <span className="flex text-fg-muted" data-tooltip={kind?.name}>
       <Icon size={16} aria-hidden />
     </span>
   )
@@ -305,10 +305,11 @@ export function TorrentNameLine({
   /** After the name: what it holds, its file count and its tracker (Rings), or only its tracker (Slots, 0.2.94). */
   details?: "all" | "tracker"
 }) {
-  const kind = details === "all" ? torrentKind(torrent) : null
+  const held = useTorrentKind(torrent)
+  const kind = details === "all" ? held : null
   const count = details === "all" ? (torrent.video?.files?.count ?? null) : null
   const tracker = torrent.trackers[0]?.name ?? null
-  const Icon = kind ? KIND_ICONS[kind] : null
+  const Icon = kind?.Icon ?? null
   return (
     <div className="flex min-w-0 items-baseline gap-3">
       <p className="truncate font-medium" data-tooltip={title}>
@@ -319,7 +320,7 @@ export function TorrentNameLine({
           {Icon && kind && (
             <>
               <Icon size={12} aria-hidden />
-              <span>{strings.torrents.kinds[kind]}</span>
+              <span>{kind.name}</span>
             </>
           )}
           {count !== null && (

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react"
+import { useCallback, useRef, useState } from "react"
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -38,6 +38,9 @@ import {
   getLeftOutSharedFiles,
   getFirstRunOptions,
   getFolderRules,
+  getFileTypes,
+  resetFileTypes,
+  saveFileTypes,
   getListArrangements,
   getPickerLayouts,
   getSupportedSites,
@@ -79,6 +82,8 @@ import {
   setPaused,
   togglePaused,
 } from "./api"
+import { DEFAULT_FILE_TYPES } from "./fileTypes"
+import type { FileType } from "./bindings/FileType"
 import { folderFromGroup, ruleGroup, STORED_ORDER, type GroupPlace } from "./arrange"
 import { DEFAULT_PICKER_LAYOUTS, sizeStep } from "./pickerLayout"
 import { DEFAULT_WATCHED_ARRANGEMENT, LATEST_DOWNLOADS, latestDownloadsQuery } from "./watchedSources"
@@ -109,7 +114,7 @@ import type { VideoInfo } from "./bindings/VideoInfo"
 import type { TorrentArrangement } from "./bindings/TorrentArrangement"
 import type { WatchedArrangement } from "./bindings/WatchedArrangement"
 import type { WatchedSettings } from "./bindings/WatchedSettings"
-import { describeDownloadError, type ErrorDescription } from "./errors"
+import { describeDownloadError, describeFileTypeError, type ErrorDescription } from "./errors"
 import { applyAppearance } from "./theme"
 
 /*
@@ -207,6 +212,43 @@ export function useStorePresets() {
     },
     [queryClient],
   )
+}
+
+/** Settings → File Types: the defaults until they're read, so a list's types never show empty. */
+export function useFileTypes(): readonly FileType[] {
+  return useQuery({ queryKey: queryKeys.fileTypes, queryFn: getFileTypes, staleTime: Infinity }).data ?? DEFAULT_FILE_TYPES
+}
+
+/** How long Saved shows once a change went through. */
+const SAVED_SHOWN_FOR_MS = 2500
+
+/** Saves the file types as they change, or puts the defaults back, with the error of the last save and whether one
+ * just went through (Saved, for a moment). Where downloads go may change with them, so it's asked again. */
+export function useSaveFileTypes() {
+  const queryClient = useQueryClient()
+  const [error, setError] = useState<ErrorDescription | null>(null)
+  const [saved, setSaved] = useState(false)
+  const savedTimer = useRef<number | undefined>(undefined)
+  const run = async (write: () => Promise<FileType[]>) => {
+    setError(null)
+    try {
+      queryClient.setQueryData(queryKeys.fileTypes, await write())
+      setSaved(true)
+      window.clearTimeout(savedTimer.current)
+      savedTimer.current = window.setTimeout(() => setSaved(false), SAVED_SHOWN_FOR_MS)
+      refreshDestinations(queryClient)
+      return true
+    } catch (caught) {
+      setError(describeFileTypeError(caught))
+      return false
+    }
+  }
+  return {
+    save: (types: FileType[]) => run(() => saveFileTypes(types)),
+    reset: () => run(resetFileTypes),
+    error,
+    saved,
+  }
 }
 
 export function useFolderRules() {

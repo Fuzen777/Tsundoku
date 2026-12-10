@@ -1,0 +1,189 @@
+{
+  "about": "The file types every install starts with (file_types::default_file_types, and the UI's DEFAULT_FILE_TYPES), then what a file's type and a download's kind are in each case, which the core's tests (file_types.rs) and the UI's (fileTypes.test.ts) both check, so both sides decide alike.",
+  "types": [
+    {
+      "id": "videos",
+      "name": "Videos",
+      "extensions": ["mp4", "mkv", "webm", "mov", "avi", "wmv", "flv", "m4v", "ts", "m2ts", "mpg", "mpeg", "mts", "ogv", "3gp", "vob", "rmvb"],
+      "decidesKind": true
+    },
+    {
+      "id": "images",
+      "name": "Images",
+      "extensions": ["jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "bmp", "tiff", "jxl", "tif", "heif", "svg", "psd", "dng", "cr2", "nef", "arw"],
+      "decidesKind": true
+    },
+    {
+      "id": "audio",
+      "name": "Audio",
+      "extensions": ["mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma", "oga", "ape", "alac", "aif", "aiff", "dsf", "dff", "mka", "wv", "tta"],
+      "decidesKind": true
+    },
+    {
+      "id": "archives",
+      "name": "Archives",
+      "extensions": ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "tgz", "cab", "lzh"],
+      "decidesKind": true
+    },
+    {
+      "id": "discImages",
+      "name": "Disc Images",
+      "extensions": ["iso", "img", "bin", "cue", "mdf", "mds", "nrg", "vhd"],
+      "decidesKind": true
+    },
+    {
+      "id": "documents",
+      "name": "Documents",
+      "extensions": ["pdf", "epub", "mobi", "azw3", "cbz", "cbr", "txt", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "nfo", "rtf", "md", "html", "htm"],
+      "decidesKind": true
+    },
+    {
+      "id": "programs",
+      "name": "Programs",
+      "extensions": ["exe", "msi", "msix", "appx", "apk", "dmg"],
+      "decidesKind": true
+    },
+    {
+      "id": "subtitles",
+      "name": "Subtitles",
+      "extensions": ["srt", "ass", "ssa", "vtt", "sub", "idx", "sup"],
+      "decidesKind": false
+    },
+    { "id": "mixed", "name": "Mixed", "extensions": [], "decidesKind": true },
+    { "id": "other", "name": "Other", "extensions": [], "decidesKind": true }
+  ],
+  "fileCases": [
+    { "path": "Show/S01E01.MKV", "expect": "videos" },
+    { "path": "Album/01 Intro.flac", "expect": "audio" },
+    { "path": "Art/cover.JPEG", "expect": "images" },
+    { "path": "Show/S01E01.en.srt", "expect": "subtitles" },
+    { "path": "Pack/readme.nfo", "expect": "documents" },
+    { "path": "debian-13.2.0-amd64-DVD-1.iso", "expect": "discImages" },
+    { "path": "Setup/setup.exe", "expect": "programs" },
+    { "path": "Pack/data.dat", "expect": "other" },
+    { "path": "Pack/.hidden", "expect": "other" },
+    { "path": "Pack/LICENSE", "expect": "other" },
+    { "path": "Season 1/r2d2.mp4", "expect": "videos" },
+    { "path": "set.rar", "expect": "archives" },
+    { "path": "set.r00", "expect": "archives" },
+    { "path": "set.R17", "expect": "archives" },
+    { "path": "set.part2.rar", "expect": "archives" },
+    { "path": "set.7z.001", "expect": "archives" },
+    { "path": "Folder\\Inner\\clip.webm", "expect": "videos" }
+  ],
+  "kindCases": [
+    {
+      "about": "A torrent of a video with its subtitles and a note: the subtitles don't decide",
+      "source": "torrent",
+      "files": [["Movie/movie.mkv", 900, true], ["Movie/movie.srt", 1, true], ["Movie/info.nfo", 1, true]],
+      "expect": "videos"
+    },
+    {
+      "about": "Half of the bytes is enough",
+      "source": "torrent",
+      "files": [["Album/1.flac", 25, true], ["Album/2.flac", 25, true], ["Album/booklet.jpg", 30, true], ["Album/scans.zip", 20, true]],
+      "expect": "audio"
+    },
+    {
+      "about": "No type holds half of the bytes",
+      "source": "torrent",
+      "files": [["Pack/a.flac", 40, true], ["Pack/b.jpg", 35, true], ["Pack/c.zip", 25, true]],
+      "expect": "mixed"
+    },
+    {
+      "about": "A disc image with its checksums",
+      "source": "torrent",
+      "files": [["debian.iso", 4000, true], ["SHA256SUMS", 1, true]],
+      "expect": "discImages"
+    },
+    {
+      "about": "Only the files picked count",
+      "source": "torrent",
+      "files": [["Pack/video.mp4", 900, false], ["Pack/a.png", 10, true], ["Pack/b.png", 10, true]],
+      "expect": "images"
+    },
+    {
+      "about": "Empty files still count",
+      "source": "torrent",
+      "files": [["Pack/a.bin.txt", 0, true], ["Pack/b.txt", 0, true]],
+      "expect": "documents"
+    },
+    {
+      "about": "Nothing picked counts every file",
+      "source": "torrent",
+      "files": [["a.zip", 10, false], ["b.zip", 10, false]],
+      "expect": "archives"
+    },
+    {
+      "about": "Only subtitles: they decide when nothing else does",
+      "source": "torrent",
+      "files": [["a.srt", 10, true], ["b.ass", 10, true]],
+      "expect": "subtitles"
+    },
+    {
+      "about": "A torrent of one file, by its name",
+      "source": "torrent",
+      "title": "debian-13.2.0-amd64-DVD-1.iso",
+      "files": [],
+      "expect": "discImages"
+    },
+    { "about": "A torrent of one file without an extension", "source": "torrent", "title": "A Folder", "files": [], "expect": "other" },
+    { "about": "A file host's one file", "source": "fileHost", "title": "Game.Setup.exe", "files": [], "expect": "programs" },
+    {
+      "about": "A file host's shared folder of split archives",
+      "source": "fileHost",
+      "files": [["Set/set.part1.rar", 100, true], ["Set/set.part2.rar", 100, true], ["Set/readme.txt", 1, true]],
+      "expect": "archives"
+    },
+    {
+      "about": "A post of images and a video, whose sizes aren't known: counted by files",
+      "source": "post",
+      "postFiles": [{ "video": false }, { "video": false }, { "video": true }],
+      "expect": "images"
+    },
+    {
+      "about": "A post of one video and one image: half is enough, the type listed first wins",
+      "source": "post",
+      "postFiles": [{ "video": true }, { "video": false }],
+      "expect": "videos"
+    },
+    {
+      "about": "A post of named files with sizes: counted by bytes",
+      "source": "post",
+      "postFiles": [
+        { "video": false, "name": "a.zip", "size": 900 },
+        { "video": false, "name": "b.png", "size": 10 },
+        { "video": false, "name": "c.png", "size": 10 }
+      ],
+      "expect": "archives"
+    },
+    {
+      "about": "A post whose files aren't listed, by its counts",
+      "source": "post",
+      "counts": { "images": 1, "videos": 3, "others": 0 },
+      "expect": "videos"
+    },
+    { "about": "A video preset in MKV", "source": "media", "output": { "kind": "video", "maxHeight": null, "container": "mkv" }, "expect": "videos" },
+    { "about": "A video preset as yt-dlp merges it", "source": "media", "output": { "kind": "video", "maxHeight": 1080, "container": "original" }, "expect": "videos" },
+    { "about": "An audio preset in MP3", "source": "media", "output": { "kind": "audio", "format": "mp3" }, "expect": "audio" },
+    { "about": "An audio preset as the site gives it", "source": "media", "output": { "kind": "audio", "format": "original" }, "expect": "audio" },
+    {
+      "about": "A custom type takes its extensions from the built-in ones",
+      "source": "torrent",
+      "types": "comics",
+      "files": [["Comic/01.cbz", 50, true], ["Comic/02.cbr", 50, true]],
+      "expect": "custom-1"
+    },
+    {
+      "about": "A post's unnamed images go to Other once Images is removed",
+      "source": "post",
+      "types": "withoutImages",
+      "postFiles": [{ "video": false }, { "video": false }],
+      "expect": "other"
+    }
+  ],
+  "typeLists": {
+    "comics": "The defaults with cbz and cbr moved from Documents to a type of the user's, Comics (custom-1), before Mixed",
+    "withoutImages": "The defaults without Images"
+  }
+}

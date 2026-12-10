@@ -4,9 +4,9 @@ import type { Torrent } from "../bindings/Torrent"
 import type { TorrentFileProgress } from "../bindings/TorrentFileProgress"
 import { useCopy } from "../copyLink"
 import { describeDownloadError, type ErrorDescription } from "../errors"
-import { FILE_TYPE_ICONS } from "../fileIcons"
+import { FileTypeIcon } from "./FileTypeIcon"
 import { formatBytes, formatSpeed, joinDetails } from "../format"
-import { useTorrentDetails, useTorrentOptions } from "../queries"
+import { useFileTypes, useTorrentDetails, useTorrentOptions } from "../queries"
 import { strings } from "../strings"
 import { useTorrentCopies } from "../torrentCopies"
 import { useTorrentMoves } from "../torrentMoves"
@@ -220,7 +220,7 @@ interface ContentsSummaryProps {
  * how much of them is downloaded; a type left out is muted. Pick Files (before it starts) or Show Files (after), for a
  * torrent of several files, opens the files picker. Nothing before its file list is read. */
 function ContentsSummary({ torrent, files, onShowFiles }: ContentsSummaryProps) {
-  const summary = torrentContentsSummary(torrent, files)
+  const summary = torrentContentsSummary(torrent, files, useFileTypes())
   if (!summary) return null
   const text = strings.torrents.details
   const picking = picksFiles(torrent)
@@ -243,12 +243,11 @@ function ContentsSummary({ torrent, files, onShowFiles }: ContentsSummaryProps) 
         )}
       >
         {summary.types.map((total) => {
-          const Icon = FILE_TYPE_ICONS[total.type]
           const leftOut = total.picked === 0
           return (
-            <li key={total.type} className={classes("contents", leftOut ? "text-fg-muted" : "text-fg-secondary")}>
-              <Icon size={14} className="text-fg-muted" aria-hidden />
-              <span className={classes("truncate", !leftOut && "text-fg")}>{strings.sharedFiles.types[total.type]}</span>
+            <li key={total.type.id} className={classes("contents", leftOut ? "text-fg-muted" : "text-fg-secondary")}>
+              <FileTypeIcon id={total.type.id} size={14} className="text-fg-muted" aria-hidden />
+              <span className={classes("truncate", !leftOut && "text-fg")}>{total.type.name}</span>
               <span className="text-right whitespace-nowrap">{text.contentsFiles(total.picked, total.files)}</span>
               <span className="text-right whitespace-nowrap">
                 {text.contentsSize(

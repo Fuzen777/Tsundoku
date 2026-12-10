@@ -1,5 +1,7 @@
+import type { FileType } from "./bindings/FileType"
 import type { SharedFile } from "./bindings/SharedFile"
 import type { VideoInfo } from "./bindings/VideoInfo"
+import { findType, typeOfFile } from "./fileTypes"
 import { formatBytes } from "./format"
 import { strings } from "./strings"
 
@@ -170,59 +172,24 @@ export function withFiles(picked: ReadonlySet<number>, files: Iterable<number>, 
   return next
 }
 
-/** The kinds of file the list's type boxes tick together, in the order they show. */
-export const FILE_TYPES = ["videos", "audio", "images", "subtitles", "archives", "documents", "other"] as const
-export type FileType = (typeof FILE_TYPES)[number]
-
-/** Each type's extensions, in lowercase. A name with none of them is Other. */
-const TYPE_EXTENSIONS: Record<Exclude<FileType, "other">, ReadonlySet<string>> = {
-  videos: extensions("mp4 m4v mkv webm mov avi wmv flv mpg mpeg m2ts mts ts ogv 3gp vob rmvb"),
-  audio: extensions("mp3 flac m4a aac ogg oga opus wav wma ape alac aif aiff dsf dff mka wv tta"),
-  images: extensions("jpg jpeg png gif webp bmp tif tiff heic heif avif jxl svg psd dng cr2 nef arw"),
-  subtitles: extensions("srt ass ssa vtt sub idx sup"),
-  archives: extensions("zip rar 7z tar gz tgz bz2 xz zst cab lzh"),
-  documents: extensions("pdf epub mobi azw3 cbz cbr txt nfo doc docx rtf md html htm"),
-}
-
-function extensions(list: string): ReadonlySet<string> {
-  return new Set(list.split(" "))
-}
-
-/** Disc images, by their name's extension: the file types count them as Other, a torrent's tile and a file's card show
- * them apart. */
-const DISC_IMAGE = /\.(iso|img|bin|cue|nrg|mdf|mds)$/i
-
-/** Whether a file is a disc image, by its name. */
-export function isDiscImage(path: string): boolean {
-  return DISC_IMAGE.test(path)
-}
-
-/** A file's type by its name's extension, in any case. A split archive's parts (.r00, .001) are archives too. */
-export function fileTypeOf(path: string): FileType {
-  const name = path.slice(path.lastIndexOf("/") + 1)
-  const dot = name.lastIndexOf(".")
-  if (dot <= 0) return "other"
-  const extension = name.slice(dot + 1).toLowerCase()
-  if (/^(r\d{2}|\d{3})$/.test(extension)) return "archives"
-  for (const type of FILE_TYPES) {
-    if (type !== "other" && TYPE_EXTENSIONS[type].has(extension)) return type
-  }
-  return "other"
-}
-
-/** The files among `scope` of each type, in `FILE_TYPES`' order, leaving out the types with none. */
+/** The files among `scope` of each type (Settings → File Types, `typeOfFile`), in the types' order, leaving out the
+ * types with none. */
 export function filesByType(
   files: readonly ListedFile[],
   scope: readonly number[],
+  types: readonly FileType[],
 ): { type: FileType; files: number[] }[] {
-  const byType = new Map<FileType, number[]>()
+  const byType = new Map<string, number[]>()
   for (const index of scope) {
-    const type = fileTypeOf(files[index].path)
+    const type = typeOfFile(types, files[index].path)
     const ofType = byType.get(type)
     if (ofType) ofType.push(index)
     else byType.set(type, [index])
   }
-  return FILE_TYPES.filter((type) => byType.has(type)).map((type) => ({ type, files: byType.get(type) ?? [] }))
+  return types.flatMap((type) => {
+    const ofType = byType.get(type.id)
+    return ofType ? [{ type, files: ofType }] : []
+  })
 }
 
 /** A file as a summary counts it: its path, size, whether it's picked, and, for a torrent's, how much of it is
@@ -245,16 +212,17 @@ export interface TypeTotal {
   doneBytes: number | null
 }
 
-/** The files of each type, in `FILE_TYPES`' order, those with none left out: how many, how many picked, and their
+/** The files of each type, in the types' order, those with none left out: how many, how many picked, and their
  * sizes. */
-export function typeTotals(files: readonly CountedFile[]): TypeTotal[] {
-  const byType = new Map<FileType, TypeTotal>()
+export function typeTotals(files: readonly CountedFile[], types: readonly FileType[]): TypeTotal[] {
+  const byType = new Map<string, TypeTotal>()
   for (const file of files) {
-    const type = fileTypeOf(file.path)
-    let total = byType.get(type)
+    const id = typeOfFile(types, file.path)
+    let total = byType.get(id)
     if (!total) {
+      const type = findType(types, id) ?? { id, name: id, extensions: [], decidesKind: true }
       total = { type, files: 0, picked: 0, bytes: 0, pickedBytes: 0, doneBytes: 0 }
-      byType.set(type, total)
+      byType.set(id, total)
     }
     total.files += 1
     total.bytes += file.size
@@ -264,7 +232,7 @@ export function typeTotals(files: readonly CountedFile[]): TypeTotal[] {
     const done = file.done ?? null
     total.doneBytes = total.doneBytes === null || done === null ? null : total.doneBytes + done
   }
-  return FILE_TYPES.flatMap((type) => byType.get(type) ?? [])
+  return types.flatMap((type) => byType.get(type.id) ?? [])
 }
 
 /** How many folders a list of files spreads over, below the one every file is in. */
