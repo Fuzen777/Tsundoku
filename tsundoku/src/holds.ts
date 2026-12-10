@@ -6,7 +6,7 @@ import { strings } from "./strings"
 
 /** Why a waiting download doesn't start yet, as a sentence, and when it continues: its site asked to slow down, the
  * hourly limit on Instagram's files is reached, its connection dropped, its site's download limit is used up, its
- * drive lacks room, its site wants to check you're a person, or its link needs a password. */
+ * drive lacks room, its site wants to check you're a person, its link needs a password, or the downloads are paused. */
 export function describeHold(hold: Hold): string {
   switch (hold.kind) {
     case "slowDown":
@@ -34,11 +34,13 @@ export function describeHold(hold: Hold): string {
       return strings.queue.holds.needsPassword(hold.wrong, hold.tried)
     case "pixivWarning":
       return strings.queue.holds.pixivWarning
+    case "paused":
+      return strings.queue.holds.paused
   }
 }
 
 /** Whether a waiting download's hold can be cut short with Try Now: not the hourly limit, a check, the check window's
- * download, a password or Pixiv's warning, which wait for something else. */
+ * download, a password, Pixiv's warning or the Pause button, which wait for something else. */
 export function canTryNow(hold: Hold | null): boolean {
   return (
     hold !== null &&
@@ -46,12 +48,13 @@ export function canTryNow(hold: Hold | null): boolean {
     hold.kind !== "browserCheck" &&
     hold.kind !== "windowDownload" &&
     hold.kind !== "needsPassword" &&
-    hold.kind !== "pixivWarning"
+    hold.kind !== "pixivWarning" &&
+    hold.kind !== "paused"
   )
 }
 
 /** When a hold ends, for its countdown: none for a drive without room, which is only looked at again then, nor for a
- * check or a password, which wait for you. */
+ * check, a password or the Pause button, which wait for you. */
 export function holdEnd(hold: Hold): number | null {
   switch (hold.kind) {
     case "notEnoughRoom":
@@ -59,6 +62,7 @@ export function holdEnd(hold: Hold): number | null {
     case "windowDownload":
     case "needsPassword":
     case "pixivWarning":
+    case "paused":
       return null
     default:
       return hold.until

@@ -23,6 +23,7 @@ import type { AccountError } from "./bindings/AccountError"
 import type { FanboxSignIn } from "./bindings/FanboxSignIn"
 import type { PixivAccount } from "./bindings/PixivAccount"
 import type { PixivWarningStatus } from "./bindings/PixivWarningStatus"
+import type { Paused } from "./bindings/Paused"
 import type { Destination } from "./bindings/Destination"
 import type { DetectedTool } from "./bindings/DetectedTool"
 import type { DownloadLog } from "./bindings/DownloadLog"
@@ -135,6 +136,7 @@ export const queryKeys = {
   clickNLoad: ["click-n-load"],
   browserStatus: ["browser-status"],
   browserSeen: ["browser-seen"],
+  paused: ["paused"],
   pixivAccount: ["pixiv-account"],
   pixivWarning: ["pixiv-warning"],
   fanboxSignIn: ["fanbox-sign-in"],
@@ -173,6 +175,8 @@ const CLICK_N_LOAD_CHANGED_EVENT = "click-n-load-changed"
 const BROWSER_SEEN_EVENT = "browser-seen"
 /** Sent by the app when a browser connects or leaves. */
 const BROWSER_STATUS_EVENT = "browser-status-changed"
+/** Sent by the app with what's paused when the title bar's Pause button, the tray or Watch Clipboard changes it. */
+const PAUSED_CHANGED_EVENT = "paused-changed"
 const PIXIV_ACCOUNT_CHANGED_EVENT = "pixiv-account-changed"
 const PIXIV_SIGN_IN_FAILED_EVENT = "pixiv-sign-in-failed"
 const PIXIV_WARNING_CHANGED_EVENT = "pixiv-warning-changed"
@@ -1166,6 +1170,52 @@ export function onBrowserSeen(handler: (download: SeenDownload) => void): Promis
 export function onBrowserStatusChanged(handler: () => void): Promise<UnlistenFn> {
   if (!isTauri()) return Promise.resolve(() => {})
   return listen(BROWSER_STATUS_EVENT, () => handler())
+}
+
+/** In a browser, what the Pause button paused until the page reloads; `?paused` starts with everything paused. */
+let standInPaused: Paused | null = null
+
+function pausedInBrowser(): Paused {
+  standInPaused ??= {
+    downloads: addressHas("paused"),
+    torrents: addressHas("paused"),
+    seeding: addressHas("paused"),
+    clipboard: addressHas("paused") && standIns.addingOptions.watchClipboard,
+  }
+  return standInPaused
+}
+
+/** What the title bar's Pause button (or the tray's Pause Everything) paused. */
+export function getPaused(): Promise<Paused> {
+  if (!isTauri()) return Promise.resolve(pausedInBrowser())
+  return invoke<Paused>("paused")
+}
+
+/** Pauses or resumes each part as `paused` says, and resolves to what's paused then. Rejects with a DownloadError when
+ * it couldn't be saved. */
+export function setPaused(paused: Paused): Promise<Paused> {
+  if (!isTauri()) return Promise.resolve((standInPaused = paused))
+  return invoke<Paused>("set_paused", { paused })
+}
+
+/** The Pause button's click: resumes everything while anything is paused, else pauses everything. */
+export function togglePaused(): Promise<Paused> {
+  if (!isTauri()) {
+    const now = pausedInBrowser()
+    const pausing = !Object.values(now).some(Boolean)
+    return setPaused({
+      downloads: pausing,
+      torrents: pausing,
+      seeding: pausing,
+      clipboard: pausing && standIns.addingOptions.watchClipboard,
+    })
+  }
+  return invoke<Paused>("toggle_paused")
+}
+
+export function onPausedChanged(handler: (paused: Paused) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<Paused>(PAUSED_CHANGED_EVENT, (event) => handler(event.payload))
 }
 
 /** The pixiv account Tsundoku is signed in to (Settings → Sign-Ins), or `null`. In a browser, `?pixiv` shows one. */

@@ -156,6 +156,25 @@ export const strings = {
     rightClickForAuto: "Right-Click to Follow Windows",
     followingWindows: "Following Windows",
   },
+  /** The title bar's Pause button (`PauseButton`, pause.ts): a click pauses everything Tsundoku does by itself, or
+   * resumes everything while anything is paused; its right-click menu pauses or resumes each part. */
+  pauseButton: {
+    pauseEverything: "Pause Everything",
+    resumeEverything: "Resume Everything",
+    /** What's paused, under what a click does. */
+    paused: (parts: string[]) => `Paused: ${listOf(parts)}`,
+    rightClickToChoose: "Right-Click to Choose What",
+    menuLabel: "Pause or Resume",
+    /** Each part, as the tooltip lists it and its menu item names it. */
+    parts: {
+      downloads: "Downloads",
+      torrents: "Torrent Downloads",
+      seeding: "Seeding",
+      clipboard: "Watching the Clipboard",
+    },
+    pause: (part: string) => `Pause ${part}`,
+    resume: (part: string) => `Resume ${part}`,
+  },
   /** The window's keyboard shortcuts (shortcuts.ts), as tooltips (key caps) and Settings → Keyboard Shortcuts show
    * them. */
   shortcuts: {
@@ -399,6 +418,13 @@ export const strings = {
     startsWhenRead: "Starts once its file list is read",
     /** Its files changed since it last ran (a file gone, or of another size): the engine's words are the detail. */
     filesChanged: "Its files changed since it last ran, so they were checked again.",
+    /** Held back by the title bar's Pause button, by state. */
+    paused: {
+      waiting: "Torrent downloads are paused. This one goes on once you resume them with the Pause button at the top.",
+      gettingFileList:
+        "Torrent downloads are paused. Its file list is read once you resume them with the Pause button at the top.",
+      seeding: "Seeding is paused. It seeds again once you resume seeding with the Pause button at the top.",
+    },
     /** What a started torrent is doing, first on its line. */
     stages: {
       waiting: "Waiting",
@@ -412,6 +438,8 @@ export const strings = {
       noPeers: "No Peers",
       stopped: "Paused",
       seeding: "Seeding",
+      /** Seeding, held back by the title bar's Pause button. */
+      seedingPaused: "Seeding Paused",
       finished: "Finished",
       /** Its files complete in Unfinished Torrents, moving into its folder. */
       moving: "Moving",
@@ -628,6 +656,7 @@ export const strings = {
         `Downloading in ${site}'s check window, which saves the file itself. Pausing stops that download, so Resume starts it over.`,
       pixivWarning:
         "Pixiv warned your account about downloading too much. This download waits until you go on, from the notice at the top.",
+      paused: "Downloads are paused. This one starts once you resume them with the Pause button at the top.",
       needsPassword: (wrong: boolean, tried: number) =>
         wrong
           ? "The password didn't open this download. It waits here until you enter the right one."

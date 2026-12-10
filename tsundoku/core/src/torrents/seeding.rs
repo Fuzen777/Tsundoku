@@ -231,12 +231,17 @@ impl Torrents {
         Ok(())
     }
 
-    /// At the start: the torrents seeding when the app closed seed again, so the engine starts with the app.
+    /// At the start: the torrents seeding when the app closed seed again, so the engine starts with the app. Not while
+    /// Pause Everything paused seeding: they wait, Seeding, until it's resumed.
     pub(super) fn seed_again(&self) {
-        let any = lock(&self.state)
-            .entries
-            .iter()
-            .any(|entry| entry.state == TorrentState::Seeding);
+        let any = {
+            let state = lock(&self.state);
+            !state.paused.seeding
+                && state
+                    .entries
+                    .iter()
+                    .any(|entry| entry.state == TorrentState::Seeding)
+        };
         if !any {
             return;
         }
@@ -268,7 +273,8 @@ impl Torrents {
     }
 
     /// Hands a torrent whose files are complete to the engine to seed, uploading only, from its resume data (so its
-    /// files aren't checked again unless they changed). One the engine has, paused, is taken out first.
+    /// files aren't checked again unless they changed). One the engine has, paused, is taken out first. While Pause
+    /// Everything paused seeding, it's only Seeding, out of the engine, until seeding is resumed (`resume_seeds`).
     pub(super) fn start_seeding(
         &self,
         state: &mut Contents,
@@ -279,6 +285,17 @@ impl Torrents {
         let id = state.entries[index].id;
         if state.in_engine.remove(&id) {
             let _ = self.engine.remove(id, false);
+        }
+        if state.paused.seeding {
+            state.live.remove(&id);
+            let entry = &mut state.entries[index];
+            entry.state = TorrentState::Seeding;
+            let _ = self.store.update(entry);
+            debug_log::write(
+                Area::Torrents,
+                format_args!("#{id} {} seeds once seeding is resumed", shown_name(entry)),
+            );
+            return;
         }
         let started = self.job_for(&state.entries[index]).and_then(|mut job| {
             job.upload_only = true;

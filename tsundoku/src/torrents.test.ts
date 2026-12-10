@@ -54,6 +54,7 @@ import {
   torrentRing,
   torrentSlots,
   torrentTone,
+  torrentHold,
   torrentRuns,
   torrentStage,
   torrentStreams,
@@ -1025,5 +1026,24 @@ describe("the files picker and the details panel's summary", () => {
     expect(fileProgress({ path: "a", size: 0, picked: true, done: 0 }).fraction).toBe(1)
     expect(fileProgress({ path: "a", size: 200, picked: false, done: null }).fraction).toBeNull()
     expect(fileProgress({ path: "a", size: 200, picked: true, done: null }).fraction).toBeNull()
+  })
+})
+
+describe("a torrent the Pause button holds back", () => {
+  const paused = { kind: "paused" } as const
+
+  it("says what it waits for, by what it was doing", () => {
+    expect(torrentHold(started("waiting", { hold: paused }))).toBe(strings.torrents.paused.waiting)
+    expect(torrentHold(torrent({ hold: paused }))).toBe(strings.torrents.paused.gettingFileList)
+    expect(torrentHold(started("seeding", { hold: paused }))).toBe(strings.torrents.paused.seeding)
+    expect(torrentHold(started("waiting"))).toBeNull()
+    expect(torrentHold(started("downloading", { hold: { kind: "pixivWarning" } }))).toBeNull()
+  })
+
+  it("isn't shown seeding while it shares nothing", () => {
+    const seed = started("seeding", { hold: paused })
+    expect(torrentStage(seed, progress())).toBe(strings.torrents.stages.seedingPaused)
+    expect(torrentTone(seed, progress())).toBeNull()
+    expect(torrentTone(started("seeding"), progress())).toBe("seeding")
   })
 })

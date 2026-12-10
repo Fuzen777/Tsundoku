@@ -25,6 +25,7 @@ use tsundoku_core::downloads::{
 };
 use tsundoku_core::found_links::{self, FoundLinks};
 use tsundoku_core::listing::ListingKind;
+use tsundoku_core::pause::Paused;
 use tsundoku_core::pending::{self, PendingLink, PendingLinks};
 use tsundoku_core::presets::PresetManager;
 use tsundoku_core::settings::{BackgroundSettings, ClipboardShortcut, SettingsStore};
@@ -59,6 +60,7 @@ const OPEN_ID: &str = "open";
 const WATCH_ID: &str = "watch-clipboard";
 const START_ALL_ID: &str = "start-all";
 const PAUSE_ALL_ID: &str = "pause-all";
+const PAUSE_EVERYTHING_ID: &str = "pause-everything";
 const QUIT_ID: &str = "quit";
 
 /// What the tray, the question before quitting and the notifications say. The UI's own texts are in strings.ts;
@@ -80,6 +82,10 @@ mod text {
 
     pub const PAUSE_ALL: &str = "Pause All Downloads";
     pub const RESUME_ALL: &str = "Resume All Downloads";
+
+    /// As the title bar's Pause button says it.
+    pub const PAUSE_EVERYTHING: &str = "Pause Everything";
+    pub const RESUME_EVERYTHING: &str = "Resume Everything";
 
     pub const QUIT_TITLE: &str = "Downloads Are Running";
     pub const QUIT_CONFIRM: &str = "Quit";
@@ -206,14 +212,16 @@ mod text {
     }
 }
 
-/// The tray menu's items that change while it shows: Watch Clipboard's tick, Start All Pending's count, and Pause All
-/// Downloads, which is Resume All Downloads while everything is stopped. `None` while there's no tray icon.
+/// The tray menu's items that change while it shows: Pause Everything, which is Resume Everything while anything is
+/// paused, Watch Clipboard's tick, Start All Pending's count, and Pause All Downloads, which is Resume All Downloads while
+/// everything is stopped. `None` while there's no tray icon.
 #[derive(Default)]
 pub struct TrayMenu {
     items: Mutex<Option<TrayItems>>,
 }
 
 struct TrayItems {
+    pause_everything: MenuItem<Wry>,
     watch: CheckMenuItem<Wry>,
     start_all: MenuItem<Wry>,
     pause_all: MenuItem<Wry>,
@@ -382,6 +390,17 @@ fn show_tray(app: &AppHandle, show: bool) -> tauri::Result<()> {
     let pending = app.state::<Arc<PendingLinks>>();
     let startable = startable_count(&pending.list());
     let open = MenuItem::with_id(app, OPEN_ID, text::OPEN, true, None::<&str>)?;
+    let paused = app
+        .try_state::<Arc<SettingsStore>>()
+        .map(|settings| settings.get().paused)
+        .unwrap_or_default();
+    let pause_everything = MenuItem::with_id(
+        app,
+        PAUSE_EVERYTHING_ID,
+        pause_everything_text(paused),
+        true,
+        None::<&str>,
+    )?;
     let watch = CheckMenuItem::with_id(
         app,
         WATCH_ID,
@@ -410,6 +429,8 @@ fn show_tray(app: &AppHandle, show: bool) -> tauri::Result<()> {
         app,
         &[
             &open,
+            &PredefinedMenuItem::separator(app)?,
+            &pause_everything,
             &PredefinedMenuItem::separator(app)?,
             &watch,
             &start_all,
@@ -441,6 +462,7 @@ fn show_tray(app: &AppHandle, show: bool) -> tauri::Result<()> {
     }
     tray.build(app)?;
     tray_menu.set_items(Some(TrayItems {
+        pause_everything,
         watch,
         start_all,
         pause_all,
@@ -463,6 +485,13 @@ fn on_menu_item(app: &AppHandle, id: &str) {
         }
         START_ALL_ID => start_all_pending(app),
         PAUSE_ALL_ID => pause_or_resume_all(app),
+        PAUSE_EVERYTHING_ID => {
+            // Off the menu's thread: pausing torrents waits for the engine. What it couldn't save shows in the views.
+            let app = app.clone();
+            thread::spawn(move || {
+                let _ = crate::pause::toggle(&app);
+            });
+        }
         QUIT_ID => quit(app),
         _ => {}
     }
@@ -477,6 +506,25 @@ fn pause_or_resume_all(app: &AppHandle) {
         Some(WholeQueueAction::ResumeAll) => queue.resume_all(),
         None => Ok(()),
     };
+}
+
+fn pause_everything_text(paused: Paused) -> &'static str {
+    if paused.any() {
+        text::RESUME_EVERYTHING
+    } else {
+        text::PAUSE_EVERYTHING
+    }
+}
+
+/// Keeps Pause Everything current: Resume Everything while anything is paused.
+pub fn paused_changed(app: &AppHandle, paused: Paused) {
+    if let Some(tray_menu) = app.try_state::<TrayMenu>() {
+        tray_menu.with_items(|items| {
+            let _ = items
+                .pause_everything
+                .set_text(pause_everything_text(paused));
+        });
+    }
 }
 
 fn pause_all_text(action: Option<WholeQueueAction>) -> &'static str {

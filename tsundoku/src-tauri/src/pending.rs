@@ -15,7 +15,7 @@ use tsundoku_core::pending::files::{self, LinkFileError, LinkFileKind};
 use tsundoku_core::pending::{AddedLinks, PendingLink, PendingLinks, PendingListener};
 use tsundoku_core::settings::AddingSettings;
 
-use crate::{background, click_n_load};
+use crate::{background, click_n_load, pause};
 
 /// Sent with every pending link when they change.
 const PENDING_CHANGED_EVENT: &str = "pending-changed";
@@ -46,6 +46,8 @@ impl PendingListener for EventListener {
     fn options_changed(&self, options: &AddingSettings) {
         let _ = self.app.emit(ADDING_OPTIONS_CHANGED_EVENT, options);
         background::watching_changed(&self.app, options.watch_clipboard);
+        // Switching Watch Clipboard ends its pause.
+        pause::changed(&self.app);
     }
 }
 

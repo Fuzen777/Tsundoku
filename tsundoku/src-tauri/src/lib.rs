@@ -11,6 +11,7 @@ mod debug_logs;
 mod downloads;
 mod history;
 mod libtorrent_release;
+mod pause;
 mod pending;
 mod pixiv_messages;
 mod queue_status;
@@ -635,6 +636,9 @@ pub fn run() {
             torrents::opened_at_start,
             background::background_options,
             background::save_background_options,
+            pause::paused,
+            pause::set_paused,
+            pause::toggle_paused,
             appearance::appearance_options,
             appearance::save_appearance_options,
             appearance::pick_color,

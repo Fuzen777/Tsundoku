@@ -17,6 +17,7 @@ import {
   getBrowserSeen,
   getBrowserStatus,
   getFanboxSignIn,
+  getPaused,
   getPixivAccount,
   getPixivWarningStatus,
   getAppInfo,
@@ -75,6 +76,8 @@ import {
   saveListArrangements,
   savePickerLayouts,
   saveWatchedOptions,
+  setPaused,
+  togglePaused,
 } from "./api"
 import { folderFromGroup, ruleGroup, STORED_ORDER, type GroupPlace } from "./arrange"
 import { DEFAULT_PICKER_LAYOUTS, sizeStep } from "./pickerLayout"
@@ -92,6 +95,7 @@ import type { HistoryArrangement } from "./bindings/HistoryArrangement"
 import type { HistoryQuery } from "./bindings/HistoryQuery"
 import type { ListArrangement } from "./bindings/ListArrangement"
 import type { ListArrangements } from "./bindings/ListArrangements"
+import type { Paused } from "./bindings/Paused"
 import type { PickerLayout } from "./bindings/PickerLayout"
 import type { PickerLayouts } from "./bindings/PickerLayouts"
 import type { Preset } from "./bindings/Preset"
@@ -696,6 +700,27 @@ export function useBrowserSeen() {
 /** Whether Click'n'Load buttons can send links here; the app's event keeps it current (main.tsx). */
 export function useClickNLoadStatus() {
   return useQuery({ queryKey: queryKeys.clickNLoad, queryFn: getClickNLoadStatus, staleTime: Infinity })
+}
+
+/** What the title bar's Pause button paused; the app's event keeps it current (main.tsx), whatever changed it. */
+export function usePaused() {
+  return useQuery({ queryKey: queryKeys.paused, queryFn: getPaused, staleTime: Infinity })
+}
+
+/** The Pause button's click and its menu's choices, each calling `onError` when it couldn't be saved. */
+export function useChangePaused(onError: (error: ErrorDescription) => void) {
+  const queryClient = useQueryClient()
+  const change = async (changing: () => Promise<Paused>) => {
+    try {
+      queryClient.setQueryData(queryKeys.paused, await changing())
+    } catch (caught) {
+      onError(describeDownloadError(caught))
+    }
+  }
+  return {
+    toggle: () => change(togglePaused),
+    set: (paused: Paused) => change(() => setPaused(paused)),
+  }
 }
 
 /** Saves changes to how links get added, from Settings or the Pending view's switch, with the error if it failed. */

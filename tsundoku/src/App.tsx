@@ -30,6 +30,7 @@ import { Sidebar } from "./components/Sidebar"
 import { StatusMessage } from "./components/StatusMessage"
 import { classes } from "./components/styles"
 import { ToastRegion } from "./components/UndoToast"
+import { PauseButton } from "./components/PauseButton"
 import { PixivWarningNotice } from "./components/PixivWarningNotice"
 import { ThemeButton } from "./components/ThemeButton"
 import { UpdateBanner } from "./components/UpdateBanner"
@@ -537,6 +538,7 @@ export function App() {
                 // The open view clicked again goes back to its top.
                 onSelect={(to) => (to === view ? setChapterTarget({ view, id: null }) : setView(to))}
               />
+              <PauseButton onError={setAddError} />
               <ThemeButton />
               <WindowControls />
             </div>

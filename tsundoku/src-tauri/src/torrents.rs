@@ -120,7 +120,7 @@ pub async fn remove_torrents(
 }
 
 /// Runs what waits for the engine on a thread of its own, off the window's.
-async fn off_the_window<T: Send + 'static>(
+pub(crate) async fn off_the_window<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, DownloadError> + Send + 'static,
 ) -> Result<T, DownloadError> {
     tauri::async_runtime::spawn_blocking(work)

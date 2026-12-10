@@ -78,7 +78,8 @@ trackers: Array<TorrentTracker>,
  */
 progress: TorrentProgress | null, 
 /**
- * Why it waits in line other than its turn: its drive hasn't room.
+ * Why it waits in line other than its turn (its drive hasn't room), or for its file list to be read, or doesn't
+ * seed: Pause Everything paused the torrents or seeding (`Hold::Paused`).
  */
 hold: Hold | null, 
 /**

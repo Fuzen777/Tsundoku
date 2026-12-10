@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.91 · 2026-12-10
+
+### Added
+
+- **Pause Everything**: a pause button in the title bar, just before the theme button, pauses everything Tsundoku does by itself in one click: downloads, torrent downloads, seeding and watching the clipboard. Downloads and torrents that were running go back in line keeping what they downloaded, and start first when resumed; nothing new starts meanwhile, and each row says why it waits. While anything is paused the button shows a play sign in amber, and a click resumes everything. Right-click it to pause or resume each part on its own. Something you paused yourself stays paused when everything resumes, and what's paused stays paused after a restart. The tray menu has Pause Everything too.
+
 ## 0.2.90 · 2026-12-10
 
 ### Added

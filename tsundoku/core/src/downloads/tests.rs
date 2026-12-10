@@ -792,6 +792,108 @@ fn pause_all_leaves_a_cancelled_download_to_be_removed() {
     assert!(!test.temp_folder(id).exists());
 }
 
+fn hold_of(test: &Test, id: i64) -> Option<Hold> {
+    test.queue
+        .items()
+        .into_iter()
+        .find(|item| item.id == id)
+        .and_then(|item| item.hold)
+}
+
+#[test]
+fn pause_everything_puts_running_downloads_back_in_line_until_resumed() {
+    let test = Test::new();
+    test.settings
+        .update(|settings| settings.downloads.at_once = 2)
+        .unwrap();
+    let [first, second, third] = ["a", "b", "c"].map(|id| test.add(id));
+    wait_until("two run", || test.runner.started().len() == 2);
+
+    test.queue.set_paused(true).unwrap();
+    assert!(test.queue.paused());
+    assert!(test.settings.get().paused.downloads, "saved at once");
+    wait_until("both go back in line", || {
+        [first, second]
+            .iter()
+            .all(|id| test.state(*id) == Some(QueueState::Waiting))
+    });
+    assert!(test.temp_folder(first).exists(), "partial files are kept");
+    for id in [first, second, third] {
+        assert_eq!(hold_of(&test, id), Some(Hold::Paused));
+    }
+    let added = test.add("d");
+    assert_eq!(
+        hold_of(&test, added),
+        Some(Hold::Paused),
+        "a new one waits too"
+    );
+    test.queue.stop(third).unwrap();
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        test.runner.started().len(),
+        2,
+        "nothing starts while paused"
+    );
+
+    test.queue.set_paused(false).unwrap();
+    wait_until("two run again", || test.runner.started().len() == 4);
+    let mut resumed = test.runner.started()[2..].to_vec();
+    resumed.sort_unstable();
+    assert_eq!(resumed, [first, second], "those running before start first");
+    assert_eq!(
+        test.state(third),
+        Some(QueueState::Stopped),
+        "stopped by hand stays stopped"
+    );
+    assert_eq!(hold_of(&test, added), None);
+    assert_eq!(test.state(added), Some(QueueState::Waiting));
+}
+
+#[test]
+fn a_download_that_finishes_as_everything_is_paused_is_done() {
+    let test = Test::new();
+    let id = test.add("a");
+    wait_until("it runs", || test.state(id) == Some(QueueState::Running));
+    let finished = test.finished_file("a.mp4");
+    test.queue.set_paused(true).unwrap();
+    test.runner.complete(id, finished);
+    wait_until("it ends", || test.state(id) != Some(QueueState::Running));
+    assert!(
+        matches!(test.state(id), Some(QueueState::Waiting | QueueState::Done)),
+        "back in line, or done if it finished first"
+    );
+}
+
+#[test]
+fn paused_downloads_stay_paused_through_a_restart() {
+    let test = Test::new();
+    let id = test.add("a");
+    wait_until("it runs", || test.state(id) == Some(QueueState::Running));
+    test.queue.set_paused(true).unwrap();
+    wait_until("it goes back in line", || {
+        test.state(id) == Some(QueueState::Waiting)
+    });
+
+    // As if the app had closed while paused.
+    let reopened = test.reopen();
+    let item = reopened
+        .items()
+        .into_iter()
+        .find(|item| item.id == id)
+        .unwrap();
+    assert_eq!(
+        (item.state, item.hold),
+        (QueueState::Waiting, Some(Hold::Paused))
+    );
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        test.runner.started(),
+        [id],
+        "it doesn't start again by itself"
+    );
+    reopened.cancel(id).unwrap();
+}
+
 #[test]
 fn retry_failed_retries_every_failed_download_and_nothing_else() {
     let test = Test::new();

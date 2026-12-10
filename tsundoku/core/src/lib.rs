@@ -35,6 +35,7 @@ pub mod mirrors;
 pub mod name_parts;
 pub mod passwords;
 pub mod patreon;
+pub mod pause;
 pub mod pending;
 pub mod pixiv_account;
 pub mod pixiv_novel;

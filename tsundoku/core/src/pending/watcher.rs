@@ -48,7 +48,7 @@ pub fn watch_clipboard(
     thread::spawn(move || {
         let mut watcher = Watcher::default();
         while let Some(pending) = links.upgrade() {
-            let on = pending.options().watch_clipboard;
+            let on = pending.watching();
             if let Some(copied) = watcher.look(&mut clipboard, on) {
                 // A link that can't be saved now isn't worth an error nobody asked for; the next copy tries again.
                 if !copied.links.is_empty() {

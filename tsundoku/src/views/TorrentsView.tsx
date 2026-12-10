@@ -66,7 +66,7 @@ import { classes } from "../components/styles"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, describeTorrentError, type ErrorDescription } from "../errors"
 import { formatDay, joinDetails } from "../format"
-import { describeHold, useNowEverySecond } from "../holds"
+import { useNowEverySecond } from "../holds"
 import { useAddingOptions, useRuleGroupOf, useTorrentArrangement, useTorrents } from "../queries"
 import { useTorrentProgress, useTorrentsComputed } from "../queueEvents"
 import { onAControl } from "../queueItems"
@@ -85,6 +85,7 @@ import {
   readingStatus,
   showsFiles,
   torrentContents,
+  torrentHold,
   torrentTitle,
   type TorrentFilter,
 } from "../torrents"
@@ -297,7 +298,7 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
   const pickable = picksFiles(torrent)
   const started = hasStarted(torrent)
   const destination = torrent.destination ?? undefined
-  const hold = torrent.state === "waiting" ? torrent.hold : null
+  const hold = torrentHold(torrent)
   const filesChanged = filesChangedNotice(torrent)
 
   const act = (action: () => Promise<unknown>) => {
@@ -465,7 +466,7 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
           <PickedRuleWarning destination={destination} />
         </>
       )}
-      {hold && <StatusMessage tone="neutral" message={describeHold(hold)} />}
+      {hold && <StatusMessage tone="neutral" message={hold} />}
       {filesChanged && <StatusMessage tone="warning" message={strings.torrents.filesChanged} detail={filesChanged} />}
       {problem && <StatusMessage tone="danger" {...describeTorrentError(problem)} />}
       {torrent.unpackProblem && <StatusMessage tone="danger" {...describeDownloadError(torrent.unpackProblem)} />}

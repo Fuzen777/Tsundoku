@@ -382,12 +382,22 @@ fn refusal(trackers: &[TrackerStatus]) -> Option<TorrentError> {
     })
 }
 
-/// Whether a thread should follow the engine: something downloads or seeds, or waits in line.
+/// How `Torrents::halt` leaves a torrent it pauses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Halt {
+    /// Stop: Stopped, out of line.
+    Stop,
+    /// Pause Everything: Waiting, first in line, until the torrents are resumed.
+    BackInLine,
+}
+
+/// Whether a thread should follow the engine: something downloads or seeds there, or waits in line while the torrents
+/// aren't paused. A seed out of the engine while seeding is paused needs nothing.
 fn needs_following(state: &Contents) -> bool {
-    state
-        .entries
-        .iter()
-        .any(|entry| entry.state.runs_in_engine() || entry.state == TorrentState::Waiting)
+    state.entries.iter().any(|entry| {
+        (entry.state.runs_in_engine() && state.in_engine.contains(&entry.id))
+            || (entry.state == TorrentState::Waiting && !state.paused.torrents)
+    })
 }
 
 /// The drive of a folder, to add up what each drive's torrents need.
@@ -464,6 +474,186 @@ impl Torrents {
     /// Stop, for a torrent running or waiting in line: it's paused, keeping what it downloaded and its resume data, and
     /// frees its turn. Returns once its resume data is kept.
     pub fn stop(&self, id: i64) -> Result<(), DownloadError> {
+        self.halt(id, Halt::Stop)
+    }
+
+    /// Pauses or resumes the torrents downloading for Pause Everything (`pause`), saved at once. Paused, none starts
+    /// and no magnet link's file list starts being read (one being read is read to its end): each torrent running goes
+    /// back in line, first, keeping what it downloaded and its resume data as Stop does, and every one waiting shows
+    /// `Hold::Paused`. Resumed, the line goes on and the file lists waiting are read. A torrent paused by hand stays
+    /// paused either way.
+    pub fn set_paused(&self, paused: bool) -> Result<(), DownloadError> {
+        if lock(&self.state).paused.torrents == paused {
+            return Ok(());
+        }
+        self.settings
+            .update(|settings| settings.paused.torrents = paused)
+            .map_err(|error| DownloadError::Storage {
+                detail: error.to_string(),
+            })?;
+        let running: Vec<i64> = {
+            let mut state = lock(&self.state);
+            state.paused.torrents = paused;
+            state
+                .entries
+                .iter()
+                .filter(|entry| paused && entry.state.is_running())
+                .map(|entry| entry.id)
+                .collect()
+        };
+        debug_log::write(
+            Area::Torrents,
+            format_args!(
+                "torrents {} (Pause Everything)",
+                if paused { "paused" } else { "resumed" }
+            ),
+        );
+        for id in running {
+            // One that ended meanwhile is left as it is.
+            let _ = self.halt(id, Halt::BackInLine);
+        }
+        self.schedule();
+        if !paused {
+            self.read_waiting();
+        }
+        self.notify();
+        Ok(())
+    }
+
+    /// Pauses or resumes seeding for Pause Everything (`pause`), saved at once. Paused, each torrent seeding stops
+    /// sharing and leaves the engine, its counts and resume data kept as Stop Seeding keeps them, but stays Seeding with
+    /// `Hold::Paused`, its time seeding not counted; one that completes meanwhile, or would seed again (Resume Seeding,
+    /// Try Again, the next start), waits so too (`start_seeding`). Resumed, each seeds again from its resume data,
+    /// until its target.
+    pub fn set_seeding_paused(&self, paused: bool) -> Result<(), DownloadError> {
+        if lock(&self.state).paused.seeding == paused {
+            return Ok(());
+        }
+        self.settings
+            .update(|settings| settings.paused.seeding = paused)
+            .map_err(|error| DownloadError::Storage {
+                detail: error.to_string(),
+            })?;
+        debug_log::write(
+            Area::Torrents,
+            format_args!(
+                "seeding {} (Pause Everything)",
+                if paused { "paused" } else { "resumed" }
+            ),
+        );
+        if paused {
+            self.pause_seeds();
+        } else {
+            self.resume_seeds();
+        }
+        self.notify();
+        Ok(())
+    }
+
+    /// Takes every seed out of the engine, its counts brought up to date and its resume data kept, leaving it Seeding.
+    fn pause_seeds(&self) {
+        // The engine's latest, for what each uploaded and how long it seeded until now.
+        let statuses = self.engine.statuses();
+        let health = self.settings.get().torrents.health;
+        let seeds: Vec<i64> = {
+            let mut state = lock(&self.state);
+            state.paused.seeding = true;
+            let Contents {
+                entries,
+                live,
+                resume_kept,
+                in_engine,
+                ..
+            } = &mut *state;
+            let now = Instant::now();
+            let mut seeds = Vec::new();
+            for entry in entries.iter_mut().filter(|entry| {
+                entry.state == TorrentState::Seeding && in_engine.contains(&entry.id)
+            }) {
+                let id = entry.id;
+                if let Some(mut running) = live.remove(&id) {
+                    if let Some(status) = statuses.iter().find(|status| status.id == id) {
+                        running.update(status, entry.wanted_bytes(), &health, now);
+                        seeding::count_seeding_time(entry, &mut running, status, now);
+                    }
+                    entry.downloaded = running.progress.downloaded;
+                    entry.uploaded = running.progress.uploaded;
+                }
+                resume_kept.remove(&id);
+                self.engine.pause(id);
+                let _ = self.store.update(entry);
+                debug_log::write(
+                    Area::Torrents,
+                    format_args!(
+                        "#{id} {} stops sharing while seeding is paused, {} uploaded in {} s",
+                        shown_name(entry),
+                        entry.uploaded,
+                        entry.seeding_ms / 1000
+                    ),
+                );
+                seeds.push(id);
+            }
+            seeds
+        };
+        self.keep_resume_data(&seeds, false);
+        for id in &seeds {
+            let _ = self.engine.remove(*id, false);
+        }
+        let mut state = lock(&self.state);
+        for id in &seeds {
+            state.in_engine.remove(id);
+        }
+    }
+
+    /// Seeds again every seed the engine doesn't have, once seeding is resumed.
+    fn resume_seeds(&self) {
+        let any = {
+            let mut state = lock(&self.state);
+            state.paused.seeding = false;
+            !state.closed
+                && state
+                    .entries
+                    .iter()
+                    .any(|entry| entry.state == TorrentState::Seeding)
+        };
+        if !any {
+            return;
+        }
+        // Outside the list's lock: the first time, the port is picked and saved.
+        self.prepare_engine();
+        let rule = self.settings.get().torrents.seeding;
+        {
+            let mut state = lock(&self.state);
+            if state.closed {
+                return;
+            }
+            let now = Instant::now();
+            let seeds: Vec<usize> = state
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| {
+                    entry.state == TorrentState::Seeding && !state.in_engine.contains(&entry.id)
+                })
+                .map(|(index, _)| index)
+                .collect();
+            for index in seeds {
+                debug_log::write(
+                    Area::Torrents,
+                    format_args!(
+                        "#{} {} seeds again, seeding resumed",
+                        state.entries[index].id,
+                        shown_name(&state.entries[index])
+                    ),
+                );
+                self.start_seeding(&mut state, index, &rule, now);
+            }
+        }
+        self.follow();
+    }
+
+    /// Stop (`Halt::Stop`), or Pause Everything for one running (`Halt::BackInLine`).
+    fn halt(&self, id: i64, halt: Halt) -> Result<(), DownloadError> {
         let running = lock(&self.state)
             .entries
             .iter()
@@ -488,7 +678,7 @@ impl Torrents {
             } = &mut *state;
             let entry = find(entries, id)?;
             match entry.state {
-                TorrentState::Waiting => {
+                TorrentState::Waiting if halt == Halt::Stop => {
                     holds.remove(&id);
                 }
                 TorrentState::Checking | TorrentState::Downloading => {
@@ -504,12 +694,28 @@ impl Torrents {
                 }
                 _ => return Err(DownloadError::WrongState),
             }
-            entry.state = TorrentState::Stopped;
-            entry.queued_at = None;
+            match halt {
+                Halt::Stop => {
+                    entry.state = TorrentState::Stopped;
+                    entry.queued_at = None;
+                }
+                Halt::BackInLine => {
+                    entry.state = TorrentState::Waiting;
+                    // First in line, ahead of those that waited already, in the order added.
+                    entry.queued_at = Some(0);
+                }
+            }
             self.store.update(entry)?;
             debug_log::write(
                 Area::Torrents,
-                format_args!("#{id} {} stopped", shown_name(entry)),
+                format_args!(
+                    "#{id} {} {}",
+                    shown_name(entry),
+                    match halt {
+                        Halt::Stop => "stopped",
+                        Halt::BackInLine => "back in line while the torrents are paused",
+                    }
+                ),
             );
             state.resume_kept.remove(&id);
         }
@@ -740,12 +946,14 @@ impl Torrents {
             if state.closed {
                 return;
             }
+            let seeding_paused = state.paused.seeding;
             let Contents {
                 entries,
                 live,
                 holds,
                 files_changed,
                 resume_kept,
+                in_engine,
                 ..
             } = &mut *state;
             for status in &statuses {
@@ -839,6 +1047,10 @@ impl Torrents {
                             if !self.seeds_once_complete(entry, &rule) {
                                 entry.state = TorrentState::Finished;
                                 leaving.push(entry.id);
+                            } else if seeding_paused {
+                                // A seed, out of the engine like the others until seeding is resumed.
+                                entry.state = TorrentState::Seeding;
+                                leaving.push(entry.id);
                             } else {
                                 entry.state = TorrentState::Seeding;
                                 running.start_seeding(entry, &rule, now);
@@ -861,6 +1073,10 @@ impl Torrents {
                             match (&entry.state, &entry.problem) {
                                 (TorrentState::NeedsAttention, Some(problem)) =>
                                     format!("needs attention, {problem}"),
+                                (TorrentState::Seeding, _) if seeding_paused => format!(
+                                    "complete, {} downloaded, {} uploaded: it seeds once seeding is resumed",
+                                    entry.downloaded, entry.uploaded
+                                ),
                                 (TorrentState::Seeding, _) => format!(
                                     "complete, {} downloaded, {} uploaded: it seeds",
                                     entry.downloaded, entry.uploaded
@@ -886,12 +1102,16 @@ impl Torrents {
                 }
             }
             live.retain(|id, _| {
-                entries
-                    .iter()
-                    .any(|entry| entry.id == *id && entry.state.runs_in_engine())
+                !leaving.contains(id)
+                    && entries
+                        .iter()
+                        .any(|entry| entry.id == *id && entry.state.runs_in_engine())
             });
             // Every minute, what each torrent the engine runs has: its resume data, and its counts.
-            for entry in entries.iter().filter(|entry| entry.state.runs_in_engine()) {
+            for entry in entries
+                .iter()
+                .filter(|entry| entry.state.runs_in_engine() && in_engine.contains(&entry.id))
+            {
                 let kept_at = resume_kept.entry(entry.id).or_insert(now);
                 if now.saturating_duration_since(*kept_at) >= RESUME_DATA_EVERY {
                     *kept_at = now;
@@ -900,9 +1120,10 @@ impl Torrents {
                 }
             }
             resume_kept.retain(|id, _| {
-                entries
-                    .iter()
-                    .any(|entry| entry.id == *id && entry.state.runs_in_engine())
+                !leaving.contains(id)
+                    && entries
+                        .iter()
+                        .any(|entry| entry.id == *id && entry.state.runs_in_engine())
             });
             let mut shown: Vec<TorrentProgress> = live
                 .values()
@@ -966,6 +1187,7 @@ impl Torrents {
         let waiting = {
             let state = lock(&self.state);
             !state.closed
+                && !state.paused.torrents
                 && state
                     .entries
                     .iter()
@@ -982,6 +1204,8 @@ impl Torrents {
                 return;
             }
             let held_before = std::mem::take(&mut state.holds);
+            // Paused by Pause Everything: nothing starts, and each one waiting says so (`paused_hold`).
+            let paused = state.paused.torrents;
             let running = state
                 .entries
                 .iter()
@@ -1000,7 +1224,7 @@ impl Torrents {
             let now_ms = milliseconds_since_epoch();
             let now = Instant::now();
             for (_, id) in line {
-                if free == 0 {
+                if free == 0 || paused {
                     break;
                 }
                 let Some(index) = state.entries.iter().position(|entry| entry.id == id) else {

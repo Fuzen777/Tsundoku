@@ -15,6 +15,7 @@ import type { TorrentTracker } from "./bindings/TorrentTracker"
 import type { TrackerAnswer } from "./bindings/TrackerAnswer"
 import type { StatusTone } from "./components/StatusMessage"
 import { formatBytes, formatContents, formatDuration, formatSpeed, joinDetails } from "./format"
+import { describeHold } from "./holds"
 import {
   fileTypeOf,
   folderCount,
@@ -127,6 +128,7 @@ export function torrentStage(torrent: Torrent, progress: TorrentProgress | null)
     case "stopped":
       return stages.stopped
     case "seeding":
+      if (seedingPaused(torrent)) return stages.seedingPaused
       return (progress?.checked ?? null) === null ? stages.seeding : stages.checking
     case "finished":
       return torrent.unpacking ? stages.unpacking : stages.finished
@@ -140,7 +142,8 @@ export function torrentStage(torrent: Torrent, progress: TorrentProgress | null)
 /** A torrent's color, on its tile and its stage (DESIGN.md → Torrent Health): while it downloads, its health once the
  * core knows it (`TorrentHealth`: green, amber or red), amber at least once it's Stalled (nothing moved for a minute,
  * which may come before Slow when For at Least is longer); the accent while it seeds; green once it's finished (0.2.89,
- * Fuzen's pick: gray read as inactive), unless it's unpacking; none otherwise, a seed being checked included. */
+ * Fuzen's pick: gray read as inactive), unless it's unpacking; none otherwise, a seed being checked or held back by the
+ * Pause button included. */
 export type TorrentTone = TorrentHealth | "seeding" | "finished"
 
 export function torrentTone(torrent: Torrent, progress: TorrentProgress | null): TorrentTone | null {
@@ -148,15 +151,42 @@ export function torrentTone(torrent: Torrent, progress: TorrentProgress | null):
     const health = progress?.health ?? null
     return progress?.stalled && health !== "noPeers" ? "slow" : health
   }
-  if (torrent.state === "seeding" && (progress?.checked ?? null) === null) return "seeding"
+  if (torrent.state === "seeding" && !seedingPaused(torrent) && (progress?.checked ?? null) === null) return "seeding"
   if (torrent.state === "finished" && !torrent.unpacking) return "finished"
   return null
 }
 
-/** Whether a torrent waits on someone rather than works (paused, waiting in line, needing attention): a ring without a
- * tone is then gray rather than the accent (Rings, 0.2.89, as the mock-up had it). */
+/** Whether a torrent waits on someone rather than works (paused, waiting in line, needing attention, or held back by
+ * the Pause button): a ring without a tone is then gray rather than the accent (Rings, 0.2.89, as the mock-up had it). */
 export function torrentIdle(torrent: Torrent): boolean {
-  return torrent.state === "stopped" || torrent.state === "waiting" || torrent.state === "needsAttention"
+  return (
+    torrent.state === "stopped" ||
+    torrent.state === "waiting" ||
+    torrent.state === "needsAttention" ||
+    torrent.hold?.kind === "paused"
+  )
+}
+
+/** A seed the title bar's Pause button holds back: it shares nothing until seeding is resumed. */
+export function seedingPaused(torrent: Torrent): boolean {
+  return torrent.state === "seeding" && torrent.hold?.kind === "paused"
+}
+
+/** Why a torrent waits, as a sentence: what holds a waiting one back, or the Pause button holding one back from
+ * downloading, being read or seeding. Null when nothing does. */
+export function torrentHold(torrent: Torrent): string | null {
+  const hold = torrent.hold
+  if (hold?.kind === "paused") {
+    switch (torrent.state) {
+      case "waiting":
+      case "gettingFileList":
+      case "seeding":
+        return strings.torrents.paused[torrent.state]
+      default:
+        return null
+    }
+  }
+  return torrent.state === "waiting" && hold ? describeHold(hold) : null
 }
 
 /** What a torrent's tile says it holds: the type of most of its files picked, by size; a disc image (which the file

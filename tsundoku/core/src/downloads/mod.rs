@@ -413,6 +413,8 @@ impl WholeQueueAction {
 enum EndRequest {
     Stop,
     Cancel,
+    /// Pause Everything paused the downloads: it goes back in line, waiting, with its partial files (`set_paused`).
+    Hold,
 }
 
 struct Running {
@@ -843,11 +845,9 @@ impl DownloadQueue {
             offers.extend(item.recovery.offer.take());
             saved = saved.and(self.store.update(item));
         }
-        for (_, running) in contents
-            .running
-            .iter_mut()
-            .filter(|(id, running)| running.end_request.is_none() && pick(**id))
-        {
+        for (_, running) in contents.running.iter_mut().filter(|(id, running)| {
+            matches!(running.end_request, None | Some(EndRequest::Hold)) && pick(**id)
+        }) {
             running.end_request = Some(EndRequest::Stop);
             running.cancel.cancel();
         }
@@ -872,6 +872,46 @@ impl DownloadQueue {
     /// Resume All for some downloads only, such as those picked from one channel.
     pub fn resume_these(&self, ids: &[i64]) -> Result<(), DownloadError> {
         self.requeue_where(QueueState::Stopped, |id| ids.contains(&id))
+    }
+
+    /// Whether Pause Everything paused the downloads (`pause`).
+    pub fn paused(&self) -> bool {
+        self.settings.get().paused.downloads
+    }
+
+    /// Pauses or resumes the downloads for Pause Everything (`pause`), saved at once. Paused, none starts: each running
+    /// one goes back in line where it was, waiting with its partial files, and every waiting one shows `Hold::Paused`.
+    /// Resumed, they start in their order, those that were running first. A download paused by hand stays paused
+    /// either way.
+    pub fn set_paused(&self, paused: bool) -> Result<(), DownloadError> {
+        if self.paused() == paused {
+            return Ok(());
+        }
+        self.settings
+            .update(|settings| settings.paused.downloads = paused)
+            .map_err(|error| DownloadError::Storage {
+                detail: error.to_string(),
+            })?;
+        if paused {
+            let mut state = lock(&self.state);
+            for running in state
+                .running
+                .values_mut()
+                .filter(|running| running.end_request.is_none())
+            {
+                running.end_request = Some(EndRequest::Hold);
+                running.cancel.cancel();
+            }
+        }
+        debug_log::write(
+            Area::Downloads,
+            format_args!(
+                "downloads {} (Pause Everything)",
+                if paused { "paused" } else { "resumed" }
+            ),
+        );
+        self.schedule();
+        Ok(())
     }
 
     /// Puts a failed download back in line. Its partial files are kept, so it continues where it failed.
@@ -1663,8 +1703,16 @@ impl DownloadQueue {
                             item.state = QueueState::Failed;
                             item.error = Some(error);
                         }
+                        _ if end_request == Some(EndRequest::Hold) => {
+                            item.state = QueueState::Waiting
+                        }
                         _ => item.state = QueueState::Stopped,
                     }
+                }
+                // Pause Everything: back in line, its partial files kept, until the downloads are resumed. One that
+                // finished or needs a check as it was paused is taken as it ended.
+                (Some(EndRequest::Hold), JobOutcome::Cancelled | JobOutcome::Failed(_)) => {
+                    item.state = QueueState::Waiting
                 }
                 (Some(EndRequest::Stop), _) | (_, JobOutcome::Cancelled) => {
                     item.state = QueueState::Stopped

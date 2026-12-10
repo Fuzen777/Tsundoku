@@ -72,6 +72,7 @@ use crate::downloads::{DownloadError, Hold};
 use crate::history::{History, PastDownload};
 use crate::metadata::{FileContents, SharedFile, VideoInfo};
 use crate::passwords::{KnownPasswords, Password};
+use crate::pause::Paused;
 use crate::room::DiskSpace;
 use crate::rules::{self, Destination, RuleSubject};
 use crate::settings::SettingsStore;
@@ -180,7 +181,8 @@ pub struct Torrent {
     pub trackers: Vec<TorrentTracker>,
     /// Once started: how far its download has come, with its speeds and peers while it runs.
     pub progress: Option<TorrentProgress>,
-    /// Why it waits in line other than its turn: its drive hasn't room.
+    /// Why it waits in line other than its turn (its drive hasn't room), or for its file list to be read, or doesn't
+    /// seed: Pause Everything paused the torrents or seeding (`Hold::Paused`).
     pub hold: Option<Hold>,
     /// In seconds since 1970.
     #[ts(type = "number")]
@@ -487,6 +489,9 @@ struct Contents {
     moving: HashMap<i64, moving::Mover>,
     /// The app is closing: nothing starts any more.
     closed: bool,
+    /// What Pause Everything paused, as settings.json has it (`set_paused`, `set_seeding_paused`): the torrents
+    /// downloading and the file lists' reads, or the seeds.
+    paused: Paused,
 }
 
 /// A magnet link's turn to have its file list read.
@@ -548,6 +553,7 @@ impl Torrents {
             me: me.clone(),
             state: Mutex::new(Contents {
                 entries,
+                paused: services.settings.get().paused,
                 ..Contents::default()
             }),
             store,
@@ -626,7 +632,8 @@ impl Torrents {
                     entry: entry.clone(),
                     reading_since: state.reading.get(&entry.id).map(|reading| reading.since),
                     progress: state.live.get(&entry.id).map(|live| live.progress.clone()),
-                    hold: state.holds.get(&entry.id).cloned(),
+                    hold: paused_hold(&state, entry)
+                        .or_else(|| state.holds.get(&entry.id).cloned()),
                     unpacking: state.unpacking.contains(&entry.id),
                     unpack_problem: state.unpack_problems.get(&entry.id).cloned(),
                     files_changed: state.files_changed.get(&entry.id).cloned(),
@@ -1593,9 +1600,24 @@ fn read_turns(torrents: &Weak<Torrents>, first: Turn) {
     }
 }
 
-/// The oldest magnet link waiting to have its file list read, marked as being read.
+/// Why a torrent waits for Pause Everything (`Hold::Paused`): it waits in line, or for its file list to be read,
+/// while the torrents are paused, or it's a seed while seeding is.
+fn paused_hold(state: &Contents, entry: &Entry) -> Option<Hold> {
+    let held = match entry.state {
+        TorrentState::Waiting => state.paused.torrents,
+        TorrentState::GettingFileList => {
+            state.paused.torrents && !state.reading.contains_key(&entry.id)
+        }
+        TorrentState::Seeding => state.paused.seeding && !state.in_engine.contains(&entry.id),
+        _ => false,
+    };
+    held.then_some(Hold::Paused)
+}
+
+/// The oldest magnet link waiting to have its file list read, marked as being read. None while the torrents are paused
+/// (Pause Everything).
 fn claim(state: &mut Contents) -> Option<Turn> {
-    if state.closed {
+    if state.closed || state.paused.torrents {
         return None;
     }
     let entry = state.entries.iter().find(|entry| {

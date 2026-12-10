@@ -2102,3 +2102,36 @@ fn picking_from_a_listing_takes_it_out_of_pending() {
         .collect();
     assert_eq!(links, [FIRST, SECOND]);
 }
+
+#[test]
+fn pause_everything_stops_the_clipboard_watcher_until_resumed_or_watch_clipboard_is_switched() {
+    let test = Test::new();
+    test.download_right_away(false);
+    assert!(test.links.watching(), "Watch Clipboard is on");
+
+    test.links.set_clipboard_paused(true).unwrap();
+    assert!(!test.links.watching());
+    assert!(test.settings.get().paused.clipboard, "saved at once");
+    assert!(
+        test.links.options().watch_clipboard,
+        "Settings' switch stays as it was"
+    );
+    test.links.set_clipboard_paused(false).unwrap();
+    assert!(test.links.watching());
+
+    // Switching Watch Clipboard in Settings or the tray ends its pause.
+    test.links.set_clipboard_paused(true).unwrap();
+    let off = AddingSettings {
+        watch_clipboard: false,
+        ..test.links.options()
+    };
+    test.links.set_options(off).unwrap();
+    assert!(!test.settings.get().paused.clipboard);
+    test.links
+        .set_options(AddingSettings {
+            watch_clipboard: true,
+            ..off
+        })
+        .unwrap();
+    assert!(test.links.watching());
+}

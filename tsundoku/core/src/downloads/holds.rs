@@ -1,8 +1,9 @@
 //! Why a waiting download doesn't start yet: it lost its connection or found its site's download limit used up, and
 //! tries again by itself later (`Recovery`), its site answered "too many requests" (`site_limits`), the hourly limit
 //! on a paced site's files is reached, or a file host put files behind a check only a person can pass
-//! (`hosts::check`), which waits for them, or Pixiv warned the account (`pixiv_warning`). The queue works each waiting item's hold out whenever it schedules, and a
-//! thread schedules again once one ends.
+//! (`hosts::check`), which waits for them, or Pixiv warned the account (`pixiv_warning`), or Pause Everything paused the
+//! downloads (`pause`). The queue works each waiting item's hold out whenever it schedules, and a thread schedules again
+//! once one ends.
 
 use std::collections::VecDeque;
 use std::sync::Weak;
@@ -272,6 +273,9 @@ pub enum Hold {
     /// Pixiv sent the account a warning about too many requests (`pixiv_warning`): none of Pixiv's downloads start
     /// until the person goes on past it.
     PixivWarning,
+    /// Pause Everything paused the downloads, or the torrents downloading or seeding (`pause`): none starts until
+    /// they're resumed. A waiting download's timed wait goes on underneath, unshown.
+    Paused,
 }
 
 impl Hold {
@@ -286,7 +290,8 @@ impl Hold {
             Self::BrowserCheck { .. }
             | Self::WindowDownload { .. }
             | Self::NeedsPassword { .. }
-            | Self::PixivWarning => i64::MAX,
+            | Self::PixivWarning
+            | Self::Paused => i64::MAX,
         }
     }
 }
@@ -323,7 +328,9 @@ impl DownloadQueue {
     /// Works out each waiting item's hold at `now`, and clears every other item's. An item's own wait that ended is
     /// dropped.
     pub(super) fn settle_holds(&self, items: &mut [QueueItem], now: i64) {
-        let options = self.settings.get().downloads;
+        let settings = self.settings.get();
+        let options = settings.downloads;
+        let paused = settings.paused.downloads;
         for item in items {
             if item
                 .recovery
@@ -334,7 +341,7 @@ impl DownloadQueue {
                 item.recovery.wait = None;
             }
             item.hold = if item.state == QueueState::Waiting {
-                self.hold_for(item, &options, now)
+                self.hold_for(item, &options, paused, now)
             } else {
                 None
             };
@@ -502,10 +509,17 @@ impl DownloadQueue {
             .any(|item| waits_for_check_on(item, link))
     }
 
-    /// Why `item` can't start at `now`: files behind a check only a person can pass, its own wait after losing its
-    /// connection or finding the site's download limit used up, its site's wait after a "too many requests", or the
-    /// hourly limit on a paced site's files leaving no room for its files (a post's, or one for a video).
-    fn hold_for(&self, item: &QueueItem, options: &DownloadSettings, now: i64) -> Option<Hold> {
+    /// Why `item` can't start at `now`: files behind a check only a person can pass, the downloads paused (`paused`),
+    /// its own wait after losing its connection or finding the site's download limit used up, its site's wait after a
+    /// "too many requests", or the hourly limit on a paced site's files leaving no room for its files (a post's, or one
+    /// for a video). What waits for the person (a check, a password, Pixiv's warning) is said before the pause.
+    fn hold_for(
+        &self,
+        item: &QueueItem,
+        options: &DownloadSettings,
+        paused: bool,
+        now: i64,
+    ) -> Option<Hold> {
         if let Some(site) = &item.recovery.window_download {
             return Some(Hold::WindowDownload { site: site.clone() });
         }
@@ -527,6 +541,9 @@ impl DownloadQueue {
                 site: check.site.clone(),
                 files: u32::try_from(check.pages.len()).unwrap_or(u32::MAX),
             });
+        }
+        if paused {
+            return Some(Hold::Paused);
         }
         if let Some(wait) = &item.recovery.wait {
             return Some(wait.clone());

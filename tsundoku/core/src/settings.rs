@@ -12,6 +12,7 @@ use crate::atomic_file::write_atomically;
 use crate::data_folder;
 use crate::debug_log::DebugLogSettings;
 use crate::history::{HistoryGroup, HistorySort};
+use crate::pause::Paused;
 use crate::post_names;
 use crate::presets::PresetsSettings;
 use crate::rules::{RulesSettings, catch_all_rule, posts_folder_rule, with_catch_all_first};
@@ -47,6 +48,10 @@ pub struct Settings {
     /// A value from a newer version, which this one can't read, only lets the torrent engine pick its port again.
     #[serde(deserialize_with = "default_if_unreadable")]
     pub torrents: TorrentSettings,
+    /// What Pause Everything paused (the title bar's Pause button), kept until it's resumed. A value from a newer
+    /// version, which this one can't read, resumes everything.
+    #[serde(deserialize_with = "default_if_unreadable")]
+    pub paused: Paused,
     /// The version that ran last, so the first start on a newer one can say what changed (`changelog::whats_new`).
     pub last_run_version: Option<String>,
 }

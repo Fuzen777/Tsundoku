@@ -4214,3 +4214,212 @@ fn unfinished_torrents_go_apart_to_start_with_in_a_folder_picked_only_by_its_ful
         "nothing changed"
     );
 }
+
+#[test]
+fn pause_everything_puts_downloading_torrents_back_in_line_first_until_resumed() {
+    let test = Test::new();
+    test.dont_seed();
+    let ids: Vec<i64> = (1..=5).map(|number| test.ready(&hash(number))).collect();
+    for id in &ids {
+        test.torrents.start(*id).unwrap();
+    }
+    test.engine.set(ids[0], |status| {
+        status.done = 4;
+        status.downloaded = 100;
+    });
+    test.torrents.tick(Instant::now());
+
+    test.torrents.set_paused(true).unwrap();
+    assert!(test.settings.get().paused.torrents, "saved at once");
+    for id in &ids {
+        let torrent = test.torrent(*id);
+        assert_eq!(
+            (torrent.state, torrent.hold),
+            (TorrentState::Waiting, Some(Hold::Paused)),
+            "#{id}"
+        );
+    }
+    assert_eq!(
+        test.torrent(ids[0]).progress.unwrap().downloaded,
+        100,
+        "what it downloaded is kept"
+    );
+    assert_eq!(test.torrents.running_count(), 0);
+    let added = test.ready(&hash(6));
+    test.torrents.start(added).unwrap();
+    assert_eq!(
+        test.torrent(added).hold,
+        Some(Hold::Paused),
+        "one started waits too"
+    );
+    test.torrents.stop(ids[4]).unwrap();
+    assert_eq!(test.engine.started_ids(), ids[..3], "nothing else started");
+
+    test.torrents.set_paused(false).unwrap();
+    let states: Vec<TorrentState> = ids.iter().map(|id| test.state_of(*id)).collect();
+    assert_eq!(
+        states,
+        [
+            TorrentState::Downloading,
+            TorrentState::Downloading,
+            TorrentState::Downloading,
+            TorrentState::Waiting,
+            TorrentState::Stopped
+        ],
+        "those downloading before go on first; one stopped by hand stays stopped"
+    );
+    assert_eq!(test.engine.started_ids()[3..], ids[..3]);
+    assert_eq!(
+        lock(&test.engine.started)[3].resume_data,
+        Some(resume_of(ids[0], 4)),
+        "on from where it was"
+    );
+    assert_eq!(test.torrent(ids[3]).hold, None);
+    assert_eq!(test.torrent(added).hold, None);
+}
+
+#[test]
+fn paused_torrents_stay_paused_through_a_restart() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.torrents.set_paused(true).unwrap();
+
+    // As if the app had closed while paused.
+    let reopened = test.reopened();
+    let torrent = reopened
+        .list()
+        .into_iter()
+        .find(|torrent| torrent.id == id)
+        .unwrap();
+    assert_eq!(
+        (torrent.state, torrent.hold),
+        (TorrentState::Waiting, Some(Hold::Paused))
+    );
+    assert_eq!(test.engine.started_ids(), [id], "it waits to be resumed");
+    reopened.set_paused(false).unwrap();
+    assert_eq!(test.engine.started_ids(), [id, id]);
+}
+
+#[test]
+fn a_magnet_links_file_list_waits_while_the_torrents_are_paused() {
+    let test = Test::new();
+    test.torrents.set_paused(true).unwrap();
+    test.torrents.add_magnets(&[magnet(UBUNTU)]).unwrap();
+    let waiting = test.only();
+    assert_eq!(
+        (waiting.state, waiting.hold),
+        (TorrentState::GettingFileList, Some(Hold::Paused))
+    );
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(test.engine.reads_of(UBUNTU), 0, "not read while paused");
+
+    test.torrents.set_paused(false).unwrap();
+    let ready = test.wait_for_state(waiting.id, TorrentState::Ready);
+    assert_eq!(ready.hold, None);
+    assert_eq!(test.engine.reads_of(UBUNTU), 1);
+}
+
+#[test]
+fn pause_everything_stops_seeding_without_counting_its_time_until_resumed() {
+    let test = Test::new();
+    test.set_seeding(SeedUntil::RatioOrTime, 1000, 60);
+    let started = Instant::now();
+    let id = test.complete(UBUNTU, started);
+    test.engine.set(id, |status| status.uploaded = 5);
+    test.torrents.tick(started + Duration::from_secs(10));
+    assert_eq!(test.progress_of(id).seeded_seconds, 10);
+    // More went up since the last look.
+    test.engine.set(id, |status| status.uploaded = 7);
+
+    test.torrents.set_seeding_paused(true).unwrap();
+    assert!(test.settings.get().paused.seeding, "saved at once");
+    let paused = test.torrent(id);
+    assert_eq!(
+        (paused.state, paused.hold),
+        (TorrentState::Seeding, Some(Hold::Paused))
+    );
+    assert_eq!(paused.progress.as_ref().unwrap().uploaded, 7);
+    assert!(
+        lock(&test.engine.calls).ends_with(&[
+            format!("pause {id}"),
+            format!("resume data [{id}]"),
+            format!("remove {id}")
+        ]),
+        "it leaves the engine as Stop Seeding takes it out: {:?}",
+        lock(&test.engine.calls)
+    );
+    test.torrents.tick(started + Duration::from_secs(1000));
+    let still = test.torrent(id);
+    assert_eq!(still.state, TorrentState::Seeding);
+    assert_eq!(
+        still.progress.unwrap().seeded_seconds,
+        10,
+        "not counted while paused"
+    );
+
+    test.torrents.set_seeding_paused(false).unwrap();
+    let job = lock(&test.engine.started).last().cloned().unwrap();
+    assert_eq!(job.id, id);
+    assert!(job.upload_only, "a seed never downloads");
+    assert_eq!(job.resume_data, Some(resume_of(id, 12)), "nothing checked");
+    assert_eq!(test.torrent(id).hold, None);
+    test.torrents.tick(started + Duration::from_secs(1001));
+    assert_eq!(
+        test.torrent(id).progress.unwrap().uploaded,
+        7,
+        "its counts go on"
+    );
+}
+
+#[test]
+fn one_complete_while_seeding_is_paused_waits_to_seed_even_through_a_restart() {
+    let test = Test::new();
+    test.torrents.set_seeding_paused(true).unwrap();
+    let id = test.complete(UBUNTU, Instant::now());
+    let complete = test.torrent(id);
+    assert_eq!(
+        (complete.state, complete.hold),
+        (TorrentState::Seeding, Some(Hold::Paused))
+    );
+    assert!(complete.finished_at.is_some());
+    assert_eq!(
+        lock(&test.engine.removed).as_slice(),
+        [(id, false)],
+        "it leaves the engine, its files kept"
+    );
+    wait_until("it's in the history", || {
+        test.history.last_download(SITE, UBUNTU).unwrap().is_some()
+    });
+
+    let reopened = test.reopened();
+    let after = reopened
+        .list()
+        .into_iter()
+        .find(|torrent| torrent.id == id)
+        .unwrap();
+    assert_eq!(
+        (after.state, after.hold),
+        (TorrentState::Seeding, Some(Hold::Paused))
+    );
+    assert_eq!(
+        test.engine.started_ids(),
+        [id],
+        "the next start doesn't seed it"
+    );
+
+    // Stop Seeding still finishes it, and Resume Seeding waits as well.
+    reopened.stop_seeding(id).unwrap();
+    assert_eq!(reopened.list()[0].state, TorrentState::Finished);
+    reopened.resume_seeding(id).unwrap();
+    let waiting = reopened.list().into_iter().next().unwrap();
+    assert_eq!(
+        (waiting.state, waiting.hold),
+        (TorrentState::Seeding, Some(Hold::Paused))
+    );
+    assert_eq!(test.engine.started_ids(), [id]);
+
+    reopened.set_seeding_paused(false).unwrap();
+    assert_eq!(test.engine.started_ids(), [id, id]);
+    assert!(lock(&test.engine.started)[1].upload_only);
+}

@@ -488,15 +488,48 @@ impl PendingLinks {
     }
 
     /// Saves how links get added. Turning the watcher on leaves alone what's already copied; it catches what's
-    /// copied next.
+    /// copied next. Turning it on or off ends Pause Everything's pause of it, since the person's own switch says what
+    /// they want now.
     pub fn set_options(&self, options: AddingSettings) -> Result<AddingSettings, DownloadError> {
         self.settings
-            .update(|settings| settings.adding = options)
+            .update(|settings| {
+                if settings.adding.watch_clipboard != options.watch_clipboard {
+                    settings.paused.clipboard = false;
+                }
+                settings.adding = options;
+            })
             .map_err(|error| DownloadError::Storage {
                 detail: error.to_string(),
             })?;
         self.listener.options_changed(&options);
         Ok(options)
+    }
+
+    /// Whether the clipboard watcher catches copies now: Watch Clipboard is on and Pause Everything hasn't paused it.
+    pub fn watching(&self) -> bool {
+        let settings = self.settings.get();
+        settings.adding.watch_clipboard && !settings.paused.clipboard
+    }
+
+    /// Pauses or resumes the clipboard watcher for Pause Everything (`pause`), saved at once; Watch Clipboard stays as
+    /// it is. What's copied while it's paused is never caught.
+    pub fn set_clipboard_paused(&self, paused: bool) -> Result<(), DownloadError> {
+        if self.settings.get().paused.clipboard == paused {
+            return Ok(());
+        }
+        self.settings
+            .update(|settings| settings.paused.clipboard = paused)
+            .map_err(|error| DownloadError::Storage {
+                detail: error.to_string(),
+            })?;
+        debug_log::write(
+            Area::Adding,
+            format_args!(
+                "clipboard watcher {} (Pause Everything)",
+                if paused { "paused" } else { "resumed" }
+            ),
+        );
+        Ok(())
     }
 
     /// Adds links, saved together in one go, since a file can hold thousands.
