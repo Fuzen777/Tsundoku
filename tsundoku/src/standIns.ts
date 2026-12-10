@@ -1369,7 +1369,7 @@ export const standIns = {
     queue: { group: "none", byStatus: false, sort: "added", descending: false },
     watched: { show: "sources", group: "site", sort: "mostNew", descending: true },
     history: { group: "none", sort: "downloaded", descending: true },
-    torrents: { group: "none", byStatus: false, sort: "added", descending: false },
+    torrents: { group: "none", byStatus: false, sort: "added", descending: false, layout: "slots" },
   } satisfies ListArrangements,
   pickerLayouts: {
     items: { view: "gallery", size: 2, hideDownloaded: false },

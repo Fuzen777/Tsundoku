@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.80 · 2026-12-10
+
+### Added
+
+- **Torrent Layouts**: a switch at the top right of Torrents picks how each torrent shows, and is kept for next time. Slots is the one from 0.2.79. Rings shows a progress ring in the health color instead of the tile and the bar, what it holds, its file count and its tracker after its name, and its stats as chips. Compact puts each torrent on one line under a header naming the columns, so long lists fit on screen.
+
 ## 0.2.79 · 2026-12-10
 
 ### Added

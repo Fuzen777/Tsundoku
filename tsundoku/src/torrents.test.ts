@@ -45,6 +45,7 @@ import {
   torrentFolder,
   torrentFraction,
   torrentKind,
+  torrentRing,
   torrentSlots,
   torrentTone,
   torrentRuns,
@@ -911,5 +912,26 @@ describe("Health Colors' speed", () => {
     expect(parseSlowBelowField("0")).toBeNull()
     expect(parseSlowBelowField("")).toBeNull()
     expect(parseSlowBelowField("fast")).toBeNull()
+  })
+})
+
+describe("a torrent's ring", () => {
+  it("fills as far as its bar, with its percent inside", () => {
+    expect(torrentRing(started("downloading"), progress())).toEqual({ value: 0.25, center: "25%" })
+    expect(torrentRing(started("checking"), progress({ checked: 0.426 }))).toEqual({ value: 0.426, center: "42%" })
+    expect(torrentRing(started("stopped"), progress())).toEqual({ value: 0.25, center: "25%" })
+  })
+
+  it("fills toward its target ratio while it seeds, with its ratio inside, and is a check once finished", () => {
+    const toward = (seedingTarget: TorrentProgress["seedingTarget"]) =>
+      torrentRing(started("seeding"), progress({ done: 1200 * MB, uploaded: 600 * MB, seedingTarget }))
+    expect(toward({ kind: "ratioOrTime", ratioHundredths: 200, secondsLeft: 60 })).toEqual({ value: 0.25, center: "0.50" })
+    expect(toward({ kind: "untilStopped" })).toEqual({ value: 1, center: "0.50" })
+    expect(torrentRing(started("seeding"), progress({ checked: 0.3 }))).toEqual({ value: 0.3, center: "30%" })
+    expect(torrentRing(started("finished"), progress({ done: 1200 * MB }))).toEqual({ value: 1, center: null })
+  })
+
+  it("isn't drawn before it starts", () => {
+    expect(torrentRing(torrent({ state: "ready" }), null)).toBeNull()
   })
 })

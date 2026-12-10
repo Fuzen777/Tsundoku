@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import {
   Archive,
   ArrowDown,
@@ -6,10 +7,12 @@ import {
   AudioLines,
   BookOpen,
   Captions,
+  Check,
   Clock,
   Disc3,
   File,
   Film,
+  Globe,
   HardDrive,
   Images,
   Layers,
@@ -19,24 +22,29 @@ import {
 } from "lucide-react"
 import type { Torrent } from "../bindings/Torrent"
 import type { TorrentProgress } from "../bindings/TorrentProgress"
+import { formatBytes } from "../format"
 import { strings } from "../strings"
 import {
+  torrentFraction,
   torrentKind,
+  torrentRing,
   torrentSlots,
   torrentTone,
   type TorrentCulprit,
   type TorrentKind,
+  type TorrentSlots,
   type TorrentTone,
 } from "../torrents"
+import { SiteIcon } from "./SiteIcon"
 import { classes } from "./styles"
 
-/** Each tone's look (DESIGN.md → Torrent Health): the tile tinted with it, and the stage and the stats it's about in
- * it. */
-const TONES: Record<TorrentTone, { tile: string; text: string }> = {
-  good: { tile: "bg-success/15 text-success", text: "text-success" },
-  slow: { tile: "bg-warning/15 text-warning", text: "text-warning" },
-  noPeers: { tile: "bg-danger/15 text-danger", text: "text-danger" },
-  seeding: { tile: "bg-accent/15 text-accent", text: "text-accent" },
+/** Each tone's look (DESIGN.md → Torrent Health): the tile and a chip tinted with it, the stage and the stats it's
+ * about in it, Compact's dot and a ring's arc filled with it. */
+const TONES: Record<TorrentTone, { tint: string; text: string; dot: string; stroke: string }> = {
+  good: { tint: "bg-success/15 text-success", text: "text-success", dot: "bg-success", stroke: "stroke-success" },
+  slow: { tint: "bg-warning/15 text-warning", text: "text-warning", dot: "bg-warning", stroke: "stroke-warning" },
+  noPeers: { tint: "bg-danger/15 text-danger", text: "text-danger", dot: "bg-danger", stroke: "stroke-danger" },
+  seeding: { tint: "bg-accent/15 text-accent", text: "text-accent", dot: "bg-accent", stroke: "stroke-accent" },
 }
 
 /** The icon of what a torrent holds (`TorrentKind`). */
@@ -57,8 +65,9 @@ interface TorrentPartProps {
   progress: TorrentProgress | null
 }
 
-/** A torrent's 40 px tile: what it holds (`torrentKind`), named by its hover text, or a magnet while its file list is
- * read; tinted with its tone (`torrentTone`): green, amber or red as it downloads, the accent as it seeds. */
+/** A torrent's 40 px tile (Slots, and Rings before it starts): what it holds (`torrentKind`), named by its hover text,
+ * or a magnet while its file list is read; tinted with its tone (`torrentTone`): green, amber or red as it downloads,
+ * the accent as it seeds. */
 export function TorrentTile({ torrent, progress }: TorrentPartProps) {
   const kind = torrentKind(torrent)
   const tone = torrentTone(torrent, progress)
@@ -67,7 +76,7 @@ export function TorrentTile({ torrent, progress }: TorrentPartProps) {
     <div
       className={classes(
         "flex size-10 shrink-0 items-center justify-center rounded-md transition-colors",
-        tone ? TONES[tone].tile : "bg-input text-fg-muted",
+        tone ? TONES[tone].tint : "bg-input text-fg-muted",
       )}
       data-tooltip={kind ? strings.torrents.kinds[kind] : undefined}
     >
@@ -75,6 +84,36 @@ export function TorrentTile({ torrent, progress }: TorrentPartProps) {
     </div>
   )
 }
+
+/** What a torrent holds as a muted 16 px icon, named by its hover text (Compact). */
+export function TorrentKindIcon({ torrent }: { torrent: Torrent }) {
+  const kind = torrentKind(torrent)
+  const Icon = kind ? KIND_ICONS[kind] : Magnet
+  return (
+    <span className="flex text-fg-muted" data-tooltip={kind ? strings.torrents.kinds[kind] : undefined}>
+      <Icon size={16} aria-hidden />
+    </span>
+  )
+}
+
+/** Compact's 8 px dot, filled with its tone, or a line's gray without one. */
+export function TorrentHealthDot({ torrent, progress }: TorrentPartProps) {
+  const tone = torrentTone(torrent, progress)
+  return <span className={classes("size-2 rounded-full transition-colors", tone ? TONES[tone].dot : "bg-line-strong")} />
+}
+
+/** The stage in its tone's color, in medium weight, or secondary without one. */
+function Stage({ slots, tone }: { slots: TorrentSlots; tone: TorrentTone | null }) {
+  if (!slots.stage) return null
+  return <span className={classes("font-medium", tone ? TONES[tone].text : "text-fg-secondary")}>{slots.stage}</span>
+}
+
+/** Its tone's text color for a stat it's about, else nothing. */
+function toneOf(slots: TorrentSlots, tone: TorrentTone | null, stat: TorrentCulprit): string | undefined {
+  return tone && slots.culprits.includes(stat) ? TONES[tone].text : undefined
+}
+
+// ---- Slots ------------------------------------------------------------------------------------------------------
 
 /**
  * A started torrent's stats in fixed slots (`torrentSlots`), so each sits at the same spot on every row: its stage in
@@ -86,13 +125,10 @@ export function TorrentStatSlots({ torrent, progress }: TorrentPartProps) {
   const slots = torrentSlots(torrent, progress)
   const tone = torrentTone(torrent, progress)
   const text = strings.torrents.slots
-  const about = (stat: TorrentCulprit) => (tone && slots.culprits.includes(stat) ? TONES[tone].text : undefined)
   return (
     <div className="flex flex-wrap items-center gap-y-1 text-xs tabular-nums">
       <div className="flex w-32 shrink-0 items-baseline gap-1">
-        {slots.stage && (
-          <span className={classes("font-medium", tone ? TONES[tone].text : "text-fg-secondary")}>{slots.stage}</span>
-        )}
+        <Stage slots={slots} tone={tone} />
         {slots.percent && <span className="text-fg-secondary">{slots.percent}</span>}
       </div>
       <Slot width="w-38" icon={HardDrive} name={text.size} value={slots.size} />
@@ -101,7 +137,7 @@ export function TorrentStatSlots({ torrent, progress }: TorrentPartProps) {
         icon={ArrowDown}
         name={text.downloadSpeed}
         value={slots.downloadSpeed}
-        tone={about("downloadSpeed")}
+        tone={toneOf(slots, tone, "downloadSpeed")}
       />
       <Slot width="w-24" icon={ArrowUp} name={text.uploadSpeed} value={slots.uploadSpeed} />
       <Slot
@@ -109,15 +145,11 @@ export function TorrentStatSlots({ torrent, progress }: TorrentPartProps) {
         icon={Users}
         name={torrent.state === "seeding" ? text.peersName : text.seedsOfPeersName}
         value={slots.peers}
-        tone={about("peers")}
+        tone={toneOf(slots, tone, "peers")}
       />
       <Slot width="w-28" icon={ArrowDownUp} name={text.ratio} value={slots.ratio} />
       <Slot width="w-24" icon={Clock} name={text.timeLeft} value={slots.timeLeft} />
-      {slots.note && (
-        <span className="min-w-0 flex-1 truncate text-fg-secondary" data-tooltip={slots.note}>
-          {slots.note}
-        </span>
-      )}
+      {slots.note && <Note note={slots.note} />}
     </div>
   )
 }
@@ -144,5 +176,276 @@ function Slot({ width, icon: Icon, name, value, tone }: SlotProps) {
         </span>
       )}
     </div>
+  )
+}
+
+/** Where it moves to, or that it seeds until stopped, after its stats. */
+function Note({ note }: { note: string }) {
+  return (
+    <span className="min-w-0 flex-1 truncate text-xs text-fg-secondary" data-tooltip={note}>
+      {note}
+    </span>
+  )
+}
+
+// ---- Rings ------------------------------------------------------------------------------------------------------
+
+/** The ring's radius and stroke, in a 44 px box. */
+const RING_RADIUS = 19
+const RING_STROKE = 3.5
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS
+
+/** A started torrent's 44 px ring (`torrentRing`), in place of the tile and the bar (Rings): its arc in its tone's
+ * color (the accent without one, muted once finished), filling as it downloads, is checked or moves, or toward its
+ * target ratio as it seeds; inside, its percent, its ratio while it seeds, or a check once finished. */
+export function TorrentRing({ torrent, progress }: TorrentPartProps) {
+  const ring = torrentRing(torrent, progress)
+  const tone = torrentTone(torrent, progress)
+  if (!ring) return <TorrentTile torrent={torrent} progress={progress} />
+  const finished = ring.center === null
+  const percent = Math.round(ring.value * 100)
+  return (
+    <div
+      role="progressbar"
+      aria-label={strings.torrents.slots.progress}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      className="relative flex size-11 shrink-0 items-center justify-center"
+    >
+      <svg viewBox="0 0 44 44" className="absolute inset-0 size-11 -rotate-90" aria-hidden>
+        <circle cx={22} cy={22} r={RING_RADIUS} fill="none" strokeWidth={RING_STROKE} className="stroke-line" />
+        <circle
+          cx={22}
+          cy={22}
+          r={RING_RADIUS}
+          fill="none"
+          strokeWidth={RING_STROKE}
+          // A round cap would draw a dot at nothing done.
+          strokeLinecap={ring.value > 0 ? "round" : "butt"}
+          strokeDasharray={`${RING_LENGTH * ring.value} ${RING_LENGTH}`}
+          className={classes(
+            "transition-[stroke-dasharray] duration-500 ease-linear motion-reduce:transition-none",
+            tone ? TONES[tone].stroke : finished ? "stroke-fg-muted" : "stroke-accent",
+          )}
+        />
+      </svg>
+      {finished ? (
+        <Check size={16} className="text-fg-muted" aria-hidden />
+      ) : (
+        <span className={classes("text-[11px] font-semibold tabular-nums", tone ? "text-fg" : "text-fg-secondary")}>
+          {ring.center}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** A torrent's name, then in 12 px muted text what it holds, how many files and its first tracker with the site's
+ * icon (Rings). */
+export function TorrentNameLine({ torrent, title }: { torrent: Torrent; title: string }) {
+  const kind = torrentKind(torrent)
+  const count = torrent.video?.files?.count ?? null
+  const tracker = torrent.trackers[0]?.name ?? null
+  const Icon = kind ? KIND_ICONS[kind] : null
+  return (
+    <div className="flex min-w-0 items-baseline gap-3">
+      <p className="truncate font-medium" data-tooltip={title}>
+        {title}
+      </p>
+      {(kind || tracker) && (
+        <p className="flex shrink-0 items-center gap-1.5 self-center text-xs text-fg-muted">
+          {Icon && kind && (
+            <>
+              <Icon size={12} aria-hidden />
+              <span>{strings.torrents.kinds[kind]}</span>
+            </>
+          )}
+          {count !== null && (
+            <>
+              <span aria-hidden>{strings.separator.trim()}</span>
+              <span>{strings.torrents.fileCount(count)}</span>
+            </>
+          )}
+          {tracker && (
+            <>
+              {kind && <span aria-hidden>{strings.separator.trim()}</span>}
+              <SiteIcon
+                page={`https://${tracker}/`}
+                site={tracker}
+                fallback={<Globe size={12} aria-hidden />}
+                className="size-3"
+              />
+              <span className="max-w-48 truncate">{tracker}</span>
+            </>
+          )}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** A started torrent's stats as chips (Rings): its stage tinted with its tone (its ring says how far it is), then each
+ * stat that applies after a muted icon, named by its hover text, the ones its tone is about tinted with it too. */
+export function TorrentChips({ torrent, progress }: TorrentPartProps) {
+  const slots = torrentSlots(torrent, progress)
+  const tone = torrentTone(torrent, progress)
+  const text = strings.torrents.slots
+  const about = (stat: TorrentCulprit) => (tone && slots.culprits.includes(stat) ? tone : null)
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {slots.stage && (
+        <Chip tone={tone} name={null}>
+          {slots.stage}
+        </Chip>
+      )}
+      <StatChip icon={HardDrive} name={text.size} value={slots.size} />
+      <StatChip icon={ArrowDown} name={text.downloadSpeed} value={slots.downloadSpeed} tone={about("downloadSpeed")} />
+      <StatChip icon={ArrowUp} name={text.uploadSpeed} value={slots.uploadSpeed} />
+      <StatChip
+        icon={Users}
+        name={torrent.state === "seeding" ? text.peersName : text.seedsOfPeersName}
+        value={slots.peers}
+        tone={about("peers")}
+      />
+      <StatChip icon={ArrowDownUp} name={text.ratio} value={slots.ratio} />
+      <StatChip
+        icon={Clock}
+        name={text.timeLeft}
+        value={
+          slots.timeLeft === null || slots.timeLeft === text.noTimeLeft
+            ? slots.timeLeft
+            : strings.torrents.timeLeftChip(slots.timeLeft)
+        }
+      />
+      {slots.note && <Note note={slots.note} />}
+    </div>
+  )
+}
+
+function StatChip({
+  icon: Icon,
+  name,
+  value,
+  tone = null,
+}: {
+  icon: LucideIcon
+  name: string
+  value: string | null
+  tone?: TorrentTone | null
+}) {
+  if (value === null) return null
+  return (
+    <Chip tone={tone} name={name}>
+      <Icon size={12} className={tone ? undefined : "text-fg-muted"} aria-hidden />
+      <span className="sr-only">{name}: </span>
+      {value}
+    </Chip>
+  )
+}
+
+/** A 24 px chip with 12 px text: `--color-input`, or tinted with a tone in medium weight. */
+function Chip({ tone, name, children }: { tone: TorrentTone | null; name: string | null; children: ReactNode }) {
+  return (
+    <span
+      className={classes(
+        "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs tabular-nums",
+        tone ? classes(TONES[tone].tint, "font-medium") : "bg-input text-fg",
+      )}
+      data-tooltip={name ?? undefined}
+    >
+      {children}
+    </span>
+  )
+}
+
+// ---- Compact ----------------------------------------------------------------------------------------------------
+
+/**
+ * Compact's columns, shared by the header and every row: the dot, what it holds, the name, the stage, the progress,
+ * the download speed, the upload speed, the seeds and peers, the ratio, the time left and the buttons. Where the list
+ * is under 72 rem wide (a container query on it), Up and Ratio are left out.
+ */
+export const TORRENT_COLUMNS =
+  "grid items-center gap-x-3 grid-cols-[8px_16px_minmax(0,1fr)_88px_128px_80px_96px_72px_176px] @6xl:grid-cols-[8px_16px_minmax(0,1fr)_88px_128px_80px_80px_96px_88px_72px_176px]"
+
+/** A column only shown where the list is wide enough. */
+const WIDE_ONLY = "hidden @6xl:block"
+
+/** Compact's header, naming the columns over the list in 12 px medium muted text. */
+export function TorrentColumnsHeader() {
+  const text = strings.torrents.columns
+  return (
+    <div
+      className={classes(
+        TORRENT_COLUMNS,
+        "border border-transparent pr-3 pl-4 text-xs font-medium whitespace-nowrap text-fg-muted",
+      )}
+      aria-hidden
+    >
+      <span />
+      <span />
+      <span>{text.name}</span>
+      <span>{text.status}</span>
+      <span>{text.progress}</span>
+      <span className="text-right">{text.down}</span>
+      <span className={classes(WIDE_ONLY, "text-right")}>{text.up}</span>
+      <span className="text-right">{text.peers}</span>
+      <span className={classes(WIDE_ONLY, "text-right")}>{text.ratio}</span>
+      <span className="text-right">{text.timeLeft}</span>
+      <span />
+    </div>
+  )
+}
+
+/** A started torrent's cells in Compact's columns: its stage, how far it is (its percent and its size over a 4 px
+ * bar), then each stat right-aligned, the ones its tone is about in its color, named by its hover text. */
+export function TorrentColumnCells({ torrent, progress }: TorrentPartProps) {
+  const slots = torrentSlots(torrent, progress)
+  const tone = torrentTone(torrent, progress)
+  const text = strings.torrents.slots
+  const fraction = Math.min(Math.max(progress?.checked ?? torrentFraction(torrent, progress) ?? 0, 0), 1)
+  return (
+    <>
+      <span className="truncate text-xs">
+        <Stage slots={slots} tone={tone} />
+      </span>
+      <div className="flex min-w-0 flex-col gap-1" data-tooltip={slots.size ?? undefined}>
+        <div className="flex items-baseline justify-between gap-2 text-xs tabular-nums">
+          <span className="text-fg">{text.percent(Math.floor(fraction * 100))}</span>
+          <span className="truncate text-fg-muted">{progress ? formatBytes(progress.wanted) : ""}</span>
+        </div>
+        <div className="h-1 overflow-hidden rounded-full bg-line">
+          <div
+            className={classes(
+              "h-full rounded-full transition-[width] duration-500 ease-linear motion-reduce:transition-none",
+              torrent.state === "finished" ? "bg-fg-muted" : "bg-accent",
+            )}
+            style={{ width: `${fraction * 100}%` }}
+          />
+        </div>
+      </div>
+      <Cell name={text.downloadSpeed} value={slots.downloadSpeed} tone={toneOf(slots, tone, "downloadSpeed")} />
+      <Cell name={text.uploadSpeed} value={slots.uploadSpeed} className={WIDE_ONLY} />
+      <Cell
+        name={torrent.state === "seeding" ? text.peersName : text.seedsOfPeersName}
+        value={slots.peers}
+        tone={toneOf(slots, tone, "peers")}
+      />
+      <Cell name={text.ratio} value={slots.ratio} className={WIDE_ONLY} />
+      <Cell name={text.timeLeft} value={slots.timeLeft} />
+    </>
+  )
+}
+
+function Cell({ name, value, tone, className }: { name: string; value: string | null; tone?: string; className?: string }) {
+  return (
+    <span
+      className={classes("truncate text-right text-xs tabular-nums", tone ?? "text-fg", className)}
+      data-tooltip={value === null ? undefined : name}
+    >
+      {value !== null && <span className="sr-only">{name}: </span>}
+      {value ?? ""}
+    </span>
   )
 }

@@ -1288,6 +1288,23 @@ pub struct TorrentArrangement {
     pub sort: TorrentSort,
     /// Newest, largest, fastest or Z first.
     pub descending: bool,
+    /// How each torrent's row shows it: the switch at the view's top right.
+    pub layout: TorrentLayout,
+}
+
+/// How the Torrents view shows each torrent (Fuzen's ask: both mock-ups he liked, and the compact one, to try them in
+/// use). By default, Slots.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum TorrentLayout {
+    /// A tile tinted by its health, and its stats in slots under its name that line up as columns down the list.
+    #[default]
+    Slots,
+    /// A progress ring in its health's color, its type, files and tracker after its name, and its stats as chips.
+    Rings,
+    /// One line each, under a header naming the columns.
+    Compact,
 }
 
 /// What the torrents are grouped by, besides where they stand (`TorrentArrangement::by_status`).
@@ -1789,6 +1806,22 @@ mod tests {
                 by_status: true,
                 sort: TorrentSort::UploadSpeed,
                 descending: true,
+                layout: TorrentLayout::Slots,
+            },
+            "a file from before the layouts: Slots"
+        );
+
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{ "lists": { "torrents": { "sort": "name", "layout": "compact" } } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store_in(&folder).get().lists.torrents,
+            TorrentArrangement {
+                sort: TorrentSort::Name,
+                layout: TorrentLayout::Compact,
+                ..TorrentArrangement::default()
             }
         );
 

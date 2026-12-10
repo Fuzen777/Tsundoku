@@ -403,6 +403,32 @@ export const strings = {
       noTimeLeft: "∞",
       percent: (percent: number) => `${percent}%`,
     },
+    /** The switch at the view's top right: how each torrent shows (`TorrentLayout`), with what each is as its hover
+     * text. */
+    layouts: {
+      label: "Layout",
+      slots: "Slots",
+      rings: "Rings",
+      compact: "Compact",
+      slotsHint: "A tile in its health's color, and each stat in a slot of its own under its name.",
+      ringsHint: "A progress ring in its health's color, and its stats as chips.",
+      compactHint: "One line per torrent, under the columns' names.",
+    },
+    /** Compact's columns. */
+    columns: {
+      name: "Name",
+      status: "Status",
+      progress: "Progress",
+      down: "Down",
+      up: "Up",
+      peers: "Seeds / Peers",
+      ratio: "Ratio",
+      timeLeft: "Time Left",
+    },
+    /** Rings, after its name: how many files it holds. */
+    fileCount: (count: number) => `${count.toLocaleString()} ${count === 1 ? "file" : "files"}`,
+    /** Rings, as a chip: the time left. */
+    timeLeftChip: (time: string) => `${time} left`,
     /** What a torrent's tile says it holds (`TorrentKind`), as its hover text. */
     kinds: {
       videos: "Videos",

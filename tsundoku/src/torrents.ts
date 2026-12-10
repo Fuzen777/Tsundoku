@@ -268,6 +268,32 @@ export function torrentSlots(torrent: Torrent, progress: TorrentProgress | null)
   }
 }
 
+/** What a started torrent's ring shows (Rings): how far it is, from 0 to 1, and the text inside it. */
+export interface TorrentRingValue {
+  value: number
+  /** Its percent; its ratio while it seeds (the ring then fills toward its target ratio, full without one); none once
+   * it's finished (a check). */
+  center: string | null
+}
+
+/** A started torrent's ring: downloaded, checked or moved as far as its bar is, or seeded toward its ratio. Null before
+ * it starts. */
+export function torrentRing(torrent: Torrent, progress: TorrentProgress | null): TorrentRingValue | null {
+  if (!hasStarted(torrent) || !progress) return null
+  const clamped = (fraction: number) => Math.min(Math.max(fraction, 0), 1)
+  if (torrent.state === "finished") return { value: 1, center: null }
+  if (torrent.state === "seeding" && progress.checked === null) {
+    const target = progress.seedingTarget
+    const goal = target?.kind === "ratioOrTime" ? target.ratioHundredths / 100 : null
+    return {
+      value: goal !== null && progress.wanted > 0 ? clamped(progress.uploaded / progress.wanted / goal) : 1,
+      center: formatRatio(progress),
+    }
+  }
+  const fraction = clamped(progress.checked ?? torrentFraction(torrent, progress) ?? 0)
+  return { value: fraction, center: strings.torrents.slots.percent(Math.floor(fraction * 100)) }
+}
+
 /** What it uploaded in all over the size of its files picked, as "0.25", so a torrent whose files were already there
  * has one too; null without a size. */
 export function formatRatio(progress: TorrentProgress): string | null {

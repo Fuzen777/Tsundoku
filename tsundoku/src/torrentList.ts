@@ -30,6 +30,7 @@ export const DEFAULT_TORRENT_ARRANGEMENT: TorrentArrangement = {
   byStatus: false,
   sort: "added",
   descending: false,
+  layout: "slots",
 }
 
 /** The torrents' groupings, in the toolbar's order. */

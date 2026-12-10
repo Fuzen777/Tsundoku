@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type MouseEvent } from "react"
 import {
   CircleStop,
   ClipboardCopy,
@@ -29,6 +29,7 @@ import {
   tryTorrentAgain,
 } from "../api"
 import type { Torrent } from "../bindings/Torrent"
+import type { TorrentLayout } from "../bindings/TorrentLayout"
 import type { ButtonVariant } from "../components/Button"
 import { Card } from "../components/Card"
 import { ContextMenu } from "../components/ContextMenu"
@@ -45,7 +46,19 @@ import { Page } from "../components/Page"
 import { ProgressBar } from "../components/ProgressBar"
 import { StatusMessage } from "../components/StatusMessage"
 import { TorrentDetailsPanel } from "../components/TorrentDetailsPanel"
-import { TorrentStatSlots, TorrentTile } from "../components/TorrentSlots"
+import {
+  TORRENT_COLUMNS,
+  TorrentChips,
+  TorrentColumnCells,
+  TorrentColumnsHeader,
+  TorrentHealthDot,
+  TorrentKindIcon,
+  TorrentNameLine,
+  TorrentRing,
+  TorrentStatSlots,
+  TorrentTile,
+} from "../components/TorrentRowParts"
+import { SegmentedControl } from "../components/SegmentedControl"
 import { classes } from "../components/styles"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, describeTorrentError, type ErrorDescription } from "../errors"
@@ -82,6 +95,13 @@ import { useContextMenu } from "../useContextMenu"
 /** The ways to add a torrent the empty view offers: a magnet link pasted, or copied while the watcher is on. */
 const TORRENT_WAYS: readonly WayToAdd[] = ["paste", "watch"]
 
+/** The switch at the view's top right, in its order. */
+const LAYOUTS: readonly { value: TorrentLayout; label: string; hint: string }[] = [
+  { value: "slots", label: strings.torrents.layouts.slots, hint: strings.torrents.layouts.slotsHint },
+  { value: "rings", label: strings.torrents.layouts.rings, hint: strings.torrents.layouts.ringsHint },
+  { value: "compact", label: strings.torrents.layouts.compact, hint: strings.torrents.layouts.compactHint },
+]
+
 /** The filter picked last, kept while the app runs, as other views keep their folded groups. */
 let keptFilter: TorrentFilter = "all"
 
@@ -103,7 +123,7 @@ export function TorrentsView() {
   // Pick Files' last press: the details panel then shows that torrent's files, which it scrolls to.
   const [filesAsked, setFilesAsked] = useState<FilesAsked | null>(null)
   const { arrangement, ready, change: changeArrangement, error: arrangeError } = useTorrentArrangement()
-  const { group, byStatus, sort, descending } = arrangement
+  const { group, byStatus, sort, descending, layout } = arrangement
   const ruleGroupOf = useRuleGroupOf(group === "rule")
   const scrollRef = useRef<HTMLDivElement>(null)
   const counted = useTorrentsComputed((progressOf) => JSON.stringify(filterCounts(torrents, progressOf)))
@@ -152,7 +172,22 @@ export function TorrentsView() {
     setFilesAsked((before) => ({ id, press: (before?.press ?? 0) + 1 }))
   }
   return (
-    <Page title={strings.nav.torrents} scrollRef={scrollRef} onScroll={markShown}>
+    <Page
+      title={strings.nav.torrents}
+      scrollRef={scrollRef}
+      onScroll={markShown}
+      viewControls={
+        torrents.length > 0 && (
+          <SegmentedControl
+            label={strings.torrents.layouts.label}
+            options={LAYOUTS}
+            value={layout}
+            disabled={!ready}
+            onChange={(chosen) => void changeArrangement({ layout: chosen })}
+          />
+        )
+      }
+    >
       {torrents.length === 0 ? (
         <EmptyState icon={Magnet} title={strings.torrents.emptyTitle} body={strings.torrents.emptyBody}>
           <WaysToAdd ways={TORRENT_WAYS} />
@@ -173,8 +208,10 @@ export function TorrentsView() {
           {shown.length === 0 ? (
             <p className="text-sm text-fg-muted">{strings.torrents.noneInFilter}</p>
           ) : (
-            // Padded so the ring of the row whose details show isn't cut off at the top.
-            <div className="pt-0.5">
+            // Padded so the ring of the row whose details show isn't cut off at the top. Compact's columns leave some out
+            // where the list is narrow (a container query on it), and its header names them.
+            <div className="flex flex-col gap-1.5 pt-0.5 @container">
+              {layout === "compact" && <TorrentColumnsHeader />}
               <GroupedList
                 view="torrents"
                 groups={groups}
@@ -183,6 +220,7 @@ export function TorrentsView() {
                 renderItem={(torrent) => (
                   <TorrentRow
                     torrent={torrent}
+                    layout={layout}
                     detailsShown={torrent.id === detailsId}
                     onToggleDetails={() => toggleDetails(torrent.id)}
                     onPickFiles={() => pickFiles(torrent.id)}
@@ -208,6 +246,8 @@ export function TorrentsView() {
 
 interface TorrentRowProps {
   torrent: Torrent
+  /** How it shows: Slots, Rings or Compact. */
+  layout: TorrentLayout
   /** Whether the details panel shows it: its row is ringed. */
   detailsShown: boolean
   /** Shows its details in the panel, or hides them. */
@@ -235,8 +275,10 @@ interface RowAction extends MenuItem {
  * Files and Start; once started, how far it is, its speeds, peers, ratio and time left, with Pause or Resume; why it
  * needs attention; then Show Details, Copy (its magnet link, name, hashes, folder and trackers) and Remove. A click
  * anywhere but a control shows its details too. Its right-click menu (or the menu key's, or Shift+F10's) has the
- * same actions, Copy as a submenu. */
-function TorrentRow({ torrent, detailsShown, onToggleDetails, onPickFiles }: TorrentRowProps) {
+ * same actions, Copy as a submenu. As `layout` says (DESIGN.md → layout 13): Slots, a tile and its stats in slots under
+ * its name over its bar; Rings, a ring in place of the tile and the bar, and its stats as chips; Compact, one line in
+ * the list's columns, with what needs saying under it. */
+function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onPickFiles }: TorrentRowProps) {
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
   const copies = useTorrentCopies(torrent)
   const menu = useContextMenu()
@@ -375,85 +417,136 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails, onPickFiles }: Tor
       : []),
   ]
 
-  return (
-    <Card
-      className={classes("flex items-start gap-3 p-3", detailsShown && "ring-2 ring-accent")}
-      onClick={(event) => {
-        if (!onAControl(event.target)) onToggleDetails()
-      }}
-      onContextMenu={menu.onContextMenu}
-      onKeyDown={menu.openFromKey}
-    >
-      <TorrentTile torrent={torrent} progress={progress} />
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+  const lead = reading ? (
+    <p className="flex min-w-0 items-center gap-1.5 text-xs text-fg-secondary tabular-nums">
+      {torrent.readingSince !== null && <Loader2 size={12} className="shrink-0 animate-spin" />}
+      <span className="truncate">
+        {joinDetails([
+          readingStatus(torrent.readingSince, now),
+          torrent.startWhenRead && strings.torrents.startsWhenRead,
+        ])}
+      </span>
+    </p>
+  ) : (
+    !started && contents && <p className="truncate text-xs text-fg-secondary tabular-nums">{contents}</p>
+  )
+  const warnsDownloaded = Boolean(torrent.lastDownload) && !started
+  const placing = Boolean(video) && torrent.state === "ready"
+  const problem = torrent.state === "needsAttention" ? torrent.problem : null
+  const hasMessages = Boolean(
+    warnsDownloaded || placing || hold || filesChanged || problem || torrent.unpackProblem || actionError,
+  )
+  const messages = (
+    <>
+      {warnsDownloaded && torrent.lastDownload && (
+        <StatusMessage
+          tone="warning"
+          message={strings.preview.alreadyDownloaded(
+            formatDay(torrent.lastDownload.downloadedAt),
+            torrent.lastDownload.preset,
+          )}
+        />
+      )}
+      {placing && (
+        <>
+          <DestinationLine
+            destination={destination}
+            chosenFolder={torrent.folder}
+            onChoose={(folder) => act(() => setTorrentFolder(torrent.id, folder))}
+            chosenRuleId={torrent.ruleId}
+            onChooseRule={(ruleId) => act(() => setTorrentRule(torrent.id, ruleId))}
+          />
+          <PickedRuleWarning destination={destination} />
+        </>
+      )}
+      {hold && <StatusMessage tone="neutral" message={describeHold(hold)} />}
+      {filesChanged && <StatusMessage tone="warning" message={strings.torrents.filesChanged} detail={filesChanged} />}
+      {problem && <StatusMessage tone="danger" {...describeTorrentError(problem)} />}
+      {torrent.unpackProblem && <StatusMessage tone="danger" {...describeDownloadError(torrent.unpackProblem)} />}
+      {actionError && <StatusMessage tone="danger" {...actionError} />}
+    </>
+  )
+  const buttons = (
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+      <RowButtons actions={actions} />
+      {copies.length > 0 && <MenuButton label={strings.torrents.copy.label} icon={ClipboardCopy} items={copies} />}
+      <RowButtons actions={removals} />
+      {removals.some((action) => action.on === "more") && (
+        <Menu label={strings.torrents.moreActions} items={removals.filter((action) => action.on === "more")} />
+      )}
+    </div>
+  )
+  const contextMenu = menu.at && (
+    <ContextMenu
+      label={strings.tiles.menu(title)}
+      items={[
+        ...actions,
+        ...(copies.length > 0 ? [{ label: strings.torrents.copy.label, icon: ClipboardCopy, items: copies }] : []),
+        ...removals,
+      ]}
+      at={menu.at}
+      onClose={menu.close}
+    />
+  )
+  const cardEvents = {
+    onClick: (event: MouseEvent<HTMLDivElement>) => {
+      if (!onAControl(event.target)) onToggleDetails()
+    },
+    onContextMenu: menu.onContextMenu,
+    onKeyDown: menu.openFromKey,
+  }
+  const ringed = detailsShown && "ring-2 ring-accent"
+
+  if (layout === "compact") {
+    return (
+      <Card className={classes(TORRENT_COLUMNS, "py-1 pr-3 pl-4", ringed)} {...cardEvents}>
+        <TorrentHealthDot torrent={torrent} progress={progress} />
+        <TorrentKindIcon torrent={torrent} />
         <p className="truncate font-medium" data-tooltip={title}>
           {title}
         </p>
-        {reading ? (
-          <p className="flex items-center gap-1.5 text-xs text-fg-secondary tabular-nums">
-            {torrent.readingSince !== null && <Loader2 size={12} className="shrink-0 animate-spin" />}
-            {joinDetails([
-              readingStatus(torrent.readingSince, now),
-              torrent.startWhenRead && strings.torrents.startsWhenRead,
-            ])}
-          </p>
-        ) : started ? (
-          <TorrentStatSlots torrent={torrent} progress={progress} />
+        {started ? (
+          <TorrentColumnCells torrent={torrent} progress={progress} />
         ) : (
-          contents && <p className="truncate text-xs text-fg-secondary tabular-nums">{contents}</p>
+          <div className="col-[4/-2] min-w-0">{lead}</div>
         )}
-        {(torrentRuns(torrent) || torrent.state === "moving") && (
+        {buttons}
+        {hasMessages && <div className="col-[3/-1] flex flex-col gap-1.5 pb-2">{messages}</div>}
+        {contextMenu}
+      </Card>
+    )
+  }
+  return (
+    <Card className={classes("flex items-start gap-3 p-3", ringed)} {...cardEvents}>
+      {layout === "rings" ? (
+        <TorrentRing torrent={torrent} progress={progress} />
+      ) : (
+        <TorrentTile torrent={torrent} progress={progress} />
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        {layout === "rings" ? (
+          <TorrentNameLine torrent={torrent} title={title} />
+        ) : (
+          <p className="truncate font-medium" data-tooltip={title}>
+            {title}
+          </p>
+        )}
+        {started ? (
+          layout === "rings" ? (
+            <TorrentChips torrent={torrent} progress={progress} />
+          ) : (
+            <TorrentStatSlots torrent={torrent} progress={progress} />
+          )
+        ) : (
+          lead
+        )}
+        {layout === "slots" && (torrentRuns(torrent) || torrent.state === "moving") && (
           <ProgressBar value={torrentFraction(torrent, progress)} label={stage ?? strings.torrents.stages.downloading} />
         )}
-        {torrent.lastDownload && !started && (
-          <StatusMessage
-            tone="warning"
-            message={strings.preview.alreadyDownloaded(
-              formatDay(torrent.lastDownload.downloadedAt),
-              torrent.lastDownload.preset,
-            )}
-          />
-        )}
-        {video && torrent.state === "ready" && (
-          <>
-            <DestinationLine
-              destination={destination}
-              chosenFolder={torrent.folder}
-              onChoose={(folder) => act(() => setTorrentFolder(torrent.id, folder))}
-              chosenRuleId={torrent.ruleId}
-              onChooseRule={(ruleId) => act(() => setTorrentRule(torrent.id, ruleId))}
-            />
-            <PickedRuleWarning destination={destination} />
-          </>
-        )}
-        {hold && <StatusMessage tone="neutral" message={describeHold(hold)} />}
-        {filesChanged && <StatusMessage tone="warning" message={strings.torrents.filesChanged} detail={filesChanged} />}
-        {torrent.state === "needsAttention" && torrent.problem && (
-          <StatusMessage tone="danger" {...describeTorrentError(torrent.problem)} />
-        )}
-        {torrent.unpackProblem && <StatusMessage tone="danger" {...describeDownloadError(torrent.unpackProblem)} />}
-        {actionError && <StatusMessage tone="danger" {...actionError} />}
+        {messages}
       </div>
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
-        <RowButtons actions={actions} />
-        {copies.length > 0 && <MenuButton label={strings.torrents.copy.label} icon={ClipboardCopy} items={copies} />}
-        <RowButtons actions={removals} />
-        {removals.some((action) => action.on === "more") && (
-          <Menu label={strings.torrents.moreActions} items={removals.filter((action) => action.on === "more")} />
-        )}
-      </div>
-      {menu.at && (
-        <ContextMenu
-          label={strings.tiles.menu(title)}
-          items={[
-            ...actions,
-            ...(copies.length > 0 ? [{ label: strings.torrents.copy.label, icon: ClipboardCopy, items: copies }] : []),
-            ...removals,
-          ]}
-          at={menu.at}
-          onClose={menu.close}
-        />
-      )}
+      {buttons}
+      {contextMenu}
     </Card>
   )
 }
