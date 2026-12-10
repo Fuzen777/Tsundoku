@@ -6,7 +6,6 @@ rules:
     - Features
     - Concerns
     - Fixes
-    - Testing
     - Features in Consideration
   sub-categories: Group tasks by the feature or part of the app they touch. When a task needs another one, the prerequisite comes first.
   quick-wins: Simple, uncontentious tasks that fit in one pass. This category takes precedence over the others, except Concerns and Features in Consideration, which need their category for context. Its only sub-categories are Features and Fixes, and entries about neighbouring components sit next to each other.
@@ -70,7 +69,7 @@ Gaps between the app and the workspace's shared `Coding/DESIGN.md` (written 2026
 
 #### Not Now
 
-- [ ] **A designed app icon.** The current one is a placeholder: three books piled up, drawn in `tsundoku/src-tauri/icons/source.svg`, from which `npm run tauri icon` makes every size. Do once the app is feature complete.
+- [x] **A designed app icon.** Updated `tsundoku/src-tauri/icons/source.svg` in 0.2.69 to the monochrome Ai-iro Indigo (`#79b4da`) stack-and-down-arrow glyph on the shared dark tile (`#111111` / `#404040`).
 
 ### Playlists and Channels
 
@@ -92,33 +91,6 @@ Gaps between the app and the workspace's shared `Coding/DESIGN.md` (written 2026
 #### Not Now
 
 - [ ] **Browser extension.** A toolbar button and a right-click Send Link to Tsundoku entry for a link on the page, through the same `tsundoku://add?url=…` links as the bookmark. Zen runs an unsigned one, installed to stay once `xpinstall.signatures.required` is off or as a temporary add-on, so signing only matters for sharing it. A prototype that goes further and takes the browser's downloads over is in `tsundoku/browser-prototype` (AGENTS.md → Browser Interception).
-
----
-
-## Testing
-
-### Tools
-
-- [ ] **Choose File… in Settings → Tools.** Pick a copy of each tool through Windows' file dialog, including a wrong program and an ffmpeg without ffprobe beside it. The checks behind it are tested; the dialog itself wasn't driven.
-- [ ] **An antivirus taking a tool.** A quarantined or blocked yt-dlp should give the "Windows Security or your antivirus blocked or removed it" message, at setup and when it's already set up. Hard to cause on purpose.
-
-### Preview
-
-- [ ] **Dropping a link from a browser.** Drag a link, or the address bar's padlock, from Firefox, Chrome and Edge onto the window. The drop handler was tested with a synthetic drop, not a real drag between apps.
-- [ ] **Open File and Show in Folder** on the duplicate warning and the queue, and **Open Log**: that they open the right file, folder and log. Their errors (file gone, unknown download) are tested.
-
-### Install and Updates
-
-- [ ] **Updating from one release to the next**: the banner's Install and Restart, end to end. It needs two published releases and the repository public, since the updater can't read a private repository's releases.
-- [ ] **Windows 10**: the installer, the plain background without Mica, and WebView2 being downloaded where it's missing.
-
-### Downloads
-
-- [ ] **The confirmation dialogs**: closing while downloading, Download Again with the same preset, deleting a preset, leaving a preset with unsaved changes. They're Windows' own dialogs, which the automated checks can't click.
-- [ ] **Cancelling during a merge**: that ffmpeg ends with yt-dlp and leaves no locked file. Ending the whole process tree is tested with cmd and ping, and Cancel while downloading was tried for real.
-- [ ] **Update yt-dlp from a failure**: the button under a "couldn't read this site's page" error. It's the same update as Settings → Tools, but no site failed that way during testing.
-- [ ] **Cookies from Firefox**: a video that needs a signed-in account, previewed and downloaded with Settings → Cookies on Firefox. The arguments reach yt-dlp (seen in a log), but no such video was tried.
-- [ ] **A site other than YouTube** downloading end to end, such as archive.org or SoundCloud, and a video with subtitles and SponsorBlock segments.
 
 ---
 
