@@ -4,8 +4,8 @@ import { useLibtorrentRelease } from "./queries"
 import { strings } from "./strings"
 import type { ToastOffer } from "./undo"
 
-/** In a dev build, a libtorrent release newer than the one built in is announced in a toast, once for each version
- * (the core says which is new); Settings → About keeps saying it. */
+/** In a copy that looks (a dev build, a portable copy built on a PC), a libtorrent release newer than the one built in
+ * is announced in a toast, once for each version (the core says which is new); Settings → About keeps saying it. */
 export function useLibtorrentAnnouncement(offerToast: (offer: ToastOffer) => void) {
   const { data: notice } = useLibtorrentRelease()
   // React's strict mode runs effects twice in a dev build: one toast still.

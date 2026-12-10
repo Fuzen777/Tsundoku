@@ -1752,8 +1752,9 @@ export async function dismissWhatsNew(): Promise<void> {
   await invoke("dismiss_whats_new")
 }
 
-/** In a dev build, the libtorrent it's built with and a newer release once one is out, GitHub asked at most once a
- * day; null in a release build. In a browser, `?libtorrent` shows a stand-in with a newer release. */
+/** In a dev build or a portable copy built on a PC, the libtorrent it's built with and a newer release once one is out,
+ * GitHub asked at most once a day; null in an installed copy or one the release workflow built. In a browser,
+ * `?libtorrent` shows a stand-in with a newer release. */
 export function getLibtorrentRelease(): Promise<LibtorrentNotice | null> {
   if (!isTauri()) return Promise.resolve(addressHas("libtorrent") ? standIns.libtorrentRelease : null)
   return invoke<LibtorrentNotice | null>("libtorrent_release")

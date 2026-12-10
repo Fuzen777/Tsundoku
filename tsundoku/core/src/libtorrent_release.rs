@@ -1,6 +1,7 @@
 //! Whether libtorrent has a release newer than the one this build links, so the pin (`tsundoku/libtorrent/vcpkg/
 //! pins.json`) gets bumped: looked for at most once a day in GitHub's list of arvidn/libtorrent's releases, and said
-//! in Settings → About and once in a toast. Only dev builds ask (the app crate decides); a look that fails says nothing.
+//! in Settings → About and once in a toast. Only copies built by whoever builds Tsundoku ask (the app crate decides:
+//! a dev build, a portable copy built on a PC); a look that fails says nothing.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,7 +34,7 @@ pub struct LibtorrentRelease {
     pub page: String,
 }
 
-/// What a dev build says about libtorrent: the version it links, and a newer release once one is out.
+/// What a copy that looks says about libtorrent: the version it links, and a newer release once one is out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

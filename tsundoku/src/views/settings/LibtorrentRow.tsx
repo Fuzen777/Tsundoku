@@ -7,8 +7,8 @@ import { strings } from "../../strings"
 
 const text = strings.libtorrentRelease
 
-/** Settings → About's libtorrent, in a dev build only: the version built in, and a newer release with its page once
- * one is out. */
+/** Settings → About's libtorrent, in a copy that looks (a dev build, a portable copy built on a PC): the version
+ * built in, and a newer release with its page once one is out. */
 export function LibtorrentRow() {
   const { data: notice } = useLibtorrentRelease()
   if (!notice) return null

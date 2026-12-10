@@ -5300,7 +5300,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku"
-version = "0.2.82"
+version = "0.2.83"
 dependencies = [
  "serde_json",
  "tauri",
@@ -5325,7 +5325,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku-core"
-version = "0.2.82"
+version = "0.2.83"
 dependencies = [
  "aes",
  "base64 0.23.1",

@@ -669,7 +669,7 @@ export const standIns = {
     },
     { version: "0.0.9", date: null, body: "- **Before the first release**: a section without a date." },
   ] satisfies ChangelogSection[],
-  /** A dev build's word on libtorrent, with `?libtorrent` in the address: a newer release, announced. */
+  /** A copy that looks: its word on libtorrent, with `?libtorrent` in the address: a newer release, announced. */
   libtorrentRelease: {
     linked: "2.1.3",
     newer: { version: "2.1.4", page: "https://github.com/arvidn/libtorrent/releases/tag/v2.1.4" },

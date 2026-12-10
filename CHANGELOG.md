@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.83 · 2026-12-10
+
+### Changed
+
+- **libtorrent Releases in Portable Copies**: a portable copy built on a PC now looks for a newer libtorrent once a day too, as dev builds do since 0.2.82, and says when one is out. Installed copies, and copies built for a release, still don't look.
+
 ## 0.2.82 · 2026-12-10
 
 ### Added

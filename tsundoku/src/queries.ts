@@ -817,11 +817,13 @@ export function useReleaseNotes() {
   return useQuery({ queryKey: queryKeys.releaseNotes, queryFn: getReleaseNotes, staleTime: Infinity })
 }
 
-/** How often a dev build asks the core again about libtorrent's releases; the core asks GitHub once a day at most. */
+/** How often a copy that looks asks the core again about libtorrent's releases; the core asks GitHub once a day at
+ * most. */
 const LIBTORRENT_LOOK_EVERY_MS = 60 * 60 * 1000
 
-/** In a dev build, what's known of libtorrent's releases (null in a release build): read at startup, then every hour
- * while the window shows and when it shows again, so a copy left in the tray hears of a new one too. */
+/** In a dev build or a portable copy built on a PC, what's known of libtorrent's releases (null elsewhere): read at
+ * startup, then every hour while the window shows and when it shows again, so a copy left in the tray hears of a new
+ * one too. */
 export function useLibtorrentRelease() {
   return useQuery({
     queryKey: queryKeys.libtorrentRelease,
