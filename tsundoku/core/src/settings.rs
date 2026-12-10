@@ -84,6 +84,31 @@ pub struct TorrentSettings {
     pub folder: TorrentFolderSettings,
     /// Magnet links and .torrent files opened with Tsundoku (`torrents::handlers`).
     pub handlers: TorrentHandlers,
+    /// Where a torrent downloads until its files are complete, before they move into its folder (`torrents::moving`).
+    pub unfinished: TorrentUnfinishedSettings,
+}
+
+/// Settings → Torrents → Unfinished Torrents: a torrent downloads into a folder apart and its files move into its own
+/// folder once complete, so an app watching that folder (Hydrus's import folder, a media server) never takes half a
+/// file. On to start with: by default the folder apart is on the same drive as the torrent's folder, so the move is a
+/// rename, instant whatever the size.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct TorrentUnfinishedSettings {
+    pub on: bool,
+    /// One folder for every torrent, as a full path; `None` for one on each torrent's own drive: Unfinished Torrents in
+    /// the download folder, or at the top of another drive (`torrents::moving::unfinished_folder`).
+    pub folder: Option<String>,
+}
+
+impl Default for TorrentUnfinishedSettings {
+    fn default() -> Self {
+        Self {
+            on: true,
+            folder: None,
+        }
+    }
 }
 
 /// Settings → Torrents' switches that have Windows open magnet links and .torrent files with Tsundoku. Off to start
@@ -132,7 +157,7 @@ impl Default for TorrentProxy {
 impl Default for TorrentSettings {
     /// The plan's starting values, so nobody's torrents behave differently after an update: no speed limits, 3
     /// torrents downloading at once, the engine's own peer limits, the port forwarded, the DHT and local discovery on,
-    /// encryption allowed but not required.
+    /// encryption allowed but not required. Since 0.2.74 unfinished torrents download apart, on their folder's drive.
     fn default() -> Self {
         Self {
             port: None,
@@ -148,6 +173,7 @@ impl Default for TorrentSettings {
             proxy: None,
             folder: TorrentFolderSettings::default(),
             handlers: TorrentHandlers::default(),
+            unfinished: TorrentUnfinishedSettings::default(),
         }
     }
 }
@@ -168,7 +194,7 @@ pub struct InvalidTorrentSetting(pub &'static str);
 
 impl TorrentSettings {
     /// What Settings → Torrents shows, with the port kept (picked before, `port`), and whether the proxy has a password
-    /// kept (never the password).
+    /// kept (never the password). `default_unfinished_folder` is left for the caller, which knows the download folder.
     pub fn options(&self, port: u16, proxy_password: bool) -> TorrentOptions {
         TorrentOptions {
             seeding: self.seeding.clone(),
@@ -190,6 +216,8 @@ impl TorrentSettings {
             }),
             folder: self.folder.clone(),
             handlers: self.handlers,
+            unfinished: self.unfinished.clone(),
+            default_unfinished_folder: String::new(),
         }
     }
 
@@ -226,6 +254,15 @@ impl TorrentSettings {
         if folder.is_some_and(|folder| !std::path::Path::new(folder).is_absolute()) {
             return Err(InvalidTorrentSetting("folder"));
         }
+        let unfinished = options
+            .unfinished
+            .folder
+            .as_deref()
+            .map(str::trim)
+            .filter(|folder| !folder.is_empty());
+        if unfinished.is_some_and(|folder| !std::path::Path::new(folder).is_absolute()) {
+            return Err(InvalidTorrentSetting("unfinished"));
+        }
         self.seeding = SeedingSettings {
             until: options.seeding.until,
             ratio_hundredths: options.seeding.ratio_hundredths.max(1),
@@ -251,6 +288,10 @@ impl TorrentSettings {
             recycle: options.folder.recycle,
         };
         self.handlers = options.handlers;
+        self.unfinished = TorrentUnfinishedSettings {
+            on: options.unfinished.on,
+            folder: unfinished.map(str::to_owned),
+        };
         Ok(())
     }
 }
@@ -282,6 +323,12 @@ pub struct TorrentOptions {
     pub folder: TorrentFolderSettings,
     /// Magnet links and .torrent files opened with Tsundoku.
     pub handlers: TorrentHandlers,
+    /// Where torrents download until finished; a folder that isn't a full path is refused.
+    pub unfinished: TorrentUnfinishedSettings,
+    /// Read: the folder apart a torrent bound for the download folder's drive downloads into while no folder is
+    /// picked. Ignored when saved.
+    #[serde(default)]
+    pub default_unfinished_folder: String,
 }
 
 /// Settings → Torrents' proxy, as the UI reads and saves it.

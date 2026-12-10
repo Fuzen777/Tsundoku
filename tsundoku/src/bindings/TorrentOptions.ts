@@ -3,6 +3,7 @@ import type { ProxyOptions } from "./ProxyOptions";
 import type { SeedingSettings } from "./SeedingSettings";
 import type { TorrentFolderSettings } from "./TorrentFolderSettings";
 import type { TorrentHandlers } from "./TorrentHandlers";
+import type { TorrentUnfinishedSettings } from "./TorrentUnfinishedSettings";
 
 /**
  * Settings → Torrents, as the UI reads and saves it.
@@ -35,4 +36,13 @@ folder: TorrentFolderSettings,
 /**
  * Magnet links and .torrent files opened with Tsundoku.
  */
-handlers: TorrentHandlers, };
+handlers: TorrentHandlers, 
+/**
+ * Where torrents download until finished; a folder that isn't a full path is refused.
+ */
+unfinished: TorrentUnfinishedSettings, 
+/**
+ * Read: the folder apart a torrent bound for the download folder's drive downloads into while no folder is
+ * picked. Ignored when saved.
+ */
+defaultUnfinishedFolder: string, };

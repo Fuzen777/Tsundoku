@@ -96,6 +96,13 @@ pub struct FolderRule {
     /// it, then Settings → Archives. Missing in rules saved before 0.1.136.
     #[serde(default)]
     pub unpack: Option<RuleUnpacking>,
+    /// Whether matching torrents seed once their files are complete (as Settings → Torrents says), or not at all, or
+    /// `None` to leave it to the rules before it, then Settings. Not seeding suits a folder another app takes files
+    /// from: the torrent ends once its files are there, rather than seed from files about to go. Missing in rules saved
+    /// before 0.2.74, and left out of the JSON while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub seed: Option<bool>,
 }
 
 /// What a rule says of the archives a matching download brings, over Settings → Archives, or a watched source of its
@@ -285,6 +292,14 @@ pub struct UnpackingRule {
     pub rule: u32,
 }
 
+/// Whether a torrent seeds by the rules, and the rule that says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeedingRule {
+    pub seed: bool,
+    /// The rule, numbered from 1 as the Rules view lists them.
+    pub rule: u32,
+}
+
 /// Where a download goes, and what decided it, for the preview card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -331,7 +346,8 @@ pub enum RuleError {
     /// The catch-all without a folder. Rules are numbered from 1.
     #[error("rule {rule} has no folder")]
     EmptyFolder { rule: u32 },
-    /// A rule that picks neither a folder, a file name, a preset, whether to download right away nor how to unpack.
+    /// A rule that picks neither a folder, a file name, a preset, whether to download right away, how to unpack nor
+    /// whether torrents seed.
     #[error("rule {rule} does nothing")]
     NoAction { rule: u32 },
     /// A rule that picks the preset but checks the kind, the preset or the size, which all depend on it.
@@ -436,6 +452,7 @@ pub fn catch_all_rule() -> FolderRule {
         preset_id: None,
         download_right_away: None,
         unpack: None,
+        seed: None,
         join: ConditionJoin::All,
     }
 }
@@ -463,6 +480,7 @@ pub fn posts_folder_rule(folder: &str) -> FolderRule {
         preset_id: None,
         download_right_away: None,
         unpack: None,
+        seed: None,
         join: ConditionJoin::All,
     }
 }
@@ -685,6 +703,7 @@ impl FolderRule {
             && self.preset_id.is_none()
             && self.download_right_away.is_none()
             && self.unpack.is_none()
+            && self.seed.is_none()
         {
             return Err(RuleError::NoAction { rule: number });
         }
@@ -1114,6 +1133,31 @@ pub fn unpacking_rule(
     let decided = |index: usize, rule: &FolderRule| {
         rule.unpack.map(|unpacking| UnpackingRule {
             unpacking,
+            rule: rule_number(index),
+        })
+    };
+    picked_rule(rules, picked)
+        .and_then(|(index, rule)| decided(index, rule))
+        .or_else(|| {
+            rules.iter().enumerate().rev().find_map(|(index, rule)| {
+                (rule.applies_by_itself() && rule.matches(subject))
+                    .then(|| decided(index, rule))
+                    .flatten()
+            })
+        })
+}
+
+/// Whether a torrent seeds once its files are complete by the rules: as the rule picked for it (`picked`, by ID) says
+/// when it says, else as the last rule that's on, says and matches, with that rule. `None` leaves it to Settings →
+/// Torrents.
+pub fn seeding_rule(
+    rules: &[FolderRule],
+    subject: &RuleSubject<'_>,
+    picked: Option<&str>,
+) -> Option<SeedingRule> {
+    let decided = |index: usize, rule: &FolderRule| {
+        rule.seed.map(|seed| SeedingRule {
+            seed,
             rule: rule_number(index),
         })
     };
@@ -1920,6 +1964,7 @@ mod tests {
             preset_id: None,
             download_right_away: None,
             unpack: None,
+            seed: None,
             join: ConditionJoin::All,
         }
     }
@@ -3291,6 +3336,61 @@ mod tests {
         );
         assert_eq!(RuleUnpacking::Off.place(), None);
         assert_eq!(RuleUnpacking::InPlace.place(), Some(UnpackPlace::InPlace));
+    }
+
+    #[test]
+    fn the_last_rule_that_says_decides_whether_a_torrent_seeds() {
+        let torrent = torrent(&["udp://tracker.example.org:1337/announce"]);
+        let subject = RuleSubject {
+            video: &torrent,
+            preset: None,
+        };
+        let seeding = |id: &str, seed: bool, conditions: Vec<RuleCondition>| FolderRule {
+            id: id.to_owned(),
+            seed: Some(seed),
+            ..rule(conditions, "")
+        };
+        let rules = vec![
+            seeding("everything", true, Vec::new()),
+            seeding(
+                "hydrus",
+                false,
+                vec![condition(
+                    RuleField::Tracker,
+                    RuleOperator::Is,
+                    "tracker.example.org",
+                )],
+            ),
+            rule(Vec::new(), r"D:\All"),
+        ];
+        assert_eq!(
+            seeding_rule(&rules, &subject, None),
+            Some(SeedingRule {
+                seed: false,
+                rule: 2
+            }),
+            "the last that says and matches"
+        );
+        assert_eq!(seeding_rule(&rules[2..], &subject, None), None, "Settings");
+        assert_eq!(
+            seeding_rule(&rules, &subject, Some("everything")).map(|decided| decided.seed),
+            Some(true),
+            "a rule picked by hand says first"
+        );
+        // Saved without it, and left out while it says nothing.
+        let saved = serde_json::to_value(&rules[2]).unwrap();
+        assert!(saved.get("seed").is_none(), "{saved}");
+        let read: FolderRule = serde_json::from_value(saved).unwrap();
+        assert_eq!(read.seed, None);
+        assert!(
+            FolderRule {
+                seed: Some(false),
+                ..rule(Vec::new(), " ")
+            }
+            .validate(2)
+            .is_ok(),
+            "not seeding is something a rule does"
+        );
     }
 
     #[test]

@@ -7,4 +7,4 @@ export type TorrentError = { "kind": "noPeers", seconds: number,
 /**
  * The DHT was off (Settings → Torrents), so only its trackers and peers on the home network were asked.
  */
-withoutDht: boolean, } | { "kind": "notATorrentFile", detail: string, } | { "kind": "notAMagnet", link: string, } | { "kind": "engine", detail: string, } | { "kind": "cancelled" } | { "kind": "trackerRefused", tracker: string, message: string, } | { "kind": "download", detail: string, } | { "kind": "filesNotDeleted", detail: string, } | { "kind": "filesMissing", detail: string, };
+withoutDht: boolean, } | { "kind": "notATorrentFile", detail: string, } | { "kind": "notAMagnet", link: string, } | { "kind": "engine", detail: string, } | { "kind": "cancelled" } | { "kind": "trackerRefused", tracker: string, message: string, } | { "kind": "download", detail: string, } | { "kind": "filesNotDeleted", detail: string, } | { "kind": "filesMissing", detail: string, } | { "kind": "moveFailed", folder: string, detail: string, };

@@ -2,6 +2,13 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.74 · 2026-12-10
+
+### Added
+
+- **Unfinished Torrents**: a torrent now downloads into a folder of its own and moves into its folder only once complete, so an app watching that folder, such as Hydrus's import folder, never takes half a file. By default that's Unfinished Torrents in your download folder, or at the top of the torrent's drive when it goes to another drive, so the move is instant and nothing lands on another drive meanwhile. Choose one folder for all of them, or turn it off, in Settings → Torrents → Unfinished Torrents. Closing Tsundoku while files move is safe: they move on at the next start.
+- **Don't Seed in Rules**: a rule's new Seed Torrents can say Don't Seed, for a folder another app takes files from: the torrents it matches end as soon as their files are there.
+
 ## 0.2.73 · 2026-12-10
 
 ### Added

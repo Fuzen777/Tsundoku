@@ -262,7 +262,7 @@ export function canPickPreset(conditions: readonly RuleCondition[]): boolean {
 
 /** What a rule does besides picking a folder, as short phrases: how it names files, whether it leaves out placeholders
  * without a value (when it has a folder or a file name for them), the preset it starts videos with, whether matching
- * links download right away, and whether and where their archives are unpacked. */
+ * links download right away, whether and where their archives are unpacked, and whether torrents seed. */
 export function describeActions(rule: FolderRule, presets: readonly Preset[]): string[] {
   const actions = text.actions
   const phrases: string[] = []
@@ -276,6 +276,7 @@ export function describeActions(rule: FolderRule, presets: readonly Preset[]): s
   }
   if (rule.downloadRightAway !== null) phrases.push(rule.downloadRightAway ? actions.rightAway : actions.notRightAway)
   if (rule.unpack !== null) phrases.push(describeUnpacking(rule.unpack))
+  if (rule.seed !== undefined) phrases.push(rule.seed ? actions.seeds : actions.doesntSeed)
   return phrases
 }
 

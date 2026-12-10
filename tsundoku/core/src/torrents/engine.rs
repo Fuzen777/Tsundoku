@@ -326,6 +326,10 @@ pub enum TorrentError {
     /// engine found.
     #[error("its files are missing or changed, so it stopped seeding: {detail}")]
     FilesMissing { detail: String },
+    /// Its files are complete, but couldn't all move from the folder they downloaded into apart to its own `folder`: a
+    /// file another app holds, a drive without room. Those that moved stay there.
+    #[error("its files couldn't move to {folder}: {detail}")]
+    MoveFailed { folder: String, detail: String },
 }
 
 impl TorrentError {
@@ -338,6 +342,7 @@ impl TorrentError {
                 | Self::TrackerRefused { .. }
                 | Self::Download { .. }
                 | Self::FilesMissing { .. }
+                | Self::MoveFailed { .. }
         )
     }
 }

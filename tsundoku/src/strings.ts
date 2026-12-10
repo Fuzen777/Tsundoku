@@ -336,7 +336,13 @@ export const strings = {
       stopped: "Stopped",
       seeding: "Seeding",
       finished: "Finished",
+      /** Its files complete in Unfinished Torrents, moving into its folder. */
+      moving: "Moving",
     },
+    /** While its files move into its folder: where. */
+    movingTo: (folder: string) => `to ${folder}`,
+    /** While its files move to another drive: how far. */
+    moved: (percent: number) => `${percent}% moved`,
     /** How far a torrent's files picked are downloaded: "1.2 GB of 2.9 GB". */
     progress: (done: string, wanted: string) => `${done} of ${wanted}`,
     /** How far its files are checked, while the engine checks those already in its folder. */
@@ -366,6 +372,9 @@ export const strings = {
       download: "Its download stopped on an error. Try again once it's dealt with.",
       filesNotDeleted: "Some of its files couldn't be deleted. Close any app using them, then delete them yourself.",
       filesMissing: "Its files are missing or changed, so it stopped seeding. Put them back, then try again.",
+      /** Its files are complete, but couldn't all move into its folder; what failed is the detail. */
+      moveFailed: (folder: string) =>
+        `Its files are complete, but couldn't all move to ${folder}. Close any app using them, or make room, then try again.`,
     },
   },
   queue: {
@@ -1531,6 +1540,12 @@ export const strings = {
     downloadRightAway: "Download Right Away",
     on: "On",
     unpackArchives: "Unpack Archives",
+    /** Whether matching torrents seed once their files are complete (FolderRule.seed). */
+    seedTorrents: "Seed Torrents",
+    seed: "Seed",
+    dontSeed: "Don't Seed",
+    seedTorrentsHint:
+      "For a folder another app takes files from, such as Hydrus's import folder: the torrent ends once its files are there, rather than seed files about to go. Seed follows Settings → Torrents.",
     /** What a rule does besides picking a folder, under its folder in the list. */
     actions: {
       namesFiles: (name: string) => `Names files “${name}”`,
@@ -1539,6 +1554,8 @@ export const strings = {
       presetDeleted: "Starts with the default preset, since the one it picked was deleted",
       rightAway: "Downloads right away",
       notRightAway: "Waits to be started",
+      seeds: "Seeds torrents",
+      doesntSeed: "Doesn't seed torrents",
     },
     fields: {
       site: "Site",
@@ -2000,6 +2017,15 @@ export const strings = {
     notAProxyHost: "Enter the proxy's name or address, without spaces.",
     notAProxyPort: "Enter a port from 1 to 65535.",
     proxyOverrides: "While a proxy is set, Forward the Port, DHT and Local Peer Discovery are off, whatever they say here.",
+    /** Settings → Torrents' group for where torrents download until finished (TorrentUnfinishedSettings). */
+    unfinished: "Unfinished Torrents",
+    unfinishedOn: "Download to a Separate Folder Until Finished",
+    unfinishedOnHint:
+      "A torrent's files move into its folder only once complete, so an app watching that folder, such as Hydrus or a media server, never takes half a file. Off, torrents download straight into their folders.",
+    unfinishedFolder: "Folder",
+    unfinishedFolderHint:
+      "By default, Unfinished Torrents in your download folder, or at the top of the drive a torrent goes to when that's another drive, so its files move in an instant. A folder chosen on another drive means copying each torrent once it finishes, which takes a while for a large one.",
+    unfinishedTitle: "Choose Where Torrents Download Until Finished",
     /** Settings → Torrents' group for .torrent files saved in a folder, apart from the Watched tab's sources. */
     fromFolder: "Add from a Folder",
     fromFolderOn: "Add .torrent Files Saved in This Folder",

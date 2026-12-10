@@ -88,6 +88,7 @@ export function canTryAgain(torrent: Torrent): boolean {
     case "trackerRefused":
     case "download":
     case "filesMissing":
+    case "moveFailed":
       return hasStarted(torrent)
     default:
       return false
@@ -111,6 +112,8 @@ export function torrentStage(torrent: Torrent, progress: TorrentProgress | null)
       return (progress?.checked ?? null) === null ? stages.seeding : stages.checking
     case "finished":
       return torrent.unpacking ? stages.unpacking : stages.finished
+    case "moving":
+      return stages.moving
     default:
       return null
   }
@@ -139,6 +142,7 @@ export function seedingTargetText(target: SeedingTarget): string {
 export function torrentFraction(torrent: Torrent, progress: TorrentProgress | null): number | undefined {
   if (!progress) return undefined
   if (torrent.state === "checking") return progress.checked ?? undefined
+  if (torrent.state === "moving") return progress.wanted > 0 ? (torrent.moved ?? 0) / progress.wanted : undefined
   return progress.wanted > 0 ? progress.done / progress.wanted : 0
 }
 
@@ -153,6 +157,13 @@ export function torrentDetails(torrent: Torrent, progress: TorrentProgress | nul
   switch (torrent.state) {
     case "finished":
       return [formatBytes(progress.wanted), ratioShown]
+    case "moving":
+      return [
+        torrent.moveTo === null ? null : text.movingTo(torrent.moveTo),
+        progress.wanted > 0 && torrent.moved !== null
+          ? text.moved(Math.floor((torrent.moved / progress.wanted) * 100))
+          : null,
+      ]
     case "seeding":
       if (progress.checked !== null) return [text.checked(Math.floor(progress.checked * 100))]
       return [
@@ -212,7 +223,7 @@ export function isTorrentFilter(id: string): id is TorrentFilter {
 
 /** Whether a torrent fits a filter, by its latest progress for Active (data moving now, either way, downloading or
  * seeding) and Stalled (running, nothing moved for a minute). Downloading is every torrent started and not stopped,
- * seeding, finished or failed: waiting in line, checking its files or downloading. */
+ * seeding, finished or failed: waiting in line, checking its files, downloading, or moving them into its folder. */
 export function fitsFilter(torrent: Torrent, progress: TorrentProgress | null, filter: TorrentFilter): boolean {
   switch (filter) {
     case "all":
@@ -220,7 +231,7 @@ export function fitsFilter(torrent: Torrent, progress: TorrentProgress | null, f
     case "ready":
       return torrent.state === "ready"
     case "downloading":
-      return torrent.state === "waiting" || torrentRuns(torrent)
+      return torrent.state === "waiting" || torrentRuns(torrent) || torrent.state === "moving"
     case "seeding":
       return torrent.state === "seeding"
     case "active":

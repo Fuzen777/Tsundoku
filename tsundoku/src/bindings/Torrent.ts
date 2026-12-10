@@ -111,6 +111,15 @@ unpackProblem: DownloadError | null,
  */
 filesChanged: string | null, 
 /**
+ * While it downloads apart, until its files are complete and moved: the folder they move into, as the rules (or the
+ * folder picked) gave it at Start; `download_folder` is where they are until then.
+ */
+moveTo: string | null, 
+/**
+ * While its files move: how many of their bytes are where they go.
+ */
+moved: number | null, 
+/**
  * A magnet link copied in another app and caught by the clipboard watcher.
  */
 copied: boolean, };

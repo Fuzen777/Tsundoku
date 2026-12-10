@@ -80,6 +80,8 @@ function torrent(fields: Partial<Torrent> = {}): Torrent {
     unpacking: false,
     unpackProblem: null,
     filesChanged: null,
+    moveTo: null,
+    moved: null,
     copied: false,
     ...fields,
   }
@@ -279,6 +281,22 @@ describe("a started torrent's row", () => {
     expect(["waiting", "checking", "downloading"].every((state) => canStop(started(state as Torrent["state"])))).toBe(true)
     expect(canStop(started("stopped"))).toBe(false)
     expect(canStop(started("finished"))).toBe(false)
+  })
+
+  it("says Moving and where while its files move into its folder, and Try Again when they couldn't", () => {
+    const text = strings.torrents
+    const watched = String.raw`G:\Hydrus Network\Import`
+    const moving = started("moving", { moveTo: watched, moved: 900 * MB })
+    const complete = progress({ done: 1200 * MB })
+    expect(torrentStage(moving, complete)).toBe(text.stages.moving)
+    expect(torrentDetails(moving, complete)).toEqual([text.movingTo(watched), text.moved(75)])
+    expect(torrentDetails({ ...moving, moved: null }, complete)).toEqual([text.movingTo(watched), null])
+    expect(torrentFraction(moving, complete)).toBe(0.75)
+    expect(fitsFilter(moving, complete, "downloading")).toBe(true)
+    expect(canStop(moving), "it moves on by itself, even after a restart").toBe(false)
+    expect(
+      canTryAgain(started("needsAttention", { problem: { kind: "moveFailed", folder: watched, detail: "in use" } })),
+    ).toBe(true)
   })
 })
 

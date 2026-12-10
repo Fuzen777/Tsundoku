@@ -137,7 +137,10 @@ impl Member {
 fn run_state(torrent: &Torrent) -> Option<QueueState> {
     match torrent.state {
         TorrentState::Waiting => Some(QueueState::Waiting),
-        TorrentState::Checking | TorrentState::Downloading => Some(QueueState::Running),
+        // Moving into its folder: done once its files are there.
+        TorrentState::Checking | TorrentState::Downloading | TorrentState::Moving => {
+            Some(QueueState::Running)
+        }
         TorrentState::Stopped => Some(QueueState::Stopped),
         TorrentState::Seeding | TorrentState::Finished => Some(QueueState::Done),
         TorrentState::NeedsAttention if torrent.download_folder.is_some() => {
@@ -584,6 +587,8 @@ mod tests {
             unpacking: false,
             unpack_problem: None,
             files_changed: None,
+            move_to: None,
+            moved: None,
             copied: false,
         }
     }

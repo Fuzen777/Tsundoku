@@ -18,7 +18,7 @@ use crate::downloads::DownloadError;
 
 /// The columns `load` reads, in `entry_of`'s order.
 const COLUMNS: &str = "id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at, \
-    origin, trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id, start_when_read,     seeding_time, seed_past_target";
+    origin, trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id, start_when_read,     seeding_time, seed_past_target, move_to";
 
 pub(crate) struct TorrentStore {
     database: Arc<Database>,
@@ -69,7 +69,7 @@ impl TorrentStore {
                 "UPDATE torrents SET name = ?2, state = ?3, problem = ?4, files = ?5, private = ?6, folder = ?7,
                     rule = ?8, v1_hash = ?9, v2_hash = ?10, trackers = ?11, download_folder = ?12, done = ?13,
                     downloaded = ?14, uploaded = ?15, queued_at = ?16, finished_at = ?17, history_id = ?18,
-                    start_when_read = ?19, seeding_time = ?20, seed_past_target = ?21
+                    start_when_read = ?19, seeding_time = ?20, seed_past_target = ?21, move_to = ?22
                 WHERE id = ?1",
                 params![
                     entry.id,
@@ -93,6 +93,7 @@ impl TorrentStore {
                     entry.start_when_read,
                     entry.seeding_ms as i64,
                     entry.seed_past_target,
+                    entry.move_to,
                 ],
             )
             .map_err(storage_error)?;
@@ -162,6 +163,7 @@ fn entry_of(row: &Row<'_>) -> rusqlite::Result<Entry> {
         .get::<_, Option<String>>(6)?
         .and_then(|json| serde_json::from_str(&json).ok());
     let download_folder: Option<String> = row.get(14)?;
+    let move_to: Option<String> = row.get(24)?;
     // A torrent whose details can't be read back (from a newer version, say) is read again when it can be.
     let state = match state.as_str() {
         "ready" if files.is_some() => TorrentState::Ready,
@@ -174,6 +176,10 @@ fn entry_of(row: &Row<'_>) -> rusqlite::Result<Entry> {
         "finished" if files.is_some() && download_folder.is_some() => TorrentState::Finished,
         // Seeding when the app closed: it seeds again.
         "seeding" if files.is_some() && download_folder.is_some() => TorrentState::Seeding,
+        // Moving when the app closed: it moves on.
+        "moving" if files.is_some() && download_folder.is_some() && move_to.is_some() => {
+            TorrentState::Moving
+        }
         _ if link.is_some() => TorrentState::GettingFileList,
         _ => TorrentState::NeedsAttention,
     };
@@ -208,6 +214,7 @@ fn entry_of(row: &Row<'_>) -> rusqlite::Result<Entry> {
         start_when_read: row.get(21)?,
         seeding_ms: bytes(22)?,
         seed_past_target: row.get(23)?,
+        move_to,
     })
 }
 
@@ -217,9 +224,9 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
             "INSERT INTO torrents
                 (id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at, origin,
                 trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id,
-                start_when_read, seeding_time, seed_past_target)
+                start_when_read, seeding_time, seed_past_target, move_to)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                ?23, ?24)
+                ?23, ?24, ?25)
             RETURNING id",
             params![
                 (entry.id != 0).then_some(entry.id),
@@ -246,6 +253,7 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
                 entry.start_when_read,
                 entry.seeding_ms as i64,
                 entry.seed_past_target,
+                entry.move_to,
             ],
             |row| row.get(0),
         )
@@ -253,7 +261,8 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
 }
 
 /// How a torrent's state is saved: one whose file list is being read as such, so it's read again after a restart;
-/// one checking or downloading as "downloading", which comes back stopped; one seeding as such, which seeds again.
+/// one checking or downloading as "downloading", which comes back stopped; one seeding as such, which seeds again; one
+/// moving as such, which moves on.
 fn state_name(state: TorrentState) -> &'static str {
     match state {
         TorrentState::GettingFileList => "reading",
@@ -262,6 +271,7 @@ fn state_name(state: TorrentState) -> &'static str {
         TorrentState::Checking | TorrentState::Downloading => "downloading",
         TorrentState::Stopped => "stopped",
         TorrentState::Seeding => "seeding",
+        TorrentState::Moving => "moving",
         TorrentState::Finished => "finished",
         TorrentState::NeedsAttention => "attention",
     }

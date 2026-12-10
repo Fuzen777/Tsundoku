@@ -533,6 +533,8 @@ function torrentStandIn(id: number, hash: string, fields: Partial<Torrent> = {})
     unpacking: false,
     unpackProblem: null,
     filesChanged: null,
+    moveTo: null,
+    moved: null,
     copied: false,
     ...fields,
   }
@@ -807,6 +809,8 @@ export const standIns = {
     proxy: null,
     folder: { on: false, folder: null, recycle: false },
     handlers: { magnet: false, torrentFiles: false },
+    unfinished: { on: true, folder: null },
+    defaultUnfinishedFolder: ["C:", "Users", "You", "Downloads", "Tsundoku", "Unfinished Torrents"].join("\\"),
   } satisfies TorrentOptions,
   /** Who opens magnet links and .torrent files: Windows asks, and qBittorrent. */
   torrentHandlers: {

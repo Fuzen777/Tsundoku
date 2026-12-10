@@ -348,7 +348,7 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
         ) : (
           contents && <p className="truncate text-xs text-fg-secondary tabular-nums">{contents}</p>
         )}
-        {torrentRuns(torrent) && (
+        {(torrentRuns(torrent) || torrent.state === "moving") && (
           <ProgressBar value={torrentFraction(torrent, progress)} label={stage ?? strings.torrents.stages.downloading} />
         )}
         {torrent.lastDownload && !started && (

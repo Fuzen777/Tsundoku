@@ -366,6 +366,8 @@ export function describeTorrentError(error: TorrentError): ErrorDescription {
       return { message: text.filesNotDeleted, detail: error.detail }
     case "filesMissing":
       return { message: text.filesMissing, detail: error.detail }
+    case "moveFailed":
+      return { message: text.moveFailed(error.folder), detail: error.detail }
   }
 }
 

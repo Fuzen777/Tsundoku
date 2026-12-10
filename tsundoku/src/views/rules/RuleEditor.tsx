@@ -57,6 +57,13 @@ const RIGHT_AWAY_CHOICES: readonly { value: RightAwayChoice; label: string }[] =
   { value: "off", label: text.off },
 ]
 
+/** A rule's Seed Torrents: unset follows the rules above it, then Settings → Torrents. */
+const SEED_CHOICES: readonly { value: RightAwayChoice; label: string }[] = [
+  { value: "unset", label: text.leaveAsIs },
+  { value: "on", label: text.seed },
+  { value: "off", label: text.dontSeed },
+]
+
 const MISSING_VALUE_CHOICES: readonly { value: MissingValues; label: string }[] = [
   { value: "standIn", label: text.missingValueChoices.standIn },
   { value: "leaveOut", label: text.missingValueChoices.leaveOut },
@@ -228,7 +235,8 @@ interface RuleActionsProps {
 }
 
 /** What a rule does besides picking a folder: the preset matching videos start with, Download Right Away (not for a
- * manual rule, applied once copied links are decided), and whether and where archives are unpacked. A rule that checks
+ * manual rule, applied once copied links are decided), whether and where archives are unpacked, and whether torrents
+ * seed once complete (not for a folder another app takes files from). A rule that checks
  * the kind or the preset can't pick the preset, so Start As is off for it, or says why it can't stay. */
 function RuleActions({ draft, presets, onChange }: RuleActionsProps) {
   const presetAllowed = canPickPreset(draft.conditions)
@@ -274,6 +282,14 @@ function RuleActions({ draft, presets, onChange }: RuleActionsProps) {
           options={UNPACKING_CHOICES}
           value={draft.unpack ?? "default"}
           onChange={(choice) => onChange({ unpack: choice === "default" ? null : choice })}
+        />
+      </Field>
+      <Field label={text.seedTorrents} hint={text.seedTorrentsHint}>
+        <SegmentedControl
+          label={text.seedTorrents}
+          options={SEED_CHOICES}
+          value={draft.seed === undefined ? "unset" : draft.seed ? "on" : "off"}
+          onChange={(choice) => onChange({ seed: choice === "unset" ? undefined : choice === "on" })}
         />
       </Field>
     </>

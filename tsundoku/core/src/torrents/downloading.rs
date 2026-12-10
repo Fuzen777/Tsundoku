@@ -35,9 +35,7 @@ use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, Hold};
 use crate::passwords::Password;
 use crate::room;
-use crate::settings::{
-    InvalidTorrentSetting, SeedUntil, SeedingSettings, TorrentOptions, TorrentSettings,
-};
+use crate::settings::{InvalidTorrentSetting, SeedingSettings, TorrentOptions, TorrentSettings};
 use crate::sync::lock;
 
 /// How long a running torrent goes without anything moving before it's Stalled.
@@ -294,7 +292,8 @@ fn random_port() -> u16 {
 
 impl Torrents {
     /// Start, for a torrent ready: it goes in line with the folder the rules give it now (or the one picked), and
-    /// starts once its turn comes and its drive has room. A torrent of several files needs one picked.
+    /// starts once its turn comes and its drive has room. A torrent of several files needs one picked. It downloads into
+    /// a folder apart until complete when Settings → Torrents says (`moving`), its files moving into that folder then.
     pub fn start(&self, id: i64) -> Result<(), DownloadError> {
         {
             let mut state = lock(&self.state);
@@ -324,11 +323,21 @@ impl Torrents {
                     self.destination(&video, entry.rule_id.as_deref()).folder
                 }
             };
+            // Into a folder apart until complete, as Settings → Torrents says, then moved into its own.
+            let (download_folder, move_to) = self.unfinished_for(id, &folder);
             debug_log::write(
                 Area::Torrents,
-                format_args!("#{id} {} started, into {folder}", shown_name(entry)),
+                format_args!(
+                    "#{id} {} started, into {download_folder}{}",
+                    shown_name(entry),
+                    match &move_to {
+                        Some(folder) => format!(", to move into {folder} once complete"),
+                        None => String::new(),
+                    }
+                ),
             );
-            entry.download_folder = Some(folder);
+            entry.download_folder = Some(download_folder);
+            entry.move_to = move_to;
             entry.start_when_read = false;
             entry.state = TorrentState::Waiting;
             entry.queued_at = Some(milliseconds_since_epoch());
@@ -524,6 +533,10 @@ impl Torrents {
             for finishing in state.finishing.values() {
                 finishing.cancel();
             }
+            // Between two files, a copy under way deleted: saved as moving, they move on at the next start.
+            for mover in state.moving.values() {
+                mover.cancel();
+            }
             let Contents { entries, live, .. } = &mut *state;
             let now = Instant::now();
             for entry in entries
@@ -592,8 +605,10 @@ impl Torrents {
         let mut changed = false;
         // Complete: recorded in the history at once.
         let mut finished = Vec::new();
-        // Leaving the engine once their resume data is kept: done seeding, or not seeding at all.
+        // Leaving the engine once their resume data is kept: done seeding, not seeding at all, or moving.
         let mut leaving = Vec::new();
+        // Complete in the folder apart: their files move into their own once they've left the engine.
+        let mut moves = Vec::new();
         // Seeds whose files went missing: they leave the engine, and what was kept of them is forgotten.
         let mut missing = Vec::new();
         let mut keep_now = Vec::new();
@@ -687,13 +702,22 @@ impl Torrents {
                                 entry.problem = Some(refused);
                             }
                         }
+                        EnginePhase::Complete if entry.move_to.is_some() => {
+                            // Downloaded apart: it leaves the engine, its resume data kept, and its files move into
+                            // its folder; its history entry and its archives come once they're there.
+                            entry.finished_at = Some(seconds_since_epoch());
+                            entry.done = wanted;
+                            entry.state = TorrentState::Moving;
+                            leaving.push(entry.id);
+                            moves.push(entry.id);
+                        }
                         EnginePhase::Complete => {
                             // Complete first: its history entry and its archives come now, whether it seeds or not.
                             entry.finished_at = Some(seconds_since_epoch());
                             entry.done = wanted;
                             finished.push(entry.id);
                             let rule = seeding_rule.clone().unwrap_or_default();
-                            if rule.until == SeedUntil::NotAtAll {
+                            if !self.seeds_once_complete(entry, &rule) {
                                 entry.state = TorrentState::Finished;
                                 leaving.push(entry.id);
                             } else {
@@ -730,6 +754,10 @@ impl Torrents {
                                     ),
                                 (TorrentState::Finished, _) => format!(
                                     "finished, {} downloaded, {} uploaded",
+                                    entry.downloaded, entry.uploaded
+                                ),
+                                (TorrentState::Moving, _) => format!(
+                                    "complete, {} downloaded, {} uploaded: it leaves the engine to move",
                                     entry.downloaded, entry.uploaded
                                 ),
                                 (other, _) => format!("{other:?}"),
@@ -798,6 +826,10 @@ impl Torrents {
         // Its history entry, then its archives.
         for id in finished {
             self.spawn_finishing(id);
+        }
+        // Out of the engine, which lets go of its files: they move into its folder.
+        for id in moves {
+            self.spawn_move(id);
         }
         if changed || due {
             // A torrent that finished or failed frees its turn.
@@ -1090,7 +1122,23 @@ impl Torrents {
     pub fn options(&self) -> TorrentOptions {
         let port = self.kept_port();
         let has_password = lock(&self.proxy_password).is_some();
-        self.settings.get().torrents.options(port, has_password)
+        self.with_default_unfinished_folder(
+            self.settings.get().torrents.options(port, has_password),
+        )
+    }
+
+    /// Settings → Torrents' options with the download folder's Unfinished Torrents, which they show while no folder is
+    /// picked.
+    fn with_default_unfinished_folder(&self, mut options: TorrentOptions) -> TorrentOptions {
+        options.default_unfinished_folder = self
+            .settings
+            .get()
+            .downloads
+            .resolved_folder()
+            .join(super::moving::UNFINISHED_FOLDER)
+            .display()
+            .to_string();
+        options
     }
 
     /// Saves Settings → Torrents and applies it at once: the stop rule to the torrents seeding now (at the next look),
@@ -1165,7 +1213,7 @@ impl Torrents {
                 detail: format!("couldn't register with Windows: {error}"),
             });
         }
-        Ok(saved.options(port, has_password))
+        Ok(self.with_default_unfinished_folder(saved.options(port, has_password)))
     }
 
     /// What Settings → Torrents says of the engine's network: where it listens, the router's answer, whether a peer
@@ -1224,7 +1272,7 @@ impl std::fmt::Display for SettingsLine<'_> {
             formatter,
             "seeding {:?}, ratio {}, {} minutes, download limit {}, upload limit {}, {} at once, {} peers per \
              torrent, port {}, port forwarding {}, DHT {}, local discovery {}, encryption {}, proxy {}, files from a \
-             folder {}",
+             folder {}, unfinished torrents {}",
             saved.seeding.until,
             f64::from(saved.seeding.ratio_hundredths) / 100.0,
             saved.seeding.minutes,
@@ -1269,6 +1317,11 @@ impl std::fmt::Display for SettingsLine<'_> {
                         ""
                     }
                 ),
+            },
+            match (&saved.unfinished.on, &saved.unfinished.folder) {
+                (false, _) => "straight into their folders".to_owned(),
+                (true, None) => "apart on their folders' drives".to_owned(),
+                (true, Some(folder)) => format!("apart in {folder}"),
             },
         )
     }

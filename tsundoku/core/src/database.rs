@@ -285,6 +285,10 @@ const MIGRATIONS: &[&str] = &[
     // until stopped by hand. `state` gains "seeding", which seeds again at the next start.
     "ALTER TABLE torrents ADD COLUMN seeding_time INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE torrents ADD COLUMN seed_past_target INTEGER NOT NULL DEFAULT 0;",
+    // 32: unfinished torrents download apart (torrents/moving.rs). `move_to` the folder its files move into once
+    // complete, while `download_folder` is where they are until then. `state` gains "moving", which moves on at the next
+    // start.
+    "ALTER TABLE torrents ADD COLUMN move_to TEXT;",
 ];
 
 pub struct Database {

@@ -55,7 +55,8 @@ type SaveOptions = (changes: Partial<TorrentOptions>) => Promise<boolean>
  * Settings → Torrents: when a torrent whose files are complete stops seeding (a ratio or a time, whichever comes first;
  * until stopped; or not at all), the speed limits for every torrent together and how many download at once, and the
  * connection: the port with what the engine says of it, Forward the Port, the DHT, Local Peer Discovery, Require
- * Encryption and the most peers per torrent; a SOCKS5 proxy; .torrent files saved in a folder, added by themselves; and
+ * Encryption and the most peers per torrent; a SOCKS5 proxy; where torrents download until finished; .torrent files
+ * saved in a folder, added by themselves; and
  * Windows opening magnet links and .torrent files with Tsundoku. Each applies at once, to the torrents running now too.
  */
 export function TorrentsSection() {
@@ -222,6 +223,7 @@ export function TorrentsSection() {
           </Field>
         </Group>
         <ProxyGroup options={options} save={save} />
+        <UnfinishedGroup options={options} save={save} />
         <FolderGroup options={options} save={save} />
         <OpenWithGroup options={options} save={save} />
         {error && <StatusMessage tone="danger" {...error} />}
@@ -482,6 +484,52 @@ function ProxyGroup({ options, save }: { options: TorrentOptions | undefined; sa
         </Field>
       </div>
       <p className="text-xs text-fg-muted">{text.proxyHint}</p>
+    </Group>
+  )
+}
+
+/**
+ * Unfinished Torrents: the switch, and the folder they download into until finished (Unfinished Torrents on each
+ * torrent's own drive unless one is chosen, with Choose Folder… and Use Default). Each is saved at once, for the torrents
+ * started from then on.
+ */
+function UnfinishedGroup({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
+  const settings = options?.unfinished ?? { on: true, folder: null }
+  const shown = settings.folder ?? options?.defaultUnfinishedFolder ?? ""
+
+  async function chooseFolder() {
+    const chosen = await pickFolder(text.unfinishedTitle)
+    if (chosen) await save({ unfinished: { ...settings, folder: chosen } })
+  }
+
+  return (
+    <Group title={text.unfinished}>
+      <div className="flex flex-col gap-1">
+        <Checkbox
+          label={text.unfinishedOn}
+          checked={settings.on}
+          disabled={!options}
+          onChange={(on) => void save({ unfinished: { ...settings, on } })}
+        />
+        <p className="pl-6 text-xs text-fg-muted">{text.unfinishedOnHint}</p>
+      </div>
+      <Field label={text.unfinishedFolder} hint={text.unfinishedFolderHint}>
+        <div className="flex gap-2">
+          <TextInput readOnly className="flex-1" value={shown} data-tooltip={shown} disabled={!settings.on} />
+          <Button disabled={!options || !settings.on} onClick={() => void chooseFolder()}>
+            {text.chooseFolder}
+          </Button>
+          {settings.folder && (
+            <Button
+              variant="ghost"
+              disabled={!settings.on}
+              onClick={() => void save({ unfinished: { ...settings, folder: null } })}
+            >
+              {text.useDefaultFolder}
+            </Button>
+          )}
+        </div>
+      </Field>
     </Group>
   )
 }

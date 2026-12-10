@@ -268,7 +268,7 @@ impl Torrents {
 
     /// Hands a torrent whose files are complete to the engine to seed, uploading only, from its resume data (so its
     /// files aren't checked again unless they changed). One the engine has, paused, is taken out first.
-    fn start_seeding(
+    pub(super) fn start_seeding(
         &self,
         state: &mut Contents,
         index: usize,

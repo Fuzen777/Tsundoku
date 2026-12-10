@@ -8,7 +8,8 @@
 //! (`store`), so a torrent's download never asks for it again.
 //!
 //! Start hands a ready torrent to the engine, as many at a time as Settings → Torrents says, the others waiting in
-//! line, each once its drive has room (`downloading`). It writes straight into the folder the rules gave it, and stops once complete.
+//! line, each once its drive has room (`downloading`). It writes into a folder apart until its files are complete, then
+//! they move into the folder the rules gave it (`moving`), or straight into that folder when Settings → Torrents says.
 //! What the engine says of it when it stops, finishes or the app closes, and every minute while it runs, is kept
 //! beside its metadata (its resume data), so the next time it goes on from there without its files checked again.
 //!
@@ -24,6 +25,7 @@ mod finishing;
 mod folder;
 pub mod handlers;
 pub mod links;
+pub mod moving;
 mod network;
 mod proxy;
 mod seeding;
@@ -105,6 +107,10 @@ pub enum TorrentState {
     Checking,
     /// Downloading, or waiting for peers (`TorrentProgress::stalled` once nothing moved for a minute).
     Downloading,
+    /// Every file picked is downloaded, in the folder it downloaded into apart (Settings → Torrents → Unfinished
+    /// Torrents), and they move into its own folder (`Torrent::move_to`), out of the engine meanwhile: then it seeds, or
+    /// it's Finished. Moving when the app closes, it moves on at the next start.
+    Moving,
     /// Stopped by the user, or downloading when the app closed. What it downloaded is kept; Resume goes on.
     Stopped,
     /// Every file picked is downloaded, and it shares them with other peers until a stop rule of Settings → Torrents
@@ -192,6 +198,12 @@ pub struct Torrent {
     /// Its files changed since it last ran (a file gone, or of another size), so the engine checked them all again
     /// rather than go on from what it had kept: why, in the engine's words. While the app runs.
     pub files_changed: Option<String>,
+    /// While it downloads apart, until its files are complete and moved: the folder they move into, as the rules (or the
+    /// folder picked) gave it at Start; `download_folder` is where they are until then.
+    pub move_to: Option<String>,
+    /// While its files move: how many of their bytes are where they go.
+    #[ts(type = "number | null")]
+    pub moved: Option<u64>,
     /// A magnet link copied in another app and caught by the clipboard watcher.
     pub copied: bool,
 }
@@ -329,6 +341,8 @@ struct Entry {
     seeding_ms: u64,
     /// Resume Seeding was pressed once its stop rule's target was behind it: it seeds until stopped by hand.
     seed_past_target: bool,
+    /// While it downloads apart: the folder its files move into once complete (`moving`).
+    move_to: Option<String>,
 }
 
 impl Entry {
@@ -359,6 +373,7 @@ impl Entry {
             start_when_read: false,
             seeding_ms: 0,
             seed_past_target: false,
+            move_to: None,
         }
     }
 
@@ -467,6 +482,8 @@ struct Contents {
     files_changed: HashMap<i64, String>,
     /// When each torrent running now last had its resume data kept, by ID.
     resume_kept: HashMap<i64, Instant>,
+    /// The torrents whose files move into their folders now (`moving`), by ID.
+    moving: HashMap<i64, moving::Mover>,
     /// The app is closing: nothing starts any more.
     closed: bool,
 }
@@ -562,6 +579,8 @@ impl Torrents {
         torrents.schedule();
         torrents.seed_again();
         torrents.claim_handlers();
+        // One whose files were moving when the app closed.
+        torrents.resume_moves();
         // The folder .torrent files are taken from: at once, for those saved while Tsundoku was closed, then now and
         // then.
         if let Some(every) = services.folder_look_every {
@@ -610,6 +629,7 @@ impl Torrents {
                     unpacking: state.unpacking.contains(&entry.id),
                     unpack_problem: state.unpack_problems.get(&entry.id).cloned(),
                     files_changed: state.files_changed.get(&entry.id).cloned(),
+                    moved: state.moving.get(&entry.id).map(|mover| mover.moved),
                 })
                 .collect()
         };
@@ -826,6 +846,10 @@ impl Torrents {
                 if let Some(reading) = state.reading.get(id) {
                     reading.cancel.cancel();
                 }
+                // Its files stop moving between two of them: some may be in its folder already.
+                if let Some(mover) = state.moving.remove(id) {
+                    mover.cancel();
+                }
                 let Some(entry) = state.entries.iter().find(|entry| entry.id == *id) else {
                     continue;
                 };
@@ -836,6 +860,13 @@ impl Torrents {
                     } else if entry.download_folder.is_some()
                         && let Ok(job) = self.job_for(entry)
                     {
+                        // Moving, or stopped partway: those already in its own folder too.
+                        if let Some(folder) = &entry.move_to {
+                            deletions.push(Deletion::Left(TorrentJob {
+                                folder: PathBuf::from(folder),
+                                ..job.clone()
+                            }));
+                        }
                         deletions.push(Deletion::Left(job));
                     }
                 } else if in_engine {
@@ -986,6 +1017,8 @@ impl Torrents {
         }
         if restored > 0 {
             self.read_waiting();
+            // One whose files were moving moves on, those already moved left where they are.
+            self.resume_moves();
             self.notify();
         }
         first_error.map_or(Ok(restored), Err)
@@ -993,15 +1026,20 @@ impl Torrents {
 
     /// Try Again, for a magnet link whose peers didn't answer or whose read failed (its file list is read again), for
     /// a download that stopped on an error or a tracker's refusal (it goes back in line, and on from where it was), or
-    /// for a torrent that stopped seeding because its files went missing (it seeds again, its files checked first).
+    /// for a torrent that stopped seeding because its files went missing (it seeds again, its files checked first), or
+    /// for one whose files couldn't move into its folder (they move again).
     pub fn try_again(&self, id: i64) -> Result<(), DownloadError> {
-        let files_missing = lock(&self.state).entries.iter().any(|entry| {
-            entry.id == id
-                && entry.state == TorrentState::NeedsAttention
-                && matches!(entry.problem, Some(TorrentError::FilesMissing { .. }))
-        });
-        if files_missing {
-            return self.seed(id, TorrentState::NeedsAttention);
+        let problem = lock(&self.state)
+            .entries
+            .iter()
+            .find(|entry| entry.id == id && entry.state == TorrentState::NeedsAttention)
+            .and_then(|entry| entry.problem.clone());
+        match problem {
+            Some(TorrentError::FilesMissing { .. }) => {
+                return self.seed(id, TorrentState::NeedsAttention);
+            }
+            Some(TorrentError::MoveFailed { .. }) => return self.move_again(id),
+            _ => {}
         }
         let started;
         {
@@ -1364,6 +1402,7 @@ impl Torrents {
             unpacking: false,
             unpack_problem: None,
             files_changed: None,
+            moved: None,
         }));
     }
 
@@ -1376,6 +1415,7 @@ impl Torrents {
             unpacking,
             unpack_problem,
             files_changed,
+            moved,
         } = shown;
         let video = video_of(&entry);
         let last_download = video.as_ref().and_then(|video| {
@@ -1422,6 +1462,8 @@ impl Torrents {
             unpacking,
             unpack_problem,
             files_changed,
+            move_to: entry.move_to,
+            moved,
             copied: entry.origin == Origin::Copied,
         }
     }
@@ -1513,6 +1555,7 @@ struct Shown {
     unpacking: bool,
     unpack_problem: Option<DownloadError>,
     files_changed: Option<String>,
+    moved: Option<u64>,
 }
 
 /// Files a removed torrent leaves to be deleted, once the list's lock is let go.

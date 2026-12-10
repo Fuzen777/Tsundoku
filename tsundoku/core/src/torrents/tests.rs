@@ -13,7 +13,7 @@ use crate::rules::{ConditionJoin, DestinationSource, FolderRule, MissingValues, 
 use crate::rules::{RuleField, RuleOperator};
 use crate::settings::{
     ProxyOptions, SeedUntil, SeedingSettings, TorrentFolderSettings, TorrentHandlers,
-    TorrentOptions,
+    TorrentOptions, TorrentUnfinishedSettings,
 };
 
 const UBUNTU: &str = "e4f19cf636409b72571766c2ae89c98fc21a109d";
@@ -345,6 +345,11 @@ impl Test {
         );
         let recycle_bin = Arc::new(FakeRecycleBin::default());
         let associations = Arc::new(FakeAssociations::default());
+        // Unfinished torrents straight into their folders, as before 0.2.74, except where a test tries them apart (in a
+        // download folder of its own, never the user's).
+        settings
+            .update(|settings| settings.torrents.unfinished.on = false)
+            .unwrap();
         let torrents = open(&Opening {
             folder: &folder,
             database: &database,
@@ -1091,6 +1096,7 @@ fn the_folder_rule() -> FolderRule {
         preset_id: None,
         download_right_away: None,
         unpack: None,
+        seed: None,
     }
 }
 
@@ -1126,6 +1132,7 @@ fn the_folder_follows_the_rules() {
         preset_id: None,
         download_right_away: None,
         unpack: None,
+        seed: None,
     };
     test.settings
         .update(|settings| settings.rules.list.push(rule))
@@ -2743,6 +2750,19 @@ fn settings_are_kept_and_applied_at_once() {
             proxy: None,
             folder: TorrentFolderSettings::default(),
             handlers: TorrentHandlers::default(),
+            // On to start with, which these tests turn off but where they try it.
+            unfinished: TorrentUnfinishedSettings {
+                on: false,
+                folder: None,
+            },
+            default_unfinished_folder: test
+                .settings
+                .get()
+                .downloads
+                .resolved_folder()
+                .join("Unfinished Torrents")
+                .display()
+                .to_string(),
         },
         "a ratio of 1.0 or 24 hours, no limit, and the network's starting values, no folder, no handler"
     );
@@ -3238,7 +3258,8 @@ fn the_proxys_password_is_never_in_settings_json_nor_in_the_debug_log() {
     );
     assert!(
         line.ends_with(
-            "proxy proxy.example.org:1080, with a user name and a password, files from a folder off"
+            "proxy proxy.example.org:1080, with a user name and a password, files from a folder off, unfinished \
+             torrents straight into their folders"
         ),
         "{line}"
     );
@@ -3740,4 +3761,308 @@ fn download_right_away_starts_what_windows_opened_with_tsundoku() {
         .unwrap();
     let id = test.only().id;
     test.wait_for_state(id, TorrentState::Downloading);
+}
+
+impl Test {
+    /// Unfinished torrents downloaded apart, as Settings → Torrents has them to start with, in a download folder of the
+    /// test's own: its "Torrent" folder is where they go, its "Unfinished Torrents" where they download.
+    fn download_apart(&self) -> (PathBuf, PathBuf) {
+        let downloads = self.folder.path().join("downloads");
+        self.settings
+            .update(|settings| {
+                settings.downloads.folder = Some(downloads.display().to_string());
+                settings.torrents.unfinished.on = true;
+            })
+            .unwrap();
+        (
+            downloads.join("Unfinished Torrents"),
+            downloads.join("Torrent"),
+        )
+    }
+
+    /// The holiday torrent's two files, written where it downloads.
+    fn write_holiday(&self, folder: &Path) {
+        let photos = folder.join("Holiday").join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::write(folder.join("Holiday").join("notes.txt"), b"notes").unwrap();
+        std::fs::write(photos.join("beach.jpg"), b"beach!!").unwrap();
+    }
+
+    /// The engine says a download is complete, and the list looks.
+    fn complete_holiday(&self, id: i64, at: Instant) {
+        self.engine.set(id, |status| {
+            status.phase = EnginePhase::Complete;
+            status.done = 12;
+            status.downloaded = 12;
+        });
+        self.torrents.tick(at);
+    }
+}
+
+#[test]
+fn a_torrent_downloads_apart_then_moves_into_its_folder_and_seeds_from_there() {
+    let test = Test::new();
+    let (apart, folder) = test.download_apart();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    let started = test.torrent(id);
+    assert_eq!(started.download_folder, Some(apart.display().to_string()));
+    assert_eq!(started.move_to, Some(folder.display().to_string()));
+    assert_eq!(
+        lock(&test.engine.started)[0].folder,
+        apart,
+        "the engine writes apart"
+    );
+    assert!(apart.is_dir(), "made at Start");
+
+    test.write_holiday(&apart);
+    test.complete_holiday(id, Instant::now());
+    let calls = lock(&test.engine.calls).clone();
+    let kept = calls
+        .iter()
+        .position(|call| call == &format!("resume data [{id}]"))
+        .expect("its resume data kept");
+    let removed = calls
+        .iter()
+        .position(|call| call == &format!("remove {id}"))
+        .expect("out of the engine");
+    assert!(kept < removed, "{calls:?}");
+
+    let seeding = test.wait_for_state(id, TorrentState::Seeding);
+    assert_eq!(seeding.download_folder, Some(folder.display().to_string()));
+    assert_eq!((seeding.move_to, seeding.moved), (None, None));
+    assert_eq!(
+        std::fs::read(folder.join("Holiday").join("photos").join("beach.jpg")).unwrap(),
+        b"beach!!"
+    );
+    assert!(!apart.exists(), "Unfinished Torrents goes once empty");
+    let seed = lock(&test.engine.started).last().cloned().unwrap();
+    assert_eq!(seed.folder, folder, "it seeds from its folder");
+    assert!(seed.upload_only);
+    assert_eq!(
+        seed.resume_data,
+        Some(resume_of(id, 12)),
+        "from what was kept as it completed, so nothing is checked again"
+    );
+    wait_until("it's in the history", || {
+        test.torrent(id).last_download.is_some_and(|past| {
+            past.file_path.starts_with(&folder.display().to_string()) && past.file_exists
+        })
+    });
+    assert_eq!(
+        test.reopened().list()[0].download_folder,
+        Some(folder.display().to_string())
+    );
+}
+
+#[test]
+fn a_rule_saying_not_to_seed_finishes_a_torrent_once_its_files_are_moved() {
+    let test = Test::new();
+    let (apart, _) = test.download_apart();
+    let watched = test.folder.path().join("watched");
+    let rule = FolderRule {
+        folder: watched.display().to_string(),
+        seed: Some(false),
+        ..the_folder_rule()
+    };
+    test.settings
+        .update(|settings| settings.rules.list.push(rule))
+        .unwrap();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    assert_eq!(
+        test.torrent(id).move_to,
+        Some(watched.display().to_string())
+    );
+    test.write_holiday(&apart);
+    std::fs::write(apart.join(format!(".{UBUNTU}.parts")), b"parts").unwrap();
+    test.complete_holiday(id, Instant::now());
+    let finished = test.wait_for_state(id, TorrentState::Finished);
+    assert_eq!(
+        finished.download_folder,
+        Some(watched.display().to_string())
+    );
+    assert!(watched.join("Holiday").join("notes.txt").exists());
+    assert!(
+        !watched.join(format!(".{UBUNTU}.parts")).exists(),
+        "nothing but its files in a folder another app empties"
+    );
+    assert_eq!(lock(&test.engine.started).len(), 1, "never seeded");
+
+    // Straight into its folder, the same rule finishes it as soon as it's complete.
+    test.settings
+        .update(|settings| settings.torrents.unfinished.on = false)
+        .unwrap();
+    let other = test.ready(&hash(2));
+    test.torrents.start(other).unwrap();
+    assert_eq!(test.torrent(other).move_to, None);
+    test.complete_holiday(other, Instant::now());
+    assert_eq!(test.state_of(other), TorrentState::Finished);
+}
+
+#[test]
+fn files_that_cant_move_need_attention_and_try_again_moves_them() {
+    let test = Test::new();
+    let (apart, folder) = test.download_apart();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.dont_seed();
+    // Only one of its files is there.
+    std::fs::create_dir_all(apart.join("Holiday")).unwrap();
+    std::fs::write(apart.join("Holiday").join("notes.txt"), b"notes").unwrap();
+    test.complete_holiday(id, Instant::now());
+    let failed = test.wait_for_state(id, TorrentState::NeedsAttention);
+    let Some(TorrentError::MoveFailed { folder: to, detail }) = failed.problem else {
+        panic!("{failed:?}");
+    };
+    assert_eq!(to, folder.display().to_string());
+    assert!(detail.contains("beach.jpg"), "{detail}");
+    assert!(
+        folder.join("Holiday").join("notes.txt").exists(),
+        "what could move stays moved"
+    );
+    assert_eq!(
+        test.reopened().list()[0].state,
+        TorrentState::NeedsAttention
+    );
+
+    test.write_holiday(&apart);
+    std::fs::remove_file(apart.join("Holiday").join("notes.txt")).unwrap();
+    test.torrents.try_again(id).unwrap();
+    let finished = test.wait_for_state(id, TorrentState::Finished);
+    assert_eq!(finished.download_folder, Some(folder.display().to_string()));
+    assert!(
+        folder
+            .join("Holiday")
+            .join("photos")
+            .join("beach.jpg")
+            .exists()
+    );
+}
+
+#[test]
+fn remove_with_files_deletes_them_in_both_folders_while_they_move() {
+    let test = Test::new();
+    let (apart, folder) = test.download_apart();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.complete_holiday(id, Instant::now());
+    test.wait_for_state(id, TorrentState::NeedsAttention);
+    test.torrents.remove(&[id], true).unwrap();
+    let folders: Vec<PathBuf> = lock(&test.engine.deleted)
+        .iter()
+        .map(|job| job.folder.clone())
+        .collect();
+    assert_eq!(folders, [folder, apart]);
+}
+
+#[test]
+fn a_folder_apart_that_cant_be_made_falls_back_to_the_download_folders() {
+    let test = Test::new();
+    let (apart, folder) = test.download_apart();
+    let blocked = test.folder.path().join("a file");
+    std::fs::write(&blocked, b"not a folder").unwrap();
+    test.settings
+        .update(|settings| {
+            settings.torrents.unfinished.folder =
+                Some(blocked.join("inside").display().to_string());
+        })
+        .unwrap();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    let started = test.torrent(id);
+    assert_eq!(started.download_folder, Some(apart.display().to_string()));
+    assert_eq!(started.move_to, Some(folder.display().to_string()));
+}
+
+/// Windows alone lets a program hold a file so it can't be renamed, as the engine does a moment after it lets go.
+#[cfg(windows)]
+#[test]
+fn a_move_stopped_by_a_close_goes_on_at_the_next_start() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let test = Test::new();
+    let (apart, folder) = test.download_apart();
+    test.dont_seed();
+    let id = test.ready(UBUNTU);
+    test.torrents.start(id).unwrap();
+    test.write_holiday(&apart);
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(apart.join("Holiday").join("photos").join("beach.jpg"))
+        .unwrap();
+    test.complete_holiday(id, Instant::now());
+    assert_eq!(test.state_of(id), TorrentState::Moving);
+    wait_until("the first file moved", || {
+        folder.join("Holiday").join("notes.txt").exists()
+    });
+    test.torrents.shut_down();
+    // The thread stops at its next try: what was saved is moving.
+    thread::sleep(Duration::from_millis(600));
+    drop(held);
+    thread::sleep(Duration::from_millis(300));
+    assert!(
+        apart
+            .join("Holiday")
+            .join("photos")
+            .join("beach.jpg")
+            .exists()
+    );
+
+    let reopened = test.reopened();
+    wait_until("it moved on", || {
+        reopened
+            .list()
+            .iter()
+            .any(|torrent| torrent.state == TorrentState::Finished)
+    });
+    assert!(
+        folder
+            .join("Holiday")
+            .join("photos")
+            .join("beach.jpg")
+            .exists()
+    );
+    assert!(!apart.exists());
+}
+#[test]
+fn unfinished_torrents_go_apart_to_start_with_in_a_folder_picked_only_by_its_full_path() {
+    assert_eq!(
+        crate::settings::TorrentSettings::default().unfinished,
+        TorrentUnfinishedSettings {
+            on: true,
+            folder: None,
+        },
+        "on, on each torrent's own drive"
+    );
+    let test = Test::new();
+    let options = test.torrents.options();
+    let picked = test.folder.path().join("incoming").display().to_string();
+    let saved = test
+        .torrents
+        .save_options(TorrentOptions {
+            unfinished: TorrentUnfinishedSettings {
+                on: true,
+                folder: Some(format!("  {picked} ")),
+            },
+            ..options.clone()
+        })
+        .unwrap();
+    assert_eq!(saved.unfinished.folder, Some(picked.clone()), "trimmed");
+    assert!(matches!(
+        test.torrents.save_options(TorrentOptions {
+            unfinished: TorrentUnfinishedSettings {
+                on: true,
+                folder: Some("incoming".to_owned()),
+            },
+            ..options
+        }),
+        Err(DownloadError::InvalidTorrentSetting { setting }) if setting == "unfinished"
+    ));
+    assert_eq!(
+        test.settings.get().torrents.unfinished.folder,
+        Some(picked),
+        "nothing changed"
+    );
 }

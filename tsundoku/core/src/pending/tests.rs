@@ -802,6 +802,7 @@ fn no_actions() -> rules::FolderRule {
         preset_id: None,
         download_right_away: None,
         unpack: None,
+        seed: None,
         join: rules::ConditionJoin::All,
     }
 }

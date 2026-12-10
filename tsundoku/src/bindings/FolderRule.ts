@@ -67,4 +67,11 @@ downloadRightAway: boolean | null,
  * Whether the archives matching downloads bring are unpacked, and where, or `None` to leave it to the rules before
  * it, then Settings → Archives. Missing in rules saved before 0.1.136.
  */
-unpack: RuleUnpacking | null, };
+unpack: RuleUnpacking | null, 
+/**
+ * Whether matching torrents seed once their files are complete (as Settings → Torrents says), or not at all, or
+ * `None` to leave it to the rules before it, then Settings. Not seeding suits a folder another app takes files
+ * from: the torrent ends once its files are there, rather than seed from files about to go. Missing in rules saved
+ * before 0.2.74, and left out of the JSON while `None`.
+ */
+seed?: boolean, };
