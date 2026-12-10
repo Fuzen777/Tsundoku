@@ -21,6 +21,7 @@ import { AppearanceSection } from "./settings/AppearanceSection"
 import { ArchivesSection } from "./settings/ArchivesSection"
 import { BackgroundSection } from "./settings/BackgroundSection"
 import { DebugLogRow } from "./settings/DebugLogRow"
+import { LibtorrentRow } from "./settings/LibtorrentRow"
 import { PasswordsSection } from "./settings/PasswordsSection"
 import { BackupRow } from "./settings/BackupRow"
 import { CookiesSection, DownloadsSection, PacingSection, PostsSection } from "./settings/DownloadsSection"
@@ -95,7 +96,7 @@ const SECTION_CONTENTS: Record<SettingsSectionId, () => ReactNode> = {
 /**
  * The version with What's New, which opens the What's New card on this version's changes, and Check for Updates, then
  * the data folder and Open Folder. A newer release shows as the banner above the view. A portable copy says it
- * doesn't update itself instead.
+ * doesn't update itself instead. A dev build also says which libtorrent it's built with.
  */
 function AboutSection() {
   const { showWhatsNew } = useAppActions()
@@ -144,6 +145,7 @@ function AboutSection() {
         {checked && !update.isFetching && update.data && (
           <StatusMessage tone="neutral" message={strings.appUpdate.available(update.data.version)} />
         )}
+        <LibtorrentRow />
         <div className="flex items-center gap-3 border-t border-line pt-3">
           <div className="min-w-0 flex-1">
             <p className="font-medium">{strings.settings.dataFolder}</p>

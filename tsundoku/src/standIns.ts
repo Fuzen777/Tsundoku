@@ -7,6 +7,7 @@ import type { DebugLogStatus } from "./bindings/DebugLogStatus"
 import type { AppearanceSettings } from "./bindings/AppearanceSettings"
 import type { BackgroundSettings } from "./bindings/BackgroundSettings"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
+import type { LibtorrentNotice } from "./bindings/LibtorrentNotice"
 import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
 import type { Destination } from "./bindings/Destination"
 import type { DetectedTool } from "./bindings/DetectedTool"
@@ -668,6 +669,12 @@ export const standIns = {
     },
     { version: "0.0.9", date: null, body: "- **Before the first release**: a section without a date." },
   ] satisfies ChangelogSection[],
+  /** A dev build's word on libtorrent, with `?libtorrent` in the address: a newer release, announced. */
+  libtorrentRelease: {
+    linked: "2.1.3",
+    newer: { version: "2.1.4", page: "https://github.com/arvidn/libtorrent/releases/tag/v2.1.4" },
+    announce: true,
+  } satisfies LibtorrentNotice,
   appInfo: {
     version: "browser",
     hasMicaBackdrop: false,

@@ -10,6 +10,7 @@ use reqwest::StatusCode;
 use reqwest::blocking::{Client, Response};
 use reqwest::header::ACCEPT;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
 use super::ToolError;
@@ -88,6 +89,16 @@ impl GitHub {
         let request = self
             .client
             .get(&url)
+            .header(ACCEPT, "application/vnd.github+json");
+        let response = checked(debug_log::send(request).map_err(network_error)?)?;
+        response.json().map_err(network_error)
+    }
+
+    /// GitHub's answer at `url`, an address of its API, read as JSON.
+    pub fn json<T: DeserializeOwned>(&self, url: &str) -> Result<T, ToolError> {
+        let request = self
+            .client
+            .get(url)
             .header(ACCEPT, "application/vnd.github+json");
         let response = checked(debug_log::send(request).map_err(network_error)?)?;
         response.json().map_err(network_error)

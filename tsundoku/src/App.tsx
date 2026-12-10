@@ -63,6 +63,7 @@ import { useAppShortcuts, useWindowPaste } from "./shortcuts"
 import { useSidebarFold } from "./sidebarFold"
 import { strings } from "./strings"
 import { keptPicker } from "./keptPickers"
+import { useLibtorrentAnnouncement } from "./libtorrentRelease"
 import { addedMessage, addedTogether, NOTHING_ADDED } from "./torrents"
 import { DetailsDockContext } from "./tileRows"
 import { OfferToastContext, useToasts } from "./undo"
@@ -150,6 +151,7 @@ export function App() {
   // The toast at the bottom of the view (Undo, Open in Pending), kept here so it stays when another view opens.
   const toasts = useToasts()
   const offerToast = toasts.show
+  useLibtorrentAnnouncement(offerToast)
   const { data: addingOptions } = useAddingOptions()
   // The open view, for what a link turns out to be once the core answers, after the view may have changed.
   const viewNow = useRef(view)

@@ -62,6 +62,7 @@ import {
   getToolsNeedSetup,
   getToolsOverview,
   getWhatsNew,
+  getLibtorrentRelease,
   queryKeys,
   saveAddingOptions,
   saveAppearanceOptions,
@@ -814,6 +815,21 @@ export function useWhatsNew() {
 /** Every version's changes up to the running one, for the What's New card opened by hand: read when it first opens. */
 export function useReleaseNotes() {
   return useQuery({ queryKey: queryKeys.releaseNotes, queryFn: getReleaseNotes, staleTime: Infinity })
+}
+
+/** How often a dev build asks the core again about libtorrent's releases; the core asks GitHub once a day at most. */
+const LIBTORRENT_LOOK_EVERY_MS = 60 * 60 * 1000
+
+/** In a dev build, what's known of libtorrent's releases (null in a release build): read at startup, then every hour
+ * while the window shows and when it shows again, so a copy left in the tray hears of a new one too. */
+export function useLibtorrentRelease() {
+  return useQuery({
+    queryKey: queryKeys.libtorrentRelease,
+    queryFn: getLibtorrentRelease,
+    staleTime: LIBTORRENT_LOOK_EVERY_MS,
+    refetchInterval: LIBTORRENT_LOOK_EVERY_MS,
+    retry: false,
+  })
 }
 
 /** Closes the What's New card until a newer version runs, with the error if that couldn't be saved. */

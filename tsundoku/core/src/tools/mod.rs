@@ -3,7 +3,7 @@
 
 mod catalog;
 mod checksum;
-mod github;
+pub(crate) mod github;
 mod install;
 mod locate;
 mod version;

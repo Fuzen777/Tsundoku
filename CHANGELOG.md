@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.82 · 2026-12-10
+
+### Added
+
+- **libtorrent Releases in Dev Builds**: a build made for development looks once a day for a newer libtorrent, the torrent engine built into Tsundoku, and says when one is out: once in a toast, and in Settings → About with its release page. Installed and portable copies don't look.
+
 ## 0.2.81 · 2026-12-10
 
 ### Added

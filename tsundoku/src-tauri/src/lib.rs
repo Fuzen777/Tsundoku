@@ -9,6 +9,7 @@ mod click_n_load;
 mod debug_logs;
 mod downloads;
 mod history;
+mod libtorrent_release;
 mod pending;
 mod pixiv_messages;
 mod queue_status;
@@ -550,6 +551,7 @@ pub fn run() {
             whats_new::whats_new,
             whats_new::dismiss_whats_new,
             whats_new::release_notes,
+            libtorrent_release::libtorrent_release,
             downloads::list_arrangements,
             downloads::save_list_arrangements,
             downloads::picker_layouts,

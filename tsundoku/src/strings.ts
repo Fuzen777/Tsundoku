@@ -850,6 +850,13 @@ export const strings = {
     versionOption: (version: string, date: string | null) => (date === null ? version : `${version} · ${date}`),
     none: "This copy of Tsundoku came without its release notes.",
   },
+  /** libtorrent's releases, which only dev builds look for: Settings → About, and a toast once for each newer one. */
+  libtorrentRelease: {
+    title: "libtorrent",
+    hint: "The torrent engine built into Tsundoku. Dev builds look for a newer release once a day.",
+    newer: (version: string, linked: string) => `libtorrent ${version} is out. This build has ${linked}.`,
+    releasePage: "Release Page",
+  },
   pending: {
     emptyTitle: "Nothing Pending",
     emptyBody: "Links you send from your browser, copy, or paste or drop several at once wait here until you start them.",

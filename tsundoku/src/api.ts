@@ -15,6 +15,7 @@ import type { DebugLogMode } from "./bindings/DebugLogMode"
 import type { DebugLogStatus } from "./bindings/DebugLogStatus"
 import type { ButtonPlace } from "./bindings/ButtonPlace"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
+import type { LibtorrentNotice } from "./bindings/LibtorrentNotice"
 import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
 import type { AccountError } from "./bindings/AccountError"
 import type { FanboxSignIn } from "./bindings/FanboxSignIn"
@@ -142,6 +143,7 @@ export const queryKeys = {
   appUpdate: ["app-update"],
   whatsNew: ["whats-new"],
   releaseNotes: ["release-notes"],
+  libtorrentRelease: ["libtorrent-release"],
 } as const
 
 /** Sent by the core while a tool is installed or updated. */
@@ -1748,4 +1750,11 @@ export function getReleaseNotes(): Promise<ChangelogSection[]> {
 export async function dismissWhatsNew(): Promise<void> {
   if (!isTauri()) return
   await invoke("dismiss_whats_new")
+}
+
+/** In a dev build, the libtorrent it's built with and a newer release once one is out, GitHub asked at most once a
+ * day; null in a release build. In a browser, `?libtorrent` shows a stand-in with a newer release. */
+export function getLibtorrentRelease(): Promise<LibtorrentNotice | null> {
+  if (!isTauri()) return Promise.resolve(addressHas("libtorrent") ? standIns.libtorrentRelease : null)
+  return invoke<LibtorrentNotice | null>("libtorrent_release")
 }
