@@ -175,6 +175,15 @@ export const strings = {
     pause: (part: string) => `Pause ${part}`,
     resume: (part: string) => `Resume ${part}`,
   },
+  /** The title bar's speeds, left of the Pause button (`BandwidthMeter`), while anything downloads or seeds. */
+  bandwidth: {
+    title: "Bandwidth in Use",
+    /** Read out before each speed, which the arrows show. */
+    down: "Down",
+    up: "Up",
+    downloads: (speed: string) => `Downloads: ${speed}`,
+    torrents: (down: string, up: string) => `Torrents: ${down} Down, ${up} Up`,
+  },
   /** The window's keyboard shortcuts (shortcuts.ts), as tooltips (key caps) and Settings → Keyboard Shortcuts show
    * them. */
   shortcuts: {

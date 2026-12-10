@@ -9,7 +9,7 @@ import { ContextMenu } from "./ContextMenu"
 import { IconButton } from "./IconButton"
 
 /**
- * The title bar's Pause button, before the theme button: a click pauses everything Tsundoku does by itself (the
+ * The title bar's Pause button, just before Settings: a click pauses everything Tsundoku does by itself (the
  * downloads, the torrents downloading and seeding, and the clipboard watcher while Watch Clipboard is on), or resumes
  * everything while anything is paused; a right-click (or the keyboard's menu key) opens a menu to pause or resume each
  * part. It shows Play in the paused amber while anything is paused. What's paused is kept across a restart, and the

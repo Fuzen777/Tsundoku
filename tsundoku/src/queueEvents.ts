@@ -11,6 +11,7 @@ import {
   onWatchedChanged,
   queryKeys,
 } from "./api"
+import { downloadMoves, downloadsSpeed, torrentsSpeed, type Bandwidth } from "./bandwidth"
 import type { DownloadProgress } from "./bindings/DownloadProgress"
 import type { ListArrangements } from "./bindings/ListArrangements"
 import type { QueueItem } from "./bindings/QueueItem"
@@ -164,8 +165,7 @@ function showAllNewWhenFound(queryClient: QueryClient): void {
 /** A running item's latest progress, or that of the file the check window saves for a waiting one. */
 export function useDownloadProgress(item: QueueItem): DownloadProgress | null {
   const live = progress.useValue(item.id)
-  const saving = item.state === "waiting" && item.hold?.kind === "windowDownload"
-  return item.state === "running" || saving ? (live ?? item.progress) : null
+  return downloadMoves(item) ? (live ?? item.progress) : null
 }
 
 /** How far these downloads have come together (`combinedFraction`), following the running ones' progress. */
@@ -189,4 +189,19 @@ export function useTorrentsComputed<Result>(
   return torrentProgress.useComputed((latest) =>
     compute((torrent) => (torrentStreams(torrent) ? (latest.get(torrent.id) ?? torrent.progress) : torrent.progress)),
   )
+}
+
+/** What Tsundoku moves now (`Bandwidth`), following the downloads' and the torrents' progress: re-renders only when a
+ * speed changes. */
+export function useBandwidth(items: readonly QueueItem[], torrents: readonly Torrent[]): Bandwidth {
+  const downloads = progress.useComputed((latest) =>
+    downloadsSpeed(items, (item) => latest.get(item.id) ?? item.progress),
+  )
+  // As text, which compares equal for the same speeds.
+  const torrentSpeeds = useTorrentsComputed((progressOf) => {
+    const speeds = torrentsSpeed(torrents, progressOf)
+    return speeds && `${speeds.down} ${speeds.up}`
+  })
+  const [down = 0, up = 0] = torrentSpeeds?.split(" ").map(Number) ?? []
+  return { downloads, torrents: torrentSpeeds === null ? null : { down, up } }
 }

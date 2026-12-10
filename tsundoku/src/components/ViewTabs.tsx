@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react"
+import { useLayoutEffect, useRef, type ReactNode } from "react"
 import { mainNavItems, settingsNavItem, type NavItem, type ViewId } from "../navigation"
 import { viewKeys } from "../shortcuts"
 import { strings } from "../strings"
@@ -10,6 +10,8 @@ interface ViewTabsProps {
   onSelect: (view: ViewId) => void
   /** A count shown beside a view's name, such as the downloads not done yet beside Downloads. */
   counts?: Partial<Record<ViewId, number>>
+  /** What stands just before Settings: the speeds and the Pause button. */
+  beforeSettings?: ReactNode
 }
 
 /** How far in from each side of its tab the accent line starts and ends, in pixels (the tabs' padding). */
@@ -19,12 +21,12 @@ const UNDERLINE_INSET = 12
 const UNDERLINE_WIDTH = 100
 
 /**
- * The views as tabs along the top of the window, over the content layer, Settings at the right end. The open one is
- * marked by an accent line under it, which glides to the next tab opened (DESIGN.md → Motion). When they don't fit with
- * their names (a narrow window), only their icons and counts show, each name staying in its hover text and for screen
- * readers.
+ * The views as tabs along the top of the window, over the content layer, Settings at the right end with
+ * `beforeSettings` just before it. The open one is marked by an accent line under it, which glides to the next tab
+ * opened (DESIGN.md → Motion). When they don't fit with their names (a narrow window), only their icons and counts
+ * show, each name staying in its hover text and for screen readers.
  */
-export function ViewTabs({ current, onSelect, counts = {} }: ViewTabsProps) {
+export function ViewTabs({ current, onSelect, counts = {}, beforeSettings }: ViewTabsProps) {
   const nav = useRef<HTMLElement>(null)
   const line = useRef<HTMLSpanElement>(null)
   // The tab the line was last placed under, and where.
@@ -61,6 +63,7 @@ export function ViewTabs({ current, onSelect, counts = {} }: ViewTabsProps) {
     <nav ref={nav} aria-label={strings.nav.views} className="@container relative flex min-w-0 flex-1 items-center gap-1">
       {mainNavItems.map(tab)}
       <div className="flex-1" />
+      {beforeSettings && <div className="flex shrink-0 items-center gap-2 pr-1">{beforeSettings}</div>}
       {tab(settingsNavItem)}
       <span
         ref={line}
@@ -96,8 +99,9 @@ function ViewTab({ item, selected, count, onSelect }: ViewTabProps) {
       )}
     >
       <Icon size={16} />
-      {/* Every tab's name fits from about 58 rem (with two-digit counts); under 60 rem, the icons alone. */}
-      <span className="@max-[60rem]:sr-only">{item.label}</span>
+      {/* Every tab's name fits from about 66 rem, with two-digit counts and the speeds and Pause button before Settings;
+          under 68 rem, the icons alone. */}
+      <span className="@max-[68rem]:sr-only">{item.label}</span>
       {count !== undefined && count > 0 && (
         <span className="min-w-5 rounded-full bg-accent-fill px-1.5 text-center text-xs font-medium text-on-accent tabular-nums">
           {count}

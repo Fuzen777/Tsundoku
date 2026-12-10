@@ -22,6 +22,7 @@ import type { ListingKind } from "./bindings/ListingKind"
 import { ChaptersContext, type ChapterTarget, type ShownChapters } from "./chapters"
 import { AddBar, type AddBarHandle } from "./components/AddBar"
 import { AppTitle } from "./components/AppTitle"
+import { BandwidthMeter } from "./components/BandwidthMeter"
 import { Button } from "./components/Button"
 import { Card } from "./components/Card"
 import { IconButton } from "./components/IconButton"
@@ -537,8 +538,13 @@ export function App() {
                 }}
                 // The open view clicked again goes back to its top.
                 onSelect={(to) => (to === view ? setChapterTarget({ view, id: null }) : setView(to))}
+                beforeSettings={
+                  <>
+                    <BandwidthMeter />
+                    <PauseButton onError={setAddError} />
+                  </>
+                }
               />
-              <PauseButton onError={setAddError} />
               <ThemeButton />
               <WindowControls />
             </div>

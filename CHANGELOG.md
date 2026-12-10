@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.95 · 2026-12-10
+
+### Added
+
+- **Bandwidth in Use**: left of the Pause button, the title bar shows how fast Tsundoku downloads and uploads right now, downloads and torrents together, while anything runs. Rest the pointer on it for each part's speed.
+
+### Changed
+
+- **Pause Button**: it now sits just before Settings. A new window starts 1500 px wide, so the tabs keep their names beside it.
+
 ## 0.2.94 · 2026-12-10
 
 ### Changed
