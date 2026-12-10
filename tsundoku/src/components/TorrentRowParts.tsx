@@ -15,12 +15,12 @@ import {
 import type { Torrent } from "../bindings/Torrent"
 import type { TorrentProgress } from "../bindings/TorrentProgress"
 import { DISC_IMAGE_ICON, FILE_TYPE_ICONS } from "../fileIcons"
-import { formatBytes } from "../format"
 import { strings } from "../strings"
 import {
   pieceRuns,
   torrentFraction,
   torrentKind,
+  torrentRuns,
   torrentRing,
   torrentSlots,
   torrentTone,
@@ -187,24 +187,53 @@ const PIECE_FILLS: Record<PieceKind, string> = {
   leftOut: "",
 }
 
-/** A downloading torrent's bar drawn from its pieces (`TorrentProgress::pieces`), in place of its progress bar
- * (Slots, Compact): each run of cells of a kind one stretch, as wide as its share; 4 px high, as the progress bar.
- * With `edge` (Rings), it runs along the bottom edge of its card instead, inside the border and following its
- * corners, so it takes no room: the card is `relative`. */
+/** A downloading torrent's bar drawn from its pieces (`TorrentProgress::pieces`): each run of cells of a kind one
+ * stretch, as wide as its share; 4 px high, as the progress bar. With `edge`, it runs along the bottom edge of its card
+ * instead, inside the border and following its corners, so it takes no room: the card is `relative`. */
 export function TorrentPieceBar({ pieces, edge = false }: { pieces: string; edge?: boolean }) {
   return (
     <div
       role="img"
       aria-label={strings.torrents.pieces}
       data-tooltip={strings.torrents.pieces}
-      className={classes(
-        "flex h-1 overflow-hidden bg-line",
-        edge ? "absolute inset-x-0 bottom-0 rounded-b-[7px]" : "rounded-full",
-      )}
+      className={edge ? classes(EDGE, "flex") : "flex h-1 overflow-hidden rounded-full bg-line"}
     >
       {pieceRuns(pieces).map((run, index) => (
         <div key={index} className={PIECE_FILLS[run.kind]} style={{ flex: `${run.length} 1 0` }} />
       ))}
+    </div>
+  )
+}
+
+/** Where a bar runs along a card's bottom edge: inside its 1 px border, following its 8 px corners. */
+const EDGE = "absolute inset-x-0 bottom-0 h-1 overflow-hidden rounded-b-[7px] bg-line"
+
+/** A started torrent's bar along its card's bottom edge (every layout since 0.2.87, Fuzen's ask): its pieces while it
+ * downloads (`TorrentPieceBar`), else how far it's checked or moved while it's doing that, as the progress bar shows
+ * it (sliding while that isn't known); nothing otherwise. `piecesOnly` (Rings, whose ring says how far) draws only the
+ * pieces. */
+export function TorrentEdgeBar({ torrent, progress, piecesOnly = false }: TorrentPartProps & { piecesOnly?: boolean }) {
+  if (torrent.state === "downloading" && progress?.pieces) return <TorrentPieceBar pieces={progress.pieces} edge />
+  if (piecesOnly || !(torrentRuns(torrent) || torrent.state === "moving")) return null
+  const fraction = torrentFraction(torrent, progress)
+  const percent = fraction === undefined ? undefined : Math.round(Math.min(Math.max(fraction, 0), 1) * 100)
+  return (
+    <div
+      role="progressbar"
+      aria-label={strings.torrents.slots.progress}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      className={EDGE}
+    >
+      {percent === undefined ? (
+        <div className="absolute inset-y-0 left-0 w-1/3 animate-indeterminate bg-accent" />
+      ) : (
+        <div
+          className="h-full bg-accent transition-[width] duration-500 ease-linear motion-reduce:transition-none"
+          style={{ width: `${percent}%` }}
+        />
+      )}
     </div>
   )
 }
@@ -383,12 +412,13 @@ function Chip({ tone, name, children }: { tone: TorrentTone | null; name: string
 // ---- Compact ----------------------------------------------------------------------------------------------------
 
 /**
- * Compact's columns, shared by the header and every row: the dot, what it holds, the name, the stage, the progress,
- * the download speed, the upload speed, the seeds and peers, the ratio, the time left and the buttons. Where the list
- * is under 72 rem wide (a container query on it), Up and Ratio are left out.
+ * Compact's columns, shared by the header and every row: the dot, what it holds, how far it is (a pill), the name, the
+ * stage, the size, the download speed, the upload speed, the seeds and peers, the ratio, the time left and the
+ * buttons. Where the list is under 72 rem wide (a container query on it), Up and Ratio are left out. Its bar runs along
+ * the card's bottom edge (`TorrentEdgeBar`).
  */
 export const TORRENT_COLUMNS =
-  "grid items-center gap-x-3 grid-cols-[8px_16px_minmax(0,1fr)_88px_128px_80px_96px_72px_176px] @6xl:grid-cols-[8px_16px_minmax(0,1fr)_88px_128px_80px_80px_96px_88px_72px_176px]"
+  "grid items-center gap-x-3 grid-cols-[8px_16px_40px_minmax(0,1fr)_88px_144px_80px_96px_72px_176px] @6xl:grid-cols-[8px_16px_40px_minmax(0,1fr)_88px_144px_80px_80px_96px_88px_72px_176px]"
 
 /** A column only shown where the list is wide enough. */
 const WIDE_ONLY = "hidden @6xl:block"
@@ -406,9 +436,10 @@ export function TorrentColumnsHeader() {
     >
       <span />
       <span />
+      <span />
       <span>{text.name}</span>
       <span>{text.status}</span>
-      <span>{text.progress}</span>
+      <span className="text-right">{text.size}</span>
       <span className="text-right">{text.down}</span>
       <span className={classes(WIDE_ONLY, "text-right")}>{text.up}</span>
       <span className="text-right">{text.peers}</span>
@@ -419,37 +450,33 @@ export function TorrentColumnsHeader() {
   )
 }
 
-/** A started torrent's cells in Compact's columns: its stage, how far it is (its percent and its size over a 4 px
- * bar), then each stat right-aligned, the ones its tone is about in its color, named by its hover text. */
+/** Compact's pill beside what a torrent holds: how far it is (downloaded, checked or moved), 11 px medium on
+ * `--color-input`; an empty cell before it starts. */
+export function TorrentProgressPill({ torrent, progress }: TorrentPartProps) {
+  if (!progress) return <span />
+  const fraction = Math.min(Math.max(progress.checked ?? torrentFraction(torrent, progress) ?? 0, 0), 1)
+  return (
+    <span
+      className="inline-flex h-5 items-center justify-center rounded-full bg-input text-[11px] font-medium text-fg-secondary tabular-nums"
+      data-tooltip={strings.torrents.slots.progress}
+    >
+      {strings.torrents.slots.percent(Math.floor(fraction * 100))}
+    </span>
+  )
+}
+
+/** A started torrent's cells in Compact's columns: its stage, then its size ("3.1 GB of 5.0 GB" while some is
+ * missing) and each stat right-aligned, the ones its tone is about in its color, named by its hover text. */
 export function TorrentColumnCells({ torrent, progress }: TorrentPartProps) {
   const slots = torrentSlots(torrent, progress)
   const tone = torrentTone(torrent, progress)
   const text = strings.torrents.slots
-  const fraction = Math.min(Math.max(progress?.checked ?? torrentFraction(torrent, progress) ?? 0, 0), 1)
   return (
     <>
       <span className="truncate text-xs">
         <Stage slots={slots} tone={tone} />
       </span>
-      <div className="flex min-w-0 flex-col gap-1" data-tooltip={slots.size ?? undefined}>
-        <div className="flex items-baseline justify-between gap-2 text-xs tabular-nums">
-          <span className="text-fg">{text.percent(Math.floor(fraction * 100))}</span>
-          <span className="truncate text-fg-muted">{progress ? formatBytes(progress.wanted) : ""}</span>
-        </div>
-        {torrent.state === "downloading" && progress?.pieces ? (
-          <TorrentPieceBar pieces={progress.pieces} />
-        ) : (
-          <div className="h-1 overflow-hidden rounded-full bg-line">
-            <div
-              className={classes(
-                "h-full rounded-full transition-[width] duration-500 ease-linear motion-reduce:transition-none",
-                torrent.state === "finished" ? "bg-fg-muted" : "bg-accent",
-              )}
-              style={{ width: `${fraction * 100}%` }}
-            />
-          </div>
-        )}
-      </div>
+      <Cell name={text.size} value={slots.size} />
       <Cell name={text.downloadSpeed} value={slots.downloadSpeed} tone={toneOf(slots, tone, "downloadSpeed")} />
       <Cell name={text.uploadSpeed} value={slots.uploadSpeed} className={WIDE_ONLY} />
       <Cell

@@ -440,7 +440,7 @@ export const strings = {
     columns: {
       name: "Name",
       status: "Status",
-      progress: "Progress",
+      size: "Size",
       down: "Down",
       up: "Up",
       peers: "Seeds / Peers",

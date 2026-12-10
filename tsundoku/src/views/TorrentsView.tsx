@@ -44,7 +44,6 @@ import { IconButton } from "../components/IconButton"
 import { Menu, type MenuItem } from "../components/Menu"
 import { MenuButton } from "../components/MenuButton"
 import { Page } from "../components/Page"
-import { ProgressBar } from "../components/ProgressBar"
 import { StatusMessage } from "../components/StatusMessage"
 import { TorrentDetailsPanel } from "../components/TorrentDetailsPanel"
 import { TorrentFilesPicker } from "../components/TorrentFilesPicker"
@@ -56,7 +55,8 @@ import {
   TorrentHealthDot,
   TorrentKindIcon,
   TorrentNameLine,
-  TorrentPieceBar,
+  TorrentEdgeBar,
+  TorrentProgressPill,
   TorrentRing,
   TorrentStatSlots,
   TorrentTile,
@@ -85,9 +85,6 @@ import {
   readingStatus,
   showsFiles,
   torrentContents,
-  torrentFraction,
-  torrentRuns,
-  torrentStage,
   torrentTitle,
   type TorrentFilter,
 } from "../torrents"
@@ -282,8 +279,10 @@ interface RowAction extends MenuItem {
  * needs attention; then Show Details, Copy (its magnet link, name, hashes, folder and trackers) and Remove. A click
  * anywhere but a control shows its details too. Its right-click menu (or the menu key's, or Shift+F10's) has the
  * same actions, Copy as a submenu. As `layout` says (DESIGN.md → layout 13): Slots, a tile and its stats in slots under
- * its name over its bar; Rings, a ring in place of the tile and the bar, its stats as chips, and while it downloads its
- * pieces along the card's bottom edge; Compact, one line in the list's columns, with what needs saying under it. */
+ * its name; Rings, a ring in place of the tile, and its stats as chips; Compact, one line in the list's columns, with
+ * how far it is as a pill and what needs saying under it. In each, its bar runs along the card's bottom edge
+ * (`TorrentEdgeBar`): its pieces while it downloads, else how far it's checked or moved (not in Rings, whose ring says
+ * it). */
 function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFiles }: TorrentRowProps) {
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
   const copies = useTorrentCopies(torrent)
@@ -298,7 +297,6 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
   const pickable = picksFiles(torrent)
   const started = hasStarted(torrent)
   const destination = torrent.destination ?? undefined
-  const stage = torrentStage(torrent, progress)
   const hold = torrent.state === "waiting" ? torrent.hold : null
   const filesChanged = filesChangedNotice(torrent)
 
@@ -507,19 +505,21 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
 
   if (layout === "compact") {
     return (
-      <Card className={classes(TORRENT_COLUMNS, "py-1 pr-3 pl-4", ringed)} {...cardEvents}>
+      <Card className={classes(TORRENT_COLUMNS, "relative py-1 pr-3 pl-4", ringed)} {...cardEvents}>
         <TorrentHealthDot torrent={torrent} progress={progress} />
         <TorrentKindIcon torrent={torrent} />
+        {started ? <TorrentProgressPill torrent={torrent} progress={progress} /> : <span />}
         <p className="truncate font-medium" data-tooltip={title}>
           {title}
         </p>
         {started ? (
           <TorrentColumnCells torrent={torrent} progress={progress} />
         ) : (
-          <div className="col-[4/-2] min-w-0">{lead}</div>
+          <div className="col-[5/-2] min-w-0">{lead}</div>
         )}
         {buttons}
-        {hasMessages && <div className="col-[3/-1] flex flex-col gap-1.5 pb-2">{messages}</div>}
+        {hasMessages && <div className="col-[4/-1] flex flex-col gap-1.5 pb-2">{messages}</div>}
+        <TorrentEdgeBar torrent={torrent} progress={progress} />
         {contextMenu}
       </Card>
     )
@@ -548,23 +548,10 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
         ) : (
           lead
         )}
-        {layout === "slots" &&
-          (torrent.state === "downloading" && progress?.pieces ? (
-            <TorrentPieceBar pieces={progress.pieces} />
-          ) : (
-            (torrentRuns(torrent) || torrent.state === "moving") && (
-              <ProgressBar
-                value={torrentFraction(torrent, progress)}
-                label={stage ?? strings.torrents.stages.downloading}
-              />
-            )
-          ))}
         {messages}
       </div>
       {buttons}
-      {layout === "rings" && torrent.state === "downloading" && progress?.pieces && (
-        <TorrentPieceBar pieces={progress.pieces} edge />
-      )}
+      <TorrentEdgeBar torrent={torrent} progress={progress} piecesOnly={layout === "rings"} />
       {contextMenu}
     </Card>
   )

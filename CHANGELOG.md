@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.87 · 2026-12-10
+
+### Changed
+
+- **Piece Map Along the Card's Edge**: in Slots and Compact too, a torrent's bar now runs along the bottom edge of its card, as in Rings, so rows take less room; it shows the pieces while downloading, and how far a check or a move is. In Compact, how far a torrent is moves to a pill beside its icon, and the Progress column becomes Size.
+
 ## 0.2.86 · 2026-12-10
 
 ### Added
