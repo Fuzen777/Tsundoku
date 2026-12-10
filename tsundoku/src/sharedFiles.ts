@@ -123,9 +123,7 @@ export function folderState(
   picked: ReadonlySet<number>,
   matching: ReadonlySet<number> | null,
 ): "all" | "some" | "none" {
-  const files = matching ? folder.allFiles.filter((index) => matching.has(index)) : folder.allFiles
-  const ticked = files.filter((index) => picked.has(index)).length
-  return ticked === 0 ? "none" : ticked === files.length ? "all" : "some"
+  return pickState(matching ? folder.allFiles.filter((index) => matching.has(index)) : folder.allFiles, picked)
 }
 
 /** `picked` with `files` ticked or unticked. */
@@ -138,8 +136,63 @@ export function withFiles(picked: ReadonlySet<number>, files: Iterable<number>, 
   return next
 }
 
+/** The kinds of file the list's type boxes tick together, in the order they show. */
+export const FILE_TYPES = ["videos", "audio", "images", "subtitles", "archives", "documents", "other"] as const
+export type FileType = (typeof FILE_TYPES)[number]
+
+/** Each type's extensions, in lowercase. A name with none of them is Other. */
+const TYPE_EXTENSIONS: Record<Exclude<FileType, "other">, ReadonlySet<string>> = {
+  videos: extensions("mp4 m4v mkv webm mov avi wmv flv mpg mpeg m2ts mts ts ogv 3gp vob rmvb"),
+  audio: extensions("mp3 flac m4a aac ogg oga opus wav wma ape alac aif aiff dsf dff mka wv tta"),
+  images: extensions("jpg jpeg png gif webp bmp tif tiff heic heif avif jxl svg psd dng cr2 nef arw"),
+  subtitles: extensions("srt ass ssa vtt sub idx sup"),
+  archives: extensions("zip rar 7z tar gz tgz bz2 xz zst cab lzh"),
+  documents: extensions("pdf epub mobi azw3 cbz cbr txt nfo doc docx rtf md html htm"),
+}
+
+function extensions(list: string): ReadonlySet<string> {
+  return new Set(list.split(" "))
+}
+
+/** A file's type by its name's extension, in any case. A split archive's parts (.r00, .001) are archives too. */
+export function fileTypeOf(path: string): FileType {
+  const name = path.slice(path.lastIndexOf("/") + 1)
+  const dot = name.lastIndexOf(".")
+  if (dot <= 0) return "other"
+  const extension = name.slice(dot + 1).toLowerCase()
+  if (/^(r\d{2}|\d{3})$/.test(extension)) return "archives"
+  for (const type of FILE_TYPES) {
+    if (type !== "other" && TYPE_EXTENSIONS[type].has(extension)) return type
+  }
+  return "other"
+}
+
+/** The files among `scope` of each type, in `FILE_TYPES`' order, leaving out the types with none. */
+export function filesByType(
+  files: readonly ListedFile[],
+  scope: readonly number[],
+): { type: FileType; files: number[] }[] {
+  const byType = new Map<FileType, number[]>()
+  for (const index of scope) {
+    const type = fileTypeOf(files[index].path)
+    const ofType = byType.get(type)
+    if (ofType) ofType.push(index)
+    else byType.set(type, [index])
+  }
+  return FILE_TYPES.filter((type) => byType.has(type)).map((type) => ({ type, files: byType.get(type) ?? [] }))
+}
+
+/** Whether `files` are all ticked, some, or none. */
+export function pickState(files: readonly number[], picked: ReadonlySet<number>): "all" | "some" | "none" {
+  const ticked = files.filter((index) => picked.has(index)).length
+  return ticked === 0 ? "none" : ticked === files.length ? "all" : "some"
+}
+
 /** The files ticked to start with: those its downloads left out, when they left some out, else every one. */
-export function defaultSharedPick(files: readonly SharedFile[], leftOut: readonly number[] | null | undefined): Set<number> {
+export function defaultSharedPick(
+  files: readonly SharedFile[],
+  leftOut: readonly number[] | null | undefined,
+): Set<number> {
   return new Set(leftOut && leftOut.length > 0 ? leftOut : files.map((_, index) => index))
 }
 

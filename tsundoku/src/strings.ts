@@ -70,6 +70,18 @@ export const strings = {
     selectShown: "Select the Files Shown",
     filter: "Filter Files",
     noMatches: "No files match.",
+    /** The boxes over a list holding several types of file (`FILE_TYPES`), each ticking or unticking every file of its
+     * type: those shown, while filtering. */
+    types: {
+      label: "File Types",
+      videos: "Videos",
+      audio: "Audio",
+      images: "Images",
+      subtitles: "Subtitles",
+      archives: "Archives",
+      documents: "Documents",
+      other: "Other",
+    },
     folderContents: (count: number, size: string) => `${count} ${count === 1 ? "file" : "files"} · ${size}`,
     expand: (folder: string) => `Expand ${folder}`,
     collapse: (folder: string) => `Collapse ${folder}`,

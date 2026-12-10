@@ -1,8 +1,10 @@
-import { useState, type MouseEvent, type ReactNode } from "react"
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type Ref } from "react"
 import { ClipboardCopy, PanelBottomClose } from "lucide-react"
+import { setTorrentSharedFiles } from "../api"
 import type { Torrent } from "../bindings/Torrent"
 import { useCopy } from "../copyLink"
-import { describeDownloadError } from "../errors"
+import { describeDownloadError, type ErrorDescription } from "../errors"
+import { MOTION_MS } from "../motion"
 import { formatBytes, formatSpeed, joinDetails } from "../format"
 import { useTorrentDetails, useTorrentOptions } from "../queries"
 import { strings } from "../strings"
@@ -11,6 +13,7 @@ import {
   dhtOn,
   fileProgressText,
   peersBySpeed,
+  picksFiles,
   torrentFilePath,
   torrentFolder,
   torrentStreams,
@@ -24,15 +27,26 @@ import { ContextMenu } from "./ContextMenu"
 import { IconButton } from "./IconButton"
 import type { MenuItem } from "./Menu"
 import { MenuButton } from "./MenuButton"
+import { SavedSharedFiles } from "./SavedSharedFiles"
 import { StatusMessage } from "./StatusMessage"
 
 /**
  * A torrent's details, in the panel along the bottom of the Torrents view (`DetailsDock`): its folder and info hashes,
  * each tracker with its last answer, the peers connected while it runs, and last, each file with how much of it is
- * downloaded. Read again every second while it runs. Copy, by Hide Details, opens the torrent's Copy list; a tracker's,
- * a peer's or a file's right-click menu copies its own.
+ * downloaded. Read again every second while it runs. Before it starts, a torrent of several files has them there as the
+ * list to tick (Pick Files on its row opens the panel at them), so they're never listed twice. Copy, by Hide Details,
+ * opens the torrent's Copy list; a tracker's, a peer's or a file's right-click menu copies its own.
  */
-export function TorrentDetailsPanel({ torrent, onHide }: { torrent: Torrent; onHide: () => void }) {
+export function TorrentDetailsPanel({
+  torrent,
+  filesAsked,
+  onHide,
+}: {
+  torrent: Torrent
+  /** Which press of Pick Files on it showed the panel, if one did: its files are then scrolled into sight. */
+  filesAsked: number | null
+  onHide: () => void
+}) {
   const running = torrentStreams(torrent)
   const { data: details, error } = useTorrentDetails(torrent.id, running)
   const { data: options } = useTorrentOptions()
@@ -44,6 +58,18 @@ export function TorrentDetailsPanel({ torrent, onHide }: { torrent: Torrent; onH
   const copyText = strings.torrents.copy
   const folder = torrentFolder(torrent)
   const peers = peersBySpeed(details?.peers ?? [])
+  const picking = picksFiles(torrent) ? torrent.video : null
+  const [pickError, setPickError] = useState<ErrorDescription | null>(null)
+  const filesSection = useRef<HTMLElement>(null)
+  // Once the panel has risen, so the files' place is where it ends.
+  useEffect(() => {
+    if (filesAsked === null) return
+    const wait = window.setTimeout(
+      () => filesSection.current?.scrollIntoView({ block: "start", behavior: "smooth" }),
+      MOTION_MS,
+    )
+    return () => window.clearTimeout(wait)
+  }, [filesAsked])
   /** A line's right-click: its own Copy actions, at the pointer. */
   const openLineMenu = (event: MouseEvent<HTMLElement>, items: MenuItem[]) => {
     setLineItems(items)
@@ -154,33 +180,49 @@ export function TorrentDetailsPanel({ torrent, onHide }: { torrent: Torrent; onH
           )}
         </Section>
       )}
-      {details && details.files.length > 0 && (
-        <Section title={text.files}>
-          <ul className="flex flex-col">
-            {details.files.map((file) => (
-              <li
-                key={file.path}
-                className="flex items-baseline gap-3 py-0.5 text-xs tabular-nums"
-                onContextMenu={(event) => {
-                  if (!folder) return
-                  const path = torrentFilePath(folder, file.path)
-                  openLineMenu(event, [
-                    { label: copyText.filePath.label, onSelect: () => copy(path, copyText.filePath) },
-                  ])
-                }}
-              >
-                <span
-                  className={file.picked ? "min-w-0 flex-1 truncate" : "min-w-0 flex-1 truncate text-fg-muted"}
-                  data-tooltip={file.path}
-                >
-                  {file.path}
-                </span>
-                <span className="shrink-0 text-fg-secondary">{formatBytes(file.size)}</span>
-                <span className="w-16 shrink-0 text-right text-fg-secondary">{fileProgressText(file)}</span>
-              </li>
-            ))}
-          </ul>
+      {picking ? (
+        <Section title={text.files} ref={filesSection}>
+          <SavedSharedFiles
+            video={picking}
+            downloadedBefore={torrent.lastDownload !== null}
+            save={(picked) => {
+              setPickError(null)
+              return setTorrentSharedFiles(torrent.id, [...picked])
+            }}
+            onError={(problem) => setPickError(describeDownloadError(problem))}
+          />
+          {pickError && <StatusMessage tone="danger" {...pickError} />}
         </Section>
+      ) : (
+        details &&
+        details.files.length > 0 && (
+          <Section title={text.files} ref={filesSection}>
+            <ul className="flex flex-col">
+              {details.files.map((file) => (
+                <li
+                  key={file.path}
+                  className="flex items-baseline gap-3 py-0.5 text-xs tabular-nums"
+                  onContextMenu={(event) => {
+                    if (!folder) return
+                    const path = torrentFilePath(folder, file.path)
+                    openLineMenu(event, [
+                      { label: copyText.filePath.label, onSelect: () => copy(path, copyText.filePath) },
+                    ])
+                  }}
+                >
+                  <span
+                    className={file.picked ? "min-w-0 flex-1 truncate" : "min-w-0 flex-1 truncate text-fg-muted"}
+                    data-tooltip={file.path}
+                  >
+                    {file.path}
+                  </span>
+                  <span className="shrink-0 text-fg-secondary">{formatBytes(file.size)}</span>
+                  <span className="w-16 shrink-0 text-right text-fg-secondary">{fileProgressText(file)}</span>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )
       )}
       {lineMenu.at && (
         <ContextMenu label={copyText.label} items={lineItems} at={lineMenu.at} onClose={lineMenu.close} />
@@ -190,9 +232,9 @@ export function TorrentDetailsPanel({ torrent, onHide }: { torrent: Torrent; onH
 }
 
 /** A part of the details, under its heading. */
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, children, ref }: { title: string; children: ReactNode; ref?: Ref<HTMLElement> }) {
   return (
-    <section className="flex min-w-0 flex-col gap-1">
+    <section ref={ref} className="flex min-w-0 flex-col gap-1">
       <h3 className="text-xs font-medium text-fg-muted">{title}</h3>
       {children}
     </section>

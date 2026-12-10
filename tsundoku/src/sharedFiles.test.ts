@@ -6,10 +6,13 @@ import { strings } from "./strings"
 import {
   allSized,
   defaultSharedPick,
+  fileTypeOf,
+  filesByType,
   folderPaths,
   folderState,
   matchingFiles,
   pickedBytes,
+  pickState,
   sharedLeftOutMessage,
   sharedPickedOf,
   sharedTree,
@@ -182,5 +185,47 @@ describe("sharedLeftOutMessage", () => {
   it("says the files not downloaded are the ones ticked only while they are", () => {
     expect(sharedLeftOutMessage([1, 3], new Set([1, 3]))).toBe(strings.sharedFiles.leftOut(2))
     expect(sharedLeftOutMessage([1, 3], new Set([0, 1, 2, 3]))).toBe(strings.sharedFiles.leftOutCount(2))
+  })
+})
+
+describe("the type boxes", () => {
+  it("tells a file's type by its extension, in any case", () => {
+    expect(fileTypeOf("Show/S01E01.MKV")).toBe("videos")
+    expect(fileTypeOf("Album/01 Intro.flac")).toBe("audio")
+    expect(fileTypeOf("Art/cover.JPEG")).toBe("images")
+    expect(fileTypeOf("Show/S01E01.en.srt")).toBe("subtitles")
+    expect(fileTypeOf("Pack/readme.nfo")).toBe("documents")
+    expect(fileTypeOf("Pack/data.bin")).toBe("other")
+    expect(fileTypeOf("Pack/.hidden")).toBe("other")
+    expect(fileTypeOf("Pack/LICENSE")).toBe("other")
+  })
+
+  it("counts a split archive's parts as archives", () => {
+    expect(["set.rar", "set.r00", "set.r17", "set.part2.rar", "set.7z.001", "set.zip.002"].map(fileTypeOf)).toEqual(
+      Array(6).fill("archives"),
+    )
+    expect(fileTypeOf("Season 1/r2d2.mp4")).toBe("videos")
+  })
+
+  it("groups the files in scope by type, in the boxes' order, leaving out the types with none", () => {
+    const mixed = [
+      file("Mixed/b.png"),
+      file("Mixed/a.mp4"),
+      file("Mixed/c.srt"),
+      file("Mixed/d.mkv"),
+      file("Mixed/e.jpg"),
+    ]
+    expect(filesByType(mixed, [0, 1, 2, 3, 4])).toEqual([
+      { type: "videos", files: [1, 3] },
+      { type: "images", files: [0, 4] },
+      { type: "subtitles", files: [2] },
+    ])
+    expect(filesByType(mixed, [1, 3])).toEqual([{ type: "videos", files: [1, 3] }])
+  })
+
+  it("says whether a type's files are all ticked, some, or none", () => {
+    expect(pickState([1, 3], new Set([1, 3, 4]))).toBe("all")
+    expect(pickState([1, 3], new Set([3]))).toBe("some")
+    expect(pickState([1, 3], new Set([0]))).toBe("none")
   })
 })

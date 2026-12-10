@@ -23,7 +23,6 @@ import {
   resumeTorrent,
   setTorrentFolder,
   setTorrentRule,
-  setTorrentSharedFiles,
   startTorrent,
   stopSeeding,
   stopTorrent,
@@ -44,7 +43,6 @@ import { Menu, type MenuItem } from "../components/Menu"
 import { MenuButton } from "../components/MenuButton"
 import { Page } from "../components/Page"
 import { ProgressBar } from "../components/ProgressBar"
-import { SavedSharedFiles } from "../components/SavedSharedFiles"
 import { StatusMessage } from "../components/StatusMessage"
 import { TorrentDetailsPanel } from "../components/TorrentDetailsPanel"
 import { classes } from "../components/styles"
@@ -102,6 +100,8 @@ export function TorrentsView() {
     keptFilter = filter
   }, [filter])
   const [detailsId, setDetailsId] = useState<number | null>(null)
+  // Pick Files' last press: the details panel then shows that torrent's files, which it scrolls to.
+  const [filesAsked, setFilesAsked] = useState<FilesAsked | null>(null)
   const { arrangement, ready, change: changeArrangement, error: arrangeError } = useTorrentArrangement()
   const { group, byStatus, sort, descending } = arrangement
   const ruleGroupOf = useRuleGroupOf(group === "rule")
@@ -143,7 +143,14 @@ export function TorrentsView() {
   })
   // Gone from the list, its details close.
   const detailed = torrents.find((torrent) => torrent.id === detailsId) ?? null
-  const toggleDetails = (id: number) => setDetailsId((current) => (current === id ? null : id))
+  const toggleDetails = (id: number) => {
+    setFilesAsked(null)
+    setDetailsId((current) => (current === id ? null : id))
+  }
+  const pickFiles = (id: number) => {
+    setDetailsId(id)
+    setFilesAsked((before) => ({ id, press: (before?.press ?? 0) + 1 }))
+  }
   return (
     <Page title={strings.nav.torrents} scrollRef={scrollRef} onScroll={markShown}>
       {torrents.length === 0 ? (
@@ -178,6 +185,7 @@ export function TorrentsView() {
                     torrent={torrent}
                     detailsShown={torrent.id === detailsId}
                     onToggleDetails={() => toggleDetails(torrent.id)}
+                    onPickFiles={() => pickFiles(torrent.id)}
                   />
                 )}
               />
@@ -186,7 +194,13 @@ export function TorrentsView() {
         </div>
       )}
       <DetailsDock>
-        {detailed && <TorrentDetailsPanel torrent={detailed} onHide={() => setDetailsId(null)} />}
+        {detailed && (
+          <TorrentDetailsPanel
+            torrent={detailed}
+            filesAsked={filesAsked?.id === detailed.id ? filesAsked.press : null}
+            onHide={() => setDetailsId(null)}
+          />
+        )}
       </DetailsDock>
     </Page>
   )
@@ -198,6 +212,14 @@ interface TorrentRowProps {
   detailsShown: boolean
   /** Shows its details in the panel, or hides them. */
   onToggleDetails: () => void
+  /** Pick Files: shows its details in the panel, at its files, which are ticked there. */
+  onPickFiles: () => void
+}
+
+/** Pick Files pressed on a torrent, by its ID, and which press it was, counted while the view is open. */
+interface FilesAsked {
+  id: number
+  press: number
 }
 
 /** One of a torrent's actions: in its right-click menu, and on its row as an icon button or in More Actions. */
@@ -210,13 +232,12 @@ interface RowAction extends MenuItem {
 }
 
 /** A torrent's row: its name, what it holds or how its file list is read; before it starts, where it goes, with Pick
- * Files and Start; once started, how far it is, its speeds, peers, ratio and time left, with Stop or Resume; why it
+ * Files and Start; once started, how far it is, its speeds, peers, ratio and time left, with Pause or Resume; why it
  * needs attention; then Show Details, Copy (its magnet link, name, hashes, folder and trackers) and Remove. A click
  * anywhere but a control shows its details too. Its right-click menu (or the menu key's, or Shift+F10's) has the
  * same actions, Copy as a submenu. */
-function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps) {
+function TorrentRow({ torrent, detailsShown, onToggleDetails, onPickFiles }: TorrentRowProps) {
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
-  const [showsFiles, setShowsFiles] = useState(false)
   const copies = useTorrentCopies(torrent)
   const menu = useContextMenu()
   const remove = useRemoveTorrents()
@@ -251,11 +272,11 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
     ...(pickable
       ? [
           {
-            label: showsFiles ? strings.postFiles.hideFiles : strings.postFiles.pickFiles,
+            // Its files are ticked in the details panel, which this opens at them.
+            label: strings.postFiles.pickFiles,
             icon: ListChecks,
             on: "button" as const,
-            expanded: showsFiles,
-            onSelect: () => setShowsFiles((shown) => !shown),
+            onSelect: onPickFiles,
           },
         ]
       : []),
@@ -408,14 +429,6 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
             />
             <PickedRuleWarning destination={destination} />
           </>
-        )}
-        {video && pickable && showsFiles && (
-          <SavedSharedFiles
-            video={video}
-            downloadedBefore={torrent.lastDownload !== null}
-            save={(picked) => setTorrentSharedFiles(torrent.id, [...picked])}
-            onError={(error) => setActionError(describeDownloadError(error))}
-          />
         )}
         {hold && <StatusMessage tone="neutral" message={describeHold(hold)} />}
         {filesChanged && <StatusMessage tone="warning" message={strings.torrents.filesChanged} detail={filesChanged} />}

@@ -4,14 +4,17 @@ import { formatBytes } from "../format"
 import {
   FOLDED_ABOVE,
   allSized,
+  filesByType,
   folderPaths,
   folderState,
   matchingFiles,
   pickedBytes,
+  pickState,
   sharedTree,
   shownPaths,
   visibleRows,
   withFiles,
+  type FileType,
   type ListedFile,
   type SharedFolder,
 } from "../sharedFiles"
@@ -65,7 +68,7 @@ interface SharedFilesListProps {
 /**
  * A shared folder's files as a tree, or a post's files as a flat list with their numbers (`ofPost`), each file and
  * folder with a box to tick it, a folder's ticking everything under it. Above them, a box for all of them with how many are ticked and their size, and a filter for a folder of many
- * files. For a folder downloaded before, each file says whether it was downloaded then. The list scrolls on its own and
+ * files; then, when they're of several types, a box for each type (Videos, Images…) ticking all of its files. For a folder downloaded before, each file says whether it was downloaded then. The list scrolls on its own and
  * draws only the rows on screen (`useVirtualRows`), so a folder of thousands of files ticks and scrolls smoothly.
  */
 export function SharedFilesList({
@@ -123,7 +126,7 @@ export function SharedFilesList({
   }, [])
 
   // The box for all of them ticks the files shown while filtering, and every file otherwise.
-  const scope = matching ? [...matching] : tree.allFiles
+  const scope = useMemo(() => (matching ? [...matching] : tree.allFiles), [matching, tree])
   const ticked = scope.filter((index) => picked.has(index)).length
   const allBox = useRef<HTMLInputElement>(null)
   const some = ticked > 0 && ticked < scope.length
@@ -131,6 +134,7 @@ export function SharedFilesList({
     if (allBox.current) allBox.current.indeterminate = some
   }, [some])
   const allLabel = matching ? text.selectShown : text.selectAll
+  const types = useMemo(() => filesByType(files, scope), [files, scope])
 
   function markOf(index: number): Mark | null {
     if (leftOutSet) return leftOutSet.has(index) ? (ofPost ? "notPicked" : "notDownloaded") : "downloaded"
@@ -170,6 +174,20 @@ export function SharedFilesList({
           />
         )}
       </div>
+      {types.length > 1 && (
+        <div role="group" aria-label={text.types.label} className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          {types.map(({ type, files: ofType }) => (
+            <TypeBox
+              key={type}
+              type={type}
+              count={ofType.length}
+              state={pickState(ofType, picked)}
+              disabled={disabled}
+              onChange={(on) => onChange(withFiles(picked, ofType, on))}
+            />
+          ))}
+        </div>
+      )}
       {rows.length === 0 ? (
         <p className="text-fg-muted">{text.noMatches}</p>
       ) : (
@@ -210,6 +228,37 @@ export function SharedFilesList({
         </ul>
       )}
     </div>
+  )
+}
+
+interface TypeBoxProps {
+  type: FileType
+  /** How many files it has, among those shown. */
+  count: number
+  state: "all" | "some" | "none"
+  disabled?: boolean
+  onChange: (on: boolean) => void
+}
+
+/** A type's box: ticked when all of its files are, half when some are; it ticks or unticks them all. */
+function TypeBox({ type, count, state, disabled, onChange }: TypeBoxProps) {
+  const box = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (box.current) box.current.indeterminate = state === "some"
+  }, [state])
+  return (
+    <label className="flex items-center gap-2 text-fg-secondary">
+      <input
+        ref={box}
+        type="checkbox"
+        className="size-4 shrink-0 accent-accent"
+        checked={state === "all"}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span>{text.types[type]}</span>
+      <span className="text-fg-muted tabular-nums">{count.toLocaleString()}</span>
+    </label>
   )
 }
 

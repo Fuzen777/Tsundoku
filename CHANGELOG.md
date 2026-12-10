@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.78 · 2026-12-10
+
+### Added
+
+- **Tick Files by Type**: a list of files of several types (a shared folder, a torrent) has a box for each type over it: Videos, Audio, Images, Subtitles, Archives, Documents and Other, with how many files each has. One click ticks or unticks every file of that type; while filtering, the files shown.
+
+### Changed
+
+- **Pick a Torrent's Files in the Details Panel**: Pick Files on a torrent opens its details panel at its files, which you tick there, instead of a second list under its row. The row keeps its height, and the files are listed once.
+
 ## 0.2.77 · 2026-12-10
 
 ### Changed
