@@ -44,7 +44,7 @@ use ts_rs::TS;
 use self::downloading::Live;
 pub use self::downloading::{
     FOLLOW_EVERY, RESUME_DATA_EVERY, STALLED_AFTER, TorrentDetails, TorrentFileProgress,
-    TorrentProgress,
+    TorrentHealth, TorrentProgress,
 };
 pub use self::engine::{
     EnginePhase, EngineProxy, EngineSettings, EngineStatus, PeerStatus, TorrentContents,

@@ -138,6 +138,7 @@ impl Torrents {
             .statuses()
             .into_iter()
             .find(|status| status.id == id);
+        let health = self.settings.get().torrents.health;
         {
             let mut state = lock(&self.state);
             let Contents {
@@ -153,7 +154,7 @@ impl Torrents {
             if let Some(mut running) = live.remove(&id) {
                 if let Some(status) = &latest {
                     let now = Instant::now();
-                    running.update(status, entry.wanted_bytes(), now);
+                    running.update(status, entry.wanted_bytes(), &health, now);
                     count_seeding_time(entry, &mut running, status, now);
                 }
                 entry.downloaded = running.progress.downloaded;

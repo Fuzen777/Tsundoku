@@ -3,6 +3,7 @@ import type { ProxyOptions } from "./ProxyOptions";
 import type { SeedingSettings } from "./SeedingSettings";
 import type { TorrentFolderSettings } from "./TorrentFolderSettings";
 import type { TorrentHandlers } from "./TorrentHandlers";
+import type { TorrentHealthSettings } from "./TorrentHealthSettings";
 import type { TorrentUnfinishedSettings } from "./TorrentUnfinishedSettings";
 
 /**
@@ -41,6 +42,10 @@ handlers: TorrentHandlers,
  * Where torrents download until finished; a folder that isn't a full path is refused.
  */
 unfinished: TorrentUnfinishedSettings, 
+/**
+ * When a downloading torrent turns amber or red.
+ */
+health: TorrentHealthSettings, 
 /**
  * Read: the folder apart a torrent bound for the download folder's drive downloads into while no folder is
  * picked. Ignored when saved.

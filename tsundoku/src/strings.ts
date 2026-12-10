@@ -373,31 +373,56 @@ export const strings = {
       checking: "Checking Files",
       unpacking: "Unpacking",
       downloading: "Downloading",
+      /** Downloading slower than Settings → Torrents → Health Colors' speed, for as long as it says. */
+      slow: "Slow",
       stalled: "Stalled",
+      /** No peer connected, for as long as Health Colors says. */
+      noPeers: "No Peers",
       stopped: "Paused",
       seeding: "Seeding",
       finished: "Finished",
       /** Its files complete in Unfinished Torrents, moving into its folder. */
       moving: "Moving",
     },
+    /** A started torrent's stats, each in its own slot on its row; the names are the slots' hover text. */
+    slots: {
+      progress: "Progress",
+      size: "Size",
+      downloadSpeed: "Download Speed",
+      uploadSpeed: "Upload Speed",
+      /** The peers with the whole torrent, of those connected. */
+      seedsOfPeers: (seeds: number, peers: number) => `${seeds.toLocaleString()} / ${peers.toLocaleString()}`,
+      seedsOfPeersName: "Seeds / Peers",
+      peerCount: (count: number) => `${count.toLocaleString()} ${count === 1 ? "peer" : "peers"}`,
+      peersName: "Peers",
+      ratio: "Ratio",
+      /** While it seeds toward a ratio: "0.62 of 1.00". */
+      ofGoal: (ratio: string, goal: string) => `${ratio} of ${goal}`,
+      timeLeft: "Time Left",
+      /** While nothing comes. */
+      noTimeLeft: "∞",
+      percent: (percent: number) => `${percent}%`,
+    },
+    /** What a torrent's tile says it holds (`TorrentKind`), as its hover text. */
+    kinds: {
+      videos: "Videos",
+      audio: "Audio",
+      images: "Images",
+      subtitles: "Subtitles",
+      archives: "Archives",
+      documents: "Documents",
+      other: "Other Files",
+      discImages: "Disc Image",
+      mixed: "Mixed Files",
+    },
     /** While its files move into its folder: where. */
     movingTo: (folder: string) => `to ${folder}`,
-    /** While its files move to another drive: how far. */
-    moved: (percent: number) => `${percent}% moved`,
     /** How far a torrent's files picked are downloaded: "1.2 GB of 2.9 GB". */
     progress: (done: string, wanted: string) => `${done} of ${wanted}`,
-    /** How far its files are checked, while the engine checks those already in its folder. */
-    checked: (percent: number) => `${percent}% checked`,
     downloadSpeed: (speed: string) => `↓ ${speed}`,
     uploadSpeed: (speed: string) => `↑ ${speed}`,
-    peers: (count: number, seeds: number) =>
-      `${count.toLocaleString()} ${count === 1 ? "peer" : "peers"}${seeds > 0 ? ` (${seeds.toLocaleString()} complete)` : ""}`,
-    /** What it uploaded over the size of its files picked. */
-    ratio: (ratio: string) => `ratio ${ratio}`,
-    /** While it seeds: when it stops, whichever comes first. */
-    stopsAt: (ratio: string, time: string) => `stops at ratio ${ratio} or in ${time}`,
+    /** While it seeds until it's stopped, after its stats. */
     untilStopped: "until stopped",
-    timeLeft: (time: string) => `${time} left`,
     /** Why a torrent needs attention (`TorrentError`). */
     problems: {
       noPeers: (minutes: number) =>
@@ -2042,6 +2067,14 @@ export const strings = {
     torrentsAtOnce: "Torrents Downloading at Once",
     speedLimitsHint:
       "Speed limits are for every torrent together, in KB/s: leave one empty for no limit. Past the torrents downloading at once, the others wait in line; seeding ones don't count.",
+    healthColors: "Health Colors",
+    slowBelow: "Slow Below",
+    slowFor: "For at Least",
+    /** One of For at Least's choices. */
+    slowForChoice: (seconds: number) =>
+      seconds < 60 ? `${seconds} Seconds` : `${seconds / 60} ${seconds === 60 ? "Minute" : "Minutes"}`,
+    healthColorsHint:
+      "A downloading torrent is green at this speed or faster, amber once slower for this long, and red once without peers for as long.",
     peersPerTorrent: "Most Peers per Torrent",
     peersPerTorrentPlaceholder: "The Engine's Own",
     peersPerTorrentHint:

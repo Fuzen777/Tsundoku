@@ -86,6 +86,8 @@ pub struct TorrentSettings {
     pub handlers: TorrentHandlers,
     /// Where a torrent downloads until its files are complete, before they move into its folder (`torrents::moving`).
     pub unfinished: TorrentUnfinishedSettings,
+    /// When a downloading torrent turns amber or red (`torrents::TorrentHealth`).
+    pub health: TorrentHealthSettings,
 }
 
 /// Settings → Torrents → Unfinished Torrents: a torrent downloads into a folder apart and its files move into its own
@@ -110,6 +112,34 @@ impl Default for TorrentUnfinishedSettings {
         }
     }
 }
+
+/// Settings → Torrents → Health Colors: a downloading torrent is Slow (amber) once it has downloaded slower than
+/// `slow_below` for `slow_for_seconds`, and has No Peers (red) once none has been connected for as long
+/// (`torrents::TorrentHealth`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct TorrentHealthSettings {
+    /// In bytes a second, above 0.
+    #[ts(type = "number")]
+    pub slow_below: u64,
+    /// From `FEWEST_SLOW_SECONDS` to `MOST_SLOW_SECONDS`.
+    pub slow_for_seconds: u32,
+}
+
+impl Default for TorrentHealthSettings {
+    /// 50 KB/s for a minute.
+    fn default() -> Self {
+        Self {
+            slow_below: 50 * 1024,
+            slow_for_seconds: 60,
+        }
+    }
+}
+
+/// How long Health Colors lets a torrent be slow or without peers before it says so, at least and at most, in seconds.
+pub const FEWEST_SLOW_SECONDS: u32 = 10;
+pub const MOST_SLOW_SECONDS: u32 = 3600;
 
 /// Settings → Torrents' switches that have Windows open magnet links and .torrent files with Tsundoku. Off to start
 /// with, since turning one on takes them away from another client.
@@ -174,6 +204,7 @@ impl Default for TorrentSettings {
             folder: TorrentFolderSettings::default(),
             handlers: TorrentHandlers::default(),
             unfinished: TorrentUnfinishedSettings::default(),
+            health: TorrentHealthSettings::default(),
         }
     }
 }
@@ -217,13 +248,14 @@ impl TorrentSettings {
             folder: self.folder.clone(),
             handlers: self.handlers,
             unfinished: self.unfinished.clone(),
+            health: self.health,
             default_unfinished_folder: String::new(),
         }
     }
 
     /// Takes what Settings → Torrents saves: a ratio and a time of at least one hundredth and one minute, a limit of 0
-    /// as none. A port below `LOWEST_TORRENT_PORT`, torrents at once or peers per torrent out of their range are
-    /// refused, changing nothing.
+    /// as none. A port below `LOWEST_TORRENT_PORT`, torrents at once, peers per torrent or Health Colors' time out of
+    /// their range, or a slow speed of 0, are refused, changing nothing.
     pub fn apply(&mut self, options: TorrentOptions) -> Result<(), InvalidTorrentSetting> {
         if options.port < LOWEST_TORRENT_PORT {
             return Err(InvalidTorrentSetting("port"));
@@ -263,6 +295,12 @@ impl TorrentSettings {
         if unfinished.is_some_and(|folder| !std::path::Path::new(folder).is_absolute()) {
             return Err(InvalidTorrentSetting("unfinished"));
         }
+        if options.health.slow_below == 0 {
+            return Err(InvalidTorrentSetting("slowBelow"));
+        }
+        if !(FEWEST_SLOW_SECONDS..=MOST_SLOW_SECONDS).contains(&options.health.slow_for_seconds) {
+            return Err(InvalidTorrentSetting("slowForSeconds"));
+        }
         self.seeding = SeedingSettings {
             until: options.seeding.until,
             ratio_hundredths: options.seeding.ratio_hundredths.max(1),
@@ -292,6 +330,7 @@ impl TorrentSettings {
             on: options.unfinished.on,
             folder: unfinished.map(str::to_owned),
         };
+        self.health = options.health;
         Ok(())
     }
 }
@@ -325,6 +364,8 @@ pub struct TorrentOptions {
     pub handlers: TorrentHandlers,
     /// Where torrents download until finished; a folder that isn't a full path is refused.
     pub unfinished: TorrentUnfinishedSettings,
+    /// When a downloading torrent turns amber or red.
+    pub health: TorrentHealthSettings,
     /// Read: the folder apart a torrent bound for the download folder's drive downloads into while no folder is
     /// picked. Ignored when saved.
     #[serde(default)]

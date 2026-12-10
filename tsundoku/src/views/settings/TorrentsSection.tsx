@@ -28,11 +28,14 @@ import {
   parseProxyHostField,
   parseProxyPortField,
   parseRatioField,
+  parseSlowBelowField,
   parseSpeedLimitField,
   peersField,
   proxyAddress,
   ratioField,
   shownTorrentFolder,
+  SLOW_FOR_CHOICES,
+  slowBelowField,
   speedLimitField,
   torrentFolderMissing,
 } from "../../torrents"
@@ -53,7 +56,8 @@ type SaveOptions = (changes: Partial<TorrentOptions>) => Promise<boolean>
 
 /**
  * Settings → Torrents: when a torrent whose files are complete stops seeding (a ratio or a time, whichever comes first;
- * until stopped; or not at all), the speed limits for every torrent together and how many download at once, and the
+ * until stopped; or not at all), the speed limits for every torrent together and how many download at once, when a
+ * downloading torrent's color turns amber or red (Health Colors), and the
  * connection: the port with what the engine says of it, Forward the Port, the DHT, Local Peer Discovery, Require
  * Encryption and the most peers per torrent; a SOCKS5 proxy; where torrents download until finished; .torrent files
  * saved in a folder, added by themselves; and
@@ -174,6 +178,7 @@ export function TorrentsSection() {
           </div>
           <p className="text-xs text-fg-muted">{text.speedLimitsHint}</p>
         </Group>
+        <HealthGroup options={options} save={save} />
         <Group title={text.connection}>
           <Field
             label={text.torrentPort}
@@ -296,6 +301,63 @@ function SpeedLimitField({ id, label, wrong, disabled, draft }: SpeedLimitFieldP
         {draft.justSaved && <StatusMessage tone="success" message={text.saved} />}
       </div>
     </Field>
+  )
+}
+
+/** Health Colors: the speed below which a downloading torrent is slow (amber) once it lasts as long as For at Least
+ * says, and red once it has no peers for as long (`TorrentHealthSettings`). The speed is saved when its field is left
+ * or Enter is pressed; one that isn't a number above 0 says so. */
+function HealthGroup({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
+  const [wrong, setWrong] = useState(false)
+  const health = options?.health
+  const slowBelow = useFieldDraft(health ? slowBelowField(health.slowBelow) : "", async (typed) => {
+    const bytes = parseSlowBelowField(typed)
+    setWrong(bytes === null)
+    if (bytes === null || !health) return false
+    return save({ health: { ...health, slowBelow: bytes } })
+  })
+  // A time settings.json holds that isn't among the choices shows as one, so the select never shows another.
+  const choices =
+    health && !SLOW_FOR_CHOICES.includes(health.slowForSeconds)
+      ? [...SLOW_FOR_CHOICES, health.slowForSeconds].sort((first, second) => first - second)
+      : SLOW_FOR_CHOICES
+  return (
+    <Group title={text.healthColors}>
+      <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
+        <Field label={text.slowBelow} error={wrong ? text.notANumberAboveZero : undefined} htmlFor="settings-slow-below">
+          <div className="flex items-center gap-3">
+            <TextInput
+              id="settings-slow-below"
+              inputMode="numeric"
+              className="w-32 text-right tabular-nums"
+              disabled={!options}
+              aria-invalid={wrong}
+              {...slowBelow.inputProps}
+            />
+            <span className="text-fg-secondary">{text.kilobytesPerSecond}</span>
+            {slowBelow.justSaved && <StatusMessage tone="success" message={text.saved} />}
+          </div>
+        </Field>
+        <Field label={text.slowFor} htmlFor="settings-slow-for">
+          <SelectInput
+            id="settings-slow-for"
+            className="w-40"
+            value={health?.slowForSeconds ?? 60}
+            disabled={!options}
+            onChange={(event) =>
+              health && void save({ health: { ...health, slowForSeconds: Number(event.target.value) } })
+            }
+          >
+            {choices.map((seconds) => (
+              <option key={seconds} value={seconds}>
+                {text.slowForChoice(seconds)}
+              </option>
+            ))}
+          </SelectInput>
+        </Field>
+      </div>
+      <p className="text-xs text-fg-muted">{text.healthColorsHint}</p>
+    </Group>
   )
 }
 

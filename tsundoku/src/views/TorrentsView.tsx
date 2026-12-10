@@ -45,6 +45,7 @@ import { Page } from "../components/Page"
 import { ProgressBar } from "../components/ProgressBar"
 import { StatusMessage } from "../components/StatusMessage"
 import { TorrentDetailsPanel } from "../components/TorrentDetailsPanel"
+import { TorrentStatSlots, TorrentTile } from "../components/TorrentSlots"
 import { classes } from "../components/styles"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, describeTorrentError, type ErrorDescription } from "../errors"
@@ -67,7 +68,6 @@ import {
   picksFiles,
   readingStatus,
   torrentContents,
-  torrentDetails,
   torrentFraction,
   torrentRuns,
   torrentStage,
@@ -384,10 +384,8 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails, onPickFiles }: Tor
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.openFromKey}
     >
-      <div className="flex size-10 shrink-0 items-center justify-center rounded-md bg-input text-fg-muted">
-        <Magnet size={20} strokeWidth={1.5} />
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <TorrentTile torrent={torrent} progress={progress} />
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <p className="truncate font-medium" data-tooltip={title}>
           {title}
         </p>
@@ -400,9 +398,7 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails, onPickFiles }: Tor
             ])}
           </p>
         ) : started ? (
-          <p className="truncate text-xs text-fg-secondary tabular-nums">
-            {joinDetails([stage, ...torrentDetails(torrent, progress)])}
-          </p>
+          <TorrentStatSlots torrent={torrent} progress={progress} />
         ) : (
           contents && <p className="truncate text-xs text-fg-secondary tabular-nums">{contents}</p>
         )}

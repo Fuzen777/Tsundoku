@@ -13,7 +13,7 @@ use crate::rules::{ConditionJoin, DestinationSource, FolderRule, MissingValues, 
 use crate::rules::{RuleField, RuleOperator};
 use crate::settings::{
     ProxyOptions, SeedUntil, SeedingSettings, TorrentFolderSettings, TorrentHandlers,
-    TorrentOptions, TorrentUnfinishedSettings,
+    TorrentHealthSettings, TorrentOptions, TorrentUnfinishedSettings,
 };
 
 const UBUNTU: &str = "e4f19cf636409b72571766c2ae89c98fc21a109d";
@@ -1744,6 +1744,101 @@ fn nothing_moving_for_a_minute_is_stalled_until_something_moves() {
 }
 
 #[test]
+fn a_downloads_health_follows_its_speed_and_peers_for_as_long_as_set() {
+    let test = Test::new();
+    let id = test.ready(UBUNTU);
+    let started = Instant::now();
+    test.torrents.start(id).unwrap();
+    let health_at = |seconds: u64| {
+        test.torrents.tick(started + Duration::from_secs(seconds));
+        test.torrent(id).progress.unwrap().health
+    };
+    assert_eq!(health_at(30), None, "not known yet");
+    assert_eq!(
+        health_at(61),
+        Some(TorrentHealth::NoPeers),
+        "a minute without peers"
+    );
+    test.engine.set(id, |status| {
+        status.peers = 3;
+        status.download_speed = 20 * 1024;
+    });
+    assert_eq!(
+        health_at(62),
+        Some(TorrentHealth::Slow),
+        "peers, but slower than 50 KB/s since it started"
+    );
+    test.engine
+        .set(id, |status| status.download_speed = 80 * 1024);
+    assert_eq!(health_at(63), Some(TorrentHealth::Good), "at once");
+    test.engine
+        .set(id, |status| status.download_speed = 10 * 1024);
+    assert_eq!(health_at(100), Some(TorrentHealth::Good), "as it was");
+    assert_eq!(health_at(159), Some(TorrentHealth::Good));
+    assert_eq!(health_at(161), Some(TorrentHealth::Slow));
+    test.engine.set(id, |status| status.peers = 0);
+    assert_eq!(health_at(170), Some(TorrentHealth::Slow), "as it was");
+    assert_eq!(health_at(231), Some(TorrentHealth::NoPeers));
+
+    // Settings → Torrents' speed and time apply at the next look.
+    let options = test.torrents.options();
+    test.torrents
+        .save_options(TorrentOptions {
+            health: TorrentHealthSettings {
+                slow_below: 5 * 1024,
+                slow_for_seconds: 30,
+            },
+            ..options.clone()
+        })
+        .unwrap();
+    test.engine.set(id, |status| status.peers = 2);
+    assert_eq!(
+        health_at(232),
+        Some(TorrentHealth::Good),
+        "10 KB/s is enough"
+    );
+    test.engine.set(id, |status| status.download_speed = 0);
+    assert_eq!(health_at(240), Some(TorrentHealth::Good));
+    assert_eq!(health_at(269), Some(TorrentHealth::Good));
+    assert_eq!(health_at(271), Some(TorrentHealth::Slow), "30 seconds");
+    for (health, setting) in [
+        (
+            TorrentHealthSettings {
+                slow_below: 0,
+                slow_for_seconds: 60,
+            },
+            "slowBelow",
+        ),
+        (
+            TorrentHealthSettings {
+                slow_below: 1024,
+                slow_for_seconds: 5,
+            },
+            "slowForSeconds",
+        ),
+    ] {
+        let refused = test.torrents.save_options(TorrentOptions {
+            health,
+            ..options.clone()
+        });
+        assert!(
+            matches!(
+                refused,
+                Err(DownloadError::InvalidTorrentSetting { setting: ref refused }) if refused == setting
+            ),
+            "{refused:?}"
+        );
+    }
+
+    test.torrents.stop(id).unwrap();
+    assert_eq!(
+        test.torrent(id).progress.unwrap().health,
+        None,
+        "only while it downloads"
+    );
+}
+
+#[test]
 fn a_trackers_refusal_with_nothing_else_coming_is_a_failure_in_its_words() {
     let test = Test::new();
     let id = test.ready(UBUNTU);
@@ -2754,6 +2849,10 @@ fn settings_are_kept_and_applied_at_once() {
             unfinished: TorrentUnfinishedSettings {
                 on: false,
                 folder: None,
+            },
+            health: TorrentHealthSettings {
+                slow_below: 50 * 1024,
+                slow_for_seconds: 60,
             },
             default_unfinished_folder: test
                 .settings

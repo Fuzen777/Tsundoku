@@ -8,14 +8,14 @@ import type { TorrentFolderSettings } from "./bindings/TorrentFolderSettings"
 import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
 import type { TorrentOptions } from "./bindings/TorrentOptions"
 import type { PeerStatus } from "./bindings/PeerStatus"
-import type { SeedingTarget } from "./bindings/SeedingTarget"
 import type { TorrentFileProgress } from "./bindings/TorrentFileProgress"
+import type { TorrentHealth } from "./bindings/TorrentHealth"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { TorrentTracker } from "./bindings/TorrentTracker"
 import type { TrackerAnswer } from "./bindings/TrackerAnswer"
 import type { StatusTone } from "./components/StatusMessage"
 import { formatBytes, formatContents, formatDuration, formatSpeed } from "./format"
-import { sharedPickSummary } from "./sharedFiles"
+import { fileTypeOf, sharedPickSummary, type FileType } from "./sharedFiles"
 import { strings } from "./strings"
 
 /** How much of an info hash names a magnet link that has no name. */
@@ -95,8 +95,9 @@ export function canTryAgain(torrent: Torrent): boolean {
   }
 }
 
-/** What a started torrent is doing, first on its line: "Downloading", "Stalled", "Checking Files"… Null for one that
- * hasn't started, or that needs attention (its message says why). */
+/** What a started torrent is doing, first on its line: "Downloading", "Slow", "Stalled", "No Peers", "Checking
+ * Files"… Null for one that hasn't started, or that needs attention (its message says why). A download without peers
+ * for as long as Health Colors says is No Peers, before Stalled (nothing moved for a minute) and Slow. */
 export function torrentStage(torrent: Torrent, progress: TorrentProgress | null): string | null {
   const stages = strings.torrents.stages
   switch (torrent.state) {
@@ -105,7 +106,9 @@ export function torrentStage(torrent: Torrent, progress: TorrentProgress | null)
     case "checking":
       return stages.checking
     case "downloading":
-      return progress?.stalled ? stages.stalled : stages.downloading
+      if (progress?.health === "noPeers") return stages.noPeers
+      if (progress?.stalled) return stages.stalled
+      return progress?.health === "slow" ? stages.slow : stages.downloading
     case "stopped":
       return stages.stopped
     case "seeding":
@@ -119,22 +122,157 @@ export function torrentStage(torrent: Torrent, progress: TorrentProgress | null)
   }
 }
 
+/** A torrent's color, on its tile and its stage (DESIGN.md → Torrent Health): while it downloads, its health once the
+ * core knows it (`TorrentHealth`: green, amber or red), amber at least once it's Stalled (nothing moved for a minute,
+ * which may come before Slow when For at Least is longer), and the accent while it seeds; none otherwise, a seed being
+ * checked included. */
+export type TorrentTone = TorrentHealth | "seeding"
+
+export function torrentTone(torrent: Torrent, progress: TorrentProgress | null): TorrentTone | null {
+  if (torrent.state === "downloading") {
+    const health = progress?.health ?? null
+    return progress?.stalled && health !== "noPeers" ? "slow" : health
+  }
+  if (torrent.state === "seeding" && (progress?.checked ?? null) === null) return "seeding"
+  return null
+}
+
+/** What a torrent's tile says it holds: the type of most of its files picked, by size; a disc image (which the file
+ * types count as Other); or Mixed when no type holds most of it. */
+export type TorrentKind = FileType | "discImages" | "mixed"
+
+/** Disc images, by their name's extension. */
+const DISC_IMAGE = /\.(iso|img|bin|cue|nrg|mdf|mds)$/i
+
+/** The share of its size one type needs for its tile to show that type rather than Mixed. */
+const MOSTLY = 0.6
+
+/** What a torrent holds, by its files picked (all of them while none is), or by its name for a torrent of one file
+ * (which lists none); null before its file list is read. */
+export function torrentKind(torrent: Torrent): TorrentKind | null {
+  const video = torrent.video
+  if (!video) return null
+  const listed = video.sharedFiles ?? []
+  const files = listed.length > 0 ? listed : [{ path: torrent.name ?? video.title ?? "", size: 1, picked: true }]
+  const picked = files.some((file) => file.picked) ? files.filter((file) => file.picked) : files
+  const sizes = new Map<TorrentKind, number>()
+  let total = 0
+  for (const file of picked) {
+    const type = fileTypeOf(file.path)
+    const kind: TorrentKind = type === "other" && DISC_IMAGE.test(file.path) ? "discImages" : type
+    // An empty file still counts, so a torrent of empty files has a type.
+    const size = Math.max(file.size, 1)
+    sizes.set(kind, (sizes.get(kind) ?? 0) + size)
+    total += size
+  }
+  let top: TorrentKind = "other"
+  let most = 0
+  for (const [kind, size] of sizes) {
+    if (size > most) {
+      top = kind
+      most = size
+    }
+  }
+  return most / total >= MOSTLY ? top : "mixed"
+}
+
+/** A stat its tone is about, tinted with it. */
+export type TorrentCulprit = "downloadSpeed" | "peers"
+
+/** A started torrent's stats as its row's slots show them, each in its own place, so the same stat sits at the same
+ * spot on every row: null where one doesn't apply, its slot left empty. */
+export interface TorrentSlots {
+  stage: string | null
+  /** After the stage: how far it is downloaded, checked or moved, "62%". */
+  percent: string | null
+  /** "3.1 GB of 5.0 GB" while some is missing, else the size of its files picked. */
+  size: string | null
+  downloadSpeed: string | null
+  uploadSpeed: string | null
+  /** "12 / 38", the peers with the whole torrent of those connected, while it downloads; "4 peers" while it seeds. */
+  peers: string | null
+  /** "0.04", or "0.62 of 1.00" while it seeds toward a ratio. */
+  ratio: string | null
+  /** While it downloads, at its speed ("∞" while nothing comes); while it seeds toward a time, until then. */
+  timeLeft: string | null
+  /** After the slots: where it moves to, or that it seeds until stopped. */
+  note: string | null
+  /** The stats its tone is about: the speed when it's slow, the peers and the speed when it has none. */
+  culprits: readonly TorrentCulprit[]
+}
+
+export function torrentSlots(torrent: Torrent, progress: TorrentProgress | null): TorrentSlots {
+  const text = strings.torrents
+  const slots: TorrentSlots = {
+    stage: torrentStage(torrent, progress),
+    percent: null,
+    size: null,
+    downloadSpeed: null,
+    uploadSpeed: null,
+    peers: null,
+    ratio: null,
+    timeLeft: null,
+    note: null,
+    culprits: [],
+  }
+  if (!progress) return slots
+  const tone = torrentTone(torrent, progress)
+  const percent = (fraction: number) => text.slots.percent(Math.floor(Math.min(Math.max(fraction, 0), 1) * 100))
+  const whole = formatBytes(progress.wanted)
+  const done = progress.done < progress.wanted ? text.progress(formatBytes(progress.done), whole) : whole
+  const ratio = formatRatio(progress)
+  const downloaded = progress.wanted > 0 ? progress.done / progress.wanted : 0
+  switch (torrent.state) {
+    case "downloading":
+      return {
+        ...slots,
+        percent: percent(downloaded),
+        size: done,
+        downloadSpeed: formatSpeed(progress.downloadSpeed),
+        uploadSpeed: formatSpeed(progress.uploadSpeed),
+        peers: text.slots.seedsOfPeers(progress.seeds, progress.peers),
+        ratio,
+        timeLeft: progress.secondsLeft === null ? text.slots.noTimeLeft : formatDuration(progress.secondsLeft),
+        culprits: tone === "noPeers" ? ["downloadSpeed", "peers"] : tone === "slow" ? ["downloadSpeed"] : [],
+      }
+    case "checking":
+      return { ...slots, percent: progress.checked === null ? null : percent(progress.checked), size: done, ratio }
+    case "seeding": {
+      if (progress.checked !== null) return { ...slots, percent: percent(progress.checked), size: whole, ratio }
+      const target = progress.seedingTarget
+      return {
+        ...slots,
+        size: whole,
+        uploadSpeed: formatSpeed(progress.uploadSpeed),
+        peers: text.slots.peerCount(progress.peers),
+        ratio:
+          target?.kind === "ratioOrTime" && ratio !== null
+            ? text.slots.ofGoal(ratio, (target.ratioHundredths / 100).toFixed(2))
+            : ratio,
+        timeLeft: target?.kind === "ratioOrTime" ? formatDuration(target.secondsLeft) : null,
+        note: target?.kind === "untilStopped" ? text.untilStopped : null,
+      }
+    }
+    case "finished":
+      return { ...slots, size: whole, ratio }
+    case "moving":
+      return {
+        ...slots,
+        percent: progress.wanted > 0 && torrent.moved !== null ? percent(torrent.moved / progress.wanted) : null,
+        size: whole,
+        note: torrent.moveTo === null ? null : text.movingTo(torrent.moveTo),
+      }
+    default:
+      // Waiting in line again, paused, or needing attention.
+      return { ...slots, percent: percent(downloaded), size: done, ratio }
+  }
+}
+
 /** What it uploaded in all over the size of its files picked, as "0.25", so a torrent whose files were already there
  * has one too; null without a size. */
 export function formatRatio(progress: TorrentProgress): string | null {
   if (progress.wanted <= 0) return null
   return (progress.uploaded / progress.wanted).toFixed(2)
-}
-
-/** While a torrent seeds: when it stops, "stops at ratio 1.00 or in 23:59:12" or "until stopped". */
-export function seedingTargetText(target: SeedingTarget): string {
-  const text = strings.torrents
-  switch (target.kind) {
-    case "ratioOrTime":
-      return text.stopsAt((target.ratioHundredths / 100).toFixed(2), formatDuration(target.secondsLeft))
-    case "untilStopped":
-      return text.untilStopped
-  }
 }
 
 /** How far its bar is filled, from 0 to 1: the files picked downloaded, or how far they're checked while the engine
@@ -144,48 +282,6 @@ export function torrentFraction(torrent: Torrent, progress: TorrentProgress | nu
   if (torrent.state === "checking") return progress.checked ?? undefined
   if (torrent.state === "moving") return progress.wanted > 0 ? (torrent.moved ?? 0) / progress.wanted : undefined
   return progress.wanted > 0 ? progress.done / progress.wanted : 0
-}
-
-/** A started torrent's line after its stage: how much is done, its speeds, peers and time left while it downloads, and
- * its ratio. Empty before it starts. */
-export function torrentDetails(torrent: Torrent, progress: TorrentProgress | null): (string | null)[] {
-  if (!progress) return []
-  const text = strings.torrents
-  const ratio = formatRatio(progress)
-  const ratioShown = ratio === null ? null : text.ratio(ratio)
-  const done = text.progress(formatBytes(progress.done), formatBytes(progress.wanted))
-  switch (torrent.state) {
-    case "finished":
-      return [formatBytes(progress.wanted), ratioShown]
-    case "moving":
-      return [
-        torrent.moveTo === null ? null : text.movingTo(torrent.moveTo),
-        progress.wanted > 0 && torrent.moved !== null
-          ? text.moved(Math.floor((torrent.moved / progress.wanted) * 100))
-          : null,
-      ]
-    case "seeding":
-      if (progress.checked !== null) return [text.checked(Math.floor(progress.checked * 100))]
-      return [
-        ratioShown,
-        text.uploadSpeed(formatSpeed(progress.uploadSpeed)),
-        text.peers(progress.peers, progress.seeds),
-        progress.seedingTarget === null ? null : seedingTargetText(progress.seedingTarget),
-      ]
-    case "checking":
-      return [progress.checked === null ? null : text.checked(Math.floor(progress.checked * 100)), done]
-    case "downloading":
-      return [
-        done,
-        text.downloadSpeed(formatSpeed(progress.downloadSpeed)),
-        text.uploadSpeed(formatSpeed(progress.uploadSpeed)),
-        text.peers(progress.peers, progress.seeds),
-        ratioShown,
-        progress.secondsLeft === null ? null : text.timeLeft(formatDuration(progress.secondsLeft)),
-      ]
-    default:
-      return [done, ratioShown]
-  }
 }
 
 /** What the toast says of torrents added while another view is open, or null when nothing was added or found. */
@@ -344,6 +440,21 @@ export function parseSpeedLimitField(text: string): number | "none" | null {
   const value = numberTyped(text)
   return value === null ? null : Math.round(value * 1024)
 }
+
+/** Health Colors' speed as Settings → Torrents shows it, in KB/s. */
+export function slowBelowField(bytes: number): string {
+  return String(Math.round(bytes / 1024))
+}
+
+/** Health Colors' speed typed, in KB/s: its bytes a second, or null for anything but a number above 0. */
+export function parseSlowBelowField(text: string): number | null {
+  const value = numberTyped(text)
+  return value === null ? null : Math.max(1, Math.round(value * 1024))
+}
+
+/** Health Colors' For at Least choices, in seconds (from `FEWEST_SLOW_SECONDS` to `MOST_SLOW_SECONDS` in the
+ * core). */
+export const SLOW_FOR_CHOICES: readonly number[] = [30, 60, 120, 300, 600]
 
 /** The lowest port Settings → Torrents takes (`LOWEST_TORRENT_PORT` in the core). */
 const LOWEST_PORT = 1024

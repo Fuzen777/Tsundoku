@@ -562,6 +562,7 @@ function torrentProgressStandIn(
     stalled: false,
     seededSeconds: 0,
     seedingTarget: null,
+    health: null,
     ...fields,
   }
 }
@@ -810,6 +811,7 @@ export const standIns = {
     folder: { on: false, folder: null, recycle: false },
     handlers: { magnet: false, torrentFiles: false },
     unfinished: { on: true, folder: null },
+    health: { slowBelow: 50 * 1024, slowForSeconds: 60 },
     defaultUnfinishedFolder: ["C:", "Users", "You", "Downloads", "Tsundoku", "Unfinished Torrents"].join("\\"),
   } satisfies TorrentOptions,
   /** Who opens magnet links and .torrent files: Windows asks, and qBittorrent. */

@@ -23,10 +23,12 @@ import {
   parseProxyPortField,
   parseRatioField,
   parsePeersField,
+  parseSlowBelowField,
   parseSpeedLimitField,
   ratioField,
   peersField,
   proxyAddress,
+  slowBelowField,
   speedLimitField,
   peersBySpeed,
   trackerAnswerText,
@@ -36,14 +38,15 @@ import {
   offersDefaultApps,
   openedByLine,
   readingStatus,
-  seedingTargetText,
   shownTorrentFolder,
   torrentFolderMissing,
   torrentContents,
-  torrentDetails,
   torrentFilePath,
   torrentFolder,
   torrentFraction,
+  torrentKind,
+  torrentSlots,
+  torrentTone,
   torrentRuns,
   torrentStage,
   torrentStreams,
@@ -107,6 +110,7 @@ function progress(fields: Partial<TorrentProgress> = {}): TorrentProgress {
     stalled: false,
     seededSeconds: 0,
     seedingTarget: null,
+    health: null,
     ...fields,
   }
 }
@@ -204,25 +208,69 @@ describe("a started torrent's row", () => {
     expect(torrentStage(started("finished", { unpacking: true }), progress())).toBe(strings.torrents.stages.unpacking)
   })
 
-  it("shows how far it is, its speeds, peers, ratio and time left while it downloads", () => {
+  it("says Slow or No Peers by its health, No Peers before Stalled and Stalled before Slow", () => {
+    const stages = strings.torrents.stages
+    const downloading = started("downloading")
+    expect(torrentStage(downloading, progress({ health: "good" }))).toBe(stages.downloading)
+    expect(torrentStage(downloading, progress({ health: "slow" }))).toBe(stages.slow)
+    expect(torrentStage(downloading, progress({ health: "slow", stalled: true }))).toBe(stages.stalled)
+    expect(torrentStage(downloading, progress({ health: "noPeers", stalled: true }))).toBe(stages.noPeers)
+  })
+
+  it("takes its health's color while it downloads, the accent while it seeds, and none otherwise", () => {
+    expect(torrentTone(started("downloading"), progress({ health: "slow" }))).toBe("slow")
+    expect(torrentTone(started("downloading"), progress()), "not known yet").toBeNull()
+    expect(torrentTone(started("downloading"), progress({ health: "good", stalled: true })), "Stalled").toBe("slow")
+    expect(torrentTone(started("downloading"), progress({ health: "noPeers", stalled: true }))).toBe("noPeers")
+    expect(torrentTone(started("downloading"), null)).toBeNull()
+    expect(torrentTone(started("seeding"), progress())).toBe("seeding")
+    expect(torrentTone(started("seeding"), progress({ checked: 0.5 })), "checked again").toBeNull()
+    expect(torrentTone(started("stopped"), progress({ health: "good" }))).toBeNull()
+    expect(torrentTone(started("finished"), progress())).toBeNull()
+  })
+
+  it("puts each stat in its own slot while it downloads, the ones its health is about marked", () => {
     const text = strings.torrents
-    expect(
-      torrentDetails(
-        started("downloading"),
-        progress({ downloadSpeed: 2 * MB, uploadSpeed: 512 * 1024, peers: 12, seeds: 3, secondsLeft: 450 }),
-      ),
-    ).toEqual([
-      text.progress("300.0 MB", "1.2 GB"),
-      text.downloadSpeed("2.0 MB/s"),
-      text.uploadSpeed("512.0 KB/s"),
-      text.peers(12, 3),
-      text.ratio("0.08"),
-      text.timeLeft("7:30"),
-    ])
-    expect(torrentDetails(started("stopped"), progress())).toEqual([text.progress("300.0 MB", "1.2 GB"), text.ratio("0.08")])
-    expect(torrentDetails(started("finished"), progress({ done: 1200 * MB }))).toEqual(["1.2 GB", text.ratio("0.08")])
-    expect(torrentDetails(started("checking"), progress({ checked: 0.426 }))[0]).toBe(text.checked(42))
-    expect(torrentDetails(torrent({ state: "ready" }), null)).toEqual([])
+    const slots = torrentSlots(
+      started("downloading"),
+      progress({ downloadSpeed: 2 * MB, uploadSpeed: 512 * 1024, peers: 12, seeds: 3, secondsLeft: 450, health: "good" }),
+    )
+    expect(slots).toEqual({
+      stage: text.stages.downloading,
+      percent: "25%",
+      size: text.progress("300.0 MB", "1.2 GB"),
+      downloadSpeed: "2.0 MB/s",
+      uploadSpeed: "512.0 KB/s",
+      peers: "3 / 12",
+      ratio: "0.08",
+      timeLeft: "7:30",
+      note: null,
+      culprits: [],
+    })
+    expect(torrentSlots(started("downloading"), progress()).timeLeft, "nothing coming").toBe(text.slots.noTimeLeft)
+    expect(torrentSlots(started("downloading"), progress({ health: "slow" })).culprits).toEqual(["downloadSpeed"])
+    expect(torrentSlots(started("downloading"), progress({ health: "noPeers" })).culprits).toEqual(["downloadSpeed", "peers"])
+  })
+
+  it("leaves the slots that don't apply empty", () => {
+    const text = strings.torrents
+    expect(torrentSlots(started("stopped"), progress())).toMatchObject({
+      stage: text.stages.stopped,
+      percent: "25%",
+      size: text.progress("300.0 MB", "1.2 GB"),
+      downloadSpeed: null,
+      uploadSpeed: null,
+      peers: null,
+      ratio: "0.08",
+      timeLeft: null,
+    })
+    expect(torrentSlots(started("finished"), progress({ done: 1200 * MB }))).toMatchObject({
+      percent: null,
+      size: "1.2 GB",
+      ratio: "0.08",
+    })
+    expect(torrentSlots(started("checking"), progress({ checked: 0.426 })).percent).toBe("42%")
+    expect(torrentSlots(torrent({ state: "ready" }), null)).toMatchObject({ stage: null, size: null, ratio: null })
   })
 
   it("has a ratio of what it uploaded over the size of its files, whatever it downloaded", () => {
@@ -242,16 +290,23 @@ describe("a started torrent's row", () => {
       seedingTarget: { kind: "ratioOrTime", ratioHundredths: 100, secondsLeft: 3661 },
     })
     expect(torrentStage(seeding, seedingProgress)).toBe(text.stages.seeding)
-    expect(torrentDetails(seeding, seedingProgress)).toEqual([
-      text.ratio("0.50"),
-      text.uploadSpeed("1.0 MB/s"),
-      text.peers(4, 0),
-      text.stopsAt("1.00", "1:01:01"),
-    ])
-    expect(seedingTargetText({ kind: "untilStopped" })).toBe(text.untilStopped)
+    expect(torrentSlots(seeding, seedingProgress)).toMatchObject({
+      size: "1.2 GB",
+      downloadSpeed: null,
+      uploadSpeed: "1.0 MB/s",
+      peers: "4 peers",
+      ratio: "0.50 of 1.00",
+      timeLeft: "1:01:01",
+      note: null,
+    })
+    expect(torrentSlots(seeding, progress({ uploaded: 600 * MB, seedingTarget: { kind: "untilStopped" } }))).toMatchObject({
+      ratio: "0.50",
+      timeLeft: null,
+      note: text.untilStopped,
+    })
     // Its files checked again: that's what it does.
     expect(torrentStage(seeding, progress({ checked: 0.3 }))).toBe(text.stages.checking)
-    expect(torrentDetails(seeding, progress({ checked: 0.3 }))).toEqual([text.checked(30)])
+    expect(torrentSlots(seeding, progress({ checked: 0.3 })).percent).toBe("30%")
   })
 
   it("says its files changed, unless it stopped seeding because they're missing", () => {
@@ -293,8 +348,8 @@ describe("a started torrent's row", () => {
     const moving = started("moving", { moveTo: watched, moved: 900 * MB })
     const complete = progress({ done: 1200 * MB })
     expect(torrentStage(moving, complete)).toBe(text.stages.moving)
-    expect(torrentDetails(moving, complete)).toEqual([text.movingTo(watched), text.moved(75)])
-    expect(torrentDetails({ ...moving, moved: null }, complete)).toEqual([text.movingTo(watched), null])
+    expect(torrentSlots(moving, complete)).toMatchObject({ percent: "75%", note: text.movingTo(watched) })
+    expect(torrentSlots({ ...moving, moved: null }, complete).percent).toBeNull()
     expect(torrentFraction(moving, complete)).toBe(0.75)
     expect(fitsFilter(moving, complete, "downloading")).toBe(true)
     expect(canStop(moving), "it moves on by itself, even after a restart").toBe(false)
@@ -814,5 +869,47 @@ describe("the Torrents view's groups", () => {
       ["downloading", "no-tracker"],
       ["seeding", "tracker:x.org", "no-tracker"],
     ])
+  })
+})
+
+describe("a torrent's tile", () => {
+  const holding = (files: [string, number, boolean?][]): Torrent =>
+    torrent({
+      video: {
+        ...read([1, 1]),
+        sharedFiles: files.map(([path, size, picked = true]) => ({ path, size, picked })),
+      },
+    })
+
+  it("shows the type of most of its files picked, by size", () => {
+    expect(torrentKind(holding([["Movie/movie.mkv", 900], ["Movie/movie.srt", 1], ["Movie/info.nfo", 1]]))).toBe("videos")
+    expect(torrentKind(holding([["Album/1.flac", 25], ["Album/2.flac", 25], ["Album/booklet.jpg", 50]]))).toBe("mixed")
+    expect(torrentKind(holding([["debian.iso", 4000], ["SHA256SUMS", 1]]))).toBe("discImages")
+    expect(
+      torrentKind(holding([["Pack/video.mp4", 900, false], ["Pack/a.png", 10], ["Pack/b.png", 10]])),
+      "only the files picked",
+    ).toBe("images")
+    expect(torrentKind(holding([["Pack/a.bin.txt", 0], ["Pack/b.txt", 0]])), "empty files count").toBe("documents")
+  })
+
+  it("goes by its name for a torrent of one file, which lists none", () => {
+    expect(torrentKind(torrent({ name: "debian-13.2.0-amd64-DVD-1.iso", video: read([4000]) }))).toBe("discImages")
+    expect(torrentKind(torrent({ name: "Sintel.2010.4K.mkv", video: read([900]) }))).toBe("videos")
+    expect(torrentKind(torrent({ name: "A Folder", video: read([900]) }))).toBe("other")
+  })
+
+  it("shows a magnet before its file list is read", () => {
+    expect(torrentKind(torrent({ video: null }))).toBeNull()
+  })
+})
+
+describe("Health Colors' speed", () => {
+  it("is typed in KB/s, above 0", () => {
+    expect(slowBelowField(50 * 1024)).toBe("50")
+    expect(parseSlowBelowField(" 75 ")).toBe(75 * 1024)
+    expect(parseSlowBelowField("0,5")).toBe(512)
+    expect(parseSlowBelowField("0")).toBeNull()
+    expect(parseSlowBelowField("")).toBeNull()
+    expect(parseSlowBelowField("fast")).toBeNull()
   })
 })

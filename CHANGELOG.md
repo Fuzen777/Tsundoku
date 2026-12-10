@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.79 · 2026-12-10
+
+### Added
+
+- **Torrent Health Colors**: a downloading torrent's tile and stage are green while it downloads at a good speed, amber (Slow) once it's been slower than 50 KB/s for a minute, and red (No Peers) once no peer has been connected for a minute, the speed or the peers taking the color too. Settings → Torrents → Health Colors sets the speed and the time. Seeding torrents are in the accent color.
+
+### Changed
+
+- **Torrent Rows**: a torrent's stats sit in slots at the same place on every row, each after a small icon naming it, so they read down the list like columns, instead of one line of text. Its tile shows what it holds (videos, audio, images, a disc image, mixed files…) rather than a magnet, which it keeps only while its file list is read.
+
 ## 0.2.78 · 2026-12-10
 
 ### Added

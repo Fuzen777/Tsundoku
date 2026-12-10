@@ -35,7 +35,9 @@ use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, Hold};
 use crate::passwords::Password;
 use crate::room;
-use crate::settings::{InvalidTorrentSetting, SeedingSettings, TorrentOptions, TorrentSettings};
+use crate::settings::{
+    InvalidTorrentSetting, SeedingSettings, TorrentHealthSettings, TorrentOptions, TorrentSettings,
+};
 use crate::sync::lock;
 
 /// How long a running torrent goes without anything moving before it's Stalled.
@@ -94,6 +96,24 @@ pub struct TorrentProgress {
     pub seeded_seconds: u64,
     /// While it seeds: when it stops.
     pub seeding_target: Option<SeedingTarget>,
+    /// While it downloads, once known: its row's color (`TorrentHealth`). `None` otherwise, and from each start until
+    /// it's known.
+    pub health: Option<TorrentHealth>,
+}
+
+/// How a downloading torrent is doing, by Settings → Torrents → Health Colors (`TorrentHealthSettings`): its row's
+/// color. `Good` as soon as it downloads at the speed set or faster; `Slow` and `NoPeers` once that lasted as long as
+/// set, no peers winning; until then, what it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum TorrentHealth {
+    /// At the speed set or faster: green.
+    Good,
+    /// Slower than the speed set, for as long as set: amber.
+    Slow,
+    /// No peer connected, for as long as set: red.
+    NoPeers,
 }
 
 /// What the details panel shows of a torrent: each file with how much of it is downloaded, the peers connected and the
@@ -137,6 +157,10 @@ pub(super) struct Live {
     seen_downloaded: u64,
     seen_uploaded: u64,
     last_moved: Instant,
+    /// Since when it's been slower than Health Colors' speed, and without peers, while it downloads; when this run
+    /// started or it was last checked otherwise, so the time counts from then.
+    slow_since: Option<Instant>,
+    no_peers_since: Option<Instant>,
     /// Its trackers with their last answers, as the engine said last.
     trackers: Vec<TrackerStatus>,
     /// While it seeds: when the engine last said so, to count the time it seeds.
@@ -161,12 +185,15 @@ impl Live {
                 stalled: false,
                 seeded_seconds: entry.seeding_ms / 1000,
                 seeding_target: None,
+                health: None,
             },
             base_downloaded: entry.downloaded,
             base_uploaded: entry.uploaded,
             seen_downloaded: 0,
             seen_uploaded: 0,
             last_moved: now,
+            slow_since: Some(now),
+            no_peers_since: Some(now),
             trackers: Vec::new(),
             seeding_seen: None,
         }
@@ -180,8 +207,14 @@ impl Live {
         self.progress.seeding_target = Some(seeding::target(entry, rule));
     }
 
-    /// Takes what the engine says now.
-    pub(super) fn update(&mut self, status: &EngineStatus, wanted: u64, now: Instant) {
+    /// Takes what the engine says now, judging its health by `health`.
+    pub(super) fn update(
+        &mut self,
+        status: &EngineStatus,
+        wanted: u64,
+        health: &TorrentHealthSettings,
+        now: Instant,
+    ) {
         // Counts that went back started over: the engine resumed it.
         if status.downloaded < self.seen_downloaded || status.uploaded < self.seen_uploaded {
             self.base_downloaded += self.seen_downloaded;
@@ -224,6 +257,44 @@ impl Live {
             .then(|| (wanted - done) / status.download_speed);
         progress.stalled = status.phase == EnginePhase::Downloading
             && now.saturating_duration_since(self.last_moved) >= STALLED_AFTER;
+        self.progress.health = self.judge(status, health, now);
+    }
+
+    /// Its health now (`TorrentHealth`): only while it downloads, the times counted from when it started or was last
+    /// checked.
+    fn judge(
+        &mut self,
+        status: &EngineStatus,
+        health: &TorrentHealthSettings,
+        now: Instant,
+    ) -> Option<TorrentHealth> {
+        if status.phase != EnginePhase::Downloading {
+            self.slow_since = Some(now);
+            self.no_peers_since = Some(now);
+            return None;
+        }
+        let long_enough = Duration::from_secs(health.slow_for_seconds.into());
+        let lasted = |since: &mut Option<Instant>, holds: bool| {
+            if !holds {
+                *since = None;
+                return false;
+            }
+            now.saturating_duration_since(*since.get_or_insert(now)) >= long_enough
+        };
+        let no_peers = lasted(&mut self.no_peers_since, status.peers == 0);
+        let slow = lasted(
+            &mut self.slow_since,
+            status.download_speed < health.slow_below,
+        );
+        if no_peers {
+            Some(TorrentHealth::NoPeers)
+        } else if slow {
+            Some(TorrentHealth::Slow)
+        } else if status.download_speed >= health.slow_below {
+            Some(TorrentHealth::Good)
+        } else {
+            self.progress.health
+        }
     }
 }
 
@@ -250,6 +321,7 @@ pub(super) fn progress_kept(entry: &Entry) -> Option<TorrentProgress> {
         stalled: false,
         seeded_seconds: entry.seeding_ms / 1000,
         seeding_target: None,
+        health: None,
     })
 }
 
@@ -357,6 +429,7 @@ impl Torrents {
             .iter()
             .any(|entry| entry.id == id && entry.state.is_running());
         // The engine's latest, since its counts start over once it's paused.
+        let health = self.settings.get().torrents.health;
         let latest = if running {
             self.engine
                 .statuses()
@@ -381,7 +454,7 @@ impl Torrents {
                 TorrentState::Checking | TorrentState::Downloading => {
                     if let Some(mut running) = live.remove(&id) {
                         if let Some(status) = &latest {
-                            running.update(status, entry.wanted_bytes(), Instant::now());
+                            running.update(status, entry.wanted_bytes(), &health, Instant::now());
                         }
                         entry.done = running.progress.done;
                         entry.downloaded = running.progress.downloaded;
@@ -522,6 +595,7 @@ impl Torrents {
         } else {
             Vec::new()
         };
+        let health = self.settings.get().torrents.health;
         let pausing: Vec<i64>;
         let in_engine: Vec<i64>;
         {
@@ -545,7 +619,7 @@ impl Torrents {
             {
                 if let Some(running) = live.get_mut(&entry.id) {
                     if let Some(status) = statuses.iter().find(|status| status.id == entry.id) {
-                        running.update(status, entry.wanted_bytes(), now);
+                        running.update(status, entry.wanted_bytes(), &health, now);
                         if entry.state == TorrentState::Seeding {
                             seeding::count_seeding_time(entry, running, status, now);
                         }
@@ -602,6 +676,11 @@ impl Torrents {
                 .any(|entry| entry.state == TorrentState::Seeding);
             (completing || seeding).then(|| self.settings.get().torrents.seeding)
         };
+        let health = if busy {
+            self.settings.get().torrents.health
+        } else {
+            TorrentHealthSettings::default()
+        };
         let mut changed = false;
         // Complete: recorded in the history at once.
         let mut finished = Vec::new();
@@ -640,7 +719,7 @@ impl Torrents {
                     continue;
                 };
                 let wanted = entry.wanted_bytes();
-                running.update(status, wanted, now);
+                running.update(status, wanted, &health, now);
                 entry.done = running.progress.done;
                 entry.downloaded = running.progress.downloaded;
                 entry.uploaded = running.progress.uploaded;
