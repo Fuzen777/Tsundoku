@@ -277,8 +277,8 @@ interface RowAction extends MenuItem {
  * needs attention; then Show Details, Copy (its magnet link, name, hashes, folder and trackers) and Remove. A click
  * anywhere but a control shows its details too. Its right-click menu (or the menu key's, or Shift+F10's) has the
  * same actions, Copy as a submenu. As `layout` says (DESIGN.md → layout 13): Slots, a tile and its stats in slots under
- * its name over its bar; Rings, a ring in place of the tile and the bar, and its stats as chips; Compact, one line in
- * the list's columns, with what needs saying under it. */
+ * its name over its bar; Rings, a ring in place of the tile and the bar, its stats as chips, and while it downloads its
+ * pieces along the card's bottom edge; Compact, one line in the list's columns, with what needs saying under it. */
 function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onPickFiles }: TorrentRowProps) {
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
   const copies = useTorrentCopies(torrent)
@@ -518,7 +518,7 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onPickFile
     )
   }
   return (
-    <Card className={classes("flex items-start gap-3 p-3", ringed)} {...cardEvents}>
+    <Card className={classes("relative flex items-start gap-3 p-3", ringed)} {...cardEvents}>
       {layout === "rings" ? (
         <TorrentRing torrent={torrent} progress={progress} />
       ) : (
@@ -555,6 +555,9 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onPickFile
         {messages}
       </div>
       {buttons}
+      {layout === "rings" && torrent.state === "downloading" && progress?.pieces && (
+        <TorrentPieceBar pieces={progress.pieces} edge />
+      )}
       {contextMenu}
     </Card>
   )

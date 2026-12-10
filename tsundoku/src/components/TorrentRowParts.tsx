@@ -201,14 +201,19 @@ const PIECE_FILLS: Record<PieceKind, string> = {
 }
 
 /** A downloading torrent's bar drawn from its pieces (`TorrentProgress::pieces`), in place of its progress bar
- * (Slots, Compact): each run of cells of a kind one stretch, as wide as its share; 4 px high, as the progress bar. */
-export function TorrentPieceBar({ pieces }: { pieces: string }) {
+ * (Slots, Compact): each run of cells of a kind one stretch, as wide as its share; 4 px high, as the progress bar.
+ * With `edge` (Rings), it runs along the bottom edge of its card instead, inside the border and following its
+ * corners, so it takes no room: the card is `relative`. */
+export function TorrentPieceBar({ pieces, edge = false }: { pieces: string; edge?: boolean }) {
   return (
     <div
       role="img"
       aria-label={strings.torrents.pieces}
       data-tooltip={strings.torrents.pieces}
-      className="flex h-1 overflow-hidden rounded-full bg-line"
+      className={classes(
+        "flex h-1 overflow-hidden bg-line",
+        edge ? "absolute inset-x-0 bottom-0 rounded-b-[7px]" : "rounded-full",
+      )}
     >
       {pieceRuns(pieces).map((run, index) => (
         <div key={index} className={PIECE_FILLS[run.kind]} style={{ flex: `${run.length} 1 0` }} />

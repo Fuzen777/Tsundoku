@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.84 · 2026-12-10
+
+### Changed
+
+- **Piece Map in Rings**: a downloading torrent's pieces now show in Rings too, as a thin bar along the bottom edge of its card, so the card stays the same size.
+
 ## 0.2.83 · 2026-12-10
 
 ### Changed
