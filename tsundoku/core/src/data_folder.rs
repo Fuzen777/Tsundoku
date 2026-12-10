@@ -158,6 +158,12 @@ impl DataPaths {
         self.root.join("browser")
     }
 
+    /// Tsundoku's browser extension: the helper's manifest, which the browser finds through the registry, the packed
+    /// extension to install, and which browser connected last (`browser`).
+    pub fn browser_extension_folder(&self) -> PathBuf {
+        self.root.join("browser-extension")
+    }
+
     /// Tsundoku's own sign-ins (`pixiv_account`): Pixiv's token, encrypted, and the config files gallery-dl reads it
     /// from for a moment. Never in a backup.
     pub fn accounts_folder(&self) -> PathBuf {

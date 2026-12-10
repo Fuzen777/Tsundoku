@@ -7,13 +7,9 @@ use std::thread;
 use std::time::Duration;
 use std::{mem, ptr, slice};
 
-use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, GetClipboardData, GetClipboardOwner, GetClipboardSequenceNumber,
     IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
-};
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
@@ -172,21 +168,8 @@ fn copied_by_tsundoku() -> bool {
 
 /// Every running process's ID and its parent's.
 fn parent_processes() -> Vec<(u32, u32)> {
-    let mut pairs = Vec::new();
-    // SAFETY: a snapshot of the processes, closed below; the entry is sized as the calls require.
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
-            return pairs;
-        }
-        let mut entry: PROCESSENTRY32W = mem::zeroed();
-        entry.dwSize = mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut found = Process32FirstW(snapshot, &mut entry) != 0;
-        while found {
-            pairs.push((entry.th32ProcessID, entry.th32ParentProcessID));
-            found = Process32NextW(snapshot, &mut entry) != 0;
-        }
-        CloseHandle(snapshot);
-    }
-    pairs
+    crate::system::processes()
+        .into_iter()
+        .map(|process| (process.id, process.parent))
+        .collect()
 }

@@ -6,6 +6,7 @@
 pub mod app_info;
 pub mod atomic_file;
 pub mod backup;
+pub mod browser;
 pub mod browsers;
 pub mod bug_report;
 pub mod cancel;

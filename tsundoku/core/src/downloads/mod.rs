@@ -2,6 +2,7 @@
 //! they come back after a restart. A finished download is recorded in the history. See
 //! `DOCUMENTATION/Docs/Download Pipeline.md`.
 
+pub(crate) mod file_answer;
 mod file_runner;
 mod holds;
 mod novel_runner;

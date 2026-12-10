@@ -1,0 +1,141 @@
+//! A download the browser offers: what Tsundoku's extension sends for each one it catches, as it sends it.
+
+use std::fmt;
+
+use reqwest::Url;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Where the extension caught a download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum OfferVia {
+    /// At its answer's headers, before the browser read any of its body.
+    Headers,
+    /// Once the browser had started it: a link with the `download` attribute, Save Link As.
+    Downloads,
+}
+
+/// A header the browser sent with the download's request. Cookies and sign-ins among them stay in memory, for the one
+/// request they came for.
+#[derive(Clone, Deserialize)]
+pub struct SentHeader {
+    pub name: String,
+    pub value: String,
+}
+
+/// A download the browser offers. Its `Debug` names only its ID, where it was caught and its site.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Offer {
+    /// The extension's ID for it, which its decision and the browser's end name.
+    pub id: String,
+    pub via: OfferVia,
+    /// The download's address, after any redirect.
+    pub url: String,
+    /// The address the person followed, before any redirect.
+    #[serde(default)]
+    pub first_url: Option<String>,
+    /// The page it came from.
+    #[serde(default)]
+    pub page: Option<String>,
+    /// The file's name, as the browser gives it.
+    #[serde(default)]
+    pub name: String,
+    /// The size the browser was told, unless the answer was compressed.
+    #[serde(default)]
+    pub size: Option<u64>,
+    /// Its type, as "application/zip".
+    #[serde(default)]
+    pub kind: String,
+    /// Why the extension took it for a download: "attachment", "type" or "started".
+    #[serde(default)]
+    pub why: String,
+    /// "main_frame" or "sub_frame".
+    #[serde(default)]
+    pub frame: Option<String>,
+    /// The container its cookies come from.
+    #[serde(default)]
+    pub store_id: Option<String>,
+    /// What the browser sent with it, cookies included.
+    #[serde(default)]
+    pub headers: Vec<SentHeader>,
+}
+
+impl Offer {
+    /// The site it comes from as the person sees it: the page's host, else the file's, without "www.".
+    pub fn site(&self) -> String {
+        self.page
+            .as_deref()
+            .and_then(host_of)
+            .or_else(|| host_of(&self.url))
+            .unwrap_or_default()
+    }
+
+    /// The host the file is asked of, for the log.
+    pub fn file_site(&self) -> String {
+        host_of(&self.url).unwrap_or_default()
+    }
+
+    /// Whether the address the person followed redirected to the file's.
+    pub fn redirected(&self) -> bool {
+        self.first_url
+            .as_deref()
+            .is_some_and(|first| first != self.url)
+    }
+}
+
+impl fmt::Debug for Offer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Offer")
+            .field("id", &self.id)
+            .field("via", &self.via)
+            .field("site", &self.file_site())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A web address's host, without "www.".
+pub(crate) fn host_of(address: &str) -> Option<String> {
+    let url = Url::parse(address).ok()?;
+    let host = url.host_str()?;
+    Some(host.strip_prefix("www.").unwrap_or(host).to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn offer(json: &str) -> Offer {
+        serde_json::from_str(json).expect("an offer")
+    }
+
+    #[test]
+    fn reads_the_extensions_offer() {
+        let read = offer(
+            r#"{"id":"o1-1","via":"headers","url":"https://files.example.com/a.zip?token=secret",
+                "firstUrl":"https://www.example.com/get/1","name":"a.zip","size":1024,"kind":"application/zip",
+                "why":"attachment","page":"https://www.example.com/post/1","storeId":"firefox-default",
+                "frame":"main_frame","headers":[{"name":"Cookie","value":"session=secret"}]}"#,
+        );
+        assert_eq!(read.via, OfferVia::Headers);
+        assert_eq!(read.size, Some(1024));
+        assert_eq!(read.site(), "example.com", "the page's site");
+        assert_eq!(read.file_site(), "files.example.com");
+        assert!(read.redirected());
+        let shown = format!("{read:?}");
+        assert!(!shown.contains("secret"), "{shown}");
+
+        // A download the browser started, with what it doesn't know left out.
+        let started = offer(
+            r#"{"id":"o2","via":"downloads","url":"https://example.org/b.bin","firstUrl":"https://example.org/b.bin",
+                "name":"b.bin","size":null,"kind":"","why":"started","page":null,"storeId":null,"frame":null,
+                "headers":[]}"#,
+        );
+        assert_eq!(started.site(), "example.org", "the file's site");
+        assert!(!started.redirected());
+        assert_eq!(started.size, None);
+    }
+}

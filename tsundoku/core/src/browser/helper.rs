@@ -1,0 +1,247 @@
+//! The helper: Tsundoku's own exe, started by a Firefox-based browser through native messaging when the extension
+//! asks for it. It only passes messages between the browser (its standard input and output) and the running app (the
+//! pipe), and never downloads: the browser ends it whenever its connection closes. When the app isn't running, it
+//! starts it in the tray and tries again for a few seconds, then answers every question with "noApp".
+
+use std::io;
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::frames::{read_frame, write_frame};
+use super::pipe::{ConnectError, Pipe, pipe_name};
+
+/// How long the helper waits for an app it started to listen.
+const APP_START_WAIT: Duration = Duration::from_secs(10);
+/// How often it tries meanwhile.
+const RETRY_EVERY: Duration = Duration::from_millis(200);
+
+/// Whether a launch's arguments are a browser starting the helper: Firefox-based browsers pass the path of the
+/// helper's manifest, named after the helper (`registration::host_name`), then the extension's ID.
+pub fn started_by_browser(args: &[String], host: &str) -> bool {
+    let manifest = format!("{host}.json");
+    args.len() >= 3
+        && args.get(1).is_some_and(|path| {
+            Path::new(path)
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(&manifest))
+        })
+}
+
+/// Runs the helper until either side closes, and answers the process's exit code. When the app isn't running, `exe`
+/// is started with `start_args` (the app's: in the tray).
+pub fn run(identifier: &str, exe: &Path, start_args: &str) -> i32 {
+    let (sender, from_browser) = mpsc::channel::<Vec<u8>>();
+    // What the browser sends is read from the start, so it never waits while the app is reached.
+    thread::spawn(move || {
+        let mut input = io::stdin().lock();
+        while let Ok(Some(message)) = read_frame(&mut input) {
+            if sender.send(message).is_err() {
+                return;
+            }
+        }
+    });
+    let Some(pipe) = reach_app(&pipe_name(identifier), exe, start_args) else {
+        answer_no_app(&from_browser);
+        return 0;
+    };
+    let pipe = std::sync::Arc::new(pipe);
+    // The helper's own word first: which browser started it, which the extension can't tell.
+    let introduction = json!({ "type": "helper", "browser": browser_name() });
+    if write_frame(&mut &*pipe, introduction.to_string().as_bytes()).is_err() {
+        answer_no_app(&from_browser);
+        return 0;
+    }
+    let to_app = std::sync::Arc::clone(&pipe);
+    thread::spawn(move || {
+        for message in from_browser {
+            if write_frame(&mut &*to_app, &message).is_err() {
+                break;
+            }
+        }
+        // The browser closed its side, or the app's is gone: nothing more to pass on.
+        std::process::exit(0);
+    });
+    let mut output = io::stdout().lock();
+    while let Ok(Some(message)) = read_frame(&mut &*pipe) {
+        if write_frame(&mut output, &message).is_err() {
+            break;
+        }
+    }
+    0
+}
+
+/// The app's pipe, starting the app when nothing listens and waiting a few seconds for it.
+fn reach_app(name: &str, exe: &Path, start_args: &str) -> Option<Pipe> {
+    let until = Instant::now() + APP_START_WAIT;
+    let mut started = false;
+    loop {
+        match Pipe::connect(name) {
+            Ok(pipe) => return Some(pipe),
+            Err(ConnectError::NoApp) if !started => {
+                started = true;
+                if start_app(exe, start_args).is_err() {
+                    return None;
+                }
+            }
+            Err(_) => {}
+        }
+        if Instant::now() >= until {
+            return None;
+        }
+        thread::sleep(RETRY_EVERY);
+    }
+}
+
+/// Answers each question the browser asked so far with "noApp", so the extension knows at once.
+fn answer_no_app(from_browser: &Receiver<Vec<u8>>) {
+    let mut output = io::stdout().lock();
+    while let Ok(message) = from_browser.try_recv() {
+        let Some(id) = serde_json::from_slice::<Value>(&message)
+            .ok()
+            .and_then(|message| message.get("id").cloned())
+        else {
+            continue;
+        };
+        let answer = json!({ "replyTo": id, "error": "noApp" });
+        if write_frame(&mut output, answer.to_string().as_bytes()).is_err() {
+            return;
+        }
+    }
+}
+
+/// The browser that started the helper, by its program's name ("zen.exe" is Zen): the extension sees only the
+/// Firefox underneath.
+fn browser_name() -> Option<String> {
+    let processes = crate::system::processes();
+    let own = std::process::id();
+    let parent = processes.iter().find(|process| process.id == own)?.parent;
+    let program = &processes.iter().find(|process| process.id == parent)?.name;
+    Some(browser_named(program))
+}
+
+/// A browser's name from its program's file name.
+fn browser_named(program: &str) -> String {
+    let stem = program
+        .rsplit_once('.')
+        .map_or(program, |(stem, _)| stem)
+        .to_ascii_lowercase();
+    match stem.as_str() {
+        "zen" => "Zen".to_owned(),
+        "firefox" => "Firefox".to_owned(),
+        "librewolf" => "LibreWolf".to_owned(),
+        "waterfox" => "Waterfox".to_owned(),
+        "floorp" => "Floorp".to_owned(),
+        "mercury" => "Mercury".to_owned(),
+        _ => {
+            let mut letters = stem.chars();
+            letters.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(letters).collect()
+            })
+        }
+    }
+}
+
+/// Starts the app with `args`, out of the browser's reach: it breaks away from the job the browser runs its helpers
+/// in (which the browser ends with the helper), inherits none of the helper's handles (the browser's pipes would stay
+/// open in it), and has no console.
+fn start_app(exe: &Path, args: &str) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED};
+    use windows_sys::Win32::System::Threading::{
+        CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_UNICODE_ENVIRONMENT,
+        CreateProcessW, DETACHED_PROCESS, PROCESS_INFORMATION, STARTUPINFOW,
+    };
+
+    let program: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
+    let start = |flags| -> io::Result<()> {
+        let mut command: Vec<u16> = format!("\"{}\" {args}", exe.display())
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        // SAFETY: zeroed STARTUPINFOW and PROCESS_INFORMATION are their documented starting states.
+        let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
+        startup.cb = size_of::<STARTUPINFOW>() as u32;
+        // SAFETY: as above.
+        let mut started: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: the program's path and the command line are NUL-terminated and outlive the call, which may write
+        // into the command line; no handle is inherited; the process's handles are closed below.
+        let made = unsafe {
+            CreateProcessW(
+                program.as_ptr(),
+                command.as_mut_ptr(),
+                ptr::null(),
+                ptr::null(),
+                0,
+                flags | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT,
+                ptr::null(),
+                ptr::null(),
+                &raw const startup,
+                &raw mut started,
+            )
+        };
+        if made == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: both handles were just made for this process and are closed once.
+        unsafe {
+            CloseHandle(started.hThread);
+            CloseHandle(started.hProcess);
+        }
+        Ok(())
+    };
+    match start(CREATE_BREAKAWAY_FROM_JOB) {
+        // A job that doesn't allow it: the app then lives as long as the browser lets it.
+        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => start(0),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_a_browser_starting_it() {
+        let host = "io.github.fuzen777.tsundoku";
+        let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        assert!(started_by_browser(
+            &args(&[
+                r"C:\Apps\Tsundoku\tsundoku.exe",
+                r"C:\Apps\Tsundoku\data\browser-extension\io.github.fuzen777.tsundoku.json",
+                "tsundoku@fuzen777",
+            ]),
+            host
+        ));
+        assert!(!started_by_browser(&args(&["tsundoku.exe"]), host));
+        assert!(!started_by_browser(
+            &args(&["tsundoku.exe", "--in-tray"]),
+            host
+        ));
+        assert!(!started_by_browser(
+            &args(&[
+                "tsundoku.exe",
+                r"C:\data\browser-extension\io.github.fuzen777.tsundoku.test.json",
+                "tsundoku@fuzen777"
+            ]),
+            host
+        ));
+        assert!(!started_by_browser(
+            &args(&["tsundoku.exe", "magnet:?xt=urn:btih:abc", "x"]),
+            host
+        ));
+    }
+
+    #[test]
+    fn names_the_browser_by_its_program() {
+        assert_eq!(browser_named("zen.exe"), "Zen");
+        assert_eq!(browser_named("FIREFOX.EXE"), "Firefox");
+        assert_eq!(browser_named("librewolf.exe"), "LibreWolf");
+        assert_eq!(browser_named("someother.exe"), "Someother");
+    }
+}

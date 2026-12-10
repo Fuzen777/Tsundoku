@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.86 · 2026-12-10
+
+### Added
+
+- **Browser Extension, Look Only**: Tsundoku now comes with its own extension for Zen (and other Firefox-based browsers). With it on, each download the browser starts is shown to Tsundoku, which asks the site for the same file itself and notes whether it could have taken it over, and why not when it couldn't. The browser always keeps its download: nothing is taken or stopped yet. If Tsundoku isn't running, the extension starts it in the tray. The extension's file is in the data folder's `browser-extension` folder; Settings → Browser, with what the browser showed Tsundoku, comes next.
+
 ## 0.2.85 · 2026-12-10
 
 ### Changed

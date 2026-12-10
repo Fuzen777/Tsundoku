@@ -724,7 +724,7 @@ impl Associations for WindowsAssociations {
 
 /// The current user's registry as a map, and what Windows opens each with as a test says.
 #[cfg(test)]
-pub(super) mod fake {
+pub(crate) mod fake {
     use std::collections::{BTreeMap, HashMap};
     use std::io;
 

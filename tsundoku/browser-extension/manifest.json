@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "Tsundoku",
+  "version": "0.1.0",
+  "description": "Shows Tsundoku the browser's downloads, so it can tell which ones it could take over. It never stops one.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "tsundoku@fuzen777",
+      "strict_min_version": "128.0"
+    }
+  },
+  "icons": {
+    "48": "icon.svg",
+    "96": "icon.svg"
+  },
+  "permissions": [
+    "nativeMessaging",
+    "webRequest",
+    "webRequestBlocking",
+    "cookies",
+    "downloads",
+    "storage"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "scripts": ["background.js"],
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Tsundoku",
+    "default_icon": "icon.svg",
+    "default_popup": "popup.html"
+  }
+}

@@ -92,6 +92,8 @@ pub enum Area {
     Web,
     /// A page read in one of Tsundoku's hidden windows (Patreon, Fanbox, Pixiv's messages).
     Window,
+    /// The browser's downloads, offered by Tsundoku's browser extension: the site, the status and the verdict only.
+    Browser,
 }
 
 impl Area {
@@ -107,6 +109,7 @@ impl Area {
             Self::Tool => "Tool",
             Self::Web => "Web",
             Self::Window => "Window",
+            Self::Browser => "Browser",
         }
     }
 }

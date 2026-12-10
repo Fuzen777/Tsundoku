@@ -4,6 +4,7 @@ mod accounts;
 mod appearance;
 mod background;
 mod backup;
+mod browser;
 mod check_window;
 mod click_n_load;
 mod debug_logs;
@@ -176,6 +177,8 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
             ),
         );
     }
+    // The browser's downloads: this exe registered as the browser's helper, and its pipe listened on.
+    browser::start(app.handle(), &paths);
     let database = Arc::new(Database::open(&paths.database_file())?);
     // For Back Up and Restore, which copy the history out of it and back in.
     app.manage(Arc::clone(&database));
@@ -347,9 +350,15 @@ pub fn run() {
         }
         return;
     }
+    let mut context = tauri::generate_context!();
+    // Started by a browser as its helper: only passes messages between it and the running app, before anything of
+    // Tauri, the window or the single-instance lock.
+    #[cfg(windows)]
+    if let Some(code) = browser::helper_mode(&context.config().identifier) {
+        std::process::exit(code);
+    }
     // A failed start says why before the app closes, rather than closing without a word.
     start_failure::watch();
-    let mut context = tauri::generate_context!();
     make_portable_if_marked(&mut context);
     tauri::Builder::default()
         // First, as the plugin requires: a second launch focuses the running window instead of opening another copy,
@@ -363,6 +372,9 @@ pub fn run() {
                 if request == &format!("--quit-for-publish={}", std::process::id()) {
                     background::quit(app);
                 }
+            } else if args.iter().any(|arg| arg == background::IN_TRAY_ARG) {
+                // Started for the tray (at sign-in, or by the browser's helper) while already running: it stays as it
+                // is.
             } else if let Some(opened) = handlers::opened_in(&args) {
                 // A magnet link clicked or a .torrent file opened, which Windows opened with Tsundoku.
                 background::open_with_tsundoku(app, opened);
@@ -452,6 +464,9 @@ pub fn run() {
             app_info,
             open_data_folder,
             open_download_folder,
+            browser::browser_status,
+            browser::browser_seen,
+            browser::show_browser_extension,
             debug_logs::debug_log_status,
             debug_logs::save_debug_log_mode,
             debug_logs::open_debug_log,

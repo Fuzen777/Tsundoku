@@ -14,10 +14,11 @@ use std::time::{Duration, Instant};
 use md5::Md5;
 use reqwest::StatusCode;
 use reqwest::blocking::Client;
-use reqwest::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE};
+use reqwest::header::{CONTENT_DISPOSITION, RANGE};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
+use super::file_answer;
 use super::runner::{JobOutcome, JobSpec, make_folders, open_log, seconds_since_epoch, write_log};
 use super::{DownloadError, DownloadProgress, DownloadStage};
 use crate::cancel::CancelToken;
@@ -565,34 +566,22 @@ fn open_file(
     }
 }
 
-/// The answer, if it's strictly the file: a success, or the part asked for, that isn't a web page (no check reaches
-/// here: `hosts::checked`), with its whole size given, and that size `expected` when it's known.
+/// The answer, if it's strictly the file (`file_answer::strictly_the_file`; no check reaches here: `hosts::checked`).
 fn strictly_the_file(
     response: reqwest::blocking::Response,
     offset: u64,
     expected: Option<u64>,
 ) -> Option<Opened> {
-    let headers = response.headers();
-    let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
-    let total = match response.status() {
-        StatusCode::OK => header(CONTENT_LENGTH).and_then(|value| value.trim().parse().ok()),
-        StatusCode::PARTIAL_CONTENT if offset > 0 => header(CONTENT_RANGE).and_then(|range| {
-            let (start, total) = range.trim().strip_prefix("bytes ")?.split_once('-')?;
-            let total = total.rsplit_once('/')?.1.trim().parse::<u64>().ok()?;
-            (start.trim().parse::<u64>().ok()? == offset).then_some(total)
-        }),
-        _ => None,
-    }?;
-    let is_page = header(CONTENT_TYPE).is_some_and(|kind| {
-        let kind = kind.trim().to_ascii_lowercase();
-        kind.starts_with("text/html") || kind.starts_with("application/xhtml+xml")
-    });
-    if is_page || expected.is_some_and(|expected| expected != total) {
-        return None;
-    }
+    let total =
+        file_answer::strictly_the_file(response.status(), response.headers(), offset, expected)
+            .ok()?;
     Some(Opened {
         url: response.url().to_string(),
-        name: header(CONTENT_DISPOSITION).and_then(hosts::attachment_name),
+        name: response
+            .headers()
+            .get(CONTENT_DISPOSITION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(hosts::attachment_name),
         total,
         response,
     })

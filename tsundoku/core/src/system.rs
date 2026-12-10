@@ -18,6 +18,56 @@ pub fn windows_version() -> String {
     std::env::consts::OS.to_owned()
 }
 
+/// A process running on this PC, as Windows' process list gives it.
+#[cfg(windows)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunningProcess {
+    pub id: u32,
+    pub parent: u32,
+    /// Its program's file name, as "zen.exe".
+    pub name: String,
+}
+
+/// Every process running now (a snapshot of Windows' list): for the clipboard watcher, which ignores Tsundoku's own
+/// copies, and the browser helper, which names the browser that started it.
+#[cfg(windows)]
+pub(crate) fn processes() -> Vec<RunningProcess> {
+    use std::mem;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let mut processes = Vec::new();
+    // SAFETY: a snapshot of the processes, closed below; the entry is sized as the calls require.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
+            return processes;
+        }
+        let mut entry: PROCESSENTRY32W = mem::zeroed();
+        entry.dwSize = mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut found = Process32FirstW(snapshot, &mut entry) != 0;
+        while found {
+            let name = &entry.szExeFile;
+            let length = name
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(name.len());
+            processes.push(RunningProcess {
+                id: entry.th32ProcessID,
+                parent: entry.th32ParentProcessID,
+                name: String::from_utf16_lossy(&name[..length]),
+            });
+            found = Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    processes
+}
+
 /// The first build of Windows 11, whose registry still calls it Windows 10.
 const FIRST_WINDOWS_11_BUILD: u32 = 22000;
 

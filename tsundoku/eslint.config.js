@@ -45,9 +45,10 @@ export default defineConfig([
       sourceType: 'script',
     },
   },
-  // The browser interception prototype (AGENTS.md → Browser Interception): its extension's pages…
+  // Tsundoku's browser extension (Settings → Browser), and the browser interception prototype's (AGENTS.md → Browser
+  // Interception): their pages…
   {
-    files: ['browser-prototype/extension/**/*.js'],
+    files: ['browser-extension/**/*.js', 'browser-prototype/extension/**/*.js'],
     extends: [js.configs.recommended],
     languageOptions: {
       globals: { ...globals.browser, ...globals.webextensions },
