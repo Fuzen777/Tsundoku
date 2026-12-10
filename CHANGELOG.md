@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.97 · 2026-12-10
+
+### Changed
+
+- **Trash Can for Remove**: Remove, Remove from Downloads, Cancel, Clear, Forget and Remove Condition now show a trash can instead of ×, on rows, tiles, right-click menus and group headings, so they no longer look like Close. × now only closes or dismisses something.
+
 ## 0.2.96 · 2026-12-10
 
 ### Added

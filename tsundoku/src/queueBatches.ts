@@ -1,4 +1,4 @@
-import { Link, Pause, Play, RefreshCw, X, type LucideIcon } from "lucide-react"
+import { Link, Pause, Play, RefreshCw, Trash2, type LucideIcon } from "lucide-react"
 import {
   cancelTheseDownloads,
   clearTheseDownloads,
@@ -57,8 +57,8 @@ const ICONS: Record<QueueBatchKind, LucideIcon> = {
   resume: Play,
   retry: RefreshCw,
   copyLinks: Link,
-  clear: X,
-  cancel: X,
+  clear: Trash2,
+  cancel: Trash2,
 }
 
 /** What a heading's actions need from where it is. */

@@ -13,8 +13,8 @@ import {
   Play,
   RotateCcw,
   Search,
+  Trash2,
   TriangleAlert,
-  X,
 } from "lucide-react"
 import {
   confirmWithUser,
@@ -740,7 +740,7 @@ function HistoryTile({
       : { label: strings.tiles.showDetails, icon: PanelBottomOpen, onSelect: onShow },
     { label: text.downloadAgain, icon: RotateCcw, onSelect: () => showLink(video.url) },
     { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
-    { label: text.forget, icon: X, danger: true, onSelect: () => run(() => forgetOne(queryClient, video)) },
+    { label: text.forget, icon: Trash2, danger: true, onSelect: () => run(() => forgetOne(queryClient, video)) },
   ]
   return (
     <ItemTile
