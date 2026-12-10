@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest"
 import type { FolderRule } from "../../bindings/FolderRule"
-import { isUnfinishedRule, sameRule, withDraft, withUndone, type Editing } from "./ruleEditing"
+import {
+  isUnfinishedRule,
+  ruleSaveStatus,
+  sameRule,
+  unfinishedReason,
+  withDraft,
+  withUndone,
+  type Editing,
+} from "./ruleEditing"
 import { newRule } from "./ruleLabels"
 
 const rule = (id: string, folder: string): FolderRule => ({ ...newRule(), id, folder })
@@ -40,6 +48,29 @@ describe("saving a rule as it's edited", () => {
     expect(isUnfinishedRule({ kind: "noAction", rule: 2 })).toBe(true)
     expect(isUnfinishedRule({ kind: "invalidPattern", rule: 2, detail: "unclosed group" })).toBe(false)
     expect(isUnfinishedRule("broken")).toBe(false)
+    expect(unfinishedReason({ kind: "noAction", rule: 2 })).toBe("noAction")
+    expect(unfinishedReason({ kind: "invalidSize", rule: 2 })).toBeNull()
+  })
+
+  it("says how saving goes", () => {
+    const none = { kind: "none" } as const
+    const saved = { kind: "saved" } as const
+    const empty = { kind: "refused", error: { kind: "emptyValue", rule: 2 } } as const
+    const badPattern = { kind: "refused", error: { kind: "invalidPattern", rule: 2, detail: "" } } as const
+    // Nothing edited: how saving works, even while a rule just added can't be saved yet.
+    expect(ruleSaveStatus({ touched: false, busy: false, result: none })).toEqual({ kind: "idle" })
+    expect(ruleSaveStatus({ touched: false, busy: true, result: none })).toEqual({ kind: "idle" })
+    expect(ruleSaveStatus({ touched: false, busy: false, result: empty })).toEqual({ kind: "idle" })
+    // A duplicate saved as it opens.
+    expect(ruleSaveStatus({ touched: false, busy: false, result: saved })).toEqual({ kind: "saved" })
+    expect(ruleSaveStatus({ touched: true, busy: true, result: saved })).toEqual({ kind: "saving" })
+    expect(ruleSaveStatus({ touched: true, busy: false, result: saved })).toEqual({ kind: "saved" })
+    expect(ruleSaveStatus({ touched: true, busy: false, result: empty })).toEqual({
+      kind: "unfinished",
+      reason: "emptyValue",
+    })
+    expect(ruleSaveStatus({ touched: true, busy: false, result: badPattern })).toEqual({ kind: "refused" })
+    expect(ruleSaveStatus({ touched: false, busy: false, result: badPattern })).toEqual({ kind: "refused" })
   })
 
   it("compares two versions of a rule", () => {

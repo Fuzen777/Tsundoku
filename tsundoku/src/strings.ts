@@ -1701,9 +1701,29 @@ export const strings = {
     turnOn: "Turn On",
     turnOff: "Turn Off",
     delete: "Delete",
-    /** The editor's buttons: rules save as they're edited. Undo goes back to how the rule was when opened. */
+    /** The editor's buttons: rules save as they're edited. Undo goes back to how the rule was when opened; Close (its
+     * × at the top right, or Escape) closes the editor once what's left is saved. */
     undo: "Undo",
-    done: "Done",
+    close: "Close",
+    /** The editor's save status, beside Undo (`ruleSaveStatus`). */
+    saveStatus: {
+      idle: "Changes save as you edit.",
+      saving: "Saving…",
+      saved: "Saved.",
+      unfinished: {
+        emptyValue: "Not saved yet: a condition is empty.",
+        noAction: "Not saved yet: pick what the rule does.",
+      },
+      refused: "Not saved.",
+    },
+    /** Closing the editor while the rule can't be saved as it is. */
+    closeUnsaved: {
+      title: "Close Without Saving?",
+      message: "This rule can't be saved as it is. Closing keeps its last saved version.",
+      newMessage: "This new rule can't be saved as it is, so closing removes it.",
+      confirm: "Close Without Saving",
+      cancel: "Keep Editing",
+    },
     when: "When",
     /** A manual rule's conditions, which only fill its placeholders, in place of When. */
     conditions: "Conditions",

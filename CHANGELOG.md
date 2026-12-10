@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.96 · 2026-12-10
+
+### Added
+
+- **Rule Save Status**: beside Undo, the rule editor says how saving goes: Changes save as you edit, Saving…, Saved., or why it isn't saved yet, such as an empty condition.
+
+### Changed
+
+- **Closing a Rule**: Done is gone, since rules already save as you edit. Close the editor with its × at the top right, or Escape. If the rule can't be saved as it is, Tsundoku asks first: closing keeps its last saved version, or removes a new rule never saved.
+
 ## 0.2.95 · 2026-12-10
 
 ### Added

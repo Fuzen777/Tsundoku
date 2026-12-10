@@ -36,10 +36,52 @@ export function sameRule(first: FolderRule | null, second: FolderRule | null): b
   return JSON.stringify(first) === JSON.stringify(second)
 }
 
-/** Whether a save was refused only because the rule isn't finished yet: a condition still empty, or nothing it does
- * yet, as a rule just added is. Saving as it's edited says nothing of it until Done; other mistakes (a pattern that
- * isn't valid, a size that isn't a number) show at once. */
-export function isUnfinishedRule(error: unknown): boolean {
+/** Why a save was refused, when it's only because the rule isn't finished yet: a condition still empty
+ * (`emptyValue`), or nothing it does yet (`noAction`), as a rule just added. Saving as it's edited says so in the
+ * editor's save status only; other mistakes (a pattern that isn't valid, a size that isn't a number) show in full. */
+export type UnfinishedReason = "emptyValue" | "noAction"
+
+export function unfinishedReason(error: unknown): UnfinishedReason | null {
   const kind = typeof error === "object" && error !== null && "kind" in error ? error.kind : null
-  return kind === "emptyValue" || kind === "noAction"
+  return kind === "emptyValue" || kind === "noAction" ? kind : null
+}
+
+/** Whether a save was refused only because the rule isn't finished yet (`unfinishedReason`). */
+export function isUnfinishedRule(error: unknown): boolean {
+  return unfinishedReason(error) !== null
+}
+
+/** How the last save of the rule edited went: none since it was opened, saved, or refused with the core's error. */
+export type RuleSaveResult = { kind: "none" } | { kind: "saved" } | { kind: "refused"; error: unknown }
+
+/** What the editor's save status says: how saving works while nothing has been edited, Saving… while a change waits
+ * for its moment or is being saved, Saved., Not saved yet with why for a rule not finished, or Not saved for another
+ * refusal (whose full reason shows above it). */
+export type RuleSaveStatus =
+  | { kind: "idle" }
+  | { kind: "saving" }
+  | { kind: "saved" }
+  | { kind: "unfinished"; reason: UnfinishedReason }
+  | { kind: "refused" }
+
+export interface RuleSaveState {
+  /** Whether the rule was edited since it was opened. */
+  touched: boolean
+  /** A change waits for its moment, or a save runs. */
+  busy: boolean
+  result: RuleSaveResult
+}
+
+/** The editor's save status. A rule not edited yet says how saving works rather than Saving… or Not saved yet, so a
+ * duplicate saved as it opens says Saved., and a rule just added, which can't be saved before it's filled in, says
+ * nothing is wrong. */
+export function ruleSaveStatus({ touched, busy, result }: RuleSaveState): RuleSaveStatus {
+  if (busy && touched) return { kind: "saving" }
+  if (result.kind === "saved") return { kind: "saved" }
+  if (result.kind === "refused") {
+    const reason = unfinishedReason(result.error)
+    if (reason === null) return { kind: "refused" }
+    return touched ? { kind: "unfinished", reason } : { kind: "idle" }
+  }
+  return { kind: "idle" }
 }

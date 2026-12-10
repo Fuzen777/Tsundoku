@@ -1,5 +1,5 @@
 import { useRef } from "react"
-import { CaseSensitive, Plus, X } from "lucide-react"
+import { CaseSensitive, Check, CircleAlert, Loader2, Plus, TriangleAlert, X } from "lucide-react"
 import { pickFolder } from "../../api"
 import { UNPACKING_CHOICES } from "../../archives"
 import type { ConditionJoin } from "../../bindings/ConditionJoin"
@@ -20,9 +20,11 @@ import { StatusMessage } from "../../components/StatusMessage"
 import { SegmentedControl } from "../../components/SegmentedControl"
 import { TagInput, type TagChoice } from "../../components/TagInput"
 import { Tooltip } from "../../components/Tooltip"
+import { classes } from "../../components/styles"
 import type { ErrorDescription } from "../../errors"
 import { useDownloadOptions, useRuleSuggestions, useSupportedSites } from "../../queries"
 import { strings } from "../../strings"
+import type { RuleSaveStatus } from "./ruleEditing"
 import {
   CATCH_ALL_RULE_ID,
   FOLDER_PLACEHOLDERS,
@@ -75,20 +77,23 @@ interface RuleEditorProps {
   number: number
   presets: readonly Preset[]
   defaultPresetId: string
-  /** Done is saving what's left to save. */
+  /** Closing or Undo is waiting on the saves in line. */
   saving: boolean
+  /** Why the core refused the rule, unless it's only not finished yet (that's in `status`). */
   error: ErrorDescription | null
+  status: RuleSaveStatus
   /** Whether Undo has something to take back: the rule differs from how it was when opened, or it's new. */
   canUndo: boolean
   onChange: (draft: FolderRule) => void
   onUndo: () => void
-  onDone: () => void
+  onClose: () => void
 }
 
 /** One rule's conditions and what it does (its folder, the preset videos start with, Download Right Away, unpacking),
- * saved as it's edited (`RulesView`): Undo takes it back to how it was when opened (a new rule goes), Done closes it.
- * The catch-all has no conditions, only a folder. A manual rule's conditions are its Conditions rather than When, since
- * they only fill its placeholders, and it has no Download Right Away. */
+ * saved as it's edited (`RulesView`): its save status says how that goes, Undo takes it back to how it was when opened
+ * (a new rule goes), and its × at the top right, or Escape, closes it. The catch-all has no conditions, only a folder.
+ * A manual rule's conditions are its Conditions rather than When, since they only fill its placeholders, and it has
+ * no Download Right Away. */
 export function RuleEditor({
   draft,
   number,
@@ -96,10 +101,11 @@ export function RuleEditor({
   defaultPresetId,
   saving,
   error,
+  status,
   canUndo,
   onChange,
   onUndo,
-  onDone,
+  onClose,
 }: RuleEditorProps) {
   const { data: supportedSites } = useSupportedSites()
   const { data: knownValues } = useRuleSuggestions()
@@ -122,8 +128,19 @@ export function RuleEditor({
   }
 
   return (
-    <Card className="flex flex-col gap-4 p-4">
-      <p className="font-semibold">{draft.name.trim() || text.number(number)}</p>
+    <Card
+      className="flex flex-col gap-4 p-4"
+      // Escape closes it, unless what has the focus used it (a field's list of suggestions closing).
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented) return
+        event.preventDefault()
+        onClose()
+      }}
+    >
+      <div className="flex items-center gap-3">
+        <p className="min-w-0 flex-1 font-semibold break-words">{draft.name.trim() || text.number(number)}</p>
+        <IconButton label={text.close} icon={X} disabled={saving} onClick={onClose} />
+      </div>
       <Field label={text.name} htmlFor="rule-name">
         <TextInput
           id="rule-name"
@@ -210,15 +227,39 @@ export function RuleEditor({
       </Field>
       {!isCatchAll && <RuleActions draft={draft} presets={presets} onChange={update} />}
       {error && <StatusMessage tone="danger" {...error} />}
-      <div className="flex justify-end gap-2">
+      <div className="flex items-center gap-3">
+        <SaveStatus status={status} />
         <Button variant="ghost" disabled={saving || !canUndo} onClick={onUndo}>
           {text.undo}
         </Button>
-        <Button variant="primary" loading={saving} onClick={onDone}>
-          {text.done}
-        </Button>
       </div>
     </Card>
+  )
+}
+
+/** How saving the rule goes, in 12 px: muted while there's nothing to report or it went well (with a green check once
+ * saved), in the warning color while the rule isn't finished, in red when it's refused for another reason. */
+function SaveStatus({ status }: { status: RuleSaveStatus }) {
+  const words = text.saveStatus
+  const shown =
+    status.kind === "saving"
+      ? { icon: <Loader2 size={14} className="shrink-0 animate-spin" />, label: words.saving, tone: "text-fg-muted" }
+      : status.kind === "saved"
+        ? { icon: <Check size={14} className="shrink-0 text-success" />, label: words.saved, tone: "text-fg-muted" }
+        : status.kind === "unfinished"
+          ? {
+              icon: <TriangleAlert size={14} className="shrink-0" />,
+              label: words.unfinished[status.reason],
+              tone: "text-warning",
+            }
+          : status.kind === "refused"
+            ? { icon: <CircleAlert size={14} className="shrink-0" />, label: words.refused, tone: "text-danger" }
+            : { icon: null, label: words.idle, tone: "text-fg-muted" }
+  return (
+    <p role="status" aria-live="polite" className={classes("flex min-w-0 flex-1 items-center gap-1.5 text-xs", shown.tone)}>
+      {shown.icon}
+      {shown.label}
+    </p>
   )
 }
 
