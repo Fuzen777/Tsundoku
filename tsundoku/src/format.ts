@@ -93,6 +93,16 @@ export function formatFileDate(moment: Date): string {
 }
 
 /** Joins the parts of a line of details that are known, skipping the rest: "jawed · youtube.com". */
+/** A link's site as its address names it ("mediafire.com", without "www."), for a link not read yet; the link itself
+ * when it isn't an address. */
+export function hostOf(link: string): string {
+  try {
+    return new URL(link).hostname.replace(/^www\./, "")
+  } catch {
+    return link
+  }
+}
+
 export function joinDetails(parts: readonly (string | null | undefined | false)[]): string {
   return parts.filter(Boolean).join(strings.separator)
 }

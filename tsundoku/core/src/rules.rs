@@ -646,6 +646,69 @@ impl<'a> RuleSubject<'a> {
     }
 }
 
+/// Whether a rule names a site or a creator (`creator_pictures`, Fuzen's choice: one with a rule is a recurring source,
+/// so its picture is worth keeping with nothing of it in Pending or the History): a condition on `field` that asks for
+/// a value (Is, Contains, Matches, never their negations, which every other site or creator would meet) and that
+/// `video`, a stand-in made of what's known of the site or the creator (`stand_in`), meets.
+pub fn names(rules: &[FolderRule], field: RuleField, video: &VideoInfo) -> bool {
+    let subject = RuleSubject {
+        video,
+        preset: None,
+        file_types: &[],
+    };
+    rules
+        .iter()
+        .flat_map(|rule| &rule.conditions)
+        .any(|condition| {
+            condition.field == field
+                && matches!(
+                    condition.operator,
+                    RuleOperator::Is | RuleOperator::Contains | RuleOperator::Matches
+                )
+                && condition.matches(&subject)
+        })
+}
+
+/// A download made of a site's address and a creator's names alone, for `names`: its site's key and name as
+/// `sites::site_of` gives them (and its first label, "mediafire" for mediafire.com, as a video's `site` often is), as a
+/// file host's when it is one.
+pub fn stand_in(url: &str, uploader: Option<&str>, account: Option<&str>) -> VideoInfo {
+    let site = sites::site_of(url);
+    let first_label = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_owned))
+        .and_then(|host| {
+            let labels: Vec<&str> = host.split('.').collect();
+            labels
+                .len()
+                .checked_sub(2)
+                .map(|second_last| labels[second_last].to_owned())
+        });
+    VideoInfo {
+        site: first_label.unwrap_or_default(),
+        site_name: site.map(|site| site.name).unwrap_or_default(),
+        video_id: String::new(),
+        url: url.to_owned(),
+        title: String::new(),
+        uploader: uploader.map(str::to_owned),
+        account: account.map(str::to_owned),
+        duration_seconds: None,
+        upload_date: None,
+        thumbnail_url: None,
+        best_height: None,
+        post: None,
+        files: Host::of(url).map(|_| crate::metadata::FileContents { count: 0, bytes: 0 }),
+        post_files: Vec::new(),
+        shared_files: Vec::new(),
+        playlist: None,
+        tags: Vec::new(),
+        pixiv: None,
+        fanbox: None,
+        links: Vec::new(),
+        trackers: Vec::new(),
+    }
+}
+
 /// A tracker's site, as `{tracker}` gives it and a Tracker condition matches it: its address's host without its port
 /// ("tracker.example.org" for "udp://tracker.example.org:1337/announce"). `None` for an address that has none.
 pub fn tracker_site(tracker: &str) -> Option<&str> {
@@ -2093,6 +2156,60 @@ mod tests {
             .into_iter()
             .find(|preset| preset.id == id)
             .unwrap()
+    }
+
+    #[test]
+    fn a_rule_names_a_site_or_a_creator_only_by_asking_for_it() {
+        let rule = |conditions: Vec<RuleCondition>| FolderRule {
+            conditions,
+            ..catch_all_rule()
+        };
+        let mediafire = stand_in("https://www.mediafire.com/", None, None);
+        for (name, wanted) in [("MediaFire", true), ("mediafire", true), ("MEGA", false)] {
+            let rules = [rule(vec![condition(
+                RuleField::Site,
+                RuleOperator::Is,
+                name,
+            )])];
+            assert_eq!(names(&rules, RuleField::Site, &mediafire), wanted, "{name}");
+        }
+        // "Site is not MEGA" would keep every other site's icon: it names none.
+        let negated = [rule(vec![condition(
+            RuleField::Site,
+            RuleOperator::IsNot,
+            "MEGA",
+        )])];
+        assert!(!names(&negated, RuleField::Site, &mediafire));
+        let by_link = [rule(vec![condition(
+            RuleField::Link,
+            RuleOperator::Contains,
+            "mediafire.com",
+        )])];
+        assert!(names(&by_link, RuleField::Link, &mediafire));
+
+        let sam = stand_in(
+            "https://www.patreon.com/",
+            Some("Sam's Art"),
+            Some("samsart"),
+        );
+        let by_name = [rule(vec![condition(
+            RuleField::Uploader,
+            RuleOperator::Is,
+            "sam's art",
+        )])];
+        let by_handle = [rule(vec![condition(
+            RuleField::Uploader,
+            RuleOperator::Matches,
+            "^sams",
+        )])];
+        let other = [rule(vec![condition(
+            RuleField::Uploader,
+            RuleOperator::Is,
+            "Someone Else",
+        )])];
+        assert!(names(&by_name, RuleField::Uploader, &sam));
+        assert!(names(&by_handle, RuleField::Uploader, &sam));
+        assert!(!names(&other, RuleField::Uploader, &sam));
     }
 
     fn condition(field: RuleField, operator: RuleOperator, value: &str) -> RuleCondition {

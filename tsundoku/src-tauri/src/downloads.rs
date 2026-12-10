@@ -126,7 +126,12 @@ pub fn save_folder_rules(
     manager: Rules<'_>,
     rules: Vec<FolderRule>,
 ) -> Result<Vec<FolderRule>, RuleError> {
-    manager.save(rules)
+    let saved = manager.save(rules);
+    // A rule gone may have been all that kept a creator's picture or a site's icon.
+    if let Some(pictures) = tsundoku_core::creator_pictures::pictures() {
+        pictures.prune_soon();
+    }
+    saved
 }
 
 /// Where a download would go and what decided it, for the preview card and Pending: with a preset for a video, none

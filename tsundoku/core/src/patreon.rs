@@ -578,6 +578,7 @@ pub(crate) fn creator(post: &Value) -> Option<Creator> {
         site: "patreon".to_owned(),
         id: text(campaign, "id")?,
         name: creator_name(post),
+        handle: creator_handle(post),
         picture_url: text(campaign, "avatar_photo_url")
             .or_else(|| owner.and_then(|owner| text(owner, "image_url"))),
         cover_url: None,
@@ -820,6 +821,7 @@ mod tests {
                 site: "patreon".to_owned(),
                 id: "70261".to_owned(),
                 name: Some("Sam's Art".to_owned()),
+                handle: Some("samsart".to_owned()),
                 picture_url: Some(
                     "https://c10.patreonusercontent.com/campaign/70261/avatar.png".to_owned()
                 ),

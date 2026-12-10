@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.101 · 2026-12-10
+
+### Added
+
+- **Sites' Icons for Links Without a Picture**: a link or download with no picture of its own (a MediaFire link, say) shows its site's icon instead of an empty picture in List, and above its name in Masonry and Gallery, in Pending, Downloads and the History.
+
+### Changed
+
+- **Rules Keep Pictures**: a creator's picture or a site's icon stays while a rule names that creator or site, even with nothing of theirs in Pending, Downloads or the History. Site icons nothing refers to are now deleted.
+
 ## 0.2.100 · 2026-12-10
 
 ### Added

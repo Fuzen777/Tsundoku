@@ -76,6 +76,8 @@ interface ItemTileProps {
   picture?: ReactNode
   /** Shown on a tiny tile without a picture, where its title wouldn't fit. */
   fallbackIcon: LucideIcon
+  /** Without a picture: its site's icon (`SiteIcon`), above its title, or in place of `fallbackIcon` on a tiny tile. */
+  siteIcon?: ReactNode
   /** Its shape in Masonry until its picture loads, as width over height. */
   shape: number
   /** Its hover text: its title, then what it is and where it stands, a line each. */
@@ -114,6 +116,7 @@ export function ItemTile({
   thumbnailUrl,
   picture,
   fallbackIcon: FallbackIcon,
+  siteIcon,
   shape,
   hint,
   ariaLabel,
@@ -186,11 +189,12 @@ export function ItemTile({
           />
         ) : labels === "hidden" ? (
           <span className="flex size-full items-center justify-center text-fg-muted">
-            <FallbackIcon size={16} />
+            {siteIcon ?? <FallbackIcon size={16} />}
           </span>
         ) : (
-          // Without a picture, its title stands in for it.
-          <span className="flex size-full items-center justify-center overflow-hidden px-2 pt-6 pb-2">
+          // Without a picture, its title stands in for it, under its site's icon.
+          <span className="flex size-full flex-col items-center justify-center gap-1.5 overflow-hidden px-2 pt-6 pb-2">
+            {siteIcon}
             <span
               className={classes(
                 "line-clamp-3 text-center text-xs font-medium break-words",

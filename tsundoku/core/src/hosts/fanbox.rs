@@ -428,9 +428,11 @@ fn locked_for(error: PreviewError, signed_in: bool) -> PreviewError {
 fn creator_of(body: &Value) -> Option<Creator> {
     let post = body.get("post").unwrap_or(body);
     let user = post.get("user");
+    let id = text(post, "creatorId")?;
     Some(Creator {
         site: FACTS.site.to_owned(),
-        id: text(post, "creatorId")?,
+        handle: Some(id.clone()),
+        id,
         name: user.and_then(|user| text(user, "name")),
         picture_url: user.and_then(|user| text(user, "iconUrl")),
         cover_url: text(post, "coverImageUrl"),
@@ -898,6 +900,7 @@ mod tests {
                 site: "fanbox".to_owned(),
                 id: "someone".to_owned(),
                 name: Some("Some One".to_owned()),
+                handle: Some("someone".to_owned()),
                 picture_url: Some("https://pixiv.pximg.net/x.jpeg".to_owned()),
                 cover_url: Some(
                     "https://pixiv.pximg.net/c/1200x630_90_a2_g5/fanbox/public/images/post/12961757/cover/x.jpeg"

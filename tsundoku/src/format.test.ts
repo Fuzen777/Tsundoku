@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   formatBytes,
+  hostOf,
   formatCalendarDate,
   formatClockTime,
   formatContents,
@@ -141,5 +142,13 @@ describe("formatClockTime", () => {
 
   it("names the day of a moment on another day", () => {
     expect(formatClockTime(moment, "en-GB", "UTC", Date.UTC(2026, 10, 5, 23, 0))).toBe("Fri 14:32")
+  })
+})
+
+describe("hostOf", () => {
+  it("names a link's site by its host, without www.", () => {
+    expect(hostOf("https://www.mediafire.com/file/abc")).toBe("mediafire.com")
+    expect(hostOf("https://mega.nz/folder/x")).toBe("mega.nz")
+    expect(hostOf("not a link")).toBe("not a link")
   })
 })

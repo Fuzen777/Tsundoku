@@ -119,6 +119,9 @@ import { useDeleteKey } from "../shortcuts"
 import { strings } from "../strings"
 import { useShownRow, type ShownRow, type TileRows } from "../tileRows"
 import { useOfferUndo } from "../undo"
+import { hostOf } from "../format"
+import { SiteIcon } from "../components/SiteIcon"
+import { SiteThumbnail } from "../components/SiteThumbnail"
 
 /** The ways to add links an empty Pending offers: the ones that work on their own first. */
 const PENDING_WAYS: readonly WayToAdd[] = ["watch", "shortcut", "bookmark", "sendButtons", "drop", "paste"]
@@ -590,8 +593,11 @@ function PendingRow({
         </div>
       ) : picture?.kind === "creator" ? (
         <CreatorThumbnail url={picture.url} className="w-24" />
+      ) : !picture ? (
+        // Nothing of its own nor of its creator's: its site's icon.
+        <SiteThumbnail page={video?.url ?? link.link} site={video?.siteName ?? hostOf(link.link)} className="w-24" />
       ) : (
-        <Thumbnail key={picture?.url ?? link.link} url={picture?.url ?? null} className="w-24" />
+        <Thumbnail key={picture.url} url={picture.url} className="w-24" />
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="truncate font-medium" data-tooltip={listed ? link.link : (video?.title ?? link.link)}>
@@ -937,6 +943,7 @@ function PendingTile({
         )
       }
       fallbackIcon={isPost ? Images : Film}
+      siteIcon={<SiteIcon page={video?.url ?? link.link} site={video?.siteName ?? hostOf(link.link)} />}
       shape={isPost ? 4 / 5 : 16 / 9}
       hint={hint}
       ariaLabel={joinDetails([title, statusText])}

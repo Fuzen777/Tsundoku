@@ -43,6 +43,7 @@ import { ProgressBar } from "./ProgressBar"
 import { StatusMessage } from "./StatusMessage"
 import { Thumbnail } from "./Thumbnail"
 import { classes } from "./styles"
+import { SiteThumbnail } from "./SiteThumbnail"
 
 /** What a download's row opens with, when it's shown for a picture in the Queue's Masonry or Gallery: its log, or the
  * field for its password. */
@@ -86,7 +87,11 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
         if (opensFile && event.detail > 1 && !onAControl(event.target)) event.preventDefault()
       }}
     >
-      <Thumbnail key={item.video.thumbnailUrl} url={item.video.thumbnailUrl} className="w-24" />
+      {item.video.thumbnailUrl ? (
+        <Thumbnail key={item.video.thumbnailUrl} url={item.video.thumbnailUrl} className="w-24" />
+      ) : (
+        <SiteThumbnail page={item.video.url} site={item.video.siteName} className="w-24" />
+      )}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="truncate font-medium" data-tooltip={item.video.title}>
           {item.video.title}

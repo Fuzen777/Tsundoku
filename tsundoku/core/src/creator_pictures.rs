@@ -13,7 +13,7 @@
 //! History item refers to any more is deleted (`prune`): at startup, and soon after Pending or the History changes.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,8 @@ use ts_rs::TS;
 use crate::database::Database;
 use crate::debug_log::{self, Area};
 use crate::process::{ProgramCommand, run_collecting};
+use crate::rules::{self, FolderRule, RuleField};
+use crate::site_icons::SiteIcons;
 use crate::sync::lock;
 use crate::tools::{ToolId, ToolManager};
 
@@ -58,6 +60,11 @@ pub struct Creator {
     pub id: String,
     /// Their name, as the site shows it.
     pub name: Option<String>,
+    /// Their handle, as in their page's address (Patreon's `patreon.com/<handle>`, Fanbox's creator ID): what a
+    /// rule's Uploader condition may name them by, besides their name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub handle: Option<String>,
     /// Their picture's address on the site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -270,6 +277,15 @@ pub fn ffmpeg_args(input: &Path, output: &Path) -> Vec<String> {
     .collect()
 }
 
+/// A picture nothing in Pending, the queue or the History refers to, which a rule may still keep.
+struct Unreferenced {
+    site: String,
+    creator: String,
+    file: String,
+    name: Option<String>,
+    handle: Option<String>,
+}
+
 /// What the worker is asked.
 enum Work {
     Remember(Creator),
@@ -286,7 +302,14 @@ pub struct CreatorPictures {
     work: Mutex<Option<Sender<Work>>>,
     /// Told when a picture is kept or deleted, so Pending shows it.
     listeners: Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
+    /// The rules, which keep a creator's picture and a site's icon they name (`rules::names`).
+    rules: Mutex<Option<RulesSource>>,
+    /// Sites' icons, pruned with the pictures (`prune_site_icons`).
+    site_icons: Mutex<Option<Arc<SiteIcons>>>,
 }
+
+/// Where the rules are read when pruning.
+type RulesSource = Box<dyn Fn() -> Vec<FolderRule> + Send + Sync>;
 
 impl CreatorPictures {
     pub fn new(
@@ -310,6 +333,8 @@ impl CreatorPictures {
             files: Mutex::new(files),
             work: Mutex::new(None),
             listeners: Mutex::new(Vec::new()),
+            rules: Mutex::new(None),
+            site_icons: Mutex::new(None),
         })
     }
 
@@ -327,6 +352,18 @@ impl CreatorPictures {
             }
             work(&pictures, &receiver);
         });
+    }
+
+    /// Keeps the pictures and icons of the creators and sites a rule names (`rules::names`), read from `rules` at each
+    /// prune.
+    pub fn keep_for_rules(&self, rules: RulesSource) {
+        *lock(&self.rules) = Some(rules);
+    }
+
+    /// Prunes sites' icons with the pictures: an icon stays while a pending link, a download, a History item, a
+    /// watched source or a torrent's tracker is on its site, or a rule names it.
+    pub fn prune_site_icons(&self, icons: Arc<SiteIcons>) {
+        *lock(&self.site_icons) = Some(icons);
     }
 
     /// Calls `listener` whenever a picture is kept or deleted.
@@ -366,6 +403,11 @@ impl CreatorPictures {
                 params![creator.site, post, creator.id],
             );
         }
+        // Their name and handle as last read, for the rules that name them.
+        let _ = self.database.lock().execute(
+            "UPDATE creator_pictures SET name = ?3, handle = ?4 WHERE site = ?1 AND creator = ?2",
+            params![creator.site, creator.id, creator.name, creator.handle],
+        );
         let Some(url) = creator.picture_url.as_deref().filter(|url| !url.is_empty()) else {
             return;
         };
@@ -400,9 +442,11 @@ impl CreatorPictures {
             }
         };
         let saved = self.database.lock().execute(
-            "INSERT INTO creator_pictures (site, creator, source_url, file) VALUES (?1, ?2, ?3, ?4)
-            ON CONFLICT (site, creator) DO UPDATE SET source_url = excluded.source_url, file = excluded.file",
-            params![creator.site, creator.id, url, file],
+            "INSERT INTO creator_pictures (site, creator, source_url, file, name, handle)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT (site, creator) DO UPDATE SET source_url = excluded.source_url, file = excluded.file,
+                name = excluded.name, handle = excluded.handle",
+            params![creator.site, creator.id, url, file, creator.name, creator.handle],
         );
         if saved.is_err() {
             let _ = fs::remove_file(self.folder.join(&file));
@@ -446,64 +490,147 @@ impl CreatorPictures {
         file
     }
 
-    /// Deletes the pictures nothing refers to any more: a creator stays while a pending link noted them, or a post of
-    /// theirs is pending, downloading or in the History. A post's creator is forgotten once the post is none of those.
+    /// Deletes the pictures nothing refers to any more: a creator stays while a pending link noted them, a post of
+    /// theirs is pending, downloading or in the History, or a rule names them (an Uploader condition asking for their
+    /// name or handle). A post's creator is forgotten once the post is none of those. Then sites' icons, when given
+    /// (`prune_site_icons`).
     pub fn prune(&self) {
-        let removed: Vec<(String, String, String)> = {
-            let mut connection = self.database.lock();
-            let Ok(transaction) = connection.transaction() else {
+        let rules = lock(&self.rules)
+            .as_ref()
+            .map(|rules| rules())
+            .unwrap_or_default();
+        let candidates: Vec<Unreferenced> = {
+            let connection = self.database.lock();
+            let forgotten = connection.execute(
+                "DELETE FROM creator_posts WHERE
+                    NOT EXISTS (SELECT 1 FROM videos v
+                        WHERE v.site = creator_posts.site AND v.video_id = creator_posts.video_id)
+                    AND NOT EXISTS (SELECT 1 FROM queue_items q
+                        WHERE json_extract(q.video, '$.site') = creator_posts.site
+                        AND json_extract(q.video, '$.videoId') = creator_posts.video_id)
+                    AND NOT EXISTS (SELECT 1 FROM pending_links p
+                        WHERE json_extract(p.video, '$.site') = creator_posts.site
+                        AND json_extract(p.video, '$.videoId') = creator_posts.video_id)",
+                [],
+            );
+            if forgotten.is_err() {
                 return;
-            };
-            let removed = transaction
-                .execute(
-                    "DELETE FROM creator_posts WHERE
-                        NOT EXISTS (SELECT 1 FROM videos v
-                            WHERE v.site = creator_posts.site AND v.video_id = creator_posts.video_id)
-                        AND NOT EXISTS (SELECT 1 FROM queue_items q
-                            WHERE json_extract(q.video, '$.site') = creator_posts.site
-                            AND json_extract(q.video, '$.videoId') = creator_posts.video_id)
+            }
+            connection
+                .prepare(
+                    "SELECT site, creator, file, name, handle FROM creator_pictures WHERE
+                        NOT EXISTS (SELECT 1 FROM creator_posts c
+                            WHERE c.site = creator_pictures.site AND c.creator = creator_pictures.creator)
                         AND NOT EXISTS (SELECT 1 FROM pending_links p
-                            WHERE json_extract(p.video, '$.site') = creator_posts.site
-                            AND json_extract(p.video, '$.videoId') = creator_posts.video_id)",
-                    [],
+                            WHERE json_extract(p.creator, '$.site') = creator_pictures.site
+                            AND json_extract(p.creator, '$.id') = creator_pictures.creator)",
                 )
-                .and_then(|_| {
-                    transaction
-                        .prepare(
-                            "DELETE FROM creator_pictures WHERE
-                                NOT EXISTS (SELECT 1 FROM creator_posts c
-                                    WHERE c.site = creator_pictures.site AND c.creator = creator_pictures.creator)
-                                AND NOT EXISTS (SELECT 1 FROM pending_links p
-                                    WHERE json_extract(p.creator, '$.site') = creator_pictures.site
-                                    AND json_extract(p.creator, '$.id') = creator_pictures.creator)
-                            RETURNING site, creator, file",
-                        )?
-                        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .and_then(|mut statement| {
+                    statement
+                        .query_map([], |row| {
+                            Ok(Unreferenced {
+                                site: row.get(0)?,
+                                creator: row.get(1)?,
+                                file: row.get(2)?,
+                                name: row.get(3)?,
+                                handle: row.get(4)?,
+                            })
+                        })?
                         .collect::<Result<Vec<_>, _>>()
-                });
-            match removed {
-                Ok(removed) if transaction.commit().is_ok() => removed,
-                _ => return,
-            }
+                })
+                .unwrap_or_default()
         };
-        if removed.is_empty() {
-            return;
+        let removed: Vec<Unreferenced> = candidates
+            .into_iter()
+            .filter(|picture| {
+                let stand_in =
+                    rules::stand_in("", picture.name.as_deref(), picture.handle.as_deref());
+                !rules::names(&rules, RuleField::Uploader, &stand_in)
+            })
+            .filter(|picture| {
+                self.database
+                    .lock()
+                    .execute(
+                        "DELETE FROM creator_pictures WHERE site = ?1 AND creator = ?2",
+                        params![picture.site, picture.creator],
+                    )
+                    .is_ok()
+            })
+            .collect();
+        if !removed.is_empty() {
+            {
+                let mut files = lock(&self.files);
+                for picture in &removed {
+                    files.remove(&(picture.site.clone(), picture.creator.clone()));
+                    let _ = fs::remove_file(self.folder.join(&picture.file));
+                }
+            }
+            debug_log::write(
+                Area::App,
+                format_args!(
+                    "Deleted {} creator picture(s) nothing refers to any more",
+                    removed.len()
+                ),
+            );
+            self.changed();
         }
-        {
-            let mut files = lock(&self.files);
-            for (site, creator, file) in &removed {
-                files.remove(&(site.clone(), creator.clone()));
-                let _ = fs::remove_file(self.folder.join(file));
+        let icons = lock(&self.site_icons).clone();
+        if let Some(icons) = icons {
+            let hosts = self.referenced_hosts();
+            let deleted = icons.prune(&|host| {
+                hosts.contains(host) || {
+                    let stand_in = rules::stand_in(&format!("https://{host}/"), None, None);
+                    rules::names(&rules, RuleField::Site, &stand_in)
+                        || rules::names(&rules, RuleField::Link, &stand_in)
+                }
+            });
+            if deleted > 0 {
+                debug_log::write(
+                    Area::App,
+                    format_args!("Deleted {deleted} site icon(s) nothing refers to any more"),
+                );
             }
         }
-        debug_log::write(
-            Area::App,
-            format_args!(
-                "Deleted {} creator picture(s) nothing refers to any more",
-                removed.len()
-            ),
+    }
+
+    /// The hosts of every pending link, download, History item and watched source, and of every torrent's trackers:
+    /// the sites whose icons stay.
+    fn referenced_hosts(&self) -> HashSet<String> {
+        let connection = self.database.lock();
+        let texts = |query: &str| -> Vec<String> {
+            connection
+                .prepare(query)
+                .and_then(|mut statement| {
+                    statement
+                        .query_map([], |row| row.get::<_, Option<String>>(0))?
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .map(|texts| texts.into_iter().flatten().collect())
+                .unwrap_or_default()
+        };
+        let pages = [
+            "SELECT link FROM pending_links",
+            "SELECT json_extract(video, '$.url') FROM pending_links WHERE video IS NOT NULL",
+            "SELECT json_extract(video, '$.url') FROM queue_items",
+            "SELECT url FROM videos",
+            "SELECT url FROM watched_sources",
+        ]
+        .iter()
+        .flat_map(|query| texts(query));
+        let mut hosts: HashSet<String> = pages
+            .filter_map(|page| {
+                reqwest::Url::parse(&page)
+                    .ok()?
+                    .host_str()
+                    .map(str::to_ascii_lowercase)
+            })
+            .collect();
+        hosts.extend(
+            texts("SELECT value FROM torrents, json_each(torrents.trackers) WHERE trackers IS NOT NULL")
+                .iter()
+                .filter_map(|tracker| rules::tracker_site(tracker).map(str::to_ascii_lowercase)),
         );
-        self.changed();
+        hosts
     }
 
     /// Makes the folder and the database agree: a row whose file is gone is forgotten (the next read downloads it
@@ -641,6 +768,7 @@ mod tests {
             site: "patreon".to_owned(),
             id: id.to_owned(),
             name: Some("Sam's Art".to_owned()),
+            handle: Some(format!("handle{id}")),
             picture_url: Some(url.to_owned()),
             cover_url: None,
             post_id: post.map(str::to_owned),
@@ -841,6 +969,97 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM creator_posts", [], |row| row.get(0))
             .unwrap();
         assert_eq!(posts, 0);
+    }
+
+    fn rule(field: RuleField, value: &str) -> FolderRule {
+        FolderRule {
+            conditions: vec![crate::rules::RuleCondition {
+                field,
+                operator: crate::rules::RuleOperator::Is,
+                value: value.to_owned(),
+                case_sensitive: false,
+                join: crate::rules::ConditionJoin::All,
+            }],
+            ..crate::rules::catch_all_rule()
+        }
+    }
+
+    #[test]
+    fn a_rule_naming_a_creator_keeps_their_picture() {
+        let setup = setup(true);
+        setup
+            .pictures
+            .remember_now(&creator("1", "https://example.com/1.png", None));
+        setup
+            .pictures
+            .remember_now(&creator("2", "https://example.com/2.png", None));
+        // A rule by the handle keeps creator 1; creator 2 has nothing left.
+        setup
+            .pictures
+            .keep_for_rules(Box::new(|| vec![rule(RuleField::Uploader, "handle1")]));
+        setup.pictures.prune();
+        assert!(setup.pictures.file_of("patreon", "1").is_some());
+        assert_eq!(setup.pictures.file_of("patreon", "2"), None);
+        // Once the rule goes, so does the picture.
+        setup.pictures.keep_for_rules(Box::new(Vec::new));
+        setup.pictures.prune();
+        assert!(files_in(&setup.folder).is_empty());
+    }
+
+    #[test]
+    fn site_icons_stay_while_something_or_a_rule_is_on_their_site() {
+        let setup = setup(true);
+        let icons_folder = setup.folder.with_file_name("site-icons");
+        fs::create_dir_all(&icons_folder).unwrap();
+        for name in [
+            "www.mediafire.com.ico",
+            "mega.nz.png",
+            "www.youtube.com.png",
+            "tracker.example.org.png",
+            "gone.example.com.png",
+        ] {
+            fs::write(icons_folder.join(name), b"icon").unwrap();
+        }
+        {
+            let connection = setup.database.lock();
+            connection
+                .execute(
+                    "INSERT INTO pending_links (link, state, added_at) VALUES ('https://www.mediafire.com/file/x', 'ready', 0)",
+                    [],
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO torrents (name, state, added_at, trackers)
+                    VALUES ('t', 'ready', 0, '[\"udp://tracker.example.org:1337/announce\"]')",
+                    [],
+                )
+                .unwrap();
+        }
+        setup
+            .pictures
+            .prune_site_icons(Arc::new(SiteIcons::new(icons_folder.clone())));
+        setup
+            .pictures
+            .keep_for_rules(Box::new(|| vec![rule(RuleField::Site, "MEGA")]));
+        setup.pictures.prune();
+        assert_eq!(
+            files_in(&icons_folder),
+            vec![
+                "mega.nz.png",
+                "tracker.example.org.png",
+                "www.mediafire.com.ico"
+            ]
+        );
+        // The link removed and the rule gone, MediaFire's and MEGA's go too.
+        setup
+            .database
+            .lock()
+            .execute("DELETE FROM pending_links", [])
+            .unwrap();
+        setup.pictures.keep_for_rules(Box::new(Vec::new));
+        setup.pictures.prune();
+        assert_eq!(files_in(&icons_folder), vec!["tracker.example.org.png"]);
     }
 
     #[test]

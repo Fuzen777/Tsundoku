@@ -60,6 +60,7 @@ import type { MenuItem } from "./Menu"
 import { ProgressBar } from "./ProgressBar"
 import type { RowOpening } from "./QueueRow"
 import { StatusMessage } from "./StatusMessage"
+import { SiteIcon } from "./SiteIcon"
 
 const text = strings.tiles
 
@@ -201,6 +202,7 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
       title={video.title}
       thumbnailUrl={video.thumbnailUrl}
       fallbackIcon={isPost ? Images : Film}
+      siteIcon={<SiteIcon page={video.url} site={video.siteName} />}
       shape={isPost ? 4 / 5 : 16 / 9}
       hint={hint}
       ariaLabel={joinDetails([video.title, status])}

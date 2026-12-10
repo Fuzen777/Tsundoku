@@ -186,6 +186,25 @@ impl SiteIcons {
         let _ = write_atomically(&path, &icon.bytes);
     }
 
+    /// Deletes the icons of the sites `keep` doesn't keep (`creator_pictures::CreatorPictures::prune`), and answers how
+    /// many. A site whose icon is deleted reads it again the next time it shows.
+    pub fn prune(&self, keep: &dyn Fn(&str) -> bool) -> usize {
+        let Ok(entries) = fs::read_dir(&self.folder) else {
+            return 0;
+        };
+        let mut deleted = 0;
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let host = name
+                .rsplit_once('.')
+                .map_or(name.as_str(), |(host, _)| host);
+            if !keep(host) && fs::remove_file(entry.path()).is_ok() {
+                deleted += 1;
+            }
+        }
+        deleted
+    }
+
     fn missing(&self) -> MutexGuard<'_, HashMap<String, Instant>> {
         self.missing
             .lock()

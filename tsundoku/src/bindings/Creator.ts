@@ -17,6 +17,11 @@ id: string,
  */
 name: string | null, 
 /**
+ * Their handle, as in their page's address (Patreon's `patreon.com/<handle>`, Fanbox's creator ID): what a
+ * rule's Uploader condition may name them by, besides their name.
+ */
+handle?: string, 
+/**
  * Their picture's address on the site.
  */
 pictureUrl?: string, 

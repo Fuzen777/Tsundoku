@@ -312,6 +312,10 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (site, video_id)
     );
     ALTER TABLE pending_links ADD COLUMN creator TEXT;",
+    // 35: a creator's name and handle as last read (creator_pictures.rs), so a rule's Uploader condition naming them
+    // keeps their picture with nothing of theirs in Pending or the History.
+    "ALTER TABLE creator_pictures ADD COLUMN name TEXT;
+    ALTER TABLE creator_pictures ADD COLUMN handle TEXT;",
 ];
 
 pub struct Database {

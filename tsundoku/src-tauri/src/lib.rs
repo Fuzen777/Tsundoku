@@ -201,7 +201,8 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     let creator_pictures_folder = paths.creator_pictures_folder();
     let torrent_accounts_folder = paths.accounts_folder();
     // Sites' icons, for the `siteicon` protocol.
-    app.manage(Arc::new(SiteIcons::new(paths.site_icons_folder())));
+    let site_icons = Arc::new(SiteIcons::new(paths.site_icons_folder()));
+    app.manage(Arc::clone(&site_icons));
     let tools = Arc::new(ToolManager::new(
         paths,
         Arc::clone(&settings),
@@ -228,6 +229,10 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         }),
     );
     creator_pictures::start(Arc::clone(&creator_pictures));
+    // A creator's picture or a site's icon also stays while a rule names it.
+    let rules_for_pictures = Arc::clone(&rules);
+    creator_pictures.keep_for_rules(Box::new(move || rules_for_pictures.list()));
+    creator_pictures.prune_site_icons(site_icons);
     creator_pictures.start();
     app.manage(history::CreatorPicturesFolder(creator_pictures_folder));
     // The taskbar's progress and the tray's tooltip, from the queue's changes.

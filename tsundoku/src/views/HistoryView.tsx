@@ -92,6 +92,8 @@ import { useDebouncedValue } from "../useDebouncedValue"
 import { useVirtualRows } from "../virtualRows"
 import { sourceLabels } from "../watchedSources"
 import { DOWNLOAD_KINDS } from "./rules/ruleLabels"
+import { SiteIcon } from "../components/SiteIcon"
+import { SiteThumbnail } from "../components/SiteThumbnail"
 
 const text = strings.history
 
@@ -755,6 +757,7 @@ function HistoryTile({
       thumbnailUrl={kept || video.thumbnailUrl}
       picture={creator && <ListingPicture listing={{ kind: "channel", thumbnailUrl: creator }} size="small" />}
       fallbackIcon={isPost ? Images : Film}
+      siteIcon={<SiteIcon page={video.url} site={video.siteName} />}
       shape={isPost ? 4 / 5 : 16 / 9}
       hint={hint}
       ariaLabel={joinDetails([video.title, details])}
@@ -882,6 +885,8 @@ const HistoryRow = memo(function HistoryRow({
         />
         {creator ? (
           <CreatorThumbnail url={creator} className="w-28" />
+        ) : !kept && !video.thumbnailUrl ? (
+          <SiteThumbnail page={video.url} site={video.siteName} className="w-28" />
         ) : (
           <Thumbnail
             key={`${video.thumbnailFile}|${video.thumbnailUrl}`}
