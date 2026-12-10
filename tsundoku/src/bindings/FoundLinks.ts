@@ -11,4 +11,9 @@ links: Array<string>,
 /**
  * Magnet links, for Torrents.
  */
-magnets: Array<string>, };
+magnets: Array<string>, 
+/**
+ * Web links to .torrent files, which Tsundoku fetches: those that are torrents go to Torrents, the others on with
+ * `links`.
+ */
+torrentFiles: Array<string>, };

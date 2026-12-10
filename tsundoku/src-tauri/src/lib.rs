@@ -569,6 +569,7 @@ pub fn run() {
             pending::save_adding_options,
             torrents::torrents,
             torrents::add_torrent_links,
+            torrents::add_torrent_web_links,
             torrents::add_torrent_file,
             torrents::remove_torrents,
             torrents::restore_removed_torrents,

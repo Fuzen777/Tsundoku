@@ -23,12 +23,12 @@ use tsundoku_core::debug_log::{self, Area};
 use tsundoku_core::downloads::{
     DownloadError, DownloadQueue, QueueItem, RunEvent, WholeQueueAction, notices,
 };
-use tsundoku_core::found_links;
+use tsundoku_core::found_links::{self, FoundLinks};
 use tsundoku_core::listing::ListingKind;
 use tsundoku_core::pending::{self, PendingLink, PendingLinks};
 use tsundoku_core::presets::PresetManager;
 use tsundoku_core::settings::{BackgroundSettings, ClipboardShortcut, SettingsStore};
-use tsundoku_core::torrents::Torrents;
+use tsundoku_core::torrents::{AddedTorrents, Torrents};
 
 use crate::focus_main_window;
 use crate::queue_status::QueueStatus;
@@ -96,13 +96,34 @@ mod text {
         downloads until you go on.";
     pub const ADDED_TO_PENDING: &str = "Added to Pending";
     pub const ADDED_TO_TORRENTS: &str = "Added to Torrents";
-    pub const ALREADY_IN_TORRENTS: &str = "The torrent on the clipboard is in Torrents already.";
+
+    pub fn already_in_torrents(from_browser: bool) -> &'static str {
+        if from_browser {
+            "The torrent your browser sent is in Torrents already."
+        } else {
+            "The torrent on the clipboard is in Torrents already."
+        }
+    }
 
     pub fn magnets_added(count: u32) -> String {
         if count == 1 {
             "A magnet link from the clipboard.".to_owned()
         } else {
             format!("{count} magnet links from the clipboard.")
+        }
+    }
+
+    /// Torrents added from web links to .torrent files, with magnet links or not.
+    pub fn torrents_added(count: u32, from_browser: bool) -> String {
+        let from = if from_browser {
+            "your browser"
+        } else {
+            "the clipboard"
+        };
+        if count == 1 {
+            format!("A torrent from {from}.")
+        } else {
+            format!("{count} torrents from {from}.")
         }
     }
 
@@ -264,8 +285,9 @@ fn add_sent_from_browser(app: &AppHandle, urls: &[Url]) {
         .flat_map(|url| pending::links_in_sent_link(url.as_str()))
         .collect();
     let app = app.clone();
-    // Off the main thread, as the shortcut's links are: saving them may wait for the pending links' lock.
-    thread::spawn(move || add_sent(&app, &links, true));
+    // Off the main thread, as the shortcut's links are: saving them may wait for the pending links' lock, and a link
+    // to a .torrent file is fetched.
+    thread::spawn(move || add_found(&app, FoundLinks::sorted(links, Vec::new()), true));
 }
 
 /// Settings → Running in the Background.
@@ -565,32 +587,68 @@ fn add_copied_links(app: &AppHandle) {
     let text = tsundoku_core::clipboard::copied_text().unwrap_or_default();
     #[cfg(not(windows))]
     let text = String::new();
-    let found = found_links::found_in_copy(&text);
-    if !found.magnets.is_empty() {
-        add_magnets(app, &found.magnets);
-        if found.links.is_empty() {
-            return;
-        }
-    }
-    add_sent(app, &found.links, false);
+    add_found(app, found_links::found_in_copy(&text), false);
 }
 
-/// Adds the magnet links the clipboard shortcut sent to the torrents, and says what came of it.
-fn add_magnets(app: &AppHandle, magnets: &[String]) {
-    debug_log::write(
-        Area::Adding,
-        format_args!("The clipboard shortcut sent {} magnet links", magnets.len()),
-    );
-    match app.state::<Arc<Torrents>>().add_sent(magnets) {
-        Ok(added) if added.added > 0 => announce(
-            app,
-            text::ADDED_TO_TORRENTS,
-            &text::magnets_added(added.added),
-        ),
-        Ok(_) => announce(app, text::NOTHING_TO_ADD, text::ALREADY_IN_TORRENTS),
-        // Saving failed; the Torrents view shows nothing new, and pasting there tells why.
-        Err(_) => {}
+/// Adds links sent from outside the window, the clipboard shortcut's or a browser's: magnet links to the torrents, web
+/// links to .torrent files fetched for them too, and the other web links (with those that weren't torrents) to the
+/// pending links. Each says what came of it.
+fn add_found(app: &AppHandle, found: FoundLinks, from_browser: bool) {
+    let had_torrents = !found.magnets.is_empty() || !found.torrent_files.is_empty();
+    let mut links = found.links;
+    let torrents = app.state::<Arc<Torrents>>();
+    let mut added = AddedTorrents::default();
+    if !found.magnets.is_empty() {
+        debug_log::write(
+            Area::Adding,
+            format_args!(
+                "The clipboard shortcut sent {} magnet links",
+                found.magnets.len()
+            ),
+        );
+        // Saving failed: the Torrents view shows nothing new, and pasting there tells why.
+        if let Ok(outcome) = torrents.add_sent(&found.magnets) {
+            added = outcome;
+        }
     }
+    let magnets_added = added.added;
+    if !found.torrent_files.is_empty() {
+        debug_log::write(
+            Area::Adding,
+            format_args!(
+                "{} sent {} links to .torrent files",
+                if from_browser {
+                    "A browser"
+                } else {
+                    "The clipboard shortcut"
+                },
+                found.torrent_files.len()
+            ),
+        );
+        if let Ok(fetched) = torrents.add_sent_web_links(&found.torrent_files) {
+            added.added += fetched.torrents.added;
+            added.already_here += fetched.torrents.already_here;
+            links.extend(fetched.links);
+        }
+    }
+    if added.added > 0 {
+        let body = if added.added == magnets_added {
+            text::magnets_added(added.added)
+        } else {
+            text::torrents_added(added.added, from_browser)
+        };
+        announce(app, text::ADDED_TO_TORRENTS, &body);
+    } else if added.already_here > 0 {
+        announce(
+            app,
+            text::NOTHING_TO_ADD,
+            text::already_in_torrents(from_browser),
+        );
+    }
+    if links.is_empty() && had_torrents {
+        return;
+    }
+    add_sent(app, &links, from_browser);
 }
 
 /// Adds links sent from outside the window, the clipboard shortcut's or a browser's, and says what came of it.

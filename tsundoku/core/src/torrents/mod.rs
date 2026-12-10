@@ -26,6 +26,7 @@ mod network;
 mod proxy;
 mod seeding;
 mod store;
+pub mod web_links;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -51,6 +52,7 @@ pub use self::network::{
 };
 pub use self::seeding::SeedingTarget;
 use self::store::TorrentStore;
+use self::web_links::FetchLimits;
 use crate::cancel::CancelToken;
 use crate::change_notices::{self, ChangeNotices};
 use crate::database::Database;
@@ -191,6 +193,27 @@ pub struct AddedTorrents {
     pub added: u32,
     /// Torrents here already by the same info hash, whether added by a magnet link or a file, left as they were.
     pub already_here: u32,
+}
+
+impl AddedTorrents {
+    /// Two outcomes of adding torrents, together.
+    fn and(self, other: Self) -> Self {
+        Self {
+            added: self.added + other.added,
+            already_here: self.already_here + other.already_here,
+        }
+    }
+}
+
+/// What fetching web links to .torrent files did (`web_links`): the torrents added, and the links that turned out
+/// not to be torrents, which go on as the web links they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FetchedTorrentLinks {
+    pub torrents: AddedTorrents,
+    /// The links that weren't torrents, in their order.
+    pub links: Vec<String>,
 }
 
 /// Told when the torrents change, to pass them on to the UI.
@@ -539,10 +562,87 @@ impl Torrents {
     /// Adds a .torrent file dropped on the window, read from its bytes without the network: ready at once, its
     /// metadata kept. A file that isn't a torrent stays, under its name, to say so.
     pub fn add_file(&self, name: &str, bytes: &[u8]) -> Result<AddedTorrents, DownloadError> {
-        let read = self.engine.read_file(bytes);
+        self.add_read(name, self.engine.read_file(bytes), Origin::File, None)
+    }
+
+    /// Fetches web links to .torrent files pasted, typed or dropped in the window (`web_links`): each that's a
+    /// torrent is added as a dropped .torrent file is, and the others are answered, to go on as the web links they
+    /// are.
+    pub fn add_web_links(&self, links: &[String]) -> Result<FetchedTorrentLinks, DownloadError> {
+        self.fetch_and_add(links, Origin::File, FetchLimits::default())
+    }
+
+    /// Fetches web links to .torrent files copied in another app (the clipboard watcher), as `add_web_links` does;
+    /// each torrent is then announced and started as a copied magnet link is once read.
+    pub fn catch_web_links(&self, links: &[String]) -> Result<FetchedTorrentLinks, DownloadError> {
+        self.fetch_and_add(links, Origin::Copied, FetchLimits::default())
+    }
+
+    /// Fetches web links to .torrent files sent from outside the window (the clipboard shortcut, a page a browser
+    /// sent), as `add_web_links` does; each torrent then starts as a magnet link the shortcut sent does.
+    pub fn add_sent_web_links(
+        &self,
+        links: &[String],
+    ) -> Result<FetchedTorrentLinks, DownloadError> {
+        self.fetch_and_add(links, Origin::Sent, FetchLimits::default())
+    }
+
+    /// Fetches each link in turn, adding those that are torrents; a link that answers anything else, or nothing in
+    /// time, goes on as a web link.
+    fn fetch_and_add(
+        &self,
+        links: &[String],
+        origin: Origin,
+        limits: FetchLimits,
+    ) -> Result<FetchedTorrentLinks, DownloadError> {
+        let mut fetched = FetchedTorrentLinks::default();
+        for link in links {
+            let read = web_links::fetch(link, limits)
+                .map_err(|why| why.to_string())
+                .and_then(|file| match self.engine.read_file(&file.bytes) {
+                    Ok(contents) => Ok((file.name, contents)),
+                    Err(problem) => Err(format!("not a torrent: {problem}")),
+                });
+            match read {
+                Ok((name, contents)) => {
+                    let added = self.add_read(&name, Ok(contents), origin, Some(link))?;
+                    fetched.torrents = fetched.torrents.and(added);
+                }
+                Err(why) => {
+                    debug_log::write(
+                        Area::Torrents,
+                        format_args!(
+                            "{link} {}, goes on as a web link: {why}",
+                            origin.described()
+                        ),
+                    );
+                    fetched.links.push(link.clone());
+                }
+            }
+        }
+        Ok(fetched)
+    }
+
+    /// Adds a .torrent file read (or not) from its bytes: ready at once, its metadata kept, then started and announced
+    /// as a magnet link from the same place is once read. A file that isn't a torrent stays, under its name, to say
+    /// so. `from` is the web link it was fetched from, for the debug log.
+    fn add_read(
+        &self,
+        name: &str,
+        read: Result<TorrentContents, TorrentError>,
+        origin: Origin,
+        from: Option<&str>,
+    ) -> Result<AddedTorrents, DownloadError> {
+        let how = match from {
+            Some(link) => format!("fetched from {link}, {}", origin.described()),
+            None => origin.described().to_owned(),
+        };
+        let id;
+        let mut announce = None;
+        let mut start_now = false;
         {
             let mut state = lock(&self.state);
-            let mut entry = Entry::new(Origin::File, seconds_since_epoch());
+            let mut entry = Entry::new(origin, seconds_since_epoch());
             match read {
                 Ok(contents) => {
                     if state.entries.iter().any(|entry| {
@@ -551,7 +651,7 @@ impl Torrents {
                         debug_log::write(
                             Area::Torrents,
                             format_args!(
-                                "{name} dropped, left out: {} is here already",
+                                "{name} {how}, left out: {} is here already",
                                 contents.id()
                             ),
                         );
@@ -573,6 +673,10 @@ impl Torrents {
                     entry.state = TorrentState::Ready;
                     entry.private = contents.private;
                     self.tick_left_out(&mut entry);
+                    start_now = self.starts_once_read(&entry);
+                    if origin == Origin::Copied {
+                        announce = Some(entry.clone());
+                    }
                 }
                 Err(problem) => {
                     if state
@@ -591,7 +695,7 @@ impl Torrents {
                 }
             }
             match self.store.insert(&entry) {
-                Ok(id) => entry.id = id,
+                Ok(new_id) => entry.id = new_id,
                 Err(error) => {
                     if let Some(hash) = entry.hash() {
                         self.store.forget_metadata(hash);
@@ -599,12 +703,14 @@ impl Torrents {
                     return Err(error);
                 }
             }
+            id = entry.id;
+            if let Some(announced) = announce.as_mut() {
+                announced.id = id;
+            }
             debug_log::write(
                 Area::Torrents,
                 format_args!(
-                    "#{} {name} {}: {}",
-                    entry.id,
-                    Origin::File.described(),
+                    "#{id} {name} {how}: {}",
                     match &entry.problem {
                         Some(problem) => format!("needs attention, {problem}"),
                         None => described_files(&entry),
@@ -614,6 +720,15 @@ impl Torrents {
             state.entries.push(entry);
         }
         self.notify();
+        if start_now && let Err(error) = self.start(id) {
+            debug_log::write(
+                Area::Torrents,
+                format_args!("#{id} couldn't start once added: {error}"),
+            );
+        }
+        if let Some(entry) = announce {
+            self.announce(entry);
+        }
         Ok(AddedTorrents {
             added: 1,
             already_here: 0,
@@ -1157,17 +1272,22 @@ impl Torrents {
             );
         }
         if let Some(entry) = announce {
-            self.listener.copied_magnet_read(&self.present(Shown {
-                entry,
-                reading_since: None,
-                progress: None,
-                hold: None,
-                unpacking: false,
-                unpack_problem: None,
-                files_changed: None,
-            }));
+            self.announce(entry);
         }
         true
+    }
+
+    /// Tells the listener a torrent copied in another app is in the list, to tell the user while the window is hidden.
+    fn announce(&self, entry: Entry) {
+        self.listener.copied_magnet_read(&self.present(Shown {
+            entry,
+            reading_since: None,
+            progress: None,
+            hold: None,
+            unpacking: false,
+            unpack_problem: None,
+            files_changed: None,
+        }));
     }
 
     fn present(&self, shown: Shown) -> Torrent {

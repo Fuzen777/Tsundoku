@@ -25,6 +25,7 @@ import type { DetectedTool } from "./bindings/DetectedTool"
 import type { DownloadLog } from "./bindings/DownloadLog"
 import type { DownloadProgressEvent } from "./bindings/DownloadProgressEvent"
 import type { DownloadSettings } from "./bindings/DownloadSettings"
+import type { FetchedTorrentLinks } from "./bindings/FetchedTorrentLinks"
 import type { FirstRunChoices } from "./bindings/FirstRunChoices"
 import type { FirstRunOptions } from "./bindings/FirstRunOptions"
 import type { FolderRule } from "./bindings/FolderRule"
@@ -990,6 +991,13 @@ export function getTorrents(): Promise<Torrent[]> {
 export function addTorrentLinks(links: string[]): Promise<AddedTorrents> {
   if (!isTauri()) return outsideTauri()
   return invoke<AddedTorrents>("add_torrent_links", { links })
+}
+
+/** Fetches web links to .torrent files: those that are torrents are added as dropped .torrent files are, and the
+ * others are answered, to go on as web links. Rejects with a DownloadError. */
+export function addTorrentWebLinks(links: string[]): Promise<FetchedTorrentLinks> {
+  if (!isTauri()) return Promise.resolve(standIns.addTorrentWebLinks(links))
+  return invoke<FetchedTorrentLinks>("add_torrent_web_links", { links })
 }
 
 /** Adds a dropped .torrent file to the torrents, read by the core from its bytes without the network. Rejects with a

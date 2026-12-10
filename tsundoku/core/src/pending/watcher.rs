@@ -1,7 +1,9 @@
 //! The clipboard watcher: while Settings → Adding Links has it on, links copied in any app go to the pending links
-//! (`PendingLinks::catch`), and magnet links to the torrents (`Torrents::catch`). Only a copy that's nothing but links
-//! counts, so copying a paragraph or a message with a link in it doesn't. Direct links to a file (an image, a PDF) are
-//! left out, and so is whatever Tsundoku itself or a password manager copied (`Clipboard::text`).
+//! (`PendingLinks::catch`), magnet links to the torrents (`Torrents::catch`), and web links to .torrent files are
+//! fetched first (`Torrents::catch_web_links`), those that aren't torrents then going to the pending links. Only a
+//! copy that's nothing but links counts, so copying a paragraph or a message with a link in it doesn't. Direct links to
+//! a file (an image, a PDF) are left out, and so is whatever Tsundoku itself or a password manager copied
+//! (`Clipboard::text`).
 
 use std::sync::Weak;
 use std::thread;
@@ -36,7 +38,8 @@ pub trait Clipboard: Send {
 }
 
 /// Watches the clipboard on a thread of its own for as long as the pending links exist, catching copied links while
-/// the watcher is on: web links for the pending links, magnet links for the torrents.
+/// the watcher is on: web links for the pending links, magnet links for the torrents, and web links to .torrent files
+/// fetched on a thread of their own, so the next copy isn't missed meanwhile.
 pub fn watch_clipboard(
     mut clipboard: impl Clipboard + 'static,
     links: Weak<PendingLinks>,
@@ -56,9 +59,30 @@ pub fn watch_clipboard(
                 {
                     let _ = torrents.catch(&copied.magnets);
                 }
+                if !copied.torrent_files.is_empty() {
+                    catch_torrent_files(copied.torrent_files, links.clone(), torrents.clone());
+                }
             }
             drop(pending);
             thread::sleep(LOOK_EVERY);
+        }
+    });
+}
+
+/// Fetches copied web links to .torrent files: those that are torrents join the torrents, the others the pending links
+/// as copied web links.
+fn catch_torrent_files(files: Vec<String>, links: Weak<PendingLinks>, torrents: Weak<Torrents>) {
+    thread::spawn(move || {
+        let Some(fetched) = torrents
+            .upgrade()
+            .and_then(|torrents| torrents.catch_web_links(&files).ok())
+        else {
+            return;
+        };
+        if !fetched.links.is_empty()
+            && let Some(pending) = links.upgrade()
+        {
+            let _ = pending.catch(&fetched.links);
         }
     });
 }
@@ -97,8 +121,8 @@ impl Watcher {
 }
 
 /// The links in a copy that's nothing but links (one, or several separated by spaces or lines), each once: web links
-/// without direct links to a file, and magnet links. A copy holding anything else, such as a sentence with a link in
-/// it, gives none.
+/// without direct links to a file, magnet links, and web links to .torrent files. A copy holding anything else, such
+/// as a sentence with a link in it, gives none.
 pub fn copied_links(text: &str) -> FoundLinks {
     let mut found = FoundLinks::default();
     let mut torrents: Vec<String> = Vec::new();
@@ -123,7 +147,7 @@ pub fn copied_links(text: &str) -> FoundLinks {
             found.links.push(link);
         }
     }
-    found
+    FoundLinks::sorted(found.links, found.magnets)
 }
 
 /// Writes in the debug log what a copy holding links had left out: all of it, when it holds anything besides links
@@ -234,6 +258,7 @@ mod tests {
         FoundLinks {
             links: links.iter().map(|link| (*link).to_owned()).collect(),
             magnets: Vec::new(),
+            torrent_files: Vec::new(),
         }
     }
     const VIDEO: &str = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
@@ -264,6 +289,19 @@ mod tests {
             copied_links(&format!("The ISO: {magnet}")).is_empty(),
             "not in a sentence"
         );
+    }
+
+    #[test]
+    fn takes_links_to_torrent_files_apart() {
+        let file =
+            "https://releases.ubuntu.com/26.04.1/ubuntu-26.04.1-live-server-amd64.iso.torrent";
+        let copied = copied_links(&format!(
+            "{file}
+{POST}"
+        ));
+        assert_eq!(copied.links, [POST]);
+        assert_eq!(copied.torrent_files, [file]);
+        assert!(copied_links(&format!("Here: {file}")).is_empty());
     }
 
     #[test]

@@ -8,8 +8,8 @@ use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::pending::files::{self, LinkFileKind};
 use tsundoku_core::settings::TorrentOptions;
 use tsundoku_core::torrents::{
-    AddedTorrents, NetworkStatus, Torrent, TorrentDetails, TorrentListener, TorrentProgress,
-    Torrents,
+    AddedTorrents, FetchedTorrentLinks, NetworkStatus, Torrent, TorrentDetails, TorrentListener,
+    TorrentProgress, Torrents,
 };
 
 use crate::background;
@@ -68,6 +68,17 @@ pub fn add_torrent_links(
     links: Vec<String>,
 ) -> Result<AddedTorrents, DownloadError> {
     torrents.add_magnets(&links)
+}
+
+/// Fetches web links to .torrent files pasted, typed or dropped in the window, off the window's thread: those that are
+/// torrents are added as dropped .torrent files are, and the others answered, to go on as the web links they are.
+#[tauri::command]
+pub async fn add_torrent_web_links(
+    torrents: TorrentList<'_>,
+    links: Vec<String>,
+) -> Result<FetchedTorrentLinks, DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || torrents.add_web_links(&links)).await
 }
 
 /// Adds a .torrent file dropped on the window: its bytes as the request's body, its name in

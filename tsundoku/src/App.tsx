@@ -5,6 +5,7 @@ import {
   addPendingLinks,
   addPendingLinksFromFiles,
   addTorrentLinks,
+  addTorrentWebLinks,
   clipboardText,
   confirmWithUser,
   linksInCopy,
@@ -14,6 +15,7 @@ import {
   showMainWindow,
 } from "./api"
 import type { AddedTorrents } from "./bindings/AddedTorrents"
+import type { FoundLinks } from "./bindings/FoundLinks"
 import type { ListingKind } from "./bindings/ListingKind"
 import { ChaptersContext, type ChapterTarget, type ShownChapters } from "./chapters"
 import { AddBar, type AddBarHandle } from "./components/AddBar"
@@ -59,7 +61,7 @@ import { useAppShortcuts, useWindowPaste } from "./shortcuts"
 import { useSidebarFold } from "./sidebarFold"
 import { strings } from "./strings"
 import { keptPicker } from "./keptPickers"
-import { addedMessage } from "./torrents"
+import { addedMessage, addedTogether, NOTHING_ADDED } from "./torrents"
 import { DetailsDockContext } from "./tileRows"
 import { OfferToastContext, useToasts } from "./undo"
 import { type Drop, useLinkDrop, usePreview } from "./usePreview"
@@ -278,31 +280,50 @@ export function App() {
     },
     [offerToast, setView],
   )
-  // Magnet links go to the torrents, which read their file lists at once.
-  const addMagnets = useCallback(
-    async (magnets: string[]) => {
-      if (magnets.length === 0) return
-      try {
-        announceTorrents(await addTorrentLinks(magnets))
-      } catch (error) {
-        setAddError(describeDownloadError(error))
+  // Magnet links go to the torrents, which read their file lists at once, and web links to .torrent files are fetched
+  // first: those that are torrents join them, and the others go on as the web links they are. One toast says what
+  // was added, with what `before` added (a drop's .torrent files). Answers the web links left, in order.
+  const takeTorrents = useCallback(
+    async ({ links, magnets, torrentFiles }: FoundLinks, before: AddedTorrents = NOTHING_ADDED) => {
+      let added = before
+      let left = links
+      if (magnets.length > 0) {
+        try {
+          added = addedTogether(added, await addTorrentLinks(magnets))
+        } catch (error) {
+          setAddError(describeDownloadError(error))
+        }
       }
+      if (torrentFiles.length > 0) {
+        setPasteNote({ text: strings.addBar.fetchingTorrentFiles(torrentFiles.length) })
+        try {
+          const fetched = await addTorrentWebLinks(torrentFiles)
+          added = addedTogether(added, fetched.torrents)
+          left = [...links, ...fetched.links]
+        } catch (error) {
+          setAddError(describeDownloadError(error))
+        } finally {
+          setPasteNote(null)
+        }
+      }
+      announceTorrents(added)
+      return left
     },
     [announceTorrents],
   )
   // Text typed in the add bar's field, or dropped, with one link in it is previewed, and so is text with none, for
-  // the card to say why. Several links go to Pending, and magnet links to the torrents.
+  // the card to say why. Several links go to Pending, and torrents to the torrents.
   const addText = useCallback(
     async (text: string) => {
       setAddError(null)
       setPasteNote(null)
-      const { links, magnets } = await linksInText(text)
-      await addMagnets(magnets)
-      if (links.length === 0 && magnets.length > 0) setLink("")
+      const found = await linksInText(text)
+      const links = await takeTorrents(found)
+      if (links.length === 0 && (found.magnets.length > 0 || found.torrentFiles.length > 0)) setLink("")
       else if (links.length < 2) showLink(links[0] ?? text.trim())
       else await addToPending(links)
     },
-    [showLink, addToPending, addMagnets],
+    [showLink, addToPending, takeTorrents],
   )
   // What was copied, added without being seen first (Paste Link, Ctrl+V outside a text field): one link is
   // previewed and several go to Pending, as above, but only links written out count among several words, and a copy
@@ -310,17 +331,17 @@ export function App() {
   const addCopied = useCallback(
     async (text: string | null) => {
       setAddError(null)
-      const { links, magnets } = text ? await linksInCopy(text) : { links: [], magnets: [] }
-      if (links.length === 0 && magnets.length === 0) {
+      const found = text ? await linksInCopy(text) : null
+      if (!found || (found.links.length === 0 && found.magnets.length === 0 && found.torrentFiles.length === 0)) {
         setPasteNote({ text: strings.addBar.noLinkCopied })
         return
       }
       setPasteNote(null)
-      await addMagnets(magnets)
+      const links = await takeTorrents(found)
       if (links.length === 1) showLink(links[0])
       else if (links.length > 1) await addToPending(links)
     },
-    [showLink, addToPending, addMagnets],
+    [showLink, addToPending, takeTorrents],
   )
   const takeCopied = useCallback((text: string) => void addCopied(text), [addCopied])
   const pasteFromClipboard = useCallback(async () => addCopied(await clipboardText()), [addCopied])
@@ -333,15 +354,15 @@ export function App() {
     async (read: LinkFilesRead) => {
       setAddError(null)
       setFileProblems(read.problems)
-      // .torrent files were added as they were read; magnet links in files of links join them.
-      announceTorrents(read.torrents)
-      await addMagnets(read.magnets)
-      if (read.links.length === 0) return
+      // .torrent files were added as they were read; magnet links and links to .torrent files in files of links join
+      // them.
+      const links = await takeTorrents(read, read.torrents)
+      if (links.length === 0) return
       if (
-        read.links.length > ASK_BEFORE_ADDING_OVER &&
+        links.length > ASK_BEFORE_ADDING_OVER &&
         !(await confirmWithUser({
-          title: strings.addBar.files.manyTitle(read.links.length),
-          message: strings.addBar.files.manyMessage(read.sources, read.links.length, checkingTime(read.links.length)),
+          title: strings.addBar.files.manyTitle(links.length),
+          message: strings.addBar.files.manyMessage(read.sources, links.length, checkingTime(links.length)),
           confirmLabel: strings.addBar.files.addThem,
           cancelLabel: strings.dialogs.cancel,
         }))
@@ -349,7 +370,7 @@ export function App() {
         return
       }
       try {
-        await addPendingLinksFromFiles(read.links)
+        await addPendingLinksFromFiles(links)
         setLink("")
         closePreview()
         setShownView("pending")
@@ -357,7 +378,7 @@ export function App() {
         setAddError(describeDownloadError(error))
       }
     },
-    [closePreview, announceTorrents, addMagnets],
+    [closePreview, takeTorrents],
   )
   const addDrop = useCallback(
     async ({ text, files }: Drop) => {

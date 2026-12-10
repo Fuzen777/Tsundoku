@@ -24,6 +24,9 @@ export interface LinkFilesRead {
   links: string[]
   /** Every magnet link the files held, each once, in order: they go to the torrents. */
   magnets: string[]
+  /** Every web link to a .torrent file the files held, each once, in order: fetched for the torrents, those that
+   * aren't torrents then going on with `links`. */
+  torrentFiles: string[]
   /** What adding the dropped .torrent files did: they're added as they're read, without the network. */
   torrents: AddedTorrents
   /** How many files were of a kind Tsundoku reads, whether or not they held any links. */
@@ -68,7 +71,7 @@ export function readLinkFiles(files: readonly File[]): Promise<LinkFilesRead> {
             detail: describeDownloadError(error).message,
           } satisfies LinkFileError
         })
-        return { links: [], magnets: [], torrents }
+        return { links: [], magnets: [], torrentFiles: [], torrents }
       },
     })),
   )
@@ -86,6 +89,7 @@ export async function chooseLinkFiles(): Promise<LinkFilesRead | null> {
 async function readSources(files: readonly LinkSource[]): Promise<LinkFilesRead> {
   const links = new Set<string>()
   const magnets = new Set<string>()
+  const torrentFiles = new Set<string>()
   let torrents = NOTHING_ADDED
   const problems: ErrorDescription[] = []
   let readable = 0
@@ -95,9 +99,10 @@ async function readSources(files: readonly LinkSource[]): Promise<LinkFilesRead>
       const read = await file.read()
       for (const link of read.links) links.add(link)
       for (const magnet of read.magnets) magnets.add(magnet)
+      for (const link of read.torrentFiles) torrentFiles.add(link)
       if (read.torrents) torrents = addedTogether(torrents, read.torrents)
       readable += 1
-      if (read.links.length > 0 || read.magnets.length > 0) sources.push(file.name)
+      if (read.links.length > 0 || read.magnets.length > 0 || read.torrentFiles.length > 0) sources.push(file.name)
     } catch (error) {
       if ((error as Partial<LinkFileError> | null)?.kind !== "unsupportedType") readable += 1
       const problem = describeLinkFileError(error, file.name)
@@ -106,5 +111,13 @@ async function readSources(files: readonly LinkSource[]): Promise<LinkFilesRead>
       else if (problem.detail) same.detail = same.detail ? `${same.detail}, ${problem.detail}` : problem.detail
     }
   }
-  return { links: [...links], magnets: [...magnets], torrents, readable, sources, problems }
+  return {
+    links: [...links],
+    magnets: [...magnets],
+    torrentFiles: [...torrentFiles],
+    torrents,
+    readable,
+    sources,
+    problems,
+  }
 }

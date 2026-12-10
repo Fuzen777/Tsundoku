@@ -530,6 +530,23 @@ pub(crate) fn tsundoku_client() -> Result<Client, PreviewError> {
     built(Client::builder(), HONEST_AGENT)
 }
 
+/// A client saying it's Tsundoku, for a web link to a .torrent file (`torrents::web_links`): it gives up after
+/// `timeout` in all, from asking to the last byte, and follows `redirects` at most.
+pub(crate) fn torrent_file_client(
+    timeout: Duration,
+    redirects: usize,
+) -> Result<Client, PreviewError> {
+    Client::builder()
+        .redirect(reqwest::redirect::Policy::limited(redirects))
+        .user_agent(HONEST_AGENT)
+        .connect_timeout(timeout.min(CONNECT_TIMEOUT))
+        .timeout(timeout)
+        .build()
+        .map_err(|error| PreviewError::Failed {
+            detail: error.to_string(),
+        })
+}
+
 /// A host's client, answering redirects instead of following them: for a short link, whose redirect names what it
 /// leads to.
 pub(crate) fn client_without_redirects(host: Host) -> Result<Client, PreviewError> {

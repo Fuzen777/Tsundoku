@@ -192,6 +192,9 @@ export const strings = {
     /** The same, when every one of them was there already. */
     inTorrentsAlready: (count: number) =>
       count === 1 ? "That torrent is in Torrents already" : "Those torrents are in Torrents already",
+    /** Under Paste Link while web links to .torrent files are fetched, before they're added. */
+    fetchingTorrentFiles: (count: number) =>
+      count === 1 ? "Fetching the .torrent file…" : `Fetching ${count} .torrent files…`,
     openTorrents: "Open Torrents",
     /** Beside Paste Link: opens a field under it to type or edit a link. */
     typeLink: "Type a Link",
@@ -220,7 +223,7 @@ export const strings = {
   },
   torrents: {
     emptyTitle: "No Torrents",
-    emptyBody: "Paste a magnet link or drop a .torrent file, and its files show here.",
+    emptyBody: "Paste a magnet link or a link to a .torrent file, or drop a .torrent file, and its files show here.",
     /** A magnet link without a name of its own, by the start of its info hash. */
     magnetLink: (hashStart: string) => `Magnet Link ${hashStart}`,
     /** A magnet link waiting for a turn to have its file list read (4 are read at once). */

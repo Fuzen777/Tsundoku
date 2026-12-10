@@ -90,16 +90,10 @@ pub fn found_in_file(name: &str, bytes: &[u8]) -> Result<FoundLinks, LinkFileErr
     let kind = check(name, bytes.len() as u64)?;
     let text = decode(bytes);
     let found = match kind {
-        LinkFileKind::Text => FoundLinks {
-            links: text_links(&text),
-            magnets: magnets_in(&text),
-        },
+        LinkFileKind::Text => FoundLinks::sorted(text_links(&text), magnets_in(&text)),
         LinkFileKind::Bookmarks => {
             let hrefs = anchor_hrefs(&text);
-            FoundLinks {
-                links: web_links_among(&hrefs),
-                magnets: magnets_in(&hrefs.join("\n")),
-            }
+            FoundLinks::sorted(web_links_among(&hrefs), magnets_in(&hrefs.join("\n")))
         }
         LinkFileKind::Shortcut => shortcut_links(&text),
         LinkFileKind::Torrent => {
@@ -111,9 +105,10 @@ pub fn found_in_file(name: &str, bytes: &[u8]) -> Result<FoundLinks, LinkFileErr
     debug_log::write(
         Area::Adding,
         format_args!(
-            "{} links and {} magnet links found in the file {name}",
+            "{} links, {} magnet links and {} links to .torrent files found in the file {name}",
             found.links.len(),
-            found.magnets.len()
+            found.magnets.len(),
+            found.torrent_files.len()
         ),
     );
     if found.is_empty() {
@@ -347,18 +342,18 @@ fn shortcut_links(text: &str) -> FoundLinks {
         };
         if in_shortcut && key.trim().eq_ignore_ascii_case("URL") {
             let value = value.trim();
-            return FoundLinks {
-                links: if is_web_link(value) {
+            return FoundLinks::sorted(
+                if is_web_link(value) {
                     links_in(value)
                 } else {
                     Vec::new()
                 },
-                magnets: if is_magnet(value) {
+                if is_magnet(value) {
                     vec![value.to_owned()]
                 } else {
                     Vec::new()
                 },
-            };
+            );
         }
     }
     FoundLinks::default()
@@ -539,6 +534,32 @@ mod tests {
         let found = found_in_file("Ubuntu.url", shortcut.as_bytes()).unwrap();
         assert!(found.links.is_empty());
         assert_eq!(found.magnets, [magnet]);
+    }
+
+    #[test]
+    fn sets_links_to_torrent_files_apart() {
+        let file = "https://example.com/files/Holiday.torrent";
+        let text = format!("{file}\nhttps://youtu.be/jNQXAC9IVRw\n");
+        let found = found_in_file("notes.txt", text.as_bytes()).unwrap();
+        assert_eq!(found.links, ["https://youtu.be/jNQXAC9IVRw"]);
+        assert_eq!(found.torrent_files, [file]);
+
+        let html = format!("<DL><DT><A HREF=\"{file}\">Holiday</A></DL>");
+        let found = found_in_file("bookmarks.html", html.as_bytes()).unwrap();
+        assert!(found.links.is_empty());
+        assert_eq!(
+            found.torrent_files,
+            [file],
+            "a file of nothing else isn't empty"
+        );
+
+        let shortcut = format!("[InternetShortcut]\r\nURL={file}\r\n");
+        assert_eq!(
+            found_in_file("Holiday.url", shortcut.as_bytes())
+                .unwrap()
+                .torrent_files,
+            [file]
+        );
     }
 
     #[test]

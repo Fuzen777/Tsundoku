@@ -875,6 +875,141 @@ fn a_copied_link_is_read_by_itself_and_announced() {
     });
 }
 
+/// A server on this PC answering web links to .torrent files: `/holiday.torrent` with a torrent the fake engine knows
+/// (and `/moved.torrent` redirected there), `/page.torrent` with a page, `/huge.torrent` with more than the test's
+/// limit, `/slow.torrent` too late, anything else not at all (404).
+fn torrent_file_server(torrent: Vec<u8>) -> crate::hosts::test_server::TestServer {
+    use crate::hosts::test_server::{Reply, TestServer};
+    TestServer::start(move |request| match request.path.as_str() {
+        "/holiday.torrent" => Reply::new(200, torrent.clone()),
+        "/moved.torrent" => Reply::new(301, "").with("Location", "/holiday.torrent"),
+        "/page.torrent" => Reply::new(200, "<html>Sign in to download</html>"),
+        "/huge.torrent" => Reply::new(200, vec![b'd'; 4096]),
+        "/slow.torrent" => {
+            thread::sleep(Duration::from_secs(2));
+            Reply::new(200, torrent.clone())
+        }
+        _ => Reply::new(404, "Not found"),
+    })
+}
+
+/// What the tests let a fetch take.
+fn test_limits() -> FetchLimits {
+    FetchLimits {
+        timeout: Duration::from_millis(500),
+        most_bytes: 1024,
+    }
+}
+
+#[test]
+fn a_web_link_to_a_torrent_file_is_added_as_a_dropped_file() {
+    let test = Test::new();
+    let torrent = test.engine.torrent_file(holiday(Some(UBUNTU), None));
+    let server = torrent_file_server(torrent.clone());
+    let dead = {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        format!("http://127.0.0.1:{port}/dead.torrent")
+    };
+    let links = [
+        server.url("/moved.torrent"),
+        server.url("/page.torrent"),
+        server.url("/missing.torrent"),
+        server.url("/huge.torrent"),
+        server.url("/slow.torrent"),
+        dead,
+    ];
+    let fetched = test
+        .torrents
+        .fetch_and_add(&links, Origin::File, test_limits())
+        .unwrap();
+    assert_eq!(
+        fetched.torrents,
+        AddedTorrents {
+            added: 1,
+            already_here: 0
+        }
+    );
+    assert_eq!(
+        fetched.links,
+        links[1..],
+        "a page, a 404, an answer too large, one too late and a dead host go on as web links, in order"
+    );
+    let added = test.only();
+    assert_eq!(added.state, TorrentState::Ready);
+    assert_eq!(added.info_hash.as_deref(), Some(UBUNTU));
+    assert_eq!(added.link, None, "as a dropped file");
+    assert!(!added.copied);
+    assert_eq!(test.metadata_files(), [format!("{UBUNTU}.torrent")]);
+    assert!(lock(&test.listener.announced).is_empty());
+
+    // The same torrent again, by its link or another.
+    let again = test
+        .torrents
+        .fetch_and_add(
+            &[server.url("/holiday.torrent")],
+            Origin::File,
+            test_limits(),
+        )
+        .unwrap();
+    assert_eq!(
+        again,
+        FetchedTorrentLinks {
+            torrents: AddedTorrents {
+                added: 0,
+                already_here: 1
+            },
+            links: Vec::new(),
+        }
+    );
+    assert_eq!(test.torrents.list().len(), 1);
+}
+
+#[test]
+fn a_copied_web_link_to_a_torrent_file_is_announced_and_started_as_a_copied_magnet_link() {
+    let test = Test::new();
+    test.settings
+        .update(|settings| settings.adding.download_right_away = true)
+        .unwrap();
+    let torrent = test.engine.torrent_file(holiday(Some(UBUNTU), None));
+    let server = torrent_file_server(torrent);
+    let fetched = test
+        .torrents
+        .fetch_and_add(
+            &[server.url("/holiday.torrent")],
+            Origin::Copied,
+            test_limits(),
+        )
+        .unwrap();
+    assert_eq!(fetched.torrents.added, 1);
+    let torrent = test.only();
+    assert!(torrent.copied);
+    assert_eq!(lock(&test.listener.announced).as_slice(), ["Holiday"]);
+    test.wait_for_state(torrent.id, TorrentState::Downloading);
+
+    // Pasted, it waits to be started.
+    let pasted = test.engine.torrent_file(holiday(Some(&hash(1)), None));
+    let server = torrent_file_server(pasted);
+    test.torrents
+        .fetch_and_add(
+            &[server.url("/holiday.torrent")],
+            Origin::File,
+            test_limits(),
+        )
+        .unwrap();
+    let pasted = test
+        .torrents
+        .list()
+        .into_iter()
+        .find(|torrent| torrent.info_hash.as_deref() == Some(hash(1).as_str()))
+        .unwrap();
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(test.state_of(pasted.id), TorrentState::Ready);
+}
+
 /// A rule as `the_folder_follows_the_rules` makes one: a site condition and a folder.
 fn the_folder_rule() -> FolderRule {
     FolderRule {

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.66 · 2026-12-10
+
+### Added
+
+- **Web links to .torrent files**: a link whose address ends in .torrent, pasted, typed, dropped, in a dropped file of links, copied while Watch Clipboard is on, or sent by the Clipboard Shortcut or the browser bookmark, is fetched by Tsundoku itself and, when it's a torrent, added to Torrents as a dropped .torrent file is, never to Pending or the preview card. Copied or sent, it's announced and starts as a copied magnet link does. "Fetching the .torrent file…" shows under Paste Link meanwhile. A link that turns out not to be a torrent goes on as any web link, with no error. A link that serves a torrent without saying so in its address, or that needs your browser's sign-in (a private tracker's), stays a web link.
+
 ## 0.2.65 · 2026-12-10
 
 ### Added

@@ -12,6 +12,7 @@ import type { Destination } from "./bindings/Destination"
 import type { DetectedTool } from "./bindings/DetectedTool"
 import type { DownloadLog } from "./bindings/DownloadLog"
 import type { DownloadSettings } from "./bindings/DownloadSettings"
+import type { FetchedTorrentLinks } from "./bindings/FetchedTorrentLinks"
 import type { FirstRunOptions } from "./bindings/FirstRunOptions"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { FoundLinks } from "./bindings/FoundLinks"
@@ -593,6 +594,12 @@ function pendingStandIn(id: number, link: string, fields: Partial<PendingLink> =
     listing: null,
     ...fields,
   }
+}
+
+/** Web links with those whose path ends in .torrent set apart, as the core sorts them. */
+function sortedLinks(links: string[], magnets: string[]): FoundLinks {
+  const isTorrentFile = (link: string) => /\.torrent$/i.test(link.split(/[?#]/)[0])
+  return { links: links.filter((link) => !isTorrentFile(link)), magnets, torrentFiles: links.filter(isTorrentFile) }
 }
 
 /** What api.ts returns when the UI runs in a plain browser, to check layouts without the app. */
@@ -1343,20 +1350,20 @@ export const standIns = {
     pending: { view: "list", size: 2, hideDownloaded: false },
     history: { view: "list", size: 2, hideDownloaded: false },
   } satisfies PickerLayouts,
-  /** Words that start with http:// or https://, each once (the core also takes links without them), and words that
-   * start with magnet:?. */
+  /** Words that start with http:// or https://, each once (the core also takes links without them), with those whose
+   * path ends in .torrent apart, and words that start with magnet:?. */
   linksInText(text: string): FoundLinks {
     const words = text.split(/\s+/)
     const links = words.filter((word) => /^https?:\/\//i.test(word))
     const magnets = words.filter((word) => /^magnet:\?/i.test(word))
-    return { links: [...new Set(links)], magnets: [...new Set(magnets)] }
+    return sortedLinks([...new Set(links)], [...new Set(magnets)])
   },
   /** The same words, or the text's one word when it has a dot in it, as the core takes "youtu.be/…". */
   linksInCopy(text: string): FoundLinks {
     const words = text.split(/\s+/).filter(Boolean)
     const [only] = words
     if (words.length === 1 && only.includes(".") && !only.includes("://") && !/^magnet:/i.test(only)) {
-      return { links: [`https://${only}`], magnets: [] }
+      return sortedLinks([`https://${only}`], [])
     }
     return standIns.linksInText(text)
   },
@@ -1375,7 +1382,11 @@ export const standIns = {
     const links = text.match(/https?:\/\/[^\s"'<>]+/gi) ?? []
     const magnets = text.match(/magnet:\?[^\s"'<>]+/gi) ?? []
     if (links.length === 0 && magnets.length === 0) throw { kind: "noLinks", name } satisfies LinkFileError
-    return { links: [...new Set(links)], magnets: [...new Set(magnets)] }
+    return sortedLinks([...new Set(links)], [...new Set(magnets)])
+  },
+  /** A browser can't fetch the files, so every link goes on as a web link. */
+  addTorrentWebLinks(links: string[]): FetchedTorrentLinks {
+    return { torrents: { added: 0, alreadyHere: 0 }, links }
   },
   /**
    * A downloaded video after a short wait; a post of images for an Instagram link; a post of files for a Gofile link

@@ -292,6 +292,10 @@ Decisions live on the [Open Decisions](https://claude.ai/artifact/A8Ewo1fPXDbs7C
 - [ ] If your VPN offers a SOCKS5 proxy, put its host, port, user name and password in Settings → Torrents → Proxy, then start a torrent → it downloads, and the lines under Port say "Peers and trackers are reached through the proxy at …" and "A torrent is connected to peers through the proxy."
 - [ ] Disconnect the VPN while it downloads → it stops getting peers and nothing comes until the VPN is back.
 
+**96. A link to a .torrent file copied** · 0.2.66 · Claude tried links to .torrent files pasted, dropped and sent through `tsundoku://` in a test copy on this PC (Ubuntu's from releases.ubuntu.com, and torrents and pages from a server on this PC), but couldn't copy to your clipboard
+- [ ] With Watch Clipboard on and Tsundoku's window hidden, copy `https://releases.ubuntu.com/26.04.1/ubuntu-26.04.1-live-server-amd64.iso.torrent` in Zen → a notification says "Added to Torrents" with `ubuntu-26.04.1-live-server-amd64.iso`, and it's in Torrents, Ready, without going through Pending. Remove it.
+- [ ] Copy it again and press the Clipboard Shortcut instead (Watch Clipboard off) → "Added to Torrents: A torrent from the clipboard." Remove it.
+
 ## Waiting and Retrying
 
 **70. 1fichier** · 0.1.114
