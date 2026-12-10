@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.94 · 2026-12-10
+
+### Changed
+
+- **Tracker Icons in Slots and Compact**: a torrent's tracker shows after its name in every layout, as in Rings: its site's icon and name in Slots, its icon in Compact, with the name when you point at it.
+
 ## 0.2.93 · 2026-12-10
 
 ### Added

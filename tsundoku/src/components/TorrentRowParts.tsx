@@ -295,9 +295,18 @@ export function TorrentRing({ torrent, progress }: TorrentPartProps) {
 
 /** A torrent's name, then in 12 px muted text what it holds, how many files and its first tracker with the site's
  * icon (Rings). */
-export function TorrentNameLine({ torrent, title }: { torrent: Torrent; title: string }) {
-  const kind = torrentKind(torrent)
-  const count = torrent.video?.files?.count ?? null
+export function TorrentNameLine({
+  torrent,
+  title,
+  details = "all",
+}: {
+  torrent: Torrent
+  title: string
+  /** After the name: what it holds, its file count and its tracker (Rings), or only its tracker (Slots, 0.2.94). */
+  details?: "all" | "tracker"
+}) {
+  const kind = details === "all" ? torrentKind(torrent) : null
+  const count = details === "all" ? (torrent.video?.files?.count ?? null) : null
   const tracker = torrent.trackers[0]?.name ?? null
   const Icon = kind ? KIND_ICONS[kind] : null
   return (
@@ -322,16 +331,39 @@ export function TorrentNameLine({ torrent, title }: { torrent: Torrent; title: s
           {tracker && (
             <>
               {kind && <span aria-hidden>{strings.separator.trim()}</span>}
-              <SiteIcon
-                page={`https://${tracker}/`}
-                site={tracker}
-                fallback={<Globe size={12} aria-hidden />}
-                className="size-3"
-              />
+              <TrackerIcon tracker={tracker} />
               <span className="max-w-48 truncate">{tracker}</span>
             </>
           )}
         </p>
+      )}
+    </div>
+  )
+}
+
+/** A torrent's first tracker as its site's 12 px icon (`SiteIcon`, read once by the core and kept; `Globe` without
+ * one); `named` where its name isn't beside it, which its hover text then gives. */
+function TrackerIcon({ tracker, named = false }: { tracker: string; named?: boolean }) {
+  return (
+    <span className="flex shrink-0" data-tooltip={named ? tracker : undefined}>
+      <SiteIcon page={`https://${tracker}/`} site={tracker} fallback={<Globe size={12} aria-hidden />} className="size-3" />
+    </span>
+  )
+}
+
+/** A torrent's name in Compact's column, its first tracker's icon after it in muted text (0.2.94, as Rings and Slots
+ * have it), the name truncating first. */
+export function TorrentCompactName({ torrent, title }: { torrent: Torrent; title: string }) {
+  const tracker = torrent.trackers[0]?.name ?? null
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <p className="truncate font-medium" data-tooltip={title}>
+        {title}
+      </p>
+      {tracker && (
+        <span className="text-fg-muted">
+          <TrackerIcon tracker={tracker} named />
+        </span>
       )}
     </div>
   )

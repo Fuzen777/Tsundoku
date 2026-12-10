@@ -57,6 +57,7 @@ import {
   TorrentChips,
   TorrentColumnCells,
   TorrentColumnsHeader,
+  TorrentCompactName,
   TorrentHealthDot,
   TorrentKindIcon,
   TorrentNameLine,
@@ -550,9 +551,7 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
         <TorrentHealthDot torrent={torrent} progress={progress} />
         <TorrentKindIcon torrent={torrent} />
         {started ? <TorrentProgressPill torrent={torrent} progress={progress} /> : <span />}
-        <p className="truncate font-medium" data-tooltip={title}>
-          {title}
-        </p>
+        <TorrentCompactName torrent={torrent} title={title} />
         {started ? (
           <TorrentColumnCells torrent={torrent} progress={progress} />
         ) : (
@@ -573,13 +572,7 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
         <TorrentTile torrent={torrent} progress={progress} />
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        {layout === "rings" ? (
-          <TorrentNameLine torrent={torrent} title={title} />
-        ) : (
-          <p className="truncate font-medium" data-tooltip={title}>
-            {title}
-          </p>
-        )}
+        <TorrentNameLine torrent={torrent} title={title} details={layout === "rings" ? "all" : "tracker"} />
         {started ? (
           layout === "rings" ? (
             <TorrentChips torrent={torrent} progress={progress} />
