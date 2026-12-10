@@ -1,5 +1,5 @@
-import { useRef } from "react"
-import { CaseSensitive, Check, CircleAlert, Loader2, Plus, Trash2, TriangleAlert, X } from "lucide-react"
+import { useRef, useState } from "react"
+import { CaseSensitive, Check, CircleAlert, Loader2, Plus, TriangleAlert, X } from "lucide-react"
 import { pickFolder } from "../../api"
 import { UNPACKING_CHOICES } from "../../archives"
 import type { ConditionJoin } from "../../bindings/ConditionJoin"
@@ -24,7 +24,7 @@ import { classes } from "../../components/styles"
 import type { ErrorDescription } from "../../errors"
 import { useDownloadOptions, useRuleSuggestions, useSupportedSites } from "../../queries"
 import { strings } from "../../strings"
-import type { RuleSaveStatus } from "./ruleEditing"
+import type { RuleEditorTab, RuleSaveStatus } from "./ruleEditing"
 import {
   CATCH_ALL_RULE_ID,
   FOLDER_PLACEHOLDERS,
@@ -66,6 +66,9 @@ const SEED_CHOICES: readonly { value: RightAwayChoice; label: string }[] = [
   { value: "off", label: text.dontSeed },
 ]
 
+/** The tab last picked, kept while the app runs so the next rule opened shows it too. */
+let lastTab: RuleEditorTab = "basic"
+
 const MISSING_VALUE_CHOICES: readonly { value: MissingValues; label: string }[] = [
   { value: "standIn", label: text.missingValueChoices.standIn },
   { value: "leaveOut", label: text.missingValueChoices.leaveOut },
@@ -82,6 +85,8 @@ interface RuleEditorProps {
   /** Why the core refused the rule, unless it's only not finished yet (that's in `status`). */
   error: ErrorDescription | null
   status: RuleSaveStatus
+  /** The tab holding the field the last refusal is about (`tabOfRuleError`), marked while the other tab is open. */
+  errorTab: RuleEditorTab | null
   /** Whether Undo has something to take back: the rule differs from how it was when opened, or it's new. */
   canUndo: boolean
   onChange: (draft: FolderRule) => void
@@ -91,9 +96,11 @@ interface RuleEditorProps {
 
 /** One rule's conditions and what it does (its folder, the preset videos start with, Download Right Away, unpacking),
  * saved as it's edited (`RulesView`): its save status says how that goes, Undo takes it back to how it was when opened
- * (a new rule goes), and its × at the top right, or Escape, closes it. The catch-all has no conditions, only a folder.
- * A manual rule's conditions are its Conditions rather than When, since they only fill its placeholders, and it has
- * no Download Right Away. */
+ * (a new rule goes), and its × at the top right, or Escape, closes it. Two tabs left of its heading split its fields:
+ * Basic (the name, the conditions, Save In and File Name) and Advanced (the rest), the last one picked kept for the
+ * next rule while the app runs; the error and the save status show under both. The catch-all has no conditions, only a
+ * folder, and Missing Values on Advanced. A manual rule's conditions are its Conditions rather than When, since they
+ * only fill its placeholders, and it has no Download Right Away. */
 export function RuleEditor({
   draft,
   number,
@@ -102,6 +109,7 @@ export function RuleEditor({
   saving,
   error,
   status,
+  errorTab,
   canUndo,
   onChange,
   onUndo,
@@ -118,6 +126,7 @@ export function RuleEditor({
   const { placeholders, hints: placeholderHints } = folderPlaceholders(draft.conditions)
   // The rule's own placeholders, after Settings' ones in its file name: `{1}`, `{2}`… and `{tag}`.
   const capturedPlaceholders = placeholders.filter((placeholder) => /^\d$/.test(placeholder) || placeholder === "tag")
+  const [tab, setTab] = useState<RuleEditorTab>(lastTab)
   const update = (changes: Partial<FolderRule>) => onChange({ ...draft, ...changes })
   const setCondition = (index: number, condition: RuleCondition) =>
     update({ conditions: draft.conditions.map((existing, at) => (at === index ? condition : existing)) })
@@ -137,95 +146,115 @@ export function RuleEditor({
         onClose()
       }}
     >
+      {/* The tabs come first, so they stay put whatever the rule's name. */}
       <div className="flex items-center gap-3">
+        <SegmentedControl
+          label={text.tabs.label}
+          options={[
+            tabOption("basic", text.tabs.basic, errorTab === "basic" && tab !== "basic"),
+            tabOption("advanced", text.tabs.advanced, errorTab === "advanced" && tab !== "advanced"),
+          ]}
+          value={tab}
+          onChange={(picked) => {
+            lastTab = picked
+            setTab(picked)
+          }}
+        />
         <p className="min-w-0 flex-1 font-semibold break-words">{draft.name.trim() || text.number(number)}</p>
         <IconButton label={text.close} icon={X} disabled={saving} onClick={onClose} />
       </div>
-      <Field label={text.name} htmlFor="rule-name">
-        <TextInput
-          id="rule-name"
-          className="max-w-sm"
-          placeholder={text.number(number)}
-          value={draft.name}
-          onChange={(event) => update({ name: event.target.value })}
-        />
-      </Field>
-      {isCatchAll ? (
-        <Field label={text.when}>
-          <p className="text-fg-secondary">{text.catchAllWhen}</p>
-        </Field>
-      ) : (
-        <Field label={draft.manual ? text.conditions : text.when}>
-          <div className="flex flex-col gap-2">
-            {draft.conditions.map((condition, index) => (
-              <ConditionRow
-                // Conditions have no ID of their own, and their inputs are controlled, so their place will do.
-                key={index}
-                condition={condition}
-                first={index === 0}
-                suggestions={suggestionsFor(condition.field)}
-                defaultPresetId={defaultPresetId}
-                onChange={(changed) => setCondition(index, changed)}
-                onRemove={() => update({ conditions: draft.conditions.filter((_, at) => at !== index) })}
-              />
-            ))}
-            <div>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => update({ conditions: [...draft.conditions, newCondition("site", defaultPresetId)] })}
-              >
-                <Plus size={14} />
-                {text.addCondition}
-              </Button>
-            </div>
-          </div>
-        </Field>
-      )}
-      <Field label={text.saveIn} htmlFor="rule-folder">
-        <div className="flex flex-col gap-2">
-          <div className="flex gap-2">
+      {tab === "basic" ? (
+        <>
+          <Field label={text.name} htmlFor="rule-name">
             <TextInput
-              ref={folderInput}
-              id="rule-folder"
-              className="flex-1 font-mono"
-              value={draft.folder}
-              onChange={(event) => update({ folder: event.target.value })}
+              id="rule-name"
+              className="max-w-sm"
+              placeholder={text.number(number)}
+              value={draft.name}
+              onChange={(event) => update({ name: event.target.value })}
             />
-            <Button onClick={() => void chooseFolder()}>{text.chooseFolder}</Button>
-          </div>
-          <PlaceholderButtons
-            input={folderInput}
-            value={draft.folder}
-            placeholders={placeholders}
-            hints={placeholderHints}
-            sites={SITE_PLACEHOLDERS}
-            onChange={(folder) => update({ folder })}
-          />
-        </div>
-      </Field>
-      {!isCatchAll && (
-        <Field label={text.fileName} htmlFor="rule-file-name">
-          <PostNameInput
-            id="rule-file-name"
-            value={draft.fileName}
-            onChange={(fileName) => update({ fileName })}
-            emptyName={settingsPostName}
-            placeholder={text.usingDefault}
-            extraPlaceholders={capturedPlaceholders}
-            extraHints={placeholderHints}
-          />
-        </Field>
+          </Field>
+          {isCatchAll ? (
+            <Field label={text.when}>
+              <p className="text-fg-secondary">{text.catchAllWhen}</p>
+            </Field>
+          ) : (
+            <Field label={draft.manual ? text.conditions : text.when}>
+              <div className="flex flex-col gap-2">
+                {draft.conditions.map((condition, index) => (
+                  <ConditionRow
+                    // Conditions have no ID of their own, and their inputs are controlled, so their place will do.
+                    key={index}
+                    condition={condition}
+                    first={index === 0}
+                    suggestions={suggestionsFor(condition.field)}
+                    defaultPresetId={defaultPresetId}
+                    onChange={(changed) => setCondition(index, changed)}
+                    onRemove={() => update({ conditions: draft.conditions.filter((_, at) => at !== index) })}
+                  />
+                ))}
+                <div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => update({ conditions: [...draft.conditions, newCondition("site", defaultPresetId)] })}
+                  >
+                    <Plus size={14} />
+                    {text.addCondition}
+                  </Button>
+                </div>
+              </div>
+            </Field>
+          )}
+          <Field label={text.saveIn} htmlFor="rule-folder">
+            <div className="flex flex-col gap-2">
+              <div className="flex gap-2">
+                <TextInput
+                  ref={folderInput}
+                  id="rule-folder"
+                  className="flex-1 font-mono"
+                  value={draft.folder}
+                  onChange={(event) => update({ folder: event.target.value })}
+                />
+                <Button onClick={() => void chooseFolder()}>{text.chooseFolder}</Button>
+              </div>
+              <PlaceholderButtons
+                input={folderInput}
+                value={draft.folder}
+                placeholders={placeholders}
+                hints={placeholderHints}
+                sites={SITE_PLACEHOLDERS}
+                onChange={(folder) => update({ folder })}
+              />
+            </div>
+          </Field>
+          {!isCatchAll && (
+            <Field label={text.fileName} htmlFor="rule-file-name">
+              <PostNameInput
+                id="rule-file-name"
+                value={draft.fileName}
+                onChange={(fileName) => update({ fileName })}
+                emptyName={settingsPostName}
+                placeholder={text.usingDefault}
+                extraPlaceholders={capturedPlaceholders}
+                extraHints={placeholderHints}
+              />
+            </Field>
+          )}
+        </>
+      ) : (
+        <>
+          <Field label={text.missingValues}>
+            <SegmentedControl
+              label={text.missingValues}
+              options={MISSING_VALUE_CHOICES}
+              value={draft.missingValues}
+              onChange={(missingValues) => update({ missingValues })}
+            />
+          </Field>
+          {!isCatchAll && <RuleActions draft={draft} presets={presets} onChange={update} />}
+        </>
       )}
-      <Field label={text.missingValues}>
-        <SegmentedControl
-          label={text.missingValues}
-          options={MISSING_VALUE_CHOICES}
-          value={draft.missingValues}
-          onChange={(missingValues) => update({ missingValues })}
-        />
-      </Field>
-      {!isCatchAll && <RuleActions draft={draft} presets={presets} onChange={update} />}
       {error && <StatusMessage tone="danger" {...error} />}
       <div className="flex items-center gap-3">
         <SaveStatus status={status} />
@@ -235,6 +264,11 @@ export function RuleEditor({
       </div>
     </Card>
   )
+}
+
+/** A tab, with a red dot and a hover text while a field on it keeps the rule from being saved. */
+function tabOption(value: RuleEditorTab, label: string, marked: boolean) {
+  return { value, label, marked, hint: marked ? text.tabs.marked : undefined }
 }
 
 /** How saving the rule goes, in 12 px: muted while there's nothing to report or it went well (with a green check once
@@ -448,7 +482,7 @@ function ConditionRow({ condition, first, suggestions, defaultPresetId, onChange
           onClick={() => onChange({ ...condition, caseSensitive: !condition.caseSensitive })}
         />
       )}
-      <IconButton label={text.removeCondition} icon={Trash2} onClick={onRemove} />
+      <IconButton label={text.removeCondition} icon={X} onClick={onRemove} />
     </div>
   )
 }

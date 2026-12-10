@@ -15,6 +15,7 @@ import {
   RefreshCw,
   RotateCcw,
   Trash2,
+  X,
   type LucideIcon,
 } from "lucide-react"
 import {
@@ -443,7 +444,7 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
       : []),
     {
       label: started ? strings.torrents.removeKeepingFiles : strings.torrents.remove,
-      icon: Trash2,
+      icon: X,
       on: "button",
       danger: true,
       onSelect: () => act(() => remove([torrent.id])),

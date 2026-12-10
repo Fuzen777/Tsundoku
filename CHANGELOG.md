@@ -6,7 +6,7 @@ All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://s
 
 ### Changed
 
-- **Trash Can for Remove**: Remove, Remove from Downloads, Cancel, Clear, Forget and Remove Condition now show a trash can instead of ×, on rows, tiles, right-click menus and group headings, so they no longer look like Close. × now only closes or dismisses something.
+- **Rule Editor Tabs**: the rule editor is split in two tabs, before the rule's name: Basic holds the name, the conditions, where files are saved and their names; Advanced holds everything else. The tab you pick stays picked for the next rule. When a field on the other tab keeps the rule from being saved, a red dot marks that tab.
 
 ## 0.2.96 · 2026-12-10
 

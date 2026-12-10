@@ -51,6 +51,27 @@ export function isUnfinishedRule(error: unknown): boolean {
   return unfinishedReason(error) !== null
 }
 
+/** The rule editor's tabs: Basic (the name, the conditions, Save In and File Name) and Advanced (the rest). */
+export type RuleEditorTab = "basic" | "advanced"
+
+/** The tab holding the field a refusal is about, or `null` when it's about no one field: a rule that does nothing
+ * yet (its folder and file name are on Basic, the rest on Advanced), or the rules not being stored. */
+export function tabOfRuleError(error: unknown): RuleEditorTab | null {
+  const kind = typeof error === "object" && error !== null && "kind" in error ? error.kind : null
+  switch (kind) {
+    case "emptyFolder":
+    case "emptyValue":
+    case "fileName":
+    case "invalidPattern":
+    case "invalidSize":
+      return "basic"
+    case "circularPreset":
+      return "advanced"
+    default:
+      return null
+  }
+}
+
 /** How the last save of the rule edited went: none since it was opened, saved, or refused with the core's error. */
 export type RuleSaveResult = { kind: "none" } | { kind: "saved" } | { kind: "refused"; error: unknown }
 

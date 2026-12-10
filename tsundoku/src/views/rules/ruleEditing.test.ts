@@ -4,6 +4,7 @@ import {
   isUnfinishedRule,
   ruleSaveStatus,
   sameRule,
+  tabOfRuleError,
   unfinishedReason,
   withDraft,
   withUndone,
@@ -71,6 +72,16 @@ describe("saving a rule as it's edited", () => {
     })
     expect(ruleSaveStatus({ touched: true, busy: false, result: badPattern })).toEqual({ kind: "refused" })
     expect(ruleSaveStatus({ touched: false, busy: false, result: badPattern })).toEqual({ kind: "refused" })
+  })
+
+  it("finds the tab of the field a refusal is about", () => {
+    expect(tabOfRuleError({ kind: "emptyValue", rule: 2 })).toBe("basic")
+    expect(tabOfRuleError({ kind: "invalidPattern", rule: 2, detail: "" })).toBe("basic")
+    expect(tabOfRuleError({ kind: "fileName", rule: 2, error: { kind: "empty" } })).toBe("basic")
+    expect(tabOfRuleError({ kind: "circularPreset", rule: 2 })).toBe("advanced")
+    expect(tabOfRuleError({ kind: "noAction", rule: 2 })).toBeNull()
+    expect(tabOfRuleError({ kind: "storage", detail: "" })).toBeNull()
+    expect(tabOfRuleError("broken")).toBeNull()
   })
 
   it("compares two versions of a rule", () => {

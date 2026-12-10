@@ -29,6 +29,7 @@ import {
   isUnfinishedRule,
   ruleSaveStatus,
   sameRule,
+  tabOfRuleError,
   withDraft,
   withUndone,
   type Editing,
@@ -347,6 +348,7 @@ export function RulesView() {
       saving={finishing}
       error={editError}
       status={ruleSaveStatus({ touched, busy: waiting || autosaving, result: saveResult })}
+      errorTab={saveResult.kind === "refused" ? tabOfRuleError(saveResult.error) : null}
       canUndo={current.opened === null || !sameRule(current.draft, current.opened)}
       // The rule's place, and its ID once a new one is saved, are the state's, which a save may have just changed.
       onChange={(draft) => {

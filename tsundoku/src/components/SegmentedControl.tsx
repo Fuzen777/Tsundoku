@@ -8,6 +8,8 @@ interface SegmentedOption<Value extends string> {
   icon?: LucideIcon
   /** What a worded option means, as its hover text. */
   hint?: string
+  /** Draws a small red dot after a worded option's label, such as a tab holding a field that needs fixing. */
+  marked?: boolean
 }
 
 interface SegmentedControlProps<Value extends string> {
@@ -49,6 +51,9 @@ export function SegmentedControl<Value extends string>({
             } ${selected ? "bg-accent-fill text-on-accent" : "text-fg-secondary hover:text-fg"}`}
           >
             {Icon ? <Icon size={14} /> : option.label}
+            {!Icon && option.marked && (
+              <span aria-hidden className="ml-1.5 inline-block size-1.5 rounded-full bg-danger align-middle" />
+            )}
           </button>
         )
         return Icon ? (

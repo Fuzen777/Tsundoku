@@ -16,7 +16,7 @@ import {
   PanelBottomClose,
   PanelBottomOpen,
   RefreshCw,
-  Trash2,
+  X,
   type LucideIcon,
 } from "lucide-react"
 import {
@@ -131,7 +131,7 @@ const BATCH_ICONS: Record<PendingBatchKind, LucideIcon> = {
   downloadAgain: Download,
   tryAgain: RefreshCw,
   copyLinks: Link,
-  remove: Trash2,
+  remove: X,
 }
 
 /**
@@ -736,7 +736,7 @@ function PendingRow({
           )
         )}
         <IconButton label={strings.copyLink.label} icon={Link} onClick={() => copyLink(pageOf(link))} />
-        <IconButton label={strings.pending.remove} icon={Trash2} onClick={() => act(() => removeLinks([link.id]))} />
+        <IconButton label={strings.pending.remove} icon={X} onClick={() => act(() => removeLinks([link.id]))} />
         {onHide && <IconButton label={strings.tiles.hideDetails} icon={PanelBottomClose} onClick={onHide} />}
       </div>
     </Card>
@@ -906,7 +906,7 @@ function PendingTile({
     place.shown
       ? { label: strings.tiles.hideDetails, icon: PanelBottomClose, onSelect: onHide }
       : { label: strings.tiles.showDetails, icon: PanelBottomOpen, onSelect: () => onShow(null) },
-    { label: strings.pending.remove, icon: Trash2, danger: true, onSelect: () => act(() => removeLinks([link.id])) },
+    { label: strings.pending.remove, icon: X, danger: true, onSelect: () => act(() => removeLinks([link.id])) },
   ]
   const isPost = video?.post != null
   return (

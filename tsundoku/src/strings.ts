@@ -1705,6 +1705,14 @@ export const strings = {
      * × at the top right, or Escape) closes the editor once what's left is saved. */
     undo: "Undo",
     close: "Close",
+    /** The editor's tabs, left of its heading: Basic holds the name, the conditions, Save In and File Name, Advanced
+     * the rest. `marked` is the hover text of the other tab while a field there keeps the rule from being saved. */
+    tabs: {
+      label: "Rule Settings",
+      basic: "Basic",
+      advanced: "Advanced",
+      marked: "A field here keeps the rule from being saved.",
+    },
     /** The editor's save status, beside Undo (`ruleSaveStatus`). */
     saveStatus: {
       idle: "Changes save as you edit.",
