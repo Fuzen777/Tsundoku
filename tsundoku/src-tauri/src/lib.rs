@@ -14,6 +14,7 @@ mod pixiv_messages;
 mod queue_status;
 mod report;
 mod shell;
+mod start_failure;
 mod title_bar;
 mod tools;
 mod torrent_engine;
@@ -345,6 +346,8 @@ pub fn run() {
         }
         return;
     }
+    // A failed start says why before the app closes, rather than closing without a word.
+    start_failure::watch();
     let mut context = tauri::generate_context!();
     make_portable_if_marked(&mut context);
     tauri::Builder::default()
@@ -414,7 +417,8 @@ pub fn run() {
             let has_mica = window_vibrancy::apply_mica(&window, None).is_ok();
             app.manage(Backdrop { has_mica });
 
-            let tool_manager = open_data(app)?;
+            let tool_manager =
+                open_data(app).unwrap_or_else(|error| start_failure::fail(&error.to_string()));
             app.manage(check_window::CheckWindow::default());
             check_window::open_from_environment(app.handle());
             whats_new::note_start(
@@ -432,6 +436,7 @@ pub fn run() {
             if !app.state::<background::StartedInTray>().0 {
                 show_main_window_if_still_hidden(window);
             }
+            start_failure::started();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.70 · 2026-12-10
+
+### Added
+
+- **A Failed Start Says Why**: When Tsundoku can't start, for example because it can't read its database or open its window, an error box titled Tsundoku Couldn't Start now gives the reason before it closes, instead of closing without a word. Ctrl+C copies the message.
+
 ## 0.2.69 · 2026-12-10
 
 ### Changed

@@ -16,6 +16,7 @@ type: Features
 - **Check for Updates**: in Settings → About, with "up to date" or the new version as the answer.
 - **Your data stays**: the history, presets, settings and Tsundoku's copies of the tools live in `%LocalAppData%\io.github.fuzen777.tsundoku`, kept through updates and uninstalls unless you tick the uninstaller's **Delete the application data**.
 - **Portable copy**: `Tsundoku.exe` with a `.portable.txt` file beside it keeps everything in a `data` folder there instead: settings, history, tools, logs, the window's place and the WebView's data. It doesn't check for updates yet (Settings → About says so), and Start with Windows lists it as "Tsundoku (Portable)", apart from an installed copy. Only one of the two runs at a time. In the Apps workspace, `Scripts\Tsundoku - Build-Portable.cmd` publishes to `D:\Apps\Fuzen\Tsundoku` and opens it after a successful build.
+- **A failed start says why**: when Tsundoku can't start (a database it can't read, a window it can't open), Windows' error box "Tsundoku Couldn't Start" gives the reason before it closes, rather than closing without a word. Ctrl+C copies the message.
 
 ## Window
 
