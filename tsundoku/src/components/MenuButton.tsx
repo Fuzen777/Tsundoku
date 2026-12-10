@@ -1,0 +1,49 @@
+import { useRef, useState } from "react"
+import type { LucideIcon } from "lucide-react"
+import { ContextMenu, type ContextMenuItem } from "./ContextMenu"
+import { IconButton } from "./IconButton"
+
+interface MenuButtonProps {
+  /** What the button opens, for screen readers and its tooltip. */
+  label: string
+  icon: LucideIcon
+  items: readonly ContextMenuItem[]
+}
+
+/**
+ * A ghost icon button opening a list of actions under it, right-aligned to it, or over it when there's no room below:
+ * a `ContextMenu` placed by the button, so it's drawn over everything and kept inside the window, even from the
+ * details panel, whose own scrolling cuts off a `Menu`'s panel. A choice or Escape gives the focus back to the button.
+ */
+export function MenuButton({ label, icon, items }: MenuButtonProps) {
+  const button = useRef<HTMLButtonElement>(null)
+  const [under, setUnder] = useState<DOMRect | null>(null)
+  return (
+    <>
+      <IconButton
+        ref={button}
+        label={label}
+        icon={icon}
+        aria-haspopup="menu"
+        aria-expanded={under !== null}
+        // While it's open, the button's own press only closes it, rather than closing it as a click elsewhere then
+        // opening it again.
+        onMouseDown={(event) => {
+          if (under) event.stopPropagation()
+        }}
+        onClick={() => setUnder((open) => (open ? null : (button.current?.getBoundingClientRect() ?? null)))}
+      />
+      {under && (
+        <ContextMenu
+          label={label}
+          items={items}
+          under={under}
+          onClose={(why) => {
+            setUnder(null)
+            if (why !== "elsewhere") button.current?.focus()
+          }}
+        />
+      )}
+    </>
+  )
+}

@@ -248,6 +248,40 @@ export const strings = {
     stopSeeding: "Stop Seeding",
     resumeSeeding: "Resume Seeding",
     moreActions: "More Actions",
+    /** Copy: a torrent's Copy submenu in its right-click menu, and the Copy button on its row and in the details panel,
+     * which opens the same list; a file's, a tracker's and a peer's right-click menus in the details panel. Each with
+     * what the toast says once copied, or once copying failed (copyLink.ts). */
+    copy: {
+      label: "Copy",
+      magnetLink: {
+        label: "Copy Magnet Link",
+        copied: "Magnet link copied",
+        failed: "Couldn't copy the magnet link",
+      },
+      name: { label: "Copy Name", copied: "Name copied", failed: "Couldn't copy the name" },
+      v1Hash: { label: "Copy Info Hash v1", copied: "Info hash v1 copied", failed: "Couldn't copy the info hash" },
+      v2Hash: { label: "Copy Info Hash v2", copied: "Info hash v2 copied", failed: "Couldn't copy the info hash" },
+      folderPath: { label: "Copy Folder Path", copied: "Folder path copied", failed: "Couldn't copy the folder path" },
+      /** Its trackers' addresses, one per line; a tracker's own on its line in the details panel. */
+      trackerUrls: (count: number) => ({
+        label: count === 1 ? "Copy Tracker URL" : "Copy Tracker URLs",
+        copied: count === 1 ? "Tracker URL copied" : `${count} tracker URLs copied`,
+        failed: count === 1 ? "Couldn't copy the tracker URL" : "Couldn't copy the tracker URLs",
+      }),
+      /** A tracker's name is its address's host, as a rule's {tracker} gives it; several, each once, one per line. */
+      trackerNames: (count: number) => ({
+        label: count === 1 ? "Copy Tracker Name" : "Copy Tracker Names",
+        copied: count === 1 ? "Tracker name copied" : `${count} tracker names copied`,
+        failed: count === 1 ? "Couldn't copy the tracker name" : "Couldn't copy the tracker names",
+      }),
+      /** A file's full path: the folder's, then its path in the torrent. */
+      filePath: { label: "Copy File Path", copied: "File path copied", failed: "Couldn't copy the file path" },
+      peerAddress: {
+        label: "Copy Peer Address",
+        copied: "Peer address copied",
+        failed: "Couldn't copy the peer address",
+      },
+    },
     /** The sidebar's filters (`TorrentFilter`). Active: data moving now; Stalled: running, nothing moved for a minute. */
     filters: {
       all: "All",

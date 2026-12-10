@@ -65,6 +65,41 @@ impl MagnetLink {
             .or(self.v2.as_deref())
             .unwrap_or_default()
     }
+
+    /// Written as a link, as libtorrent's `make_magnet_uri` writes one: its hashes (`urn:btih:` in hex, `urn:btmh:`
+    /// as a SHA-256 multihash), its name and its trackers, those two escaped. `None` without a hash.
+    pub fn written(&self) -> Option<String> {
+        if self.v1.is_none() && self.v2.is_none() {
+            return None;
+        }
+        let mut parts = Vec::new();
+        if let Some(v1) = &self.v1 {
+            parts.push(format!("xt=urn:btih:{v1}"));
+        }
+        if let Some(v2) = &self.v2 {
+            parts.push(format!("xt=urn:btmh:1220{v2}"));
+        }
+        if let Some(name) = &self.name {
+            parts.push(format!("dn={}", escaped(name)));
+        }
+        for tracker in &self.trackers {
+            parts.push(format!("tr={}", escaped(tracker)));
+        }
+        Some(format!("magnet:?{}", parts.join("&")))
+    }
+}
+
+/// Text as a link's query value: every byte but letters, digits and `-._~` percent-encoded, UTF-8's included.
+fn escaped(text: &str) -> String {
+    text.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
 }
 
 /// Whether text is a magnet link naming a torrent.
@@ -141,6 +176,49 @@ mod tests {
     const V2: &str = "1220caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e";
     /// The SHA-256 the multihash above carries.
     const V2_SHA256: &str = "caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e";
+
+    #[test]
+    fn a_torrent_is_written_as_a_link_that_reads_back_the_same() {
+        let hybrid = MagnetLink {
+            v1: Some(UBUNTU.to_owned()),
+            v2: Some(V2_SHA256.to_owned()),
+            name: Some("Holiday & Co: 日本 100%".to_owned()),
+            trackers: vec![
+                "udp://tracker.example.org:1337/announce".to_owned(),
+                "https://tracker.example.com/announce?passkey=a&b=c".to_owned(),
+            ],
+        };
+        let link = hybrid.written().unwrap();
+        assert_eq!(
+            link,
+            format!(
+                "magnet:?xt=urn:btih:{UBUNTU}&xt=urn:btmh:{V2}\
+                 &dn=Holiday%20%26%20Co%3A%20%E6%97%A5%E6%9C%AC%20100%25\
+                 &tr=udp%3A%2F%2Ftracker.example.org%3A1337%2Fannounce\
+                 &tr=https%3A%2F%2Ftracker.example.com%2Fannounce%3Fpasskey%3Da%26b%3Dc"
+            )
+        );
+        assert_eq!(MagnetLink::parse(&link), Some(hybrid));
+
+        let v2_only = MagnetLink {
+            v1: None,
+            v2: Some(V2_SHA256.to_owned()),
+            name: None,
+            trackers: Vec::new(),
+        };
+        assert_eq!(
+            v2_only.written().as_deref(),
+            Some(format!("magnet:?xt=urn:btmh:{V2}").as_str())
+        );
+        assert_eq!(
+            MagnetLink {
+                v2: None,
+                ..v2_only
+            }
+            .written(),
+            None
+        );
+    }
 
     #[test]
     fn reads_a_v1_hash_in_hex_or_base32() {

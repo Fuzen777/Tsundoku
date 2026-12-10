@@ -6,6 +6,7 @@ import type { PastDownload } from "./PastDownload";
 import type { TorrentError } from "./TorrentError";
 import type { TorrentProgress } from "./TorrentProgress";
 import type { TorrentState } from "./TorrentState";
+import type { TorrentTracker } from "./TorrentTracker";
 import type { VideoInfo } from "./VideoInfo";
 
 /**
@@ -29,6 +30,11 @@ v2Hash: string | null,
  * The magnet link it was added by. `None` for a .torrent file.
  */
 link: string | null, 
+/**
+ * The magnet link Copy Magnet Link copies: the one it was added by, else one written of its info hashes, its name
+ * and its trackers (a .torrent file's). `None` without an info hash.
+ */
+magnetLink: string | null, 
 /**
  * Its name: the torrent's own once read, else the one its magnet link gives, or the dropped file's. `None` when
  * there's none yet.
@@ -66,7 +72,7 @@ downloadFolder: string | null,
 /**
  * Its trackers: a magnet link's, a .torrent file's.
  */
-trackers: Array<string>, 
+trackers: Array<TorrentTracker>, 
 /**
  * Once started: how far its download has come, with its speeds and peers while it runs.
  */

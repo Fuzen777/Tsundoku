@@ -30,6 +30,8 @@ import {
   speedLimitField,
   peersBySpeed,
   trackerAnswerText,
+  trackerCopies,
+  trackerName,
   picksFiles,
   offersDefaultApps,
   openedByLine,
@@ -39,6 +41,8 @@ import {
   torrentFolderMissing,
   torrentContents,
   torrentDetails,
+  torrentFilePath,
+  torrentFolder,
   torrentFraction,
   torrentRuns,
   torrentStage,
@@ -56,6 +60,7 @@ function torrent(fields: Partial<Torrent> = {}): Torrent {
     v1Hash: HASH,
     v2Hash: null,
     link: `magnet:?xt=urn:btih:${HASH}`,
+    magnetLink: `magnet:?xt=urn:btih:${HASH}`,
     name: null,
     state: "gettingFileList",
     problem: null,
@@ -374,6 +379,51 @@ describe("the details panel", () => {
     ).toEqual(["c", "a", "b"])
   })
 })
+
+describe("what Copy copies", () => {
+  const trackers = [
+    { url: "udp://tracker.example.org:1337/announce", name: "tracker.example.org" },
+    { url: "https://tracker.example.org/announce?passkey=x", name: "tracker.example.org" },
+    { url: "udp://[2001:db8::1]:6969", name: "2001:db8::1" },
+  ]
+
+  it("gives every tracker's address, and each name once, in the torrent's order", () => {
+    expect(trackerCopies(trackers)).toEqual({
+      urls: [
+        "udp://tracker.example.org:1337/announce",
+        "https://tracker.example.org/announce?passkey=x",
+        "udp://[2001:db8::1]:6969",
+      ],
+      names: ["tracker.example.org", "2001:db8::1"],
+    })
+    expect(trackerCopies([])).toEqual({ urls: [], names: [] })
+    expect(strings.torrents.copy.trackerUrls(3).label).toBe("Copy Tracker URLs")
+    expect(strings.torrents.copy.trackerNames(1).label).toBe("Copy Tracker Name")
+  })
+
+  it("names a tracker the panel lists by its address", () => {
+    expect(trackerName(trackers, "udp://[2001:db8::1]:6969")).toBe("2001:db8::1")
+    expect(trackerName(trackers, "udp://other.example.net:80")).toBe("udp://other.example.net:80")
+  })
+
+  it("copies the folder it started in, else the one picked, else the rules'", () => {
+    const destination = { folder: String.raw`D:\Rules`, source: { kind: "rule", number: 1 } } as const
+    expect(torrentFolder(torrent({ destination }))).toBe(String.raw`D:\Rules`)
+    expect(torrentFolder(torrent({ destination, folder: String.raw`D:\Picked` }))).toBe(String.raw`D:\Picked`)
+    expect(
+      torrentFolder(torrent({ destination, folder: String.raw`D:\Picked`, downloadFolder: String.raw`D:\Started` })),
+    ).toBe(String.raw`D:\Started`)
+    expect(torrentFolder(torrent())).toBeNull()
+  })
+
+  it("puts a file's path in the torrent after its folder's, with Windows' backslashes", () => {
+    expect(torrentFilePath(String.raw`D:\Torrents`, "Course/Week 1/intro.mp4")).toBe(
+      String.raw`D:\Torrents\Course\Week 1\intro.mp4`,
+    )
+    expect(torrentFilePath("D:\\", "image.iso")).toBe(String.raw`D:\image.iso`)
+  })
+})
+
 describe("Settings → Torrents' fields", () => {
   it("show and read a ratio in hundredths, with a point or a comma", () => {
     expect(ratioField(100)).toBe("1.00")

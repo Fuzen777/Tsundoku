@@ -710,6 +710,16 @@ fn a_torrent_file_is_ready_at_once_with_its_files_to_pick() {
     let torrent = test.only();
     assert_eq!(torrent.state, TorrentState::Ready);
     assert_eq!(torrent.link, None);
+    assert_eq!(
+        torrent.magnet_link.as_deref().and_then(MagnetLink::parse),
+        Some(MagnetLink {
+            v1: Some(UBUNTU.to_owned()),
+            v2: Some(V2_ONLY.to_owned()),
+            name: Some("Course".to_owned()),
+            trackers: vec![TRACKER.to_owned()],
+        }),
+        "Copy Magnet Link's: its hashes, its name and its trackers"
+    );
     let video = torrent.video.unwrap();
     assert_eq!(
         video.url,
@@ -1888,11 +1898,33 @@ fn a_magnet_links_trackers_are_kept_with_it() {
     let id = test.only().id;
     let torrent = test.wait_for_state(id, TorrentState::Ready);
     assert_eq!(
-        torrent.trackers,
-        ["udp://tracker.example.com:80", TRACKER],
-        "the link's, then the torrent's"
+        torrent
+            .trackers
+            .iter()
+            .map(|tracker| (tracker.url.as_str(), tracker.name.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("udp://tracker.example.com:80", "tracker.example.com"),
+            (TRACKER, "tracker.example.org")
+        ],
+        "the link's, then the torrent's, each named by its host"
     );
     assert_eq!(test.reopened().list()[0].trackers, torrent.trackers);
+}
+
+#[test]
+fn a_tracker_without_a_host_is_named_by_its_address() {
+    assert_eq!(
+        TorrentTracker::of("udp://:80"),
+        TorrentTracker {
+            url: "udp://:80".to_owned(),
+            name: "udp://:80".to_owned()
+        }
+    );
+    assert_eq!(
+        TorrentTracker::of("https://[2001:db8::1]:443/announce?passkey=x").name,
+        "2001:db8::1"
+    );
 }
 
 #[test]

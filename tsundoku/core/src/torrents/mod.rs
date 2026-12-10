@@ -146,6 +146,9 @@ pub struct Torrent {
     pub v2_hash: Option<String>,
     /// The magnet link it was added by. `None` for a .torrent file.
     pub link: Option<String>,
+    /// The magnet link Copy Magnet Link copies: the one it was added by, else one written of its info hashes, its name
+    /// and its trackers (a .torrent file's). `None` without an info hash.
+    pub magnet_link: Option<String>,
     /// Its name: the torrent's own once read, else the one its magnet link gives, or the dropped file's. `None` when
     /// there's none yet.
     pub name: Option<String>,
@@ -167,7 +170,7 @@ pub struct Torrent {
     /// Once started: the folder it downloads into, as the rules (or the folder picked) gave it then.
     pub download_folder: Option<String>,
     /// Its trackers: a magnet link's, a .torrent file's.
-    pub trackers: Vec<String>,
+    pub trackers: Vec<TorrentTracker>,
     /// Once started: how far its download has come, with its speeds and peers while it runs.
     pub progress: Option<TorrentProgress>,
     /// Why it waits in line other than its turn: its drive hasn't room.
@@ -191,6 +194,27 @@ pub struct Torrent {
     pub files_changed: Option<String>,
     /// A magnet link copied in another app and caught by the clipboard watcher.
     pub copied: bool,
+}
+
+/// One of a torrent's trackers, which Copy Tracker URL and Copy Tracker Name copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TorrentTracker {
+    /// Its address, as the magnet link or the .torrent file gives it.
+    pub url: String,
+    /// Its name: its address's host (`rules::tracker_site`), as `{tracker}` gives it, or the address itself when it
+    /// has none.
+    pub name: String,
+}
+
+impl TorrentTracker {
+    fn of(url: &str) -> Self {
+        Self {
+            url: url.to_owned(),
+            name: rules::tracker_site(url).unwrap_or(url).to_owned(),
+        }
+    }
 }
 
 /// What adding torrents did.
@@ -1364,12 +1388,17 @@ impl Torrents {
             .as_ref()
             .map(|video| self.destination(video, entry.rule_id.as_deref()));
         let progress = progress.or_else(|| downloading::progress_kept(&entry));
+        let magnet_link = entry
+            .link
+            .clone()
+            .or_else(|| written_magnet(&entry, Written::Whole));
         Torrent {
             id: entry.id,
             info_hash: entry.hash().map(str::to_owned),
             v1_hash: entry.v1,
             v2_hash: entry.v2,
             link: entry.link,
+            magnet_link,
             name: Some(entry.name).filter(|name| !name.is_empty()),
             state: entry.state,
             problem: entry.problem,
@@ -1379,7 +1408,11 @@ impl Torrents {
             folder: entry.folder,
             rule_id: entry.rule_id,
             download_folder: entry.download_folder,
-            trackers: entry.trackers,
+            trackers: entry
+                .trackers
+                .iter()
+                .map(|url| TorrentTracker::of(url))
+                .collect(),
             progress,
             hold,
             added_at: entry.added_at,
@@ -1562,7 +1595,8 @@ fn video_of(entry: &Entry) -> Option<VideoInfo> {
         url: entry
             .link
             .clone()
-            .unwrap_or_else(|| magnet_of(entry.v1.as_deref(), entry.v2.as_deref())),
+            .or_else(|| written_magnet(entry, Written::HashesOnly))
+            .unwrap_or_default(),
         video_id: entry.hash().unwrap_or_default().to_owned(),
         title: entry.name.clone(),
         uploader: None,
@@ -1592,17 +1626,29 @@ fn video_of(entry: &Entry) -> Option<VideoInfo> {
     })
 }
 
-/// A magnet link to a torrent by its hashes, for one added as a .torrent file: `urn:btih:` for its v1 hash,
-/// `urn:btmh:` for its v2 one (a SHA-256 multihash), or both for a hybrid.
-fn magnet_of(v1: Option<&str>, v2: Option<&str>) -> String {
-    let hashes: Vec<String> = [
-        v1.map(|hash| format!("xt=urn:btih:{hash}")),
-        v2.map(|hash| format!("xt=urn:btmh:1220{hash}")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    format!("magnet:?{}", hashes.join("&"))
+/// What a magnet link written for a torrent holds.
+enum Written {
+    /// Its hashes alone: the history's link to it.
+    HashesOnly,
+    /// Its hashes, its name and its trackers: Copy Magnet Link's.
+    Whole,
+}
+
+/// A magnet link to a torrent, for one added as a .torrent file: `urn:btih:` for its v1 hash, `urn:btmh:` for its v2
+/// one (a SHA-256 multihash), or both for a hybrid (`MagnetLink::written`). `None` without a hash.
+fn written_magnet(entry: &Entry, holding: Written) -> Option<String> {
+    let whole = matches!(holding, Written::Whole);
+    MagnetLink {
+        v1: entry.v1.clone(),
+        v2: entry.v2.clone(),
+        name: Some(entry.name.clone()).filter(|name| whole && !name.is_empty()),
+        trackers: if whole {
+            entry.trackers.clone()
+        } else {
+            Vec::new()
+        },
+    }
+    .written()
 }
 
 /// A torrent's name for the debug log: its own, else its info hash, else its link.

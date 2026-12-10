@@ -512,6 +512,7 @@ function torrentStandIn(id: number, hash: string, fields: Partial<Torrent> = {})
     v1Hash: hash.length === 40 ? hash : null,
     v2Hash: hash.length === 64 ? hash : null,
     link: null,
+    magnetLink: `magnet:?xt=urn:btih:${hash}`,
     name: null,
     state: "ready",
     problem: null,
@@ -566,11 +567,12 @@ function torrentProgressStandIn(
 function startedTorrentStandIn(id: number, hash: string, name: string, size: number, fields: Partial<Torrent>): Torrent {
   return torrentStandIn(id, hash, {
     link: magnetStandIn(hash, name),
+    magnetLink: magnetStandIn(hash, name),
     name,
     video: torrentVideoStandIn(hash, name, [[name, size]]),
     destination: { folder: TORRENTS_FOLDER, source: { kind: "rule", number: 1 } },
     downloadFolder: TORRENTS_FOLDER,
-    trackers: ["https://torrent.example.org/announce"],
+    trackers: [{ url: "https://torrent.example.org/announce", name: "torrent.example.org" }],
     ...fields,
   })
 }
@@ -1270,7 +1272,7 @@ export const standIns = {
             { address: "[2001:db8::7]:6881", client: "Transmission 4.1.0", downloadSpeed: 1_100_000, uploadSpeed: 640_000, progress: 0.37 },
           ]
         : [],
-      trackers: (torrent?.trackers ?? []).map((url) => ({
+      trackers: (torrent?.trackers ?? []).map(({ url }) => ({
         url,
         answer:
           torrent?.problem?.kind === "trackerRefused"

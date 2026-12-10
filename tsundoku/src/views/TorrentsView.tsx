@@ -1,8 +1,8 @@
 import { useRef, useState } from "react"
 import {
   CircleStop,
+  ClipboardCopy,
   Download,
-  Link,
   ListChecks,
   Loader2,
   Magnet,
@@ -10,7 +10,9 @@ import {
   PanelBottomOpen,
   Play,
   RefreshCw,
+  Trash2,
   X,
+  type LucideIcon,
 } from "lucide-react"
 import {
   confirmWithUser,
@@ -27,13 +29,16 @@ import {
   tryTorrentAgain,
 } from "../api"
 import type { Torrent } from "../bindings/Torrent"
+import type { ButtonVariant } from "../components/Button"
 import { Card } from "../components/Card"
+import { ContextMenu } from "../components/ContextMenu"
 import { useFilterChapters } from "../chapters"
 import { DetailsDock } from "../components/DetailsDock"
 import { DestinationLine, PickedRuleWarning } from "../components/DestinationLine"
 import { EmptyState } from "../components/EmptyState"
 import { IconButton } from "../components/IconButton"
-import { Menu } from "../components/Menu"
+import { Menu, type MenuItem } from "../components/Menu"
+import { MenuButton } from "../components/MenuButton"
 import { Page } from "../components/Page"
 import { PresentItem } from "../components/PresentItem"
 import { ProgressBar } from "../components/ProgressBar"
@@ -42,7 +47,6 @@ import { StatusMessage } from "../components/StatusMessage"
 import { TorrentDetailsPanel } from "../components/TorrentDetailsPanel"
 import { classes } from "../components/styles"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
-import { useCopyLink } from "../copyLink"
 import { describeDownloadError, describeTorrentError, type ErrorDescription } from "../errors"
 import { formatDay, joinDetails } from "../format"
 import { describeHold, useNowEverySecond } from "../holds"
@@ -71,7 +75,9 @@ import {
   torrentTitle,
   type TorrentFilter,
 } from "../torrents"
+import { useTorrentCopies } from "../torrentCopies"
 import { useOfferUndo } from "../undo"
+import { useContextMenu } from "../useContextMenu"
 
 /** The ways to add a torrent the empty view offers: a magnet link pasted, or copied while the watcher is on. */
 const TORRENT_WAYS: readonly WayToAdd[] = ["paste", "watch"]
@@ -157,13 +163,25 @@ interface TorrentRowProps {
   onToggleDetails: () => void
 }
 
+/** One of a torrent's actions: in its right-click menu, and on its row as an icon button or in More Actions. */
+interface RowAction extends MenuItem {
+  icon: LucideIcon
+  on: "button" | "more"
+  variant?: ButtonVariant
+  /** For a button that shows or hides something: whether it's shown. */
+  expanded?: boolean
+}
+
 /** A torrent's row: its name, what it holds or how its file list is read; before it starts, where it goes, with Pick
  * Files and Start; once started, how far it is, its speeds, peers, ratio and time left, with Stop or Resume; why it
- * needs attention; then Show Details, Copy Link and Remove. A click anywhere but a control shows its details too. */
+ * needs attention; then Show Details, Copy (its magnet link, name, hashes, folder and trackers) and Remove. A click
+ * anywhere but a control shows its details too. Its right-click menu (or the menu key's, or Shift+F10's) has the
+ * same actions, Copy as a submenu. */
 function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps) {
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
   const [showsFiles, setShowsFiles] = useState(false)
-  const copyLink = useCopyLink()
+  const copies = useTorrentCopies(torrent)
+  const menu = useContextMenu()
   const remove = useRemoveTorrents()
   const progress = useTorrentProgress(torrent)
   const reading = torrent.state === "gettingFileList"
@@ -192,12 +210,121 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
     if (confirmed) await removeTorrents([torrent.id], true)
   }
 
+  const actions: RowAction[] = [
+    ...(pickable
+      ? [
+          {
+            label: showsFiles ? strings.postFiles.hideFiles : strings.postFiles.pickFiles,
+            icon: ListChecks,
+            on: "button" as const,
+            expanded: showsFiles,
+            onSelect: () => setShowsFiles((shown) => !shown),
+          },
+        ]
+      : []),
+    ...(torrent.state === "ready" || (reading && !torrent.startWhenRead)
+      ? [
+          {
+            label: torrent.lastDownload ? strings.torrents.downloadAgain : strings.torrents.start,
+            icon: Download,
+            on: "button" as const,
+            variant: "secondary" as const,
+            onSelect: () => act(() => startTorrent(torrent.id)),
+          },
+        ]
+      : []),
+    ...(canStop(torrent)
+      ? [
+          {
+            label: strings.torrents.stop,
+            icon: CircleStop,
+            on: "button" as const,
+            variant: "secondary" as const,
+            onSelect: () => act(() => stopTorrent(torrent.id)),
+          },
+        ]
+      : []),
+    ...(torrent.state === "stopped"
+      ? [
+          {
+            label: strings.torrents.resume,
+            icon: Play,
+            on: "button" as const,
+            variant: "secondary" as const,
+            onSelect: () => act(() => resumeTorrent(torrent.id)),
+          },
+        ]
+      : []),
+    ...(torrent.state === "seeding"
+      ? [
+          {
+            label: strings.torrents.stopSeeding,
+            icon: CircleStop,
+            on: "button" as const,
+            variant: "secondary" as const,
+            onSelect: () => act(() => stopSeeding(torrent.id)),
+          },
+        ]
+      : []),
+    ...(canResumeSeeding(torrent)
+      ? [
+          {
+            label: strings.torrents.resumeSeeding,
+            icon: Play,
+            on: "button" as const,
+            variant: "secondary" as const,
+            onSelect: () => act(() => resumeSeeding(torrent.id)),
+          },
+        ]
+      : []),
+    ...(canTryAgain(torrent)
+      ? [
+          {
+            label: strings.torrents.tryAgain,
+            icon: RefreshCw,
+            on: "button" as const,
+            variant: "secondary" as const,
+            onSelect: () => act(() => tryTorrentAgain(torrent.id)),
+          },
+        ]
+      : []),
+    {
+      label: detailsShown ? strings.tiles.hideDetails : strings.torrents.showDetails,
+      icon: detailsShown ? PanelBottomClose : PanelBottomOpen,
+      on: "button",
+      expanded: detailsShown,
+      onSelect: onToggleDetails,
+    },
+  ]
+  const removals: RowAction[] = [
+    {
+      label: started ? strings.torrents.removeKeepingFiles : strings.torrents.remove,
+      icon: X,
+      on: "button",
+      danger: true,
+      onSelect: () => act(() => remove([torrent.id])),
+    },
+    ...(started
+      ? [
+          {
+            label: strings.torrents.removeWithFiles,
+            icon: Trash2,
+            on: "more" as const,
+            danger: true,
+            onSelect: () => act(removeWithFiles),
+          },
+        ]
+      : []),
+  ]
+
   return (
     <Card
       className={classes("flex items-start gap-3 p-3", detailsShown && "ring-2 ring-accent")}
       onClick={(event) => {
         if (!onAControl(event.target)) onToggleDetails()
       }}
+      onContextMenu={menu.onContextMenu}
+      onKeyDown={menu.openFromKey}
     >
       <div className="flex size-10 shrink-0 items-center justify-center rounded-md bg-input text-fg-muted">
         <Magnet size={20} strokeWidth={1.5} />
@@ -262,85 +389,43 @@ function TorrentRow({ torrent, detailsShown, onToggleDetails }: TorrentRowProps)
         {actionError && <StatusMessage tone="danger" {...actionError} />}
       </div>
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
-        {pickable && (
-          <IconButton
-            label={showsFiles ? strings.postFiles.hideFiles : strings.postFiles.pickFiles}
-            icon={ListChecks}
-            aria-expanded={showsFiles}
-            onClick={() => setShowsFiles((shown) => !shown)}
-          />
-        )}
-        {(torrent.state === "ready" || (reading && !torrent.startWhenRead)) && (
-          <IconButton
-            label={torrent.lastDownload ? strings.torrents.downloadAgain : strings.torrents.start}
-            icon={Download}
-            variant="secondary"
-            onClick={() => act(() => startTorrent(torrent.id))}
-          />
-        )}
-        {canStop(torrent) && (
-          <IconButton
-            label={strings.torrents.stop}
-            icon={CircleStop}
-            variant="secondary"
-            onClick={() => act(() => stopTorrent(torrent.id))}
-          />
-        )}
-        {torrent.state === "stopped" && (
-          <IconButton
-            label={strings.torrents.resume}
-            icon={Play}
-            variant="secondary"
-            onClick={() => act(() => resumeTorrent(torrent.id))}
-          />
-        )}
-        {torrent.state === "seeding" && (
-          <IconButton
-            label={strings.torrents.stopSeeding}
-            icon={CircleStop}
-            variant="secondary"
-            onClick={() => act(() => stopSeeding(torrent.id))}
-          />
-        )}
-        {canResumeSeeding(torrent) && (
-          <IconButton
-            label={strings.torrents.resumeSeeding}
-            icon={Play}
-            variant="secondary"
-            onClick={() => act(() => resumeSeeding(torrent.id))}
-          />
-        )}
-        {canTryAgain(torrent) && (
-          <IconButton
-            label={strings.torrents.tryAgain}
-            icon={RefreshCw}
-            variant="secondary"
-            onClick={() => act(() => tryTorrentAgain(torrent.id))}
-          />
-        )}
-        <IconButton
-          label={detailsShown ? strings.tiles.hideDetails : strings.torrents.showDetails}
-          icon={detailsShown ? PanelBottomClose : PanelBottomOpen}
-          aria-expanded={detailsShown}
-          onClick={onToggleDetails}
-        />
-        {torrent.link && (
-          <IconButton label={strings.copyLink.label} icon={Link} onClick={() => copyLink(torrent.link ?? "")} />
-        )}
-        <IconButton
-          label={started ? strings.torrents.removeKeepingFiles : strings.torrents.remove}
-          icon={X}
-          onClick={() => act(() => remove([torrent.id]))}
-        />
-        {started && (
-          <Menu
-            label={strings.torrents.moreActions}
-            items={[{ label: strings.torrents.removeWithFiles, danger: true, onSelect: () => act(removeWithFiles) }]}
-          />
+        <RowButtons actions={actions} />
+        {copies.length > 0 && <MenuButton label={strings.torrents.copy.label} icon={ClipboardCopy} items={copies} />}
+        <RowButtons actions={removals} />
+        {removals.some((action) => action.on === "more") && (
+          <Menu label={strings.torrents.moreActions} items={removals.filter((action) => action.on === "more")} />
         )}
       </div>
+      {menu.at && (
+        <ContextMenu
+          label={strings.tiles.menu(title)}
+          items={[
+            ...actions,
+            ...(copies.length > 0 ? [{ label: strings.torrents.copy.label, icon: ClipboardCopy, items: copies }] : []),
+            ...removals,
+          ]}
+          at={menu.at}
+          onClose={menu.close}
+        />
+      )}
     </Card>
   )
+}
+
+/** A row's actions shown as icon buttons. */
+function RowButtons({ actions }: { actions: readonly RowAction[] }) {
+  return actions
+    .filter((action) => action.on === "button")
+    .map((action) => (
+      <IconButton
+        key={action.label}
+        label={action.label}
+        icon={action.icon}
+        variant={action.variant}
+        aria-expanded={action.expanded}
+        onClick={action.onSelect}
+      />
+    ))
 }
 
 /** Removes torrents, keeping their files, then offers for a few seconds to put them back as they were. */

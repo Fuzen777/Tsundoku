@@ -11,6 +11,7 @@ import type { PeerStatus } from "./bindings/PeerStatus"
 import type { SeedingTarget } from "./bindings/SeedingTarget"
 import type { TorrentFileProgress } from "./bindings/TorrentFileProgress"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
+import type { TorrentTracker } from "./bindings/TorrentTracker"
 import type { TrackerAnswer } from "./bindings/TrackerAnswer"
 import type { StatusTone } from "./components/StatusMessage"
 import { formatBytes, formatContents, formatDuration, formatSpeed } from "./format"
@@ -270,6 +271,31 @@ export function trackerAnswerText(answer: TrackerAnswer): string {
     case "unreachable":
       return text.trackerUnreachable(answer.message)
   }
+}
+
+/** What Copy Tracker URL and Copy Tracker Name copy of a torrent's trackers: every address, and their names each once,
+ * in the torrent's order, one per line. */
+export function trackerCopies(trackers: readonly TorrentTracker[]): { urls: string[]; names: string[] } {
+  return {
+    urls: trackers.map((tracker) => tracker.url),
+    names: [...new Set(trackers.map((tracker) => tracker.name))],
+  }
+}
+
+/** A tracker's name by its address, among a torrent's trackers: the address itself for one it doesn't list. */
+export function trackerName(trackers: readonly TorrentTracker[], url: string): string {
+  return trackers.find((tracker) => tracker.url === url)?.name ?? url
+}
+
+/** The folder a torrent downloads into, as the details panel shows it: the one it started in, else the one picked for
+ * it, else the rules'. */
+export function torrentFolder(torrent: Torrent): string | null {
+  return torrent.downloadFolder ?? torrent.folder ?? torrent.destination?.folder ?? null
+}
+
+/** A torrent's file's full path: its folder's, then its path in the torrent ("/" between its parts). */
+export function torrentFilePath(folder: string, path: string): string {
+  return [folder.replace(/[\\/]+$/, ""), ...path.split("/").filter(Boolean)].join("\\")
 }
 
 /** A ratio in hundredths as Settings → Torrents shows it: "1.00". */

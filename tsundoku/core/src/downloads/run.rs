@@ -549,6 +549,7 @@ mod tests {
             v1_hash: None,
             v2_hash: None,
             link: None,
+            magnet_link: None,
             name: Some(format!("Torrent {id}")),
             state,
             problem: None,

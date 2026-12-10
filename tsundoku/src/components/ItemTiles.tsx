@@ -1,11 +1,12 @@
 import { useRef, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { ownShape } from "../pickerLayout"
-import { ContextMenu, type MenuClose } from "./ContextMenu"
+import { ContextMenu } from "./ContextMenu"
 import { TiledItems, type TileLabels } from "./MediaTiles"
 import type { MenuItem } from "./Menu"
 import { PresentItem } from "./PresentItem"
 import { classes, LIFTED_SHADOW, LIFTS_ON_HOVER } from "./styles"
+import { useContextMenu } from "../useContextMenu"
 import { sitePictureUrl } from "../api"
 
 /*
@@ -128,16 +129,12 @@ export function ItemTile({
 }: ItemTileProps) {
   const { ratio, labels, shown } = place
   const tile = useRef<HTMLDivElement>(null)
-  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
+  const menu = useContextMenu(tile)
   const [failed, setFailed] = useState(false)
   const [ownRatio, setOwnRatio] = useState<number | null>(() =>
     thumbnailUrl === null ? null : (knownShapes.get(thumbnailUrl) ?? null),
   )
   const pictured = !picture && thumbnailUrl !== null && !failed
-  const closeMenu = (why: MenuClose) => {
-    setMenuAt(null)
-    if (why !== "elsewhere") tile.current?.focus()
-  }
 
   return (
     <div className={classes("relative", LIFTS_ON_HOVER)}>
@@ -155,20 +152,13 @@ export function ItemTile({
           if (event.detail < 2) onToggle()
         }}
         onDoubleClick={onOpen}
-        onContextMenu={(event) => {
-          event.preventDefault()
-          setMenuAt({ x: event.clientX, y: event.clientY })
-        }}
+        onContextMenu={menu.onContextMenu}
         onKeyDown={(event) => {
-          if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-            const box = event.currentTarget.getBoundingClientRect()
-            setMenuAt({ x: box.left + 8, y: box.top + 8 })
-          } else if (event.key === "Enter" || event.key === " ") {
+          if (menu.openFromKey(event)) return
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault()
             onToggle()
-          } else {
-            return
           }
-          event.preventDefault()
         }}
         style={{ aspectRatio: ratio ?? (pictured ? (ownRatio ?? shape) : picture ? shape : 1) }}
         className={classes(
@@ -240,7 +230,7 @@ export function ItemTile({
           onChange={(event) => selection.onSelect(event.target.checked)}
         />
       )}
-      {menuAt && <ContextMenu label={menuLabel} items={menuItems()} at={menuAt} onClose={closeMenu} />}
+      {menu.at && <ContextMenu label={menuLabel} items={menuItems()} at={menu.at} onClose={menu.close} />}
     </div>
   )
 }

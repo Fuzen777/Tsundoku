@@ -1,43 +1,62 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { createPortal } from "react-dom"
+import { ChevronRight, type LucideIcon } from "lucide-react"
 import type { MenuItem } from "./Menu"
 import { classes } from "./styles"
 
 /** The room a menu keeps from the window's edges, in pixels. */
 const EDGE = 8
+/** How long the pointer may cross other items on its way into an open submenu before it closes, in milliseconds. */
+const SUBMENU_CLOSE_DELAY_MS = 300
+/** The panel's padding and border above its first item, in pixels: a submenu goes up by as much, so its first item is
+ * level with the one that opened it. */
+const PANEL_INSET_PX = 5
+
+/** The room between a button and the menu it opens, in pixels. */
+const BUTTON_GAP_PX = 4
 
 /** Why a menu closed: a choice or Escape gives the focus back to what opened it; a click elsewhere leaves it there. */
 export type MenuClose = "chosen" | "escape" | "elsewhere"
 
-interface ContextMenuProps {
+/** Where a right-click menu opens: the pointer, or for the keyboard, the corner of what opened it. */
+export type MenuPlace = { x: number; y: number }
+
+/** An item of a right-click menu that opens more beside it (Copy), when the pointer rests on it, it's clicked, or the
+ * right arrow key or Enter is pressed on it. */
+export interface Submenu {
+  label: string
+  icon?: LucideIcon
+  items: readonly MenuItem[]
+}
+
+/** An action of a right-click menu, or a submenu of them. */
+export type ContextMenuItem = MenuItem | Submenu
+
+function isSubmenu(item: ContextMenuItem): item is Submenu {
+  return "items" in item
+}
+
+type ContextMenuProps = {
   /** What the menu is for, for screen readers. */
   label: string
-  items: readonly MenuItem[]
-  /** Where it opens: the pointer, or for the keyboard, the corner of what opened it. */
-  at: { x: number; y: number }
+  items: readonly ContextMenuItem[]
   onClose: (why: MenuClose) => void
-}
+} & (
+  | { at: MenuPlace; under?: never }
+  /** A button's box (`MenuButton`): the menu opens under it, right-aligned to it, or over it without room below. */
+  | { under: DOMRect; at?: never }
+)
 
 /**
  * A right-click menu: the actions of what was clicked, opened where the pointer is and kept inside the window. Its
  * first action has the focus; the arrow keys, Home and End move through them, Enter picks one, and Escape, Tab, a click
- * elsewhere, scrolling or resizing the window closes it. It looks like Menu's panel.
+ * elsewhere, scrolling or resizing the window closes it. A submenu opens on its right, or its left when there's no
+ * room; the left arrow key or Escape closes it again. It looks like Menu's panel.
  */
-export function ContextMenu({ label, items, at, onClose }: ContextMenuProps) {
-  const panel = useRef<HTMLDivElement>(null)
-  const [place, setPlace] = useState(at)
-
-  // Moved inside the window before it's painted, then its first action focused.
-  useLayoutEffect(() => {
-    const element = panel.current
-    if (!element) return
-    const { width, height } = element.getBoundingClientRect()
-    setPlace({
-      x: Math.max(EDGE, Math.min(at.x, window.innerWidth - width - EDGE)),
-      y: Math.max(EDGE, Math.min(at.y, window.innerHeight - height - EDGE)),
-    })
-    element.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
-  }, [at])
+export function ContextMenu({ label, items, at, under, onClose }: ContextMenuProps) {
+  const menus = useRef<HTMLDivElement>(null)
+  // The same while it stays open, so the panel isn't placed and focused again each time its owner draws itself anew.
+  const anchor = useMemo<Anchor>(() => (under ? { under } : { point: at }), [at, under])
 
   // Kept in a ref, so a new onClose from each render doesn't add the listeners again.
   const close = useRef(onClose)
@@ -45,12 +64,13 @@ export function ContextMenu({ label, items, at, onClose }: ContextMenuProps) {
     close.current = onClose
   })
   useEffect(() => {
+    const outside = (event: Event) => !menus.current?.contains(event.target as Node)
     const closeOnOutsideClick = (event: MouseEvent) => {
-      if (!panel.current?.contains(event.target as Node)) close.current("elsewhere")
+      if (outside(event)) close.current("elsewhere")
     }
     const closeAway = () => close.current("elsewhere")
     const closeOnScroll = (event: Event) => {
-      if (!panel.current?.contains(event.target as Node)) close.current("elsewhere")
+      if (outside(event)) close.current("elsewhere")
     }
     document.addEventListener("mousedown", closeOnOutsideClick)
     document.addEventListener("scroll", closeOnScroll, true)
@@ -64,13 +84,118 @@ export function ContextMenu({ label, items, at, onClose }: ContextMenuProps) {
     }
   }, [])
 
+  return createPortal(
+    // A right-click on the menu itself opens nothing more, and neither it nor a key pressed in it reaches what holds
+    // the menu (a torrent's row, which has a right-click menu and keys of its own), since a portal's events still go
+    // up through its owners.
+    <div
+      ref={menus}
+      className="contents"
+      onContextMenu={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <MenuPanel label={label} items={items} anchor={anchor} focusFirst onClose={onClose} />
+    </div>,
+    document.body,
+  )
+}
+
+/** What a panel opens by: the menu's point, the button it opens under, or for a submenu, the item that opened it. */
+type Anchor = { point: MenuPlace } | { under: DOMRect } | { beside: DOMRect }
+
+/** Where a panel of this size goes: at its point; under its button, right-aligned to it, unless there's room only
+ * over it; or beside its item, on the right unless there's no room there. Kept inside the window either way. */
+function placed(anchor: Anchor, width: number, height: number): MenuPlace {
+  let x: number
+  let y: number
+  if ("point" in anchor) {
+    ;({ x, y } = anchor.point)
+  } else if ("under" in anchor) {
+    const { right, top, bottom } = anchor.under
+    x = right - width
+    const below = bottom + BUTTON_GAP_PX
+    y = below + height <= window.innerHeight - EDGE || top - EDGE < height ? below : top - BUTTON_GAP_PX - height
+  } else {
+    const { left, right, top } = anchor.beside
+    x = right + width <= window.innerWidth - EDGE ? right : left - width
+    y = top - PANEL_INSET_PX
+  }
+  return {
+    x: Math.max(EDGE, Math.min(x, window.innerWidth - width - EDGE)),
+    y: Math.max(EDGE, Math.min(y, window.innerHeight - height - EDGE)),
+  }
+}
+
+interface MenuPanelProps {
+  label: string
+  items: readonly ContextMenuItem[]
+  anchor: Anchor
+  /** Whether its first item takes the focus once it's placed: the menu's always, a submenu's when the keyboard opened
+   * it. */
+  focusFirst: boolean
+  onClose: (why: MenuClose) => void
+  /** A submenu's: closes it, the focus back on its item. */
+  onBack?: () => void
+  /** A submenu's: the pointer reached it, so it stays open. */
+  onPointerIn?: () => void
+}
+
+/** One panel of a right-click menu, with the submenu open beside it, if any. */
+function MenuPanel({ label, items, anchor, focusFirst, onClose, onBack, onPointerIn }: MenuPanelProps) {
+  const panel = useRef<HTMLDivElement>(null)
+  const [place, setPlace] = useState<MenuPlace | null>(null)
+  const [open, setOpen] = useState<{ index: number; anchor: Anchor; focus: boolean } | null>(null)
+  const closing = useRef<number | undefined>(undefined)
+
+  // Placed before it's painted, then its first action focused.
+  useLayoutEffect(() => {
+    const element = panel.current
+    if (!element) return
+    const { width, height } = element.getBoundingClientRect()
+    setPlace(placed(anchor, width, height))
+    if (focusFirst) element.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+  }, [anchor, focusFirst])
+  useEffect(() => () => window.clearTimeout(closing.current), [])
+
+  const itemAt = (index: number) => panel.current?.querySelectorAll<HTMLElement>('[role="menuitem"]')[index]
+  const openSubmenu = (index: number, focus: boolean) => {
+    window.clearTimeout(closing.current)
+    const item = itemAt(index)
+    if (!item) return
+    // Already open beside it, it stays as it is, unless the keyboard asks to go into it.
+    setOpen((before) =>
+      before?.index === index && (before.focus || !focus)
+        ? before
+        : { index, anchor: { beside: item.getBoundingClientRect() }, focus },
+    )
+  }
+  const closeSubmenuSoon = () => {
+    window.clearTimeout(closing.current)
+    closing.current = window.setTimeout(() => setOpen(null), SUBMENU_CLOSE_DELAY_MS)
+  }
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const actions = [...(panel.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
     const current = actions.indexOf(document.activeElement as HTMLElement)
     const focus = (index: number) => actions.at(index % actions.length)?.focus()
+    const item = items[current]
     switch (event.key) {
       case "Escape":
-        onClose("escape")
+        if (onBack) onBack()
+        else onClose("escape")
+        break
+      case "ArrowLeft":
+        if (!onBack) return
+        onBack()
+        break
+      case "ArrowRight":
+      case "Enter":
+      case " ":
+        if (!item || !isSubmenu(item)) return
+        openSubmenu(current, true)
         break
       case "Tab":
         onClose("elsewhere")
@@ -94,37 +219,70 @@ export function ContextMenu({ label, items, at, onClose }: ContextMenuProps) {
     event.stopPropagation()
   }
 
-  return createPortal(
-    <div
-      ref={panel}
-      role="menu"
-      aria-label={label}
-      onKeyDown={onKeyDown}
-      // A right-click on the menu itself opens nothing more.
-      onContextMenu={(event) => event.preventDefault()}
-      style={{ left: place.x, top: place.y }}
-      className="fixed z-50 flex max-h-[calc(100vh-16px)] w-max max-w-[calc(100vw-16px)] min-w-44 flex-col overflow-y-auto rounded-md border border-line-strong bg-bg p-1 shadow-lg"
-    >
-      {items.map(({ label: itemLabel, icon: Icon, danger, onSelect }) => (
-        <button
-          key={itemLabel}
-          type="button"
-          role="menuitem"
-          tabIndex={-1}
-          onClick={() => {
-            onClose("chosen")
-            onSelect()
+  const submenu = open && items[open.index]
+  return (
+    <>
+      <div
+        ref={panel}
+        role="menu"
+        aria-label={label}
+        onKeyDown={onKeyDown}
+        onMouseEnter={onPointerIn}
+        style={{ left: place?.x ?? 0, top: place?.y ?? 0 }}
+        className={classes(
+          "fixed z-50 flex max-h-[calc(100vh-16px)] w-max max-w-[calc(100vw-16px)] min-w-44 flex-col overflow-y-auto rounded-md border border-line-strong bg-bg p-1 shadow-lg",
+          // Unseen until placed, yet focusable (`invisible` isn't), so its first item takes the focus at once.
+          !place && "opacity-0",
+        )}
+      >
+        {items.map((item, index) => {
+          const { label: itemLabel, icon: Icon } = item
+          const opens = isSubmenu(item)
+          return (
+            <button
+              key={itemLabel}
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              aria-haspopup={opens ? "menu" : undefined}
+              aria-expanded={opens ? open?.index === index : undefined}
+              onMouseEnter={() => (opens ? openSubmenu(index, false) : open && closeSubmenuSoon())}
+              onClick={() => {
+                if (opens) {
+                  openSubmenu(index, false)
+                } else {
+                  onClose("chosen")
+                  item.onSelect()
+                }
+              }}
+              className={classes(
+                "flex items-center gap-2 rounded px-3 py-1.5 text-left transition-colors hover:bg-input focus-visible:bg-input focus-visible:outline-2 focus-visible:outline-accent",
+                !opens && item.danger ? "text-danger" : "text-fg",
+                opens && open?.index === index && "bg-input",
+              )}
+            >
+              {Icon && <Icon size={14} className="shrink-0" />}
+              <span className="flex-1">{itemLabel}</span>
+              {opens && <ChevronRight size={14} className="-mr-1 shrink-0 text-fg-muted" />}
+            </button>
+          )
+        })}
+      </div>
+      {submenu && isSubmenu(submenu) && (
+        <MenuPanel
+          label={submenu.label}
+          items={submenu.items}
+          anchor={open.anchor}
+          focusFirst={open.focus}
+          onClose={onClose}
+          onBack={() => {
+            const index = open.index
+            setOpen(null)
+            itemAt(index)?.focus()
           }}
-          className={classes(
-            "flex items-center gap-2 rounded px-3 py-1.5 text-left transition-colors hover:bg-input focus-visible:bg-input focus-visible:outline-2 focus-visible:outline-accent",
-            danger ? "text-danger" : "text-fg",
-          )}
-        >
-          {Icon && <Icon size={14} className="shrink-0" />}
-          {itemLabel}
-        </button>
-      ))}
-    </div>,
-    document.body,
+          onPointerIn={() => window.clearTimeout(closing.current)}
+        />
+      )}
+    </>
   )
 }

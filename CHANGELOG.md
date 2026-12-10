@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.72 · 2026-12-10
+
+### Added
+
+- **Copy on a Torrent**: each torrent has a Copy button on its row and beside Hide Details in its details panel, and a Copy submenu in its new right-click menu, which also has the row's other actions. Copy Magnet Link (a .torrent file's too, made from its info hashes, name and trackers), Copy Name, Copy Info Hash v1 and v2, Copy Folder Path, Copy Tracker URL and Copy Tracker Name (the tracker's host, without its port or passkey; all of them, one per line, for a torrent of several trackers). In the details panel, right-clicking a tracker copies its URL or name, a peer its address and a file its full path.
+
+### Changed
+
+- **Trackers Before Files in the Details Panel**: a torrent's trackers now come right after its info hashes, and its files last, so a long list of files ends the panel. The row's Copy Link button is now the Copy button.
+
 ## 0.2.71 · 2026-12-10
 
 ### Added

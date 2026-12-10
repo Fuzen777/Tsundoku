@@ -172,6 +172,7 @@ Use `<Button>` from `tsundoku/src/components/Button.tsx`: a `variant` and a `siz
 | Reset | `RotateCcw` |
 | Delete | `Trash2` |
 | More actions (a `Menu`) | `MoreHorizontal` |
+| Copy (a torrent's Copy list: a `MenuButton` on its row and beside Hide Details in its details panel, a submenu of its right-click menu) | `ClipboardCopy` |
 | Sort direction, ascending or descending | `ArrowUpNarrowWide`, `ArrowDownWideNarrow` |
 | The theme picked (the title bar's theme button): Light, Dark, Auto | `Sun`, `Moon`, `SunMoon` |
 
@@ -189,6 +190,8 @@ Use `<Button>` from `tsundoku/src/components/Button.tsx`: a `variant` and a `siz
 
 - `Menu`: a ghost icon button (three dots by default) opening a list of actions under it, right-aligned to the button, on `--color-bg` with a strong line border and a shadow. Escape or a click elsewhere closes it. A destructive item is in the danger color. Items may be in groups (`MenuItem.group`), each under its heading in 12 px medium muted text, a line above every group after the first.
 - Its button is an `IconButton`, labeled with what it opens.
+- `ContextMenu` (`tsundoku/src/components/ContextMenu.tsx`, opened through `useContextMenu`): a right-click menu, or the menu key's, or Shift+F10's, with the actions of what was clicked, each after its icon, looking like `Menu`'s panel, opened at the pointer and kept inside the window. A submenu (a torrent's Copy) is an item with a `ChevronRight` at its right end that opens its own panel beside it, on the right or on the left when there's no room, its first item level with it: when the pointer rests on it, when it's clicked, or with the right arrow key or Enter. The left arrow key or Escape closes it, and the pointer may cross the items under it for 300 ms on its way in. A submenu's items have no icons, as `Menu`'s don't.
+- `MenuButton` (`tsundoku/src/components/MenuButton.tsx`): a ghost `IconButton` opening a `ContextMenu` under it, right-aligned to it as `Menu`'s panel is, or over it when there's no room below, so it's never cut off by what scrolls around it (the details panel) and stays inside the window. A choice or Escape gives the focus back to the button. A torrent's Copy, on its row and in its details panel, is one.
 - `HelpMenu` (`tsundoku/src/components/HelpMenu.tsx`) is the same with a `CircleHelp` icon, for a view whose fields need more explaining than a hint can hold (Rules, on the title's right; Settings → Archives, on its section's title row, through `Section`'s `actions`): its panel (`role="dialog"`, 28 rem wide, scrolling when taller than the window, 16 px padding) holds a heading in semibold per field, under the field's own label, and its paragraphs in `--color-fg-secondary`. Both are built on `Popover` (`tsundoku/src/components/Popover.tsx`).
 
 ### Tooltips
