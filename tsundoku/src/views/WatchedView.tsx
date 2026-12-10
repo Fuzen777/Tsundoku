@@ -212,13 +212,16 @@ export function WatchedView() {
               grouped={headings}
               folds={folds}
               keyOf={(source) => source.id}
-              headingExtra={(group) => (
-                <GroupHeadingExtra
-                  label={group.label}
-                  sources={group.items}
-                  onCheck={() => check(group.items.map((source) => source.id))}
-                />
-              )}
+              headingExtra={(group) => <GroupNewCount sources={group.items} />}
+              groupActions={(group) => [
+                {
+                  label: text.checkGroup(group.label),
+                  icon: RefreshCw,
+                  inline: true,
+                  disabled: group.items.every((source) => source.checking),
+                  onSelect: () => check(group.items.map((source) => source.id)),
+                },
+              ]}
               renderItem={card}
               // As many columns as fit at 40 rem or more each, so every group's cards are as wide; an opened card grows
               // taller in its place, the cards beside it keeping their height.
@@ -239,29 +242,11 @@ export function WatchedView() {
   )
 }
 
-/** After a group's name and count: how many new items wait in it, and Check All Under it. */
-function GroupHeadingExtra({
-  label,
-  sources,
-  onCheck,
-}: {
-  label: string
-  sources: readonly WatchedSource[]
-  onCheck: () => void
-}) {
+/** After a group's name and count: how many new items wait in it. Check All Under it follows as its icon. */
+function GroupNewCount({ sources }: { sources: readonly WatchedSource[] }) {
   const waiting = newCount(sources)
   return (
-    <>
-      {waiting > 0 && <span className="shrink-0 text-xs font-medium text-accent tabular-nums">{text.groupNew(waiting)}</span>}
-      <span className="ml-auto">
-        <IconButton
-          label={text.checkGroup(label)}
-          icon={RefreshCw}
-          disabled={sources.every((source) => source.checking)}
-          onClick={onCheck}
-        />
-      </span>
-    </>
+    waiting > 0 && <span className="shrink-0 text-xs font-medium text-accent tabular-nums">{text.groupNew(waiting)}</span>
   )
 }
 

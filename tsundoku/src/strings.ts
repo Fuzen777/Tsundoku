@@ -15,6 +15,11 @@ function photosAndVideos(count: number, style: "label" | "details" | "sentence")
   return `${count.toLocaleString()} ${words}`
 }
 
+/** How many of a thing, for a label: "1 Link", "1,204 Links". */
+function counted(count: number, one: string, many: string): string {
+  return `${count.toLocaleString()} ${count === 1 ? one : many}`
+}
+
 export const strings = {
   appName: "Tsundoku",
   appNameJapanese: "積ん読",
@@ -110,6 +115,11 @@ export const strings = {
     copied: "Link copied",
     failed: "Couldn't copy the link",
   },
+  /** Copy Links, in a group heading's right-click menu (Pending, Downloads): its links, one per line. */
+  copyLinks: (count: number) => ({
+    copied: count === 1 ? "Link copied" : `${count.toLocaleString()} links copied`,
+    failed: count === 1 ? "Couldn't copy the link" : "Couldn't copy the links",
+  }),
   nav: {
     /** The downloads added and not cleared yet, running or done (`QueueView`), apart from History's, which keeps every
      * download ever made. */
@@ -586,6 +596,18 @@ export const strings = {
       cancelConfirm: (count: number) => (count === 1 ? "Cancel Download" : "Cancel Downloads"),
       keep: (count: number) => (count === 1 ? "Keep It" : "Keep Them"),
     },
+    /** A group heading's actions, and a source heading's right-click menu, on the downloads each fits
+     * (queueBatches.ts): the menu's items, and the tooltips of the obvious ones' icons after a group's heading. */
+    batches: {
+      pause: (count: number) => `Pause ${counted(count, "Download", "Downloads")}`,
+      resume: (count: number) => `Resume ${counted(count, "Download", "Downloads")}`,
+      retry: (count: number) => `Retry ${counted(count, "Download", "Downloads")}`,
+      copyLinks: (count: number) => `Copy ${counted(count, "Link", "Links")}`,
+      clear: (count: number) => `Clear ${counted(count, "Finished Download", "Finished Downloads")}`,
+      cancel: (count: number) => `Cancel ${counted(count, "Download", "Downloads")}`,
+      /** Cancel's question for a group (a source's names it: `source.cancelTitle`). */
+      cancelTitle: (count: number) => `Cancel ${counted(count, "Download", "Downloads")}?`,
+    },
     /** Why a waiting download, or a link waiting in Pending, doesn't start yet. */
     holds: {
       slowDown: (site: string, time: string) => `${site} asked to slow down. Continuing at ${time}.`,
@@ -829,6 +851,8 @@ export const strings = {
     collapse: (group: string) => `Collapse ${group}`,
     expand: (group: string) => `Expand ${group}`,
     selectGroup: (group: string) => `Select Everything in ${group}`,
+    /** A heading's right-click menu, as screen readers name it. */
+    groupActions: (group: string) => `Actions for ${group}`,
     sortBy: "Sort By",
     sorts: {
       added: "Date Added",
@@ -941,6 +965,15 @@ export const strings = {
     },
     /** The heading over the links that don't need attention, while some do and the list isn't grouped. */
     otherLinks: "Other Links",
+    /** A group heading's actions, on the links of the group each fits (pendingLinks.ts's `pendingBatches`): the
+     * items of its right-click menu, and the tooltips of the obvious ones' icons after it. */
+    batches: {
+      start: (count: number) => `Start ${counted(count, "Link", "Links")}`,
+      downloadAgain: (count: number) => `Download ${counted(count, "Link", "Links")} Again`,
+      tryAgain: (count: number) => `Try ${counted(count, "Link", "Links")} Again`,
+      copyLinks: (count: number) => `Copy ${counted(count, "Link", "Links")}`,
+      remove: (count: number) => `Remove ${counted(count, "Link", "Links")}`,
+    },
   },
   /** The preview card's list of a channel's, playlist's or account's items. */
   picker: {

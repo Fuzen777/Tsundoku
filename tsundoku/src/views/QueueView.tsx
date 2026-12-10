@@ -27,6 +27,7 @@ import type { ListGroup } from "../bindings/ListGroup"
 import type { QueueItem } from "../bindings/QueueItem"
 import type { QueueState } from "../bindings/QueueState"
 import { useChapters } from "../chapters"
+import { useCopy } from "../copyLink"
 import { ArrangeControls, GroupedList, type Bundling } from "../components/ArrangedList"
 import { Button } from "../components/Button"
 import { DetailsDock } from "../components/DetailsDock"
@@ -48,6 +49,7 @@ import {
   useQueue,
   useRuleGroupOf,
 } from "../queries"
+import { queueBatchActions } from "../queueBatches"
 import { QueueLookContext } from "../queueItems"
 import { sourceKey } from "../queueSources"
 import { strings } from "../strings"
@@ -95,7 +97,9 @@ const QUEUE_WAYS: readonly WayToAdd[] = ["paste", "drop", "watch", "shortcut", "
  * The Downloads view (the queue, in the code): every download added and not cleared yet, grouped and sorted as its
  * toolbar says, those picked together from one source under its heading, as rows (List) or pictures (Masonry, Gallery),
  * one choice for the whole view, kept in its header so it stays in sight however far the list is scrolled. Grouped, the
- * sidebar lists its groups under it as chapters, a status's groups as their subchapters.
+ * sidebar lists its groups under it as chapters, a status's groups as their subchapters, and each heading acts on its
+ * group's downloads at once: Pause, Resume, Retry, then Cancel or Clear as icons after it, all of them with Copy Links
+ * in its right-click menu.
  */
 export function QueueView() {
   const { data: items = [] } = useQueue()
@@ -144,9 +148,14 @@ export function QueueView() {
   const shownItem = tiles && tileRows.shown ? items.find((item) => item.id === tileRows.shown?.id) : undefined
 
   const offerUndo = useOfferUndo()
+  const copy = useCopy()
   const actOnAll = (action: (offerUndo: (offer: UndoOffer) => void) => Promise<void>) => {
     setQueueError(null)
     action(offerUndo).catch((error: unknown) => setQueueError(describeDownloadError(error)))
+  }
+  const act = (action: () => Promise<unknown>) => {
+    setQueueError(null)
+    action().catch((error: unknown) => setQueueError(describeDownloadError(error)))
   }
 
   return (
@@ -193,6 +202,14 @@ export function QueueView() {
                 tiles ? (run) => <QueueTiles items={run} view={tiles} size={layout.size} rows={tileRows} /> : undefined
               }
               bundles={BY_SOURCE}
+              groupActions={(group) =>
+                queueBatchActions(group.items, {
+                  act,
+                  offerUndo,
+                  copy,
+                  cancelTitle: strings.queue.batches.cancelTitle,
+                })
+              }
               folds={folds}
             />
           </QueueLookContext>

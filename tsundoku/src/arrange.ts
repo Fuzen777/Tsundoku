@@ -262,6 +262,18 @@ export function folderName(folder: string): string {
   return folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder
 }
 
+/** Every group's items by its heading's name (`groupPath`), a status's groups' too: a heading acts on its whole group
+ * while the list shows only some of its items (Pending's first page). */
+export function itemsByPath<Item>(groups: readonly ItemGroup<Item>[], parent = ""): Map<string, readonly Item[]> {
+  const found = new Map<string, readonly Item[]>()
+  for (const group of groups) {
+    const path = groupPath(parent, group.key)
+    found.set(path, group.items)
+    for (const [subpath, items] of itemsByPath(group.subgroups ?? [], path)) found.set(subpath, items)
+  }
+  return found
+}
+
 /** How a list names a group's heading (`GroupedList`), from the path of the group holding it ("" at the top): `/done`,
  * then `/done/site:youtube` for a group inside it. The sidebar's chapters go to it by that name. */
 export function groupPath(parent: string, key: string): string {

@@ -1,15 +1,25 @@
-import { Fragment, type ReactNode } from "react"
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronDown, ChevronRight, Folder } from "lucide-react"
+import { Fragment, useRef, type ReactNode } from "react"
+import {
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  type LucideIcon,
+} from "lucide-react"
 import { bundled, groupPath, sharedBundles, type GroupPlace, type ItemGroup, type ListEntry } from "../arrange"
 import { useFoldedGroups, type FoldedGroups, type GroupedView } from "../foldedGroups"
 import { ListKeysContext, useListKeys } from "../presence"
 import { strings } from "../strings"
+import { useContextMenu } from "../useContextMenu"
+import { ContextMenu } from "./ContextMenu"
 import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
 import { SegmentedControl, ToggleButton } from "./SegmentedControl"
 import { Collapsible } from "./Collapsible"
 import { PresentItem } from "./PresentItem"
 import { classes } from "./styles"
+import { Tooltip } from "./Tooltip"
 
 const text = strings.lists
 
@@ -102,8 +112,12 @@ interface GroupedListProps<Item> {
   renderItems?: (items: readonly Item[]) => ReactNode
   /** With it, each heading has a box that ticks or unticks every item in its group (Pending). */
   selection?: GroupSelection<Item>
-  /** What a heading shows after its count, such as a group's new items and its actions (Watched). */
+  /** What a heading shows after its count, such as a group's new items (Watched). */
   headingExtra?: (group: ItemGroup<Item>) => ReactNode
+  /** What can be done to a group's items at once: every action in its heading's right-click menu, the obvious ones
+   * also as small icons after it. `path` names the heading as the sidebar's chapters do (`groupPath`), so a view whose
+   * list shows only some of its items can act on the whole group. */
+  groupActions?: (group: ItemGroup<Item>, path: string) => readonly HeadingAction[]
   /** The view's folded groups, when the view changes them too (Watched's Expand All); else the list keeps its own. */
   folds?: FoldedGroups
   /** With it, the items from one source sit together under a heading of their own wherever they fall (the Queue's
@@ -128,6 +142,20 @@ export interface ShownBundle<Item> {
   rows: ReactNode
 }
 
+/** An action on every item of a group, or those it fits, from the group's heading. */
+export interface HeadingAction {
+  /** What it does, with how many it does it to ("Remove 12 Links"): the menu item's text, and the icon's tooltip. */
+  label: string
+  icon: LucideIcon
+  onSelect: () => void
+  /** A destructive action, in the danger color in the menu. */
+  danger?: boolean
+  /** One of the group's obvious actions, also shown as a small icon after the heading, so it takes one click. */
+  inline?: boolean
+  /** Can't be done now (an action of the view's is running): its icon is off, and the menu leaves it out. */
+  disabled?: boolean
+}
+
 /** A list's ticked items, for the boxes on its groups' headings. */
 export interface GroupSelection<Item> {
   isSelected: (item: Item) => boolean
@@ -141,7 +169,8 @@ export interface GroupSelection<Item> {
  * folds its group away; each view remembers which while the app runs. With `selection`, a box before each heading
  * ticks its whole group. With `bundles`, the items of a source two or more share sit together under its own heading in
  * each group they're in, where the first of them comes; it folds the same way. Each heading's section is marked with its
- * key as `data-chapter`, which the sidebar's chapters go to (`chaptersOf`).
+ * key as `data-chapter`, which the sidebar's chapters go to (`chaptersOf`). With `groupActions`, a right-click on a
+ * heading opens what can be done to its group, the obvious actions also shown as icons after it.
  */
 export function GroupedList<Item>({
   view,
@@ -152,6 +181,7 @@ export function GroupedList<Item>({
   renderItems,
   selection,
   headingExtra,
+  groupActions,
   folds,
   bundles,
 }: GroupedListProps<Item>) {
@@ -227,6 +257,7 @@ export function GroupedList<Item>({
           nested={nested}
           before={selection && <GroupCheckbox items={group.items} selection={selection} label={group.label} />}
           after={headingExtra?.(group)}
+          actions={groupActions?.(group, key)}
         />
         {/* Folding and unfolding slide (Collapsible); what's folded away isn't drawn. */}
         <Collapsible
@@ -256,13 +287,17 @@ interface GroupHeadingProps {
   nested?: boolean
   /** Before it, such as the box that ticks the whole group. */
   before?: ReactNode
-  /** After it, such as the group's actions. */
+  /** After it, such as the group's new items. */
   after?: ReactNode
+  /** What can be done to the group's items: its right-click menu (or the menu key's on the heading), the `inline`
+   * ones also as small icons after it, after `after`. */
+  actions?: readonly HeadingAction[]
   className?: string
 }
 
 /** A group's heading, which folds it away or back: its name (a folder's path with its icon) and how many it holds.
- * Every view's grouped list draws this one, so they look alike. */
+ * Every view's grouped list draws this one, so they look alike. With `actions`, a right-click anywhere on its line
+ * opens them as a right-click menu, and its obvious ones follow it as small icons. */
 export function GroupHeading({
   group,
   count,
@@ -271,17 +306,30 @@ export function GroupHeading({
   nested = false,
   before,
   after,
+  actions = [],
   className,
 }: GroupHeadingProps) {
   const Chevron = folded ? ChevronRight : ChevronDown
+  const foldButton = useRef<HTMLButtonElement>(null)
+  const menu = useContextMenu(foldButton)
+  const menuItems = actions.filter((action) => !action.disabled)
+  const inline = actions.filter((action) => action.inline)
   return (
-    <div className={classes("flex min-w-0 items-center gap-2", nested && "pl-4", className)}>
+    <div
+      className={classes("flex min-w-0 items-center gap-2", nested && "pl-4", className)}
+      onContextMenu={menuItems.length > 0 ? menu.onContextMenu : undefined}
+    >
       {before}
       <button
+        ref={foldButton}
         type="button"
         aria-expanded={!folded}
         aria-label={folded ? text.expand(group.label) : text.collapse(group.label)}
+        aria-haspopup={menuItems.length > 0 ? "menu" : undefined}
         onClick={onFold}
+        onKeyDown={(event) => {
+          if (menuItems.length > 0) menu.openFromKey(event)
+        }}
         className={classes(
           "flex min-w-0 items-center gap-1.5 rounded text-left text-xs text-fg-secondary hover:text-fg focus-visible:outline-2 focus-visible:outline-accent",
           nested ? "font-medium" : "font-semibold",
@@ -295,7 +343,39 @@ export function GroupHeading({
         <span className="shrink-0 font-normal text-fg-muted tabular-nums">{count}</span>
       </button>
       {after}
+      {inline.length > 0 && (
+        <span className="flex shrink-0 items-center gap-0.5">
+          {inline.map((action) => (
+            <HeadingActionButton key={action.label} action={action} />
+          ))}
+        </span>
+      )}
+      {menu.at && (
+        <ContextMenu label={text.groupActions(group.label)} items={menuItems} at={menu.at} onClose={menu.close} />
+      )}
     </div>
+  )
+}
+
+/** One of a heading's obvious actions: its icon alone, as small as the heading's chevron and without a button's box,
+ * in muted text until the pointer is on it, its label as its tooltip. */
+function HeadingActionButton({ action }: { action: HeadingAction }) {
+  const { label, icon: Icon, onSelect, disabled } = action
+  return (
+    <Tooltip label={label}>
+      <button
+        type="button"
+        aria-label={label}
+        disabled={disabled}
+        onClick={onSelect}
+        className={classes(
+          "flex size-5 items-center justify-center rounded text-fg-muted transition-colors hover:text-fg",
+          "focus-visible:outline-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40",
+        )}
+      >
+        <Icon size={14} aria-hidden />
+      </button>
+    </Tooltip>
   )
 }
 

@@ -1,25 +1,21 @@
 import { useState, type ReactNode } from "react"
 import { ChevronDown, ChevronRight, Pause, Play, RefreshCw, X } from "lucide-react"
-import {
-  cancelTheseDownloads,
-  clearTheseDownloads,
-  confirmWithUser,
-  restoreClearedDownloads,
-  resumeTheseDownloads,
-  retryTheseDownloads,
-  stopTheseDownloads,
-} from "../api"
+import { resumeTheseDownloads, retryTheseDownloads, stopTheseDownloads } from "../api"
 import type { QueueItem } from "../bindings/QueueItem"
 import type { QueueSource } from "../bindings/QueueSource"
+import { useCopy } from "../copyLink"
 import { describeDownloadError, type ErrorDescription } from "../errors"
 import { joinDetails } from "../format"
+import { cancelDownloads, clearDownloads, queueBatchActions } from "../queueBatches"
 import { useCombinedProgress } from "../queueEvents"
 import { useQueueLook } from "../queueItems"
 import { sourceSummary, stateCounts } from "../queueSources"
 import { strings } from "../strings"
+import { useContextMenu } from "../useContextMenu"
 import { useOfferUndo } from "../undo"
 import { Card } from "./Card"
 import { Collapsible } from "./Collapsible"
+import { ContextMenu } from "./ContextMenu"
 import { IconButton } from "./IconButton"
 import { QueueSourcePicture } from "./SourcePicture"
 import { ProgressBar } from "./ProgressBar"
@@ -41,14 +37,17 @@ interface QueueSourceGroupProps {
  * The downloads picked together from one channel, playlist or account, under a heading of their own: a card with the
  * source's picture, name, kind and site, how far its downloads have come ("3 of 12 done · 2 downloading") with their
  * progress together while any downloads or waits, and the actions a row has, for all of them at once. Grouped by
- * status, it only says how many there are, since the status's heading says where they stand. Its downloads hang under it
- * on a line, as rows or pictures, as the whole view shows them. The chevron, or a click on the picture or the name,
- * folds them away.
+ * status, it only says how many there are, since the status's heading says where they stand. A right-click on it
+ * opens those actions as a menu, with Copy Links, and Clear and Cancel apart while some are finished and some aren't.
+ * Its downloads hang under it on a line, as rows or pictures, as the whole view shows them. The chevron, or a click on
+ * the picture or the name, folds them away.
  */
 export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueSourceGroupProps) {
   const [error, setError] = useState<ErrorDescription | null>(null)
   const look = useQueueLook()
   const offerUndo = useOfferUndo()
+  const copy = useCopy()
+  const menu = useContextMenu()
   const fraction = useCombinedProgress(items)
   const counts = stateCounts(items)
   const ids = items.map((item) => item.id)
@@ -61,31 +60,21 @@ export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueS
     setError(null)
     action().catch((caught: unknown) => setError(describeDownloadError(caught)))
   }
+  const unfinishedIds = items.filter((item) => item.state !== "done").map((item) => item.id)
   /** Cancel for each one not done, once confirmed, since what they downloaded is deleted. */
-  const cancelAll = async () => {
-    const confirmed = await confirmWithUser({
-      title: text.cancelTitle(unfinished, source.name),
-      message: text.cancelMessage(unfinished, counts.done),
-      confirmLabel: text.cancelConfirm(unfinished),
-      cancelLabel: text.keep(unfinished),
-    })
-    if (confirmed) await cancelTheseDownloads(ids)
-  }
+  const cancelAll = () => cancelDownloads(unfinishedIds, text.cancelTitle(unfinished, source.name), counts.done)
   /** Clear Finished for them, then an offer for a few seconds to put them back. */
-  const clearFinished = async () => {
-    const cleared = await clearTheseDownloads(ids)
-    if (cleared > 0) {
-      offerUndo({
-        message: strings.queue.cleared(cleared),
-        undo: restoreClearedDownloads,
-        describeError: describeDownloadError,
-      })
-    }
-  }
+  const clearFinished = () => clearDownloads(ids, offerUndo)
+  const menuItems = queueBatchActions(items, {
+    act,
+    offerUndo,
+    copy,
+    cancelTitle: (count) => text.cancelTitle(count, source.name),
+  })
 
   return (
     <section className="flex flex-col gap-2" aria-label={source.name}>
-      <Card className="flex flex-col gap-2 p-3">
+      <Card className="flex flex-col gap-2 p-3" onContextMenu={menu.onContextMenu}>
         {/* The controls move under the name when both don't fit on one line, so the name stays readable. */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex min-w-64 flex-1 items-center gap-3">
@@ -143,6 +132,14 @@ export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueS
         </div>
         {showsBar && <ProgressBar value={fraction} label={text.progress(source.name)} />}
         {error && <StatusMessage tone="danger" {...error} />}
+        {menu.at && (
+          <ContextMenu
+            label={strings.lists.groupActions(source.name)}
+            items={menuItems}
+            at={menu.at}
+            onClose={menu.close}
+          />
+        )}
       </Card>
       <Collapsible open={!folded} gap={2} className="ml-6 flex flex-col gap-2 border-l-2 border-line pl-2">
         {rows}

@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest"
+import type { PendingLink } from "./bindings/PendingLink"
+import type { PendingState } from "./bindings/PendingState"
+import type { VideoPreview } from "./bindings/VideoPreview"
+import { pendingBatches, startsWithAll } from "./pendingLinks"
+
+function link(id: number, state: PendingState, fields: Partial<PendingLink> = {}): PendingLink {
+  return { id, state, preview: null, startWhenRead: false, link: `https://example.com/${id}`, ...fields } as PendingLink
+}
+
+/** A read link's preview, downloaded before or not. */
+function read(downloadedBefore: boolean, inQueue = false): VideoPreview {
+  return {
+    video: { url: "https://example.com/video", postFiles: [], sharedFiles: [] },
+    lastDownload: downloadedBefore ? { downloadedAt: 1, preset: "Best" } : null,
+    inQueue,
+  } as unknown as VideoPreview
+}
+
+/** Each batch's kind, the IDs of the links it acts on, and whether it's an icon after the heading. */
+function batchesOf(links: PendingLink[]) {
+  return pendingBatches(links).map(({ kind, links: these, inline }) => ({ kind, ids: these.map(({ id }) => id), inline }))
+}
+
+describe("pendingBatches", () => {
+  it("offers Try Again and Remove as icons under Couldn't Be Read, Copy Links in its menu only", () => {
+    expect(batchesOf([link(1, "failed"), link(2, "failed")])).toEqual([
+      { kind: "tryAgain", ids: [1, 2], inline: true },
+      { kind: "copyLinks", ids: [1, 2], inline: false },
+      { kind: "remove", ids: [1, 2], inline: true },
+    ])
+  })
+
+  it("offers Remove as the icon under Downloaded Before, Download Again in its menu only", () => {
+    const again = [link(1, "ready", { preview: read(true) }), link(2, "ready", { preview: read(true) })]
+    expect(batchesOf(again)).toEqual([
+      { kind: "downloadAgain", ids: [1, 2], inline: false },
+      { kind: "copyLinks", ids: [1, 2], inline: false },
+      { kind: "remove", ids: [1, 2], inline: true },
+    ])
+  })
+
+  it("starts what Start All would in a group of several kinds, and tries again only those that couldn't be read", () => {
+    const mixed = [
+      link(1, "ready", { preview: read(false) }),
+      link(2, "waiting"),
+      link(3, "ready", { preview: read(true) }),
+      link(4, "failed"),
+      link(5, "needsPassword"),
+      link(6, "ready", { preview: read(false, true) }),
+      link(7, "waiting", { startWhenRead: true }),
+    ]
+    expect(mixed.filter(startsWithAll).map(({ id }) => id)).toEqual([1, 2])
+    expect(batchesOf(mixed)).toEqual([
+      { kind: "start", ids: [1, 2], inline: true },
+      { kind: "downloadAgain", ids: [3], inline: false },
+      { kind: "tryAgain", ids: [4], inline: true },
+      { kind: "copyLinks", ids: [1, 2, 3, 4, 5, 6, 7], inline: false },
+      { kind: "remove", ids: [1, 2, 3, 4, 5, 6, 7], inline: true },
+    ])
+  })
+
+  it("leaves channels to pick from, and links in Downloads, with only Copy Links and Remove", () => {
+    expect(batchesOf([link(1, "needsPicking"), link(2, "ready", { preview: read(false, true) })])).toEqual([
+      { kind: "copyLinks", ids: [1, 2], inline: false },
+      { kind: "remove", ids: [1, 2], inline: true },
+    ])
+  })
+
+  it("offers nothing for an empty group", () => {
+    expect(pendingBatches([])).toEqual([])
+  })
+})

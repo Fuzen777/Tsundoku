@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.90 · 2026-12-10
+
+### Added
+
+- **Act on a Whole Group from Its Heading**: in Pending and Downloads, grouped by status, site, folder or rule, each heading now has small icons after its count for what its items need, and right-clicking a heading lists everything it can do to them at once, each saying how many it acts on. In Pending: Start, Try Again and Remove, so the links under Couldn't Be Read are retried or cleared in one click, and those under Downloaded Before cleared; the menu adds Download Again and Copy Links. In Downloads: Pause, Resume, Retry, then Cancel or, once all are finished, Clear; the menu adds Copy Links, and a source's heading opens it too. Remove and Clear can be undone.
+
+### Changed
+
+- **Check All Under a Site**: in Watched, it's now a small icon right after the heading, as on the other headings, and in the heading's right-click menu.
+
 ## 0.2.89 · 2026-12-10
 
 ### Changed

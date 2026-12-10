@@ -41,6 +41,7 @@ import {
   firstItems,
   folderGroup,
   groupPath,
+  itemsByPath,
   LIST_GROUPS,
   LIST_SORTS,
   NO_GROUP,
@@ -58,10 +59,10 @@ import type { VideoInfo } from "../bindings/VideoInfo"
 import type { Listing } from "../bindings/Listing"
 import { useChapters } from "../chapters"
 import { ListingPicture } from "../components/ListingPicker"
-import { useCopyLink } from "../copyLink"
+import { useCopy, useCopyLink } from "../copyLink"
 import { useKeptPicker } from "../keptPickers"
 import { nounOf } from "../listingPicker"
-import { ArrangeControls, GroupedList } from "../components/ArrangedList"
+import { ArrangeControls, GroupedList, type HeadingAction } from "../components/ArrangedList"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
 import { DestinationLine, PickedRuleWarning } from "../components/DestinationLine"
@@ -90,7 +91,15 @@ import { listsPostFiles, pickedOf, pickSummary, postLeftOutMessage } from "../po
 import { useHeldTicks } from "../heldTicks"
 import { describeSiteWait, useTimeLeft } from "../holds"
 import { useAppActions } from "../navigation"
-import { checkingCounts, shownPendingLinks } from "../pendingLinks"
+import {
+  checkingCounts,
+  nothingPickedIn,
+  pendingBatches,
+  shownPendingLinks,
+  startsFromTile,
+  startsWithAll,
+  type PendingBatchKind,
+} from "../pendingLinks"
 import {
   useDownloadDestination,
   useDownloadDestinations,
@@ -116,6 +125,14 @@ const PENDING_WAYS: readonly WayToAdd[] = ["watch", "shortcut", "bookmark", "sen
 const PENDING_PAGE = 200
 /** The row's preset list's value for following Videos Start As. */
 const DEFAULT_PRESET = ""
+/** The icon of each of a heading's actions, as a row's own button has it. */
+const BATCH_ICONS: Record<PendingBatchKind, LucideIcon> = {
+  start: Download,
+  downloadAgain: Download,
+  tryAgain: RefreshCw,
+  copyLinks: Link,
+  remove: X,
+}
 
 /**
  * Links waiting to be started: pasted or dropped several at once, or copied while Watch Clipboard is on, each read in
@@ -124,7 +141,8 @@ const DEFAULT_PRESET = ""
  * they're read); with links selected, Start Selected and Remove Selected act on those instead. The list is grouped and
  * sorted as its toolbar says, under Needs Attention's channels, playlists and accounts, which nothing starts: each is
  * picked from in the card above Pending. The links show as rows (List) or pictures (Masonry, Gallery), chosen in the header
- * so the choice stays in sight; grouped, the sidebar lists the groups under it as chapters.
+ * so the choice stays in sight; grouped, the sidebar lists the groups under it as chapters, and each heading acts on its
+ * whole group at once: Start, Try Again and Remove as icons after it, all its actions in its right-click menu.
  */
 export function PendingView() {
   const { data: allLinks = [] } = usePendingLinks()
@@ -139,6 +157,7 @@ export function PendingView() {
   const [selection, setSelection] = useState<ReadonlySet<number>>(new Set())
   const [busy, setBusy] = useState(false)
   const removeLinks = useRemoveLinks()
+  const copy = useCopy()
   const [error, setError] = useState<ErrorDescription | null>(null)
 
   const presetId = chosenPresetId ?? presets?.defaultId ?? null
@@ -195,6 +214,8 @@ export function PendingView() {
       ? arranged
       : arranged.map((only) => ({ ...only, key: "otherLinks", label: strings.pending.otherLinks }))
   const headed = grouped || toPick.length > 0
+  // Each heading's whole group, while the list shows a page at a time.
+  const wholeGroups = itemsByPath([...attentionGroups, ...groups])
   const { layout, change: changeLayout } = usePickerLayout("pending")
   const tiles = layout.view === "list" ? null : layout.view
 
@@ -247,6 +268,33 @@ export function PendingView() {
       )
       // Links that start once they're read stay, unticked.
       setSelection(new Set())
+    })
+  }
+
+  /** A group heading's actions, on the links of its whole group each fits: its right-click menu, the obvious ones also
+   * icons after it. */
+  function groupActions(group: ItemGroup<PendingLink>, path: string): HeadingAction[] {
+    return pendingBatches(wholeGroups.get(path) ?? group.items).map(({ kind, links: these, inline }) => {
+      const ids = these.map((link) => link.id)
+      const act: Record<PendingBatchKind, () => void> = {
+        start: () => void start(these),
+        downloadAgain: () => void start(these),
+        tryAgain: () =>
+          void run(async () => {
+            await Promise.all(ids.map(readPendingLinkAgain))
+          }),
+        copyLinks: () => copy(these.map(pageOf).join("\n"), strings.copyLinks(these.length)),
+        // As Remove Selected: Undo brings them back.
+        remove: () => void run(() => removeLinks(ids)),
+      }
+      return {
+        label: strings.pending.batches[kind](these.length),
+        icon: BATCH_ICONS[kind],
+        inline,
+        danger: kind === "remove",
+        disabled: (kind === "start" || kind === "downloadAgain") && (busy || !presetId),
+        onSelect: act[kind],
+      }
     })
   }
 
@@ -419,6 +467,7 @@ export function PendingView() {
                   grouped={index === 0 || headed}
                   keyOf={(link) => link.id}
                   selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
+                  groupActions={groupActions}
                   renderItem={(link) => pendingRow(link)}
                   renderItems={
                     tiles
@@ -723,30 +772,6 @@ function picksFilesOf(link: PendingLink): boolean {
   if (!video || link.preview?.inQueue) return false
   // A post of one file has nothing to pick; a file host's link lists its files only when it holds several.
   return (video.postFiles?.length ?? 0) > 1 || (video.sharedFiles?.length ?? 0) > 0
-}
-
-/** Whether every file of a post or a folder is unticked, which leaves nothing to start. */
-function nothingPickedIn(video: VideoInfo): boolean {
-  const files = video.postFiles ?? []
-  const sharedFiles = video.sharedFiles ?? []
-  return (
-    (files.length > 0 && files.every((file) => !file.picked)) ||
-    (sharedFiles.length > 0 && sharedFiles.every((file) => !file.picked))
-  )
-}
-
-/** Whether a link's Start (or Download Again) shows, as its row's button does: read or not, but not one that needs
- * picking, a password, or reading again, is in Downloads already, waits to start once read, or has nothing ticked. */
-function startsFromTile(link: PendingLink): boolean {
-  const video = link.preview?.video
-  return (
-    link.state !== "needsPicking" &&
-    link.state !== "failed" &&
-    link.state !== "needsPassword" &&
-    !link.preview?.inQueue &&
-    !link.startWhenRead &&
-    !(video && nothingPickedIn(video))
-  )
 }
 
 /** What a link's picture needs from the view. */
@@ -1144,19 +1169,6 @@ function pendingGroup(
   if (byStatus) return NO_GROUP
   const status = pendingStatusGroup(link)
   return { ...status, rank: AFTER_GROUPS + status.rank }
-}
-
-/** Whether Start All takes the link: not one that couldn't be read, needs a password or picking, is in the queue, or
- * was downloaded before. */
-function startsWithAll(link: PendingLink): boolean {
-  return (
-    link.state !== "failed" &&
-    link.state !== "needsPassword" &&
-    link.state !== "needsPicking" &&
-    !link.preview?.inQueue &&
-    !link.preview?.lastDownload &&
-    !link.startWhenRead
-  )
 }
 
 /** Whether starting the link replaces a file: a video downloaded before with the preset it would start with. A post

@@ -1440,6 +1440,12 @@ export const standIns = {
       state: "failed",
       error: { kind: "fanboxSignInNeeded", refused: false },
     }),
+    // Couldn't Be Read, two of them, for its heading's Try Again and Remove.
+    pendingStandIn(41, "https://www.youtube.com/watch?v=aaaaaaaaaaa", {
+      state: "failed",
+      error: { kind: "unavailable", detail: "[youtube] aaaaaaaaaaa: This video is unavailable" },
+    }),
+    pendingStandIn(42, "https://www.example.com/a-page", { state: "failed", error: { kind: "unsupportedSite" } }),
     pendingStandIn(12, "https://mega.nz/#P!AgESNFZ4mrwAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eH9VsEHziCLjOu1HNUk6o", {
       state: "needsPassword",
       error: { kind: "passwordNeeded", wrong: true, tried: 0 },

@@ -7,6 +7,7 @@ import {
   firstItems,
   fixedFolder,
   folderGroup,
+  itemsByPath,
   NO_GROUP,
   sharedBundles,
   STORED_ORDER,
@@ -178,6 +179,28 @@ describe("firstItems", () => {
       ["x", [1]],
       ["y", [2]],
     ])
+  })
+})
+
+describe("itemsByPath", () => {
+  it("names each group's items as its heading is named, a status's groups under it, whatever the list shows", () => {
+    const groups = [
+      {
+        key: "failed",
+        label: "Couldn't Be Read",
+        rank: 0,
+        items: [item(1), item(2), item(3)],
+        subgroups: [
+          { key: "site:x", label: "X", rank: 0, items: [item(1)] },
+          { key: "site:youtube", label: "YouTube", rank: 0, items: [item(2), item(3)] },
+        ],
+      },
+      { key: "ready", label: "Ready to Start", rank: 1, items: [item(4)] },
+    ]
+    const found = itemsByPath(groups)
+    expect([...found.keys()]).toEqual(["/failed", "/failed/site:x", "/failed/site:youtube", "/ready"])
+    expect(ids([...(found.get("/failed/site:youtube") ?? [])])).toEqual([2, 3])
+    expect(ids([...(found.get("/ready") ?? [])])).toEqual([4])
   })
 })
 
