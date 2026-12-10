@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.103 · 2026-12-10
+
+### Fixed
+
+- **Text-Only Posts**: a post with no pictures, videos or files (a text-only post on X, Bluesky or Tumblr) is now read as having nothing to download instead of failing as "couldn't be read". Copied, it leaves Pending without a word, as an ordinary page does; added by hand, it waits under a heading of its own, Nothing to Download, without the failure's red. A deleted post, a sign-in or a site's limit still fail as before.
+
 ## 0.2.102 · 2026-12-10
 
 ### Changed

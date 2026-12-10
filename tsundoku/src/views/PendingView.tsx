@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react"
 import {
   CircleAlert,
+  CircleSlash,
   Clock,
   Download,
   Film,
@@ -673,7 +674,10 @@ function PendingRow({
           </p>
         )}
         {link.state === "failed" && link.error && (
-          <StatusMessage tone="danger" {...describePreviewError(link.error)}>
+          <StatusMessage
+            tone={hasNothingToDownload(link.error) ? "neutral" : "danger"}
+            {...describePreviewError(link.error)}
+          >
             {fixFor(link.error) && (
               <FailureFixes
                 error={link.error}
@@ -849,6 +853,7 @@ const STATUS_ICONS: Partial<Record<PendingStatus | "reading" | "waiting", { icon
   needsPassword: { icon: KeyRound, className: "text-warning" },
   needsAccount: { icon: Lock, className: "text-warning" },
   failed: { icon: CircleAlert, className: "text-danger" },
+  nothingToDownload: { icon: CircleSlash, className: "text-fg-secondary" },
   inQueue: { icon: ListVideo, className: "text-fg-secondary" },
   downloadedBefore: { icon: History, className: "text-warning" },
 }
@@ -948,7 +953,7 @@ function PendingTile({
       hint={hint}
       ariaLabel={joinDetails([title, statusText])}
       dimmed={!video && !listed}
-      failed={link.state === "failed"}
+      failed={status === "failed"}
       corner={
         statusIcon && (
           <TileLabel>
@@ -1127,12 +1132,16 @@ const PENDING_STATUSES: readonly PendingStatus[] = [
   "needsPassword",
   "needsAccount",
   "failed",
+  "nothingToDownload",
   "inQueue",
 ]
 
 function pendingStatus(link: PendingLink): PendingStatus {
   if (link.state === "needsPicking") return "needsAttention"
-  if (link.state === "failed") return needsAccount(link.error) ? "needsAccount" : "failed"
+  if (link.state === "failed") {
+    if (needsAccount(link.error)) return "needsAccount"
+    return hasNothingToDownload(link.error) ? "nothingToDownload" : "failed"
+  }
   if (link.state === "needsPassword") return "needsPassword"
   if (!link.preview) return "notRead"
   if (link.preview.inQueue) return "inQueue"
@@ -1151,6 +1160,12 @@ function needsAccount(error: PreviewError | null): boolean {
       error.kind === "patreonLocked" ||
       error.kind === "subscribersOnly")
   )
+}
+
+/** Whether a link was read and holds nothing to download: a post of text only, a page with no video. Not a failure,
+ * so it isn't shown as one; a copied link of this kind never stays (the core's `nothing_to_download`). */
+function hasNothingToDownload(error: PreviewError | null): boolean {
+  return error !== null && error.kind === "noVideo"
 }
 
 /** Until it's read, a link is sorted by its address, with no uploader or site. */

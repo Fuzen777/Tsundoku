@@ -1006,6 +1006,8 @@ export const strings = {
       needsPassword: "Needs a Password",
       needsAccount: "Needs an Account",
       failed: "Couldn't Be Read",
+      /** Read, with nothing in it to download: a post of text only. */
+      nothingToDownload: "Nothing to Download",
       inQueue: "In Downloads",
     },
     /** The heading over the links that don't need attention, while some do and the list isn't grouped. */

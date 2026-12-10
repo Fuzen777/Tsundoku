@@ -38,6 +38,12 @@ const IMAGE_EXTENSIONS: [&str; 13] = [
 /// gallery-dl's option that lists the cover of each of X's videos and animated GIFs (`extractor.twitter.previews`).
 const X_COVERS: &str = "extractor.twitter.previews=true";
 
+/// gallery-dl's option that answers an X post without pictures or videos with its details rather than nothing
+/// (`extractor.twitter.text-tweets`), so a text-only post reads as one with nothing to download (`NoVideo`), apart from
+/// an answer that's empty for another reason. For one post's link only (`is_x_post`): on an account's or a search's
+/// link, it makes gallery-dl read another of X's timelines.
+const X_TEXT_POSTS: &str = "extractor.twitter.text-tweets=true";
+
 /// What a post's file is, by its extension, or its MIME type when the extension says nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FileKind {
@@ -63,8 +69,34 @@ pub fn fetch(
     link: &str,
     cancel: &CancelToken,
 ) -> Result<VideoInfo, PreviewError> {
-    let json = run(tools, link, &[], FETCH_TIMEOUT, cancel)?;
+    let extra: &[&str] = if is_x_post(link) {
+        &["-o", X_TEXT_POSTS]
+    } else {
+        &[]
+    };
+    let json = run(tools, link, extra, FETCH_TIMEOUT, cancel)?;
     parse_answer(&json, link)
+}
+
+/// Whether a link is one X post's (`x.com/<name>/status/<ID>`, on twitter.com too), the only kind `X_TEXT_POSTS` is
+/// given to.
+fn is_x_post(link: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(link) else {
+        return false;
+    };
+    let on_x = url.host_str().is_some_and(|host| {
+        let host = host
+            .trim_start_matches("www.")
+            .trim_start_matches("mobile.");
+        matches!(host, "x.com" | "twitter.com")
+    });
+    let mut segments = url.path_segments().into_iter().flatten();
+    let status_id = segments
+        .by_ref()
+        .skip_while(|segment| *segment != "status")
+        .nth(1);
+    on_x && status_id
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// Runs gallery-dl on the link, with `extra` arguments after Tsundoku's own (`listing` adds how many posts to list),
@@ -326,6 +358,11 @@ pub(crate) fn parse_answer(json: &str, link: &str) -> Result<VideoInfo, PreviewE
     let answer = sort_answer(&messages)?;
     match answer.posts.as_slice() {
         [] if answer.links_elsewhere > 0 => Err(crate::listing::not_listable(link)),
+        // gallery-dl described the post but found no file in it: a post of text only (X with `X_TEXT_POSTS`, Bluesky,
+        // Tumblr), which has nothing to download rather than being unavailable.
+        [] if answer.answered > 0 => Err(PreviewError::NoVideo {
+            detail: "The post has no pictures, videos or files.".to_owned(),
+        }),
         [] => Err(PreviewError::Unavailable {
             detail: "gallery-dl found nothing to download".to_owned(),
         }),
@@ -1382,6 +1419,61 @@ mod tests {
             feed,
         );
         assert!(matches!(without_page, Err(PreviewError::Failed { .. })));
+    }
+
+    #[test]
+    fn a_post_of_text_only_has_nothing_to_download() {
+        // X with `X_TEXT_POSTS`, Bluesky and Tumblr describe a post of text only, then give no file.
+        let json = r#"[[2, {"category": "twitter", "tweet_id": 2128001962973237296, "count": 0,
+            "content": "Just words"}]]"#;
+        assert!(matches!(
+            parse_answer(json, "https://x.com/someone/status/2128001962973237296"),
+            Err(PreviewError::NoVideo { .. })
+        ));
+        let json = r#"[[2, {"category": "bluesky", "post_id": "3abc", "text": "Just words"}]]"#;
+        assert!(matches!(
+            parse_answer(
+                json,
+                "https://bsky.app/profile/someone.bsky.social/post/3abc"
+            ),
+            Err(PreviewError::NoVideo { .. })
+        ));
+
+        // An answer with nothing in it at all says nothing of the post, so it isn't taken for one of text only.
+        assert!(matches!(
+            parse_answer("[]", "https://x.com/someone/status/1"),
+            Err(PreviewError::Unavailable { .. })
+        ));
+        // And an error is still the error.
+        let json = r#"[[-1, {"error": "NotFoundError", "message": "Requested Tweet could not be found"}]]"#;
+        assert!(matches!(
+            parse_answer(json, "https://x.com/someone/status/1"),
+            Err(PreviewError::Unavailable { .. })
+        ));
+    }
+
+    #[test]
+    fn asks_for_text_posts_on_one_x_post_only() {
+        for link in [
+            "https://x.com/Nishant_N_25/status/2128001962973237296",
+            "https://twitter.com/NASA/status/1",
+            "https://mobile.twitter.com/NASA/status/1?s=20",
+            "https://www.x.com/i/status/1",
+            "https://x.com/NASA/status/1/photo/1",
+        ] {
+            assert!(is_x_post(link), "{link}");
+        }
+        for link in [
+            "https://x.com/NASA",
+            "https://x.com/NASA/media",
+            "https://x.com/search?q=status",
+            "https://x.com/NASA/status/",
+            "https://x.com/NASA/status/abc",
+            "https://bsky.app/profile/someone/post/1",
+            "https://notx.com/NASA/status/1",
+        ] {
+            assert!(!is_x_post(link), "{link}");
+        }
     }
 
     #[test]
