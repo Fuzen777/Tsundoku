@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { ArrowDown, ArrowUp, Copy, FolderTree, GripVertical, Pencil, Plus } from "lucide-react"
 import { confirmWithUser, queryKeys, saveFolderRules } from "../api"
@@ -24,6 +24,7 @@ import { strings } from "../strings"
 import { useOpenDownloadFolder } from "../useOpenDownloadFolder"
 import { RuleEditor } from "./rules/RuleEditor"
 import { RuleTester } from "./rules/RuleTester"
+import { AUTOSAVE_DELAY_MS, isUnfinishedRule, sameRule, withDraft, withUndone, type Editing } from "./rules/ruleEditing"
 import {
   CATCH_ALL_RULE_ID,
   RULES_SECTION_IDS,
@@ -42,18 +43,20 @@ const text = strings.rules
 /** The type a dragged rule carries, so the window's drop of links ignores it (it takes text, links and files). */
 const RULE_DRAG_TYPE = "application/x-tsundoku-rule"
 
-/** The rule being edited: its place in the list (for a new one, where it will go: at the bottom, or just below the
- * rule it duplicates), the draft, and whether it's new. */
-interface Editing {
-  index: number
-  draft: FolderRule
-  isNew: boolean
+/** What saving a rule as it's edited keeps track of: the draft last sent to be saved (as JSON, `null` before any for
+ * a new rule), whether that save was refused, and the saves in line, which run one at a time. */
+interface Autosave {
+  sent: string | null
+  refused: boolean
+  queue: Promise<unknown>
 }
 
 /** The folder rules, in two lists: the automatic ones, where the last that matches decides, then the manual ones, only
- * ever applied by hand (Apply a Rule…). Each is a sentence with its folder. One rule is edited at a time, as a draft
- * until Save; moving (with its arrows or by dragging its grip, within its list), turning off, moving to the other list
- * and deleting save at once. Duplicate opens a copy as a new rule just below the original, saved like any new one. The
+ * ever applied by hand (Apply a Rule…). Each is a sentence with its folder. One rule is edited at a time, saved a moment
+ * after each change once the core takes it (a rule not finished yet waits without a word; another mistake says so):
+ * Undo takes it back to how it was when opened (a new rule goes), Done saves what's left and closes it. Moving (with
+ * its arrows or by dragging its grip, within its list), turning off, moving to the other list and deleting save at
+ * once. Duplicate opens a copy as a new rule just below the original, saved like any new one. The
  * catch-all stays first, so every other rule overrides it: it can't be moved, duplicated or deleted, and new rules go
  * at the bottom of their list. The core keeps the manual rules after the others, so each list is a run of the rules. The
  * two lists are the view's chapters in the sidebar, with how many rules each holds. */
@@ -67,11 +70,93 @@ export function RulesView() {
   const [editing, setEditing] = useState<Editing | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
+  // Saving the rule edited: Done or Undo waiting on it, and what the core refused of it.
+  const [finishing, setFinishing] = useState(false)
+  const [editError, setEditError] = useState<ErrorDescription | null>(null)
+  // The rule edited as last rendered, for saves that run later; what saving it has done; the next editor's key.
+  const latest = useRef<Editing | null>(null)
+  const autosave = useRef<Autosave>({ sent: null, refused: false, queue: Promise.resolve() })
+  const nextKey = useRef(0)
   // While a rule is dragged: its place, and where it would go (before the rule at `before`, or at the end).
   const [dragged, setDragged] = useState<number | null>(null)
   const [dropBefore, setDropBefore] = useState<number | null>(null)
   const openFolder = useOpenDownloadFolder()
   const { scrollRef, markShown } = useChapters({ view: "rules", chapters: rulesChapters(rules) })
+
+  /** Takes a list the core saved: the view, the preview card and Pending (which say which rule decides) follow it. */
+  const applySaved = useCallback(
+    (saved: FolderRule[]) => {
+      queryClient.setQueryData(queryKeys.folderRules, saved)
+      refreshDestinations(queryClient)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.rulePreset })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ruleRightAway })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ruleUnpacking })
+    },
+    [queryClient],
+  )
+
+  /** Puts a save in line after those already there, answering whether it worked. */
+  const inLine = useCallback((save: () => Promise<boolean>) => {
+    const done = autosave.current.queue.then(save)
+    autosave.current.queue = done.catch(() => undefined)
+    return done
+  }, [])
+
+  /** Saves the rule edited as it is when its turn comes, unless that's what was last sent (always when `final`, for
+   * Done). A refusal shows when `final` or when it's a mistake rather than a rule not finished yet. A new rule saved
+   * takes its ID and its place in the saved list. */
+  const saveEdited = useCallback(
+    (final: boolean) =>
+      inLine(async () => {
+        const current = latest.current
+        if (!current) return true
+        const draft = JSON.stringify(current.draft)
+        if (!final && draft === autosave.current.sent) return !autosave.current.refused
+        autosave.current.sent = draft
+        const before = queryClient.getQueryData<FolderRule[]>(queryKeys.folderRules) ?? []
+        try {
+          const saved = await saveFolderRules(withDraft(before, current))
+          applySaved(saved)
+          autosave.current.refused = false
+          setEditError(null)
+          if (current.isNew) {
+            const index = saved.findIndex((rule) => !before.some((old) => old.id === rule.id))
+            const placed = (edited: Editing | null) =>
+              edited && edited.key === current.key && index >= 0
+                ? { ...edited, isNew: false, index, draft: { ...edited.draft, id: saved[index].id } }
+                : edited
+            latest.current = placed(latest.current)
+            setEditing(placed)
+          }
+          return true
+        } catch (caught) {
+          autosave.current.refused = true
+          setEditError(final || !isUnfinishedRule(caught) ? describeRuleError(caught) : null)
+          return false
+        }
+      }),
+    [applySaved, inLine, queryClient],
+  )
+
+  useEffect(() => {
+    latest.current = editing
+  }, [editing])
+
+  // A moment after each change, the draft is saved.
+  useEffect(() => {
+    if (!editing || JSON.stringify(editing.draft) === autosave.current.sent) return
+    const timer = window.setTimeout(() => void saveEdited(false), AUTOSAVE_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [editing, saveEdited])
+
+  // Leaving the view saves a change still waiting for its moment.
+  useEffect(
+    () => () => {
+      const current = latest.current
+      if (current && JSON.stringify(current.draft) !== autosave.current.sent) void saveEdited(false)
+    },
+    [saveEdited],
+  )
 
   if (!rules) return <Page title={strings.nav.rules} scrollRef={scrollRef} onScroll={markShown} />
   const presets = presetsOverview?.presets ?? []
@@ -91,12 +176,7 @@ export function RulesView() {
     setError(null)
     setSaving(true)
     try {
-      queryClient.setQueryData(queryKeys.folderRules, await saveFolderRules(list))
-      // The preview card and Pending say which rule picks a download's folder and preset.
-      refreshDestinations(queryClient)
-      void queryClient.invalidateQueries({ queryKey: queryKeys.rulePreset })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.ruleRightAway })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.ruleUnpacking })
+      applySaved(await saveFolderRules(list))
       return true
     } catch (caught) {
       setError(describeRuleError(caught))
@@ -108,7 +188,9 @@ export function RulesView() {
 
   function startEditing(index: number, rule: FolderRule, isNew: boolean) {
     setError(null)
-    setEditing({ index, draft: rule, isNew })
+    setEditError(null)
+    autosave.current = { ...autosave.current, sent: isNew ? null : JSON.stringify(rule), refused: false }
+    setEditing({ index, draft: rule, isNew, opened: isNew ? null : rule, key: nextKey.current++ })
   }
 
   function moveBefore(from: number, before: number) {
@@ -162,29 +244,73 @@ export function RulesView() {
     if (confirmed && rules) await store(rules.filter((_, at) => at !== index))
   }
 
-  async function saveDraft() {
-    if (!editing || !rules) return
-    const list = editing.isNew
-      ? [...rules.slice(0, editing.index), editing.draft, ...rules.slice(editing.index)]
-      : rules.map((rule, at) => (at === editing.index ? editing.draft : rule))
-    if (await store(list)) setEditing(null)
+  /** Done: saves what's left to save, and closes the editor once the rule is saved. A rule the core refuses stays open,
+   * saying why, until it's fixed or undone. */
+  async function finishEditing() {
+    const current = latest.current
+    if (!current) return
+    setFinishing(true)
+    const unsaved =
+      current.isNew || autosave.current.refused || JSON.stringify(current.draft) !== autosave.current.sent
+    const saved = unsaved ? await saveEdited(true) : await inLine(async () => true)
+    setFinishing(false)
+    if (saved) {
+      setEditError(null)
+      setEditing(null)
+    }
+  }
+
+  /** Undo: once the saves in line are done, takes the rule back to how it was when opened and saves that, the editor
+   * staying open; a new rule is removed instead, and its editor closes. Editing again and undoing again goes back to
+   * the same place. */
+  async function undoEditing() {
+    setFinishing(true)
+    await inLine(async () => {
+      const current = latest.current
+      if (!current) return true
+      // A change waiting for its moment is dropped rather than saved.
+      autosave.current.sent = JSON.stringify(current.draft)
+      const before = queryClient.getQueryData<FolderRule[]>(queryKeys.folderRules) ?? []
+      try {
+        // A new rule never saved has nothing to take back.
+        if (!current.isNew) applySaved(await saveFolderRules(withUndone(before, current)))
+      } catch (caught) {
+        setEditError(describeRuleError(caught))
+        return false
+      }
+      autosave.current.refused = false
+      setEditError(null)
+      if (current.opened === null) {
+        latest.current = null
+        setEditing(null)
+      } else {
+        const opened = current.opened
+        autosave.current.sent = JSON.stringify(opened)
+        setEditing((edited) => (edited && edited.key === current.key ? { ...edited, draft: opened } : edited))
+      }
+      return true
+    })
+    setFinishing(false)
   }
 
   const editor = (current: Editing) => (
     <RuleEditor
-      key={current.isNew ? "new" : current.draft.id}
+      key={current.key}
       draft={current.draft}
       number={current.index + 1}
       presets={presets}
       defaultPresetId={presetsOverview?.defaultId ?? ""}
-      saving={saving}
-      error={error}
-      onChange={(draft) => setEditing({ ...current, draft })}
-      onSave={() => void saveDraft()}
-      onDiscard={() => {
-        setError(null)
-        setEditing(null)
-      }}
+      saving={finishing}
+      error={editError}
+      canUndo={current.opened === null || !sameRule(current.draft, current.opened)}
+      // The rule's place, and its ID once a new one is saved, are the state's, which a save may have just changed.
+      onChange={(draft) =>
+        setEditing((edited) =>
+          edited && edited.key === current.key ? { ...edited, draft: { ...draft, id: edited.draft.id } } : edited,
+        )
+      }
+      onUndo={() => void undoEditing()}
+      onDone={() => void finishEditing()}
     />
   )
 

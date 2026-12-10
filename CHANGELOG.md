@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.76 · 2026-12-10
+
+### Changed
+
+- **Rules Save as You Edit**: A change to a rule is now saved a moment after you make it, so Save is gone. A rule that isn't finished yet, such as one just added, waits without a word, and a real mistake, such as a pattern that isn't valid, says so under the rule without saving over the last good version. Discard became Undo, which takes the rule back to how it was when you opened it (a new rule is removed), and Done closes the editor.
+
 ## 0.2.75 · 2026-12-10
 
 ### Added

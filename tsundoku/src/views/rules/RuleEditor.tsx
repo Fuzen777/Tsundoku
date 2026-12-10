@@ -75,16 +75,20 @@ interface RuleEditorProps {
   number: number
   presets: readonly Preset[]
   defaultPresetId: string
+  /** Done is saving what's left to save. */
   saving: boolean
   error: ErrorDescription | null
+  /** Whether Undo has something to take back: the rule differs from how it was when opened, or it's new. */
+  canUndo: boolean
   onChange: (draft: FolderRule) => void
-  onSave: () => void
-  onDiscard: () => void
+  onUndo: () => void
+  onDone: () => void
 }
 
 /** One rule's conditions and what it does (its folder, the preset videos start with, Download Right Away, unpacking),
- * kept as a draft until Save. The catch-all has no conditions, only a folder. A manual rule's conditions are its
- * Conditions rather than When, since they only fill its placeholders, and it has no Download Right Away. */
+ * saved as it's edited (`RulesView`): Undo takes it back to how it was when opened (a new rule goes), Done closes it.
+ * The catch-all has no conditions, only a folder. A manual rule's conditions are its Conditions rather than When, since
+ * they only fill its placeholders, and it has no Download Right Away. */
 export function RuleEditor({
   draft,
   number,
@@ -92,9 +96,10 @@ export function RuleEditor({
   defaultPresetId,
   saving,
   error,
+  canUndo,
   onChange,
-  onSave,
-  onDiscard,
+  onUndo,
+  onDone,
 }: RuleEditorProps) {
   const { data: supportedSites } = useSupportedSites()
   const { data: knownValues } = useRuleSuggestions()
@@ -206,11 +211,11 @@ export function RuleEditor({
       {!isCatchAll && <RuleActions draft={draft} presets={presets} onChange={update} />}
       {error && <StatusMessage tone="danger" {...error} />}
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" disabled={saving} onClick={onDiscard}>
-          {text.discard}
+        <Button variant="ghost" disabled={saving || !canUndo} onClick={onUndo}>
+          {text.undo}
         </Button>
-        <Button variant="primary" loading={saving} onClick={onSave}>
-          {text.save}
+        <Button variant="primary" loading={saving} onClick={onDone}>
+          {text.done}
         </Button>
       </div>
     </Card>

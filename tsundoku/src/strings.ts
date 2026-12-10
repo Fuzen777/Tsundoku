@@ -1506,8 +1506,9 @@ export const strings = {
     turnOn: "Turn On",
     turnOff: "Turn Off",
     delete: "Delete",
-    save: "Save",
-    discard: "Discard",
+    /** The editor's buttons: rules save as they're edited. Undo goes back to how the rule was when opened. */
+    undo: "Undo",
+    done: "Done",
     when: "When",
     /** A manual rule's conditions, which only fill its placeholders, in place of When. */
     conditions: "Conditions",
