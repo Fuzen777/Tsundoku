@@ -316,6 +316,11 @@ const MIGRATIONS: &[&str] = &[
     // keeps their picture with nothing of theirs in Pending or the History.
     "ALTER TABLE creator_pictures ADD COLUMN name TEXT;
     ALTER TABLE creator_pictures ADD COLUMN handle TEXT;",
+    // 36: locked Patreon and Fanbox posts that couldn't be read before creators were noted (0.2.100) are read again,
+    // so their rows find their creator's picture.
+    "UPDATE pending_links SET state = 'waiting', error = NULL
+    WHERE state = 'failed' AND creator IS NULL
+        AND (error LIKE '%\"kind\":\"patreonLocked\"%' OR error LIKE '%\"kind\":\"fanboxLocked\"%');",
 ];
 
 pub struct Database {

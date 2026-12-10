@@ -2,6 +2,18 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.102 · 2026-12-10
+
+### Changed
+
+- **Tracking Parameters Dropped**: links lose the parts of their address that only track where they were shared or clicked from (`utm_…`, `fbclid`, YouTube's `si` and the like) as they're added, whatever the route, and links already in Pending lose them too. Anything else in the address is kept, so signed download links still work.
+- **Shorter Unread Links**: a link not read yet is named without its `https://www.` in Pending, its full address in its hover text.
+
+### Fixed
+
+- **Long Links in Pictures**: a long link or name without spaces in a Masonry or Gallery picture wraps inside it instead of spilling past its edges.
+- **Creators' Pictures for Older Locked Posts**: locked Patreon and Fanbox posts that failed before 0.2.100 are read again once, so they show their creator's picture.
+
 ## 0.2.101 · 2026-12-10
 
 ### Added

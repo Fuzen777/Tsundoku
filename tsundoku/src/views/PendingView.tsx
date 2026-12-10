@@ -88,7 +88,7 @@ import { pendingPicture } from "../creatorPictures"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, describePreviewError, fixFor, needsPassword, type ErrorDescription } from "../errors"
 import { useFoldedGroups } from "../foldedGroups"
-import { formatCalendarDate, formatContents, formatDay, formatDuration, joinDetails } from "../format"
+import { formatCalendarDate, formatContents, formatDay, formatDuration, hostOf, joinDetails, linkLabel } from "../format"
 import { listsPostFiles, pickedOf, pickSummary, postLeftOutMessage } from "../postFiles"
 import { useHeldTicks } from "../heldTicks"
 import { describeSiteWait, useTimeLeft } from "../holds"
@@ -119,7 +119,6 @@ import { useDeleteKey } from "../shortcuts"
 import { strings } from "../strings"
 import { useShownRow, type ShownRow, type TileRows } from "../tileRows"
 import { useOfferUndo } from "../undo"
-import { hostOf } from "../format"
 import { SiteIcon } from "../components/SiteIcon"
 import { SiteThumbnail } from "../components/SiteThumbnail"
 
@@ -601,7 +600,7 @@ function PendingRow({
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="truncate font-medium" data-tooltip={listed ? link.link : (video?.title ?? link.link)}>
-          {listed?.listing.title ?? video?.title ?? link.link}
+          {listed?.listing.title ?? video?.title ?? linkLabel(link.link)}
         </p>
         {listed ? (
           <p className="truncate text-xs text-fg-secondary tabular-nums">{listed.details}</p>
@@ -881,7 +880,7 @@ function PendingTile({
   // Needs Attention is always a heading of its own.
   const headingSaysIt = (facts.byStatus || status === "needsAttention") && shownStatus === status
   const statusIcon = headingSaysIt ? undefined : STATUS_ICONS[shownStatus]
-  const title = listed?.listing.title ?? video?.title ?? link.link
+  const title = listed?.listing.title ?? video?.title ?? linkLabel(link.link)
   const details = listed
     ? listed.details
     : video
@@ -893,7 +892,8 @@ function PendingTile({
         ])
       : (link.creator?.name ?? null)
   const statusText = shownStatus === "reading" ? strings.pending.reading : strings.pending.groups[status]
-  const hint = [title, details, statusText, strings.tiles.hint].filter(Boolean).join("\n")
+  // Its whole link while not read, the picture showing it shortened.
+  const hint = [listed || video ? title : link.link, details, statusText, strings.tiles.hint].filter(Boolean).join("\n")
   const act = (action: () => Promise<void>) => {
     onError(null)
     action().catch((error: unknown) => onError(describeDownloadError(error)))

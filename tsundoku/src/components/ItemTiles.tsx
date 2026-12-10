@@ -197,7 +197,8 @@ export function ItemTile({
             {siteIcon}
             <span
               className={classes(
-                "line-clamp-3 text-center text-xs font-medium break-words",
+                // Breaks anywhere, a long link included, so it never sets the width and spills out of the tile.
+                "line-clamp-3 max-w-full text-center text-xs font-medium wrap-anywhere",
                 dimmed ? "text-fg-muted" : "text-fg-secondary",
               )}
             >

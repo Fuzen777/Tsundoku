@@ -30,6 +30,7 @@ pub mod gallery;
 pub mod history;
 pub mod hosts;
 pub mod libtorrent_release;
+pub mod link_tracking;
 pub mod listing;
 mod local_time;
 pub mod metadata;

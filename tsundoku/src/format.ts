@@ -92,7 +92,6 @@ export function formatFileDate(moment: Date): string {
     .join("-")
 }
 
-/** Joins the parts of a line of details that are known, skipping the rest: "jawed · youtube.com". */
 /** A link's site as its address names it ("mediafire.com", without "www."), for a link not read yet; the link itself
  * when it isn't an address. */
 export function hostOf(link: string): string {
@@ -103,6 +102,14 @@ export function hostOf(link: string): string {
   }
 }
 
+/** A link not read yet as its row and picture name it: without "https://", "www." and a last "/"
+ * ("patreon.com/sam/posts/a-1"); the link itself when it isn't an address. */
+export function linkLabel(link: string): string {
+  const label = link.replace(/^https?:\/\/(www\.)?/i, "")
+  return label === link ? link : label.replace(/\/$/, "")
+}
+
+/** Joins the parts of a line of details that are known, skipping the rest: "jawed · youtube.com". */
 export function joinDetails(parts: readonly (string | null | undefined | false)[]): string {
   return parts.filter(Boolean).join(strings.separator)
 }

@@ -100,6 +100,19 @@ impl PendingStore {
                 creator: creator.and_then(|json| serde_json::from_str(&json).ok()),
             });
         }
+        // Links added before tracking parameters were dropped (0.2.102) lose them too.
+        for entry in &mut entries {
+            let cleaned = crate::link_tracking::without_tracking(&entry.link);
+            if cleaned != entry.link {
+                connection
+                    .execute(
+                        "UPDATE pending_links SET link = ?2 WHERE id = ?1",
+                        params![entry.id, cleaned],
+                    )
+                    .map_err(storage_error)?;
+                entry.link = cleaned;
+            }
+        }
         Ok(entries)
     }
 

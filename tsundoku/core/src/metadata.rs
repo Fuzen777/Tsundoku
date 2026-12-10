@@ -621,7 +621,8 @@ pub struct Fetched {
 }
 
 /// The link to give yt-dlp: trimmed, with "https://" added when it has none ("youtu.be/…"). Only http and https
-/// links with a host are accepted, so pasted text, a search or a file path never reaches yt-dlp.
+/// links with a host are accepted, so pasted text, a search or a file path never reaches yt-dlp. Its tracking
+/// parameters are dropped (`link_tracking`).
 pub fn normalize_link(text: &str) -> Option<String> {
     let text = text.trim();
     if text.is_empty() || text.chars().any(char::is_whitespace) {
@@ -646,7 +647,7 @@ pub fn normalize_link(text: &str) -> Option<String> {
         && host
             .chars()
             .all(|character| character.is_alphanumeric() || "-.:[]".contains(character));
-    is_host.then_some(link)
+    is_host.then(|| crate::link_tracking::without_tracking(&link))
 }
 
 /// Runs yt-dlp on the link and reads its answer. `link` must come from `normalize_link`.
@@ -1489,6 +1490,10 @@ mod tests {
         assert_eq!(normalize_link("ytsearch:cats"), None);
         assert_eq!(normalize_link("file:///C:/Windows/notepad.exe"), None);
         assert_eq!(normalize_link(r"C:\Videos\clip.mp4"), None);
+        assert_eq!(
+            normalize_link("youtu.be/jNQXAC9IVRw?si=abc&t=5").as_deref(),
+            Some("https://youtu.be/jNQXAC9IVRw?t=5")
+        );
     }
 
     #[test]

@@ -13,6 +13,7 @@ import {
   formatRoughAge,
   formatSpeed,
   joinDetails,
+  linkLabel,
 } from "./format"
 
 describe("formatFileDate", () => {
@@ -150,5 +151,16 @@ describe("hostOf", () => {
     expect(hostOf("https://www.mediafire.com/file/abc")).toBe("mediafire.com")
     expect(hostOf("https://mega.nz/folder/x")).toBe("mega.nz")
     expect(hostOf("not a link")).toBe("not a link")
+  })
+})
+
+describe("linkLabel", () => {
+  it("names a link without its scheme, www. and last slash", () => {
+    expect(linkLabel("https://www.patreon.com/MumiHime/posts/your-pole-cat-gf-176478641")).toBe(
+      "patreon.com/MumiHime/posts/your-pole-cat-gf-176478641",
+    )
+    expect(linkLabel("http://mega.nz/folder/x/")).toBe("mega.nz/folder/x")
+    expect(linkLabel("https://example.com/a?b=1#c")).toBe("example.com/a?b=1#c")
+    expect(linkLabel("not a link/")).toBe("not a link/")
   })
 })
