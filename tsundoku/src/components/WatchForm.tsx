@@ -4,7 +4,7 @@ import type { FirstItems } from "../bindings/FirstItems"
 import type { ListedItem } from "../bindings/ListedItem"
 import type { Listing } from "../bindings/Listing"
 import { describeWatchedError, type ErrorDescription } from "../errors"
-import { isKnown, nounOf, takesPreset } from "../listingPicker"
+import { isKnown, isLocked, nounOf, takesPreset } from "../listingPicker"
 import { useAppActions } from "../navigation"
 import { usePresets, useRulePresets } from "../queries"
 import { strings } from "../strings"
@@ -47,7 +47,7 @@ export function WatchForm({ listing, selected, onCancel, onWatched }: WatchFormP
   const [error, setError] = useState<ErrorDescription | null>(null)
   const kind = nounOf(listing)
   const noun = text.firstNouns[kind]
-  const unknownCount = listing.items.filter((item) => !isKnown(item)).length
+  const unknownCount = listing.items.filter((item) => !isKnown(item) && !isLocked(item)).length
   const latestCount = Math.max(0, Number.parseInt(latest, 10) || 0)
   const takesPresets = listing.kind !== "account"
   const nothingToDownload = (first === "picked" && selected.length === 0) || (first === "all" && unknownCount === 0)

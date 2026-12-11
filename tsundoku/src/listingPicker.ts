@@ -34,6 +34,12 @@ export function cannotTick(item: ListedItem): boolean {
   return isQueued(item) || isLocked(item)
 }
 
+/** Whether the item can be ticked here: never one already in Downloads, and locked posts only where `allowLocked`
+ * lets the user queue them anyway (Watched's Requires Subscription and Skipped Before). */
+export function isSelectable(item: ListedItem, allowLocked = false): boolean {
+  return allowLocked ? !isQueued(item) : !cannotTick(item)
+}
+
 /** Whether the history or the queue has the item: it's greyed and starts unticked. */
 export function isKnown(item: ListedItem): boolean {
   return item.lastDownload !== null || item.inQueue

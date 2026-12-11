@@ -181,6 +181,9 @@ pub struct WatchedSource {
     pub latest_post: Option<String>,
     /// What checks found that's neither downloaded nor skipped, newest first.
     pub new_items: Vec<WatchedItem>,
+    /// Locked posts behind a plan the account doesn't support, newest first: selectable anytime and unlocked on a
+    /// future check once accessible.
+    pub locked_items: Vec<WatchedItem>,
     /// What was left out of a download, newest first: never new again, and still downloadable.
     pub skipped_items: Vec<WatchedItem>,
 }
@@ -336,27 +339,46 @@ impl WatchedSources {
             if !seen.insert(key.clone()) {
                 continue;
             }
-            let queued = match &new.first {
-                FirstItems::FromNow => false,
+            let state = match &new.first {
+                FirstItems::FromNow => ItemState::Seen,
                 FirstItems::Latest { count } => {
-                    seen.len() <= *count as usize && !self.downloaded_or_queued(&listed.video)
+                    if seen.len() <= *count as usize && !self.downloaded_or_queued(&listed.video) {
+                        if listed.video.is_locked() {
+                            ItemState::Locked
+                        } else {
+                            ItemState::Queued
+                        }
+                    } else {
+                        ItemState::Seen
+                    }
                 }
                 FirstItems::Picked { .. } => {
-                    picked.contains(&key)
+                    if picked.contains(&key)
                         && !self
                             .queue
                             .contains(&listed.video.site, &listed.video.video_id)
+                    {
+                        ItemState::Queued
+                    } else {
+                        ItemState::Seen
+                    }
                 }
-                FirstItems::All => !self.downloaded_or_queued(&listed.video),
+                FirstItems::All => {
+                    if !self.downloaded_or_queued(&listed.video) {
+                        if listed.video.is_locked() {
+                            ItemState::Locked
+                        } else {
+                            ItemState::Queued
+                        }
+                    } else {
+                        ItemState::Seen
+                    }
+                }
             };
             items.push(StoredItem {
                 video: listed.video,
                 approximate_date: listed.approximate_date,
-                state: if queued {
-                    ItemState::Queued
-                } else {
-                    ItemState::Seen
-                },
+                state,
                 first_seen_at: now,
                 position: i64::try_from(position).unwrap_or(i64::MAX),
             });
@@ -623,8 +645,8 @@ impl WatchedSources {
 
     /// All New Items' Download Selected: queues the picked items of every source's new ones, each with its own
     /// source's folder and preset, and skips the new ones of `skipped`. An item two sources found is queued once, from
-    /// the first source added, and leaves both; one skipped is skipped in every source that has it. How many were
-    /// queued.
+    /// the first source added, and leaves both (including any source still holding it as locked); one skipped is
+    /// skipped in every source that has it. How many were queued.
     pub fn download_new(
         &self,
         picked: &[ItemKey],
@@ -637,7 +659,9 @@ impl WatchedSources {
         let download_folder = settings.downloads.resolved_folder();
         let mut queued_here = HashSet::new();
         let mut added = 0;
-        for source in self.store.sources()? {
+        let sources = self.store.sources()?;
+        let mut per_source = Vec::with_capacity(sources.len());
+        for source in sources {
             let items = self.store.items(source.id)?;
             let mut picks = Vec::new();
             let mut taken = Vec::new();
@@ -660,9 +684,104 @@ impl WatchedSources {
             self.store.set_state(source.id, &taken, ItemState::Queued)?;
             self.store
                 .set_state(source.id, &new_among(&items, &skipped), ItemState::Skipped)?;
+            per_source.push((source.id, items));
+        }
+        if !queued_here.is_empty() {
+            for (source_id, items) in per_source {
+                let locked_taken: Vec<ItemKey> = items
+                    .iter()
+                    .filter(|item| item.state == ItemState::Locked)
+                    .map(|item| ItemKey::of(&item.video))
+                    .filter(|key| queued_here.contains(key))
+                    .collect();
+                if !locked_taken.is_empty() {
+                    self.store
+                        .set_state(source_id, &locked_taken, ItemState::Queued)?;
+                }
+            }
         }
         self.notify();
         Ok(added)
+    }
+
+    /// Requires Subscription's Download Selected across sources: queues each picked locked item once from the first
+    /// source that has it, and marks it queued across every source holding it as locked or new. Unticked locked items
+    /// stay under Requires Subscription. How many were queued.
+    pub fn download_locked(&self, picked: &[ItemKey]) -> Result<usize, WatchedError> {
+        let picked: HashSet<&ItemKey> = picked.iter().collect();
+        let settings = self.settings.get();
+        let download_folder = settings.downloads.resolved_folder();
+        let mut queued_here = HashSet::new();
+        let mut added = 0;
+        let sources = self.store.sources()?;
+        let mut per_source = Vec::with_capacity(sources.len());
+        for source in sources {
+            let items = self.store.items(source.id)?;
+            let mut picks = Vec::new();
+            let mut taken = Vec::new();
+            for item in items.iter().filter(|item| item.state == ItemState::Locked) {
+                let key = ItemKey::of(&item.video);
+                if !picked.contains(&key) {
+                    continue;
+                }
+                if queued_here.insert(key.clone()) {
+                    picks.push(self.pick_for(&source, &item.video, &download_folder));
+                    taken.push(key);
+                }
+            }
+            if !picks.is_empty() {
+                added += self
+                    .queue
+                    .add_many(picks, Some(queue_source(&source)))
+                    .map_err(|error| WatchedError::Queue { error })?;
+            }
+            if !taken.is_empty() {
+                self.store.set_state(source.id, &taken, ItemState::Queued)?;
+            }
+            per_source.push((source.id, items));
+        }
+        if !queued_here.is_empty() {
+            for (source_id, items) in per_source {
+                let remaining: Vec<ItemKey> = items
+                    .iter()
+                    .filter(|item| matches!(item.state, ItemState::Locked | ItemState::New))
+                    .map(|item| ItemKey::of(&item.video))
+                    .filter(|key| queued_here.contains(key))
+                    .collect();
+                if !remaining.is_empty() {
+                    self.store
+                        .set_state(source_id, &remaining, ItemState::Queued)?;
+                }
+            }
+        }
+        self.notify();
+        Ok(added)
+    }
+
+    /// Skip Selected inside a source's Requires Subscription: moves these locked items to `Skipped`.
+    pub fn skip_locked(&self, id: i64, keys: &[ItemKey]) -> Result<(), WatchedError> {
+        let items = self.store.items(id)?;
+        let keys: HashSet<&ItemKey> = keys.iter().collect();
+        self.store
+            .set_state(id, &locked_among(&items, &keys), ItemState::Skipped)?;
+        self.notify();
+        Ok(())
+    }
+
+    /// Skip Selected inside All New Items' Requires Subscription tab: moves these locked items to `Skipped` in every
+    /// source that still holds them as locked.
+    pub fn skip_locked_all(&self, keys: &[ItemKey]) -> Result<(), WatchedError> {
+        let keys: HashSet<&ItemKey> = keys.iter().collect();
+        for source in self.store.sources()? {
+            let items = self.store.items(source.id)?;
+            let to_skip = locked_among(&items, &keys);
+            if !to_skip.is_empty() {
+                self.store
+                    .set_state(source.id, &to_skip, ItemState::Skipped)?;
+            }
+        }
+        self.notify();
+        Ok(())
     }
 
     /// Skip All: these items of the source (what its picker shows) become skipped, those still new.
@@ -800,7 +919,7 @@ impl WatchedSources {
             match read {
                 Ok(found) => {
                     self.queue.site_worked(&source.url);
-                    self.keep_new(&source, &found, |item| is_known(item))
+                    self.keep_new(&source, &found, &known, |item| is_known(item))
                 }
                 Err(PreviewError::TooManyRequests { detail, .. }) => {
                     let wait = self.queue.slow_down(&source.url);
@@ -829,31 +948,75 @@ impl WatchedSources {
             .set_checked(id, now_seconds(), outcome.err().as_ref());
     }
 
-    /// The items a source has met, by key.
-    fn known_items(&self, id: i64) -> Result<HashSet<ItemKey>, PreviewError> {
+    /// The items a source has met, by key, with their current state and whether their stored metadata is locked.
+    fn known_items(&self, id: i64) -> Result<HashMap<ItemKey, (ItemState, bool)>, PreviewError> {
         Ok(self
             .store
             .items(id)
             .map_err(storage_failure)?
             .iter()
-            .map(|item| ItemKey::of(&item.video))
+            .map(|item| {
+                (
+                    ItemKey::of(&item.video),
+                    (item.state, item.video.is_locked()),
+                )
+            })
             .collect())
     }
 
-    /// Whether a check counts an item as seen before: the source met it, or the history or the queue has it.
-    fn is_known(&self, known: &HashSet<ItemKey>, item: &listing::ListedItem) -> bool {
-        known.contains(&ItemKey::of(&item.video)) || self.downloaded_or_queued(&item.video)
+    /// Whether a check counts an item as seen before: the history or the queue has it, or the source met it (except
+    /// a previously locked item that is now unlocked, so checks keep reading until unlocked items are refreshed).
+    fn is_known(
+        &self,
+        known: &HashMap<ItemKey, (ItemState, bool)>,
+        item: &listing::ListedItem,
+    ) -> bool {
+        if self.downloaded_or_queued(&item.video) {
+            return true;
+        }
+        match known.get(&ItemKey::of(&item.video)) {
+            Some((ItemState::Locked, _)) => item.video.is_locked(),
+            Some(_) => true,
+            None => false,
+        }
     }
 
-    /// Stores the items of `found` that aren't known (`is_known`), as new, and the source's name and picture as the
-    /// listing has them now. The items it has without a picture take the one read now, from the listing's items or
-    /// from what it read past them (`Listing::also_read`).
+    /// Stores the items of `found` that aren't known (`is_known`), as `Locked` or `New`, refreshes previously locked
+    /// items that are now open (`New` or `Queued` if already downloaded/queued, and refreshes `video` on unlocked
+    /// `Skipped` items), and updates the source's name and picture as the listing has them now.
     fn keep_new(
         &self,
         source: &StoredSource,
         found: &Listing,
+        known: &HashMap<ItemKey, (ItemState, bool)>,
         is_known: impl Fn(&listing::ListedItem) -> bool,
     ) -> Result<(), PreviewError> {
+        let mut refreshes = Vec::new();
+        let mut refreshed_keys = HashSet::new();
+        for item in &found.items {
+            let key = ItemKey::of(&item.video);
+            if !refreshed_keys.insert(key.clone()) {
+                continue;
+            }
+            match known.get(&key) {
+                Some((ItemState::Locked, _)) if !item.video.is_locked() => {
+                    let state = if self.downloaded_or_queued(&item.video) {
+                        ItemState::Queued
+                    } else {
+                        ItemState::New
+                    };
+                    refreshes.push((
+                        item.video.clone(),
+                        item.approximate_date.clone(),
+                        Some(state),
+                    ));
+                }
+                Some((ItemState::Skipped, true)) if !item.video.is_locked() => {
+                    refreshes.push((item.video.clone(), item.approximate_date.clone(), None));
+                }
+                _ => {}
+            }
+        }
         let new = if found.kind == ListingKind::Playlist {
             // A playlist is often oldest first, so it's compared whole.
             found.items.iter().filter(|item| !is_known(item)).collect()
@@ -862,27 +1025,37 @@ impl WatchedSources {
         };
         let now = now_seconds();
         let mut seen = HashSet::new();
+        let items: Vec<StoredItem> = new
+            .into_iter()
+            .filter(|item| {
+                let key = ItemKey::of(&item.video);
+                !known.contains_key(&key) && seen.insert(key)
+            })
+            .enumerate()
+            .map(|(position, item)| StoredItem {
+                video: item.video.clone(),
+                approximate_date: item.approximate_date.clone(),
+                state: if item.video.is_locked() {
+                    ItemState::Locked
+                } else {
+                    ItemState::New
+                },
+                first_seen_at: now,
+                position: i64::try_from(position).unwrap_or(i64::MAX),
+            })
+            .collect();
         debug_log::write(
             Area::Watched,
             format_args!(
                 "{} lists {} items, {} of them new",
                 source.url,
                 found.items.len(),
-                new.len()
+                items.len()
             ),
         );
-        let items: Vec<StoredItem> = new
-            .into_iter()
-            .filter(|item| seen.insert(ItemKey::of(&item.video)))
-            .enumerate()
-            .map(|(position, item)| StoredItem {
-                video: item.video.clone(),
-                approximate_date: item.approximate_date.clone(),
-                state: ItemState::New,
-                first_seen_at: now,
-                position: i64::try_from(position).unwrap_or(i64::MAX),
-            })
-            .collect();
+        self.store
+            .refresh_items(source.id, &refreshes)
+            .map_err(storage_failure)?;
         let pictured: Vec<&VideoInfo> = found
             .items
             .iter()
@@ -931,10 +1104,12 @@ impl WatchedSources {
             .max()
             .cloned();
         let mut new_items = Vec::new();
+        let mut locked_items = Vec::new();
         let mut skipped_items = Vec::new();
         for item in items {
             let list = match item.state {
                 ItemState::New => &mut new_items,
+                ItemState::Locked => &mut locked_items,
                 ItemState::Skipped => &mut skipped_items,
                 ItemState::Queued | ItemState::Seen => continue,
             };
@@ -970,6 +1145,7 @@ impl WatchedSources {
             downloaded_count,
             latest_post,
             new_items,
+            locked_items,
             skipped_items,
         }
     }
@@ -1040,11 +1216,25 @@ fn queue_source(source: &StoredSource) -> QueueSource {
     }
 }
 
-/// The keys of `items` that are still new and among `keys`, so a skip never touches one queued or seen meanwhile.
+/// The keys of `items` that are still new and among `keys`, so a skip never touches one queued, locked or seen
+/// meanwhile.
 fn new_among(items: &[StoredItem], keys: &HashSet<&ItemKey>) -> Vec<ItemKey> {
+    items_in_state_among(items, ItemState::New, keys)
+}
+
+/// The keys of `items` that are locked and among `keys`.
+fn locked_among(items: &[StoredItem], keys: &HashSet<&ItemKey>) -> Vec<ItemKey> {
+    items_in_state_among(items, ItemState::Locked, keys)
+}
+
+fn items_in_state_among(
+    items: &[StoredItem],
+    state: ItemState,
+    keys: &HashSet<&ItemKey>,
+) -> Vec<ItemKey> {
     items
         .iter()
-        .filter(|item| item.state == ItemState::New)
+        .filter(|item| item.state == state)
         .map(|item| ItemKey::of(&item.video))
         .filter(|key| keys.contains(key))
         .collect()

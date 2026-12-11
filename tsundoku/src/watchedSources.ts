@@ -139,12 +139,27 @@ export interface SourcedItem extends WatchedItem {
  * from.
  */
 export function allNewItems(sources: readonly WatchedSource[]): SourcedItem[] {
+  return sourcedItems(sources, (source) => source.newItems)
+}
+
+/**
+ * Every source's locked items (Requires Subscription) in one list, the latest posted first, each once from the first
+ * source watched that holds it.
+ */
+export function allLockedItems(sources: readonly WatchedSource[]): SourcedItem[] {
+  return sourcedItems(sources, (source) => source.lockedItems)
+}
+
+function sourcedItems(
+  sources: readonly WatchedSource[],
+  pick: (source: WatchedSource) => readonly WatchedItem[],
+): SourcedItem[] {
   const seen = new Set<string>()
   const items: SourcedItem[] = []
   const labels = sourceLabels(sources)
   for (const source of [...sources].sort((first, second) => first.id - second.id)) {
     const shownName = labels.get(source.id) ?? sourceName(source)
-    for (const item of source.newItems) {
+    for (const item of pick(source)) {
       const key = itemKey(item)
       if (seen.has(key)) continue
       seen.add(key)

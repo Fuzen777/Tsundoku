@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { WatchedItem } from "./bindings/WatchedItem"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import {
+  allLockedItems,
   allNewItems,
   arrangeSources,
   checkFoundItems,
@@ -60,6 +61,7 @@ function source(id: number, facts: Partial<WatchedSource> = {}): WatchedSource {
     downloadedCount: 0,
     latestPost: null,
     newItems: [],
+    lockedItems: [],
     skippedItems: [],
     ...facts,
   }
@@ -210,8 +212,15 @@ describe("newCount and isExpanded", () => {
   const quiet = source(1)
   const busy = source(2, { newItems: [item("a"), item("b")] })
 
-  it("counts the new items across the sources", () => {
-    expect(newCount([quiet, busy])).toBe(2)
+  it("counts the new items across the sources, leaving locked items out", () => {
+    const withLocked = source(3, { lockedItems: [item("c"), item("d")] })
+    expect(newCount([quiet, busy, withLocked])).toBe(2)
+    expect(ids(sortSources([quiet, busy, withLocked], "mostNew", true))).toEqual([2, 1, 3])
+    expect(isExpanded(withLocked, new Map())).toBe(false)
+    expect(checkFoundItems([quiet, busy], [quiet, busy, withLocked])).toBe(false)
+    expect(
+      checkFoundItems([source(1, { lockedItems: [] })], [source(1, { lockedItems: [item("c")] })]),
+    ).toBe(false)
   })
 
   it("opens a source with new items, unless it was opened or closed by hand", () => {
@@ -219,6 +228,31 @@ describe("newCount and isExpanded", () => {
     expect(isExpanded(busy, new Map())).toBe(true)
     expect(isExpanded(busy, new Map([[2, false]]))).toBe(false)
     expect(isExpanded(quiet, new Map([[1, true]]))).toBe(true)
+  })
+})
+
+describe("allLockedItems", () => {
+  it("puts every source's locked items together, newest posted first, each once from the first source", () => {
+    const first = source(1, {
+      name: "First",
+      lockedItems: [
+        item("old", { uploadDate: "2026-01-01" }),
+        item("shared", { approximateDate: "2026-11-03" }),
+      ],
+    })
+    const second = source(2, {
+      name: "Second",
+      lockedItems: [
+        item("shared", { uploadDate: "2026-11-03" }),
+        item("newest", { uploadDate: "2026-11-10" }),
+      ],
+    })
+    const items = allLockedItems([second, first])
+    expect(items.map((entry) => [entry.video.videoId, entry.sourceName])).toEqual([
+      ["newest", "Second"],
+      ["shared", "First"],
+      ["old", "First"],
+    ])
   })
 })
 

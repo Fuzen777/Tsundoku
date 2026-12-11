@@ -6,6 +6,7 @@ import {
   firstNewSince,
   initialSelection,
   isKnown,
+  isSelectable,
   itemKey,
   itemType,
   listedDetails,
@@ -95,6 +96,13 @@ describe("a Fanbox post locked behind a plan", () => {
     const ticked = new Set(listed.map(itemKey))
     expect(selectedItems(listed, ticked)).toEqual([open])
     expect(splitByTicks(listed, ticked)).toEqual({ ticked: [open], leftOut: [locked] })
+  })
+
+  it("allows ticking locked posts where allowLocked is set, while still blocking queued items", () => {
+    const queued = item("queued", { inQueue: true })
+    expect(isSelectable(locked, false)).toBe(false)
+    expect(isSelectable(locked, true)).toBe(true)
+    expect(isSelectable(queued, true)).toBe(false)
   })
 })
 

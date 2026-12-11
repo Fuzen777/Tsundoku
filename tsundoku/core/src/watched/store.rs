@@ -19,6 +19,9 @@ use crate::rules::RuleUnpacking;
 pub(super) enum ItemState {
     /// Found by a check and waiting on the source's card.
     New,
+    /// Behind a plan the account didn't support when checked; kept apart from `New` and `Skipped` so confirming new
+    /// items never forces it into `Skipped`, and unlocked automatically if a later check sees it open.
+    Locked,
     /// Left out of a download, or skipped: listed apart, and never new again.
     Skipped,
     /// Sent to the queue.
@@ -32,6 +35,7 @@ impl ItemState {
     fn name(self) -> &'static str {
         match self {
             Self::New => "new",
+            Self::Locked => "locked",
             Self::Skipped => "skipped",
             Self::Queued => "queued",
             Self::Seen => "seen",
@@ -42,6 +46,7 @@ impl ItemState {
     fn from_name(name: &str) -> Self {
         match name {
             "new" => Self::New,
+            "locked" => Self::Locked,
             "skipped" => Self::Skipped,
             "queued" => Self::Queued,
             _ => Self::Seen,
@@ -365,6 +370,56 @@ impl WatchedStore {
             .filter_map(|source| source.picture)
             .map(|picture| picture.file)
             .collect())
+    }
+
+    /// Updates stored items' `video` JSON, `approximate_date` (when newly present), and optionally `state` in one
+    /// transaction (e.g. when a previously locked post opens up on a later check).
+    pub fn refresh_items(
+        &self,
+        source: i64,
+        updates: &[(VideoInfo, Option<String>, Option<ItemState>)],
+    ) -> Result<(), WatchedError> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let mut connection = self.database.lock();
+        let transaction = connection.transaction().map_err(storage_error)?;
+        for (video, approximate_date, state) in updates {
+            let video_json = to_json(video);
+            if let Some(state) = state {
+                transaction
+                    .execute(
+                        "UPDATE watched_items
+                        SET video = ?4, approximate_date = COALESCE(?5, approximate_date), state = ?6
+                        WHERE source = ?1 AND site = ?2 AND item_id = ?3",
+                        params![
+                            source,
+                            video.site,
+                            video.video_id,
+                            video_json,
+                            approximate_date,
+                            state.name(),
+                        ],
+                    )
+                    .map_err(storage_error)?;
+            } else {
+                transaction
+                    .execute(
+                        "UPDATE watched_items
+                        SET video = ?4, approximate_date = COALESCE(?5, approximate_date)
+                        WHERE source = ?1 AND site = ?2 AND item_id = ?3",
+                        params![
+                            source,
+                            video.site,
+                            video.video_id,
+                            video_json,
+                            approximate_date,
+                        ],
+                    )
+                    .map_err(storage_error)?;
+            }
+        }
+        transaction.commit().map_err(storage_error)
     }
 
     pub fn set_state(

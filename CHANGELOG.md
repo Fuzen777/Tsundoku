@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.105 · 2026-12-11
+
+### Added
+
+- **Requires Subscription in Watched**: locked Fanbox posts on watched sources now stay in a dedicated Requires Subscription section on each source card (folded above Skipped Before) and a Requires Subscription tab in All New Items instead of being forced into Skipped Before when confirming new items. Posts there stay selectable anytime so once you subscribe you can download them without re-checking, can be moved to Skipped Before with Skip Selected, don't count toward the Watched tab badge, and promote to New automatically if a later check sees them unlocked.
+
 ## 0.2.104 · 2026-12-11
 
 ### Added

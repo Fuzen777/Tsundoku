@@ -218,3 +218,32 @@ pub fn skip_new_watched_items(
 ) -> Result<(), WatchedError> {
     watched.skip_new(&items)
 }
+
+/// Skip Selected inside a source's Requires Subscription: moves these locked items to Skipped Before.
+#[tauri::command]
+pub fn skip_locked_watched_items(
+    watched: Watched<'_>,
+    id: i64,
+    items: Vec<ItemKey>,
+) -> Result<(), WatchedError> {
+    watched.skip_locked(id, &items)
+}
+
+/// All New Items' Requires Subscription Download Selected: queues each picked locked item once from the first source
+/// that has it, leaving unticked items under Requires Subscription. How many were queued.
+#[tauri::command]
+pub fn download_locked_watched_items(
+    watched: Watched<'_>,
+    items: Vec<ItemKey>,
+) -> Result<usize, WatchedError> {
+    watched.download_locked(&items)
+}
+
+/// All New Items' Requires Subscription Skip Selected: moves these locked items to Skipped Before across sources.
+#[tauri::command]
+pub fn skip_locked_all_watched_items(
+    watched: Watched<'_>,
+    items: Vec<ItemKey>,
+) -> Result<(), WatchedError> {
+    watched.skip_locked_all(&items)
+}

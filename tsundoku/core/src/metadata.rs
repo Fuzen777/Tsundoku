@@ -214,6 +214,11 @@ pub(crate) fn tags_from(tags: impl IntoIterator<Item = VideoTag>) -> Vec<VideoTa
 }
 
 impl VideoInfo {
+    /// Whether this item is behind a creator's plan the account doesn't support (Fanbox).
+    pub fn is_locked(&self) -> bool {
+        self.fanbox.is_some_and(|fanbox| fanbox.locked)
+    }
+
     /// The numbers of the post's files its download takes, when it leaves some out (`PostFile::picked`); `None` when
     /// it takes them all, or isn't a post.
     pub fn picked_post_files(&self) -> Option<Vec<u32>> {

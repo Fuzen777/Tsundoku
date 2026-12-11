@@ -68,6 +68,11 @@ latestPost: string | null,
  */
 newItems: Array<WatchedItem>, 
 /**
+ * Locked posts behind a plan the account doesn't support, newest first: selectable anytime and unlocked on a
+ * future check once accessible.
+ */
+lockedItems: Array<WatchedItem>, 
+/**
  * What was left out of a download, newest first: never new again, and still downloadable.
  */
 skippedItems: Array<WatchedItem>, };

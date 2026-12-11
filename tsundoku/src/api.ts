@@ -1499,6 +1499,25 @@ export async function skipNewWatchedItems(items: ItemKey[]): Promise<void> {
   await invoke("skip_new_watched_items", { items })
 }
 
+/** Skip Selected inside a source's Requires Subscription: moves these locked items to Skipped Before. */
+export async function skipLockedWatchedItems(id: number, items: ItemKey[]): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("skip_locked_watched_items", { id, items })
+}
+
+/** All New Items' Requires Subscription Download Selected: queues each picked locked item once from the first source
+ * that has it, leaving unticked items under Requires Subscription. Resolves to how many were queued. */
+export function downloadLockedWatchedItems(items: ItemKey[]): Promise<number> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<number>("download_locked_watched_items", { items })
+}
+
+/** All New Items' Requires Subscription Skip Selected: moves these locked items to Skipped Before across sources. */
+export async function skipLockedAllWatchedItems(items: ItemKey[]): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("skip_locked_all_watched_items", { items })
+}
+
 export function onWatchedChanged(handler: (sources: WatchedSource[]) => void): Promise<UnlistenFn> {
   if (!isTauri()) return Promise.resolve(() => {})
   return listen<WatchedSource[]>(WATCHED_CHANGED_EVENT, (event) => handler(event.payload))

@@ -324,6 +324,13 @@ const MIGRATIONS: &[&str] = &[
     // 37: a custom name chosen for a watched source (`watched::WatchedSource::custom_name`), kept across checks that
     // refresh `name` from the site; NULL shows the site's name.
     "ALTER TABLE watched_sources ADD COLUMN custom_name TEXT;",
+    // 38: locked posts (Fanbox posts behind a plan the account didn't support) get their own `locked` state in
+    // `watched_items` instead of `new` or `skipped` (TSUN-025: previously they were unselectable and got forced into
+    // `skipped` on confirm).
+    "UPDATE watched_items
+    SET state = 'locked'
+    WHERE state IN ('new', 'skipped')
+        AND json_extract(video, '$.fanbox.locked') = 1;",
 ];
 
 pub struct Database {
@@ -676,6 +683,80 @@ mod tests {
             [
                 "https://www.pixiv.net/artworks/8",
                 "https://www.pixiv.net/users/9"
+            ]
+        );
+    }
+
+    #[test]
+    fn moves_locked_watched_items_to_locked_state() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tsundoku.db");
+        let locked_migration = MIGRATIONS
+            .iter()
+            .position(|migration| migration.contains("SET state = 'locked'"))
+            .unwrap();
+        let video = |id: &str, fanbox: Option<bool>| {
+            let fanbox_json = match fanbox {
+                Some(locked) => format!(r#", "fanbox": {{"fee": 500, "locked": {locked}}}"#),
+                None => String::new(),
+            };
+            format!(
+                r#"{{"site": "fanbox", "videoId": "{id}", "url": "https://www.fanbox.cc/@c/posts/{id}", "title": "Post {id}"{fanbox_json}}}"#
+            )
+        };
+        {
+            let connection = Connection::open(&path).unwrap();
+            for migration in &MIGRATIONS[..locked_migration] {
+                connection.execute_batch(migration).unwrap();
+            }
+            connection
+                .pragma_update(None, "user_version", locked_migration as i64)
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO watched_sources (id, url, kind, name, site_name, added_at)
+                    VALUES (1, 'https://www.fanbox.cc/@c/posts', 'account', 'Creator', 'fanbox.cc', 1)",
+                    [],
+                )
+                .unwrap();
+            let items = [
+                ("1", "new", Some(true)),
+                ("2", "skipped", Some(true)),
+                ("3", "queued", Some(true)),
+                ("4", "seen", Some(true)),
+                ("5", "new", Some(false)),
+                ("6", "skipped", Some(false)),
+                ("7", "new", None),
+            ];
+            for (position, (id, state, locked)) in items.iter().enumerate() {
+                connection
+                    .execute(
+                        "INSERT INTO watched_items (source, site, item_id, video, state, first_seen_at, position)
+                        VALUES (1, 'fanbox', ?1, ?2, ?3, 1, ?4)",
+                        rusqlite::params![id, video(id, *locked), state, position as i64],
+                    )
+                    .unwrap();
+            }
+        }
+        let database = Database::open(&path).unwrap();
+        let connection = database.lock();
+        let states: Vec<(String, String)> = connection
+            .prepare("SELECT item_id, state FROM watched_items ORDER BY position")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            states,
+            [
+                ("1".to_owned(), "locked".to_owned()),
+                ("2".to_owned(), "locked".to_owned()),
+                ("3".to_owned(), "queued".to_owned()),
+                ("4".to_owned(), "seen".to_owned()),
+                ("5".to_owned(), "new".to_owned()),
+                ("6".to_owned(), "skipped".to_owned()),
+                ("7".to_owned(), "new".to_owned()),
             ]
         );
     }

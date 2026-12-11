@@ -16,6 +16,7 @@ import {
   checkWatchedSource,
   checkWatchedSources,
   confirmWithUser,
+  downloadLockedWatchedItems,
   downloadNewWatchedItems,
   downloadWatchedItems,
   editWatchedSource,
@@ -24,6 +25,8 @@ import {
   openWebPage,
   pickFolder,
   removeWatchedSource,
+  skipLockedAllWatchedItems,
+  skipLockedWatchedItems,
   skipNewWatchedItems,
   skipWatchedItems,
 } from "../api"
@@ -68,7 +71,7 @@ import {
 } from "../errors"
 import { useFoldedGroups } from "../foldedGroups"
 import { formatDay, formatRoughAge, formatTimeAgo, joinDetails } from "../format"
-import { cannotTick, itemKey } from "../listingPicker"
+import { isSelectable, itemKey } from "../listingPicker"
 import { useAppActions } from "../navigation"
 import { pictureDraftOf, savePictureDraft } from "../pictureDraft"
 import {
@@ -83,6 +86,7 @@ import { strings } from "../strings"
 import { useContextMenu } from "../useContextMenu"
 import { useTypeFilter } from "../useTypeFilter"
 import {
+  allLockedItems,
   allNewItems,
   arrangeSources,
   isExpanded,
@@ -287,7 +291,8 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
   const [error, setError] = useState<ErrorDescription | null>(null)
   const presetName = presets?.presets.find((preset) => preset.id === source.presetId)?.name
   const Chevron = expanded ? ChevronDown : ChevronRight
-  const hasItems = source.newItems.length > 0 || source.skippedItems.length > 0
+  const hasItems =
+    source.newItems.length > 0 || source.lockedItems.length > 0 || source.skippedItems.length > 0
   const name = sourceName(source)
 
   const act = (action: () => Promise<unknown>) => {
@@ -389,6 +394,7 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
       {editing && <SourceEditor source={source} focusName={editing === "rename"} onDone={() => setEditing(false)} />}
       <Collapsible open={expanded && hasItems} gap={3} className="flex flex-col gap-3 border-t border-line pt-3">
         {source.newItems.length > 0 && <NewItems source={source} />}
+        {source.lockedItems.length > 0 && <LockedItems source={source} />}
         {source.skippedItems.length > 0 && <SkippedItems source={source} />}
       </Collapsible>
     </Card>
@@ -461,6 +467,7 @@ function SourceSummary({ source }: { source: WatchedSource }) {
   const waiting = source.newItems.length
   const counts = joinDetails([
     source.downloadedCount > 0 && text.downloadedCount(source.downloadedCount),
+    source.lockedItems.length > 0 && text.lockedCount(source.lockedItems.length),
     source.skippedItems.length > 0 && text.skippedCount(source.skippedItems.length),
     source.latestPost && text.latestPost(formatRoughAge(source.latestPost)),
   ])
@@ -656,6 +663,50 @@ function NewItems({ source }: { source: WatchedSource }) {
   )
 }
 
+/** Requires Subscription, folded to start with: locked posts behind a plan, selectable anytime and kept until
+ * downloaded, skipped or unlocked by a later check. */
+function LockedItems({ source }: { source: WatchedSource }) {
+  const [shown, setShown] = useState(false)
+  return (
+    <div className="flex flex-col gap-2">
+      <ExpandToggle
+        expanded={shown}
+        onToggle={() => setShown((open) => !open)}
+        label={text.requiresSubscription(source.lockedItems.length)}
+      />
+      {shown && (
+        <ItemPicker
+          items={source.lockedItems}
+          allowLocked
+          startsTicked={() => false}
+          showUploader={source.kind === "playlist"}
+          actions={({ picked }, run, busy) => (
+            <>
+              <Button
+                variant="ghost"
+                disabled={busy || picked.length === 0}
+                data-tooltip={text.skipSelectedHint}
+                onClick={() => run(() => skipLockedWatchedItems(source.id, keysOf(picked)))}
+              >
+                {text.skipSelected(picked.length)}
+              </Button>
+              <Button
+                variant="secondary"
+                loading={busy}
+                disabled={picked.length === 0}
+                data-tooltip={text.downloadLockedHint}
+                onClick={() => run(() => downloadWatchedItems(source.id, keysOf(picked), []))}
+              >
+                {text.downloadSelected(picked.length)}
+              </Button>
+            </>
+          )}
+        />
+      )}
+    </div>
+  )
+}
+
 /** Skipped Before, folded to start with: the picker again, nothing ticked, and Download Selected for what's ticked. */
 function SkippedItems({ source }: { source: WatchedSource }) {
   const [shown, setShown] = useState(false)
@@ -669,6 +720,7 @@ function SkippedItems({ source }: { source: WatchedSource }) {
       {shown && (
         <ItemPicker
           items={source.skippedItems}
+          allowLocked
           startsTicked={() => false}
           showUploader={source.kind === "playlist"}
           actions={({ picked }, run, busy) => (
@@ -687,24 +739,96 @@ function SkippedItems({ source }: { source: WatchedSource }) {
   )
 }
 
-/** All New Items: every source's new items in one picker, each named with its source and ticked or not as its source's
- * New Items Start says, taking what the view's height leaves it. Download Selected queues the ticked ones, each with
- * its source's folder and preset, and skips the rest shown. */
+type AllNewTab = "new" | "locked"
+
+/** All New Items: every source's new items in one picker (and a Requires Subscription tab when locked posts exist),
+ * each named with its source, taking what the view's height leaves it. */
 function AllNewItems({ sources }: { sources: readonly WatchedSource[] }) {
   const { data: options } = useWatchedOptions()
-  const items = allNewItems(sources)
-  if (items.length === 0) return <p className="text-fg-secondary">{text.allNewNone}</p>
+  const newItems = allNewItems(sources)
+  const lockedItems = allLockedItems(sources)
+  const [tab, setTab] = useState<AllNewTab>(() => (newItems.length === 0 && lockedItems.length > 0 ? "locked" : "new"))
+  if (newItems.length === 0 && lockedItems.length === 0) {
+    return <p className="text-fg-secondary">{text.allNewNone}</p>
+  }
+  const activeTab: AllNewTab = lockedItems.length === 0 ? "new" : tab
   const byId = new Map(sources.map((source) => [source.id, source]))
+  const tabs = lockedItems.length > 0 && (
+    <SegmentedControl<AllNewTab>
+      label={text.allNewTab}
+      options={[
+        {
+          value: "new",
+          label: text.allNewTabs.new(newItems.length),
+          hint: text.allNewTabHints.new,
+        },
+        {
+          value: "locked",
+          label: text.allNewTabs.locked(lockedItems.length),
+          hint: text.allNewTabHints.locked,
+        },
+      ]}
+      value={activeTab}
+      onChange={setTab}
+    />
+  )
+  if (activeTab === "locked") {
+    return (
+      <Card className="flex min-h-0 flex-col p-4">
+        <ItemPicker
+          key="locked"
+          fill
+          allowLocked
+          items={lockedItems}
+          startsTicked={() => false}
+          showUploader={false}
+          sourceOf={(item: SourcedItem) => item.sourceName}
+          headerExtra={tabs}
+          actions={({ picked }, run, busy) => (
+            <>
+              <Button
+                variant="ghost"
+                disabled={busy || picked.length === 0}
+                data-tooltip={text.skipSelectedHint}
+                onClick={() => run(() => skipLockedAllWatchedItems(keysOf(picked)))}
+              >
+                {text.skipSelected(picked.length)}
+              </Button>
+              <Button
+                variant="primary"
+                loading={busy}
+                disabled={picked.length === 0}
+                data-tooltip={text.downloadLockedHint}
+                onClick={() => run(() => downloadLockedWatchedItems(keysOf(picked)))}
+              >
+                {text.downloadSelected(picked.length)}
+              </Button>
+            </>
+          )}
+        />
+      </Card>
+    )
+  }
+  if (newItems.length === 0) {
+    return (
+      <Card className="flex flex-col gap-3 p-4">
+        <div className="flex justify-end">{tabs}</div>
+        <p className="text-fg-secondary">{text.allNewNone}</p>
+      </Card>
+    )
+  }
   return (
     <Card className="flex min-h-0 flex-col p-4">
       <ItemPicker
+        key="new"
         fill
-        items={items}
+        items={newItems}
         startsTicked={(item) =>
           newItemStartsTicked(item, byId.get(item.sourceId) ?? { newItemsStart: null }, options?.newItemsStart)
         }
         showUploader={false}
         sourceOf={(item: SourcedItem) => item.sourceName}
+        headerExtra={tabs}
         actions={({ picked, unpicked, shown }, run, busy) => (
           <>
             <Button
@@ -733,10 +857,13 @@ function AllNewItems({ sources }: { sources: readonly WatchedSource[] }) {
 
 interface ItemPickerProps<Item extends WatchedItem> {
   items: readonly Item[]
+  /** Lets locked posts be ticked (Requires Subscription and Skipped Before). */
+  allowLocked?: boolean
   /** Whether an item is ticked until it's ticked or unticked by hand. One in the queue never is. */
   startsTicked: (item: Item) => boolean
   showUploader: boolean
   sourceOf?: (item: Item) => string
+  headerExtra?: ReactNode
   /** The buttons under the items, given those shown (the type filter's) and which of them are ticked, a way to run an
    * action (which shows its error, and starts the ticks again once it's done) and whether one runs. */
   actions: (shownItems: ShownItems<Item>, run: (action: () => Promise<unknown>) => void, busy: boolean) => ReactNode
@@ -755,9 +882,11 @@ interface ShownItems<Item> {
  * how many are ticked, the type filter when they're of several types, and the actions under them. */
 function ItemPicker<Item extends WatchedItem>({
   items,
+  allowLocked = false,
   startsTicked,
   showUploader,
   sourceOf,
+  headerExtra,
   actions,
   fill = false,
 }: ItemPickerProps<Item>) {
@@ -767,10 +896,11 @@ function ItemPicker<Item extends WatchedItem>({
   const { layout, change: changeLayout } = usePickerLayout("items")
   const types = useTypeFilter(items)
   const shown = types.shown
-  const isTicked = (item: Item) => !cannotTick(item) && (chosen.get(itemKey(item)) ?? startsTicked(item))
+  const isTicked = (item: Item) =>
+    isSelectable(item, allowLocked) && (chosen.get(itemKey(item)) ?? startsTicked(item))
   const picked = shown.filter(isTicked)
   const unpicked = shown.filter((item) => !isTicked(item))
-  const selectable = shown.filter((item) => !cannotTick(item))
+  const selectable = shown.filter((item) => isSelectable(item, allowLocked))
   const allTicked = selectable.length > 0 && picked.length === selectable.length
   const hidden = items.length - shown.length
 
@@ -815,12 +945,14 @@ function ItemPicker<Item extends WatchedItem>({
         </label>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <ItemTypeFilter counts={types.counts} value={types.type} onChange={types.choose} disabled={busy} />
+          {headerExtra}
           <PickerViewControls layout={layout} onChange={changeLayout} />
         </div>
       </div>
       <ListedItems
         items={shown}
         layout={layout}
+        allowLocked={allowLocked}
         showUploader={showUploader}
         sourceOf={sourceOf}
         isSelected={isTicked}

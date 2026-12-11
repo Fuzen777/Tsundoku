@@ -1058,7 +1058,7 @@ export const standIns = {
   watchedPictureChoices(id: number): string[] {
     const source = watchedStandIns().find((watched) => watched.id === id)
     if (!source) return []
-    const items = [...source.newItems, ...source.skippedItems].flatMap(({ video }) => {
+    const items = [...source.newItems, ...source.lockedItems, ...source.skippedItems].flatMap(({ video }) => {
       const files = (video.postFiles ?? []).flatMap((file) => (file.thumbnailUrl ? [file.thumbnailUrl] : []))
       return files.length > 0 ? files : video.thumbnailUrl ? [video.thumbnailUrl] : []
     })
@@ -1684,6 +1684,7 @@ function watchedStandIns(): WatchedSource[] {
       downloadedCount: 12,
       latestPost: "2026-11-12",
       newItems: channel.items.slice(0, 3).map(toItem),
+      lockedItems: [],
       skippedItems: channel.items.slice(5, 7).map(toItem),
     },
     {
@@ -1706,6 +1707,7 @@ function watchedStandIns(): WatchedSource[] {
       downloadedCount: 4,
       latestPost: "2025-06-02",
       newItems: [],
+      lockedItems: [],
       skippedItems: [],
     },
     {
@@ -1728,6 +1730,7 @@ function watchedStandIns(): WatchedSource[] {
       downloadedCount: 0,
       latestPost: null,
       newItems: [],
+      lockedItems: [],
       skippedItems: [],
     },
     {
@@ -1750,6 +1753,63 @@ function watchedStandIns(): WatchedSource[] {
       downloadedCount: 0,
       latestPost: "2026-11-13",
       newItems: [...account.items.slice(0, 4), channel.items[1]].map(toItem),
+      lockedItems: [],
+      skippedItems: [],
+    },
+    {
+      id: 6,
+      url: "https://www.fanbox.cc/@creator/posts",
+      kind: "account",
+      name: "Creator on Fanbox",
+      customName: null,
+      siteName: "fanbox.cc",
+      thumbnailUrl: account.thumbnailUrl,
+      picture: null,
+      folder: null,
+      presetId: null,
+      newItemsStart: null,
+      unpack: null,
+      addedAt: now - 4 * 86_400,
+      lastCheckedAt: now - 1800,
+      lastError: null,
+      checking: false,
+      downloadedCount: 1,
+      latestPost: "2026-11-11",
+      newItems: [],
+      lockedItems: [
+        {
+          video: {
+            ...account.items[0].video,
+            site: "fanbox",
+            siteName: "fanbox.cc",
+            videoId: "9001",
+            url: "https://www.fanbox.cc/@creator/posts/9001",
+            title: "Supporter Illustration Set",
+            uploader: "Creator",
+            fanbox: { fee: 500, locked: true },
+          },
+          approximateDate: null,
+          firstSeenAt: now - 3600,
+          lastDownload: null,
+          inQueue: false,
+        },
+        {
+          video: {
+            ...account.items[1].video,
+            site: "fanbox",
+            siteName: "fanbox.cc",
+            videoId: "9002",
+            url: "https://www.fanbox.cc/@creator/posts/9002",
+            title: "High-Res Archive & PSD",
+            uploader: "Creator",
+            fanbox: { fee: 1000, locked: true },
+          },
+          approximateDate: null,
+          firstSeenAt: now - 7200,
+          lastDownload: null,
+          inQueue: false,
+        },
+      ],
       skippedItems: [],
     },
     {
@@ -1772,6 +1832,7 @@ function watchedStandIns(): WatchedSource[] {
       downloadedCount: 3,
       latestPost: "2026-10-30",
       newItems: [],
+      lockedItems: [],
       skippedItems: [],
     },
   ]

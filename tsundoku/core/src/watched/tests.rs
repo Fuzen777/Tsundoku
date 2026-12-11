@@ -32,11 +32,20 @@ struct FakeReader {
     pictures: AtomicBool,
     /// What the read met past its items (`Listing::also_read`).
     also_read: Mutex<Vec<String>>,
+    /// Items returned as locked Fanbox posts (keyed by ID -> fee).
+    locked: Mutex<HashMap<String, u32>>,
 }
 
 impl FakeReader {
     fn lists(&self, ids: &[&str]) {
         *lock(&self.listing) = ids.iter().map(|id| (*id).to_owned()).collect();
+    }
+
+    fn set_locked(&self, entries: &[(&str, u32)]) {
+        *lock(&self.locked) = entries
+            .iter()
+            .map(|(id, fee)| ((*id).to_owned(), *fee))
+            .collect();
     }
 
     /// The links whose reads started, in that order.
@@ -75,9 +84,13 @@ impl ListingReader for FakeReader {
         if let Some(error) = lock(&self.failure).clone() {
             return Err(error);
         }
-        let read = |id: &String| VideoInfo {
-            thumbnail_url: self.pictures.load(Ordering::SeqCst).then(|| picture_of(id)),
-            ..video(id)
+        let read = |id: &String| {
+            let locked = lock(&self.locked).get(id).copied();
+            VideoInfo {
+                thumbnail_url: self.pictures.load(Ordering::SeqCst).then(|| picture_of(id)),
+                fanbox: locked.map(|fee| crate::metadata::FanboxDetails { fee, locked: true }),
+                ..video(id)
+            }
         };
         let listing = Listing {
             kind: ListingKind::Channel,
@@ -282,6 +295,14 @@ impl Test {
 
     fn new_ids(&self, id: i64) -> Vec<String> {
         ids(&self.source(id).new_items)
+    }
+
+    fn locked_ids(&self, id: i64) -> Vec<String> {
+        ids(&self.source(id).locked_items)
+    }
+
+    fn skipped_ids(&self, id: i64) -> Vec<String> {
+        ids(&self.source(id).skipped_items)
     }
 
     fn check(&self, id: i64) {
@@ -1450,4 +1471,245 @@ fn a_custom_name_survives_checks_and_clears_back_to_the_sites_name() {
         .edit(id, Some("   ".to_owned()), None, None, None, None)
         .unwrap();
     assert_eq!(test.source(id).custom_name, None);
+}
+
+fn locked_video(id: &str, fee: u32) -> VideoInfo {
+    VideoInfo {
+        fanbox: Some(crate::metadata::FanboxDetails { fee, locked: true }),
+        ..video(id)
+    }
+}
+
+#[test]
+fn checks_keep_locked_posts_apart_and_unlock_them_when_accessible() {
+    let test = Test::new();
+    let id = test.add(&["old"], FirstItems::FromNow);
+
+    // Check finds one open post and three locked posts: only the open one counts as new.
+    test.reader
+        .lists(&["open", "lock1", "lock2", "lock3", "old"]);
+    test.reader
+        .set_locked(&[("lock1", 500), ("lock2", 1000), ("lock3", 500)]);
+    test.check(id);
+    assert_eq!(test.new_ids(id), ["open"]);
+    assert_eq!(test.locked_ids(id), ["lock1", "lock2", "lock3"]);
+    assert_eq!(test.sources.new_count(), 1);
+
+    // Skipping or confirming new items leaves locked items untouched in Requires Subscription.
+    test.sources.skip(id, &[key("open")]).unwrap();
+    assert!(test.new_ids(id).is_empty());
+    assert_eq!(test.skipped_ids(id), ["open"]);
+    assert_eq!(test.locked_ids(id), ["lock1", "lock2", "lock3"]);
+
+    // Subsequent check where locked posts are still locked stops at known ground.
+    test.check(id);
+    assert_eq!(*lock(&test.reader.reached), Some(true));
+    assert_eq!(test.locked_ids(id), ["lock1", "lock2", "lock3"]);
+
+    // Once the user subscribes and a check returns lock1 and lock2 unlocked, they promote to New with refreshed
+    // metadata while lock3 stays in Requires Subscription.
+    test.reader.set_locked(&[("lock3", 500)]);
+    test.check(id);
+    assert_eq!(*lock(&test.reader.reached), Some(false));
+    assert_eq!(test.new_ids(id), ["lock1", "lock2"]);
+    assert_eq!(test.locked_ids(id), ["lock3"]);
+    assert_eq!(test.sources.new_count(), 2);
+    assert!(
+        test.source(id)
+            .new_items
+            .iter()
+            .all(|item| !item.video.is_locked())
+    );
+}
+
+#[test]
+fn locked_items_can_be_downloaded_or_skipped_without_touching_others() {
+    let test = Test::new();
+    let first = test.add_at(
+        "https://www.fanbox.cc/@one/posts",
+        &["old1"],
+        FirstItems::FromNow,
+    );
+    let second = test.add_at(
+        "https://www.fanbox.cc/@two/posts",
+        &["old2"],
+        FirstItems::FromNow,
+    );
+
+    test.reader.lists(&["a", "b", "shared", "old1"]);
+    test.reader
+        .set_locked(&[("a", 500), ("b", 1000), ("shared", 500)]);
+    test.check(first);
+
+    test.reader.lists(&["shared", "c", "old2"]);
+    test.reader.set_locked(&[("shared", 500), ("c", 500)]);
+    test.check(second);
+
+    // Single-source skip_locked moves only the chosen items to Skipped Before.
+    test.sources.skip_locked(first, &[key("b")]).unwrap();
+    assert_eq!(test.skipped_ids(first), ["b"]);
+    assert_eq!(test.locked_ids(first), ["a", "shared"]);
+
+    // Single-source download with no skipped list queues picked locked items and keeps the rest in Locked.
+    assert_eq!(test.sources.download(first, &[key("a")], &[]).unwrap(), 1);
+    assert_eq!(test.locked_ids(first), ["shared"]);
+    assert_eq!(test.queued_ids(), ["a"]);
+
+    // Cross-source download_locked deduplicates shared posts, leaves unticked locked items in Locked, and clears
+    // matching items across sources.
+    assert_eq!(test.sources.download_locked(&[key("shared")]).unwrap(), 1);
+    assert!(test.locked_ids(first).is_empty());
+    assert_eq!(test.locked_ids(second), ["c"]);
+    assert_eq!(test.queued_ids(), ["a", "shared"]);
+
+    // Cross-source skip_locked_all moves remaining chosen locked items to Skipped Before.
+    test.sources.skip_locked_all(&[key("c")]).unwrap();
+    assert!(test.locked_ids(second).is_empty());
+    assert_eq!(test.skipped_ids(second), ["c"]);
+}
+
+#[test]
+fn skipped_locked_post_refreshes_when_unlocked_without_reappearing_as_new() {
+    let test = Test::new();
+    let id = test.add(&["old"], FirstItems::FromNow);
+
+    test.reader.lists(&["lock1", "old"]);
+    test.reader.set_locked(&[("lock1", 500)]);
+    test.check(id);
+    test.sources.skip_locked(id, &[key("lock1")]).unwrap();
+    assert_eq!(test.skipped_ids(id), ["lock1"]);
+    assert!(test.source(id).skipped_items[0].video.is_locked());
+
+    test.reader.set_locked(&[]);
+    test.check(id);
+    assert!(test.new_ids(id).is_empty());
+    assert!(test.locked_ids(id).is_empty());
+    assert_eq!(test.skipped_ids(id), ["lock1"]);
+    assert!(!test.source(id).skipped_items[0].video.is_locked());
+}
+
+#[test]
+fn unlocked_locked_item_already_downloaded_does_not_reenter_new() {
+    let test = Test::new();
+    let id = test.add(&["old"], FirstItems::FromNow);
+
+    test.reader.lists(&["lock1", "old"]);
+    test.reader.set_locked(&[("lock1", 500)]);
+    test.check(id);
+    assert_eq!(test.locked_ids(id), ["lock1"]);
+
+    // User downloads it elsewhere (e.g. direct post URL), then subscribes and checks again.
+    test.downloaded("lock1");
+    test.reader.set_locked(&[]);
+    test.check(id);
+    assert!(test.locked_ids(id).is_empty());
+    assert!(test.new_ids(id).is_empty());
+}
+
+#[test]
+fn adding_source_with_latest_or_all_keeps_locked_posts_out_of_queue() {
+    let test = Test::new();
+    let latest_id = test
+        .sources
+        .add(NewWatchedSource {
+            url: "https://www.fanbox.cc/@latest/posts".to_owned(),
+            kind: ListingKind::Account,
+            name: "Latest".to_owned(),
+            custom_name: None,
+            site_name: "fanbox.cc".to_owned(),
+            thumbnail_url: None,
+            items: vec![
+                ListedVideo {
+                    video: locked_video("locked1", 500),
+                    approximate_date: None,
+                },
+                ListedVideo {
+                    video: video("open1"),
+                    approximate_date: None,
+                },
+                ListedVideo {
+                    video: locked_video("locked2", 500),
+                    approximate_date: None,
+                },
+            ],
+            first: FirstItems::Latest { count: 2 },
+            folder: None,
+            preset_id: None,
+        })
+        .unwrap();
+    assert_eq!(test.queued_ids(), ["open1"]);
+    assert_eq!(test.locked_ids(latest_id), ["locked1"]);
+
+    let all_id = test
+        .sources
+        .add(NewWatchedSource {
+            url: "https://www.fanbox.cc/@all/posts".to_owned(),
+            kind: ListingKind::Account,
+            name: "All".to_owned(),
+            custom_name: None,
+            site_name: "fanbox.cc".to_owned(),
+            thumbnail_url: None,
+            items: vec![
+                ListedVideo {
+                    video: locked_video("locked3", 500),
+                    approximate_date: None,
+                },
+                ListedVideo {
+                    video: video("open2"),
+                    approximate_date: None,
+                },
+            ],
+            first: FirstItems::All,
+            folder: None,
+            preset_id: None,
+        })
+        .unwrap();
+    assert_eq!(test.queued_ids(), ["open1", "open2"]);
+    assert_eq!(test.locked_ids(all_id), ["locked3"]);
+
+    let from_now_id = test
+        .sources
+        .add(NewWatchedSource {
+            url: "https://www.fanbox.cc/@fromnow/posts".to_owned(),
+            kind: ListingKind::Account,
+            name: "From Now".to_owned(),
+            custom_name: None,
+            site_name: "fanbox.cc".to_owned(),
+            thumbnail_url: None,
+            items: vec![ListedVideo {
+                video: locked_video("locked4", 500),
+                approximate_date: None,
+            }],
+            first: FirstItems::FromNow,
+            folder: None,
+            preset_id: None,
+        })
+        .unwrap();
+    assert!(test.locked_ids(from_now_id).is_empty());
+}
+
+#[test]
+fn download_new_also_clears_matching_locked_copies_on_other_sources() {
+    let test = Test::new();
+    let creator = test.add_at(
+        "https://www.fanbox.cc/@creator/posts",
+        &["old1"],
+        FirstItems::FromNow,
+    );
+    let feed = test.add_at("https://www.fanbox.cc/home", &["old2"], FirstItems::FromNow);
+
+    test.reader.lists(&["post1", "old1"]);
+    test.reader.set_locked(&[("post1", 500)]);
+    test.check(creator);
+    assert_eq!(test.locked_ids(creator), ["post1"]);
+
+    // Feed is checked after subscribing, so post1 is New there.
+    test.reader.lists(&["post1", "old2"]);
+    test.reader.set_locked(&[]);
+    test.check(feed);
+    assert_eq!(test.new_ids(feed), ["post1"]);
+
+    assert_eq!(test.sources.download_new(&[key("post1")], &[]).unwrap(), 1);
+    assert!(test.new_ids(feed).is_empty());
+    assert!(test.locked_ids(creator).is_empty());
 }

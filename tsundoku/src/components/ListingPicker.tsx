@@ -33,6 +33,7 @@ import {
   isKnown,
   isLocked,
   isQueued,
+  isSelectable,
   itemKey,
   keptTicks,
   keyOf,
@@ -839,6 +840,8 @@ interface ListedRowProps {
   item: ListedItem
   /** Left unticked the last time its listing was downloaded from: marked Skipped. */
   skipped?: boolean
+  /** Lets locked posts be ticked (Watched's Requires Subscription and Skipped Before). */
+  allowLocked?: boolean
   /** A playlist's items may come from several uploaders; a channel's or an account's all come from it. */
   showUploader: boolean
   /** The watched source that found it, in All New Items, first in its details. */
@@ -856,6 +859,7 @@ interface ListedRowProps {
 export function ListedRow({
   item,
   skipped = false,
+  allowLocked = false,
   showUploader,
   source = null,
   selected,
@@ -867,9 +871,9 @@ export function ListedRow({
   const row = useRef<HTMLLIElement>(null)
   const menu = useContextMenu(row)
   const locked = isLocked(item)
-  const known = isKnown(item) || locked
+  const known = isKnown(item) || (locked && !allowLocked)
   const queued = isQueued(item)
-  const untickable = cannotTick(item)
+  const untickable = !isSelectable(item, allowLocked)
   return (
     <li
       ref={row}
@@ -949,6 +953,8 @@ export function ListedRow({
 interface ListedItemsProps<Item extends ListedItem> {
   items: readonly Item[]
   layout: PickerLayout
+  /** Lets locked posts be ticked (Watched's Requires Subscription and Skipped Before). */
+  allowLocked?: boolean
   /** A playlist's items may come from several uploaders; a channel's or an account's all come from it. */
   showUploader: boolean
   /** In All New Items, the watched source that found each item: named under its picture and first in its details. */
@@ -970,6 +976,7 @@ interface ListedItemsProps<Item extends ListedItem> {
 export function ListedItems<Item extends ListedItem>({
   items,
   layout,
+  allowLocked = false,
   showUploader,
   sourceOf,
   isSelected,
@@ -988,6 +995,7 @@ export function ListedItems<Item extends ListedItem>({
             key={itemKey(item)}
             item={item}
             skipped={isSkipped?.(item) ?? false}
+            allowLocked={allowLocked}
             showUploader={showUploader}
             source={sourceOf?.(item) ?? null}
             selected={isSelected(item)}
@@ -1004,6 +1012,7 @@ export function ListedItems<Item extends ListedItem>({
       tiles={items.map((item) =>
         listedTile(
           item,
+          allowLocked,
           showUploader,
           sourceOf?.(item) ?? null,
           isSelected(item),
@@ -1025,6 +1034,7 @@ export function ListedItems<Item extends ListedItem>({
  * Downloaded or In Queue under it, after the source that found it in All New Items. */
 function listedTile(
   item: ListedItem,
+  allowLocked: boolean,
   showUploader: boolean,
   source: string | null,
   selected: boolean,
@@ -1035,6 +1045,7 @@ function listedTile(
   const { video, lastDownload } = item
   const queued = isQueued(item)
   const locked = isLocked(item)
+  const untickable = !isSelectable(item, allowLocked)
   const fee = video.fanbox?.fee ?? 0
   const post = video.post
   const fileCount = post ? post.images + post.videos + post.others : 0
@@ -1053,7 +1064,7 @@ function listedTile(
     label: video.title,
     hint: [video.title, listedDetails(item, showUploader, source), known].filter(Boolean).join("\n"),
     picked: selected,
-    locked: queued || locked,
+    locked: untickable,
     ratio: post ? 4 / 5 : 16 / 9,
     corner:
       video.durationSeconds !== null ? (

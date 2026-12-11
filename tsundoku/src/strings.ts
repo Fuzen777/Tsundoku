@@ -1325,6 +1325,8 @@ export const strings = {
     checked: (ago: string) => `Checked ${ago}`,
     neverChecked: "Not checked yet",
     newCount: (count: number) => (count === 0 ? "Nothing new" : `${count} new`),
+    lockedCount: (count: number) =>
+      count === 1 ? "1 requires subscription" : `${count.toLocaleString()} require subscription`,
     savesIn: (folder: string) => `Saves in ${folder}`,
     savesByRules: "Saves where the rules say",
     startsAs: (preset: string) => `Videos start as ${preset}`,
@@ -1334,8 +1336,22 @@ export const strings = {
     downloadSelected: (count: number) => (count === 0 ? "Download Selected" : `Download Selected (${count.toLocaleString()})`),
     downloadSelectedHint:
       "The items shown that you leave unticked are skipped, and never come back as new. Those another type hides stay new.",
+    downloadLockedHint: "Queues the selected items. Unticked items stay under Requires Subscription.",
     skipAll: "Skip All",
     skipAllHint: "Skips every item shown. Those another type hides stay new.",
+    skipSelected: (count: number) => (count === 0 ? "Skip Selected" : `Skip Selected (${count.toLocaleString()})`),
+    skipSelectedHint: "Moves the selected items to Skipped Before.",
+    requiresSubscription: (count: number) => `Requires Subscription (${count.toLocaleString()})`,
+    allNewTab: "Show",
+    allNewTabs: {
+      new: (count: number) => `New (${count.toLocaleString()})`,
+      locked: (count: number) => `Requires Subscription (${count.toLocaleString()})`,
+    },
+    allNewTabHints: {
+      new: "New items found since the last check.",
+      locked:
+        "Posts behind a plan your account didn't support when checked. Tick and download them once you subscribe, or skip the ones you don't want.",
+    },
     skipped: (count: number) => `Skipped Before (${count})`,
     download: "Download",
     save: "Save",
