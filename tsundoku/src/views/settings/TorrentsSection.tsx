@@ -18,7 +18,6 @@ import {
 import { strings } from "../../strings"
 import {
   hoursField,
-  MOST_TORRENTS_AT_ONCE,
   networkLines,
   offersDefaultApps,
   openedByLine,
@@ -39,6 +38,7 @@ import {
   speedLimitField,
   torrentFolderMissing,
 } from "../../torrents"
+import { AtOnceSelect } from "./DownloadsSection"
 
 const text = strings.settings
 
@@ -47,9 +47,6 @@ const SEED_UNTIL: readonly SeedUntil[] = ["ratioOrTime", "stopped", "notAtAll"]
 
 /** Which of the fields says it was typed wrong. */
 type WrongField = "ratio" | "hours" | "downloadLimit" | "uploadLimit" | "port" | "peers"
-
-/** Torrents Downloading at Once's choices. */
-const AT_ONCE_CHOICES = Array.from({ length: MOST_TORRENTS_AT_ONCE }, (_, index) => index + 1)
 
 /** Saves some of Settings → Torrents, answering whether it did. */
 type SaveOptions = (changes: Partial<TorrentOptions>) => Promise<boolean>
@@ -161,19 +158,13 @@ export function TorrentsSection() {
               draft={uploadLimit}
             />
             <Field label={text.torrentsAtOnce} htmlFor="settings-torrents-at-once">
-              <SelectInput
+              <AtOnceSelect
                 id="settings-torrents-at-once"
-                className="w-24"
+                className="w-36"
                 value={options?.downloadsAtOnce ?? 3}
                 disabled={!options}
-                onChange={(event) => void save({ downloadsAtOnce: Number(event.target.value) })}
-              >
-                {AT_ONCE_CHOICES.map((count) => (
-                  <option key={count} value={count}>
-                    {count}
-                  </option>
-                ))}
-              </SelectInput>
+                onChange={(downloadsAtOnce) => void save({ downloadsAtOnce })}
+              />
             </Field>
           </div>
           <p className="text-xs text-fg-muted">{text.speedLimitsHint}</p>

@@ -8,6 +8,7 @@ interface MenuButtonProps {
   label: string
   icon: LucideIcon
   items: readonly ContextMenuItem[]
+  disabled?: boolean
 }
 
 /**
@@ -15,7 +16,7 @@ interface MenuButtonProps {
  * a `ContextMenu` placed by the button, so it's drawn over everything and kept inside the window, even from the
  * details panel, whose own scrolling cuts off a `Menu`'s panel. A choice or Escape gives the focus back to the button.
  */
-export function MenuButton({ label, icon, items }: MenuButtonProps) {
+export function MenuButton({ label, icon, items, disabled = false }: MenuButtonProps) {
   const button = useRef<HTMLButtonElement>(null)
   const [under, setUnder] = useState<DOMRect | null>(null)
   return (
@@ -24,6 +25,7 @@ export function MenuButton({ label, icon, items }: MenuButtonProps) {
         ref={button}
         label={label}
         icon={icon}
+        disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={under !== null}
         // While it's open, the button's own press only closes it, rather than closing it as a click elsewhere then

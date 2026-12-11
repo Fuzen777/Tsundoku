@@ -75,8 +75,8 @@ pub struct TorrentSettings {
     /// In bytes a second, for every torrent together; `None` for no limit.
     pub upload_limit: Option<u64>,
     pub download_limit: Option<u64>,
-    /// How many torrents download at once, from 1 to `MOST_TORRENTS_AT_ONCE`; the others wait in line. Seeds don't
-    /// count.
+    /// How many torrents download at once, from 1 to `MOST_TORRENTS_AT_ONCE`, or `NO_LIMIT` (unlimited); the others
+    /// wait in line. Seeds don't count.
     pub downloads_at_once: u32,
     /// The most peers each torrent connects to, from `FEWEST_PEERS_PER_TORRENT` to `MOST_PEERS_PER_TORRENT`; `None`
     /// for the engine's own.
@@ -235,6 +235,15 @@ pub const MOST_PEERS_PER_TORRENT: u32 = 1000;
 pub struct InvalidTorrentSetting(pub &'static str);
 
 impl TorrentSettings {
+    /// How many torrents may download at once, with `NO_LIMIT` meaning no cap.
+    pub fn most_downloads_at_once(&self) -> usize {
+        if self.downloads_at_once == NO_LIMIT {
+            usize::MAX
+        } else {
+            self.downloads_at_once as usize
+        }
+    }
+
     /// What Settings → Torrents shows, with the port kept (picked before, `port`), and whether the proxy has a password
     /// kept (never the password). `default_unfinished_folder` is left for the caller, which knows the download folder.
     pub fn options(&self, port: u16, proxy_password: bool) -> TorrentOptions {
@@ -271,7 +280,9 @@ impl TorrentSettings {
         if options.port < LOWEST_TORRENT_PORT {
             return Err(InvalidTorrentSetting("port"));
         }
-        if !(1..=MOST_TORRENTS_AT_ONCE).contains(&options.downloads_at_once) {
+        if options.downloads_at_once != NO_LIMIT
+            && !(1..=MOST_TORRENTS_AT_ONCE).contains(&options.downloads_at_once)
+        {
             return Err(InvalidTorrentSetting("downloadsAtOnce"));
         }
         if options.peers_per_torrent.is_some_and(|peers| {
@@ -357,7 +368,7 @@ pub struct TorrentOptions {
     pub upload_limit: Option<u64>,
     #[ts(type = "number | null")]
     pub download_limit: Option<u64>,
-    /// From 1 to `MOST_TORRENTS_AT_ONCE`.
+    /// From 1 to `MOST_TORRENTS_AT_ONCE`, or `NO_LIMIT` for unlimited.
     pub downloads_at_once: u32,
     /// From `FEWEST_PEERS_PER_TORRENT` to `MOST_PEERS_PER_TORRENT`; `None` for the engine's own.
     pub peers_per_torrent: Option<u32>,

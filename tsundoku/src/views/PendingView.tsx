@@ -4,6 +4,7 @@ import {
   CircleSlash,
   Clock,
   Download,
+  ExternalLink,
   Film,
   History,
   Images,
@@ -22,6 +23,7 @@ import {
 } from "lucide-react"
 import {
   confirmWithUser,
+  openWebPage,
   readPendingLinkAgain,
   unlockPendingLink,
   removePendingLinks,
@@ -66,6 +68,7 @@ import { nounOf } from "../listingPicker"
 import { ArrangeControls, GroupedList, type HeadingAction } from "../components/ArrangedList"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
+import { ContextMenu } from "../components/ContextMenu"
 import { DestinationLine, PickedRuleWarning } from "../components/DestinationLine"
 import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
@@ -119,6 +122,7 @@ import {
 import { useDeleteKey } from "../shortcuts"
 import { strings } from "../strings"
 import { useShownRow, type ShownRow, type TileRows } from "../tileRows"
+import { useContextMenu } from "../useContextMenu"
 import { useOfferUndo } from "../undo"
 import { SiteIcon } from "../components/SiteIcon"
 import { SiteThumbnail } from "../components/SiteThumbnail"
@@ -571,14 +575,55 @@ function PendingRow({
   const nothingPicked = video !== null && nothingPickedIn(video)
   const hold = link.state === "waiting" ? link.hold : null
   const holdTimeLeft = useTimeLeft(hold?.until ?? null)
+  const menu = useContextMenu()
 
   const act = (action: () => Promise<void>) => {
     setActionError(null)
     action().catch((error: unknown) => setActionError(describeDownloadError(error)))
   }
 
+  const title = listed?.listing.title ?? video?.title ?? linkLabel(link.link)
+  const canStart =
+    link.state !== "needsPicking" &&
+    link.state !== "failed" &&
+    link.state !== "needsPassword" &&
+    !preview?.inQueue &&
+    !link.startWhenRead &&
+    !busy &&
+    Boolean(presetId) &&
+    !nothingPicked
+  const rowMenuItems = (): MenuItem[] => [
+    ...(link.state === "needsPicking"
+      ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link) }]
+      : []),
+    ...(link.state === "failed"
+      ? [{ label: strings.pending.tryAgain, icon: RefreshCw, onSelect: () => act(() => readPendingLinkAgain(link.id)) }]
+      : []),
+    ...(canStart
+      ? [
+          {
+            label: preview?.lastDownload ? strings.pending.downloadAgain : strings.pending.start,
+            icon: Download,
+            onSelect: onStart,
+          },
+        ]
+      : []),
+    ...(picksFiles
+      ? [
+          {
+            label: showsFiles ? strings.postFiles.hideFiles : strings.postFiles.pickFiles,
+            icon: ListChecks,
+            onSelect: () => setShowsFiles((shown) => !shown),
+          },
+        ]
+      : []),
+    { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
+    { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },
+    { label: strings.pending.remove, icon: Trash2, danger: true, onSelect: () => act(() => removeLinks([link.id])) },
+  ]
+
   return (
-    <Card className="flex items-start gap-3 p-3">
+    <Card className="flex items-start gap-3 p-3" onContextMenu={menu.onContextMenu} onKeyDown={menu.openFromKey}>
       <input
         type="checkbox"
         className="mt-1 size-4 shrink-0 accent-accent"
@@ -757,6 +802,9 @@ function PendingRow({
         <IconButton label={strings.pending.remove} icon={Trash2} onClick={() => act(() => removeLinks([link.id]))} />
         {onHide && <IconButton label={strings.tiles.hideDetails} icon={PanelBottomClose} onClick={onHide} />}
       </div>
+      {menu.at && (
+        <ContextMenu label={strings.tiles.menu(title)} items={rowMenuItems()} at={menu.at} onClose={menu.close} />
+      )}
     </Card>
   )
 }
@@ -895,7 +943,7 @@ function PendingTile({
           video.durationSeconds !== null && formatDuration(video.durationSeconds),
           pickSummary(video) ?? formatContents(video),
         ])
-      : (link.creator?.name ?? null)
+      : joinDetails([link.creator?.name, hostOf(link.link)])
   const statusText = shownStatus === "reading" ? strings.pending.reading : strings.pending.groups[status]
   // Its whole link while not read, the picture showing it shortened.
   const hint = [listed || video ? title : link.link, details, statusText, strings.tiles.hint].filter(Boolean).join("\n")
@@ -923,6 +971,7 @@ function PendingTile({
         ]
       : []),
     ...(picksFilesOf(link) ? [{ label: strings.postFiles.pickFiles, icon: ListChecks, onSelect: () => onShow("files") }] : []),
+    { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },
     place.shown
       ? { label: strings.tiles.hideDetails, icon: PanelBottomClose, onSelect: onHide }

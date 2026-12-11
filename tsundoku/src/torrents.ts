@@ -638,9 +638,6 @@ const LOWEST_PORT = 1024
 const FEWEST_PEERS = 2
 const MOST_PEERS = 1000
 
-/** The most torrents downloading at once Settings → Torrents offers (`MOST_TORRENTS_AT_ONCE` in the core). */
-export const MOST_TORRENTS_AT_ONCE = 10
-
 /** Most Peers per Torrent as Settings → Torrents shows it, empty for the engine's own. */
 export function peersField(peers: number | null): string {
   return peers === null ? "" : String(peers)

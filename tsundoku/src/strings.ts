@@ -101,6 +101,8 @@ export const strings = {
     undo: "Undo",
     dismiss: "Dismiss",
   },
+  /** Open Link, on rows, tiles and source headings across the app (`openWebPage`). */
+  openLink: "Open Link",
   /** Copy Link, on a row of Pending, Downloads and History (also in the details panel) and in a picture's right-click
    * menu (copyLink.ts); the toast says how it went. */
   copyLink: {
@@ -794,7 +796,6 @@ export const strings = {
     openFile: "Open File",
     showInFolder: "Show in Folder",
     moreActions: "More Actions",
-    openSourcePage: "Open Source Page",
     downloadAgain: "Download Again",
     forget: "Forget",
     forgetTitle: "Forget This Item?",
@@ -1312,6 +1313,9 @@ export const strings = {
     checkNow: "Check Now",
     checking: "Checking…",
     edit: "Edit",
+    rename: "Rename",
+    name: "Name",
+    nameHint: "Shown instead of the site's name. Leave it empty to use the site's.",
     remove: "Stop Watching",
     removeTitle: "Stop Watching?",
     removeMessage: (name: string) =>

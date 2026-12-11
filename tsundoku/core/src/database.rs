@@ -321,6 +321,9 @@ const MIGRATIONS: &[&str] = &[
     "UPDATE pending_links SET state = 'waiting', error = NULL
     WHERE state = 'failed' AND creator IS NULL
         AND (error LIKE '%\"kind\":\"patreonLocked\"%' OR error LIKE '%\"kind\":\"fanboxLocked\"%');",
+    // 37: a custom name chosen for a watched source (`watched::WatchedSource::custom_name`), kept across checks that
+    // refresh `name` from the site; NULL shows the site's name.
+    "ALTER TABLE watched_sources ADD COLUMN custom_name TEXT;",
 ];
 
 pub struct Database {

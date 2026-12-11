@@ -5,6 +5,7 @@ import {
   ClipboardCopy,
   Clock,
   Download,
+  ExternalLink,
   FileText,
   Film,
   FolderInput,
@@ -28,6 +29,7 @@ import {
   downloadNext,
   openCheckWindow,
   openDownload,
+  openWebPage,
   resumeDownload,
   retryDownload,
   showDownloadInFolder,
@@ -144,7 +146,16 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
   const showsState = !(look.byStatus && shownState === state)
   const cornerLabel = showsState || (percent !== null && labels !== "hidden")
   const opensFile = state === "done" && item.result !== null
-  const hint = [video.title, status, hold && describeHold(hold), error?.message, opensFile && text.openHint, text.hint]
+  const origin = joinDetails([video.uploader, video.siteName])
+  const hint = [
+    video.title,
+    origin,
+    status,
+    hold && describeHold(hold),
+    error?.message,
+    opensFile && text.openHint,
+    text.hint,
+  ]
     .filter(Boolean)
     .join("\n")
 
@@ -176,6 +187,8 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
         return { label: queue.showLog, icon: FileText, onSelect: () => onShow(item.id, "log") }
       case "copyDetails":
         return { label: queue.copyDetails, icon: ClipboardCopy, onSelect: copyDetails }
+      case "openLink":
+        return { label: strings.openLink, icon: ExternalLink, onSelect: () => void openWebPage(video.url).catch((caught: unknown) => onError(describeDownloadError(caught))) }
       case "copyLink":
         return { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) }
       case "details":

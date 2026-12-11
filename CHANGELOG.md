@@ -2,6 +2,22 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.104 · 2026-12-11
+
+### Added
+
+- **Rename Watched Profiles**: give any watched channel, playlist or account a custom name when watching it or through Edit (or Rename in its ⋯ and right-click menus). The custom name survives checks, shows on its card, Downloads source headings and History's source filter, and clearing it goes back to the site's name.
+- **Open Link & List-View Right-Click Menus**: Open Link is now in right-click menus across Pending, Downloads (items and source headings), History, Watched cards, and channel/account pickers (replacing Open Source Page in History), and List rows in Pending, Downloads and History now open the same right-click menu as their pictures while keeping native Cut/Copy/Paste on inputs and selected text.
+- **Unlimited Concurrent Torrents**: Settings → Torrents → Torrents Downloading at Once now includes Unlimited alongside 1 to 10, matching Downloads at Once.
+
+### Changed
+
+- **Site in Hover Details**: picture hover tooltips in Downloads, channel/account pickers, Watched's New Items and unread Pending links now include the site (and uploader in Downloads) without repeating it when a source label already names the site.
+
+### Fixed
+
+- **Edge-Aware Menus in the Details Panel**: dropdown menus (including Apply a Rule… in the details panel) now open through the portaled edge-aware menu instead of stretching and making the details panel scroll, while keeping Manual Rules and Automatic Rules section headings.
+
 ## 0.2.103 · 2026-12-10
 
 ### Fixed

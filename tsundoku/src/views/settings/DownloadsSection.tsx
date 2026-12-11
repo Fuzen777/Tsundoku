@@ -27,7 +27,7 @@ const LONGEST_PAUSE = 600
 const AT_ONCE_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const
 
 /** Downloads at Once and Downloads per Site without a limit (`NO_LIMIT` in the core). */
-const NO_LIMIT = 0
+export const NO_LIMIT = 0
 
 const BROWSERS: readonly CookiesBrowser[] = [
   "automatic",
@@ -158,19 +158,27 @@ export function DownloadsSection() {
 }
 
 /** How many downloads may run at once: 1 to 10, or Unlimited. */
-function AtOnceSelect({
+export function AtOnceSelect({
   id,
+  className,
   value,
   disabled,
   onChange,
 }: {
   id: string
+  className?: string
   value: number
   disabled: boolean
   onChange: (atOnce: number) => void
 }) {
   return (
-    <SelectInput id={id} value={value} disabled={disabled} onChange={(event) => onChange(Number(event.target.value))}>
+    <SelectInput
+      id={id}
+      className={className}
+      value={value}
+      disabled={disabled}
+      onChange={(event) => onChange(Number(event.target.value))}
+    >
       {AT_ONCE_CHOICES.map((count) => (
         <option key={count} value={count}>
           {count}

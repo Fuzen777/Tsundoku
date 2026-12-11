@@ -6,6 +6,7 @@ import type { ListingPace } from "./bindings/ListingPace"
 import type { QueuePick } from "./bindings/QueuePick"
 import type { QueueSource } from "./bindings/QueueSource"
 import type { VideoInfo } from "./bindings/VideoInfo"
+import { formatCalendarDate, formatContents, formatDuration, formatRoughAge, joinDetails } from "./format"
 import { strings } from "./strings"
 
 /*
@@ -402,6 +403,30 @@ export function showsUploaders(listing: Pick<Listing, "kind" | "items">): boolea
 export function nounOf(listing: Pick<Listing, "kind" | "siteName">): keyof typeof strings.picker.nouns {
   if (listing.kind === "account") return "post"
   return listing.kind === "channel" || listing.siteName === "youtube.com" ? "video" : "item"
+}
+
+/** "source · uploader · site · date · length" or what a post holds, under an item's title in List and in its
+ * hover text elsewhere. Leaves out `siteName` when `source` already names it ("NASA on x.com"). */
+export function listedDetails(
+  { video, approximateDate }: ListedItem,
+  showUploader: boolean,
+  source: string | null,
+): string {
+  const date = video.uploadDate
+    ? formatCalendarDate(video.uploadDate)
+    : approximateDate && formatRoughAge(approximateDate)
+  const site =
+    video.siteName && (!source || !source.toLowerCase().includes(video.siteName.toLowerCase()))
+      ? video.siteName
+      : null
+  return joinDetails([
+    source,
+    showUploader && video.uploader,
+    site,
+    date,
+    video.durationSeconds !== null && formatDuration(video.durationSeconds),
+    formatContents(video),
+  ])
 }
 
 /** What Download Selected's picks come from, which the Queue shows them together under. */

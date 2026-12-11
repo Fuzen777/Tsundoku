@@ -3186,17 +3186,29 @@ fn the_line_grows_and_shrinks_with_torrents_downloading_at_once() {
 }
 
 #[test]
+fn unlimited_torrents_downloading_at_once_starts_all_waiting() {
+    let test = Test::new();
+    test.dont_seed();
+    let ids: Vec<i64> = (1..=12).map(|number| test.ready(&hash(number))).collect();
+    let options = test.torrents.options();
+    test.torrents
+        .save_options(TorrentOptions {
+            downloads_at_once: crate::settings::NO_LIMIT,
+            ..options
+        })
+        .unwrap();
+    for id in &ids {
+        test.torrents.start(*id).unwrap();
+    }
+    assert_eq!(test.engine.started_ids(), ids);
+    assert_eq!(test.torrents.running_count(), 12);
+}
+
+#[test]
 fn limits_out_of_their_range_are_refused() {
     let test = Test::new();
     let options = test.torrents.options();
     for (wrong, setting) in [
-        (
-            TorrentOptions {
-                downloads_at_once: 0,
-                ..options.clone()
-            },
-            "downloadsAtOnce",
-        ),
         (
             TorrentOptions {
                 downloads_at_once: 11,

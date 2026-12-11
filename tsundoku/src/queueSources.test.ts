@@ -82,9 +82,10 @@ describe("tileActions", () => {
     ({ ...item(1, state), hold: null, error: null, folderChosen: false, ...more }) as QueueItem
 
   it("offers a picture the buttons its row shows, its details, More Actions, then Cancel or Remove", () => {
-    expect(tileActions(plain("running"))).toEqual(["stop", "showLog", "copyLink", "details", "cancel"])
+    expect(tileActions(plain("running"))).toEqual(["stop", "showLog", "openLink", "copyLink", "details", "cancel"])
     expect(tileActions(plain("waiting"))).toEqual([
       "stop",
+      "openLink",
       "copyLink",
       "details",
       "downloadNext",
@@ -94,6 +95,7 @@ describe("tileActions", () => {
     expect(tileActions(plain("stopped", { folderChosen: true }))).toEqual([
       "resume",
       "showLog",
+      "openLink",
       "copyLink",
       "details",
       "changeFolder",
@@ -104,6 +106,7 @@ describe("tileActions", () => {
       "openFile",
       "showInFolder",
       "showLog",
+      "openLink",
       "copyLink",
       "details",
       "remove",
@@ -116,6 +119,7 @@ describe("tileActions", () => {
       "retry",
       "showLog",
       "copyDetails",
+      "openLink",
       "copyLink",
       "details",
       "changeFolder",

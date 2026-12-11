@@ -1,5 +1,17 @@
-import { useState, type ReactNode } from "react"
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronDown, ChevronRight, Eye, History, Pencil, RefreshCw } from "lucide-react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import {
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Eye,
+  History,
+  Link,
+  Pencil,
+  RefreshCw,
+  Trash2,
+} from "lucide-react"
 import {
   checkWatchedSource,
   checkWatchedSources,
@@ -9,6 +21,7 @@ import {
   editWatchedSource,
   keptThumbnailUrl,
   openDownload,
+  openWebPage,
   pickFolder,
   removeWatchedSource,
   skipNewWatchedItems,
@@ -27,6 +40,7 @@ import { GroupedList } from "../components/ArrangedList"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
 import { Collapsible } from "../components/Collapsible"
+import { ContextMenu } from "../components/ContextMenu"
 import { EmptyState } from "../components/EmptyState"
 import { FailureFixes } from "../components/FailureFixes"
 import { Field, SelectInput, TextInput } from "../components/Field"
@@ -34,7 +48,7 @@ import { IconButton } from "../components/IconButton"
 import { ItemTypeFilter } from "../components/ItemTypeFilter"
 import { ExpandToggle } from "../components/LinkButton"
 import { ListedItems } from "../components/ListingPicker"
-import { Menu } from "../components/Menu"
+import { Menu, type MenuItem } from "../components/Menu"
 import { Page } from "../components/Page"
 import { PickerViewControls } from "../components/PickerViewControls"
 import { PresentItem } from "../components/PresentItem"
@@ -44,6 +58,7 @@ import { SourcePictureField } from "../components/SourcePictureField"
 import { StatusMessage } from "../components/StatusMessage"
 import { classes } from "../components/styles"
 import { Thumbnail } from "../components/Thumbnail"
+import { useCopyLink } from "../copyLink"
 import {
   describeHistoryError,
   describePreviewError,
@@ -65,6 +80,7 @@ import {
   useWatchedSources,
 } from "../queries"
 import { strings } from "../strings"
+import { useContextMenu } from "../useContextMenu"
 import { useTypeFilter } from "../useTypeFilter"
 import {
   allNewItems,
@@ -73,6 +89,7 @@ import {
   NEW_ITEMS_STARTS,
   newCount,
   newItemStartsTicked,
+  sourceName,
   stripShape,
   WATCHED_SORTS,
   type SourcedItem,
@@ -264,11 +281,14 @@ interface SourceCardProps {
 function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
   const { data: presets } = usePresets()
   const { showWatchedDownloads } = useAppActions()
-  const [editing, setEditing] = useState(false)
+  const copyLink = useCopyLink()
+  const menu = useContextMenu()
+  const [editing, setEditing] = useState<false | "edit" | "rename">(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
   const presetName = presets?.presets.find((preset) => preset.id === source.presetId)?.name
   const Chevron = expanded ? ChevronDown : ChevronRight
   const hasItems = source.newItems.length > 0 || source.skippedItems.length > 0
+  const name = sourceName(source)
 
   const act = (action: () => Promise<unknown>) => {
     setError(null)
@@ -278,7 +298,7 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
   async function remove() {
     const confirmed = await confirmWithUser({
       title: text.removeTitle,
-      message: text.removeMessage(source.name),
+      message: text.removeMessage(name),
       confirmLabel: text.removeConfirm,
       cancelLabel: strings.dialogs.cancel,
     })
@@ -286,21 +306,37 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
   }
 
   const check = () => act(() => checkWatchedSource(source.id))
+  const moreItems: MenuItem[] = [
+    { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(source.url)) },
+    { label: text.rename, icon: Pencil, onSelect: () => setEditing("rename") },
+    { label: text.remove, icon: Trash2, danger: true, onSelect: () => act(remove) },
+  ]
+  const cardMenuItems = (): MenuItem[] => [
+    ...(!source.checking ? [{ label: text.checkNow, icon: RefreshCw, onSelect: check }] : []),
+    ...(source.downloadedCount > 0
+      ? [{ label: text.showInHistory, icon: History, onSelect: () => showWatchedDownloads(source.id) }]
+      : []),
+    { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(source.url)) },
+    { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(source.url) },
+    { label: text.edit, icon: Pencil, onSelect: () => setEditing("edit") },
+    { label: text.rename, icon: Pencil, onSelect: () => setEditing("rename") },
+    { label: text.remove, icon: Trash2, danger: true, onSelect: () => act(remove) },
+  ]
   return (
     <Card className="flex flex-col gap-3 p-4">
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3" onContextMenu={menu.onContextMenu} onKeyDown={menu.openFromKey}>
         <button
           type="button"
           aria-expanded={expanded}
-          aria-label={expanded ? text.collapse(source.name) : text.expand(source.name)}
+          aria-label={expanded ? text.collapse(name) : text.expand(name)}
           onClick={onToggle}
           className="flex min-w-0 flex-1 items-start gap-3 rounded text-left focus-visible:outline-2 focus-visible:outline-accent"
         >
           <Chevron size={16} className="mt-5 shrink-0 text-fg-secondary" aria-hidden />
           <SourcePicture listing={source} picture={source.picture} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate font-semibold" data-tooltip={source.name}>
-              {source.name}
+            <span className="truncate font-semibold" data-tooltip={name}>
+              {name}
             </span>
             <span className="truncate text-xs text-fg-secondary">
               {joinDetails([strings.picker.kinds[source.kind], source.siteName])}
@@ -332,10 +368,13 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
             disabled={source.downloadedCount === 0}
             onClick={() => showWatchedDownloads(source.id)}
           />
-          <IconButton label={text.edit} icon={Pencil} onClick={() => setEditing((shown) => !shown)} />
-          <Menu label={text.moreActions} items={[{ label: text.remove, danger: true, onSelect: () => act(remove) }]} />
+          <IconButton label={text.edit} icon={Pencil} onClick={() => setEditing((shown) => (shown ? false : "edit"))} />
+          <Menu label={text.moreActions} items={moreItems} />
         </div>
       </div>
+      {menu.at && (
+        <ContextMenu label={strings.tiles.menu(name)} items={cardMenuItems()} at={menu.at} onClose={menu.close} />
+      )}
       {/* Folding and unfolding slide (Collapsible). */}
       <Collapsible open={!expanded && source.downloadedCount > 0} gap={3}>
         {/* Under the name, past the chevron and the picture (a playlist's is wider). */}
@@ -347,7 +386,7 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
         </StatusMessage>
       )}
       {error && <StatusMessage tone="danger" {...error} />}
-      {editing && <SourceEditor source={source} onDone={() => setEditing(false)} />}
+      {editing && <SourceEditor source={source} focusName={editing === "rename"} onDone={() => setEditing(false)} />}
       <Collapsible open={expanded && hasItems} gap={3} className="flex flex-col gap-3 border-t border-line pt-3">
         {source.newItems.length > 0 && <NewItems source={source} />}
         {source.skippedItems.length > 0 && <SkippedItems source={source} />}
@@ -444,10 +483,20 @@ function SourceSummary({ source }: { source: WatchedSource }) {
 /** Edit's New Items Start: the source's own choice, or Default for Settings → Watched's. */
 type NewItemsChoice = NewItemsStart | "default"
 
-/** Edit: the picture, Save In, Videos Start As, New Items Start and Unpack Archives, saved together. */
-function SourceEditor({ source, onDone }: { source: WatchedSource; onDone: () => void }) {
+/** Edit: the Name, picture, Save In, Videos Start As, New Items Start and Unpack Archives, saved together. */
+function SourceEditor({
+  source,
+  focusName,
+  onDone,
+}: {
+  source: WatchedSource
+  focusName: boolean
+  onDone: () => void
+}) {
   const { data: presets } = usePresets()
   const { data: watchedOptions } = useWatchedOptions()
+  const nameInput = useRef<HTMLInputElement>(null)
+  const [customName, setCustomName] = useState(source.customName ?? "")
   const [picture, setPicture] = useState(() => pictureDraftOf(source))
   const [folder, setFolder] = useState(source.folder ?? "")
   const [presetId, setPresetId] = useState(source.presetId ?? "")
@@ -455,6 +504,12 @@ function SourceEditor({ source, onDone }: { source: WatchedSource; onDone: () =>
   const [unpack, setUnpack] = useState<UnpackingChoice>(source.unpack ?? "default")
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
+
+  useEffect(() => {
+    if (!focusName) return
+    nameInput.current?.focus()
+    nameInput.current?.select()
+  }, [focusName])
 
   async function chooseFolder() {
     const chosen = await pickFolder(text.chooseFolderTitle)
@@ -469,6 +524,7 @@ function SourceEditor({ source, onDone }: { source: WatchedSource; onDone: () =>
       await savePictureDraft(source, picture)
       await editWatchedSource(
         source.id,
+        customName.trim() || null,
         folder.trim() || null,
         presetId || null,
         newItemsStart === "default" ? null : newItemsStart,
@@ -483,6 +539,16 @@ function SourceEditor({ source, onDone }: { source: WatchedSource; onDone: () =>
 
   return (
     <div className="flex flex-col gap-3 border-t border-line pt-3">
+      <Field label={text.name} hint={text.nameHint} htmlFor={`watched-name-${source.id}`}>
+        <TextInput
+          ref={nameInput}
+          id={`watched-name-${source.id}`}
+          placeholder={source.name}
+          value={customName}
+          disabled={saving}
+          onChange={(event) => setCustomName(event.target.value)}
+        />
+      </Field>
       <SourcePictureField source={source} draft={picture} onChange={setPicture} disabled={saving} />
       <Field label={text.saveIn} hint={text.saveInHint} htmlFor={`watched-folder-${source.id}`}>
         <div className="flex gap-2">

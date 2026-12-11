@@ -11,6 +11,8 @@ import {
   newCount,
   newItemStartsTicked,
   sortSources,
+  sourceLabels,
+  sourceName,
   stripShape,
 } from "./watchedSources"
 
@@ -43,6 +45,7 @@ function source(id: number, facts: Partial<WatchedSource> = {}): WatchedSource {
     url: `https://www.youtube.com/@source${id}/videos`,
     kind: "channel",
     name: `Source ${id}`,
+    customName: null,
     siteName: "youtube.com",
     thumbnailUrl: null,
     picture: null,
@@ -92,6 +95,17 @@ describe("sortSources", () => {
   it("sorts by when each was watched", () => {
     expect(ids(sortSources(sources, "added", false))).toEqual([1, 2, 3, 4])
     expect(ids(sortSources(sources, "added", true))).toEqual([4, 3, 2, 1])
+  })
+
+  it("sorts by custom name when set, falling back to the site's name", () => {
+    const custom = [
+      source(1, { name: "Alpha", customName: "Zebra" }),
+      source(2, { name: "Zulu", customName: "Beta" }),
+      source(3, { name: "Middle", customName: null }),
+    ]
+    expect(ids(sortSources(custom, "name", false))).toEqual([2, 3, 1])
+    expect(sourceName(custom[0])).toBe("Zebra")
+    expect(sourceName(custom[2])).toBe("Middle")
   })
 })
 
@@ -168,6 +182,26 @@ describe("allNewItems", () => {
       "3Blue1Brown",
       "NASA on youtube.com",
       "nasa on x.com",
+    ])
+  })
+
+  it("uses custom names when labeling and disambiguating sources", () => {
+    const sources = [
+      source(1, { name: "Channel A", customName: "Favorites", siteName: "youtube.com", newItems: [item("a")] }),
+      source(2, { name: "Channel B", customName: "favorites", siteName: "x.com", newItems: [item("b")] }),
+      source(3, { name: "Channel C", customName: null, siteName: "youtube.com", newItems: [item("c")] }),
+    ]
+    expect(sourceLabels(sources)).toEqual(
+      new Map([
+        [1, "Favorites on youtube.com"],
+        [2, "favorites on x.com"],
+        [3, "Channel C"],
+      ]),
+    )
+    expect(allNewItems(sources).map((entry) => entry.sourceName).sort()).toEqual([
+      "Channel C",
+      "Favorites on youtube.com",
+      "favorites on x.com",
     ])
   })
 })

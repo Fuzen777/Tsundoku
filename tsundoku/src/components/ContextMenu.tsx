@@ -235,12 +235,29 @@ function MenuPanel({ label, items, anchor, focusFirst, onClose, onBack, onPointe
           !place && "opacity-0",
         )}
       >
-        {items.map((item, index) => {
+        {items.flatMap((item, index) => {
           const { label: itemLabel, icon: Icon } = item
           const opens = isSubmenu(item)
-          return (
+          const previous = index > 0 ? items[index - 1] : undefined
+          const previousGroup = previous && !isSubmenu(previous) ? previous.group : undefined
+          const heading =
+            !opens && item.group !== undefined && item.group !== previousGroup ? (
+              <p
+                key={`group-${index}`}
+                role="presentation"
+                className={classes(
+                  "px-3 pb-1 text-xs font-medium text-fg-muted",
+                  index > 0 ? "mt-1 border-t border-line pt-2.5" : "pt-1.5",
+                )}
+              >
+                {item.group}
+              </p>
+            ) : null
+          return [
+            heading,
             <button
-              key={itemLabel}
+              // Two items can share a label (two rules with one name), so their place tells them apart.
+              key={index}
               type="button"
               role="menuitem"
               tabIndex={-1}
@@ -264,8 +281,8 @@ function MenuPanel({ label, items, anchor, focusFirst, onClose, onBack, onPointe
               {Icon && <Icon size={14} className="shrink-0" />}
               <span className="flex-1">{itemLabel}</span>
               {opens && <ChevronRight size={14} className="-mr-1 shrink-0 text-fg-muted" />}
-            </button>
-          )
+            </button>,
+          ]
         })}
       </div>
       {submenu && isSubmenu(submenu) && (

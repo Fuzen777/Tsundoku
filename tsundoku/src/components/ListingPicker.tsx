@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
-import { ChevronDown, ChevronUp, Film, Images, Maximize2, Minimize2, Play, Undo2, X } from "lucide-react"
+import { ChevronDown, ChevronUp, ExternalLink, Film, Images, Link, Maximize2, Minimize2, Play, Undo2, X } from "lucide-react"
 import {
   addManyToQueue,
   cancelLoadingMore,
   confirmWithUser,
   countListing,
   loadMoreOfListing,
+  openWebPage,
   skipListingItems,
   type ListingPause,
 } from "../api"
@@ -19,12 +20,9 @@ import type { MoreRead } from "../bindings/MoreRead"
 import type { PickerLayout } from "../bindings/PickerLayout"
 import { describeDownloadError, describePreviewError, isCancelled, type ErrorDescription } from "../errors"
 import {
-  formatCalendarDate,
   formatClockTime,
-  formatContents,
   formatDay,
   formatDuration,
-  formatRoughAge,
   joinDetails,
 } from "../format"
 import { useTimeLeft } from "../holds"
@@ -38,6 +36,7 @@ import {
   itemKey,
   keptTicks,
   keyOf,
+  listedDetails,
   LOAD_NEW_COUNT,
   mediaCount,
   nounOf,
@@ -62,11 +61,14 @@ import {
   type TickChange,
   type PickedPreset,
 } from "../listingPicker"
+import { useCopyLink } from "../copyLink"
 import { usePickerLayout, usePresets, useRulePresets } from "../queries"
 import { scrollWithin } from "../scrollWithin"
 import { strings } from "../strings"
+import { useContextMenu } from "../useContextMenu"
 import { useTypeFilter } from "../useTypeFilter"
 import { Button } from "./Button"
+import { ContextMenu } from "./ContextMenu"
 import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
 import { ItemTypeFilter } from "./ItemTypeFilter"
@@ -861,12 +863,21 @@ export function ListedRow({
   onSelect,
 }: ListedRowProps) {
   const { video, lastDownload } = item
+  const copyLink = useCopyLink()
+  const row = useRef<HTMLLIElement>(null)
+  const menu = useContextMenu(row)
   const locked = isLocked(item)
   const known = isKnown(item) || locked
   const queued = isQueued(item)
   const untickable = cannotTick(item)
   return (
-    <li data-item={itemKey(item)} className="[contain-intrinsic-size:auto_4.25rem] [content-visibility:auto]">
+    <li
+      ref={row}
+      data-item={itemKey(item)}
+      className="[contain-intrinsic-size:auto_4.25rem] [content-visibility:auto]"
+      onContextMenu={menu.onContextMenu}
+      onKeyDown={menu.openFromKey}
+    >
       <label
         className={classes(
           "flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors",
@@ -920,23 +931,19 @@ export function ListedRow({
           )
         )}
       </label>
+      {menu.at && (
+        <ContextMenu
+          label={strings.tiles.menu(video.title)}
+          items={[
+            { label: strings.openLink, icon: ExternalLink, onSelect: () => void openWebPage(video.url).catch(() => {}) },
+            { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
+          ]}
+          at={menu.at}
+          onClose={menu.close}
+        />
+      )}
     </li>
   )
-}
-
-/** "source · uploader · date · length" or what a post holds, under an item's title in List and in its hover text
- * elsewhere. */
-function listedDetails({ video, approximateDate }: ListedItem, showUploader: boolean, source: string | null): string {
-  const date = video.uploadDate
-    ? formatCalendarDate(video.uploadDate)
-    : approximateDate && formatRoughAge(approximateDate)
-  return joinDetails([
-    source,
-    showUploader && video.uploader,
-    date,
-    video.durationSeconds !== null && formatDuration(video.durationSeconds),
-    formatContents(video),
-  ])
 }
 
 interface ListedItemsProps<Item extends ListedItem> {
@@ -971,6 +978,7 @@ export function ListedItems<Item extends ListedItem>({
   onSelect,
   fill = false,
 }: ListedItemsProps<Item>) {
+  const copyLink = useCopyLink()
   const height = fill ? "min-h-0" : "max-h-[min(28rem,50vh)]"
   if (layout.view === "list") {
     return (
@@ -994,8 +1002,14 @@ export function ListedItems<Item extends ListedItem>({
   return (
     <MediaTiles
       tiles={items.map((item) =>
-        listedTile(item, showUploader, sourceOf?.(item) ?? null, isSelected(item), isSkipped?.(item) ?? false, (ticked) =>
-          onSelect(item, ticked),
+        listedTile(
+          item,
+          showUploader,
+          sourceOf?.(item) ?? null,
+          isSelected(item),
+          isSkipped?.(item) ?? false,
+          (ticked) => onSelect(item, ticked),
+          copyLink,
         ),
       )}
       view={layout.view}
@@ -1016,6 +1030,7 @@ function listedTile(
   selected: boolean,
   skipped: boolean,
   onToggle: (ticked: boolean) => void,
+  copyLink: (url: string) => void,
 ): MediaTile {
   const { video, lastDownload } = item
   const queued = isQueued(item)
@@ -1066,6 +1081,11 @@ function listedTile(
           : source
           ? { text: source, tone: "plain" }
           : null,
+    menuLabel: strings.tiles.menu(video.title),
+    menuItems: () => [
+      { label: strings.openLink, icon: ExternalLink, onSelect: () => void openWebPage(video.url).catch(() => {}) },
+      { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
+    ],
     onToggle,
   }
 }

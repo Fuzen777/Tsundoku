@@ -15,6 +15,10 @@ export type WatchedSource = { id: number,
  */
 url: string, kind: ListingKind, name: string, 
 /**
+ * A custom name chosen by the user, shown instead of `name` and kept across checks.
+ */
+customName: string | null, 
+/**
  * The site as people know it ("youtube.com").
  */
 siteName: string, thumbnailUrl: string | null, 

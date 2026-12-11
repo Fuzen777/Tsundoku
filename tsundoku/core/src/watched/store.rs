@@ -55,6 +55,7 @@ pub(super) struct StoredSource {
     pub url: String,
     pub kind: ListingKind,
     pub name: String,
+    pub custom_name: Option<String>,
     pub site_name: String,
     pub thumbnail_url: Option<String>,
     pub picture: Option<SourcePicture>,
@@ -65,6 +66,13 @@ pub(super) struct StoredSource {
     pub added_at: i64,
     pub last_checked_at: Option<i64>,
     pub last_error: Option<PreviewError>,
+}
+
+impl StoredSource {
+    /// The name shown for the source: the custom name if set, else the site's name.
+    pub fn shown_name(&self) -> &str {
+        self.custom_name.as_deref().unwrap_or(&self.name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,7 +90,7 @@ pub(super) struct WatchedStore {
     database: Arc<Database>,
 }
 
-const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack";
+const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack, custom_name";
 
 impl WatchedStore {
     pub fn new(database: Arc<Database>) -> Self {
@@ -209,13 +217,14 @@ impl WatchedStore {
         let transaction = connection.transaction().map_err(storage_error)?;
         transaction
             .execute(
-                "INSERT INTO watched_sources (url, kind, name, site_name, thumbnail_url, folder, preset, added_at,
-                    last_checked_at, last_error, new_items_start, unpack)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL, ?10, ?11)",
+                "INSERT INTO watched_sources (url, kind, name, custom_name, site_name, thumbnail_url, folder, preset,
+                    added_at, last_checked_at, last_error, new_items_start, unpack)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12)",
                 params![
                     source.url,
                     kind_name(source.kind),
                     source.name,
+                    source.custom_name,
                     source.site_name,
                     source.thumbnail_url,
                     source.folder,
@@ -303,6 +312,7 @@ impl WatchedStore {
     pub fn set_choices(
         &self,
         source: i64,
+        custom_name: Option<String>,
         folder: Option<String>,
         preset_id: Option<String>,
         new_items_start: Option<NewItemsStart>,
@@ -311,9 +321,10 @@ impl WatchedStore {
         let connection = self.database.lock();
         let changed = connection
             .execute(
-                "UPDATE watched_sources SET folder = ?2, preset = ?3, new_items_start = ?4, unpack = ?5 WHERE id = ?1",
+                "UPDATE watched_sources SET custom_name = ?2, folder = ?3, preset = ?4, new_items_start = ?5, unpack = ?6 WHERE id = ?1",
                 params![
                     source,
+                    custom_name,
                     folder,
                     preset_id,
                     new_items_start.map(NewItemsStart::name),
@@ -451,6 +462,7 @@ fn source_from_row(row: &Row<'_>) -> rusqlite::Result<StoredSource> {
             .get::<_, Option<String>>(13)?
             .as_deref()
             .and_then(unpacking_from_name),
+        custom_name: row.get(14)?,
     })
 }
 

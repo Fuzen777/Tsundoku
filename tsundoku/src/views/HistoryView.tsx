@@ -44,6 +44,7 @@ import { useCopyLink } from "../copyLink"
 import { ArrangeControls, GroupHeading } from "../components/ArrangedList"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
+import { ContextMenu } from "../components/ContextMenu"
 import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
 import { ExpandToggle } from "../components/LinkButton"
@@ -88,6 +89,7 @@ import {
 } from "../queries"
 import { strings } from "../strings"
 import { useShownRow } from "../tileRows"
+import { useContextMenu } from "../useContextMenu"
 import { useDebouncedValue } from "../useDebouncedValue"
 import { useVirtualRows } from "../virtualRows"
 import { sourceLabels } from "../watchedSources"
@@ -740,7 +742,7 @@ function HistoryTile({
           { label: text.showInFolder, icon: FolderOpen, onSelect: () => run(() => showDownloadInFolder(lastDownload.id)) },
         ]
       : []),
-    { label: text.openSourcePage, icon: ExternalLink, onSelect: () => run(() => openWebPage(video.url)) },
+    { label: strings.openLink, icon: ExternalLink, onSelect: () => run(() => openWebPage(video.url)) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
     place.shown
       ? { label: strings.tiles.hideDetails, icon: PanelBottomClose, onSelect: onHide }
@@ -861,7 +863,9 @@ const HistoryRow = memo(function HistoryRow({
   const copyLink = useCopyLink()
   const queryClient = useQueryClient()
   const [error, setError] = useState<ErrorDescription | null>(null)
+  const menu = useContextMenu()
   const { lastDownload } = video
+  const exists = lastDownload.fileExists
   // The thumbnail kept in the data folder, else the site's picture, which may have stopped loading, else its creator's.
   const kept = video.thumbnailFile && keptThumbnailUrl(video.thumbnailFile)
   const creator = historyCreatorPicture(video)
@@ -871,9 +875,22 @@ const HistoryRow = memo(function HistoryRow({
     action().catch((caught: unknown) => setError(describeHistoryError(caught)))
   }
   const forget = () => run(() => forgetOne(queryClient, video))
+  const rowMenuItems = (): MenuItem[] => [
+    ...(exists
+      ? [
+          { label: text.openFile, icon: Play, onSelect: () => run(() => openDownload(lastDownload.id)) },
+          { label: text.showInFolder, icon: FolderOpen, onSelect: () => run(() => showDownloadInFolder(lastDownload.id)) },
+        ]
+      : []),
+    { label: strings.openLink, icon: ExternalLink, onSelect: () => run(() => openWebPage(video.url)) },
+    { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
+    { label: text.downloadAgain, icon: RotateCcw, onSelect: () => showLink(video.url) },
+    { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
+    { label: text.forget, icon: Trash2, danger: true, onSelect: forget },
+  ]
 
   return (
-    <Card className="flex flex-col gap-2 p-3">
+    <Card className="flex flex-col gap-2 p-3" onContextMenu={menu.onContextMenu} onKeyDown={menu.openFromKey}>
       <div className="flex items-start gap-3">
         <input
           type="checkbox"
@@ -939,7 +956,7 @@ const HistoryRow = memo(function HistoryRow({
         <div className="flex shrink-0">
           <FileButtons download={lastDownload} onError={setError} />
           <IconButton
-            label={text.openSourcePage}
+            label={strings.openLink}
             icon={ExternalLink}
             onClick={() => run(() => openWebPage(video.url))}
           />
@@ -958,6 +975,9 @@ const HistoryRow = memo(function HistoryRow({
       {filesOpen && <FileList downloadId={lastDownload.id} onError={setError} />}
       {downloadsOpen && <DownloadList videoId={video.id} onError={setError} />}
       {error && <StatusMessage tone="danger" {...error} />}
+      {menu.at && (
+        <ContextMenu label={strings.tiles.menu(video.title)} items={rowMenuItems()} at={menu.at} onClose={menu.close} />
+      )}
     </Card>
   )
 })

@@ -40,6 +40,7 @@ export function WatchForm({ listing, selected, onCancel, onWatched }: WatchFormP
   const rulePresets = useRulePresets(selected.map((item) => item.video))
   const [first, setFirst] = useState<FirstChoice>("fromNow")
   const [latest, setLatest] = useState(String(LATEST_TO_START))
+  const [customName, setCustomName] = useState("")
   const [folder, setFolder] = useState("")
   const [presetId, setPresetId] = useState("")
   const [saving, setSaving] = useState(false)
@@ -104,6 +105,7 @@ export function WatchForm({ listing, selected, onCancel, onWatched }: WatchFormP
         url: listing.url,
         kind: listing.kind,
         name: listing.title,
+        customName: customName.trim() || null,
         siteName: listing.siteName,
         thumbnailUrl: listing.thumbnailUrl,
         items: listing.items.map(({ video, approximateDate }) => ({
@@ -167,6 +169,15 @@ export function WatchForm({ listing, selected, onCancel, onWatched }: WatchFormP
         {choice("all", text.all(unknownCount), unknownCount === 0)}
         <p className="mt-0.5 text-xs text-fg-secondary">{text.firstItemsHint}</p>
       </fieldset>
+      <Field label={text.name} hint={text.nameHint} htmlFor="watch-name">
+        <TextInput
+          id="watch-name"
+          placeholder={listing.title}
+          value={customName}
+          disabled={saving}
+          onChange={(event) => setCustomName(event.target.value)}
+        />
+      </Field>
       <Field label={text.saveIn} hint={text.saveInHint} htmlFor="watch-folder">
         <div className="flex gap-2">
           <TextInput

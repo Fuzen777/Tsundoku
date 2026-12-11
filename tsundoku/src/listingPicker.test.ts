@@ -8,6 +8,7 @@ import {
   isKnown,
   itemKey,
   itemType,
+  listedDetails,
   mediaCount,
   ofType,
   pickerItems,
@@ -464,5 +465,15 @@ describe("items skipped before", () => {
     expect(discarded).toEqual([{ site: "youtube", videoId: "a" }])
     const key = (videoId: string) => ({ site: "youtube", videoId })
     expect(withSkipped([key("x"), key("y")], [key("a"), key("x")], [key("y")])).toEqual([key("a"), key("x")])
+  })
+})
+
+describe("listedDetails", () => {
+  it("includes the site name unless the source label already names it", () => {
+    const entry = item("a")
+    entry.video.uploader = "NASA"
+    expect(listedDetails(entry, true, null)).toBe("NASA · youtube.com")
+    expect(listedDetails(entry, false, "NASA")).toBe("NASA · youtube.com")
+    expect(listedDetails(entry, false, "NASA on youtube.com")).toBe("NASA on youtube.com")
   })
 })

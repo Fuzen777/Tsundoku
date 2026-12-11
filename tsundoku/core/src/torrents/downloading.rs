@@ -36,7 +36,8 @@ use crate::downloads::{DownloadError, Hold};
 use crate::passwords::Password;
 use crate::room;
 use crate::settings::{
-    InvalidTorrentSetting, SeedingSettings, TorrentHealthSettings, TorrentOptions, TorrentSettings,
+    InvalidTorrentSetting, NO_LIMIT, SeedingSettings, TorrentHealthSettings, TorrentOptions,
+    TorrentSettings,
 };
 use crate::sync::lock;
 
@@ -1359,7 +1360,7 @@ impl Torrents {
                 .iter()
                 .filter(|entry| entry.state.is_running())
                 .count();
-            let at_once = self.settings.get().torrents.downloads_at_once.max(1) as usize;
+            let at_once = self.settings.get().torrents.most_downloads_at_once();
             let mut free = at_once.saturating_sub(running);
             let mut line: Vec<(i64, i64)> = state
                 .entries
@@ -1763,7 +1764,7 @@ impl std::fmt::Display for SettingsLine<'_> {
             |limit: Option<u64>| limit.map_or("none".to_owned(), |limit| format!("{limit} B/s"));
         write!(
             formatter,
-            "seeding {:?}, ratio {}, {} minutes, download limit {}, upload limit {}, {} at once, {} peers per \
+            "seeding {:?}, ratio {}, {} minutes, download limit {}, upload limit {}, {}, {} peers per \
              torrent, port {}, port forwarding {}, DHT {}, local discovery {}, encryption {}, proxy {}, files from a \
              folder {}, unfinished torrents {}",
             saved.seeding.until,
@@ -1771,7 +1772,11 @@ impl std::fmt::Display for SettingsLine<'_> {
             saved.seeding.minutes,
             shown_limit(saved.download_limit),
             shown_limit(saved.upload_limit),
-            saved.downloads_at_once,
+            if saved.downloads_at_once == NO_LIMIT {
+                "unlimited".to_owned()
+            } else {
+                format!("{} at once", saved.downloads_at_once)
+            },
             saved
                 .peers_per_torrent
                 .map_or("the engine's".to_owned(), |peers| peers.to_string()),

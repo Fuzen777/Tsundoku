@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Check, type LucideIcon } from "lucide-react"
 import { columnsFor, intoColumns, ownShape, SMALL_TILE, TILE_WIDTHS, TINY_TILE, tileWidthIn } from "../pickerLayout"
+import { useContextMenu } from "../useContextMenu"
+import { ContextMenu, type ContextMenuItem } from "./ContextMenu"
 import { classes, LIFTED_SHADOW, LIFTS_ON_HOVER } from "./styles"
 import { sitePictureUrl } from "../api"
 
@@ -33,6 +35,8 @@ export interface MediaTile {
   /** At the bottom right, such as a video's length. */
   corner?: ReactNode
   mark?: TileMark | null
+  menuLabel?: string
+  menuItems?: () => ContextMenuItem[]
   onToggle: (picked: boolean) => void
 }
 
@@ -145,12 +149,20 @@ interface TileProps {
 function Tile({ spec, ratio, labels, disabled }: TileProps) {
   const [failed, setFailed] = useState(false)
   const [ownRatio, setOwnRatio] = useState<number | null>(null)
-  const { thumbnailUrl, fallbackIcon: FallbackIcon, picked, locked, mark } = spec
+  const tile = useRef<HTMLLIElement>(null)
+  const menu = useContextMenu(tile)
+  const { thumbnailUrl, fallbackIcon: FallbackIcon, picked, locked, mark, menuLabel, menuItems } = spec
   const pictured = thumbnailUrl !== null && !failed
   const shown = picked && !locked
   const inactive = disabled || locked
   return (
-    <li data-item={spec.key} className={classes("min-w-0", !inactive && LIFTS_ON_HOVER)}>
+    <li
+      ref={tile}
+      data-item={spec.key}
+      className={classes("min-w-0", !inactive && LIFTS_ON_HOVER)}
+      onContextMenu={menuItems ? menu.onContextMenu : undefined}
+      onKeyDown={menuItems ? menu.openFromKey : undefined}
+    >
       <label
         data-tooltip={spec.hint}
         style={{ aspectRatio: ratio ?? (pictured ? (ownRatio ?? spec.ratio) : 1) }}
@@ -215,6 +227,9 @@ function Tile({ spec, ratio, labels, disabled }: TileProps) {
           {mark.tone === "done" && <Check size={12} className="shrink-0 text-success" />}
           <span className="min-w-0 truncate">{mark.text}</span>
         </p>
+      )}
+      {menu.at && menuItems && (
+        <ContextMenu label={menuLabel ?? spec.label} items={menuItems()} at={menu.at} onClose={menu.close} />
       )}
     </li>
   )

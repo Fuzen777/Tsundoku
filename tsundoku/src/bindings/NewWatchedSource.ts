@@ -6,4 +6,4 @@ import type { ListingKind } from "./ListingKind";
 /**
  * Watch, from the preview card's picker: the listing as it was read, and what to do with it.
  */
-export type NewWatchedSource = { url: string, kind: ListingKind, name: string, siteName: string, thumbnailUrl: string | null, items: Array<ListedVideo>, first: FirstItems, folder: string | null, presetId: string | null, };
+export type NewWatchedSource = { url: string, kind: ListingKind, name: string, customName: string | null, siteName: string, thumbnailUrl: string | null, items: Array<ListedVideo>, first: FirstItems, folder: string | null, presetId: string | null, };

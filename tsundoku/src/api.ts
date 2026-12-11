@@ -1398,17 +1398,18 @@ export function addWatchedSource(source: NewWatchedSource): Promise<number> {
   return invoke<number>("add_watched_source", { source })
 }
 
-/** A source's Save In, Videos Start As, New Items Start and Unpack Archives, each null for the rules', the default,
- * Settings → Watched's and the rules' then Settings → Archives'. */
+/** A source's custom Name (null for the site's name), Save In, Videos Start As, New Items Start and Unpack Archives,
+ * each null for the rules', the default, Settings → Watched's and the rules' then Settings → Archives'. */
 export async function editWatchedSource(
   id: number,
+  customName: string | null,
   folder: string | null,
   presetId: string | null,
   newItemsStart: NewItemsStart | null,
   unpack: RuleUnpacking | null,
 ): Promise<void> {
   if (!isTauri()) return outsideTauri()
-  await invoke("edit_watched_source", { id, folder, presetId, newItemsStart, unpack })
+  await invoke("edit_watched_source", { id, customName, folder, presetId, newItemsStart, unpack })
 }
 
 /** Settings → Watched: whether what checks find starts ticked, for every source without its own choice. */

@@ -35,6 +35,11 @@ export interface ArrangedSources {
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
 
+/** The name shown for a watched source: its custom name if set, else the site's name. */
+export function sourceName(source: Pick<WatchedSource, "name" | "customName">): string {
+  return source.customName ?? source.name
+}
+
 /** Whether a source's last check failed: it sits under Needs Attention, above the rest, until a check works. */
 export function needsAttention(source: WatchedSource): boolean {
   return source.lastError !== null
@@ -85,7 +90,11 @@ export function sortSources(sources: readonly WatchedSource[], sort: WatchedSort
           : collator.compare(String(firstValue), String(secondValue))
       if (order !== 0) return order * direction
     }
-    return collator.compare(first.name, second.name) || first.addedAt - second.addedAt || first.id - second.id
+    return (
+      collator.compare(sourceName(first), sourceName(second)) ||
+      first.addedAt - second.addedAt ||
+      first.id - second.id
+    )
   })
 }
 
@@ -94,7 +103,7 @@ function sortValue(source: WatchedSource, sort: WatchedSort): string | number | 
     case "mostNew":
       return source.newItems.length
     case "name":
-      return source.name
+      return sourceName(source)
     case "lastChecked":
       return source.lastCheckedAt
     case "latestPost":
@@ -134,12 +143,12 @@ export function allNewItems(sources: readonly WatchedSource[]): SourcedItem[] {
   const items: SourcedItem[] = []
   const labels = sourceLabels(sources)
   for (const source of [...sources].sort((first, second) => first.id - second.id)) {
-    const sourceName = labels.get(source.id) ?? source.name
+    const shownName = labels.get(source.id) ?? sourceName(source)
     for (const item of source.newItems) {
       const key = itemKey(item)
       if (seen.has(key)) continue
       seen.add(key)
-      items.push({ ...item, sourceId: source.id, sourceName })
+      items.push({ ...item, sourceId: source.id, sourceName: shownName })
     }
   }
   return items
@@ -154,14 +163,18 @@ export function allNewItems(sources: readonly WatchedSource[]): SourcedItem[] {
  */
 export function sourceLabels(sources: readonly WatchedSource[]): Map<number, string> {
   const named = new Map<string, number>()
-  for (const { name } of sources) named.set(name.toLowerCase(), (named.get(name.toLowerCase()) ?? 0) + 1)
+  for (const source of sources) {
+    const name = sourceName(source).toLowerCase()
+    named.set(name, (named.get(name) ?? 0) + 1)
+  }
   return new Map(
-    sources.map((source) => [
-      source.id,
-      (named.get(source.name.toLowerCase()) ?? 0) > 1
-        ? strings.watched.sourceOnSite(source.name, source.siteName)
-        : source.name,
-    ]),
+    sources.map((source) => {
+      const name = sourceName(source)
+      return [
+        source.id,
+        (named.get(name.toLowerCase()) ?? 0) > 1 ? strings.watched.sourceOnSite(name, source.siteName) : name,
+      ]
+    }),
   )
 }
 

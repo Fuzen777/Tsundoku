@@ -1,5 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react"
 import type { MenuClose, MenuPlace } from "./components/ContextMenu"
+import { keepsPageMenu } from "./shortcuts"
 
 /**
  * A right-click menu's place while it's open, and what opens and closes it: a right-click opens it at the pointer, the
@@ -10,7 +11,9 @@ export function useContextMenu(focusBack?: RefObject<HTMLElement | null>) {
   const [at, setAt] = useState<MenuPlace | null>(null)
   const opener = useRef<HTMLElement | null>(null)
   const onContextMenu = (event: MouseEvent<HTMLElement>) => {
+    if (keepsPageMenu(event.target, window.getSelection()?.toString() ?? "")) return
     event.preventDefault()
+    event.stopPropagation()
     opener.current = null
     setAt({ x: event.clientX, y: event.clientY })
   }

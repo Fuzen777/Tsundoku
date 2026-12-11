@@ -15,7 +15,7 @@ export type TorrentOptions = { seeding: SeedingSettings,
  */
 uploadLimit: number | null, downloadLimit: number | null, 
 /**
- * From 1 to `MOST_TORRENTS_AT_ONCE`.
+ * From 1 to `MOST_TORRENTS_AT_ONCE`, or `NO_LIMIT` for unlimited.
  */
 downloadsAtOnce: number, 
 /**

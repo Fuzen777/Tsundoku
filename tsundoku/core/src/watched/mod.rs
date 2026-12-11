@@ -150,6 +150,8 @@ pub struct WatchedSource {
     pub url: String,
     pub kind: ListingKind,
     pub name: String,
+    /// A custom name chosen by the user, shown instead of `name` and kept across checks.
+    pub custom_name: Option<String>,
     /// The site as people know it ("youtube.com").
     pub site_name: String,
     pub thumbnail_url: Option<String>,
@@ -253,6 +255,8 @@ pub struct NewWatchedSource {
     pub url: String,
     pub kind: ListingKind,
     pub name: String,
+    #[serde(default)]
+    pub custom_name: Option<String>,
     pub site_name: String,
     pub thumbnail_url: Option<String>,
     pub items: Vec<ListedVideo>,
@@ -362,6 +366,7 @@ impl WatchedSources {
             url: new.url,
             kind: new.kind,
             name: new.name,
+            custom_name: blank_to_none(new.custom_name),
             site_name: new.site_name,
             thumbnail_url: new.thumbnail_url,
             picture: None,
@@ -395,11 +400,12 @@ impl WatchedSources {
         Ok(id)
     }
 
-    /// Changes a source's Save In, Videos Start As, New Items Start (`None` for Settings') and Unpack Archives (`None`
-    /// for the rules', else Settings').
+    /// Changes a source's Name (`None` for the site's name), Save In, Videos Start As, New Items Start (`None` for
+    /// Settings') and Unpack Archives (`None` for the rules', else Settings').
     pub fn edit(
         &self,
         id: i64,
+        custom_name: Option<String>,
         folder: Option<String>,
         preset_id: Option<String>,
         new_items_start: Option<NewItemsStart>,
@@ -407,6 +413,7 @@ impl WatchedSources {
     ) -> Result<(), WatchedError> {
         self.store.set_choices(
             id,
+            blank_to_none(custom_name),
             blank_to_none(folder),
             blank_to_none(preset_id),
             new_items_start,
@@ -948,6 +955,7 @@ impl WatchedSources {
             url: source.url,
             kind: source.kind,
             name: source.name,
+            custom_name: source.custom_name,
             site_name: source.site_name,
             thumbnail_url: source.thumbnail_url,
             picture: source.picture,
@@ -1026,7 +1034,7 @@ fn queue_source(source: &StoredSource) -> QueueSource {
     QueueSource {
         url: source.url.clone(),
         kind: source.kind,
-        name: source.name.clone(),
+        name: source.shown_name().to_owned(),
         site_name: source.site_name.clone(),
         thumbnail_url: source.thumbnail_url.clone(),
     }

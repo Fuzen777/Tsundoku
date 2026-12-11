@@ -230,6 +230,7 @@ impl Test {
                 url: url.to_owned(),
                 kind: ListingKind::Channel,
                 name: "Someone".to_owned(),
+                custom_name: None,
                 site_name: "youtube.com".to_owned(),
                 thumbnail_url: None,
                 items: ids
@@ -415,6 +416,7 @@ fn adding_downloads_what_was_asked_and_knows_the_rest() {
             url: CHANNEL.to_owned(),
             kind: ListingKind::Channel,
             name: String::new(),
+            custom_name: None,
             site_name: String::new(),
             thumbnail_url: None,
             items: Vec::new(),
@@ -452,6 +454,7 @@ fn adding_downloads_the_items_ticked_with_the_sources_choices() {
             url: CHANNEL.to_owned(),
             kind: ListingKind::Channel,
             name: "Someone".to_owned(),
+            custom_name: None,
             site_name: "youtube.com".to_owned(),
             thumbnail_url: None,
             items: ["a", "b", "c", "d"]
@@ -614,6 +617,7 @@ fn downloading_queues_the_picked_and_skips_the_rest() {
     test.sources
         .edit(
             id,
+            None,
             Some(" Channels\\{uploader} ".to_owned()),
             None,
             None,
@@ -714,6 +718,7 @@ fn a_source_says_how_many_of_its_items_were_downloaded_and_when_it_last_posted()
             url: CHANNEL.to_owned(),
             kind: ListingKind::Channel,
             name: "Someone".to_owned(),
+            custom_name: None,
             site_name: "youtube.com".to_owned(),
             thumbnail_url: None,
             items: vec![
@@ -840,7 +845,7 @@ fn downloading_from_every_source_queues_each_with_its_own_choices() {
         &["shared", "c", "d"],
     );
     test.sources
-        .edit(second, Some("Other".to_owned()), None, None, None)
+        .edit(second, None, Some("Other".to_owned()), None, None, None)
         .unwrap();
     let added = test
         .sources
@@ -1027,6 +1032,7 @@ impl Test {
                 url: CHANNEL.to_owned(),
                 kind: ListingKind::Account,
                 name: "Someone".to_owned(),
+                custom_name: None,
                 site_name: "youtube.com".to_owned(),
                 thumbnail_url: Some(picture_of("avatar")),
                 items: items
@@ -1291,6 +1297,7 @@ fn a_source_takes_settings_new_items_start_until_it_has_its_own() {
     test.sources
         .edit(
             id,
+            None,
             Some("Folder".to_owned()),
             None,
             Some(NewItemsStart::Ticked),
@@ -1302,13 +1309,13 @@ fn a_source_takes_settings_new_items_start_until_it_has_its_own() {
     assert_eq!(source.folder.as_deref(), Some("Folder"));
 
     test.sources
-        .edit(id, None, None, Some(NewItemsStart::Unticked), None)
+        .edit(id, None, None, None, Some(NewItemsStart::Unticked), None)
         .unwrap();
     assert_eq!(
         test.source(id).new_items_start,
         Some(NewItemsStart::Unticked)
     );
-    test.sources.edit(id, None, None, None, None).unwrap();
+    test.sources.edit(id, None, None, None, None, None).unwrap();
     assert_eq!(test.source(id).new_items_start, None);
 
     // A choice from a newer version is taken as none: Settings' applies.
@@ -1340,7 +1347,7 @@ fn a_sources_unpack_archives_is_read_when_its_downloads_run() {
     };
 
     test.sources
-        .edit(id, None, None, None, Some(RuleUnpacking::InPlace))
+        .edit(id, None, None, None, None, Some(RuleUnpacking::InPlace))
         .unwrap();
     assert_eq!(test.source(id).unpack, Some(RuleUnpacking::InPlace));
     test.sources.download(id, &[key("a")], &[]).unwrap();
@@ -1352,7 +1359,7 @@ fn a_sources_unpack_archives_is_read_when_its_downloads_run() {
     let item = test.queue.items()[0].id;
 
     test.sources
-        .edit(id, None, None, None, Some(RuleUnpacking::Off))
+        .edit(id, None, None, None, None, Some(RuleUnpacking::Off))
         .unwrap();
     test.queue.retry(item).unwrap();
     assert_eq!(
@@ -1361,7 +1368,7 @@ fn a_sources_unpack_archives_is_read_when_its_downloads_run() {
         "a change reaches the download waiting: it's asked when it runs"
     );
 
-    test.sources.edit(id, None, None, None, None).unwrap();
+    test.sources.edit(id, None, None, None, None, None).unwrap();
     assert_eq!(test.source(id).unpack, None);
     test.queue.retry(item).unwrap();
     assert_eq!(ran(3), Some(UnpackPlace::Smart), "Default: Settings' place");
@@ -1377,7 +1384,14 @@ fn a_sources_unpack_archives_is_read_when_its_downloads_run() {
     assert_eq!(test.source(id).unpack, None);
 
     test.sources
-        .edit(id, None, None, None, Some(RuleUnpacking::ArchiveFolder))
+        .edit(
+            id,
+            None,
+            None,
+            None,
+            None,
+            Some(RuleUnpacking::ArchiveFolder),
+        )
         .unwrap();
     test.sources.remove(id).unwrap();
     test.queue.retry(item).unwrap();
@@ -1386,4 +1400,54 @@ fn a_sources_unpack_archives_is_read_when_its_downloads_run() {
         Some(UnpackPlace::Smart),
         "once it's no longer watched, its downloads follow Settings again"
     );
+}
+
+#[test]
+fn a_custom_name_survives_checks_and_clears_back_to_the_sites_name() {
+    let test = Test::new();
+    let id = test
+        .sources
+        .add(NewWatchedSource {
+            url: CHANNEL.to_owned(),
+            kind: ListingKind::Channel,
+            name: "Someone".to_owned(),
+            custom_name: Some("  My Channel  ".to_owned()),
+            site_name: "youtube.com".to_owned(),
+            thumbnail_url: None,
+            items: vec![ListedVideo {
+                video: video("a"),
+                approximate_date: None,
+            }],
+            first: FirstItems::All,
+            folder: None,
+            preset_id: None,
+        })
+        .unwrap();
+    let source = test.source(id);
+    assert_eq!(source.name, "Someone");
+    assert_eq!(source.custom_name.as_deref(), Some("My Channel"));
+    assert_eq!(
+        test.queue.items()[0]
+            .source
+            .as_ref()
+            .map(|source| source.name.as_str()),
+        Some("My Channel")
+    );
+
+    // Checks update the site's name without clobbering the custom name.
+    test.reader.lists(&["b", "a"]);
+    test.check(id);
+    let source = test.source(id);
+    assert_eq!(source.name, "Renamed Channel");
+    assert_eq!(source.custom_name.as_deref(), Some("My Channel"));
+
+    // Editing changes or clears the custom name.
+    test.sources
+        .edit(id, Some("Another Name".to_owned()), None, None, None, None)
+        .unwrap();
+    assert_eq!(test.source(id).custom_name.as_deref(), Some("Another Name"));
+    test.sources
+        .edit(id, Some("   ".to_owned()), None, None, None, None)
+        .unwrap();
+    assert_eq!(test.source(id).custom_name, None);
 }

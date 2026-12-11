@@ -136,6 +136,7 @@ export function DestinationLine({
                 label={strings.preview.applyRule}
                 icon={FolderTree}
                 items={ruleChoices(rules, ruleLabel, onChooseRule)}
+                disabled={disabled}
               />
               {pickedRule && (
                 <IconButton

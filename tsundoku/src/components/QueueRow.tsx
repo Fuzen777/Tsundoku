@@ -1,5 +1,21 @@
 import { useState } from "react"
-import { FileText, FolderOpen, Link, PanelBottomClose, Pause, Play, RefreshCw, Trash2 } from "lucide-react"
+import {
+  ClipboardCopy,
+  ExternalLink,
+  FileText,
+  FolderInput,
+  FolderOpen,
+  KeyRound,
+  Link,
+  ListStart,
+  PanelBottomClose,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react"
 import {
   cancelDownload,
   downloadNext,
@@ -7,6 +23,7 @@ import {
   enterDownloadPassword,
   openCheckWindow,
   openDownload,
+  openWebPage,
   resumeDownload,
   retryDownload,
   showDownloadInFolder,
@@ -22,6 +39,7 @@ import { pickSummary } from "../postFiles"
 import { justFinished, useDownloadProgress } from "../queueEvents"
 import {
   changeFolder,
+  copyDownloadDetails,
   moveToFolder,
   onAControl,
   shownStage,
@@ -31,13 +49,16 @@ import {
   useQueueLook,
 } from "../queueItems"
 import { strings } from "../strings"
+import { tileActions, type TileAction } from "../queueSources"
+import { useContextMenu } from "../useContextMenu"
 import { Button } from "./Button"
 import { Card } from "./Card"
+import { ContextMenu } from "./ContextMenu"
 import { CopyDetailsButton } from "./CopyDetailsButton"
 import { FailureFixes } from "./FailureFixes"
 import { IconButton } from "./IconButton"
 import { LogPanel } from "./LogPanel"
-import { Menu } from "./Menu"
+import { Menu, type MenuItem } from "./Menu"
 import { PasswordForm } from "./PasswordForm"
 import { ProgressBar } from "./ProgressBar"
 import { StatusMessage } from "./StatusMessage"
@@ -74,11 +95,73 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
   const opensFile = item.state === "done" && item.result !== null
   const look = useQueueLook()
   const copyLink = useCopyLink()
+  const menu = useContextMenu()
+
+  const copyDetails = () => {
+    if (!item.error) return
+    setActionError(null)
+    copyDownloadDetails(item.id, describeDownloadError(item.error)).catch((caught: unknown) =>
+      setActionError(describeDownloadError(caught)),
+    )
+  }
+
+  const menuItem = (action: Exclude<TileAction, "details">): MenuItem => {
+    const queue = strings.queue
+    switch (action) {
+      case "stop":
+        return { label: queue.pause, icon: Pause, onSelect: () => act(stopDownload) }
+      case "tryNow":
+        return { label: queue.tryNow, icon: RefreshCw, onSelect: () => act(tryDownloadNow) }
+      case "openCheck":
+        return { label: queue.openCheck, icon: ShieldCheck, onSelect: () => act(openCheckWindow) }
+      case "enterPassword":
+        return { label: queue.enterPassword, icon: KeyRound, onSelect: () => setEntersPassword(true) }
+      case "resume":
+        return { label: queue.resume, icon: Play, onSelect: () => act(resumeDownload) }
+      case "retry":
+        return { label: queue.retry, icon: RefreshCw, onSelect: () => act(retryDownload) }
+      case "openFile":
+        return { label: queue.openFile, icon: Play, onSelect: () => actOnFile(openDownload) }
+      case "showInFolder":
+        return { label: queue.showInFolder, icon: FolderOpen, onSelect: () => actOnFile(showDownloadInFolder) }
+      case "showLog":
+        return {
+          label: showsLog ? queue.hideLog : queue.showLog,
+          icon: FileText,
+          onSelect: () => setShowsLog((shown) => !shown),
+        }
+      case "copyDetails":
+        return { label: queue.copyDetails, icon: ClipboardCopy, onSelect: copyDetails }
+      case "openLink":
+        return {
+          label: strings.openLink,
+          icon: ExternalLink,
+          onSelect: () => {
+            setActionError(null)
+            openWebPage(item.video.url).catch((caught: unknown) => setActionError(describeDownloadError(caught)))
+          },
+        }
+      case "copyLink":
+        return { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(item.video.url) }
+      case "downloadNext":
+        return { label: queue.downloadNext, icon: ListStart, onSelect: () => act(downloadNext) }
+      case "changeFolder":
+        return { label: queue.changeFolder, icon: FolderInput, onSelect: () => act((id) => changeFolder(id, item)) }
+      case "usualFolder":
+        return { label: queue.usualFolder, icon: RotateCcw, onSelect: () => act((id) => moveToFolder(id, item, null)) }
+      case "remove":
+        return { label: queue.removeFinished, icon: Trash2, danger: true, onSelect: () => act(removeWithUndo) }
+      case "cancel":
+        return { label: queue.cancel, icon: Trash2, danger: true, onSelect: () => act(cancelDownload) }
+    }
+  }
 
   return (
     <Card
       // A download that just finished flashes green as it's drawn, in Downloading or again under Done.
       className={classes("flex items-start gap-3 p-3", justFinished(item.id) && "motion-safe:animate-finished")}
+      onContextMenu={menu.onContextMenu}
+      onKeyDown={menu.openFromKey}
       onDoubleClick={(event) => {
         if (opensFile && !onAControl(event.target)) actOnFile(openDownload)
       }}
@@ -229,6 +312,16 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
         )}
         {onHide && <IconButton label={strings.tiles.hideDetails} icon={PanelBottomClose} onClick={onHide} />}
       </div>
+      {menu.at && (
+        <ContextMenu
+          label={strings.tiles.menu(item.video.title)}
+          items={tileActions(item)
+            .filter((action): action is Exclude<TileAction, "details"> => action !== "details")
+            .map(menuItem)}
+          at={menu.at}
+          onClose={menu.close}
+        />
+      )}
     </Card>
   )
 }

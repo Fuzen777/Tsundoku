@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react"
-import { ChevronDown, ChevronRight, Pause, Play, RefreshCw, Trash2 } from "lucide-react"
-import { resumeTheseDownloads, retryTheseDownloads, stopTheseDownloads } from "../api"
+import { ChevronDown, ChevronRight, ExternalLink, Pause, Play, RefreshCw, Trash2 } from "lucide-react"
+import { openWebPage, resumeTheseDownloads, retryTheseDownloads, stopTheseDownloads } from "../api"
 import type { QueueItem } from "../bindings/QueueItem"
 import type { QueueSource } from "../bindings/QueueSource"
 import { useCopy } from "../copyLink"
 import { describeDownloadError, type ErrorDescription } from "../errors"
 import { joinDetails } from "../format"
+import { useWatchedSources } from "../queries"
 import { cancelDownloads, clearDownloads, queueBatchActions } from "../queueBatches"
 import { useCombinedProgress } from "../queueEvents"
 import { useQueueLook } from "../queueItems"
@@ -13,6 +14,7 @@ import { sourceSummary, stateCounts } from "../queueSources"
 import { strings } from "../strings"
 import { useContextMenu } from "../useContextMenu"
 import { useOfferUndo } from "../undo"
+import { sourceName } from "../watchedSources"
 import { Card } from "./Card"
 import { Collapsible } from "./Collapsible"
 import { ContextMenu } from "./ContextMenu"
@@ -45,6 +47,9 @@ interface QueueSourceGroupProps {
 export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueSourceGroupProps) {
   const [error, setError] = useState<ErrorDescription | null>(null)
   const look = useQueueLook()
+  const { data: watched } = useWatchedSources()
+  const watchedMatch = watched?.find((entry) => entry.url === source.url)
+  const name = watchedMatch ? sourceName(watchedMatch) : source.name
   const offerUndo = useOfferUndo()
   const copy = useCopy()
   const menu = useContextMenu()
@@ -62,24 +67,29 @@ export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueS
   }
   const unfinishedIds = items.filter((item) => item.state !== "done").map((item) => item.id)
   /** Cancel for each one not done, once confirmed, since what they downloaded is deleted. */
-  const cancelAll = () => cancelDownloads(unfinishedIds, text.cancelTitle(unfinished, source.name), counts.done)
+  const cancelAll = () => cancelDownloads(unfinishedIds, text.cancelTitle(unfinished, name), counts.done)
   /** Clear Finished for them, then an offer for a few seconds to put them back. */
   const clearFinished = () => clearDownloads(ids, offerUndo)
-  const menuItems = queueBatchActions(items, {
-    act,
-    offerUndo,
-    copy,
-    cancelTitle: (count) => text.cancelTitle(count, source.name),
-  })
+  const menuItems = (() => {
+    const batch = queueBatchActions(items, {
+      act,
+      offerUndo,
+      copy,
+      cancelTitle: (count) => text.cancelTitle(count, name),
+    })
+    const openItem = { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(source.url)) }
+    const copyIndex = batch.findIndex((action) => !action.inline)
+    return copyIndex === -1 ? [...batch, openItem] : [...batch.slice(0, copyIndex), openItem, ...batch.slice(copyIndex)]
+  })()
 
   return (
-    <section className="flex flex-col gap-2" aria-label={source.name}>
+    <section className="flex flex-col gap-2" aria-label={name}>
       <Card className="flex flex-col gap-2 p-3" onContextMenu={menu.onContextMenu}>
         {/* The controls move under the name when both don't fit on one line, so the name stays readable. */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex min-w-64 flex-1 items-center gap-3">
             <IconButton
-              label={folded ? strings.lists.expand(source.name) : strings.lists.collapse(source.name)}
+              label={folded ? strings.lists.expand(name) : strings.lists.collapse(name)}
               icon={folded ? ChevronRight : ChevronDown}
               aria-expanded={!folded}
               onClick={onFold}
@@ -88,8 +98,8 @@ export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueS
             <div className="flex min-w-0 flex-1 cursor-pointer items-center gap-3" onClick={onFold}>
               <QueueSourcePicture listing={source} />
               <div className="flex min-w-0 flex-col gap-1">
-                <p className="truncate font-semibold" data-tooltip={source.name}>
-                  {source.name}
+                <p className="truncate font-semibold" data-tooltip={name}>
+                  {name}
                 </p>
                 <p className="truncate text-xs text-fg-secondary">
                   {joinDetails([strings.picker.kinds[source.kind], source.siteName])}
@@ -101,7 +111,7 @@ export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueS
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {active && (
               <IconButton
-                label={text.pauseAll(source.name)}
+                label={text.pauseAll(name)}
                 icon={Pause}
                 variant="secondary"
                 onClick={() => act(() => stopTheseDownloads(ids))}
@@ -109,7 +119,7 @@ export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueS
             )}
             {counts.stopped > 0 && (
               <IconButton
-                label={text.resumeAll(source.name)}
+                label={text.resumeAll(name)}
                 icon={Play}
                 variant="secondary"
                 onClick={() => act(() => resumeTheseDownloads(ids))}
@@ -117,24 +127,24 @@ export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueS
             )}
             {counts.failed > 0 && (
               <IconButton
-                label={text.retryFailed(source.name)}
+                label={text.retryFailed(name)}
                 icon={RefreshCw}
                 variant="secondary"
                 onClick={() => act(() => retryTheseDownloads(ids))}
               />
             )}
             {unfinished > 0 ? (
-              <IconButton label={text.cancelAll(source.name)} icon={Trash2} onClick={() => act(cancelAll)} />
+              <IconButton label={text.cancelAll(name)} icon={Trash2} onClick={() => act(cancelAll)} />
             ) : (
-              <IconButton label={text.clearFinished(source.name)} icon={Trash2} onClick={() => act(clearFinished)} />
+              <IconButton label={text.clearFinished(name)} icon={Trash2} onClick={() => act(clearFinished)} />
             )}
           </div>
         </div>
-        {showsBar && <ProgressBar value={fraction} label={text.progress(source.name)} />}
+        {showsBar && <ProgressBar value={fraction} label={text.progress(name)} />}
         {error && <StatusMessage tone="danger" {...error} />}
         {menu.at && (
           <ContextMenu
-            label={strings.lists.groupActions(source.name)}
+            label={strings.lists.groupActions(name)}
             items={menuItems}
             at={menu.at}
             onClose={menu.close}

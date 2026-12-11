@@ -86,6 +86,7 @@ export type TileAction =
   | "showInFolder"
   | "showLog"
   | "copyDetails"
+  | "openLink"
   | "copyLink"
   | "details"
   | "downloadNext"
@@ -110,6 +111,7 @@ export function tileActions(item: QueueItem): TileAction[] {
     state === "done" && "showInFolder",
     state !== "waiting" && "showLog",
     state === "failed" && item.error !== null && "copyDetails",
+    "openLink",
     "copyLink",
     "details",
     state === "waiting" && "downloadNext",
