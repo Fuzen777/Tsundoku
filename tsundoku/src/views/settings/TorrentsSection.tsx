@@ -2,11 +2,13 @@ import { useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from "
 import { openDefaultApps, pickFolder } from "../../api"
 import type { SeedUntil } from "../../bindings/SeedUntil"
 import type { TorrentOptions } from "../../bindings/TorrentOptions"
+import { AtOnceSelect } from "../../components/AtOnceSelect"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
 import { ChoiceOption } from "../../components/ChoiceOption"
 import { Checkbox, Field, SelectInput, TextInput } from "../../components/Field"
 import { Section } from "../../components/Section"
+import { SpeedLimitField } from "../../components/SpeedLimitInput"
 import { StatusMessage } from "../../components/StatusMessage"
 import { useFieldDraft } from "../../fieldDraft"
 import {
@@ -28,7 +30,6 @@ import {
   parseProxyPortField,
   parseRatioField,
   parseSlowBelowField,
-  parseSpeedLimitField,
   peersField,
   proxyAddress,
   ratioField,
@@ -38,7 +39,6 @@ import {
   speedLimitField,
   torrentFolderMissing,
 } from "../../torrents"
-import { AtOnceSelect } from "./DownloadsSection"
 
 const text = strings.settings
 
@@ -46,7 +46,7 @@ const text = strings.settings
 const SEED_UNTIL: readonly SeedUntil[] = ["ratioOrTime", "stopped", "notAtAll"]
 
 /** Which of the fields says it was typed wrong. */
-type WrongField = "ratio" | "hours" | "downloadLimit" | "uploadLimit" | "port" | "peers"
+type WrongField = "ratio" | "hours" | "port" | "peers"
 
 /** Saves some of Settings → Torrents, answering whether it did. */
 type SaveOptions = (changes: Partial<TorrentOptions>) => Promise<boolean>
@@ -76,18 +76,6 @@ export function TorrentsSection() {
     setWrong(minutes === null ? "hours" : null)
     if (minutes === null || !seeding) return false
     return save({ seeding: { ...seeding, minutes } })
-  })
-  const downloadLimit = useFieldDraft(speedLimitField(options?.downloadLimit ?? null), async (typed) => {
-    const limit = parseSpeedLimitField(typed)
-    setWrong(limit === null ? "downloadLimit" : null)
-    if (limit === null) return false
-    return save({ downloadLimit: limit === "none" ? null : limit })
-  })
-  const uploadLimit = useFieldDraft(speedLimitField(options?.uploadLimit ?? null), async (typed) => {
-    const limit = parseSpeedLimitField(typed)
-    setWrong(limit === null ? "uploadLimit" : null)
-    if (limit === null) return false
-    return save({ uploadLimit: limit === "none" ? null : limit })
   })
   const peers = useFieldDraft(peersField(options?.peersPerTorrent ?? null), async (typed) => {
     const most = parsePeersField(typed)
@@ -146,16 +134,20 @@ export function TorrentsSection() {
             <SpeedLimitField
               id="settings-download-limit"
               label={text.downloadLimit}
-              wrong={wrong === "downloadLimit"}
+              plainUnit="K"
+              saved={speedLimitField(options?.downloadLimit ?? null)}
               disabled={!options}
-              draft={downloadLimit}
+              inputClassName="w-36"
+              onSave={(downloadLimit) => save({ downloadLimit })}
             />
             <SpeedLimitField
               id="settings-upload-limit"
               label={text.uploadLimit}
-              wrong={wrong === "uploadLimit"}
+              plainUnit="K"
+              saved={speedLimitField(options?.uploadLimit ?? null)}
               disabled={!options}
-              draft={uploadLimit}
+              inputClassName="w-36"
+              onSave={(uploadLimit) => save({ uploadLimit })}
             />
             <Field label={text.torrentsAtOnce} htmlFor="settings-torrents-at-once">
               <AtOnceSelect
@@ -262,36 +254,6 @@ function SeedingField({ id, label, wrong, disabled, saved, inputProps }: Seeding
         </p>
       )}
     </div>
-  )
-}
-
-interface SpeedLimitFieldProps {
-  id: string
-  label: string
-  /** What was typed isn't a number above 0. */
-  wrong: boolean
-  disabled: boolean
-  draft: ReturnType<typeof useFieldDraft>
-}
-
-/** A speed limit in KB/s, empty for none, saved when it's left or Enter is pressed. */
-function SpeedLimitField({ id, label, wrong, disabled, draft }: SpeedLimitFieldProps) {
-  return (
-    <Field label={label} error={wrong ? text.notANumberAboveZero : undefined} htmlFor={id}>
-      <div className="flex items-center gap-3">
-        <TextInput
-          id={id}
-          inputMode="numeric"
-          className="w-32 text-right tabular-nums"
-          placeholder={text.speedLimitPlaceholder}
-          disabled={disabled}
-          aria-invalid={wrong}
-          {...draft.inputProps}
-        />
-        <span className="text-fg-secondary">{text.kilobytesPerSecond}</span>
-        {draft.justSaved && <StatusMessage tone="success" message={text.saved} />}
-      </div>
-    </Field>
   )
 }
 

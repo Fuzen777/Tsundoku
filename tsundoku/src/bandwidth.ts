@@ -1,8 +1,11 @@
 import type { DownloadProgress } from "./bindings/DownloadProgress"
+import type { DownloadSettings } from "./bindings/DownloadSettings"
 import type { QueueItem } from "./bindings/QueueItem"
 import type { Torrent } from "./bindings/Torrent"
+import type { TorrentOptions } from "./bindings/TorrentOptions"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
 import { formatSpeed } from "./format"
+import { formatIecSpeed, parseDownloadRateLimit } from "./speedLimits"
 import { strings } from "./strings"
 import { torrentStreams } from "./torrents"
 
@@ -60,14 +63,65 @@ export function bandwidthTotals({ downloads, torrents }: Bandwidth): { down: num
   return { down: (downloads ?? 0) + (torrents?.down ?? 0), up: torrents?.up ?? 0 }
 }
 
-/** Its tooltip: what it is, then each part that runs. */
-export function bandwidthLabel({ downloads, torrents }: Bandwidth): string {
+/** Active speed limits in bytes a second for Downloads and Torrents, `null` when unlimited. */
+export interface ActiveSpeedLimits {
+  downloads: number | null
+  torrentDown: number | null
+  torrentUp: number | null
+}
+
+/** Resolves the currently configured speed limits for Downloads and Torrents. */
+export function activeSpeedLimits(
+  downloads?: Pick<DownloadSettings, "rateLimit">,
+  torrents?: Pick<TorrentOptions, "downloadLimit" | "uploadLimit">,
+): ActiveSpeedLimits {
+  const parsedDownloads = downloads?.rateLimit ? parseDownloadRateLimit(downloads.rateLimit) : null
+  return {
+    downloads: parsedDownloads?.kind === "valid" ? parsedDownloads.bytes : null,
+    torrentDown: torrents?.downloadLimit && torrents.downloadLimit > 0 ? torrents.downloadLimit : null,
+    torrentUp: torrents?.uploadLimit && torrents.uploadLimit > 0 ? torrents.uploadLimit : null,
+  }
+}
+
+export function hasAnySpeedLimit(limits: ActiveSpeedLimits): boolean {
+  return limits.downloads !== null || limits.torrentDown !== null || limits.torrentUp !== null
+}
+
+export function hasDownloadSpeedLimit(limits: ActiveSpeedLimits): boolean {
+  return limits.downloads !== null || limits.torrentDown !== null
+}
+
+export function hasUploadSpeedLimit(limits: ActiveSpeedLimits): boolean {
+  return limits.torrentUp !== null
+}
+
+function activeLimitParts(limits: ActiveSpeedLimits): string[] {
   const text = strings.bandwidth
   return [
-    text.title,
-    downloads !== null && text.downloads(formatSpeed(downloads)),
-    torrents !== null && text.torrents(formatSpeed(torrents.down), formatSpeed(torrents.up)),
-  ]
+    limits.downloads !== null && text.downloadsLimit(formatIecSpeed(limits.downloads)),
+    limits.torrentDown !== null && text.torrentsDownLimit(formatIecSpeed(limits.torrentDown)),
+    limits.torrentUp !== null && text.torrentsUpLimit(formatIecSpeed(limits.torrentUp)),
+  ].filter((part): part is string => Boolean(part))
+}
+
+/** Its tooltip: live speeds when active (or title when idle), active limits if any, and that clicking adjusts them. */
+export function bandwidthLabel(bandwidth: Bandwidth, limits?: ActiveSpeedLimits): string {
+  const text = strings.bandwidth
+  const totals = bandwidthTotals(bandwidth)
+  const limitParts = limits ? activeLimitParts(limits) : []
+  if (totals !== null) {
+    return [
+      text.title,
+      bandwidth.downloads !== null && text.downloads(formatSpeed(bandwidth.downloads)),
+      bandwidth.torrents !== null &&
+        text.torrents(formatSpeed(bandwidth.torrents.down), formatSpeed(bandwidth.torrents.up)),
+      limitParts.length > 0 && text.activeLimits(limitParts),
+      text.clickToAdjust,
+    ]
+      .filter(Boolean)
+      .join("\n")
+  }
+  return [text.idleTitle, limitParts.length > 0 && text.activeLimits(limitParts), text.clickToAdjust]
     .filter(Boolean)
     .join("\n")
 }

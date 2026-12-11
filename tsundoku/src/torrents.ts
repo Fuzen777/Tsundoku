@@ -19,6 +19,7 @@ import { describeHold } from "./holds"
 import type { FileType } from "./bindings/FileType"
 import { contentType } from "./fileTypes"
 import { folderCount, sharedPickSummary, typeTotals, type CountedFile, type TypeTotal } from "./sharedFiles"
+import { formatTorrentLimitField, parseTorrentSpeedLimit } from "./speedLimits"
 import { strings } from "./strings"
 
 /** How much of an info hash names a magnet link that has no name. */
@@ -602,17 +603,17 @@ export function parseHoursField(text: string): number | null {
   return value === null ? null : Math.max(1, Math.round(value * 60))
 }
 
-/** A speed limit in bytes a second as Settings → Torrents shows it, in KB/s, empty for none. */
+/** A speed limit in bytes a second as Settings → Torrents shows it (`512K`, `10M`, `1.5G`), empty for none. */
 export function speedLimitField(bytes: number | null): string {
-  return bytes === null ? "" : String(Math.round(bytes / 1024))
+  return formatTorrentLimitField(bytes)
 }
 
-/** A speed limit typed in Settings → Torrents, in KB/s: its bytes a second, `none` when empty or 0, or null for
- * anything else. */
+/** A speed limit typed in Settings → Torrents (in KiB/s by default, or with K, M, or G): its bytes a second, `none`
+ * when empty or 0, or null for anything else. */
 export function parseSpeedLimitField(text: string): number | "none" | null {
-  if (text.trim() === "" || Number(text.trim()) === 0) return "none"
-  const value = numberTyped(text)
-  return value === null ? null : Math.round(value * 1024)
+  const parsed = parseTorrentSpeedLimit(text)
+  if (parsed.kind === "empty") return "none"
+  return parsed.kind === "valid" ? parsed.bytes : null
 }
 
 /** Health Colors' speed as Settings → Torrents shows it, in KB/s. */

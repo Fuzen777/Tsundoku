@@ -586,15 +586,23 @@ describe("Settings → Torrents' fields", () => {
     expect(parseHoursField("never")).toBeNull()
   })
 
-  it("show and read a speed limit in KB/s, empty or 0 for none", () => {
+  it("show and read a speed limit in KiB/s or with K, M or G, empty or 0 for none", () => {
     expect(speedLimitField(null)).toBe("")
-    expect(speedLimitField(512 * 1024)).toBe("512")
-    expect(speedLimitField(100 * 1024)).toBe("100")
+    expect(speedLimitField(512 * 1024)).toBe("512K")
+    expect(speedLimitField(100 * 1024)).toBe("100K")
+    expect(speedLimitField(10 * 1024 * 1024)).toBe("10M")
+    expect(speedLimitField(1.5 * 1024 * 1024 * 1024)).toBe("1.5G")
     expect(parseSpeedLimitField("512")).toBe(512 * 1024)
     expect(parseSpeedLimitField("100")).toBe(100 * 1024)
+    expect(parseSpeedLimitField("512k")).toBe(512 * 1024)
+    expect(parseSpeedLimitField("10m")).toBe(10 * 1024 * 1024)
+    expect(parseSpeedLimitField("1.5G")).toBe(1.5 * 1024 * 1024 * 1024)
     expect(parseSpeedLimitField("")).toBe("none")
     expect(parseSpeedLimitField(" 0 ")).toBe("none")
+    expect(parseSpeedLimitField("0M")).toBe("none")
     expect(parseSpeedLimitField("fast")).toBeNull()
+    expect(parseSpeedLimitField("-5M")).toBeNull()
+    expect(parseSpeedLimitField("2 MB")).toBeNull()
   })
 
   it("show and read the most peers per torrent, empty for the engine's own", () => {

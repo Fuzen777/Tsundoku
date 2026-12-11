@@ -2,6 +2,17 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.106 · 2026-12-11
+
+### Added
+
+- **Title-Bar Bandwidth & Limits Popover**: clicking the title bar's bandwidth readout (or its new quiet gauge icon while idle, tinted with the accent color when a speed limit is active) now opens a compact quick-control popover for both Downloads (Speed Limit, Downloads at Once, Downloads per Site) and Torrents (Download Speed Limit, Upload Speed Limit, Torrents Downloading at Once), with a note on when each change takes effect.
+
+### Changed
+
+- **Live IEC Speed Limit Readout & Torrent `K`/`M`/`G` Limits**: Downloads and Torrents speed limit fields in Settings and the title-bar popover now show a live IEC binary readout (`= 10 MiB/s`, `KiB/s`, `GiB/s`) as you type and alongside any saved limit. Downloads' hint now documents `G` alongside `K` and `M`, and Torrents' Download and Upload Speed Limits now accept `K`, `M` and `G` suffixes while keeping plain numbers as `KiB/s`.
+- **Right-Aligned Bandwidth Arrows**: the title bar's down and up speed arrows now sit on the right of the numbers so changing digits never shift the icons horizontally.
+
 ## 0.2.105 · 2026-12-11
 
 ### Added

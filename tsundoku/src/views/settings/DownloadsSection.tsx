@@ -4,16 +4,18 @@ import { pickFolder, queryKeys, setDefaultPreset } from "../../api"
 import type { CookiesBrowser } from "../../bindings/CookiesBrowser"
 import type { SitePace } from "../../bindings/SitePace"
 import type { SitePacing } from "../../bindings/SitePacing"
+import { AtOnceSelect } from "../../components/AtOnceSelect"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
 import { Field, SelectInput, TextInput } from "../../components/Field"
 import { HelpMenu } from "../../components/HelpMenu"
 import { DEFAULT_POST_FILE_NAME, PostNameInput } from "../../components/PostNameInput"
 import { Section } from "../../components/Section"
+import { SpeedLimitField } from "../../components/SpeedLimitInput"
 import { StatusMessage } from "../../components/StatusMessage"
 import { describePresetError, type ErrorDescription } from "../../errors"
-import { useFieldDraft } from "../../fieldDraft"
 import { refreshDestinations, useDefaultDownloadFolder, usePresets, useSaveDownloadOptions, useStorePresets } from "../../queries"
+import { AT_ONCE_CHOICES, NO_LIMIT } from "../../speedLimits"
 import { strings } from "../../strings"
 import { useOpenDownloadFolder } from "../../useOpenDownloadFolder"
 
@@ -21,13 +23,6 @@ const text = strings.settings
 
 /** The longest pause between a post's files, in seconds (`PauseRange::LONGEST` in the core). */
 const LONGEST_PAUSE = 600
-
-/** How many downloads can run at once, all together, from one site or from a paced one, up to `MAX_AT_ONCE` in the
- * core. */
-const AT_ONCE_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const
-
-/** Downloads at Once and Downloads per Site without a limit (`NO_LIMIT` in the core). */
-export const NO_LIMIT = 0
 
 const BROWSERS: readonly CookiesBrowser[] = [
   "automatic",
@@ -56,8 +51,6 @@ export function DownloadsSection() {
   const storePresets = useStorePresets()
   const [presetError, setPresetError] = useState<ErrorDescription | null>(null)
   const openFolder = useOpenDownloadFolder()
-  // The speed limit is saved when the field is left or Enter is pressed, not at every key.
-  const rateLimit = useFieldDraft(options?.rateLimit ?? "", (typed) => save({ rateLimit: typed.trim() || null }))
   const folder = options?.folder ?? null
   // As the core resolves it: a portable copy's folder beside it is saved without the copy's own folder.
   const shownFolder = presets?.defaultFolder ?? folder ?? defaultFolder ?? ""
@@ -138,54 +131,19 @@ export function DownloadsSection() {
             </SelectInput>
           </Field>
         </div>
-        <Field label={text.rateLimit} hint={text.rateLimitHint} htmlFor="settings-rate-limit">
-          <div className="flex items-center gap-3">
-            <TextInput
-              id="settings-rate-limit"
-              className="w-40 font-mono"
-              placeholder={text.rateLimitPlaceholder}
-              disabled={!options}
-              {...rateLimit.inputProps}
-            />
-            {rateLimit.justSaved && <StatusMessage tone="success" message={text.saved} />}
-          </div>
-        </Field>
+        <SpeedLimitField
+          id="settings-rate-limit"
+          label={text.rateLimit}
+          hint={text.rateLimitHint}
+          plainUnit="B"
+          saved={options?.rateLimit ?? ""}
+          disabled={!options}
+          onSave={(rateLimit) => save({ rateLimit })}
+        />
         {error && <StatusMessage tone="danger" {...error} />}
         {presetError && <StatusMessage tone="danger" {...presetError} />}
       </Card>
     </Section>
-  )
-}
-
-/** How many downloads may run at once: 1 to 10, or Unlimited. */
-export function AtOnceSelect({
-  id,
-  className,
-  value,
-  disabled,
-  onChange,
-}: {
-  id: string
-  className?: string
-  value: number
-  disabled: boolean
-  onChange: (atOnce: number) => void
-}) {
-  return (
-    <SelectInput
-      id={id}
-      className={className}
-      value={value}
-      disabled={disabled}
-      onChange={(event) => onChange(Number(event.target.value))}
-    >
-      {AT_ONCE_CHOICES.map((count) => (
-        <option key={count} value={count}>
-          {count}
-        </option>
-      ))}
-      <option value={NO_LIMIT}>{text.unlimited}</option>
-    </SelectInput>
   )
 }
 

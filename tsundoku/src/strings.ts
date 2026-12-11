@@ -27,7 +27,11 @@ export const strings = {
   versionPortable: (version: string) => `Version ${version} · Portable`,
   units: {
     bytes: ["B", "KB", "MB", "GB", "TB"],
+    iecBytes: ["B", "KiB", "MiB", "GiB", "TiB"],
     perSecond: (amount: string) => `${amount}/s`,
+  },
+  speedLimit: {
+    equals: (speed: string) => `= ${speed}`,
   },
   /** Between the parts of a line of details: "jawed · youtube.com". */
   separator: " · ",
@@ -170,14 +174,27 @@ export const strings = {
     pause: (part: string) => `Pause ${part}`,
     resume: (part: string) => `Resume ${part}`,
   },
-  /** The title bar's speeds, left of the Pause button (`BandwidthMeter`), while anything downloads or seeds. */
+  /** The title bar's speeds and quick-control trigger, left of the Pause button (`BandwidthMeter`). */
   bandwidth: {
     title: "Bandwidth in Use",
+    idleTitle: "Speed and Concurrency",
     /** Read out before each speed, which the arrows show. */
     down: "Down",
     up: "Up",
     downloads: (speed: string) => `Downloads: ${speed}`,
     torrents: (down: string, up: string) => `Torrents: ${down} Down, ${up} Up`,
+    activeLimits: (parts: string[]) => `Limits: ${parts.join(", ")}`,
+    downloadsLimit: (speed: string) => `Downloads ${speed}`,
+    torrentsDownLimit: (speed: string) => `Torrents Down ${speed}`,
+    torrentsUpLimit: (speed: string) => `Torrents Up ${speed}`,
+    clickToAdjust: "Click to Adjust Limits",
+    popover: {
+      label: "Speed and Concurrency",
+      downloads: "Downloads",
+      torrents: "Torrents",
+      timingHint:
+        "Torrent speed limits and concurrency counts apply right away. Downloads' speed limit applies to the next downloads started.",
+    },
   },
   /** The window's keyboard shortcuts (shortcuts.ts), as tooltips (key caps) and Settings → Keyboard Shortcuts show
    * them. */
@@ -701,7 +718,8 @@ export const strings = {
         `The download in ${site}'s check window stopped before the file arrived. Retry to open the check again.`,
       storage: "Couldn't save Downloads or the history.",
       logMissing: "This download has no log yet.",
-      invalidRateLimit: "Use a number of bytes per second, with K, M or G after it if you like, such as 500K or 2M.",
+      invalidRateLimit:
+        "Use a number of bytes per second, with K, M or G after it if you like, such as 500K, 2M or 1G.",
       invalidTorrentSetting: "Settings → Torrents can't take that value.",
       nothingPicked: "Tick at least one file to download it.",
       pickedFilesGone:
@@ -2216,7 +2234,10 @@ export const strings = {
     unlimited: "Unlimited",
     rateLimit: "Speed Limit",
     rateLimitPlaceholder: "No Limit",
-    rateLimitHint: "For each download, in bytes per second, such as 500K or 2M. Leave it empty for no limit.",
+    rateLimitHint:
+      "For each download, in bytes per second, with K, M or G after it, such as 500K, 2M or 1G. Leave it empty for no limit.",
+    invalidDownloadRateLimit:
+      "Use a number above 0, with K, M or G after it if you like, such as 500K, 2M or 1G.",
     defaultPreset: "Default Preset",
     defaultPresetHint: "Picked on the preview card unless you choose another.",
     posts: "Posts of Images",
@@ -2294,7 +2315,9 @@ export const strings = {
     speedLimitPlaceholder: "No Limit",
     torrentsAtOnce: "Torrents Downloading at Once",
     speedLimitsHint:
-      "Speed limits are for every torrent together, in KB/s: leave one empty for no limit. Past the torrents downloading at once, the others wait in line; seeding ones don't count.",
+      "Speed limits are for every torrent together, in KiB/s by default, or with K, M or G after a number, such as 500, 10M or 1G. Leave one empty for no limit. Past the torrents downloading at once, the others wait in line; seeding ones don't count.",
+    invalidTorrentSpeedLimit:
+      "Use a number above 0 (in KiB/s by default), with K, M or G after it if you like, such as 500, 10M or 1G.",
     healthColors: "Health Colors",
     slowBelow: "Slow Below",
     slowFor: "For at Least",

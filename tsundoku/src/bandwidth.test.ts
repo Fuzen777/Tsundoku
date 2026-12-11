@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest"
-import { bandwidthLabel, bandwidthTotals, downloadMoves, downloadsSpeed, torrentsSpeed } from "./bandwidth"
+import {
+  activeSpeedLimits,
+  bandwidthLabel,
+  bandwidthTotals,
+  downloadMoves,
+  downloadsSpeed,
+  hasAnySpeedLimit,
+  hasDownloadSpeedLimit,
+  hasUploadSpeedLimit,
+  torrentsSpeed,
+} from "./bandwidth"
 import type { DownloadProgress } from "./bindings/DownloadProgress"
 import type { QueueItem } from "./bindings/QueueItem"
 import type { QueueState } from "./bindings/QueueState"
@@ -71,13 +81,34 @@ describe("the title bar's speeds", () => {
     })
   })
 
-  it("say each part's own in the tooltip", () => {
+  it("say each part's own in the tooltip, active limits, and idle state", () => {
     expect(bandwidthLabel({ downloads: 2 * MB, torrents: { down: MB, up: 512 * KB } })).toBe(
-      "Bandwidth in Use\nDownloads: 2.0 MB/s\nTorrents: 1.0 MB/s Down, 512.0 KB/s Up",
+      "Bandwidth in Use\nDownloads: 2.0 MB/s\nTorrents: 1.0 MB/s Down, 512.0 KB/s Up\nClick to Adjust Limits",
     )
     expect(bandwidthLabel({ downloads: null, torrents: { down: 0, up: 10 * KB } })).toBe(
-      "Bandwidth in Use\nTorrents: 0 B/s Down, 10.0 KB/s Up",
+      "Bandwidth in Use\nTorrents: 0 B/s Down, 10.0 KB/s Up\nClick to Adjust Limits",
     )
-    expect(bandwidthLabel({ downloads: 1500, torrents: null })).toBe("Bandwidth in Use\nDownloads: 1.5 KB/s")
+    expect(bandwidthLabel({ downloads: 1500, torrents: null })).toBe(
+      "Bandwidth in Use\nDownloads: 1.5 KB/s\nClick to Adjust Limits",
+    )
+    expect(bandwidthLabel({ downloads: null, torrents: null })).toBe(
+      "Speed and Concurrency\nClick to Adjust Limits",
+    )
+
+    const limits = activeSpeedLimits({ rateLimit: "10M" }, { downloadLimit: 5 * MB, uploadLimit: 512 * KB })
+    expect(hasAnySpeedLimit(limits)).toBe(true)
+    expect(hasDownloadSpeedLimit(limits)).toBe(true)
+    expect(hasUploadSpeedLimit(limits)).toBe(true)
+    expect(bandwidthLabel({ downloads: null, torrents: null }, limits)).toBe(
+      "Speed and Concurrency\nLimits: Downloads 10 MiB/s, Torrents Down 5 MiB/s, Torrents Up 512 KiB/s\nClick to Adjust Limits",
+    )
+    expect(bandwidthLabel({ downloads: 2 * MB, torrents: null }, limits)).toBe(
+      "Bandwidth in Use\nDownloads: 2.0 MB/s\nLimits: Downloads 10 MiB/s, Torrents Down 5 MiB/s, Torrents Up 512 KiB/s\nClick to Adjust Limits",
+    )
+
+    const none = activeSpeedLimits({ rateLimit: null }, { downloadLimit: null, uploadLimit: null })
+    expect(hasAnySpeedLimit(none)).toBe(false)
+    expect(hasDownloadSpeedLimit(none)).toBe(false)
+    expect(hasUploadSpeedLimit(none)).toBe(false)
   })
 })
