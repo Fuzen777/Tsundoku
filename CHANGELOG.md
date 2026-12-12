@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.107 · 2026-12-11
+
+### Changed
+
+- **Content-Sized Gallery & Masonry Cards Without Images**: cards without a picture of their own (site icon + title/link cards and centered creator/channel avatar cards) in Pending, Downloads and History now shrink to fit their content in Masonry and on rows without pictures in Gallery, while still matching pictured neighbors on mixed Gallery rows.
+
 ## 0.2.106 · 2026-12-11
 
 ### Added

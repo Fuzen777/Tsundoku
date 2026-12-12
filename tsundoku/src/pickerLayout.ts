@@ -68,3 +68,22 @@ export function ownShape(picture: { naturalWidth: number; naturalHeight: number 
   const { naturalWidth, naturalHeight } = picture
   return naturalWidth > 0 && naturalHeight > 0 ? Math.min(Math.max(naturalWidth / naturalHeight, NARROWEST), WIDEST) : null
 }
+
+/**
+ * The CSS `aspect-ratio` of an `ItemTile`, or `undefined` when it has no full-bleed picture of its own (an imageless
+ * icon + title card or a small centered avatar/picture): those shrink to their content in Masonry and collapse
+ * all-imageless rows in Gallery, while stretching to match pictured neighbors on a mixed Gallery row.
+ */
+export function tileAspectRatio({
+  pictured,
+  galleryRatio,
+  ownRatio,
+  fallbackShape,
+}: {
+  pictured: boolean
+  galleryRatio: number | null
+  ownRatio: number | null
+  fallbackShape: number
+}): number | undefined {
+  return pictured ? (galleryRatio ?? ownRatio ?? fallbackShape) : undefined
+}

@@ -9,6 +9,7 @@ import {
   sizeStep,
   TILE_GAP,
   TILE_WIDTHS,
+  tileAspectRatio,
   tileWidthIn,
 } from "./pickerLayout"
 
@@ -94,5 +95,25 @@ describe("ownShape", () => {
 
   it("is null for a picture without a size", () => {
     expect(ownShape({ naturalWidth: 0, naturalHeight: 0 })).toBeNull()
+  })
+})
+
+describe("tileAspectRatio", () => {
+  it("uses galleryRatio in Gallery when pictured, even when ownRatio differs", () => {
+    expect(tileAspectRatio({ pictured: true, galleryRatio: 16 / 9, ownRatio: 4 / 5, fallbackShape: 1 })).toBeCloseTo(
+      16 / 9,
+    )
+    expect(tileAspectRatio({ pictured: true, galleryRatio: 1, ownRatio: 16 / 9, fallbackShape: 4 / 5 })).toBe(1)
+  })
+
+  it("uses ownRatio when loaded, else fallbackShape in Masonry when pictured", () => {
+    expect(tileAspectRatio({ pictured: true, galleryRatio: null, ownRatio: 0.75, fallbackShape: 16 / 9 })).toBe(0.75)
+    expect(tileAspectRatio({ pictured: true, galleryRatio: null, ownRatio: null, fallbackShape: 4 / 5 })).toBe(4 / 5)
+  })
+
+  it("returns undefined when not pictured in both Gallery and Masonry", () => {
+    expect(tileAspectRatio({ pictured: false, galleryRatio: 16 / 9, ownRatio: 0.75, fallbackShape: 4 / 5 })).toBeUndefined()
+    expect(tileAspectRatio({ pictured: false, galleryRatio: 1, ownRatio: null, fallbackShape: 1 })).toBeUndefined()
+    expect(tileAspectRatio({ pictured: false, galleryRatio: null, ownRatio: 1.5, fallbackShape: 16 / 9 })).toBeUndefined()
   })
 })

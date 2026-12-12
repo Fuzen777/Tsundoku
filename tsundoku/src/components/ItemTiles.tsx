@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
-import { ownShape } from "../pickerLayout"
+import { ownShape, tileAspectRatio } from "../pickerLayout"
 import { ContextMenu } from "./ContextMenu"
 import { TiledItems, type TileLabels } from "./MediaTiles"
 import type { MenuItem } from "./Menu"
@@ -71,7 +71,7 @@ interface ItemTileProps {
   place: TilePlace
   title: string
   thumbnailUrl: string | null
-  /** Drawn in place of `thumbnailUrl`, centered on the tile, which keeps `shape`: a small picture of its own, such as a
+  /** Drawn in place of `thumbnailUrl`, centered on a content-sized tile: a small picture of its own, such as a
    * channel's round one. */
   picture?: ReactNode
   /** Shown on a tiny tile without a picture, where its title wouldn't fit. */
@@ -106,8 +106,10 @@ interface ItemTileProps {
 
 /**
  * One item as its picture alone (its title when it has none), its row's actions in its right-click menu (or the menu
- * key's, or Shift+F10's), a click showing its row and a double-click doing `onOpen`. In Masonry, one without a picture
- * is square; with one, its shape before it loads is `shape`.
+ * key's, or Shift+F10's), a click showing its row and a double-click doing `onOpen`. Cards without a full-bleed picture
+ * (imageless icon + title/link cards and centered `picture` avatars) shrink to their content in Masonry and on
+ * all-imageless Gallery rows, while stretching to match pictured neighbors on mixed Gallery rows; pictured cards keep
+ * `shape` until their image loads.
  */
 export function ItemTile({
   id,
@@ -138,9 +140,11 @@ export function ItemTile({
     thumbnailUrl === null ? null : (knownShapes.get(thumbnailUrl) ?? null),
   )
   const pictured = !picture && thumbnailUrl !== null && !failed
+  const aspectRatio = tileAspectRatio({ pictured, galleryRatio: ratio, ownRatio, fallbackShape: shape })
+  const inGallery = ratio !== null
 
   return (
-    <div className={classes("relative", LIFTS_ON_HOVER)}>
+    <div className={classes("relative", inGallery && "h-full", LIFTS_ON_HOVER)}>
       <div
         ref={tile}
         data-tile={id}
@@ -163,16 +167,19 @@ export function ItemTile({
             onToggle()
           }
         }}
-        style={{ aspectRatio: ratio ?? (pictured ? (ownRatio ?? shape) : picture ? shape : 1) }}
+        style={aspectRatio !== undefined ? { aspectRatio } : undefined}
         className={classes(
           "relative block w-full cursor-pointer overflow-hidden rounded-md bg-input",
+          inGallery && "h-full",
           LIFTED_SHADOW,
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
           shown ? "ring-2 ring-accent" : inDanger && "ring-2 ring-danger",
         )}
       >
         {picture ? (
-          <span className={classes("flex size-full items-center justify-center", dimmed && "opacity-50")}>{picture}</span>
+          <span className={classes("flex size-full items-center justify-center px-1 py-5", dimmed && "opacity-50")}>
+            {picture}
+          </span>
         ) : pictured ? (
           <img
             src={sitePictureUrl(thumbnailUrl)}
@@ -188,12 +195,12 @@ export function ItemTile({
             onError={() => setFailed(true)}
           />
         ) : labels === "hidden" ? (
-          <span className="flex size-full items-center justify-center text-fg-muted">
+          <span className="flex size-full min-h-11 items-center justify-center px-2 py-3 text-fg-muted">
             {siteIcon ?? <FallbackIcon size={16} />}
           </span>
         ) : (
           // Without a picture, its title stands in for it, under its site's icon.
-          <span className="flex size-full flex-col items-center justify-center gap-1.5 overflow-hidden px-2 pt-6 pb-2">
+          <span className="flex size-full flex-col items-center justify-center gap-1.5 overflow-hidden px-2 pt-6 pb-3">
             {siteIcon}
             <span
               className={classes(
