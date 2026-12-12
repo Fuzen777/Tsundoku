@@ -25,6 +25,7 @@ const REQUEST_AGE_MS = 2 * 60 * 1000
 /** Answers the browser saves rather than shows, even without "attachment". */
 const DOWNLOAD_TYPES = new Set([
   'application/octet-stream',
+  'application/x-bittorrent',
   'application/zip',
   'application/x-zip-compressed',
   'application/x-7z-compressed',
@@ -115,7 +116,7 @@ export async function isEnabled() {
 async function currentTake() {
   if (take === null) {
     const stored = await browser.storage.local.get('lastTake')
-    take ??= stored.lastTake === true
+    take ??= stored.lastTake !== false
   }
   return take
 }
@@ -542,9 +543,56 @@ async function handleHeaders(details, offer) {
   return { cancel: true }
 }
 
+/** Extracts a `magnet:` redirect target from a 3xx response. */
+function magnetLocationIn(details) {
+  if (![301, 302, 303, 307, 308].includes(details.statusCode)) return null
+  const location = header(details.responseHeaders, 'location')?.trim() ?? ''
+  return /^magnet:/i.test(location) ? location : null
+}
+
+function magnetDisplayName(magnetUrl) {
+  try {
+    const dn = new URL(magnetUrl).searchParams.get('dn')?.trim()
+    if (dn) return dn
+  } catch {
+    // Fallback below.
+  }
+  return 'Magnet Link'
+}
+
+async function handleMagnet(magnetUrl, page) {
+  if (!(await isEnabled()) || !(await currentTake())) return false
+  const started = performance.now()
+  const reply = await ask('magnet', { url: magnetUrl, page: page ?? null }, HOLD_MS)
+  const ms = Math.round(performance.now() - started)
+  const handled = reply?.handled === true
+  record('decision', {
+    name: magnetDisplayName(magnetUrl),
+    answered: reply !== null && !reply.error,
+    taken: handled,
+    match: handled,
+    reason: handled ? 'the file' : reply?.error === 'noApp' ? "Tsundoku isn't running" : 'left to the browser',
+    ms,
+    late: ms > HOLD_MS,
+  })
+  return handled
+}
+
+async function handleMagnetRedirect(details, magnetUrl) {
+  const handled = await handleMagnet(magnetUrl, details.originUrl ?? null)
+  if (!handled) return {}
+  closeIfLeftBlank(details)
+  return { cancel: true }
+}
+
 // Blocking so Take mode can hold headers, and Look mode captures offers before Firefox forgets small requests.
 browser.webRequest.onHeadersReceived.addListener(
   (details) => {
+    const magnetUrl = magnetLocationIn(details)
+    if (magnetUrl && !details.incognito && enabled !== false) {
+      if (enabled === true && take === false) return
+      return handleMagnetRedirect(details, magnetUrl)
+    }
     const found = downloadIn(details)
     if (!found || details.incognito || enabled === false) return
     if (details.method !== 'GET') {
@@ -652,9 +700,12 @@ async function changed(delta) {
 browser.downloads.onCreated.addListener((item) => void created(item))
 browser.downloads.onChanged.addListener((delta) => void changed(delta))
 
-// The popup -----------------------------------------------------------------------------------------------------------
+// Messages from popup and `magnet.js` content script ------------------------------------------------------------------
 
 browser.runtime.onMessage.addListener((message) => {
+  if (message?.type === 'magnet' && typeof message.url === 'string') {
+    return handleMagnet(message.url, message.page ?? null).then((handled) => ({ handled }))
+  }
   if (message?.type !== 'state') return undefined
   return (async () => {
     const on = await isEnabled()

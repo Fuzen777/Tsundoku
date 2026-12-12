@@ -12,6 +12,7 @@ use tsundoku_core::browser::{
 };
 use tsundoku_core::downloads::{AdoptedDirect, BrowserCookies, DownloadQueue, TakenDirect};
 use tsundoku_core::settings::{BrowserSettings, SettingsStore};
+use tsundoku_core::torrents::Torrents;
 
 /// Sent with a download in Seen in the Browser whenever it changes.
 const SEEN_EVENT: &str = "browser-seen";
@@ -61,6 +62,7 @@ impl BridgeListener for EventListener {
 
 struct QueueTakeSink {
     queue: Weak<DownloadQueue>,
+    torrents: Weak<Torrents>,
 }
 
 impl TakeSink for QueueTakeSink {
@@ -82,6 +84,34 @@ impl TakeSink for QueueTakeSink {
             .map_err(|error| error.to_string())
     }
 
+    fn is_valid_torrent(&self, bytes: &[u8]) -> bool {
+        self.torrents
+            .upgrade()
+            .is_some_and(|torrents| torrents.is_valid_torrent_file(bytes))
+    }
+
+    fn take_browser_torrent(&self, name: &str, bytes: &[u8]) -> Result<bool, String> {
+        let torrents = self
+            .torrents
+            .upgrade()
+            .ok_or_else(|| "the torrent list is closed".to_owned())?;
+        torrents
+            .add_browser_file(name, bytes)
+            .map(|added| added.added > 0 || added.already_here > 0)
+            .map_err(|error| error.to_string())
+    }
+
+    fn take_browser_magnet(&self, link: &str) -> Result<bool, String> {
+        let torrents = self
+            .torrents
+            .upgrade()
+            .ok_or_else(|| "the torrent list is closed".to_owned())?;
+        torrents
+            .add_browser_magnet(link)
+            .map(|added| added.added > 0 || added.already_here > 0)
+            .map_err(|error| error.to_string())
+    }
+
     fn browser_connected(&self) {
         if let Some(queue) = self.queue.upgrade() {
             queue.browser_connected();
@@ -89,13 +119,15 @@ impl TakeSink for QueueTakeSink {
     }
 }
 
-/// Registers this exe as the browser's helper and listens for it, connecting the bridge to `queue` for Take/Adopt
-/// and live cookie queries. A failure leaves the browser's downloads as they are and is shown in Settings → Browser.
+/// Registers this exe as the browser's helper and listens for it, connecting the bridge to `queue` and `torrents` for
+/// Take/Adopt and live cookie queries. A failure leaves the browser's downloads as they are and is shown in
+/// Settings → Browser.
 pub fn start(
     app: &AppHandle,
     folder: PathBuf,
     settings: Arc<SettingsStore>,
     queue: Arc<DownloadQueue>,
+    torrents: Arc<Torrents>,
 ) {
     let identifier = app.config().identifier.clone();
     let helper = register(&folder, &identifier);
@@ -115,6 +147,7 @@ pub fn start(
         Arc::new(EventListener { app: app.clone() }),
         Arc::new(QueueTakeSink {
             queue: Arc::downgrade(&queue),
+            torrents: Arc::downgrade(&torrents),
         }),
     )
     .ok();

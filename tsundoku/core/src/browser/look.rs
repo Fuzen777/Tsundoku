@@ -6,12 +6,13 @@
 //! http, goes without them. The log names the site, the status and the verdict, never an address's path or query, a
 //! file's name or a header's value.
 
+use std::io::Read;
 use std::time::{Duration, Instant};
 
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{
-    ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, AUTHORIZATION, COOKIE, HeaderMap, HeaderName,
-    HeaderValue, LOCATION, REFERER, USER_AGENT,
+    ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_LENGTH, COOKIE, HeaderMap,
+    HeaderName, HeaderValue, LOCATION, REFERER, USER_AGENT,
 };
 use reqwest::{StatusCode, Url};
 use serde::Serialize;
@@ -20,6 +21,7 @@ use ts_rs::TS;
 use super::offer::{Offer, SentHeader};
 use crate::debug_log::{self, Area};
 use crate::downloads::file_answer::{self, NotTheFile};
+use crate::pending::files::MAX_FILE_BYTES;
 
 /// How long the extension holds a download's answer for Tsundoku's at most: an answer after it would have come too
 /// late to take the download.
@@ -80,6 +82,16 @@ pub enum LeftReason {
     Form { method: String },
     /// The person picked a folder for this download by hand (Save Link As… / Save Image As…), so the browser kept it.
     PickedFolder,
+    /// The bytes answered for a `.torrent` link did not parse as a valid torrent.
+    NotTorrent,
+}
+
+/// The body held briefly in Take mode after probing a matching offer.
+pub enum ProbeBody {
+    /// Open HTTP response for a regular file, streamed from byte 0 without a second GET.
+    Stream(Response),
+    /// Buffered `.torrent` metadata bytes already read and verified during the probe.
+    Torrent(Vec<u8>),
 }
 
 /// What the look found.
@@ -111,12 +123,16 @@ pub fn client() -> reqwest::Result<Client> {
         .build()
 }
 
-/// Asks for the offer's address as the browser did and judges the answer, returning the open `Response` when
-/// `keep_response` is true and the answer is strictly the file (for Take mode to stream directly without a second
-/// GET). Writes one line to the debug log.
-pub fn probe(client: &Client, offer: &Offer, keep_response: bool) -> (Look, Option<Response>) {
+/// Asks for the offer's address as the browser did and judges the answer, returning either a live response stream or
+/// verified `.torrent` bytes when `keep_response` is true and the answer matches. Writes one line to the debug log.
+pub(crate) fn probe_with_torrent_check(
+    client: &Client,
+    offer: &Offer,
+    keep_response: bool,
+    is_valid_torrent: impl Fn(&[u8]) -> bool,
+) -> (Look, Option<ProbeBody>) {
     let started = Instant::now();
-    let (answer, status, redirects, response) = ask(client, offer, keep_response);
+    let (answer, status, redirects, body) = ask(client, offer, keep_response, is_valid_torrent);
     let look = Look {
         answer,
         status,
@@ -124,7 +140,19 @@ pub fn probe(client: &Client, offer: &Offer, keep_response: bool) -> (Look, Opti
         redirects,
     };
     debug_log::write(Area::Browser, format_args!("{}", log_line(offer, &look)));
-    (look, response)
+    (look, body)
+}
+
+/// Asks for the offer's address as the browser did and judges the answer, returning the open `Response` when
+/// `keep_response` is true and the answer is strictly the file (for Take mode to stream directly without a second
+/// GET). Writes one line to the debug log.
+pub fn probe(client: &Client, offer: &Offer, keep_response: bool) -> (Look, Option<Response>) {
+    let (look, body) = probe_with_torrent_check(client, offer, keep_response, |_| false);
+    let stream = match body {
+        Some(ProbeBody::Stream(response)) => Some(response),
+        _ => None,
+    };
+    (look, stream)
 }
 
 /// Asks for the offer's address as the browser did and judges the answer. Writes one line to the debug log.
@@ -136,7 +164,9 @@ fn ask(
     client: &Client,
     offer: &Offer,
     keep_response: bool,
-) -> (LookAnswer, Option<u16>, usize, Option<Response>) {
+    is_valid_torrent: impl Fn(&[u8]) -> bool,
+) -> (LookAnswer, Option<u16>, usize, Option<ProbeBody>) {
+    let torrent = offer.is_torrent();
     let left = |reason, status, redirects| (LookAnswer::Left(reason), status, redirects, None);
     let Some(mut url) = web_address(&offer.url) else {
         return left(LeftReason::NotWeb, None, 0);
@@ -144,7 +174,7 @@ fn ask(
     let mut headers = replayed(&offer.headers);
     for hop in 0..=REDIRECTS_AT_MOST {
         let mut request = client.get(url.clone()).headers(headers.clone());
-        if !keep_response {
+        if !keep_response || torrent {
             request = request.timeout(ANSWER_WAIT);
         }
         let response = match request.send() {
@@ -173,12 +203,55 @@ fn ask(
             url = next;
             continue;
         }
+        if torrent {
+            if status != StatusCode::OK {
+                return left(
+                    LeftReason::Refused {
+                        status: status.as_u16(),
+                    },
+                    Some(status.as_u16()),
+                    hop,
+                );
+            }
+            if file_answer::is_page(response.headers()) {
+                return left(LeftReason::Page, Some(status.as_u16()), hop);
+            }
+            if let Some(declared) = response
+                .headers()
+                .get(CONTENT_LENGTH)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                && declared > MAX_FILE_BYTES
+            {
+                return left(LeftReason::NotTorrent, Some(status.as_u16()), hop);
+            }
+            let mut bytes = Vec::new();
+            if let Err(error) = response.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes) {
+                let reason = if error.kind() == std::io::ErrorKind::TimedOut {
+                    LeftReason::NoAnswer
+                } else {
+                    LeftReason::Unreachable
+                };
+                return left(reason, Some(status.as_u16()), hop);
+            }
+            if bytes.len() as u64 > MAX_FILE_BYTES || !is_valid_torrent(&bytes) {
+                return left(LeftReason::NotTorrent, Some(status.as_u16()), hop);
+            }
+            let size = bytes.len() as u64;
+            return (
+                LookAnswer::File { size },
+                Some(status.as_u16()),
+                hop,
+                keep_response.then_some(ProbeBody::Torrent(bytes)),
+            );
+        }
         let answer = match file_answer::strictly_the_file(status, response.headers(), 0, offer.size)
         {
             Ok(size) => LookAnswer::File { size },
             Err(not) => LookAnswer::Left(reason(not)),
         };
-        let kept = (keep_response && matches!(answer, LookAnswer::File { .. })).then_some(response);
+        let kept = (keep_response && matches!(answer, LookAnswer::File { .. }))
+            .then_some(ProbeBody::Stream(response));
         return (answer, Some(status.as_u16()), hop, kept);
     }
     left(LeftReason::Redirects, None, REDIRECTS_AT_MOST)
@@ -282,6 +355,7 @@ pub(crate) fn reason_in_words(reason: &LeftReason) -> String {
         LeftReason::NoReply => "Tsundoku's answer didn't reach the browser in time".to_owned(),
         LeftReason::Form { method } => format!("a {method} request"),
         LeftReason::PickedFolder => "you picked a folder for this download".to_owned(),
+        LeftReason::NotTorrent => "not a valid torrent".to_owned(),
     }
 }
 
@@ -513,5 +587,45 @@ mod tests {
         for secret in ["s3cr3t", "secret-name", "folder", "token", "Firefox"] {
             assert!(!line.contains(secret), "{secret} in {line}");
         }
+    }
+
+    #[test]
+    fn validates_chunked_and_invalid_torrent_probes() {
+        let torrent_bytes = b"d4:infod4:name4:testee".to_vec();
+        let valid_copy = torrent_bytes.clone();
+        let server = TestServer::start(move |request| match request.path.as_str() {
+            "/download.php?id=9" => Reply::new(200, torrent_bytes.clone())
+                .with("Content-Type", "application/x-bittorrent"),
+            "/broken.torrent" => Reply::new(200, b"not bencoded".to_vec())
+                .with("Content-Type", "application/x-bittorrent"),
+            "/login.torrent" => Reply::new(200, b"<html>Sign in</html>".to_vec())
+                .with("Content-Type", "text/html; charset=utf-8"),
+            _ => Reply::new(404, "Missing"),
+        });
+
+        let mut ok_offer = offer(&server.url("/download.php?id=9"), None);
+        ok_offer.name = "download.php".to_owned();
+        ok_offer.kind = "application/x-bittorrent".to_owned();
+        let (ok_look, ok_body) =
+            probe_with_torrent_check(&client().unwrap(), &ok_offer, true, |bytes| {
+                bytes == valid_copy.as_slice()
+            });
+        assert_eq!(ok_look.answer, LookAnswer::File { size: 22 });
+        assert!(matches!(ok_body, Some(ProbeBody::Torrent(ref b)) if b == &valid_copy));
+
+        let mut bad_offer = offer(&server.url("/broken.torrent"), None);
+        bad_offer.name = "broken.torrent".to_owned();
+        bad_offer.kind = "application/x-bittorrent".to_owned();
+        let (bad_look, bad_body) =
+            probe_with_torrent_check(&client().unwrap(), &bad_offer, true, |_| false);
+        assert_eq!(bad_look.answer, LookAnswer::Left(LeftReason::NotTorrent));
+        assert!(bad_body.is_none());
+
+        let mut page_offer = offer(&server.url("/login.torrent"), None);
+        page_offer.name = "login.torrent".to_owned();
+        page_offer.kind = "application/x-bittorrent".to_owned();
+        let (page_look, _) =
+            probe_with_torrent_check(&client().unwrap(), &page_offer, true, |_| true);
+        assert_eq!(page_look.answer, LookAnswer::Left(LeftReason::Page));
     }
 }

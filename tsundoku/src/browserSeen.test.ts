@@ -48,6 +48,7 @@ describe("seenReason and seenDetails", () => {
     expect(seenReason({ kind: "pickedFolder" })).toBe(
       "Saved to a chosen folder instead of the browser's default download folder.",
     )
+    expect(seenReason({ kind: "notTorrent" })).toBe("The file wasn't a valid .torrent.")
   })
 
   it("lists what's known of it", () => {

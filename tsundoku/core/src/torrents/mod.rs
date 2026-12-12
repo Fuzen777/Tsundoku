@@ -76,6 +76,7 @@ use crate::history::{History, PastDownload};
 use crate::metadata::{FileContents, SharedFile, VideoInfo};
 use crate::passwords::{KnownPasswords, Password};
 use crate::pause::Paused;
+use crate::pending::files::MAX_FILE_BYTES;
 use crate::room::DiskSpace;
 use crate::rules::{self, Destination, RuleSubject};
 use crate::settings::SettingsStore;
@@ -443,6 +444,8 @@ enum Origin {
     /// A magnet link clicked, or a .torrent file opened, that Windows opened with Tsundoku (`handlers`): started once
     /// read when Download Right Away says so, as one the clipboard shortcut sent.
     Opened,
+    /// A .torrent file or magnet link handed over by the browser extension (`browser`).
+    Browser,
 }
 
 impl Origin {
@@ -455,6 +458,7 @@ impl Origin {
             Self::Sent => "sent by the clipboard shortcut",
             Self::Folder => "saved in the folder files are taken from",
             Self::Opened => "opened with Tsundoku",
+            Self::Browser => "handed over by the browser",
         }
     }
 }
@@ -716,6 +720,30 @@ impl Torrents {
         self.add_read(name, self.engine.read_file(bytes), Origin::File, None)
     }
 
+    /// Whether `bytes` parses as a valid .torrent within the size limit.
+    pub fn is_valid_torrent_file(&self, bytes: &[u8]) -> bool {
+        bytes.len() as u64 <= MAX_FILE_BYTES && self.engine.read_file(bytes).is_ok()
+    }
+
+    /// Adds a valid .torrent file handed over by the browser directly into Torrents (without adding the .torrent file
+    /// itself to Downloads or History). Rejects invalid bytes without creating a placeholder row.
+    pub fn add_browser_file(
+        &self,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<AddedTorrents, DownloadError> {
+        let contents = self
+            .engine
+            .read_file(bytes)
+            .map_err(|error| DownloadError::Torrent { error })?;
+        self.add_read(name, Ok(contents), Origin::Browser, None)
+    }
+
+    /// Adds a magnet link handed over by the browser directly into Torrents.
+    pub fn add_browser_magnet(&self, link: &str) -> Result<AddedTorrents, DownloadError> {
+        self.insert_magnets(std::slice::from_ref(&link.to_owned()), Origin::Browser)
+    }
+
     /// Fetches web links to .torrent files pasted, typed or dropped in the window (`web_links`): each that's a
     /// torrent is added as a dropped .torrent file is, and the others are answered, to go on as the web links they
     /// are.
@@ -825,7 +853,7 @@ impl Torrents {
                     entry.private = contents.private;
                     self.tick_left_out(&mut entry);
                     start_now = self.starts_once_read(&entry);
-                    if matches!(origin, Origin::Copied | Origin::Folder) {
+                    if matches!(origin, Origin::Copied | Origin::Folder | Origin::Browser) {
                         announce = Some(entry.clone());
                     }
                 }
@@ -1245,13 +1273,14 @@ impl Torrents {
             self.store.insert_all(&mut new)?;
             outcome.added = u32::try_from(new.len()).unwrap_or(u32::MAX);
             for entry in &new {
+                let target = if origin == Origin::Browser {
+                    entry.hash().unwrap_or("magnet")
+                } else {
+                    entry.link.as_deref().unwrap_or_default()
+                };
                 debug_log::write(
                     Area::Torrents,
-                    format_args!(
-                        "#{} {} {how}",
-                        entry.id,
-                        entry.link.as_deref().unwrap_or_default()
-                    ),
+                    format_args!("#{} {} {how}", entry.id, target),
                 );
             }
             state.entries.append(&mut new);
@@ -1397,7 +1426,7 @@ impl Torrents {
                         entry.state = TorrentState::Ready;
                         entry.problem = None;
                         self.tick_left_out(entry);
-                        if entry.origin == Origin::Copied {
+                        if matches!(entry.origin, Origin::Copied | Origin::Browser) {
                             announce = Some(entry.clone());
                         }
                         start_now = self.starts_once_read(entry);
@@ -1538,7 +1567,7 @@ impl Torrents {
         }
         if !matches!(
             entry.origin,
-            Origin::Copied | Origin::Sent | Origin::Folder | Origin::Opened
+            Origin::Copied | Origin::Sent | Origin::Folder | Origin::Opened | Origin::Browser
         ) {
             return false;
         }

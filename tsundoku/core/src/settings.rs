@@ -66,13 +66,19 @@ pub struct Settings {
     pub last_run_version: Option<String>,
 }
 
-/// Settings → Browser: whether Tsundoku takes downloads from the browser, or only looks at them. Off to start with.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// Settings → Browser: whether Tsundoku takes downloads from the browser, or only looks at them. On to start with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
 pub struct BrowserSettings {
     /// Take downloads from the browser into Tsundoku; false means Look only.
     pub take: bool,
+}
+
+impl Default for BrowserSettings {
+    fn default() -> Self {
+        Self { take: true }
+    }
 }
 
 /// The torrents' own settings (Settings → Torrents): when seeding stops, the speed limits, and the engine's network.
@@ -2485,21 +2491,21 @@ mod tests {
     }
 
     #[test]
-    fn browser_settings_default_to_look_and_round_trip() {
+    fn browser_settings_default_to_take_and_round_trip() {
         let folder = tempfile::tempdir().unwrap();
         let store = store_in(&folder);
-        assert!(!store.get().browser.take);
+        assert!(store.get().browser.take);
 
         store
-            .update(|settings| settings.browser.take = true)
+            .update(|settings| settings.browser.take = false)
             .unwrap();
-        assert!(store_in(&folder).get().browser.take);
+        assert!(!store_in(&folder).get().browser.take);
 
         fs::write(
             folder.path().join("settings.json"),
             r#"{ "browser": { "take": "not-a-bool" } }"#,
         )
         .unwrap();
-        assert!(!store_in(&folder).get().browser.take);
+        assert!(store_in(&folder).get().browser.take);
     }
 }

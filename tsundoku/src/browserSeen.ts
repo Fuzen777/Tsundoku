@@ -43,6 +43,8 @@ export function seenReason(reason: LeftReason): string {
       return text.reasons.form(reason.method)
     case "pickedFolder":
       return text.reasons.pickedFolder
+    case "notTorrent":
+      return text.reasons.notTorrent
   }
 }
 

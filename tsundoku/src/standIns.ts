@@ -608,6 +608,7 @@ function pendingStandIn(id: number, link: string, fields: Partial<PendingLink> =
     listing: null,
     creator: null,
     creatorPicture: null,
+    savedListing: null,
     ...fields,
   }
 }
@@ -679,18 +680,18 @@ export const standIns = {
   browserStatus: {
     helper: { kind: "registered" },
     pipeError: null,
-    take: false,
+    take: true,
     last: {
       browser: "Zen",
       engine: "Firefox 161.0.1",
-      extension: "0.2.0",
+      extension: "0.2.1",
       mode: "on",
       at: Date.now() - 4 * 60_000,
     },
     connected: true,
     extension: {
-      version: "0.2.0",
-      file: String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku\browser-extension\Tsundoku Extension 0.2.0.xpi`,
+      version: "0.2.1",
+      file: String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku\browser-extension\Tsundoku Extension 0.2.1.xpi`,
       error: null,
     },
     extensionOutdated: false,

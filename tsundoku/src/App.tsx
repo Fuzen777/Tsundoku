@@ -66,7 +66,7 @@ import { useSidebarFold } from "./sidebarFold"
 import { strings } from "./strings"
 import { keptPicker } from "./keptPickers"
 import { useLibtorrentAnnouncement } from "./libtorrentRelease"
-import { addedMessage, addedTogether, NOTHING_ADDED } from "./torrents"
+import { addedMessage, addedTogether, NOTHING_ADDED, unfinishedTorrentCount } from "./torrents"
 import { DetailsDockContext } from "./tileRows"
 import { OfferToastContext, useToasts } from "./undo"
 import { type Drop, useLinkDrop, usePreview } from "./usePreview"
@@ -533,7 +533,7 @@ export function App() {
                 counts={{
                   queue: unfinished,
                   pending: shownPendingLinks(pending).length,
-                  torrents: torrents.length,
+                  torrents: unfinishedTorrentCount(torrents),
                   watched: newlyWatched,
                 }}
                 // The open view clicked again goes back to its top.

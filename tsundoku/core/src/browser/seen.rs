@@ -130,6 +130,32 @@ impl SeenList {
         )
     }
 
+    /// Notes a magnet link handed directly to Torrents from the browser.
+    pub fn taken_magnet(
+        &self,
+        id: String,
+        page_or_url: &str,
+        name: String,
+        at: i64,
+    ) -> SeenDownload {
+        self.add_with_decided(
+            SeenDownload {
+                id,
+                at,
+                via: None,
+                site: host_of(page_or_url).unwrap_or_default(),
+                name,
+                size: None,
+                kind: "application/x-bittorrent".to_owned(),
+                redirected: false,
+                verdict: SeenVerdict::Taken,
+                answered_in: Some(0),
+                browser: None,
+            },
+            true,
+        )
+    }
+
     /// Notes a download the extension doesn't offer (`LeftReason::Form`).
     pub fn not_offered(
         &self,

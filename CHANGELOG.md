@@ -2,6 +2,17 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.109 · 2026-12-12
+
+### Added
+
+- **Native Browser `.torrent` & `magnet:` Interception (Extension 0.2.1, TSUN-028)**: `.torrent` downloads (`application/x-bittorrent` or `.torrent`, including chunked private tracker `download.php` responses behind cookies without `Content-Length`), `<a href="magnet:…">` page clicks (`magnet.js`), and `3xx` `Location: magnet:…` redirects are now handed directly to **Torrents** without creating an entry for the `.torrent` file in **Downloads** or **History**. Already-downloaded torrents stay `Ready` (**Downloaded Before**) without auto-starting; adopted `.torrent` files (races or refusals like `410`) are deleted from disk and erased from the browser's download list; and manual **Save Link As…** picked folders, `POST` forms, and private windows stay untouched.
+
+### Changed
+
+- **Take Browser Downloads On by Default**: installing/enabling the extension now defaults **Take Browser Downloads** in Settings → Browser to **On** (can still be turned off anytime for Look-only mode).
+- **Torrents Tab Badge Count**: the **Torrents** tab badge now counts only non-finished torrents, matching **Downloads**.
+
 ## 0.2.108 · 2026-12-12
 
 ### Added

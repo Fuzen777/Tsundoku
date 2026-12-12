@@ -64,6 +64,7 @@ import {
   torrentStage,
   torrentStreams,
   torrentTitle,
+  unfinishedTorrentCount,
 } from "./torrents"
 import { AFTER_GROUPS, groupSortedNested, NO_GROUP, sortedBy, type GroupPlace } from "./arrange"
 import type { Destination } from "./bindings/Destination"
@@ -1108,5 +1109,23 @@ describe("a torrent the Pause button holds back", () => {
     expect(torrentStage(seed, progress())).toBe(strings.torrents.stages.seedingPaused)
     expect(torrentTone(seed, progress())).toBeNull()
     expect(torrentTone(started("seeding"), progress())).toBe("seeding")
+  })
+})
+
+describe("unfinishedTorrentCount", () => {
+  it("excludes finished torrents and keeps all non-finished states", () => {
+    const sample = [
+      started("ready"),
+      started("waiting"),
+      started("checking"),
+      started("downloading"),
+      started("stopped"),
+      started("seeding"),
+      started("needsAttention"),
+      started("filesMissing"),
+      started("finished"),
+      started("finished"),
+    ]
+    expect(unfinishedTorrentCount(sample)).toBe(8)
   })
 })

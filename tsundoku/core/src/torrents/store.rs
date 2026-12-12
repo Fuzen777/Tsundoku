@@ -299,7 +299,7 @@ fn state_name(state: TorrentState) -> &'static str {
 /// Where a torrent came from, in the `origin` column: 0 added in the window, 1 copied, 2 a .torrent file, 3 sent by
 /// the clipboard shortcut (which a version before 0.2.58 reads as added), 4 a .torrent file saved in the folder
 /// Settings → Torrents names (0.2.67; read as added before), 5 a magnet link or a .torrent file Windows opened with
-/// Tsundoku (0.2.68).
+/// Tsundoku (0.2.68), 6 handed over by the browser extension (0.2.109).
 impl ToSql for Origin {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
         Ok(ToSqlOutput::from(match self {
@@ -309,6 +309,7 @@ impl ToSql for Origin {
             Self::Sent => 3,
             Self::Folder => 4,
             Self::Opened => 5,
+            Self::Browser => 6,
         }))
     }
 }
@@ -321,6 +322,7 @@ impl FromSql for Origin {
             3 => Self::Sent,
             4 => Self::Folder,
             5 => Self::Opened,
+            6 => Self::Browser,
             _ => Self::Added,
         })
     }

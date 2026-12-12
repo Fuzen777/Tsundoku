@@ -1197,6 +1197,14 @@ export const strings = {
       count === 0 ? "Download and Load More" : `Download (${count.toLocaleString()}) and Load More`,
     downloadAndLoadMoreHint: (noun: readonly [string, string]) =>
       `Puts what's ticked in Downloads, then lists the next ${noun[1]}, older than these, to go on picking.`,
+    skipAll: "Skip All",
+    skipAllHint: (discarded: number, noun: readonly [string, string]) =>
+      discarded > 0
+        ? `Marks the ${discarded.toLocaleString()} unticked ${discarded === 1 ? noun[0] : noun[1]} as skipped and removes this link from Pending.`
+        : "Removes this link from Pending.",
+    refresh: "Refresh",
+    refreshHint: "Checks the site for newer items and adds them without losing what's already listed.",
+    refreshing: "Refreshing…",
     /** The tabs beside Hide Downloaded: what will download, and what won't, with how many of each. */
     tab: "Show",
     tabs: { selected: "Selected", discarded: "Discarded" },
@@ -2550,7 +2558,7 @@ export const strings = {
       extension: "Browser Extension",
       extensionHint: "Shows Tsundoku each download you start in the browser, so it can look at or take them.",
       take: "Take Browser Downloads",
-      takeHint: "Takes downloads Tsundoku can handle into Downloads. Leave off to only look and leave every download in the browser.",
+      takeHint: "Takes downloads and torrents Tsundoku can handle into Downloads and Torrents. Turn off to only look and leave everything in the browser.",
       neverConnected: "No browser has connected yet.",
       aBrowser: "A browser",
       connectedNow: (browser: string, extension: string) => `${browser}, extension ${extension}, connected now.`,
@@ -2598,6 +2606,7 @@ export const strings = {
         noReply: "Tsundoku's answer didn't reach the browser in time.",
         form: (method: string) => `A form's answer (${method}), which can't be asked for twice.`,
         pickedFolder: "Saved to a chosen folder instead of the browser's default download folder.",
+        notTorrent: "The file wasn't a valid .torrent.",
       },
     },
     signIns: {

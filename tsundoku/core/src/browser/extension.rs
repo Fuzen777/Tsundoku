@@ -11,7 +11,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 /// The extension's files, as the browser reads them.
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 7] = [
     (
         "manifest.json",
         include_str!("../../../browser-extension/manifest.json"),
@@ -23,6 +23,10 @@ const FILES: [(&str, &str); 6] = [
     (
         "handover.js",
         include_str!("../../../browser-extension/handover.js"),
+    ),
+    (
+        "magnet.js",
+        include_str!("../../../browser-extension/magnet.js"),
     ),
     (
         "popup.html",
@@ -134,6 +138,7 @@ mod tests {
                 "background.js",
                 "handover.js",
                 "icon.svg",
+                "magnet.js",
                 "manifest.json",
                 "popup.html",
                 "popup.js"

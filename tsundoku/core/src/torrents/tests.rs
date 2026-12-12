@@ -3918,6 +3918,56 @@ fn download_right_away_starts_what_windows_opened_with_tsundoku() {
     test.wait_for_state(id, TorrentState::Downloading);
 }
 
+#[test]
+fn browser_torrent_and_magnet_go_straight_to_torrents_and_wait_if_in_history() {
+    let test = Test::new();
+    test.settings
+        .update(|settings| settings.adding.download_right_away = true)
+        .unwrap();
+
+    // Valid .torrent bytes start automatically when Download Right Away is on and never enter History for the file.
+    let bytes = test.engine.torrent_file(holiday(Some(&hash(1)), None));
+    assert!(test.torrents.is_valid_torrent_file(&bytes));
+    assert!(!test.torrents.is_valid_torrent_file(b"not-a-torrent"));
+    assert_eq!(
+        test.torrents
+            .add_browser_file("Holiday.torrent", &bytes)
+            .unwrap()
+            .added,
+        1
+    );
+    let id = test.only().id;
+    test.wait_for_state(id, TorrentState::Downloading);
+
+    // Invalid .torrent bytes are rejected without inserting a NeedsAttention placeholder.
+    assert!(
+        test.torrents
+            .add_browser_file("bad.torrent", b"<html>bad</html>")
+            .is_err()
+    );
+    assert_eq!(test.torrents.list().len(), 1);
+
+    // Same info hash already downloaded in History stays Ready without auto-starting.
+    test.torrents.remove(&[id], false).unwrap();
+    let completed = test.complete(UBUNTU, Instant::now());
+    wait_until("recorded in history", || {
+        test.history.last_download(SITE, UBUNTU).unwrap().is_some()
+    });
+    test.torrents.remove(&[completed], false).unwrap();
+    let ubuntu_bytes = test.engine.torrent_file(holiday(Some(UBUNTU), None));
+    let again = test
+        .torrents
+        .add_browser_file("Ubuntu.torrent", &ubuntu_bytes)
+        .unwrap();
+    assert_eq!(again.added, 1);
+    let second = test.only();
+    assert_eq!(second.state, TorrentState::Ready);
+
+    // Browser magnet link uses Origin::Browser and is read immediately.
+    let mag = test.torrents.add_browser_magnet(&magnet(&hash(2))).unwrap();
+    assert_eq!(mag.added, 1);
+}
+
 impl Test {
     /// Unfinished torrents downloaded apart, as Settings → Torrents has them to start with, in a download folder of the
     /// test's own: its "Torrent" folder is where they go, its "Unfinished Torrents" where they download.

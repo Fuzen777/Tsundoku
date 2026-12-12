@@ -65,6 +65,11 @@ export function torrentRuns(torrent: Torrent): boolean {
   return torrent.state === "checking" || torrent.state === "downloading"
 }
 
+/** How many torrents are not finished yet, for the Torrents tab badge. */
+export function unfinishedTorrentCount(torrents: readonly Pick<Torrent, "state">[]): number {
+  return torrents.filter((torrent) => torrent.state !== "finished").length
+}
+
 /** Whether the engine runs a torrent now, downloading or seeding, so its progress streams: not a seed the Pause button
  * holds back, which shows what was kept of it. */
 export function torrentStreams(torrent: Torrent): boolean {

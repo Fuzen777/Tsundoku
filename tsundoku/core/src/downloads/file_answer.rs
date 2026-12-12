@@ -38,17 +38,24 @@ pub(crate) fn strictly_the_file(
         _ => return Err(NotTheFile::Status(status.as_u16())),
     }
     .ok_or(NotTheFile::NoSize)?;
-    let is_page = header(CONTENT_TYPE).is_some_and(|kind| {
-        let kind = kind.trim().to_ascii_lowercase();
-        kind.starts_with("text/html") || kind.starts_with("application/xhtml+xml")
-    });
-    if is_page {
+    if is_page(headers) {
         return Err(NotTheFile::Page);
     }
     match expected {
         Some(expected) if expected != total => Err(NotTheFile::OtherSize { expected, total }),
         _ => Ok(total),
     }
+}
+
+/// Whether the response headers claim an HTML or XHTML web page rather than a file.
+pub(crate) fn is_page(headers: &HeaderMap) -> bool {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|kind| {
+            let kind = kind.trim().to_ascii_lowercase();
+            kind.starts_with("text/html") || kind.starts_with("application/xhtml+xml")
+        })
 }
 
 #[cfg(test)]

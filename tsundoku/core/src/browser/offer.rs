@@ -101,6 +101,12 @@ impl Offer {
             .as_deref()
             .is_some_and(|first| first != self.url)
     }
+
+    /// Whether the extension caught a `.torrent` response or filename.
+    pub fn is_torrent(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("application/x-bittorrent")
+            || self.name.to_ascii_lowercase().ends_with(".torrent")
+    }
 }
 
 impl fmt::Debug for Offer {

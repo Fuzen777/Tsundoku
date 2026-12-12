@@ -253,13 +253,6 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         }),
         source_choices: Arc::new(WatchedChoices::new(Arc::clone(&database))),
     })?;
-    // The browser's downloads: this exe registered as the browser's helper, and its pipe listened on.
-    browser::start(
-        app.handle(),
-        browser_folder,
-        Arc::clone(&settings),
-        Arc::clone(&queue),
-    );
     let watched_sources = WatchedSources::open(WatchedServices {
         database: Arc::clone(&database),
         history: Arc::clone(&history),
@@ -324,6 +317,14 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         associations: Arc::new(WindowsAssociations),
         exe: std::env::current_exe()?,
     })?;
+    // The browser's downloads and torrents: registered as the browser's helper, and listening on its pipe.
+    browser::start(
+        app.handle(),
+        browser_folder,
+        Arc::clone(&settings),
+        Arc::clone(&queue),
+        Arc::clone(&torrents),
+    );
     // Links copied in other apps, while Settings → Adding Links has the watcher on: magnet links go to the torrents.
     #[cfg(windows)]
     tsundoku_core::pending::watcher::watch_clipboard(
@@ -532,6 +533,10 @@ pub fn run() {
             tools::set_yt_dlp_channel,
             tools::supported_sites,
             history::fetch_preview,
+            history::open_pending_listing,
+            history::refresh_pending_listing,
+            history::attach_pending_listing,
+            history::save_pending_listing_ticks,
             history::skip_listing_items,
             history::cancel_preview,
             history::load_more_of_listing,
