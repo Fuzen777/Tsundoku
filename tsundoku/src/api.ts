@@ -71,6 +71,8 @@ import type { QueuePick } from "./bindings/QueuePick"
 import type { QueueSource } from "./bindings/QueueSource"
 import type { RightAwayRule } from "./bindings/RightAwayRule"
 import type { RulePreset } from "./bindings/RulePreset"
+import type { SavedPendingListing } from "./bindings/SavedPendingListing"
+import type { SavedTicks } from "./bindings/SavedTicks"
 import type { RuleSuggestions } from "./bindings/RuleSuggestions"
 import type { RuleUnpacking } from "./bindings/RuleUnpacking"
 import type { ShownError } from "./bindings/ShownError"
@@ -437,10 +439,38 @@ export async function pickProgram(title: string, filterName: string): Promise<st
 /** What a link is: one video or post, or what a channel, playlist or account holds. Rejects with a PreviewError. */
 /** What a link is, read with `password` when it needs one (else the one the history keeps for it). Rejects with a
  * PreviewError, `passwordNeeded` when it needs a password, `wrong` when the one given didn't open it. */
-export function fetchPreview(link: string, password: string | null = null): Promise<LinkPreview> {
+export function fetchPreview(
+  link: string,
+  password: string | null = null,
+  pendingId: number | null = null,
+): Promise<LinkPreview> {
   // `?folder=2000` gives a MEGA link that many files, to check how the list copes.
   if (!isTauri()) return standIns.fetchPreview(link, password, addressNumber("folder"))
-  return invoke<LinkPreview>("fetch_preview", { link, password })
+  return invoke<LinkPreview>("fetch_preview", { link, password, pendingId })
+}
+
+/** Opens a Pending link's saved listing from disk without hitting the network, or null if not saved yet. */
+export function openPendingListing(id: number): Promise<SavedPendingListing | null> {
+  if (!isTauri()) return Promise.resolve(null)
+  return invoke<SavedPendingListing | null>("open_pending_listing", { id })
+}
+
+/** Fetches the newest page of a Pending link's listing from the site and merges it on top of its saved listing. */
+export function refreshPendingListing(id: number, link: string): Promise<SavedPendingListing> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<SavedPendingListing>("refresh_pending_listing", { id, link })
+}
+
+/** Persists the listing most recently shown on the preview card under a newly assigned Pending link ID. */
+export async function attachPendingListing(id: number): Promise<void> {
+  if (!isTauri()) return
+  await invoke("attach_pending_listing", { id })
+}
+
+/** Saves manual picker ticks for a Pending link so they survive restarts. */
+export async function savePendingListingTicks(id: number, ticks: SavedTicks): Promise<void> {
+  if (!isTauri()) return
+  await invoke("save_pending_listing_ticks", { id, ticks })
 }
 
 export async function cancelPreview(): Promise<void> {
@@ -467,6 +497,7 @@ export async function loadMoreOfListing(
   read: MoreRead,
   onItems: (batch: MoreItems) => void,
   onPause: (pause: ListingPause | null) => void = () => {},
+  pendingId: number | null = null,
 ): Promise<void> {
   if (!isTauri()) return standIns.loadMoreOfListing(more, read, onItems, onPause)
   const channel = new Channel<MoreEvent>()
@@ -474,7 +505,7 @@ export async function loadMoreOfListing(
     if (event.kind === "items") onItems(event.batch)
     else onPause(event.kind === "paused" ? { site: event.site, until: event.until } : null)
   }
-  await invoke("load_more_of_listing", { more, read, onEvent: channel })
+  await invoke("load_more_of_listing", { more, read, pendingId, onEvent: channel })
 }
 
 /**
@@ -482,9 +513,9 @@ export async function loadMoreOfListing(
  * YouTube channel's videos), for Load All to say; null when no read can. Rejects with a PreviewError, `cancelled` once
  * the card closes or another preview starts.
  */
-export function countListing(more: ListingMore): Promise<number | null> {
+export function countListing(more: ListingMore, pendingId: number | null = null): Promise<number | null> {
   if (!isTauri()) return standIns.countListing(more)
-  return invoke<number | null>("count_listing", { more })
+  return invoke<number | null>("count_listing", { more, pendingId })
 }
 
 /** Stops Load More, Load New or Load All, keeping what was read. */

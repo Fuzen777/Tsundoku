@@ -7,6 +7,7 @@ import {
   initialSelection,
   isKnown,
   isSelectable,
+  fromSavedTicks,
   itemKey,
   itemType,
   listedDetails,
@@ -18,6 +19,7 @@ import {
   selectedItems,
   selectEvery,
   shownItems,
+  toSavedTicks,
   typeCounts,
   typeInEffect,
   withItem,
@@ -267,6 +269,21 @@ describe("withKeptTicks", () => {
     expect([...undone(again).selection].sort()).toEqual(
       [itemKey(item("a")), itemKey(item("b")), itemKey(item("new"))].sort(),
     )
+  })
+
+  it("drops items that became queued or locked since last open", () => {
+    const first = pickerItems([item("a"), item("b"), item("c")])
+    const saved = toSavedTicks(first)
+    const reopened = withKeptTicks(
+      pickerItems([
+        item("a"),
+        item("b", { inQueue: true }),
+        { ...item("c"), video: { ...item("c").video, fanbox: { fee: 500, locked: true } } },
+        item("d"),
+      ]),
+      fromSavedTicks(saved),
+    )
+    expect([...reopened.selection].sort()).toEqual([itemKey(item("a")), itemKey(item("d"))].sort())
   })
 })
 

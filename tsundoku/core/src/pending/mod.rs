@@ -32,6 +32,7 @@ use crate::database::Database;
 use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, DownloadQueue};
 use crate::history::History;
+use crate::listing::saved::{PendingListingSummary, PendingListings};
 use crate::listing::{self, ListingKind};
 use crate::metadata::{self, Fetched, PreviewError, VideoInfo};
 use crate::passwords::{self, Password};
@@ -112,6 +113,8 @@ pub struct PendingLink {
     pub creator: Option<Creator>,
     /// The creator's picture, kept in the data folder's `creator-pictures\` (`creator_pictures`), by its file name.
     pub creator_picture: Option<String>,
+    /// Summary of a listing already fetched and saved in `pending_listings`, if any.
+    pub saved_listing: Option<PendingListingSummary>,
 }
 
 /// What adding links did.
@@ -316,6 +319,7 @@ pub struct PendingLinks {
     /// Wakes the reading thread when there's a link to read.
     wake: Condvar,
     store: PendingStore,
+    listings: PendingListings,
     history: Arc<History>,
     queue: Arc<DownloadQueue>,
     presets: Arc<PresetManager>,
@@ -329,8 +333,16 @@ impl PendingLinks {
     /// Loads the saved links and starts reading those not read yet, one at a time. A link that was being read when
     /// the app closed is read again.
     pub fn open(services: PendingServices) -> Result<Arc<Self>, DownloadError> {
-        let store = PendingStore::new(services.database);
+        let store = PendingStore::new(Arc::clone(&services.database));
         let entries = store.load()?;
+        let listings = PendingListings::new(services.database);
+        let picking: Vec<(i64, &str)> = entries
+            .iter()
+            .filter(|entry| entry.state == PendingState::NeedsPicking)
+            .map(|entry| (entry.id, entry.link.as_str()))
+            .collect();
+        let _ = listings.adopt_legacy(&picking, seconds_since_epoch());
+        let _ = listings.prune_orphans();
         let links = Arc::new(Self {
             state: Mutex::new(Contents {
                 entries,
@@ -338,6 +350,7 @@ impl PendingLinks {
             }),
             wake: Condvar::new(),
             store,
+            listings,
             history: services.history,
             queue: services.queue,
             presets: services.presets,
@@ -363,15 +376,32 @@ impl PendingLinks {
     /// Every link, oldest first, with what the history and the queue say about it now.
     pub fn list(&self) -> Vec<PendingLink> {
         let entries = lock(&self.state).entries.clone();
+        let has_picking = entries
+            .iter()
+            .any(|entry| entry.state == PendingState::NeedsPicking);
+        let mut summaries = if has_picking {
+            self.listings.summaries().unwrap_or_default()
+        } else {
+            HashMap::new()
+        };
         entries
             .into_iter()
-            .map(|entry| self.present(entry))
+            .map(|entry| {
+                let summary = summaries.remove(&entry.id);
+                self.present(entry, summary)
+            })
             .collect()
     }
 
     /// Tells the listener the links changed when a creator's picture was kept or deleted (`creator_pictures`), so
     /// their rows show it.
     pub fn creator_pictures_changed(&self) {
+        self.notify();
+    }
+
+    /// Tells the listener the links changed when a Pending link's saved listing or ticks changed (`PreviewService`), so
+    /// its row updates.
+    pub fn listings_changed(&self) {
         self.notify();
     }
 
@@ -635,8 +665,17 @@ impl PendingLinks {
             let (removed, kept) = std::mem::take(&mut state.entries)
                 .into_iter()
                 .partition(|entry| ids.contains(&entry.id));
+            let stale_removed: Vec<i64> = state
+                .removed
+                .iter()
+                .filter(|entry| !ids.contains(&entry.id))
+                .map(|entry| entry.id)
+                .collect();
             state.entries = kept;
             state.removed = removed;
+            if !stale_removed.is_empty() {
+                let _ = self.listings.forget_many(&stale_removed);
+            }
             count = state.removed.len();
             for entry in &state.removed {
                 debug_log::write(
@@ -670,6 +709,7 @@ impl PendingLinks {
                             })
                 });
                 if here_again {
+                    let _ = self.listings.forget(entry.id);
                     continue;
                 }
                 if entry.state == PendingState::Reading {
@@ -762,6 +802,7 @@ impl PendingLinks {
                 return Ok(());
             };
             self.store.delete(id)?;
+            let _ = self.listings.forget(id);
             let entry = state.entries.remove(index);
             debug_log::write(
                 Area::Pending,
@@ -1376,7 +1417,7 @@ impl PendingLinks {
             .is_ok()
     }
 
-    fn present(&self, entry: Entry) -> PendingLink {
+    fn present(&self, entry: Entry, saved_listing: Option<PendingListingSummary>) -> PendingLink {
         let hold = (entry.state == PendingState::Waiting)
             .then(|| self.queue.site_wait(&entry.link))
             .flatten();
@@ -1416,6 +1457,7 @@ impl PendingLinks {
             listing,
             creator: entry.creator,
             creator_picture,
+            saved_listing,
         }
     }
 

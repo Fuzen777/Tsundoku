@@ -7,17 +7,19 @@ use std::sync::Arc;
 
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::ipc::Channel;
-use tauri::{Manager, Runtime, State, UriSchemeContext, UriSchemeResponder};
+use tauri::{AppHandle, Manager, Runtime, State, UriSchemeContext, UriSchemeResponder};
 use tsundoku_core::data_folder::{DataPaths, HistoryData};
 use tsundoku_core::downloads::DownloadQueue;
 use tsundoku_core::history::{
     History, HistoryError, HistoryFile, HistoryFilters, HistoryGroupCount, HistoryPage,
     HistoryQuery, HistorySize, PastDownload, folder_count,
 };
+use tsundoku_core::listing::saved::{SavedPendingListing, SavedTicks};
 use tsundoku_core::listing::{self, ListingKind, ListingMore, MoreRead};
 use tsundoku_core::metadata::PreviewError;
 use tsundoku_core::passwords::Password;
-use tsundoku_core::preview::{LinkPreview, MoreEvent, PreviewService};
+use tsundoku_core::pending::PendingLinks;
+use tsundoku_core::preview::{LinkPreview, MoreEvent, PreviewDeps, PreviewService};
 use tsundoku_core::relocate::MovedFiles;
 use tsundoku_core::site_icons::SiteIcons;
 use tsundoku_core::tools::ToolManager;
@@ -29,31 +31,35 @@ use crate::{DataFolder, shell};
 /// What a link is, for the preview card: a video or post, or a channel's, playlist's or account's items.
 #[tauri::command]
 pub async fn fetch_preview(
-    tools: State<'_, Arc<ToolManager>>,
-    history: State<'_, Arc<History>>,
-    previews: State<'_, Arc<PreviewService>>,
-    queue: State<'_, Arc<DownloadQueue>>,
-    watched: State<'_, Arc<WatchedSources>>,
+    app: AppHandle,
     link: String,
     password: Option<String>,
+    pending_id: Option<i64>,
 ) -> Result<LinkPreview, PreviewError> {
-    let (tools, history, previews, queue, watched) = (
-        Arc::clone(&tools),
-        Arc::clone(&history),
-        Arc::clone(&previews),
-        Arc::clone(&queue),
-        Arc::clone(&watched),
-    );
     // yt-dlp takes seconds to answer: off the async runtime's threads, which must never block.
     let password = password.and_then(Password::new);
     tauri::async_runtime::spawn_blocking(move || {
-        let mut preview = previews.fetch(&tools, &history, &queue, &link, password)?;
+        let tools = app.state::<Arc<ToolManager>>();
+        let history = app.state::<Arc<History>>();
+        let previews = app.state::<Arc<PreviewService>>();
+        let queue = app.state::<Arc<DownloadQueue>>();
+        let watched = app.state::<Arc<WatchedSources>>();
+        let pending = app.state::<Arc<PendingLinks>>();
+        let mut preview = previews.fetch(
+            PreviewDeps {
+                tools: &tools,
+                history: &history,
+                queue: &queue,
+            },
+            &link,
+            password,
+            pending_id,
+        )?;
         // A watched listing's Skipped Before starts unticked in its picker too.
         if let LinkPreview::Listing { listing, skipped } = &mut preview {
-            for key in watched.skipped_at(&listing.url).unwrap_or_default() {
-                if !skipped.contains(&key) {
-                    skipped.push(key);
-                }
+            append_watched_skipped(&watched, skipped, &listing.url);
+            if pending_id.is_some() {
+                pending.listings_changed();
             }
         }
         Ok(preview)
@@ -64,6 +70,102 @@ pub async fn fetch_preview(
             detail: error.to_string(),
         })
     })
+}
+
+/// Opens a Pending link's saved listing from disk with zero network calls, returning `None` if it has not been
+/// fetched and saved yet.
+#[tauri::command]
+pub async fn open_pending_listing(
+    app: AppHandle,
+    id: i64,
+) -> Result<Option<SavedPendingListing>, PreviewError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let history = app.state::<Arc<History>>();
+        let previews = app.state::<Arc<PreviewService>>();
+        let queue = app.state::<Arc<DownloadQueue>>();
+        let watched = app.state::<Arc<WatchedSources>>();
+        let Some(mut saved) = previews.open_pending_listing(&history, &queue, id)? else {
+            return Ok(None);
+        };
+        append_watched_skipped(&watched, &mut saved.skipped, &saved.listing.url);
+        Ok(Some(saved))
+    })
+    .await
+    .unwrap_or_else(|error| {
+        Err(PreviewError::Failed {
+            detail: error.to_string(),
+        })
+    })
+}
+
+/// Fetches the newest page of a Pending link's listing from the site and merges it on top of its saved listing
+/// without dropping older saved items or manual ticks.
+#[tauri::command]
+pub async fn refresh_pending_listing(
+    app: AppHandle,
+    id: i64,
+    link: String,
+) -> Result<SavedPendingListing, PreviewError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let tools = app.state::<Arc<ToolManager>>();
+        let history = app.state::<Arc<History>>();
+        let previews = app.state::<Arc<PreviewService>>();
+        let queue = app.state::<Arc<DownloadQueue>>();
+        let watched = app.state::<Arc<WatchedSources>>();
+        let pending = app.state::<Arc<PendingLinks>>();
+        let mut saved = previews.refresh_pending_listing(
+            PreviewDeps {
+                tools: &tools,
+                history: &history,
+                queue: &queue,
+            },
+            id,
+            &link,
+        )?;
+        append_watched_skipped(&watched, &mut saved.skipped, &saved.listing.url);
+        pending.listings_changed();
+        Ok(saved)
+    })
+    .await
+    .unwrap_or_else(|error| {
+        Err(PreviewError::Failed {
+            detail: error.to_string(),
+        })
+    })
+}
+
+/// Persists the listing most recently shown on the preview card under `id` once `add_link_to_pick` assigns it.
+#[tauri::command]
+pub fn attach_pending_listing(
+    previews: State<'_, Arc<PreviewService>>,
+    pending: State<'_, Arc<PendingLinks>>,
+    id: i64,
+) -> Result<(), PreviewError> {
+    if previews.attach_pending_listing(id)? {
+        pending.listings_changed();
+    }
+    Ok(())
+}
+
+/// Saves manual picker ticks for a Pending link so they survive restarts.
+#[tauri::command]
+pub fn save_pending_listing_ticks(
+    previews: State<'_, Arc<PreviewService>>,
+    pending: State<'_, Arc<PendingLinks>>,
+    id: i64,
+    ticks: SavedTicks,
+) -> Result<(), PreviewError> {
+    previews.save_pending_ticks(id, &ticks)?;
+    pending.listings_changed();
+    Ok(())
+}
+
+fn append_watched_skipped(watched: &WatchedSources, skipped: &mut Vec<ItemKey>, url: &str) {
+    for key in watched.skipped_at(url).unwrap_or_default() {
+        if !skipped.contains(&key) {
+            skipped.push(key);
+        }
+    }
 }
 
 /// A listing's picker downloaded what was ticked (`picked`) and left `skipped` unticked: the listing (its page) keeps
@@ -113,26 +215,36 @@ pub fn cancel_preview(previews: State<'_, Arc<PreviewService>>) {
 /// the site makes the read wait and when it goes on. Ends once they're read, or with why it stopped.
 #[tauri::command]
 pub async fn load_more_of_listing(
-    tools: State<'_, Arc<ToolManager>>,
-    history: State<'_, Arc<History>>,
-    previews: State<'_, Arc<PreviewService>>,
-    queue: State<'_, Arc<DownloadQueue>>,
+    app: AppHandle,
     more: ListingMore,
     read: MoreRead,
+    pending_id: Option<i64>,
     on_event: Channel<MoreEvent>,
 ) -> Result<(), PreviewError> {
-    let (tools, history, previews, queue) = (
-        Arc::clone(&tools),
-        Arc::clone(&history),
-        Arc::clone(&previews),
-        Arc::clone(&queue),
-    );
     // Reading takes seconds to hours: off the async runtime's threads, which must never block.
     tauri::async_runtime::spawn_blocking(move || {
-        previews.fetch_more(&tools, &history, &queue, &more, read, &|event| {
-            // Only fails once the window is gone, which ends the app.
-            let _ = on_event.send(event);
-        })
+        let tools = app.state::<Arc<ToolManager>>();
+        let history = app.state::<Arc<History>>();
+        let previews = app.state::<Arc<PreviewService>>();
+        let queue = app.state::<Arc<DownloadQueue>>();
+        let pending = app.state::<Arc<PendingLinks>>();
+        previews.fetch_more(
+            PreviewDeps {
+                tools: &tools,
+                history: &history,
+                queue: &queue,
+            },
+            &more,
+            read,
+            pending_id,
+            &|event| {
+                if pending_id.is_some() && matches!(event, MoreEvent::Items { .. }) {
+                    pending.listings_changed();
+                }
+                // Only fails once the window is gone, which ends the app.
+                let _ = on_event.send(event);
+            },
+        )
     })
     .await
     .unwrap_or_else(|error| {
@@ -149,21 +261,30 @@ pub async fn count_listing(
     tools: State<'_, Arc<ToolManager>>,
     previews: State<'_, Arc<PreviewService>>,
     queue: State<'_, Arc<DownloadQueue>>,
+    pending: State<'_, Arc<PendingLinks>>,
     more: ListingMore,
+    pending_id: Option<i64>,
 ) -> Result<Option<u32>, PreviewError> {
-    let (tools, previews, queue) = (
+    let (tools, previews, queue, pending) = (
         Arc::clone(&tools),
         Arc::clone(&previews),
         Arc::clone(&queue),
+        Arc::clone(&pending),
     );
     // yt-dlp takes seconds: off the async runtime's threads, which must never block.
-    tauri::async_runtime::spawn_blocking(move || previews.count_more(&tools, &queue, &more))
-        .await
-        .unwrap_or_else(|error| {
-            Err(PreviewError::Failed {
-                detail: error.to_string(),
-            })
+    tauri::async_runtime::spawn_blocking(move || {
+        let count = previews.count_more(&tools, &queue, &more, pending_id)?;
+        if count.is_some() && pending_id.is_some() {
+            pending.listings_changed();
+        }
+        Ok(count)
+    })
+    .await
+    .unwrap_or_else(|error| {
+        Err(PreviewError::Failed {
+            detail: error.to_string(),
         })
+    })
 }
 
 /// Stops Load More, Load New or Load All, keeping what was read.

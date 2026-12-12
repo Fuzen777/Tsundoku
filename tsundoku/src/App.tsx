@@ -6,6 +6,7 @@ import {
   addPendingLinksFromFiles,
   addTorrentLinks,
   addTorrentWebLinks,
+  attachPendingListing,
   clipboardText,
   confirmWithUser,
   linksInCopy,
@@ -118,7 +119,7 @@ export function App() {
   const [fileProblems, setFileProblems] = useState<ErrorDescription[]>([])
   const { data: needsSetup } = useToolsNeedSetup()
   const preview = usePreview()
-  const { show: showPreview, close: closePreview } = preview
+  const { show: showPreview, openPending, showListing, close: closePreview } = preview
   const { data: queue = [] } = useQueue()
   const { data: pending = [] } = usePendingLinks()
   const { data: torrents = [] } = useTorrents()
@@ -168,20 +169,23 @@ export function App() {
   const [pickingId, setPickingId] = useState<number | null>(null)
   // Counts the links shown, so one found to be a channel after a newer link was shown doesn't replace that one.
   const shownCount = useRef(0)
-  const { showListing } = preview
   // One picker shows at a time: opening another sends this one back to Needs Attention, its listing kept as loaded,
-  // with its ticks (`keptPickers`), so opening it again shows it at once, without reading it again.
+  // with its ticks (`keptPickers` in memory and `pending_listings` in SQLite), so opening it again shows it at once,
+  // without reading it again.
   const pickFromPending = useCallback(
     (id: number, shown: string) => {
       shownCount.current += 1
       pickingFor.current = id
       setPickingId(id)
       setLink(shown)
-      const kept = keptPicker(id)
-      if (kept?.listing) showListing(kept.listing, [...kept.skipped])
-      else void showPreview(shown)
+      void openPending(id).then((opened) => {
+        if (opened || pickingFor.current !== id) return
+        const kept = keptPicker(id)
+        if (kept?.listing) showListing(kept.listing, [...kept.skipped])
+        else void showPreview(shown, null, id)
+      })
     },
-    [showPreview, showListing],
+    [openPending, showPreview, showListing],
   )
   // Closing the card leaves its link waiting in Needs Attention, with what was kept for it.
   const closeCard = useCallback(() => {
@@ -206,6 +210,7 @@ export function App() {
           }
           pickingFor.current = id
           setPickingId(id)
+          void attachPendingListing(id)
           return
         }
         if (current) {
@@ -583,17 +588,22 @@ export function App() {
                 <PreviewCard
                   state={preview.state}
                   pendingId={pickingId}
+                  pendingLink={link}
                   startFullPage={addingOptions?.pickInFullPage ?? true}
                   hidden={previewHidden}
                   onClose={closeCard}
-                  onRetry={(retryLink, password) => void preview.show(retryLink, password)}
+                  onRetry={(retryLink, password) => void preview.show(retryLink, password, pickingFor.current)}
                   onUnlock={(password) => void preview.unlock(password)}
                   onAdded={() => {
                     donePicking()
                     preview.close()
                     setLink("")
                   }}
-                  onSomeAdded={donePicking}
+                  onSkipped={() => {
+                    donePicking()
+                    preview.close()
+                    setLink("")
+                  }}
                   onWatched={() => {
                     donePicking()
                     preview.close()

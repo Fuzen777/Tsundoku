@@ -334,6 +334,27 @@ const MIGRATIONS: &[&str] = &[
     // 39: a direct HTTP file download (taken from the browser, or pasted directly later): `DirectFile` as JSON
     // (download URL, safe file name, expected size, browser name, container store ID; never cookies or request headers).
     "ALTER TABLE queue_items ADD COLUMN direct TEXT;",
+    // 40: listings saved for links waiting in Pending (`listing::saved::PendingListings`): header, cursor, total, item
+    // count, manual ticks and picked count, plus each listed item once by site and ID, in order. Never auto-pruned
+    // while in Pending, and without ON DELETE CASCADE from `pending_links` so Remove → Undo keeps the saved list.
+    "CREATE TABLE pending_listings (
+        pending_id INTEGER PRIMARY KEY,
+        listing TEXT NOT NULL,
+        more TEXT,
+        total INTEGER,
+        item_count INTEGER NOT NULL DEFAULT 0,
+        ticks TEXT,
+        picked_count INTEGER,
+        saved_at INTEGER NOT NULL
+    );
+    CREATE TABLE pending_listing_items (
+        id INTEGER PRIMARY KEY,
+        pending_id INTEGER NOT NULL REFERENCES pending_listings (pending_id) ON DELETE CASCADE,
+        site TEXT NOT NULL,
+        video_id TEXT NOT NULL,
+        item TEXT NOT NULL,
+        UNIQUE (pending_id, site, video_id)
+    );",
 ];
 
 pub struct Database {

@@ -5,6 +5,7 @@ import type { ListingKind } from "./bindings/ListingKind"
 import type { ListingPace } from "./bindings/ListingPace"
 import type { QueuePick } from "./bindings/QueuePick"
 import type { QueueSource } from "./bindings/QueueSource"
+import type { SavedTicks } from "./bindings/SavedTicks"
 import type { VideoInfo } from "./bindings/VideoInfo"
 import { formatCalendarDate, formatContents, formatDuration, formatRoughAge, joinDetails } from "./format"
 import { strings } from "./strings"
@@ -189,15 +190,34 @@ export function keptTicks({ items, selection, undo }: PickerItems): KeptTicks {
   return { listed: new Set(items.map(itemKey)), selection, undo }
 }
 
-/** A picker opened again with the ticks it had: an item it listed is ticked as it was, one listed since as a new
- * picker's would be, and its changes can still be undone. */
+/** A picker opened again with the ticks it had: an item it listed is ticked as it was (unless now queued or
+ * locked), one listed since as a new picker's would be, and its changes can still be undone. */
 export function withKeptTicks(current: PickerItems, kept: KeptTicks): PickerItems {
   const selection = new Set<string>()
   for (const item of current.items) {
+    if (cannotTick(item)) continue
     const key = itemKey(item)
     if (kept.listed.has(key) ? kept.selection.has(key) : current.selection.has(key)) selection.add(key)
   }
   return { ...current, selection, undo: kept.undo }
+}
+
+/** Converts the picker's current items and selection into the JSON-serializable shape persisted in SQLite. */
+export function toSavedTicks({ items, selection }: Pick<PickerItems, "items" | "selection">): SavedTicks {
+  const listed = items.map(({ video }) => ({ site: video.site, videoId: video.videoId }))
+  const selected = items
+    .filter((item) => !cannotTick(item) && selection.has(itemKey(item)))
+    .map(({ video }) => ({ site: video.site, videoId: video.videoId }))
+  return { listed, selected }
+}
+
+/** Rebuilds in-memory kept ticks from the persisted `SavedTicks` loaded from disk. */
+export function fromSavedTicks(saved: SavedTicks, undo: readonly TickChange[] = []): KeptTicks {
+  return {
+    listed: new Set(saved.listed.map(keyOf)),
+    selection: new Set(saved.selected.map(keyOf)),
+    undo,
+  }
 }
 
 /**

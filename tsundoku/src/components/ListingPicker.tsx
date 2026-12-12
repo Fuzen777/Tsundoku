@@ -1,6 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
-import { ChevronDown, ChevronUp, ExternalLink, Film, Images, Link, Maximize2, Minimize2, Play, Undo2, X } from "lucide-react"
+import {
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Film,
+  Images,
+  Link,
+  Maximize2,
+  Minimize2,
+  Play,
+  RefreshCw,
+  Undo2,
+  X,
+} from "lucide-react"
 import {
   addManyToQueue,
   cancelLoadingMore,
@@ -8,6 +21,8 @@ import {
   countListing,
   loadMoreOfListing,
   openWebPage,
+  refreshPendingListing,
+  savePendingListingTicks,
   skipListingItems,
   type ListingPause,
 } from "../api"
@@ -18,6 +33,7 @@ import type { ListingMore } from "../bindings/ListingMore"
 import type { ListingPace } from "../bindings/ListingPace"
 import type { MoreRead } from "../bindings/MoreRead"
 import type { PickerLayout } from "../bindings/PickerLayout"
+import type { SavedTicks } from "../bindings/SavedTicks"
 import { describeDownloadError, describePreviewError, isCancelled, type ErrorDescription } from "../errors"
 import {
   formatClockTime,
@@ -30,6 +46,7 @@ import {
   firstNewSince,
   cannotTick,
   discardedKeys,
+  fromSavedTicks,
   isKnown,
   isLocked,
   isQueued,
@@ -51,6 +68,7 @@ import {
   sourceOf,
   splitByTicks,
   takesPreset,
+  toSavedTicks,
   undone,
   withItem,
   withKeptTicks,
@@ -89,9 +107,13 @@ interface ListingPickerProps {
   /** The items skipped the last time the listing was downloaded from, or by the source watching it: they start
    * unticked, under Discarded, marked Skipped. */
   skipped: readonly ItemKey[]
-  /** The pending link it was opened from (Pick What to Download): its ticks and their changes are kept for it while it
-   * waits in Pending, and the picker opens with them again. */
+  /** Manual ticks persisted on disk when reopened from Pending across restarts. */
+  savedTicks?: SavedTicks | null
+  /** The pending link it was opened from (Pick What to Download): its items and ticks are persisted in SQLite while
+   * it waits in Pending, and the picker opens with them again. */
   pendingId: number | null
+  /** Original link address in Pending, for Refresh. */
+  pendingLink?: string
   /** Opens in full page (Settings → Adding Links' Pick in Full Page). */
   startFullPage: boolean
   /** Pending isn't the open view: the picker stays as it is, out of sight, even in full page. */
@@ -99,8 +121,8 @@ interface ListingPickerProps {
   onClose: () => void
   /** The picked items joined the queue. */
   onAdded: () => void
-  /** Some picked items joined the queue, and the card stays open to pick more (Download and Load More). */
-  onSomeAdded: () => void
+  /** Every listed item was skipped from the picker, removing the link from Pending. */
+  onSkipped: () => void
   /** It's watched now: the card closes, and the Watched view opens. */
   onWatched: () => void
 }
@@ -133,22 +155,26 @@ type Counted = "counting" | "failed" | null
 export function ListingPicker({
   listing,
   skipped: skippedBefore,
+  savedTicks = null,
   pendingId,
+  pendingLink = "",
   startFullPage,
   hidden: outOfSight,
   onClose,
   onAdded,
-  onSomeAdded,
+  onSkipped,
   onWatched,
 }: ListingPickerProps) {
+  const [shownListing, setShownListing] = useState(listing)
   // What's skipped, as the core keeps it, and by the picker's keys (also for loads, which a ref reads as it is then).
   const [skipped, setSkipped] = useState<readonly ItemKey[]>(skippedBefore)
   const skippedKeys = useMemo(() => new Set(skipped.map(keyOf)), [skipped])
   const skippedNow = useRef<ReadonlySet<string>>(skippedKeys)
   const [picker, setPicker] = useState(() => {
-    const kept = pendingId === null ? null : (keptPicker(pendingId)?.ticks ?? null)
+    const sessionKept = pendingId === null ? null : (keptPicker(pendingId)?.ticks ?? null)
+    const initialKept = savedTicks ? fromSavedTicks(savedTicks, sessionKept?.undo ?? []) : sessionKept
     const fresh = pickerItems(listing.items, new Set(skippedBefore.map(keyOf)))
-    return kept ? withKeptTicks(fresh, kept) : fresh
+    return initialKept ? withKeptTicks(fresh, initialKept) : fresh
   })
   const { items, selection, undo } = picker
   const [more, setMore] = useState<ListingMore | null>(listing.more)
@@ -157,14 +183,15 @@ export function ListingPicker({
     listing.total === null && listing.more?.channelId ? "counting" : null,
   )
   const [loading, setLoading] = useState<Loading | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
   const [pause, setPause] = useState<ListingPause | null>(null)
   const [stopping, setStopping] = useState(false)
   const [loadError, setLoadError] = useState<ErrorDescription | null>(null)
   const { data: presets } = usePresets()
   const rulePresets = useRulePresets(items.map((item) => item.video))
   const [chosenId, setChosenId] = useState<string | null>(null)
-  // What Download is queueing: all that's ticked, the card then closing, or a page of it (Download and Load More).
-  const [adding, setAdding] = useState<"all" | "page" | null>(null)
+  // What Download is queueing: all that's ticked (card then closes), a page (Download and Load More), or Skip All.
+  const [adding, setAdding] = useState<"all" | "page" | "skip" | null>(null)
   const isAdding = adding !== null
   const [error, setError] = useState<ErrorDescription | null>(null)
   const [watching, setWatching] = useState(false)
@@ -178,6 +205,8 @@ export function ListingPicker({
   // Once Load New ends, the items listed before it, so the list can scroll to the first new one after them.
   const listedBeforeNew = useRef<ReadonlySet<string> | null>(null)
   const list = useRef<HTMLDivElement>(null)
+  const savingTicks = useRef(false)
+  const queuedTicks = useRef<SavedTicks | null>(null)
   useEffect(() => {
     open.current = true
     return () => {
@@ -186,14 +215,16 @@ export function ListingPicker({
     }
   }, [])
 
-  // While the link waits in Pending, what's ticked is kept for it as it changes, and the listing as loaded so far, so
-  // picking from it again carries on at once, with nothing read again.
+  // While the link waits in Pending, what's ticked is kept for it in memory (for session Undo) and in SQLite across
+  // restarts, along with the listing as loaded so far.
   useEffect(() => {
-    if (pendingId !== null) keepPicker(pendingId, keptTicks(picker))
+    if (pendingId === null) return
+    keepPicker(pendingId, keptTicks(picker))
+    flushSavedTicks(pendingId, toSavedTicks(picker), savingTicks, queuedTicks)
   }, [pendingId, picker])
   useEffect(() => {
-    if (pendingId !== null) keepListing(pendingId, { ...listing, items: [...items], more, total }, skipped)
-  }, [pendingId, listing, items, more, total, skipped])
+    if (pendingId !== null) keepListing(pendingId, { ...shownListing, items: [...items], more, total }, skipped)
+  }, [pendingId, shownListing, items, more, total, skipped])
   useEffect(() => {
     skippedNow.current = skippedKeys
   }, [skippedKeys])
@@ -214,7 +245,7 @@ export function ListingPicker({
     const from = listing.more
     if (listing.total !== null || !from?.channelId) return
     let current = true
-    countListing(from).then(
+    countListing(from, pendingId).then(
       (count) => {
         if (!current) return
         // Unless Load All reached the end meanwhile, which says.
@@ -228,7 +259,7 @@ export function ListingPicker({
     return () => {
       current = false
     }
-  }, [listing])
+  }, [listing, pendingId])
 
   /** Changes the ticks by hand, the change kept for Undo. */
   const setSelection = (update: (selection: ReadonlySet<string>) => ReadonlySet<string>) =>
@@ -250,6 +281,8 @@ export function ListingPicker({
   }
   const picks = presets ? picksFor(shown, selection, presetFor) : null
   const nothingPicked = !picks || picks.length === 0
+  const allPicked = selectedItems(items, selection)
+  const allDiscarded = discardedKeys(items)
   const { ticked: toDownload, leftOut } = splitByTicks(shown, selection)
   const tabItems = tab === "selected" ? toDownload : leftOut
   const titleOf = new Map(items.map((item) => [itemKey(item), item.video.title]))
@@ -274,7 +307,7 @@ export function ListingPicker({
   /** Lists the next items, on until enough new ones, or all the rest, adding each batch as it comes, the new ones
    * ticked. */
   async function load(read: MoreRead) {
-    if (!more || loading) return
+    if (!more || loading || refreshing) return
     setLoading(read.kind)
     setLoadError(null)
     listedBeforeNew.current = read.kind === "new" ? new Set(items.map(itemKey)) : null
@@ -284,13 +317,14 @@ export function ListingPicker({
         read,
         (batch) => {
           if (!open.current) return
-          setPicker((current) => withMoreItems(current, batch.items, listing.kind, skippedNow.current))
+          setPicker((current) => withMoreItems(current, batch.items, shownListing.kind, skippedNow.current))
           setMore(batch.more)
           if (batch.total !== null) setTotal(batch.total)
         },
         (waits) => {
           if (open.current) setPause(waits)
         },
+        pendingId,
       )
     } catch (caught) {
       if (open.current && !isCancelled(caught)) setLoadError(describePreviewError(caught))
@@ -303,14 +337,36 @@ export function ListingPicker({
     }
   }
 
+  /** Fetches the newest page from the site and merges it on top without dropping older saved items or manual ticks. */
+  async function refresh() {
+    if (pendingId === null || refreshing || loading !== null || isAdding) return
+    setRefreshing(true)
+    setLoadError(null)
+    try {
+      const refreshed = await refreshPendingListing(pendingId, pendingLink || shownListing.url)
+      if (!open.current) return
+      setShownListing(refreshed.listing)
+      setMore(refreshed.listing.more)
+      setTotal(refreshed.listing.total)
+      setSkipped(refreshed.skipped)
+      const refreshedSkipped = new Set(refreshed.skipped.map(keyOf))
+      setPicker((current) => withKeptTicks(pickerItems(refreshed.listing.items, refreshedSkipped), keptTicks(current)))
+    } catch (caught) {
+      if (open.current && !isCancelled(caught)) setLoadError(describePreviewError(caught))
+    } finally {
+      if (open.current) setRefreshing(false)
+    }
+  }
+
   function stop() {
     setStopping(true)
     void cancelLoadingMore()
   }
 
   /** Queues the ticked items shown, then closes the card, or with `thenLoadMore` marks them In Downloads (under
-   * Discarded) and lists the next ones, ticked, to go on picking. The new items discarded are kept as skipped for the
-   * listing, and in the source watching it, so they start unticked the next time. */
+   * Discarded) and lists the next ones, ticked, to go on picking, keeping the link in Pending until finished. The new
+   * items discarded are kept as skipped for the listing, and in the source watching it, so they start unticked the next
+   * time. */
   async function download(thenLoadMore = false) {
     if (!picks || picks.length === 0) return
     const replacing = picks.filter((pick) => pick.overwrite).length
@@ -328,7 +384,7 @@ export function ListingPicker({
     setAdding(thenLoadMore ? "page" : "all")
     setError(null)
     try {
-      await addManyToQueue(picks, sourceOf(listing))
+      await addManyToQueue(picks, sourceOf(shownListing))
     } catch (caught) {
       setError(describeDownloadError(caught))
       setAdding(null)
@@ -337,7 +393,7 @@ export function ListingPicker({
     const discarded = discardedKeys(leftOut)
     const taken = picks.map(({ video }) => ({ site: video.site, videoId: video.videoId }))
     // Not kept if it fails: the downloads are queued, and the next time those items start ticked, as before.
-    skipListingItems(listing.url, discarded, taken).catch(() => {})
+    skipListingItems(shownListing.url, discarded, taken).catch(() => {})
     setSkipped((current) => withSkipped(current, discarded, taken))
     if (!thenLoadMore) {
       onAdded()
@@ -346,12 +402,25 @@ export function ListingPicker({
     const queued = new Set(picked.map(itemKey))
     setPicker((current) => withQueued(current, queued))
     setAdding(null)
-    onSomeAdded()
     void load({ kind: "next" })
   }
 
-  const noun = strings.picker.nouns[nounOf(listing)]
-  const media = mediaCount(listing, items, total)
+  /** Marks all unticked new items across the listing as skipped and removes the Pending link. */
+  async function skipAll() {
+    if (isAdding || loading !== null || refreshing) return
+    setAdding("skip")
+    setError(null)
+    try {
+      await skipListingItems(shownListing.url, allDiscarded, [])
+      onSkipped()
+    } catch (caught) {
+      setError(describeDownloadError(caught))
+      setAdding(null)
+    }
+  }
+
+  const noun = strings.picker.nouns[nounOf(shownListing)]
+  const media = mediaCount(shownListing, items, total)
   const loadRow = (more !== null || loading !== null || loadError !== null) && (
     <LoadRow
       loading={loading}
@@ -362,27 +431,27 @@ export function ListingPicker({
       fresh={items.filter((item) => !isKnown(item)).length}
       total={total}
       media={media}
-      pace={more === null ? null : listing.pace}
-      restMinutes={more === null ? null : restEstimate(listing.pace, media)}
+      pace={more === null ? null : shownListing.pace}
+      restMinutes={more === null ? null : restEstimate(shownListing.pace, media)}
       counted={total === null ? counted : null}
       noun={noun}
-      slowly={listing.kind === "account" && listing.siteName === "instagram.com"}
+      slowly={shownListing.kind === "account" && shownListing.siteName === "instagram.com"}
       error={loadError}
-      disabled={isAdding}
+      disabled={isAdding || refreshing}
       onLoad={(read) => void load(read)}
       onStop={stop}
     />
   )
   const lastChange = undo.at(-1)
   const listed = joinDetails([
-    strings.picker.kinds[listing.kind],
-    strings.picker.listed(items.length, noun, listing.newestOnly && more !== null, total),
+    strings.picker.kinds[shownListing.kind],
+    strings.picker.listed(items.length, noun, shownListing.newestOnly && more !== null, total),
   ])
   if (folded && !fullPage) {
     return (
       <FoldedPicker
-        listing={listing}
-        details={joinDetails([listed, listing.uploader, listing.siteName])}
+        listing={shownListing}
+        details={joinDetails([listed, shownListing.uploader, shownListing.siteName])}
         picked={picked.length}
         onExpand={() => setFolded(false)}
         onClose={onClose}
@@ -392,17 +461,26 @@ export function ListingPicker({
   const content = (
     <>
       <div className="flex gap-4">
-        <ListingPicture listing={listing} />
+        <ListingPicture listing={shownListing} />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <p className="line-clamp-2 font-semibold select-text" data-tooltip={listing.title}>
-            {listing.title}
+          <p className="line-clamp-2 font-semibold select-text" data-tooltip={shownListing.title}>
+            {shownListing.title}
           </p>
           <p className="flex min-w-0 items-center gap-1.5 text-fg-secondary">
-            <SiteIcon page={listing.url} site={listing.siteName} />
-            <span className="truncate">{joinDetails([listing.uploader, listing.siteName])}</span>
+            <SiteIcon page={shownListing.url} site={shownListing.siteName} />
+            <span className="truncate">{joinDetails([shownListing.uploader, shownListing.siteName])}</span>
           </p>
           <p className="text-xs text-fg-secondary tabular-nums">{listed}</p>
         </div>
+        {pendingId !== null && (
+          <IconButton
+            label={refreshing ? strings.picker.refreshing : strings.picker.refresh}
+            icon={RefreshCw}
+            iconClassName={refreshing ? "animate-spin" : undefined}
+            disabled={refreshing || loading !== null || isAdding}
+            onClick={() => void refresh()}
+          />
+        )}
         {/* In full page, it leaves it too, folding the card above Pending. */}
         <IconButton
           label={strings.picker.collapse}
@@ -494,7 +572,7 @@ export function ListingPicker({
                 key={tab}
                 items={tabItems}
                 layout={layout}
-                showUploader={showsUploaders(listing)}
+                showUploader={showsUploaders(shownListing)}
                 isSelected={(item) => tab === "selected" && selection.has(itemKey(item))}
                 isSkipped={(item) => skippedKeys.has(itemKey(item))}
                 disabled={isAdding}
@@ -506,7 +584,7 @@ export function ListingPicker({
           {loadRow}
           {watching ? (
             <WatchForm
-              listing={{ ...listing, items: [...items] }}
+              listing={{ ...shownListing, items: [...items] }}
               selected={picked}
               onCancel={() => setWatching(false)}
               onWatched={onWatched}
@@ -517,7 +595,7 @@ export function ListingPicker({
               <div className="flex w-full flex-wrap items-center justify-end gap-2">
                 <Button
                   className="mr-auto"
-                  disabled={isAdding}
+                  disabled={isAdding || refreshing}
                   data-tooltip={strings.watched.watchHint}
                   onClick={() => setWatching(true)}
                 >
@@ -542,11 +620,22 @@ export function ListingPicker({
                     </SelectInput>
                   </label>
                 )}
+                {allPicked.length === 0 && (
+                  <Button
+                    variant="secondary"
+                    loading={adding === "skip"}
+                    disabled={isAdding || loading !== null || refreshing}
+                    data-tooltip={strings.picker.skipAllHint(allDiscarded.length, noun)}
+                    onClick={() => void skipAll()}
+                  >
+                    {strings.picker.skipAll}
+                  </Button>
+                )}
                 {more !== null && (
                   <Button
                     data-tooltip={strings.picker.downloadAndLoadMoreHint(noun)}
                     loading={adding === "page"}
-                    disabled={nothingPicked || adding === "all" || loading !== null}
+                    disabled={nothingPicked || adding === "all" || adding === "skip" || loading !== null || refreshing}
                     onClick={() => void download(true)}
                   >
                     {strings.picker.downloadAndLoadMore(picked.length)}
@@ -555,7 +644,7 @@ export function ListingPicker({
                 <Button
                   variant="primary"
                   loading={adding === "all"}
-                  disabled={nothingPicked || adding === "page"}
+                  disabled={nothingPicked || adding === "page" || adding === "skip" || refreshing}
                   onClick={() => void download()}
                 >
                   {strings.picker.download(picked.length)}
@@ -574,13 +663,36 @@ export function ListingPicker({
   return createPortal(
     <div
       role="dialog"
-      aria-label={listing.title}
+      aria-label={shownListing.title}
       className="fixed inset-x-0 top-14 bottom-0 z-40 flex flex-col gap-4 bg-bg p-6"
     >
       {content}
     </div>,
     document.body,
   )
+}
+
+function flushSavedTicks(
+  id: number,
+  ticks: SavedTicks,
+  savingRef: { current: boolean },
+  queuedRef: { current: SavedTicks | null },
+): void {
+  if (savingRef.current) {
+    queuedRef.current = ticks
+    return
+  }
+  savingRef.current = true
+  void savePendingListingTicks(id, ticks)
+    .catch(() => {
+      // Best effort: ticks stay in memory for this session.
+    })
+    .finally(() => {
+      savingRef.current = false
+      const next = queuedRef.current
+      queuedRef.current = null
+      if (next) flushSavedTicks(id, next, savingRef, queuedRef)
+    })
 }
 
 interface FoldedPickerProps {

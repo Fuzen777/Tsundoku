@@ -36,6 +36,8 @@ interface PreviewCardProps {
   state: Exclude<PreviewState, { stage: "idle" }>
   /** The pending link the card shows, when it was opened from Pending's Pick What to Download. */
   pendingId: number | null
+  /** The original link waiting in Pending (used by Refresh). */
+  pendingLink: string
   /** A channel's, playlist's or account's picker opens in full page (Settings → Adding Links' Pick in Full Page). */
   startFullPage: boolean
   /** Out of sight: a picker while Pending isn't the open view, kept as it is for when Pending opens again. */
@@ -44,8 +46,8 @@ interface PreviewCardProps {
   onClose: () => void
   /** The video, or the items picked from a listing, joined the queue. */
   onAdded: () => void
-  /** Some items picked from a listing joined the queue, and the card stays open to pick more. */
-  onSomeAdded: () => void
+  /** Every listed item was skipped from the picker, removing the link from Pending. */
+  onSkipped: () => void
   /** The listing is watched now. */
   onWatched: () => void
   /** Fetch the link again, after a fix such as setting up gallery-dl, with the password that opened it. */
@@ -60,11 +62,12 @@ interface PreviewCardProps {
 export function PreviewCard({
   state,
   pendingId,
+  pendingLink,
   startFullPage,
   hidden,
   onClose,
   onAdded,
-  onSomeAdded,
+  onSkipped,
   onWatched,
   onRetry,
   onUnlock,
@@ -114,17 +117,19 @@ export function PreviewCard({
       {state.stage === "ready" &&
         (state.preview.kind === "listing" ? (
           <ListingPicker
-            // A picker of its own for each listing, one taking another's place at once (`keptPickers`); the same one
-            // stays when its link leaves Pending (Download and Load More).
-            key={state.preview.listing.url}
+            // A picker of its own for each Pending link / listing, one taking another's place at once while Refresh
+            // updates the mounted picker in place.
+            key={pendingId !== null ? `pending-${pendingId}-${state.preview.listing.url}` : state.preview.listing.url}
             listing={state.preview.listing}
             skipped={state.preview.skipped}
+            savedTicks={state.savedTicks ?? null}
             pendingId={pendingId}
+            pendingLink={pendingLink}
             startFullPage={startFullPage}
             hidden={hidden}
             onClose={onClose}
             onAdded={onAdded}
-            onSomeAdded={onSomeAdded}
+            onSkipped={onSkipped}
             onWatched={onWatched}
           />
         ) : (

@@ -17,7 +17,7 @@ use crate::downloads::DownloadQueue;
 use crate::gallery::{self, GalleryTools};
 use crate::history::{History, PastDownload};
 use crate::hosts::{self, Host};
-use crate::listing::saved::{self, SavedListings};
+use crate::listing::saved::{self, PendingListings, SavedPendingListing, SavedTicks};
 use crate::listing::skipped::SkippedItems;
 use crate::listing::{self, Found, Listing, ListingMore, MoreItems, MoreRead};
 use crate::metadata::{self, FetchTools, Fetched, PreviewError, VideoInfo};
@@ -82,9 +82,18 @@ pub enum MoreEvent {
     Resumed,
 }
 
+/// Shared services needed by `PreviewService` when fetching or refreshing listings.
+#[derive(Clone, Copy)]
+pub struct PreviewDeps<'a> {
+    pub tools: &'a ToolManager,
+    pub history: &'a History,
+    pub queue: &'a DownloadQueue,
+}
+
 /// Fetches previews one at a time: starting one cancels the one before, so only the latest link is ever shown. A
-/// listing's next items (`fetch_more`) are read one read at a time too, and a new preview cancels them. What a
-/// listing's picker loads is kept (`listing::saved`), so the listing opens with it the next time.
+/// listing's next items (`fetch_more`) are read one read at a time too, and a new preview cancels them. What a Pending
+/// link's picker loads is kept (`listing::saved::PendingListings`), so reopening it after a restart carries on from
+/// disk.
 #[derive(Debug, Default)]
 pub struct PreviewService {
     current: Mutex<Option<CancelToken>>,
@@ -92,11 +101,12 @@ pub struct PreviewService {
     more: Mutex<Option<CancelToken>>,
     /// How many items the listing holds being read, if any (`count_more`).
     counting: Mutex<Option<CancelToken>>,
-    /// What listings' pickers loaded, or `None` to keep nothing.
-    saved: Option<SavedListings>,
+    /// What Pending links' pickers loaded, or `None` to keep nothing.
+    pending_listings: Option<PendingListings>,
     /// What listings' pickers left unticked when they downloaded, or `None` to keep nothing.
     skipped: Option<SkippedItems>,
-    /// The listing the preview card shows, until its picker loads more of it: it's kept then, with what it loads.
+    /// The listing the preview card most recently showed, for `attach_pending_listing` when reading discovered it was
+    /// a listing after `fetch` started.
     shown: Mutex<Option<Listing>>,
 }
 
@@ -106,10 +116,10 @@ impl PreviewService {
         Self::default()
     }
 
-    /// A service that keeps what listings' pickers load, and what they skip, in the database.
+    /// A service that keeps what Pending links' pickers load, and what listings skip, in the database.
     pub fn keeping_listings(database: Arc<Database>) -> Self {
         Self {
-            saved: Some(SavedListings::new(Arc::clone(&database), now_seconds())),
+            pending_listings: Some(PendingListings::new(Arc::clone(&database))),
             skipped: Some(SkippedItems::new(database)),
             ..Self::default()
         }
@@ -143,21 +153,20 @@ impl PreviewService {
     /// before (`with_saved`), or as that alone while its site lists no more for now.
     pub fn fetch(
         &self,
-        tools: &ToolManager,
-        history: &History,
-        queue: &DownloadQueue,
+        deps: PreviewDeps<'_>,
         text: &str,
         password: Option<Password>,
+        pending_id: Option<i64>,
     ) -> Result<LinkPreview, PreviewError> {
+        let PreviewDeps {
+            tools,
+            history,
+            queue,
+        } = deps;
         let link = metadata::normalize_link(text).ok_or(PreviewError::InvalidLink)?;
         let typed = password.is_some();
         let own = password.or_else(|| history.password_for_link(&link).ok().flatten());
-        let cancel = CancelToken::new();
-        if let Some(previous) = lock(&self.current).replace(cancel.clone()) {
-            previous.cancel();
-        }
-        self.cancel_more();
-        self.cancel_counting();
+        let cancel = self.begin_fetch();
         debug_log::write(
             Area::Preview,
             format_args!(
@@ -199,10 +208,15 @@ impl PreviewService {
             }
         };
         let fetched = match fetched {
-            Ok(Found::Listing(listing)) => Ok(Found::Listing(self.with_saved(listing))),
-            Err(PreviewError::ListingPaused { site }) => self
-                .saved_alone(&link)
-                .map(Found::Listing)
+            Ok(Found::Listing(listing)) => {
+                if let (Some(store), Some(id)) = (&self.pending_listings, pending_id) {
+                    let _ = store.save(id, &listing, now_seconds());
+                }
+                Ok(Found::Listing(listing))
+            }
+            Err(PreviewError::ListingPaused { site }) => pending_id
+                .and_then(|id| self.pending_listings.as_ref()?.load(id).ok().flatten())
+                .map(|(listing, _)| Found::Listing(listing))
                 .ok_or(PreviewError::ListingPaused { site }),
             other => other,
         };
@@ -226,16 +240,11 @@ impl PreviewService {
                 format_args!("{link} couldn't read it: {}", debug_log::described(error)),
             ),
         }
-        {
-            let mut current = lock(&self.current);
-            if current.as_ref().is_some_and(|token| token.is_same(&cancel)) {
-                *current = None;
-                // The card shows this one: kept once its picker loads more of it.
-                *lock(&self.shown) = match &fetched {
-                    Ok(Found::Listing(listing)) if listing.more.is_some() => Some(listing.clone()),
-                    _ => None,
-                };
-            }
+        if self.finish_fetch(&cancel) {
+            *lock(&self.shown) = match &fetched {
+                Ok(Found::Listing(listing)) => Some(listing.clone()),
+                _ => None,
+            };
         }
         let fetched = fetched.map_err(|error| with_site_wait(error, queue, &link))?;
         queue.site_worked(&link);
@@ -249,27 +258,149 @@ impl PreviewService {
         Ok(preview)
     }
 
+    /// Saves the listing most recently fetched by `fetch` (for example a short link or unknown-site playlist) under
+    /// `pending_id` once `add_link_to_pick` gives it an ID.
+    pub fn attach_pending_listing(&self, pending_id: i64) -> Result<bool, PreviewError> {
+        let Some(store) = &self.pending_listings else {
+            return Ok(false);
+        };
+        let Some(listing) = lock(&self.shown).take() else {
+            return Ok(false);
+        };
+        store
+            .save(pending_id, &listing, now_seconds())
+            .map_err(preview_failed)?;
+        Ok(true)
+    }
+
+    /// Opens a Pending link's saved listing from disk with zero network calls, freshly marking items against the
+    /// history, queue, and skipped items.
+    pub fn open_pending_listing(
+        &self,
+        history: &History,
+        queue: &DownloadQueue,
+        pending_id: i64,
+    ) -> Result<Option<SavedPendingListing>, PreviewError> {
+        let Some(store) = &self.pending_listings else {
+            return Ok(None);
+        };
+        let Some((mut listing, ticks)) = store.load(pending_id).map_err(preview_failed)? else {
+            return Ok(None);
+        };
+        listing::mark(
+            &mut listing,
+            |site, id| history.last_download(site, id),
+            |site, id| queue.contains(site, id),
+        )
+        .map_err(preview_failed)?;
+        let skipped = self
+            .skipped
+            .as_ref()
+            .and_then(|store| store.of(&listing.url).ok())
+            .unwrap_or_default();
+        Ok(Some(SavedPendingListing {
+            listing,
+            skipped,
+            ticks,
+        }))
+    }
+
+    /// Fetches the newest page of a Pending link's listing from the site and merges it on top of any saved older
+    /// items without losing them or the user's manual ticks.
+    pub fn refresh_pending_listing(
+        &self,
+        deps: PreviewDeps<'_>,
+        pending_id: i64,
+        text: &str,
+    ) -> Result<SavedPendingListing, PreviewError> {
+        let PreviewDeps {
+            tools,
+            history,
+            queue,
+        } = deps;
+        let link = metadata::normalize_link(text).ok_or(PreviewError::InvalidLink)?;
+        let cancel = self.begin_fetch();
+        debug_log::write(Area::Preview, format_args!("{link} refreshing listing"));
+        let found = match queue.site_wait(&link) {
+            Some(_) => Err(PreviewError::too_many_requests(String::new())),
+            None => {
+                let cookies_choice = queue.options().cookies_browser;
+                read_for_preview(tools, cookies_choice, &link, None, None, &cancel)
+            }
+        };
+        let _ = self.finish_fetch(&cancel);
+        let found = found.map_err(|error| with_site_wait(error, queue, &link))?;
+        queue.site_worked(&link);
+        let fresh = match found {
+            Found::Listing(listing) => listing,
+            Found::One(_) => return Err(listing::not_listable(&link)),
+        };
+        let (mut listing, ticks) = if let Some(store) = &self.pending_listings {
+            let (merged, ticks) = match store.load(pending_id).map_err(preview_failed)? {
+                Some((existing, ticks)) => (saved::merge_refresh(fresh, existing), ticks),
+                None => (fresh, None),
+            };
+            store
+                .save(pending_id, &merged, now_seconds())
+                .map_err(preview_failed)?;
+            (merged, ticks)
+        } else {
+            (fresh, None)
+        };
+        listing::mark(
+            &mut listing,
+            |site, id| history.last_download(site, id),
+            |site, id| queue.contains(site, id),
+        )
+        .map_err(preview_failed)?;
+        let skipped = self
+            .skipped
+            .as_ref()
+            .and_then(|store| store.of(&listing.url).ok())
+            .unwrap_or_default();
+        Ok(SavedPendingListing {
+            listing,
+            skipped,
+            ticks,
+        })
+    }
+
+    /// Saves manual picker ticks for a Pending link.
+    pub fn save_pending_ticks(
+        &self,
+        pending_id: i64,
+        ticks: &SavedTicks,
+    ) -> Result<(), PreviewError> {
+        let Some(store) = &self.pending_listings else {
+            return Ok(());
+        };
+        store.save_ticks(pending_id, ticks).map_err(preview_failed)
+    }
+
     /// Reads the items after those a listing on the preview card has (`more`): the next ones for Load More, on until
     /// enough new ones for Load New, or all the rest for Load All (`read`), handing each batch to `on_event` with its
-    /// items marked as `fetch` marks a listing's, and keeping it for the next time the listing is opened.
+    /// items marked as `fetch` marks a listing's, and keeping them on disk for Pending links (`pending_id`).
     /// Starting it stops the read before; a site that asked to slow down isn't read until its wait ends, and Load All
     /// stops once a download from the site starts such a wait (`listing::read_more`). A site that lists only so far
     /// at a time (X) is waited for instead: `on_event` is told until when, and when it reads on.
     pub fn fetch_more(
         &self,
-        tools: &ToolManager,
-        history: &History,
-        queue: &DownloadQueue,
+        deps: PreviewDeps<'_>,
         more: &ListingMore,
         read: MoreRead,
+        pending_id: Option<i64>,
         on_event: &(dyn Fn(MoreEvent) + Sync),
     ) -> Result<(), PreviewError> {
+        let PreviewDeps {
+            tools,
+            history,
+            queue,
+        } = deps;
         let link = more.link.as_str();
         let cancel = CancelToken::new();
         if let Some(previous) = lock(&self.more).replace(cancel.clone()) {
             previous.cancel();
         }
-        self.keep_shown(link);
         let site = listing::shown_site(link);
         let cookies_choice = queue.options().cookies_browser;
         let answer = match queue.site_wait(link) {
@@ -288,18 +419,16 @@ impl PreviewService {
                             |site, id| history.last_download(site, id),
                             |site, id| queue.contains(site, id),
                         )
-                        .map_err(|error| PreviewError::Failed {
-                            detail: error.to_string(),
-                        })?;
+                        .map_err(preview_failed)?;
                         let more_to_come = batch.more.is_some();
                         let new = batch
                             .items
                             .iter()
                             .filter(|item| item.last_download.is_none() && !item.in_queue)
                             .count();
-                        if let Some(saved) = &self.saved {
+                        if let (Some(store), Some(id)) = (&self.pending_listings, pending_id) {
                             // Not kept if it fails: the picker has the batch all the same.
-                            let _ = saved.add(link, &batch, now_seconds());
+                            let _ = store.add_batch(id, &batch, now_seconds());
                         }
                         on_event(MoreEvent::Items { batch });
                         match queue.site_wait(link) {
@@ -341,6 +470,7 @@ impl PreviewService {
         tools: &ToolManager,
         queue: &DownloadQueue,
         more: &ListingMore,
+        pending_id: Option<i64>,
     ) -> Result<Option<u32>, PreviewError> {
         let link = more.link.as_str();
         let cancel = CancelToken::new();
@@ -363,6 +493,9 @@ impl PreviewService {
         }
         let answer = answer.map_err(|error| with_site_wait(error, queue, link))?;
         queue.site_worked(link);
+        if let (Some(total), Some(store), Some(id)) = (answer, &self.pending_listings, pending_id) {
+            let _ = store.set_total(id, total);
+        }
         Ok(answer)
     }
 
@@ -389,53 +522,30 @@ impl PreviewService {
         }
     }
 
-    /// A listing just read with what its picker loaded before (`saved::with_saved`), which is forgotten when the two
-    /// don't meet anymore.
-    fn with_saved(&self, listing: Listing) -> Listing {
-        let (Some(saved), Some(link)) = (
-            &self.saved,
-            listing.more.as_ref().map(|more| more.link.clone()),
-        ) else {
-            return listing;
-        };
-        match saved.load(&link, now_seconds()) {
-            Ok(Some(kept)) if saved::meets(&listing, &kept) => saved::with_saved(listing, kept),
-            Ok(Some(_)) => {
-                let _ = saved.forget(&link);
-                listing
-            }
-            _ => listing,
+    fn begin_fetch(&self) -> CancelToken {
+        let cancel = CancelToken::new();
+        if let Some(previous) = lock(&self.current).replace(cancel.clone()) {
+            previous.cancel();
         }
+        self.cancel_more();
+        self.cancel_counting();
+        cancel
     }
 
-    /// A listing as its picker last had it, for a link whose site lists no more for now: without the items new since,
-    /// which the next read adds.
-    fn saved_alone(&self, link: &str) -> Option<Listing> {
-        let page = listing::listing_link(link)?.link;
-        self.saved
-            .as_ref()?
-            .load(&page, now_seconds())
-            .ok()
-            .flatten()
-    }
-
-    /// Keeps the listing the card shows, when it's the one whose page is `link`, now that its picker loads more of it.
-    fn keep_shown(&self, link: &str) {
-        let Some(saved) = &self.saved else {
-            return;
-        };
-        let shown = {
-            let mut shown = lock(&self.shown);
-            let is_shown = shown
-                .as_ref()
-                .and_then(|listing| listing.more.as_ref())
-                .is_some_and(|more| more.link == link);
-            if is_shown { shown.take() } else { None }
-        };
-        if let Some(listing) = shown {
-            // Not kept if it fails: the next time the listing opens, it starts from its newest again.
-            let _ = saved.start(link, &listing, now_seconds());
+    fn finish_fetch(&self, cancel: &CancelToken) -> bool {
+        let mut current = lock(&self.current);
+        if current.as_ref().is_some_and(|token| token.is_same(cancel)) {
+            *current = None;
+            true
+        } else {
+            false
         }
+    }
+}
+
+fn preview_failed(error: crate::history::HistoryError) -> PreviewError {
+    PreviewError::Failed {
+        detail: error.to_string(),
     }
 }
 

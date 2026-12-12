@@ -2135,3 +2135,97 @@ fn pause_everything_stops_the_clipboard_watcher_until_resumed_or_watch_clipboard
         .unwrap();
     assert!(test.links.watching());
 }
+
+#[test]
+fn saved_listings_survive_remove_undo_and_clean_up_when_picked_or_orphaned() {
+    use crate::listing::{ListedItem, Listing, ListingKind};
+
+    let test = Test::new();
+    let ch1 = "https://www.youtube.com/@first/videos";
+    let ch2 = "https://www.youtube.com/@second/videos";
+    let id1 = test.links.add_to_pick(ch1).unwrap();
+    let id2 = test.links.add_to_pick(ch2).unwrap();
+
+    let listings = PendingListings::new(Arc::clone(&test.database));
+    let sample = |url: &str, title: &str| Listing {
+        kind: ListingKind::Channel,
+        title: title.to_owned(),
+        uploader: None,
+        site_name: "youtube.com".to_owned(),
+        url: url.to_owned(),
+        thumbnail_url: None,
+        total: Some(1),
+        media_total: None,
+        pace: None,
+        newest_only: false,
+        items: vec![ListedItem {
+            video: test_video("youtube", "v1"),
+            approximate_date: None,
+            last_download: None,
+            in_queue: false,
+        }],
+        more: None,
+        also_read: Vec::new(),
+    };
+    listings
+        .save(id1, &sample(ch1, "First Channel"), 100)
+        .unwrap();
+    listings
+        .save(id2, &sample(ch2, "Second Channel"), 100)
+        .unwrap();
+
+    // Summary appears on PendingLink immediately and across restart.
+    let reopened = test.reopen();
+    assert_eq!(
+        reopened
+            .list()
+            .iter()
+            .find(|link| link.id == id1)
+            .and_then(|link| link.saved_listing.as_ref())
+            .map(|summary| summary.title.as_str()),
+        Some("First Channel")
+    );
+
+    // Removing id1 keeps its saved listing while id1 sits in Undo, and Undo brings both back.
+    test.links.remove(&[id1]).unwrap();
+    assert!(listings.load(id1).unwrap().is_some());
+    assert_eq!(test.links.restore_removed().unwrap(), 1);
+    assert!(listings.load(id1).unwrap().is_some());
+
+    // Picking id1 deletes its saved listing immediately.
+    test.links.picked(id1).unwrap();
+    assert_eq!(listings.load(id1).unwrap(), None);
+
+    // Removing id2 and restarting without Undo prunes the orphan.
+    test.links.remove(&[id2]).unwrap();
+    assert!(listings.load(id2).unwrap().is_some());
+    let after_restart = test.reopen();
+    assert!(after_restart.list().is_empty());
+    assert_eq!(listings.load(id2).unwrap(), None);
+}
+
+fn test_video(site: &str, id: &str) -> VideoInfo {
+    VideoInfo {
+        site: site.to_owned(),
+        site_name: format!("{site}.com"),
+        video_id: id.to_owned(),
+        url: format!("https://{site}.com/watch?v={id}"),
+        title: format!("Video {id}"),
+        uploader: None,
+        account: None,
+        duration_seconds: None,
+        upload_date: None,
+        thumbnail_url: None,
+        best_height: None,
+        post: None,
+        files: None,
+        post_files: Vec::new(),
+        shared_files: Vec::new(),
+        playlist: None,
+        tags: Vec::new(),
+        pixiv: None,
+        fanbox: None,
+        links: Vec::new(),
+        trackers: Vec::new(),
+    }
+}

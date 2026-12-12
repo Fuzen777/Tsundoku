@@ -809,10 +809,30 @@ function PendingRow({
   )
 }
 
-/** A link that needs picking, once its picker listed it while the app runs (`keptPickers`): the listing as it was left,
- * and "Account · pixiv.net · Newest 60 works · 12 picked" for its row and its picture's hover text. */
-function useListed(link: PendingLink): { listing: Listing; details: string } | null {
+/** A link that needs picking, once its picker listed it (persisted in SQLite as `savedListing` across restarts, or
+ * in memory via `keptPickers`): its picture, title, and "Account · pixiv.net · Newest 60 works · 12 picked". */
+function useListed(link: PendingLink): { listing: Pick<Listing, "kind" | "title" | "thumbnailUrl">; details: string } | null {
   const kept = useKeptPicker(link.state === "needsPicking" ? link.id : null)
+  if (link.savedListing) {
+    const saved = link.savedListing
+    const summary: Pick<Listing, "kind" | "title" | "thumbnailUrl" | "siteName"> = {
+      kind: saved.kind,
+      title: saved.title,
+      siteName: saved.siteName,
+      thumbnailUrl: saved.thumbnailUrl,
+    }
+    const noun = strings.picker.nouns[nounOf(summary)]
+    const picked = kept?.ticks ? kept.ticks.selection.size : saved.pickedCount
+    return {
+      listing: summary,
+      details: joinDetails([
+        strings.picker.kinds[saved.kind],
+        saved.siteName,
+        strings.picker.listed(saved.itemCount, noun, saved.newestOnly && saved.hasMore, saved.total),
+        picked !== null && strings.picker.picked(picked),
+      ]),
+    }
+  }
   const listing = kept?.listing
   if (!listing) return null
   const noun = strings.picker.nouns[nounOf(listing)]
@@ -1223,9 +1243,9 @@ function pendingFacts(link: PendingLink): SortFacts {
   return {
     id: link.id,
     addedAt: link.addedAt,
-    title: video?.title ?? link.link,
+    title: video?.title ?? link.savedListing?.title ?? link.link,
     uploader: video?.uploader ?? null,
-    site: video?.siteName ?? null,
+    site: video?.siteName ?? link.savedListing?.siteName ?? null,
   }
 }
 

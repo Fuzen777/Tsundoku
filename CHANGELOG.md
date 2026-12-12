@@ -2,6 +2,17 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.110 · 2026-12-12
+
+### Added
+
+- **Persistent Pending Listings & Manual Ticks (TSUN-033)**: Pending channel, playlist and account listings (from page 1 and full playlists through **Load More**, **Load 50 New** and **Load All**) along with manual ticked/discarded selections are now saved in SQLite without auto-pruning while the link sits in Pending. Pending rows show their picture, title, item count and picked count immediately after restarting, and **Pick What to Download** reopens instantly from disk with refreshed **Downloaded**, **In Downloads** and **Skipped** marks.
+- **Manual Refresh & Skip All in Listing Picker**: added a **Refresh** button in the picker header to fetch newer items from the site and merge them on top without losing older saved posts or manual ticks, and a **Skip All** button beside disabled **Download** when 0 items are ticked across the whole list to record unticked new items as skipped and clear the link from Pending.
+
+### Changed
+
+- **Download and Load More Keeps Link in Pending**: paging through a listing with **Download and Load More** now keeps the link in Pending until finished with **Download**, **Skip All**, **Watch** or **Remove** (preserving saved lists during **Remove**'s **Undo** window and pruning orphaned lists automatically).
+
 ## 0.2.109 · 2026-12-12
 
 ### Added

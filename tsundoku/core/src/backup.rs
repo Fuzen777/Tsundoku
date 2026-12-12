@@ -171,6 +171,7 @@ fn copy_history(database: &Database, copy: &Path) -> Result<i64, BackupError> {
     // What listings' pickers loaded (`listing::saved`) is this PC's too, and can be listed again.
     copy.execute_batch(
         "DELETE FROM queue_items; DELETE FROM pending_links; DELETE FROM torrents;
+         DELETE FROM pending_listing_items; DELETE FROM pending_listings;
          DELETE FROM saved_listing_items; DELETE FROM saved_listings; VACUUM;",
     )
     .map_err(write_error)?;
@@ -625,6 +626,13 @@ mod tests {
         let test = TestData::new();
         test.add_video("first");
         test.add_queue_item("waiting");
+        test.database
+            .lock()
+            .execute_batch(
+                "INSERT INTO pending_listings (pending_id, listing, item_count, saved_at) VALUES (1, '{}', 1, 1);
+                 INSERT INTO pending_listing_items (pending_id, site, video_id, item) VALUES (1, 'youtube', 'a', '{}');",
+            )
+            .unwrap();
         test.settings
             .update(|settings| {
                 settings.tools.set(
@@ -669,6 +677,8 @@ mod tests {
         };
         assert_eq!(count("videos"), 1);
         assert_eq!(count("queue_items"), 0);
+        assert_eq!(count("pending_listings"), 0);
+        assert_eq!(count("pending_listing_items"), 0);
         assert!(
             !test.folder.path().join("Tsundoku Backup.zip.tmp").exists(),
             "the temporary file is gone"

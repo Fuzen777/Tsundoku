@@ -1203,7 +1203,6 @@ export const strings = {
         ? `Marks the ${discarded.toLocaleString()} unticked ${discarded === 1 ? noun[0] : noun[1]} as skipped and removes this link from Pending.`
         : "Removes this link from Pending.",
     refresh: "Refresh",
-    refreshHint: "Checks the site for newer items and adds them without losing what's already listed.",
     refreshing: "Refreshing…",
     /** The tabs beside Hide Downloaded: what will download, and what won't, with how many of each. */
     tab: "Show",

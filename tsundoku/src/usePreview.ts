@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { cancelPreview, fetchPreview, listingKind } from "./api"
+import { cancelPreview, fetchPreview, listingKind, openPendingListing } from "./api"
 import type { ItemKey } from "./bindings/ItemKey"
 import type { LinkPreview } from "./bindings/LinkPreview"
 import type { Listing } from "./bindings/Listing"
 import type { ListingKind } from "./bindings/ListingKind"
+import type { SavedTicks } from "./bindings/SavedTicks"
 import { isCancelled, needsPassword } from "./errors"
 
 export type PreviewState =
@@ -11,7 +12,7 @@ export type PreviewState =
   /** `listing` is what the link is when its address says so (a channel, playlist or account), for the waiting text. */
   | { stage: "loading"; link: string; listing: ListingKind | null }
   /** `password` is the one typed that opened the link, which its download takes too. */
-  | { stage: "ready"; preview: LinkPreview; password: string | null }
+  | { stage: "ready"; preview: LinkPreview; password: string | null; savedTicks?: SavedTicks | null }
   /** For a link that needs a password: `unlocking` while a typed one is tried, and `tries` counts the wrong ones. */
   | { stage: "failed"; link: string; error: unknown; unlocking: boolean; tries: number }
 
@@ -23,7 +24,7 @@ export function usePreview() {
   const [state, setState] = useState<PreviewState>({ stage: "idle" })
   const latestRequest = useRef(0)
 
-  const show = useCallback(async (link: string, password: string | null = null) => {
+  const show = useCallback(async (link: string, password: string | null = null, pendingId: number | null = null) => {
     latestRequest.current += 1
     const request = latestRequest.current
     setState({ stage: "loading", link, listing: null })
@@ -37,12 +38,36 @@ export function usePreview() {
         // Only the waiting text would have said more.
       })
     try {
-      const preview = await fetchPreview(link, password)
-      if (request === latestRequest.current) setState({ stage: "ready", preview, password })
+      const preview = await fetchPreview(link, password, pendingId)
+      if (request === latestRequest.current) setState({ stage: "ready", preview, password, savedTicks: null })
     } catch (error) {
       if (request !== latestRequest.current) return
       setState(isCancelled(error) ? { stage: "idle" } : { stage: "failed", link, error, unlocking: false, tries: 0 })
     }
+  }, [])
+
+  /** Opens a Pending link's saved listing from disk without flashing the loading state. Returns `true` if opened
+   * or superseded by a newer request, `false` when nothing is saved yet so the caller can fall back to fetching. */
+  const openPending = useCallback(async (id: number): Promise<boolean> => {
+    latestRequest.current += 1
+    const request = latestRequest.current
+    void cancelPreview()
+    try {
+      const saved = await openPendingListing(id)
+      if (request !== latestRequest.current) return true
+      if (saved) {
+        setState({
+          stage: "ready",
+          preview: { kind: "listing", listing: saved.listing, skipped: saved.skipped },
+          password: null,
+          savedTicks: saved.ticks,
+        })
+        return true
+      }
+    } catch {
+      if (request !== latestRequest.current) return true
+    }
+    return false
   }, [])
 
   /** Unlock, for a link that needs a password: reads it again with `password`, keeping the card's field while it's
@@ -80,7 +105,7 @@ export function usePreview() {
     setState({ stage: "idle" })
   }, [])
 
-  return { state, show, showListing, unlock, close }
+  return { state, show, openPending, showListing, unlock, close }
 }
 
 /** What was dropped on the window: its text (a link, several, or text holding them) and its files, either of which

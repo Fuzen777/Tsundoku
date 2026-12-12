@@ -4,16 +4,18 @@
 //! at a time (`x_media`). The preview card reads the listing's newest items as always, then adds what was kept
 //! (`with_saved`), unless the two don't meet anymore (`meets`). Kept for `KEEP_FOR` after the last load.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use super::{ListedItem, Listing, ListingKind, ListingMore, ListingPace, MoreItems};
 use crate::database::Database;
 use crate::history::HistoryError;
 use crate::metadata::VideoInfo;
+use crate::watched::ItemKey;
 
 /// How long what a picker loaded is kept after its last load, in seconds: 30 days.
 const KEEP_FOR: i64 = 30 * 24 * 60 * 60;
@@ -31,6 +33,57 @@ struct Header {
     media_total: Option<u32>,
     pace: Option<ListingPace>,
     newest_only: bool,
+}
+
+impl From<&Listing> for Header {
+    fn from(listing: &Listing) -> Self {
+        Self {
+            kind: listing.kind,
+            title: listing.title.clone(),
+            uploader: listing.uploader.clone(),
+            site_name: listing.site_name.clone(),
+            url: listing.url.clone(),
+            thumbnail_url: listing.thumbnail_url.clone(),
+            media_total: listing.media_total,
+            pace: listing.pace,
+            newest_only: listing.newest_only,
+        }
+    }
+}
+
+/// Lightweight summary of a listing saved for a link waiting in Pending (`PendingLink.saved_listing`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PendingListingSummary {
+    pub kind: ListingKind,
+    pub title: String,
+    pub site_name: String,
+    pub thumbnail_url: Option<String>,
+    pub item_count: u32,
+    pub newest_only: bool,
+    pub has_more: bool,
+    pub total: Option<u32>,
+    pub picked_count: Option<u32>,
+}
+
+/// Manual tick state of a Pending link's listing picker, stored in `pending_listings.ticks`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SavedTicks {
+    pub listed: Vec<ItemKey>,
+    pub selected: Vec<ItemKey>,
+}
+
+/// A Pending link's saved listing loaded from disk, freshly marked against History and Downloads.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SavedPendingListing {
+    pub listing: Listing,
+    pub skipped: Vec<ItemKey>,
+    pub ticks: Option<SavedTicks>,
 }
 
 /// One item as it's kept: what the history and the queue have of it is asked again each time.
@@ -69,17 +122,7 @@ impl SavedListings {
     /// Keeps a listing as the preview card shows it, before its picker loads more of it: what it is, its items, and
     /// where its next ones start. Items kept before stay.
     pub fn start(&self, link: &str, listing: &Listing, now: i64) -> Result<(), HistoryError> {
-        let header = Header {
-            kind: listing.kind,
-            title: listing.title.clone(),
-            uploader: listing.uploader.clone(),
-            site_name: listing.site_name.clone(),
-            url: listing.url.clone(),
-            thumbnail_url: listing.thumbnail_url.clone(),
-            media_total: listing.media_total,
-            pace: listing.pace,
-            newest_only: listing.newest_only,
-        };
+        let header = Header::from(listing);
         let mut connection = self.database.lock();
         let transaction = connection.transaction()?;
         transaction.execute(
@@ -155,46 +198,418 @@ impl SavedListings {
         }
         let mut statement = connection
             .prepare("SELECT item FROM saved_listing_items WHERE link = ?1 ORDER BY id")?;
-        let items = statement
-            .query_map([link], |row| row.get::<_, String>(0))?
-            .filter_map(|item| match item {
-                Ok(item) => serde_json::from_str::<SavedItem>(&item).ok().map(Ok),
-                Err(error) => Some(Err(error)),
-            })
-            .map(|item| {
-                item.map(|item| ListedItem {
-                    video: item.video,
-                    approximate_date: item.approximate_date,
-                    last_download: None,
-                    in_queue: false,
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut items: Vec<ListedItem> = items;
-        if header.kind == ListingKind::Account {
-            super::sort_newest_first(&mut items);
-        }
-        Ok(Some(Listing {
-            kind: header.kind,
-            title: header.title,
-            uploader: header.uploader,
-            site_name: header.site_name,
-            url: header.url,
-            thumbnail_url: header.thumbnail_url,
-            total,
-            media_total: header.media_total,
-            pace: header.pace,
-            newest_only: header.newest_only,
-            items,
-            more,
-            also_read: Vec::new(),
-        }))
+        let items = read_saved_items(&mut statement, [link], header.kind)?;
+        Ok(Some(listing_from_parts(header, items, more, total)))
     }
 
     /// Forgets what was kept for a listing.
     pub fn forget(&self, link: &str) -> Result<(), HistoryError> {
         forget(&self.database.lock(), link)
     }
+}
+
+/// Listings saved for links waiting in Pending (`pending_listings`, `pending_listing_items`): kept in full from page 1
+/// onward, never auto-pruned while in Pending, and deleted once the link is processed or permanently removed.
+pub struct PendingListings {
+    database: Arc<Database>,
+}
+
+impl std::fmt::Debug for PendingListings {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PendingListings")
+            .finish_non_exhaustive()
+    }
+}
+
+impl PendingListings {
+    pub fn new(database: Arc<Database>) -> Self {
+        Self { database }
+    }
+
+    /// Saves a Pending link's listing from page 1 (or replaces it on Refresh, preserving any existing manual ticks).
+    pub fn save(&self, pending_id: i64, listing: &Listing, now: i64) -> Result<(), HistoryError> {
+        let header = Header::from(listing);
+        let mut connection = self.database.lock();
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO pending_listings (pending_id, listing, more, total, item_count, saved_at)
+             VALUES (?1, ?2, ?3, ?4, 0, ?5)
+             ON CONFLICT (pending_id) DO UPDATE SET
+                 listing = excluded.listing,
+                 more = excluded.more,
+                 total = excluded.total,
+                 saved_at = excluded.saved_at",
+            params![
+                pending_id,
+                json(&header)?,
+                listing.more.as_ref().map(json).transpose()?,
+                listing.total,
+                now
+            ],
+        )?;
+        transaction.execute(
+            "DELETE FROM pending_listing_items WHERE pending_id = ?1",
+            [pending_id],
+        )?;
+        add_pending_items(&transaction, pending_id, &listing.items)?;
+        update_item_count(&transaction, pending_id)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Appends a batch loaded by Load More / Load New / Load All to a saved Pending listing.
+    pub fn add_batch(
+        &self,
+        pending_id: i64,
+        batch: &MoreItems,
+        now: i64,
+    ) -> Result<(), HistoryError> {
+        let mut connection = self.database.lock();
+        let transaction = connection.transaction()?;
+        let kept = transaction.execute(
+            "UPDATE pending_listings SET more = ?2, total = coalesce(?3, total), saved_at = ?4 WHERE pending_id = ?1",
+            params![
+                pending_id,
+                batch.more.as_ref().map(json).transpose()?,
+                batch.total,
+                now
+            ],
+        )?;
+        if kept > 0 {
+            add_pending_items(&transaction, pending_id, &batch.items)?;
+            update_item_count(&transaction, pending_id)?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Saves a channel's total once `count_more` discovers it.
+    pub fn set_total(&self, pending_id: i64, total: u32) -> Result<(), HistoryError> {
+        self.database.lock().execute(
+            "UPDATE pending_listings SET total = coalesce(total, ?2) WHERE pending_id = ?1",
+            params![pending_id, total],
+        )?;
+        Ok(())
+    }
+
+    /// Saves manual picker ticks and updates `picked_count` for the Pending row summary.
+    pub fn save_ticks(&self, pending_id: i64, ticks: &SavedTicks) -> Result<(), HistoryError> {
+        let picked_count = i64::try_from(ticks.selected.len()).unwrap_or(i64::MAX);
+        self.database.lock().execute(
+            "UPDATE pending_listings SET ticks = ?2, picked_count = ?3 WHERE pending_id = ?1",
+            params![pending_id, json(ticks)?, picked_count],
+        )?;
+        Ok(())
+    }
+
+    /// Loads a saved Pending listing and its manual ticks without expiration.
+    pub fn load(
+        &self,
+        pending_id: i64,
+    ) -> Result<Option<(Listing, Option<SavedTicks>)>, HistoryError> {
+        let connection = self.database.lock();
+        let row = connection
+            .query_row(
+                "SELECT listing, more, total, ticks FROM pending_listings WHERE pending_id = ?1",
+                [pending_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<u32>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((header, more, total, ticks)) = row else {
+            return Ok(None);
+        };
+        let header = serde_json::from_str::<Header>(&header).ok();
+        let more = more.map(|more| serde_json::from_str::<ListingMore>(&more));
+        let (Some(header), Ok(more)) = (header, more.transpose()) else {
+            forget_pending(&connection, pending_id)?;
+            return Ok(None);
+        };
+        let ticks = ticks.and_then(|raw| serde_json::from_str::<SavedTicks>(&raw).ok());
+        let mut statement = connection
+            .prepare("SELECT item FROM pending_listing_items WHERE pending_id = ?1 ORDER BY id")?;
+        let items = read_saved_items(&mut statement, [pending_id], header.kind)?;
+        Ok(Some((
+            listing_from_parts(header, items, more, total),
+            ticks,
+        )))
+    }
+
+    /// Lightweight summaries for every saved Pending listing, keyed by `pending_id`.
+    pub fn summaries(&self) -> Result<HashMap<i64, PendingListingSummary>, HistoryError> {
+        let connection = self.database.lock();
+        let mut statement = connection.prepare(
+            "SELECT pending_id, listing, more IS NOT NULL, total, item_count, picked_count
+             FROM pending_listings",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, bool>(2)?,
+                row.get::<_, Option<u32>>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, Option<i64>>(5)?,
+            ))
+        })?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (pending_id, header_json, has_more, total, item_count, picked_count) = row?;
+            let Ok(header) = serde_json::from_str::<Header>(&header_json) else {
+                continue;
+            };
+            out.insert(
+                pending_id,
+                PendingListingSummary {
+                    kind: header.kind,
+                    title: header.title,
+                    site_name: header.site_name,
+                    thumbnail_url: header.thumbnail_url,
+                    item_count: u32::try_from(item_count.max(0)).unwrap_or(u32::MAX),
+                    newest_only: header.newest_only,
+                    has_more,
+                    total,
+                    picked_count: picked_count.and_then(|count| u32::try_from(count).ok()),
+                },
+            );
+        }
+        Ok(out)
+    }
+
+    pub fn forget(&self, pending_id: i64) -> Result<(), HistoryError> {
+        forget_pending(&self.database.lock(), pending_id)
+    }
+
+    pub fn forget_many(&self, pending_ids: &[i64]) -> Result<(), HistoryError> {
+        if pending_ids.is_empty() {
+            return Ok(());
+        }
+        let mut connection = self.database.lock();
+        let transaction = connection.transaction()?;
+        for &pending_id in pending_ids {
+            forget_pending(&transaction, pending_id)?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Removes saved listings whose Pending link is gone (for example removed before quitting without Undo).
+    pub fn prune_orphans(&self) -> Result<(), HistoryError> {
+        self.database.lock().execute(
+            "DELETE FROM pending_listings WHERE pending_id NOT IN (SELECT id FROM pending_links)",
+            [],
+        )?;
+        Ok(())
+    }
+
+    /// Migrates any legacy `saved_listings` entries matching currently-waiting Pending links, then clears the old
+    /// 30-day cache tables so processed or removed links never linger.
+    pub fn adopt_legacy(&self, entries: &[(i64, &str)], now: i64) -> Result<(), HistoryError> {
+        let mut connection = self.database.lock();
+        let transaction = connection.transaction()?;
+        for &(pending_id, raw_link) in entries {
+            let already_saved = transaction
+                .query_row(
+                    "SELECT 1 FROM pending_listings WHERE pending_id = ?1",
+                    [pending_id],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if already_saved {
+                continue;
+            }
+            let mut candidates = Vec::new();
+            if let Some(listing) = super::listing_link(raw_link) {
+                candidates.push(listing.link);
+            }
+            if !candidates.iter().any(|candidate| candidate == raw_link) {
+                candidates.push(raw_link.to_owned());
+            }
+            for candidate in candidates {
+                let row = transaction
+                    .query_row(
+                        "SELECT listing, more, total, saved_at FROM saved_listings WHERE link = ?1",
+                        [&candidate],
+                        |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, Option<String>>(1)?,
+                                row.get::<_, Option<u32>>(2)?,
+                                row.get::<_, i64>(3)?,
+                            ))
+                        },
+                    )
+                    .optional()?;
+                let Some((header_json, more_json, total, saved_at)) = row else {
+                    continue;
+                };
+                let Ok(header) = serde_json::from_str::<Header>(&header_json) else {
+                    continue;
+                };
+                let more = more_json
+                    .as_deref()
+                    .map(serde_json::from_str::<ListingMore>)
+                    .transpose();
+                let Ok(more) = more else {
+                    continue;
+                };
+                let mut statement = transaction
+                    .prepare("SELECT item FROM saved_listing_items WHERE link = ?1 ORDER BY id")?;
+                let items = read_saved_items(&mut statement, [&candidate], header.kind)?;
+                drop(statement);
+                transaction.execute(
+                    "INSERT INTO pending_listings (pending_id, listing, more, total, item_count, saved_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        pending_id,
+                        json(&header)?,
+                        more.as_ref().map(json).transpose()?,
+                        total,
+                        i64::try_from(items.len()).unwrap_or(i64::MAX),
+                        if saved_at > 0 { saved_at } else { now },
+                    ],
+                )?;
+                add_pending_items(&transaction, pending_id, &items)?;
+                update_item_count(&transaction, pending_id)?;
+                break;
+            }
+        }
+        transaction.execute("DELETE FROM saved_listings", [])?;
+        transaction.commit()?;
+        Ok(())
+    }
+}
+
+fn listing_from_parts(
+    header: Header,
+    items: Vec<ListedItem>,
+    more: Option<ListingMore>,
+    total: Option<u32>,
+) -> Listing {
+    Listing {
+        kind: header.kind,
+        title: header.title,
+        uploader: header.uploader,
+        site_name: header.site_name,
+        url: header.url,
+        thumbnail_url: header.thumbnail_url,
+        total,
+        media_total: header.media_total,
+        pace: header.pace,
+        newest_only: header.newest_only,
+        items,
+        more,
+        also_read: Vec::new(),
+    }
+}
+
+fn read_saved_items<P: rusqlite::Params>(
+    statement: &mut rusqlite::Statement<'_>,
+    params: P,
+    kind: ListingKind,
+) -> Result<Vec<ListedItem>, HistoryError> {
+    let mut items = statement
+        .query_map(params, |row| row.get::<_, String>(0))?
+        .filter_map(|item| match item {
+            Ok(item) => serde_json::from_str::<SavedItem>(&item).ok().map(Ok),
+            Err(error) => Some(Err(error)),
+        })
+        .map(|item| {
+            item.map(|item| ListedItem {
+                video: item.video,
+                approximate_date: item.approximate_date,
+                last_download: None,
+                in_queue: false,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if kind == ListingKind::Account {
+        super::sort_newest_first(&mut items);
+    }
+    Ok(items)
+}
+
+fn forget_pending(connection: &Connection, pending_id: i64) -> Result<(), HistoryError> {
+    connection.execute(
+        "DELETE FROM pending_listings WHERE pending_id = ?1",
+        [pending_id],
+    )?;
+    Ok(())
+}
+
+fn add_pending_items(
+    connection: &Connection,
+    pending_id: i64,
+    items: &[ListedItem],
+) -> Result<(), HistoryError> {
+    let mut insert = connection.prepare(
+        "INSERT OR IGNORE INTO pending_listing_items (pending_id, site, video_id, item)
+         VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for item in items {
+        let saved = SavedItem {
+            video: item.video.clone(),
+            approximate_date: item.approximate_date.clone(),
+        };
+        insert.execute(params![
+            pending_id,
+            item.video.site,
+            item.video.video_id,
+            json(&saved)?
+        ])?;
+    }
+    Ok(())
+}
+
+fn update_item_count(connection: &Connection, pending_id: i64) -> Result<(), HistoryError> {
+    connection.execute(
+        "UPDATE pending_listings
+         SET item_count = (SELECT count(*) FROM pending_listing_items WHERE pending_id = ?1)
+         WHERE pending_id = ?1",
+        [pending_id],
+    )?;
+    Ok(())
+}
+
+/// Merges a freshly fetched newest page (`fresh`) on top of a saved Pending listing (`saved`) without ever dropping
+/// older saved items. Overlapping items take `fresh`'s updated metadata; when there is no gap (`meets`), the resume
+/// cursor stays at `saved.more`, and when there is a gap (`!meets`), `more` moves to `fresh.more` so Load More can
+/// bridge the gap while keeping older saved items below.
+pub fn merge_refresh(mut fresh: Listing, saved: Listing) -> Listing {
+    let overlap = meets(&fresh, &saved);
+    let fresh_more = fresh.more.clone();
+    let fresh_total = fresh.total;
+    let older: Vec<ListedItem> = {
+        let listed: HashSet<_> = fresh.items.iter().map(key).collect();
+        saved
+            .items
+            .into_iter()
+            .filter(|item| !listed.contains(&key(item)))
+            .collect()
+    };
+    fresh.items.extend(older);
+    if fresh.kind == ListingKind::Account {
+        super::sort_newest_first(&mut fresh.items);
+    }
+    if fresh_more.is_none() {
+        fresh.more = None;
+        fresh.total = fresh_total.or_else(|| Some(super::count_of(fresh.items.len())));
+    } else if overlap {
+        fresh.more = saved.more;
+        fresh.total = fresh_total.or(saved.total);
+    } else {
+        fresh.more = fresh_more;
+        fresh.total = fresh_total.or(saved.total);
+    }
+    fresh
 }
 
 fn forget(connection: &Connection, link: &str) -> Result<(), HistoryError> {
@@ -512,5 +927,189 @@ mod tests {
             ["b", "a", "c"],
             "as listed, whatever their dates"
         );
+    }
+
+    fn pending_store() -> (Arc<Database>, PendingListings) {
+        let database = Arc::new(Database::open_in_memory().unwrap());
+        let store = PendingListings::new(Arc::clone(&database));
+        (database, store)
+    }
+
+    fn item_key(id: &str) -> ItemKey {
+        ItemKey {
+            site: "twitter".to_owned(),
+            video_id: id.to_owned(),
+        }
+    }
+
+    #[test]
+    fn pending_listings_save_page_one_and_whole_listings_and_never_auto_prune() {
+        let (database, store) = pending_store();
+        let partial = listing(
+            vec![item("9", "2026-11-09"), item("8", "2026-11-08")],
+            Some(more(2)),
+        );
+        store.save(1, &partial, NOW).unwrap();
+
+        let mut whole = listing(vec![item("1", "2026-11-01")], None);
+        whole.kind = ListingKind::Playlist;
+        whole.newest_only = false;
+        whole.total = Some(1);
+        store.save(2, &whole, NOW - 100 * 24 * 60 * 60).unwrap();
+
+        // Reopening a fresh PendingListings handle 100+ days later keeps everything.
+        let reopened = PendingListings::new(Arc::clone(&database));
+        let (loaded_partial, ticks) = reopened.load(1).unwrap().unwrap();
+        assert_eq!(loaded_partial, partial);
+        assert_eq!(ticks, None);
+        let (loaded_whole, _) = reopened.load(2).unwrap().unwrap();
+        assert_eq!(loaded_whole, whole);
+    }
+
+    #[test]
+    fn pending_listings_add_batches_set_total_and_persist_ticks() {
+        let (_database, store) = pending_store();
+        let mut shown = listing(
+            vec![item("9", "2026-11-09"), item("8", "2026-11-08")],
+            Some(more(2)),
+        );
+        shown.kind = ListingKind::Channel;
+        shown.total = None;
+        store.save(5, &shown, NOW).unwrap();
+        store.set_total(5, 42).unwrap();
+
+        let batch = MoreItems {
+            items: vec![item("8", "2026-11-08"), item("7", "2026-11-07")],
+            more: Some(more(3)),
+            total: None,
+        };
+        store.add_batch(5, &batch, NOW + 30).unwrap();
+
+        let ticks = SavedTicks {
+            listed: vec![item_key("9"), item_key("8"), item_key("7")],
+            selected: vec![item_key("9"), item_key("7")],
+        };
+        store.save_ticks(5, &ticks).unwrap();
+
+        let (loaded, loaded_ticks) = store.load(5).unwrap().unwrap();
+        assert_eq!(ids(&loaded), ["9", "8", "7"]);
+        assert_eq!(loaded.total, Some(42));
+        assert_eq!(loaded.more, Some(more(3)));
+        assert_eq!(loaded_ticks, Some(ticks));
+
+        let summaries = store.summaries().unwrap();
+        let summary = summaries.get(&5).unwrap();
+        assert_eq!(summary.item_count, 3);
+        assert_eq!(summary.picked_count, Some(2));
+        assert_eq!(summary.total, Some(42));
+        assert!(summary.has_more);
+    }
+
+    #[test]
+    fn merge_refresh_keeps_older_items_and_updates_metadata() {
+        let mut updated = item("9", "2026-11-09");
+        updated.video.title = "Updated Title 9".to_owned();
+        let fresh = listing(vec![item("10", "2026-11-10"), updated], Some(more(2)));
+        let saved = listing(
+            vec![
+                item("9", "2026-11-09"),
+                item("8", "2026-11-08"),
+                item("7", "2026-11-07"),
+            ],
+            Some(more(3)),
+        );
+        let merged = merge_refresh(fresh, saved);
+        assert_eq!(ids(&merged), ["10", "9", "8", "7"]);
+        assert_eq!(merged.items[1].video.title, "Updated Title 9");
+        assert_eq!(merged.more, Some(more(3)), "no gap keeps saved cursor");
+
+        // Gap (>50 new posts): keep older saved items AND move cursor to fresh.more to bridge the gap.
+        let fresh_gap = listing(vec![item("20", "2026-11-20")], Some(more(1)));
+        let saved_old = listing(vec![item("9", "2026-11-09")], Some(more(4)));
+        let bridged = merge_refresh(fresh_gap, saved_old);
+        assert_eq!(ids(&bridged), ["20", "9"]);
+        assert_eq!(bridged.more, Some(more(1)));
+
+        // Channel refresh keeps fresh order before older saved items.
+        let mut ch_fresh = listing(
+            vec![item("new", "2026-11-10"), item("a", "2026-11-01")],
+            Some(more(2)),
+        );
+        ch_fresh.kind = ListingKind::Channel;
+        let mut ch_saved = listing(
+            vec![item("a", "2026-11-01"), item("old", "2026-11-05")],
+            Some(more(3)),
+        );
+        ch_saved.kind = ListingKind::Channel;
+        let ch_merged = merge_refresh(ch_fresh, ch_saved);
+        assert_eq!(ids(&ch_merged), ["new", "a", "old"]);
+    }
+
+    #[test]
+    fn pending_listings_save_preserves_ticks_across_refresh() {
+        let (_database, store) = pending_store();
+        let initial = listing(vec![item("9", "2026-11-09")], Some(more(1)));
+        store.save(1, &initial, NOW).unwrap();
+        let ticks = SavedTicks {
+            listed: vec![item_key("9")],
+            selected: vec![item_key("9")],
+        };
+        store.save_ticks(1, &ticks).unwrap();
+
+        let refreshed = listing(
+            vec![item("10", "2026-11-10"), item("9", "2026-11-09")],
+            Some(more(2)),
+        );
+        store.save(1, &refreshed, NOW + 60).unwrap();
+
+        let (loaded, loaded_ticks) = store.load(1).unwrap().unwrap();
+        assert_eq!(ids(&loaded), ["10", "9"]);
+        assert_eq!(loaded_ticks, Some(ticks));
+        assert_eq!(
+            store.summaries().unwrap().get(&1).unwrap().picked_count,
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn pending_listings_prune_orphans_and_adopt_legacy() {
+        let database = Arc::new(Database::open_in_memory().unwrap());
+        {
+            let connection = database.lock();
+            connection
+                .execute(
+                    "INSERT INTO pending_links (id, link, state, start_when_read, added_at, caught)
+                     VALUES (10, 'https://x.com/someone', 'pick', 0, 100, 0)",
+                    [],
+                )
+                .unwrap();
+        }
+        let legacy = SavedListings::new(Arc::clone(&database), NOW);
+        let shown = listing(
+            vec![item("9", "2026-11-09"), item("8", "2026-11-08")],
+            Some(more(2)),
+        );
+        legacy.start(LINK, &shown, NOW - 90 * 24 * 60 * 60).unwrap();
+        legacy
+            .start("https://x.com/other/media", &shown, NOW)
+            .unwrap();
+
+        let store = PendingListings::new(Arc::clone(&database));
+        store
+            .adopt_legacy(&[(10, "https://x.com/someone")], NOW)
+            .unwrap();
+        // Save an orphan row (pending_id 99 not in pending_links) and verify prune_orphans drops only 99.
+        store.save(99, &shown, NOW).unwrap();
+        store.prune_orphans().unwrap();
+
+        assert!(store.load(10).unwrap().is_some());
+        assert_eq!(ids(&store.load(10).unwrap().unwrap().0), ["9", "8"]);
+        assert_eq!(store.load(99).unwrap(), None);
+
+        let legacy_left: i64 = database
+            .lock()
+            .query_row("SELECT count(*) FROM saved_listings", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(legacy_left, 0);
     }
 }
