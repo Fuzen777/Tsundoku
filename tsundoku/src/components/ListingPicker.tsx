@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import {
   ChevronDown,
@@ -11,7 +11,6 @@ import {
   Minimize2,
   Play,
   RefreshCw,
-  Undo2,
   X,
 } from "lucide-react"
 import {
@@ -44,7 +43,6 @@ import {
 import { useTimeLeft } from "../holds"
 import {
   firstNewSince,
-  cannotTick,
   discardedKeys,
   fromSavedTicks,
   isKnown,
@@ -77,9 +75,9 @@ import {
   withSkipped,
   withTicks,
   type MediaCount,
-  type TickChange,
   type PickedPreset,
 } from "../listingPicker"
+import { tabSelectAllState } from "../pickerTabs"
 import { useCopyLink } from "../copyLink"
 import { usePickerLayout, usePresets, useRulePresets } from "../queries"
 import { scrollWithin } from "../scrollWithin"
@@ -90,10 +88,9 @@ import { Button } from "./Button"
 import { ContextMenu } from "./ContextMenu"
 import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
-import { ItemTypeFilter } from "./ItemTypeFilter"
 import { MediaTiles, TileLabel, type MediaTile } from "./MediaTiles"
-import { PickerViewControls } from "./PickerViewControls"
-import { SegmentedControl, ToggleButton } from "./SegmentedControl"
+import { PickerToolbar } from "./PickerToolbar"
+import { SegmentedControl } from "./SegmentedControl"
 import { SiteIcon } from "./SiteIcon"
 import { StatusMessage } from "./StatusMessage"
 import { classes } from "./styles"
@@ -268,8 +265,6 @@ export function ListingPicker({
   const shown = types.shown
   const hidden = items.length - shown.length
   const picked = selectedItems(shown, selection)
-  const selectable = shown.filter((item) => !cannotTick(item)).length
-  const allSelected = selectable > 0 && picked.length === selectable
   const hasVideos = shown.some(takesPreset)
   const placeOf = new Map(items.map((item, index) => [itemKey(item), index]))
   const presetFor = (item: ListedItem): PickedPreset | null => {
@@ -285,6 +280,7 @@ export function ListingPicker({
   const allDiscarded = discardedKeys(items)
   const { ticked: toDownload, leftOut } = splitByTicks(shown, selection)
   const tabItems = tab === "selected" ? toDownload : leftOut
+  const selectAll = tabSelectAllState(tabItems, (item) => selection.has(itemKey(item)))
   const titleOf = new Map(items.map((item) => [itemKey(item), item.video.title]))
 
   /** Ticks or unticks an item: it moves to Selected, or to Discarded, at once. */
@@ -496,35 +492,31 @@ export function ListingPicker({
         <p className="text-fg-secondary">{strings.picker.empty}</p>
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-            <div className="flex items-center gap-2">
-              <label className="flex items-center gap-2 text-fg-secondary">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-accent"
-                  aria-label={strings.picker.selectAll}
-                  data-tooltip={strings.picker.selectAll}
-                  checked={allSelected}
-                  ref={(box) => {
-                    if (box) box.indeterminate = picked.length > 0 && !allSelected
-                  }}
-                  disabled={isAdding || selectable === 0}
-                  onChange={(event) => {
-                    const ticked = event.target.checked
-                    setSelection((current) => selectEvery(current, shown, ticked))
-                  }}
-                />
-                <span className="whitespace-nowrap tabular-nums">
-                  {joinDetails([
-                    strings.picker.shownCount(shown.length, noun),
-                    hidden > 0 && strings.picker.hidden(hidden),
-                  ])}
-                </span>
-              </label>
-              <UndoButton change={lastChange} titleOf={titleOf} disabled={isAdding} onUndo={() => setPicker(undone)} />
-            </div>
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <ItemTypeFilter counts={types.counts} value={types.type} onChange={types.choose} disabled={isAdding} />
+          <PickerToolbar
+            selectAll={{
+              label: strings.picker.selectAllTab[tab],
+              checked: selectAll.allSelected,
+              indeterminate: selectAll.indeterminate,
+              disabled: isAdding || selectAll.selectable.length === 0,
+              onChange: (ticked) => setSelection((current) => selectEvery(current, tabItems, ticked)),
+            }}
+            count={joinDetails([
+              strings.picker.shownCount(shown.length, noun),
+              hidden > 0 && strings.picker.hidden(hidden),
+            ])}
+            undo={{
+              change: lastChange,
+              titleOf,
+              disabled: isAdding,
+              onUndo: () => setPicker(undone),
+            }}
+            typeFilter={{
+              counts: types.counts,
+              value: types.type,
+              onChange: types.choose,
+              disabled: isAdding,
+            }}
+            tabs={
               <SegmentedControl<PickerTab>
                 label={strings.picker.tab}
                 options={[
@@ -542,20 +534,21 @@ export function ListingPicker({
                 value={tab}
                 onChange={setTab}
               />
-              <ToggleButton
-                label={strings.picker.hideDownloaded}
-                hint={strings.picker.hideDownloadedHint}
-                pressed={layout.hideDownloaded}
-                onChange={(hideDownloaded) => changeLayout((latest) => ({ ...latest, hideDownloaded }))}
-              />
-              <PickerViewControls layout={layout} onChange={changeLayout} />
+            }
+            hideDownloaded={{
+              pressed: layout.hideDownloaded,
+              onChange: (hideDownloaded) => changeLayout((latest) => ({ ...latest, hideDownloaded })),
+            }}
+            layout={layout}
+            onLayoutChange={changeLayout}
+            trailing={
               <IconButton
                 label={fullPage ? strings.picker.exitFullPage : strings.picker.fullPage}
                 icon={fullPage ? Minimize2 : Maximize2}
                 onClick={() => setFullPage((wasFull) => !wasFull)}
               />
-            </div>
-          </div>
+            }
+          />
           {/* The items scroll here, taking what the rest leaves them: of the whole window in full page, else of the
               card's 60%. */}
           <div
@@ -734,35 +727,6 @@ function FoldedPicker({ listing, details, picked, onExpand, onClose }: FoldedPic
       <IconButton label={strings.picker.expand} icon={ChevronDown} aria-expanded={false} onClick={onExpand} />
       <IconButton label={strings.preview.close} icon={X} onClick={onClose} />
     </div>
-  )
-}
-
-interface UndoButtonProps {
-  /** The latest change of ticks, none before the first. */
-  change: TickChange | undefined
-  titleOf: ReadonlyMap<string, string>
-  disabled: boolean
-  onUndo: () => void
-}
-
-/** Undo, after the count of what's ticked: puts back the latest change of ticks, its hint naming it. */
-function UndoButton({ change, titleOf, disabled, onUndo }: UndoButtonProps): ReactNode {
-  const named = (keys: readonly string[]) => (keys.length === 1 ? (titleOf.get(keys[0]) ?? keys.length) : keys.length)
-  const hint = change
-    ? strings.picker.undoHint(named(change.ticked), named(change.unticked))
-    : strings.picker.nothingToUndo
-  return (
-    <Button
-      size="sm"
-      variant="ghost"
-      data-tooltip={hint}
-      aria-label={hint}
-      disabled={disabled || !change}
-      onClick={onUndo}
-    >
-      <Undo2 size={14} aria-hidden />
-      {strings.picker.undo}
-    </Button>
   )
 }
 

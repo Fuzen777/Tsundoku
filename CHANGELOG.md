@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.111 · 2026-12-12
+
+### Added
+
+- **Tabbed Picker, `Unreviewed` Tab, `Hide Downloaded` & `Undo` in Watched (TSUN-003)**: Watched's **All New Items** and per-source **New Items** pickers now share the preview picker's toolbar (`Selected` / `Unreviewed` / `Discarded` tabs, **Hide Downloaded**, multi-step **Undo**, type filter, and view controls). Start-unticked items live in a dedicated **Unreviewed** tab instead of mixing with purposefully deselected items in **Discarded**, opening directly on **Unreviewed** whenever **Selected** is empty, and both **Download Selected** and **Skip All** confirm before skipping unseen unreviewed items. In **All New Items**, **Requires Subscription** sits in the same unified tab bar beside **Selected**, **Unreviewed** and **Discarded** without losing unsaved ticks or Undo when switching tabs.
+
+### Changed
+
+- **Active-Tab `Select All` in Pickers**: **Select All** in Pending's listing picker and Watched's tabbed pickers now acts only on the active tab (`Deselect All`, `Select All Unreviewed`, or `Select All Discarded`) instead of items across all tabs.
+
 ## 0.2.110 · 2026-12-12
 
 ### Added

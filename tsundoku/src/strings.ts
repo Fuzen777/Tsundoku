@@ -1086,6 +1086,7 @@ export const strings = {
     hideDownloaded: "Hide Downloaded",
     hideDownloadedHint: "Hides what's downloaded or already in Downloads.",
     allHidden: "Everything listed so far is downloaded or in Downloads.",
+    allHiddenHere: "Everything here is downloaded or in Downloads.",
     loadMore: "Load More",
     loadMoreHint: (noun: readonly [string, string]) => `Lists the next ${noun[1]}, older than these.`,
     /** Lists on past what's downloaded until this many new ones are listed. */
@@ -1204,17 +1205,26 @@ export const strings = {
         : "Removes this link from Pending.",
     refresh: "Refresh",
     refreshing: "Refreshing…",
-    /** The tabs beside Hide Downloaded: what will download, and what won't, with how many of each. */
+    /** The tabs beside Hide Downloaded: what will download, what hasn't been reviewed, and what won't. */
     tab: "Show",
-    tabs: { selected: "Selected", discarded: "Discarded" },
+    tabs: { selected: "Selected", unreviewed: "Unreviewed", discarded: "Discarded" },
     tabHints: {
       selected: "What's ticked: Download takes it.",
+      unreviewed:
+        "New items from sources that start unticked. Tick what you want to download; anything left here is skipped when you confirm.",
       discarded:
         "What won't download: unticked, skipped before, downloaded before or in Downloads. Tick one to download it after all.",
     },
     emptyTabs: {
       selected: "Nothing is ticked. Everything listed is under Discarded.",
+      selectedWithUnreviewed: "Nothing is ticked. Tick items under Unreviewed or Discarded to download them.",
+      unreviewed: "Nothing left unreviewed.",
       discarded: "Nothing is discarded.",
+    },
+    selectAllTab: {
+      selected: "Deselect All",
+      unreviewed: "Select All Unreviewed",
+      discarded: "Select All Discarded",
     },
     /** An item unticked when Download last took others from the listing, which starts unticked since. */
     skipped: "Skipped",
@@ -1367,10 +1377,10 @@ export const strings = {
     selected: (selected: number, count: number) => `${selected} of ${count} selected`,
     downloadSelected: (count: number) => (count === 0 ? "Download Selected" : `Download Selected (${count.toLocaleString()})`),
     downloadSelectedHint:
-      "The items shown that you leave unticked are skipped, and never come back as new. Those another type hides stay new.",
+      "Queues what's under Selected and skips what's left under Unreviewed and Discarded. Items another type hides stay new.",
     downloadLockedHint: "Queues the selected items. Unticked items stay under Requires Subscription.",
     skipAll: "Skip All",
-    skipAllHint: "Skips every item shown. Those another type hides stay new.",
+    skipAllHint: "Skips every item shown across all tabs. Items another type hides stay new.",
     skipSelected: (count: number) => (count === 0 ? "Skip Selected" : `Skip Selected (${count.toLocaleString()})`),
     skipSelectedHint: "Moves the selected items to Skipped Before.",
     requiresSubscription: (count: number) => `Requires Subscription (${count.toLocaleString()})`,
@@ -1383,6 +1393,20 @@ export const strings = {
       new: "New items found since the last check.",
       locked:
         "Posts behind a plan your account didn't support when checked. Tick and download them once you subscribe, or skip the ones you don't want.",
+    },
+    unreviewedConfirm: {
+      title: (count: number) =>
+        count === 1 ? "Skip 1 Unreviewed Item?" : `Skip ${count.toLocaleString()} Unreviewed Items?`,
+      downloadMessage: (count: number, noun: readonly [string, string]) =>
+        `You haven't checked the Unreviewed tab yet. Downloading now will skip ${
+          count === 1 ? `the 1 unreviewed ${noun[0]}` : `all ${count.toLocaleString()} unreviewed ${noun[1]}`
+        } there. You can still find ${count === 1 ? "it" : "them"} later under Skipped Before.`,
+      skipAllMessage: (count: number, noun: readonly [string, string]) =>
+        `You haven't checked the Unreviewed tab yet. Skip All will skip ${
+          count === 1 ? `the 1 unreviewed ${noun[0]}` : `all ${count.toLocaleString()} unreviewed ${noun[1]}`
+        } there too. You can still find ${count === 1 ? "it" : "them"} later under Skipped Before.`,
+      downloadConfirm: "Download and Skip",
+      skipAllConfirm: "Skip All",
     },
     skipped: (count: number) => `Skipped Before (${count})`,
     download: "Download",

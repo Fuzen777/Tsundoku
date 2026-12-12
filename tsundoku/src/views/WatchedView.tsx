@@ -48,12 +48,11 @@ import { EmptyState } from "../components/EmptyState"
 import { FailureFixes } from "../components/FailureFixes"
 import { Field, SelectInput, TextInput } from "../components/Field"
 import { IconButton } from "../components/IconButton"
-import { ItemTypeFilter } from "../components/ItemTypeFilter"
 import { ExpandToggle } from "../components/LinkButton"
 import { ListedItems } from "../components/ListingPicker"
 import { Menu, type MenuItem } from "../components/Menu"
 import { Page } from "../components/Page"
-import { PickerViewControls } from "../components/PickerViewControls"
+import { PickerToolbar } from "../components/PickerToolbar"
 import { PresentItem } from "../components/PresentItem"
 import { SegmentedControl } from "../components/SegmentedControl"
 import { SourcePicture } from "../components/SourcePicture"
@@ -71,7 +70,20 @@ import {
 } from "../errors"
 import { useFoldedGroups } from "../foldedGroups"
 import { formatDay, formatRoughAge, formatTimeAgo, joinDetails } from "../format"
-import { isSelectable, itemKey } from "../listingPicker"
+import { isKnown, isSelectable, itemKey, nounOf, ofType } from "../listingPicker"
+import {
+  EMPTY_OVERRIDES,
+  itemStartsUnreviewed,
+  resolveActiveTab,
+  splitByTabs,
+  tabSelectAllState,
+  undoneTabTicks,
+  unseenUnreviewed,
+  watchedSkipTargets,
+  withTabTicks,
+  type TabOverrides,
+  type WatchedAllTab,
+} from "../pickerTabs"
 import { useAppActions } from "../navigation"
 import { pictureDraftOf, savePictureDraft } from "../pictureDraft"
 import {
@@ -92,7 +104,6 @@ import {
   isExpanded,
   NEW_ITEMS_STARTS,
   newCount,
-  newItemStartsTicked,
   sourceName,
   stripShape,
   WATCHED_SORTS,
@@ -627,38 +638,21 @@ function SourceEditor({
 }
 
 /**
- * What checks found, ticked or not as New Items Start says (the source's, else Settings'), and never one downloaded
- * before or in the queue. Download Selected queues the ticked ones and skips the rest shown; Skip All skips what's
- * shown. Those another type hides stay new.
+ * What checks found, split across Selected / Unreviewed / Discarded as New Items Start says (the source's, else
+ * Settings'). Download Selected queues Selected and skips the rest shown; Skip All skips what's shown. Those another
+ * type hides stay new.
  */
 function NewItems({ source }: { source: WatchedSource }) {
   const { data: options } = useWatchedOptions()
   return (
-    <ItemPicker
+    <TabbedWatchedPicker
       items={source.newItems}
-      startsTicked={(item) => newItemStartsTicked(item, source, options?.newItemsStart)}
+      startsUnreviewed={(item) => itemStartsUnreviewed(item, source, options?.newItemsStart)}
+      optionsReady={options !== undefined}
+      noun={strings.picker.nouns[nounOf(source)]}
       showUploader={source.kind === "playlist"}
-      actions={({ picked, unpicked, shown }, run, busy) => (
-        <>
-          <Button
-            variant="ghost"
-            disabled={busy}
-            data-tooltip={text.skipAllHint}
-            onClick={() => run(() => skipWatchedItems(source.id, keysOf(shown)))}
-          >
-            {text.skipAll}
-          </Button>
-          <Button
-            variant="primary"
-            loading={busy}
-            disabled={picked.length === 0}
-            data-tooltip={text.downloadSelectedHint}
-            onClick={() => run(() => downloadWatchedItems(source.id, keysOf(picked), keysOf(unpicked)))}
-          >
-            {text.downloadSelected(picked.length)}
-          </Button>
-        </>
-      )}
+      onDownload={(picked, skipped) => downloadWatchedItems(source.id, keysOf(picked), keysOf(skipped))}
+      onSkipAll={(skipped) => skipWatchedItems(source.id, keysOf(skipped))}
     />
   )
 }
@@ -675,10 +669,9 @@ function LockedItems({ source }: { source: WatchedSource }) {
         label={text.requiresSubscription(source.lockedItems.length)}
       />
       {shown && (
-        <ItemPicker
+        <PlainItemPicker
           items={source.lockedItems}
           allowLocked
-          startsTicked={() => false}
           showUploader={source.kind === "playlist"}
           actions={({ picked }, run, busy) => (
             <>
@@ -718,10 +711,9 @@ function SkippedItems({ source }: { source: WatchedSource }) {
         label={text.skipped(source.skippedItems.length)}
       />
       {shown && (
-        <ItemPicker
+        <PlainItemPicker
           items={source.skippedItems}
           allowLocked
-          startsTicked={() => false}
           showUploader={source.kind === "playlist"}
           actions={({ picked }, run, busy) => (
             <Button
@@ -739,136 +731,382 @@ function SkippedItems({ source }: { source: WatchedSource }) {
   )
 }
 
-type AllNewTab = "new" | "locked"
-
-/** All New Items: every source's new items in one picker (and a Requires Subscription tab when locked posts exist),
- * each named with its source, taking what the view's height leaves it. */
+/** All New Items: every source's new items in one tabbed picker (plus a Requires Subscription tab in the same tab bar
+ * when locked posts exist), each named with its source, taking what the view's height leaves it. */
 function AllNewItems({ sources }: { sources: readonly WatchedSource[] }) {
   const { data: options } = useWatchedOptions()
   const newItems = allNewItems(sources)
   const lockedItems = allLockedItems(sources)
-  const [tab, setTab] = useState<AllNewTab>(() => (newItems.length === 0 && lockedItems.length > 0 ? "locked" : "new"))
   if (newItems.length === 0 && lockedItems.length === 0) {
     return <p className="text-fg-secondary">{text.allNewNone}</p>
   }
-  const activeTab: AllNewTab = lockedItems.length === 0 ? "new" : tab
   const byId = new Map(sources.map((source) => [source.id, source]))
-  const tabs = lockedItems.length > 0 && (
-    <SegmentedControl<AllNewTab>
-      label={text.allNewTab}
-      options={[
-        {
-          value: "new",
-          label: text.allNewTabs.new(newItems.length),
-          hint: text.allNewTabHints.new,
-        },
-        {
-          value: "locked",
-          label: text.allNewTabs.locked(lockedItems.length),
-          hint: text.allNewTabHints.locked,
-        },
-      ]}
-      value={activeTab}
-      onChange={setTab}
-    />
-  )
-  if (activeTab === "locked") {
-    return (
-      <Card className="flex min-h-0 flex-col p-4">
-        <ItemPicker
-          key="locked"
-          fill
-          allowLocked
-          items={lockedItems}
-          startsTicked={() => false}
-          showUploader={false}
-          sourceOf={(item: SourcedItem) => item.sourceName}
-          headerExtra={tabs}
-          actions={({ picked }, run, busy) => (
-            <>
-              <Button
-                variant="ghost"
-                disabled={busy || picked.length === 0}
-                data-tooltip={text.skipSelectedHint}
-                onClick={() => run(() => skipLockedAllWatchedItems(keysOf(picked)))}
-              >
-                {text.skipSelected(picked.length)}
-              </Button>
-              <Button
-                variant="primary"
-                loading={busy}
-                disabled={picked.length === 0}
-                data-tooltip={text.downloadLockedHint}
-                onClick={() => run(() => downloadLockedWatchedItems(keysOf(picked)))}
-              >
-                {text.downloadSelected(picked.length)}
-              </Button>
-            </>
-          )}
-        />
-      </Card>
-    )
-  }
-  if (newItems.length === 0) {
-    return (
-      <Card className="flex flex-col gap-3 p-4">
-        <div className="flex justify-end">{tabs}</div>
-        <p className="text-fg-secondary">{text.allNewNone}</p>
-      </Card>
-    )
-  }
   return (
     <Card className="flex min-h-0 flex-col p-4">
-      <ItemPicker
-        key="new"
+      <TabbedWatchedPicker
         fill
         items={newItems}
-        startsTicked={(item) =>
-          newItemStartsTicked(item, byId.get(item.sourceId) ?? { newItemsStart: null }, options?.newItemsStart)
+        startsUnreviewed={(item) =>
+          itemStartsUnreviewed(item, byId.get(item.sourceId) ?? { newItemsStart: null }, options?.newItemsStart)
         }
+        optionsReady={options !== undefined}
+        noun={strings.picker.nouns.item}
         showUploader={false}
         sourceOf={(item: SourcedItem) => item.sourceName}
-        headerExtra={tabs}
-        actions={({ picked, unpicked, shown }, run, busy) => (
-          <>
-            <Button
-              variant="ghost"
-              disabled={busy}
-              data-tooltip={text.skipAllHint}
-              onClick={() => run(() => skipNewWatchedItems(keysOf(shown)))}
-            >
-              {text.skipAll}
-            </Button>
-            <Button
-              variant="primary"
-              loading={busy}
-              disabled={picked.length === 0}
-              data-tooltip={text.downloadSelectedHint}
-              onClick={() => run(() => downloadNewWatchedItems(keysOf(picked), keysOf(unpicked)))}
-            >
-              {text.downloadSelected(picked.length)}
-            </Button>
-          </>
-        )}
+        lockedTab={
+          lockedItems.length > 0
+            ? {
+                items: lockedItems,
+                onDownload: (picked) => downloadLockedWatchedItems(keysOf(picked)),
+                onSkipSelected: (picked) => skipLockedAllWatchedItems(keysOf(picked)),
+              }
+            : undefined
+        }
+        onDownload={(picked, skipped) => downloadNewWatchedItems(keysOf(picked), keysOf(skipped))}
+        onSkipAll={(skipped) => skipNewWatchedItems(keysOf(skipped))}
       />
     </Card>
   )
 }
 
-interface ItemPickerProps<Item extends WatchedItem> {
+const EMPTY_WATCHED_ITEMS: readonly WatchedItem[] = []
+
+interface TabbedWatchedPickerProps<Item extends WatchedItem> {
+  items: readonly Item[]
+  startsUnreviewed: (item: Item) => boolean
+  optionsReady: boolean
+  noun: readonly [string, string]
+  showUploader: boolean
+  sourceOf?: (item: Item) => string
+  fill?: boolean
+  lockedTab?: {
+    items: readonly Item[]
+    onDownload: (picked: Item[]) => Promise<unknown>
+    onSkipSelected: (picked: Item[]) => Promise<unknown>
+  }
+  onDownload: (picked: Item[], skipped: Item[]) => Promise<unknown>
+  onSkipAll: (skipped: readonly Item[]) => Promise<unknown>
+}
+
+/**
+ * Watched new-items picker sharing ListingPicker's toolbar, Hide Downloaded, Undo, and tabs (Selected, Unreviewed for
+ * start-unticked items, Discarded, and optionally Requires Subscription in All New Items).
+ */
+function TabbedWatchedPicker<Item extends WatchedItem>({
+  items,
+  startsUnreviewed,
+  optionsReady,
+  noun,
+  showUploader,
+  sourceOf,
+  fill = false,
+  lockedTab,
+  onDownload,
+  onSkipAll,
+}: TabbedWatchedPickerProps<Item>) {
+  const [ticks, setTicks] = useState<TabOverrides>(EMPTY_OVERRIDES)
+  const [chosenTab, setChosenTab] = useState<WatchedAllTab | null>(null)
+  const [lockedChosen, setLockedChosen] = useState<ReadonlySet<string>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<ErrorDescription | null>(null)
+  const seenUnreviewedRef = useRef<Set<string>>(new Set())
+  const { layout, change: changeLayout } = usePickerLayout("items")
+
+  const visible = layout.hideDownloaded ? items.filter((item) => !isKnown(item)) : items
+  const newTypes = useTypeFilter(visible)
+  const shown = newTypes.shown
+  const itemsOfActiveType = ofType(items, newTypes.type)
+  const hidden = items.length - shown.length
+  const showUnreviewed = items.some(startsUnreviewed)
+  const { selected, unreviewed, discarded } = splitByTabs(shown, ticks.overrides, startsUnreviewed)
+  const titleOf = new Map(items.map((item) => [itemKey(item), item.video.title]))
+
+  const lockedItems = lockedTab?.items ?? (EMPTY_WATCHED_ITEMS as readonly Item[])
+  const lockedTypes = useTypeFilter(lockedItems)
+  const lockedShown = lockedTypes.shown
+  const lockedHidden = lockedItems.length - lockedShown.length
+  const lockedPicked = lockedShown.filter((item) => isSelectable(item, true) && lockedChosen.has(itemKey(item)))
+
+  const activeTab = resolveActiveTab(chosenTab, {
+    selectedCount: selected.length,
+    showUnreviewed,
+    unreviewedCount: unreviewed.length,
+    hasNew: items.length > 0,
+    hasLocked: lockedItems.length > 0,
+  })
+
+  useEffect(() => {
+    if (!optionsReady || activeTab !== "unreviewed") return
+    for (const item of unreviewed) seenUnreviewedRef.current.add(itemKey(item))
+  }, [optionsReady, activeTab, unreviewed])
+
+  const tabOptions = [
+    {
+      value: "selected" as const,
+      label: strings.picker.typeCount(strings.picker.tabs.selected, selected.length),
+      hint: strings.picker.tabHints.selected,
+    },
+    ...(showUnreviewed
+      ? [
+          {
+            value: "unreviewed" as const,
+            label: strings.picker.typeCount(strings.picker.tabs.unreviewed, unreviewed.length),
+            hint: strings.picker.tabHints.unreviewed,
+          },
+        ]
+      : []),
+    {
+      value: "discarded" as const,
+      label: strings.picker.typeCount(strings.picker.tabs.discarded, discarded.length),
+      hint: strings.picker.tabHints.discarded,
+    },
+    ...(lockedItems.length > 0
+      ? [
+          {
+            value: "locked" as const,
+            label: text.allNewTabs.locked(activeTab === "locked" ? lockedShown.length : lockedItems.length),
+            hint: text.allNewTabHints.locked,
+          },
+        ]
+      : []),
+  ]
+
+  const tabControl = (
+    <SegmentedControl<WatchedAllTab>
+      label={strings.picker.tab}
+      options={tabOptions}
+      value={activeTab}
+      onChange={setChosenTab}
+    />
+  )
+
+  const tick = (item: Item, on: boolean) => {
+    setChosenTab((prev) => prev ?? activeTab)
+    setTicks((current) => withTabTicks(current, [item], on ? "selected" : "discarded", startsUnreviewed))
+  }
+
+  async function confirmUnreviewedIfNeeded(kind: "download" | "skip"): Promise<boolean> {
+    const unseen = unseenUnreviewed(unreviewed, seenUnreviewedRef.current, activeTab === "unreviewed")
+    if (unseen.length === 0) return true
+    return confirmWithUser({
+      title: text.unreviewedConfirm.title(unseen.length),
+      message:
+        kind === "download"
+          ? text.unreviewedConfirm.downloadMessage(unseen.length, noun)
+          : text.unreviewedConfirm.skipAllMessage(unseen.length, noun),
+      confirmLabel: kind === "download" ? text.unreviewedConfirm.downloadConfirm : text.unreviewedConfirm.skipAllConfirm,
+      cancelLabel: strings.dialogs.cancel,
+    })
+  }
+
+  async function runNew(kind: "download" | "skip", action: () => Promise<unknown>) {
+    if (!(await confirmUnreviewedIfNeeded(kind))) return
+    setBusy(true)
+    setError(null)
+    try {
+      await action()
+      setTicks(EMPTY_OVERRIDES)
+      setChosenTab(null)
+      seenUnreviewedRef.current = new Set()
+    } catch (caught) {
+      setError(describeWatchedError(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function runLocked(action: () => Promise<unknown>) {
+    setBusy(true)
+    setError(null)
+    try {
+      await action()
+      setLockedChosen(new Set())
+    } catch (caught) {
+      setError(describeWatchedError(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (activeTab === "locked" && lockedTab && lockedItems.length > 0) {
+    const lockedSelectAll = tabSelectAllState(lockedShown, (item) => lockedChosen.has(itemKey(item)), true)
+    return (
+      <div className={classes("flex flex-col gap-2", fill && "min-h-0")}>
+        <PickerToolbar
+          selectAll={{
+            label: text.selectAll,
+            checked: lockedSelectAll.allSelected,
+            indeterminate: lockedSelectAll.indeterminate,
+            disabled: busy || lockedSelectAll.selectable.length === 0,
+            onChange: (ticked) => {
+              setLockedChosen((current) => {
+                const next = new Set(current)
+                for (const item of lockedSelectAll.selectable) {
+                  if (ticked) next.add(itemKey(item))
+                  else next.delete(itemKey(item))
+                }
+                return next
+              })
+            },
+          }}
+          count={joinDetails([
+            text.selected(lockedPicked.length, lockedShown.length),
+            lockedHidden > 0 && strings.picker.hidden(lockedHidden),
+          ])}
+          typeFilter={{
+            counts: lockedTypes.counts,
+            value: lockedTypes.type,
+            onChange: lockedTypes.choose,
+            disabled: busy,
+          }}
+          tabs={tabControl}
+          layout={layout}
+          onLayoutChange={changeLayout}
+        />
+        <ListedItems
+          key="locked"
+          items={lockedShown}
+          layout={layout}
+          allowLocked
+          showUploader={showUploader}
+          sourceOf={sourceOf}
+          isSelected={(item) => lockedChosen.has(itemKey(item))}
+          disabled={busy}
+          onSelect={(item, on) =>
+            setLockedChosen((current) => {
+              const next = new Set(current)
+              if (on) next.add(itemKey(item))
+              else next.delete(itemKey(item))
+              return next
+            })
+          }
+          fill={fill}
+        />
+        {error && <StatusMessage tone="danger" {...error} />}
+        <div className="flex justify-end gap-2">
+          <Button
+            variant="ghost"
+            disabled={busy || lockedPicked.length === 0}
+            data-tooltip={text.skipSelectedHint}
+            onClick={() => void runLocked(() => lockedTab.onSkipSelected(lockedPicked))}
+          >
+            {text.skipSelected(lockedPicked.length)}
+          </Button>
+          <Button
+            variant="primary"
+            loading={busy}
+            disabled={lockedPicked.length === 0}
+            data-tooltip={text.downloadLockedHint}
+            onClick={() => void runLocked(() => lockedTab.onDownload(lockedPicked))}
+          >
+            {text.downloadSelected(lockedPicked.length)}
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  const newTab = activeTab === "locked" ? "selected" : activeTab
+  const tabItems = newTab === "selected" ? selected : newTab === "unreviewed" ? unreviewed : discarded
+  const selectAll = tabSelectAllState(tabItems, () => newTab === "selected")
+
+  return (
+    <div className={classes("flex flex-col gap-2", fill && "min-h-0")}>
+      <PickerToolbar
+        selectAll={{
+          label: strings.picker.selectAllTab[newTab],
+          checked: selectAll.allSelected,
+          indeterminate: selectAll.indeterminate,
+          disabled: busy || selectAll.selectable.length === 0,
+          onChange: (on) => {
+            setChosenTab((prev) => prev ?? newTab)
+            setTicks((current) => withTabTicks(current, tabItems, on ? "selected" : "discarded", startsUnreviewed))
+          },
+        }}
+        count={joinDetails([
+          strings.picker.shownCount(shown.length, noun),
+          hidden > 0 && strings.picker.hidden(hidden),
+        ])}
+        undo={{
+          change: ticks.undo.at(-1),
+          titleOf,
+          disabled: busy,
+          onUndo: () => setTicks(undoneTabTicks),
+        }}
+        typeFilter={{
+          counts: newTypes.counts,
+          value: newTypes.type,
+          onChange: newTypes.choose,
+          disabled: busy,
+        }}
+        tabs={tabControl}
+        hideDownloaded={{
+          pressed: layout.hideDownloaded,
+          disabled: busy,
+          onChange: (hideDownloaded) => changeLayout((latest) => ({ ...latest, hideDownloaded })),
+        }}
+        layout={layout}
+        onLayoutChange={changeLayout}
+      />
+      {items.length === 0 ? (
+        <p className="text-fg-secondary">{text.allNewNone}</p>
+      ) : shown.length === 0 ? (
+        <p className="text-fg-secondary">{strings.picker.allHiddenHere}</p>
+      ) : tabItems.length === 0 ? (
+        <p className="text-fg-secondary">
+          {newTab === "selected"
+            ? showUnreviewed
+              ? strings.picker.emptyTabs.selectedWithUnreviewed
+              : strings.picker.emptyTabs.selected
+            : strings.picker.emptyTabs[newTab]}
+        </p>
+      ) : (
+        <ListedItems
+          key={newTab}
+          items={tabItems}
+          layout={layout}
+          showUploader={showUploader}
+          sourceOf={sourceOf}
+          isSelected={() => newTab === "selected"}
+          disabled={busy}
+          onSelect={tick}
+          fill={fill}
+        />
+      )}
+      {error && <StatusMessage tone="danger" {...error} />}
+      {items.length > 0 && (
+        <div className="flex justify-end gap-2">
+          <Button
+            variant="ghost"
+            disabled={busy || itemsOfActiveType.length === 0}
+            data-tooltip={text.skipAllHint}
+            onClick={() => void runNew("skip", () => onSkipAll(itemsOfActiveType))}
+          >
+            {text.skipAll}
+          </Button>
+          <Button
+            variant="primary"
+            loading={busy}
+            disabled={selected.length === 0}
+            data-tooltip={text.downloadSelectedHint}
+            onClick={() => void runNew("download", () => onDownload(selected, watchedSkipTargets(itemsOfActiveType, selected)))}
+          >
+            {text.downloadSelected(selected.length)}
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface PlainItemPickerProps<Item extends WatchedItem> {
   items: readonly Item[]
   /** Lets locked posts be ticked (Requires Subscription and Skipped Before). */
   allowLocked?: boolean
-  /** Whether an item is ticked until it's ticked or unticked by hand. One in the queue never is. */
-  startsTicked: (item: Item) => boolean
   showUploader: boolean
-  sourceOf?: (item: Item) => string
-  headerExtra?: ReactNode
   /** The buttons under the items, given those shown (the type filter's) and which of them are ticked, a way to run an
    * action (which shows its error, and starts the ticks again once it's done) and whether one runs. */
   actions: (shownItems: ShownItems<Item>, run: (action: () => Promise<unknown>) => void, busy: boolean) => ReactNode
-  /** The items take what the height of the column it's in leaves them (`ListedItems`' `fill`). */
-  fill?: boolean
 }
 
 /** The items a picker shows, ticked or not. */
@@ -878,87 +1116,75 @@ interface ShownItems<Item> {
   unpicked: Item[]
 }
 
-/** A list of a source's items in the picker's view (shared with the preview card's), with a box that ticks them all,
- * how many are ticked, the type filter when they're of several types, and the actions under them. */
-function ItemPicker<Item extends WatchedItem>({
+/** Plain opt-in picker for Requires Subscription and Skipped Before on each source card. */
+function PlainItemPicker<Item extends WatchedItem>({
   items,
   allowLocked = false,
-  startsTicked,
   showUploader,
-  sourceOf,
-  headerExtra,
   actions,
-  fill = false,
-}: ItemPickerProps<Item>) {
-  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map())
+}: PlainItemPickerProps<Item>) {
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
   const { layout, change: changeLayout } = usePickerLayout("items")
   const types = useTypeFilter(items)
   const shown = types.shown
-  const isTicked = (item: Item) =>
-    isSelectable(item, allowLocked) && (chosen.get(itemKey(item)) ?? startsTicked(item))
+  const isTicked = (item: Item) => isSelectable(item, allowLocked) && chosen.has(itemKey(item))
   const picked = shown.filter(isTicked)
   const unpicked = shown.filter((item) => !isTicked(item))
-  const selectable = shown.filter((item) => isSelectable(item, allowLocked))
-  const allTicked = selectable.length > 0 && picked.length === selectable.length
+  const selectAll = tabSelectAllState(shown, isTicked, allowLocked)
   const hidden = items.length - shown.length
 
-  const tick = (item: Item, on: boolean) => setChosen((current) => new Map(current).set(itemKey(item), on))
+  const tick = (item: Item, on: boolean) =>
+    setChosen((current) => {
+      const next = new Set(current)
+      if (on) next.add(itemKey(item))
+      else next.delete(itemKey(item))
+      return next
+    })
 
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
     setError(null)
     action()
-      .then(() => setChosen(new Map()))
+      .then(() => setChosen(new Set()))
       .catch((caught: unknown) => setError(describeWatchedError(caught)))
       .finally(() => setBusy(false))
   }
 
   return (
-    <div className={classes("flex flex-col gap-2", fill && "min-h-0")}>
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <label className="flex items-center gap-2 text-fg-secondary">
-          <input
-            type="checkbox"
-            className="size-4 accent-accent"
-            aria-label={text.selectAll}
-            data-tooltip={text.selectAll}
-            checked={allTicked}
-            ref={(box) => {
-              if (box) box.indeterminate = picked.length > 0 && !allTicked
-            }}
-            disabled={busy || selectable.length === 0}
-            onChange={(event) => {
-              const ticked = event.target.checked
-              // Only the items shown: those another type hides keep their ticks.
-              setChosen((current) => {
-                const next = new Map(current)
-                for (const item of selectable) next.set(itemKey(item), ticked)
-                return next
-              })
-            }}
-          />
-          <span className="whitespace-nowrap tabular-nums">
-            {joinDetails([text.selected(picked.length, shown.length), hidden > 0 && strings.picker.hidden(hidden)])}
-          </span>
-        </label>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <ItemTypeFilter counts={types.counts} value={types.type} onChange={types.choose} disabled={busy} />
-          {headerExtra}
-          <PickerViewControls layout={layout} onChange={changeLayout} />
-        </div>
-      </div>
+    <div className="flex flex-col gap-2">
+      <PickerToolbar
+        selectAll={{
+          label: text.selectAll,
+          checked: selectAll.allSelected,
+          indeterminate: selectAll.indeterminate,
+          disabled: busy || selectAll.selectable.length === 0,
+          onChange: (ticked) => {
+            // Only the items shown: those another type hides keep their ticks.
+            setChosen((current) => {
+              const next = new Set(current)
+              for (const item of selectAll.selectable) {
+                if (ticked) next.add(itemKey(item))
+                else next.delete(itemKey(item))
+              }
+              return next
+            })
+          },
+        }}
+        count={joinDetails([text.selected(picked.length, shown.length), hidden > 0 && strings.picker.hidden(hidden)])}
+        typeFilter={{ counts: types.counts, value: types.type, onChange: types.choose, disabled: busy }}
+        layout={layout}
+        onLayoutChange={changeLayout}
+      />
       <ListedItems
         items={shown}
         layout={layout}
         allowLocked={allowLocked}
         showUploader={showUploader}
-        sourceOf={sourceOf}
         isSelected={isTicked}
         disabled={busy}
         onSelect={tick}
-        fill={fill}
       />
       {error && <StatusMessage tone="danger" {...error} />}
       <div className="flex justify-end gap-2">{actions({ shown, picked, unpicked }, run, busy)}</div>
