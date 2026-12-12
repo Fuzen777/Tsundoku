@@ -79,6 +79,7 @@ import {
   saveListArrangements,
   savePickerLayouts,
   saveWatchedOptions,
+  setBrowserOptions,
   setPaused,
   togglePaused,
 } from "./api"
@@ -93,6 +94,7 @@ import { ruleLabel } from "./views/rules/ruleLabels"
 import type { AddingSettings } from "./bindings/AddingSettings"
 import type { AppearanceSettings } from "./bindings/AppearanceSettings"
 import type { BackgroundSettings } from "./bindings/BackgroundSettings"
+import type { BrowserSettings } from "./bindings/BrowserSettings"
 import type { DebugLogMode } from "./bindings/DebugLogMode"
 import type { Destination } from "./bindings/Destination"
 import type { FolderFrom } from "./bindings/FolderFrom"
@@ -732,6 +734,28 @@ export function usePixivWarning() {
 /** Where the browser's hand-over stands; the app's event keeps it current (main.tsx). */
 export function useBrowserStatus() {
   return useQuery({ queryKey: queryKeys.browserStatus, queryFn: getBrowserStatus, staleTime: Infinity })
+}
+
+/** Saves Settings → Browser (Take Browser Downloads) and refreshes the status cache. */
+export function useSaveBrowserOptions() {
+  const queryClient = useQueryClient()
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<ErrorDescription | null>(null)
+  const save = async (options: BrowserSettings) => {
+    setError(null)
+    setSaving(true)
+    try {
+      const saved = await setBrowserOptions(options)
+      await queryClient.invalidateQueries({ queryKey: queryKeys.browserStatus })
+      return saved
+    } catch (caught) {
+      setError(describeDownloadError(caught))
+      return null
+    } finally {
+      setSaving(false)
+    }
+  }
+  return { save, saving, error }
 }
 
 /** What the browser showed Tsundoku, newest first; the app's event keeps it current (main.tsx). */

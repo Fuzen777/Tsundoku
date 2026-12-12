@@ -29,13 +29,22 @@ use crate::hosts::{self, Address, FileCheck, FileSource, Host, Page, RemoteFile,
 use crate::metadata::PreviewError;
 
 /// How much is read from the network or the disk at a time.
-const BUFFER_SIZE: usize = 256 * 1024;
+pub(super) const BUFFER_SIZE: usize = 256 * 1024;
 /// How many times a server that can't be reached is asked again at once (`send`).
 const CONNECT_RETRIES: u32 = 2;
 /// How often progress is reported.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
 /// How often a host's countdown looks whether the download was stopped.
 const COUNTDOWN_TICK: Duration = Duration::from_millis(100);
+
+/// Returned by `Meter::add` when the download was cancelled.
+pub(super) struct Cancelled;
+
+impl From<Cancelled> for Stop {
+    fn from(_: Cancelled) -> Self {
+        Self::Cancelled
+    }
+}
 
 /// Why a run ended early.
 enum Stop {
@@ -788,7 +797,7 @@ fn read_file(
 
 /// Moves a finished file to `destination`, making its folders. A different file already there is kept, and this one
 /// takes the next free name ("Name (2).zip").
-fn place(part: &Path, destination: &Path) -> Result<PathBuf, DownloadError> {
+pub(super) fn place(part: &Path, destination: &Path) -> Result<PathBuf, DownloadError> {
     let folder = destination.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(folder).map_err(|error| DownloadError::Folder {
         path: folder.display().to_string(),
@@ -801,7 +810,7 @@ fn place(part: &Path, destination: &Path) -> Result<PathBuf, DownloadError> {
 
 /// Where a share's file goes in the download's folder: its own path, or, named by a rule (`name`), that name with the
 /// file's own extension in the same subfolder.
-fn destination_of(folder: &Path, path: &Path, name: Option<&str>) -> PathBuf {
+pub(super) fn destination_of(folder: &Path, path: &Path, name: Option<&str>) -> PathBuf {
     let own = folder.join(path);
     match name {
         Some(name) => {
@@ -834,7 +843,7 @@ pub(crate) fn free_name(path: &Path) -> PathBuf {
         .unwrap_or_else(|| path.to_owned())
 }
 
-fn file_error(path: &Path, error: &std::io::Error) -> DownloadError {
+pub(super) fn file_error(path: &Path, error: &std::io::Error) -> DownloadError {
     DownloadError::Folder {
         path: path.display().to_string(),
         detail: error.to_string(),
@@ -842,7 +851,7 @@ fn file_error(path: &Path, error: &std::io::Error) -> DownloadError {
 }
 
 /// A speed limit as the settings write it ("500K", "4.2M", "1G", "800"), in bytes per second.
-fn bytes_per_second(limit: &str) -> Option<f64> {
+pub(super) fn bytes_per_second(limit: &str) -> Option<f64> {
     let limit = limit.trim();
     let (number, multiplier) = match limit.chars().last()?.to_ascii_uppercase() {
         'K' => (&limit[..limit.len() - 1], 1024.0),
@@ -855,7 +864,7 @@ fn bytes_per_second(limit: &str) -> Option<f64> {
 }
 
 /// Counts what's downloaded across the share's files: the progress, the speed, the time left, and the speed limit.
-struct Meter {
+pub(super) struct Meter {
     total: u64,
     done: u64,
     /// The speed limit, in bytes per second.
@@ -869,7 +878,7 @@ struct Meter {
 }
 
 impl Meter {
-    fn new(total: u64, rate: Option<f64>) -> Self {
+    pub(super) fn new(total: u64, rate: Option<f64>) -> Self {
         Self {
             total,
             done: 0,
@@ -883,18 +892,18 @@ impl Meter {
     }
 
     /// Adds a file whose size became known once its download answered (a file read through the check window).
-    fn grow(&mut self, count: u64) {
+    pub(super) fn grow(&mut self, count: u64) {
         self.total += count;
     }
 
     /// Counts bytes that didn't need downloading: a file already there, or the part an earlier run fetched.
-    fn skip(&mut self, count: u64) {
+    pub(super) fn skip(&mut self, count: u64) {
         self.done += count;
     }
 
     /// Starts timing afresh once a file's bytes begin to arrive, so the time spent asking for its address and
     /// connecting neither lowers the speed shown nor lets the next bytes come faster than the speed limit.
-    fn start_transfer(&mut self) {
+    pub(super) fn start_transfer(&mut self) {
         let now = Instant::now();
         self.paced_since = now;
         self.paced_bytes = 0;
@@ -903,12 +912,12 @@ impl Meter {
     }
 
     /// Counts bytes just downloaded, waits if they came faster than the speed limit, and reports now and then.
-    fn add(
+    pub(super) fn add(
         &mut self,
         count: u64,
         cancel: &CancelToken,
         on_progress: &mut dyn FnMut(DownloadProgress),
-    ) -> Result<(), Stop> {
+    ) -> Result<(), Cancelled> {
         self.done += count;
         self.paced_bytes += count;
         self.bytes_since_report += count;
@@ -916,7 +925,7 @@ impl Meter {
             let due = Duration::from_secs_f64(self.paced_bytes as f64 / rate);
             while self.paced_since.elapsed() < due {
                 if cancel.is_cancelled() {
-                    return Err(Stop::Cancelled);
+                    return Err(Cancelled);
                 }
                 thread::sleep((due - self.paced_since.elapsed()).min(Duration::from_millis(100)));
             }
@@ -936,7 +945,7 @@ impl Meter {
         Ok(())
     }
 
-    fn progress(&self) -> DownloadProgress {
+    pub(super) fn progress(&self) -> DownloadProgress {
         let left = self.total.saturating_sub(self.done);
         DownloadProgress {
             fraction: (self.total > 0).then(|| (self.done as f64 / self.total as f64).min(1.0)),
@@ -1430,6 +1439,7 @@ mod onedrive_live {
             shared_file_name: None,
             caught_links: Vec::new(),
             window_offer: None,
+            direct: None,
             unpack: None,
             unpack_only: None,
             password: None,
@@ -1578,6 +1588,7 @@ mod host_live {
             shared_file_name: None,
             caught_links: Vec::new(),
             window_offer: None,
+            direct: None,
             unpack: None,
             unpack_only: None,
             password: password(),

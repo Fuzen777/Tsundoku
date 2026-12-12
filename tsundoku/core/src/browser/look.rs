@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use reqwest::blocking::Client;
+use reqwest::blocking::{Client, Response};
 use reqwest::header::{
     ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, AUTHORIZATION, COOKIE, HeaderMap, HeaderName,
     HeaderValue, LOCATION, REFERER, USER_AGENT,
@@ -24,10 +24,12 @@ use crate::downloads::file_answer::{self, NotTheFile};
 /// How long the extension holds a download's answer for Tsundoku's at most: an answer after it would have come too
 /// late to take the download.
 pub const HOLD: Duration = Duration::from_secs(3);
+/// How long the extension holds a redirected download's answer (GitHub releases took up to 2.2 s in Step 1).
+pub const REDIRECT_HOLD: Duration = Duration::from_secs(6);
 /// How long the site has to answer, each request.
-const ANSWER_WAIT: Duration = Duration::from_secs(15);
+pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(15);
 /// How many redirects are followed at most.
-const REDIRECTS_AT_MOST: usize = 5;
+pub(crate) const REDIRECTS_AT_MOST: usize = 5;
 /// The browser's request headers sent again. The rest belongs to the connection (hop-by-hop ones, `Host`) or to the
 /// browser alone (`sec-fetch-*`), as the prototype found on real sites.
 const REPLAYED: [HeaderName; 6] = [
@@ -39,7 +41,7 @@ const REPLAYED: [HeaderName; 6] = [
     AUTHORIZATION,
 ];
 /// The headers that belong to the site they were sent to.
-const CREDENTIALS: [HeaderName; 2] = [COOKIE, AUTHORIZATION];
+pub(crate) const CREDENTIALS: [HeaderName; 2] = [COOKIE, AUTHORIZATION];
 
 /// Why a download stays with the browser.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -76,6 +78,8 @@ pub enum LeftReason {
     NoReply,
     /// The extension never offers it: a form's answer, which can't be asked for again without sending the form.
     Form { method: String },
+    /// The person picked a folder for this download by hand (Save Link As… / Save Image As…), so the browser kept it.
+    PickedFolder,
 }
 
 /// What the look found.
@@ -98,19 +102,21 @@ pub struct Look {
 }
 
 /// The client looks go through: it follows no redirect itself, so cookies never follow one to another site, and
-/// it sends no header of its own beyond the connection's.
+/// it sends no header of its own beyond the connection's. It sets `connect_timeout` only on the client (Look mode sets
+/// `ANSWER_WAIT` per request) so streaming responses handed over in Take mode never abort mid-body on large files.
 pub fn client() -> reqwest::Result<Client> {
     Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(ANSWER_WAIT)
-        .timeout(ANSWER_WAIT)
         .build()
 }
 
-/// Asks for the offer's address as the browser did and judges the answer. Writes one line to the debug log.
-pub fn look(client: &Client, offer: &Offer) -> Look {
+/// Asks for the offer's address as the browser did and judges the answer, returning the open `Response` when
+/// `keep_response` is true and the answer is strictly the file (for Take mode to stream directly without a second
+/// GET). Writes one line to the debug log.
+pub fn probe(client: &Client, offer: &Offer, keep_response: bool) -> (Look, Option<Response>) {
     let started = Instant::now();
-    let (answer, status, redirects) = ask(client, offer);
+    let (answer, status, redirects, response) = ask(client, offer, keep_response);
     let look = Look {
         answer,
         status,
@@ -118,17 +124,30 @@ pub fn look(client: &Client, offer: &Offer) -> Look {
         redirects,
     };
     debug_log::write(Area::Browser, format_args!("{}", log_line(offer, &look)));
-    look
+    (look, response)
 }
 
-fn ask(client: &Client, offer: &Offer) -> (LookAnswer, Option<u16>, usize) {
-    let left = |reason, status, redirects| (LookAnswer::Left(reason), status, redirects);
+/// Asks for the offer's address as the browser did and judges the answer. Writes one line to the debug log.
+pub fn look(client: &Client, offer: &Offer) -> Look {
+    probe(client, offer, false).0
+}
+
+fn ask(
+    client: &Client,
+    offer: &Offer,
+    keep_response: bool,
+) -> (LookAnswer, Option<u16>, usize, Option<Response>) {
+    let left = |reason, status, redirects| (LookAnswer::Left(reason), status, redirects, None);
     let Some(mut url) = web_address(&offer.url) else {
         return left(LeftReason::NotWeb, None, 0);
     };
     let mut headers = replayed(&offer.headers);
     for hop in 0..=REDIRECTS_AT_MOST {
-        let response = match client.get(url.clone()).headers(headers.clone()).send() {
+        let mut request = client.get(url.clone()).headers(headers.clone());
+        if !keep_response {
+            request = request.timeout(ANSWER_WAIT);
+        }
+        let response = match request.send() {
             Ok(response) => response,
             Err(error) if error.is_timeout() => return left(LeftReason::NoAnswer, None, hop),
             Err(_) => return left(LeftReason::Unreachable, None, hop),
@@ -159,14 +178,13 @@ fn ask(client: &Client, offer: &Offer) -> (LookAnswer, Option<u16>, usize) {
             Ok(size) => LookAnswer::File { size },
             Err(not) => LookAnswer::Left(reason(not)),
         };
-        // The file itself is never read: dropping the answer closes its connection.
-        drop(response);
-        return (answer, Some(status.as_u16()), hop);
+        let kept = (keep_response && matches!(answer, LookAnswer::File { .. })).then_some(response);
+        return (answer, Some(status.as_u16()), hop, kept);
     }
     left(LeftReason::Redirects, None, REDIRECTS_AT_MOST)
 }
 
-fn reason(not: NotTheFile) -> LeftReason {
+pub(crate) fn reason(not: NotTheFile) -> LeftReason {
     match not {
         NotTheFile::Status(status) => LeftReason::Refused { status },
         NotTheFile::NoSize => LeftReason::NoSize,
@@ -178,21 +196,21 @@ fn reason(not: NotTheFile) -> LeftReason {
     }
 }
 
-fn is_redirect(status: StatusCode) -> bool {
+pub(crate) fn is_redirect(status: StatusCode) -> bool {
     matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
 }
 
-fn web_address(address: &str) -> Option<Url> {
+pub(crate) fn web_address(address: &str) -> Option<Url> {
     Url::parse(address).ok().filter(is_web)
 }
 
-fn is_web(url: &Url) -> bool {
+pub(crate) fn is_web(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
 }
 
 /// Whether the browser's cookies and sign-in go along a redirect: only to the same host and port, and never from https
 /// to http.
-fn keeps_credentials(from: &Url, to: &Url) -> bool {
+pub(crate) fn keeps_credentials(from: &Url, to: &Url) -> bool {
     from.host_str() == to.host_str()
         && from.port_or_known_default() == to.port_or_known_default()
         && !(from.scheme() == "https" && to.scheme() == "http")
@@ -200,7 +218,7 @@ fn keeps_credentials(from: &Url, to: &Url) -> bool {
 
 /// The headers of the browser's request that Tsundoku's carries, the cookies and sign-in marked sensitive, and the
 /// file asked for as it is, so its size is the one to compare.
-fn replayed(sent: &[SentHeader]) -> HeaderMap {
+pub(crate) fn replayed(sent: &[SentHeader]) -> HeaderMap {
     let mut headers = HeaderMap::new();
     for header in sent {
         let Some(name) = REPLAYED
@@ -263,6 +281,7 @@ pub(crate) fn reason_in_words(reason: &LeftReason) -> String {
         LeftReason::Late { ms } => format!("answered after {ms} ms, too late"),
         LeftReason::NoReply => "Tsundoku's answer didn't reach the browser in time".to_owned(),
         LeftReason::Form { method } => format!("a {method} request"),
+        LeftReason::PickedFolder => "you picked a folder for this download".to_owned(),
     }
 }
 
@@ -289,6 +308,8 @@ mod tests {
             why: "attachment".to_owned(),
             frame: Some("main_frame".to_owned()),
             store_id: None,
+            path: None,
+            download_id: None,
             headers: [
                 ("User-Agent", "Mozilla/5.0 Firefox/161.0"),
                 ("Accept", "text/html"),

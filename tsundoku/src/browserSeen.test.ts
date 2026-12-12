@@ -45,6 +45,9 @@ describe("seenReason and seenDetails", () => {
       "The site gave 1.0 KB, and the browser was told 2.0 KB.",
     )
     expect(seenReason({ kind: "form", method: "POST" })).toBe("A form's answer (POST), which can't be asked for twice.")
+    expect(seenReason({ kind: "pickedFolder" })).toBe(
+      "Saved to a chosen folder instead of the browser's default download folder.",
+    )
   })
 
   it("lists what's known of it", () => {

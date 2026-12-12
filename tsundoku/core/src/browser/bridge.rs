@@ -2,41 +2,49 @@
 //! helper passes on unchanged.
 //!
 //! - `helper` (the helper's own first word): which browser started it.
-//! - `hello`: the extension's version, the browser's, its mode. Answered with the app's version and the extension it
-//!   ships, so the extension can say when it's older.
-//! - `offer`: a download the browser has. Noted in Seen, looked at (`look`), answered with whether it's strictly
-//!   the file and why not.
-//! - `decision`: how long the answer took to reach the extension, or that it didn't in time.
-//! - `browserFinished`, and `event`s: a download the browser finished or stopped, one it never offered.
-//!
-//! The extension can also answer the app's questions (`getCookies`), which this step never asks.
+//! - `hello`: the extension's version, the browser's, its enabled state. Answered with the app's version, the
+//!   extension it ships, and whether Take mode is enabled (`take`).
+//! - `offer`: a download the browser has. Noted in Seen, probed (`look::probe`), and answered with `take`, `match`,
+//!   `reason`, `status`, `ms`. In Take mode, a matching live `Response` is held briefly until `decision`.
+//! - `decision`: how long the answer took, whether the browser's copy was cancelled (Take) or finished first (Adopt).
+//! - `browserFinished`, and `event`s: a download the browser finished (adopted in Take mode unless excluded) or stopped,
+//!   or a form it never offered.
+//! - `getCookies` / `eraseDownload` / `config`: app-to-extension messages over active connections.
 
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
+use std::time::Duration;
 
-use reqwest::blocking::Client;
+use reqwest::blocking::{Client, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ts_rs::TS;
 
 use super::frames::{read_frame, write_frame};
 use super::look::{self, LeftReason, LookAnswer, reason_in_words};
-use super::offer::Offer;
+use super::offer::{Offer, OfferVia};
+use super::picked_folder;
 use super::registration::HelperRegistration;
-use super::seen::{BrowserOutcome, SeenDownload, SeenList};
+use super::seen::{BrowserOutcome, SEEN_KEPT, SeenDownload, SeenList};
 use crate::app_info::compare_versions;
 use crate::atomic_file::write_atomically;
 use crate::debug_log::{self, Area};
+use crate::downloads::{AdoptedDirect, BrowserCookies, TakenDirect};
 use crate::site_limits::now_ms;
 
 /// The file in the extension's folder that keeps the last browser connected.
 const LAST_CONNECTION_FILE: &str = "last-connection.json";
 /// The reason Firefox gives a download the person cancelled.
 const CANCELLED_BY_USER: &str = "USER_CANCELED";
+/// How long an un-decided `PendingTake` keeps its live HTTP `Response` before dropping it.
+const PENDING_TAKE_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long `cookies_for` waits for the extension to answer `getCookies`.
+const COOKIES_WAIT: Duration = Duration::from_secs(5);
 
 /// A browser that connected through the helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -49,7 +57,7 @@ pub struct BrowserConnection {
     pub engine: Option<String>,
     /// The extension's version.
     pub extension: Option<String>,
-    /// The extension's mode then: "off" or "look".
+    /// Whether the extension is paused in this browser ("off") or active ("on" / "look").
     pub mode: Option<String>,
     /// When it said hello, in milliseconds since 1970.
     #[ts(type = "number")]
@@ -65,6 +73,8 @@ pub struct BrowserStatus {
     pub helper: HelperRegistration,
     /// Why the app can't hear the helper, when its pipe couldn't be made.
     pub pipe_error: Option<String>,
+    /// Whether Tsundoku takes downloads from the browser (Settings → Browser → Take Browser Downloads).
+    pub take: bool,
     /// The last browser that said hello.
     pub last: Option<BrowserConnection>,
     /// Whether a browser is connected now.
@@ -79,6 +89,7 @@ impl BrowserStatus {
     pub fn new(
         helper: HelperRegistration,
         pipe_error: Option<String>,
+        take: bool,
         last: Option<BrowserConnection>,
         connected: bool,
         extension: ShippedExtension,
@@ -92,6 +103,7 @@ impl BrowserStatus {
         Self {
             helper,
             pipe_error,
+            take,
             last,
             connected,
             extension,
@@ -112,25 +124,70 @@ pub struct ShippedExtension {
     pub error: Option<String>,
 }
 
-/// What the bridge tells the app.
+/// What the bridge tells the app's UI.
 pub trait BridgeListener: Send + Sync {
     /// A download in Seen changed.
     fn seen(&self, download: &SeenDownload);
-    /// A browser connected or left.
+    /// A browser connected or left, or Take mode changed.
     fn connections_changed(&self);
+}
+
+/// How the bridge hands taken or adopted browser downloads to the queue.
+pub trait TakeSink: Send + Sync {
+    fn take_browser_download(&self, taken: TakenDirect) -> Result<i64, String>;
+    fn adopt_browser_download(&self, adopted: AdoptedDirect) -> Result<bool, String>;
+    fn browser_connected(&self);
+}
+
+trait FrameSender: Send + Sync {
+    fn send_json(&self, value: &Value) -> bool;
+}
+
+impl<C> FrameSender for C
+where
+    C: Send + Sync + 'static,
+    for<'a> &'a C: Write,
+{
+    fn send_json(&self, value: &Value) -> bool {
+        write_frame(&mut &*self, value.to_string().as_bytes()).is_ok()
+    }
+}
+
+struct PendingTake {
+    offer: Offer,
+    browser: Option<String>,
+    size: u64,
+    response: Option<Response>,
+    conn_id: u64,
+}
+
+#[derive(Clone)]
+struct AdoptMeta {
+    offer: Offer,
+    browser: Option<String>,
+    conn_id: u64,
 }
 
 /// The app's end of every helper's connection.
 pub struct Bridge {
     seen: SeenList,
     listener: Arc<dyn BridgeListener>,
+    sink: Arc<dyn TakeSink>,
     client: Client,
     app_version: String,
     /// The version of the extension this app ships, for the extension to compare with its own.
     shipped_extension: Option<String>,
     last_file: PathBuf,
     last: Mutex<Option<BrowserConnection>>,
+    take: AtomicBool,
     open: AtomicUsize,
+    next_conn_id: AtomicU64,
+    next_question_id: AtomicU64,
+    connections: Mutex<HashMap<u64, Arc<dyn FrameSender>>>,
+    pending_questions: Mutex<HashMap<String, mpsc::SyncSender<Value>>>,
+    pending_takes: Mutex<HashMap<String, PendingTake>>,
+    adoptable: Mutex<VecDeque<(String, AdoptMeta)>>,
+    picked_check: fn(&str, Option<&str>) -> bool,
 }
 
 impl Bridge {
@@ -139,7 +196,9 @@ impl Bridge {
         folder: PathBuf,
         app_version: String,
         shipped_extension: Option<String>,
+        take: bool,
         listener: Arc<dyn BridgeListener>,
+        sink: Arc<dyn TakeSink>,
     ) -> reqwest::Result<Arc<Self>> {
         let last_file = folder.join(LAST_CONNECTION_FILE);
         let last = fs::read(&last_file)
@@ -148,13 +207,39 @@ impl Bridge {
         Ok(Arc::new(Self {
             seen: SeenList::default(),
             listener,
+            sink,
             client: look::client()?,
             app_version,
             shipped_extension,
             last_file,
             last: Mutex::new(last),
+            take: AtomicBool::new(take),
             open: AtomicUsize::new(0),
+            next_conn_id: AtomicU64::new(1),
+            next_question_id: AtomicU64::new(1),
+            connections: Mutex::new(HashMap::new()),
+            pending_questions: Mutex::new(HashMap::new()),
+            pending_takes: Mutex::new(HashMap::new()),
+            adoptable: Mutex::new(VecDeque::new()),
+            picked_check: picked_folder::is_picked_folder,
         }))
+    }
+
+    #[cfg(test)]
+    fn new_with_picked_check(
+        folder: PathBuf,
+        app_version: String,
+        shipped_extension: Option<String>,
+        take: bool,
+        listener: Arc<dyn BridgeListener>,
+        sink: Arc<dyn TakeSink>,
+        picked_check: fn(&str, Option<&str>) -> bool,
+    ) -> reqwest::Result<Arc<Self>> {
+        let mut bridge = Self::new(folder, app_version, shipped_extension, take, listener, sink)?;
+        Arc::get_mut(&mut bridge)
+            .expect("unique bridge")
+            .picked_check = picked_check;
+        Ok(bridge)
     }
 
     /// What the browser offered, newest first.
@@ -173,6 +258,28 @@ impl Bridge {
     /// Whether a helper is connected now.
     pub fn is_connected(&self) -> bool {
         self.open.load(Ordering::SeqCst) > 0
+    }
+
+    /// Whether Take Browser Downloads is enabled.
+    pub fn take_enabled(&self) -> bool {
+        self.take.load(Ordering::SeqCst)
+    }
+
+    /// Updates Take Browser Downloads and pushes `{ "type": "config", "take": ... }` to every connected extension.
+    pub fn set_take(&self, take: bool) {
+        self.take.store(take, Ordering::SeqCst);
+        let msg = json!({ "type": "config", "take": take });
+        let senders: Vec<Arc<dyn FrameSender>> = self
+            .connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        for sender in senders {
+            sender.send_json(&msg);
+        }
+        self.listener.connections_changed();
     }
 
     /// Listens on the pipe named `name` from a thread of its own, serving each helper on a thread of its own. Fails
@@ -196,6 +303,13 @@ impl Bridge {
         C: Send + Sync + 'static,
         for<'a> &'a C: Read + Write,
     {
+        let conn_id = self.next_conn_id.fetch_add(1, Ordering::SeqCst);
+        let cloned = Arc::clone(&connection);
+        let sender: Arc<dyn FrameSender> = cloned;
+        self.connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(conn_id, sender);
         self.open.fetch_add(1, Ordering::SeqCst);
         self.listener.connections_changed();
         let mut browser = None;
@@ -203,8 +317,16 @@ impl Bridge {
             let Ok(message) = serde_json::from_slice::<Value>(&message) else {
                 continue;
             };
-            self.handle(&message, &connection, &mut browser);
+            self.handle(&message, &connection, conn_id, &mut browser);
         }
+        self.connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&conn_id);
+        self.pending_takes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, pending| pending.conn_id != conn_id);
         self.open.fetch_sub(1, Ordering::SeqCst);
         self.listener.connections_changed();
     }
@@ -213,13 +335,21 @@ impl Bridge {
         self: &Arc<Self>,
         message: &Value,
         connection: &Arc<C>,
+        conn_id: u64,
         browser: &mut Option<String>,
     ) where
         C: Send + Sync + 'static,
         for<'a> &'a C: Read + Write,
     {
-        // An answer to one of the app's questions, which this step never asks.
-        if message.get("replyTo").is_some() {
+        if let Some(reply_to) = message.get("replyTo").and_then(Value::as_str) {
+            let sender = self
+                .pending_questions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(reply_to);
+            if let Some(sender) = sender {
+                let _ = sender.send(message.clone());
+            }
             return;
         }
         let id = message.get("id").cloned();
@@ -236,8 +366,10 @@ impl Bridge {
                     "app": "Tsundoku",
                     "version": self.app_version,
                     "extension": self.shipped_extension,
+                    "take": self.take_enabled(),
                 });
                 reply(connection, id, answer);
+                self.sink.browser_connected();
             }
             "offer" => {
                 let Some(offer) = message
@@ -248,30 +380,75 @@ impl Bridge {
                     reply(connection, id, json!({ "error": "not an offer" }));
                     return;
                 };
+                let take = self.take_enabled();
+                let browser_name = browser.clone();
+                if offer.via == OfferVia::Downloads
+                    && let Some(path) = offer.path.as_deref()
+                    && (self.picked_check)(path, browser_name.as_deref())
+                {
+                    self.changed(Some(self.seen.left_offer(
+                        &offer,
+                        LeftReason::PickedFolder,
+                        now_ms(),
+                    )));
+                    debug_log::write(
+                        Area::Browser,
+                        format_args!(
+                            "Left a download from {} to the browser: picked folder",
+                            offer.file_site()
+                        ),
+                    );
+                    reply(
+                        connection,
+                        id,
+                        json!({
+                            "take": false,
+                            "match": false,
+                            "reason": reason_in_words(&LeftReason::PickedFolder),
+                            "status": Value::Null,
+                            "ms": 0,
+                        }),
+                    );
+                    return;
+                }
                 // Noted at once, so what the browser says of it next finds it.
                 self.changed(Some(self.seen.offered(&offer, now_ms())));
+                if take {
+                    // Register adopt metadata synchronously before spawning `looked()` so a fast-finishing
+                    // `via: "downloads"` file that reports `browserFinished` before `probe` completes is still adopted.
+                    self.remember_adoptable(
+                        &offer.id,
+                        AdoptMeta {
+                            offer: Offer {
+                                headers: Vec::new(),
+                                ..offer.clone()
+                            },
+                            browser: browser_name.clone(),
+                            conn_id,
+                        },
+                    );
+                }
                 let bridge = Arc::clone(self);
                 let connection = Arc::clone(connection);
                 // A look may take seconds: the next messages don't wait for it.
                 thread::spawn(move || {
-                    let answer = bridge.looked(&offer);
+                    let answer = bridge.looked(offer, take, browser_name, conn_id);
                     reply(&connection, id, answer);
                 });
             }
             "decision" => {
-                if let Some(offer) = text("offerId") {
-                    let answered = message.get("answered").and_then(Value::as_bool) == Some(true);
-                    let ms = message.get("ms").and_then(Value::as_u64);
-                    self.changed(self.seen.decided(&offer, ms.filter(|_| answered)));
-                }
+                self.decision(message);
             }
             "browserFinished" => {
-                if let Some(offer) = text("offerId") {
+                if let Some(offer_id) = text("offerId") {
                     let size = message.get("bytes").and_then(Value::as_u64);
+                    let path = text("path");
+                    let download_id = message.get("downloadId").and_then(Value::as_u64);
                     self.changed(
                         self.seen
-                            .browser_ended(&offer, BrowserOutcome::Finished { size }),
+                            .browser_ended(&offer_id, BrowserOutcome::Finished { size }),
                     );
+                    self.maybe_adopt(&offer_id, path, size, download_id);
                 }
             }
             "event" => self.event(message),
@@ -293,17 +470,23 @@ impl Bridge {
             Some(format!("{name} {version}").trim().to_owned())
         });
         let text = |name: &str| message.get(name).and_then(Value::as_str).map(str::to_owned);
+        let mode = text("mode").or_else(|| {
+            message
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .map(|enabled| if enabled { "on" } else { "off" }.to_owned())
+        });
         let connection = BrowserConnection {
             browser,
             engine,
             extension: text("extension"),
-            mode: text("mode"),
+            mode,
             at: now_ms(),
         };
         debug_log::write(
             Area::Browser,
             format_args!(
-                "{} connected, with the extension {} in {}",
+                "{} connected, with the extension {} ({})",
                 connection
                     .browser
                     .as_deref()
@@ -323,20 +506,210 @@ impl Bridge {
         self.listener.connections_changed();
     }
 
-    /// Looks at an offer and answers the extension.
-    fn looked(&self, offer: &Offer) -> Value {
-        let look = look::look(&self.client, offer);
+    /// Probes an offer, keeps any live response when in Take mode, and answers the extension.
+    fn looked(
+        self: &Arc<Self>,
+        offer: Offer,
+        take: bool,
+        browser: Option<String>,
+        conn_id: u64,
+    ) -> Value {
+        let (look, response) = look::probe(&self.client, &offer, take);
+        if take && let LookAnswer::File { size } = look.answer {
+            let id = offer.id.clone();
+            self.pending_takes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(
+                    id.clone(),
+                    PendingTake {
+                        offer: offer.clone(),
+                        browser,
+                        size,
+                        response,
+                        conn_id,
+                    },
+                );
+            let bridge = Arc::downgrade(self);
+            thread::spawn(move || {
+                thread::sleep(PENDING_TAKE_TIMEOUT);
+                if let Some(bridge) = bridge.upgrade() {
+                    bridge
+                        .pending_takes
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(&id);
+                }
+            });
+        }
         self.changed(self.seen.looked(&offer.id, &look.answer));
         let (matched, reason) = match &look.answer {
             LookAnswer::File { .. } => (true, "the file".to_owned()),
             LookAnswer::Left(reason) => (false, reason_in_words(reason)),
         };
         json!({
+            "take": take,
             "match": matched,
             "reason": reason,
             "status": look.status,
             "ms": u64::try_from(look.took.as_millis()).unwrap_or(u64::MAX),
         })
+    }
+
+    fn decision(self: &Arc<Self>, message: &Value) {
+        let Some(offer_id) = message.get("offerId").and_then(Value::as_str) else {
+            return;
+        };
+        let cancelled = message.get("cancelled").and_then(Value::as_bool) == Some(true);
+        let answered = message.get("answered").and_then(Value::as_bool) == Some(true);
+        let ms = message
+            .get("ms")
+            .and_then(Value::as_u64)
+            .filter(|_| answered);
+        let pending = self
+            .pending_takes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(offer_id);
+        let hold_ms = message
+            .get("holdMs")
+            .and_then(Value::as_u64)
+            .or_else(|| {
+                pending
+                    .as_ref()
+                    .map(|p| u64::try_from(p.offer.hold_duration().as_millis()).unwrap_or(u64::MAX))
+            })
+            .unwrap_or_else(|| u64::try_from(look::HOLD.as_millis()).unwrap_or(u64::MAX));
+
+        if cancelled && let Some(pending) = pending {
+            self.forget_adoptable(offer_id);
+            let sink = Arc::clone(&self.sink);
+            let taken = TakenDirect {
+                offer: pending.offer,
+                browser: pending.browser,
+                size: pending.size,
+                response: pending.response,
+            };
+            thread::spawn(move || {
+                if let Err(error) = sink.take_browser_download(taken) {
+                    debug_log::write(
+                        Area::Browser,
+                        format_args!("Couldn't start taken browser download: {error}"),
+                    );
+                }
+            });
+            self.changed(self.seen.decided(offer_id, ms, hold_ms, true));
+            return;
+        }
+
+        // Not cancelled: drop any held HTTP response immediately.
+        drop(pending);
+        self.changed(self.seen.decided(offer_id, ms, hold_ms, false));
+
+        if message.get("browserFinished").and_then(Value::as_bool) == Some(true) {
+            let bytes = message.get("bytes").and_then(Value::as_u64);
+            let path = message
+                .get("path")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let download_id = message.get("downloadId").and_then(Value::as_u64);
+            self.changed(
+                self.seen
+                    .browser_ended(offer_id, BrowserOutcome::Finished { size: bytes }),
+            );
+            self.maybe_adopt(offer_id, path, bytes, download_id);
+        }
+    }
+
+    fn maybe_adopt(
+        self: &Arc<Self>,
+        offer_id: &str,
+        path: Option<String>,
+        size: Option<u64>,
+        download_id: Option<u64>,
+    ) {
+        if !self.take_enabled() {
+            return;
+        }
+        let Some(path) = path.filter(|path| !path.trim().is_empty()) else {
+            return;
+        };
+        let Some(meta) = self.forget_adoptable(offer_id) else {
+            return;
+        };
+        if (self.picked_check)(&path, meta.browser.as_deref()) {
+            debug_log::write(
+                Area::Browser,
+                format_args!(
+                    "Left a finished download from {} in its picked folder",
+                    meta.offer.file_site()
+                ),
+            );
+            return;
+        }
+        let bridge = Arc::clone(self);
+        let offer_id = offer_id.to_owned();
+        thread::spawn(move || {
+            let site = meta.offer.file_site();
+            let adopted = AdoptedDirect {
+                offer: meta.offer,
+                browser: meta.browser,
+                source_path: PathBuf::from(path),
+                size,
+            };
+            match bridge.sink.adopt_browser_download(adopted) {
+                Ok(true) => {
+                    bridge.changed(bridge.seen.adopted(&offer_id));
+                    if let Some(download_id) = download_id {
+                        bridge.send_erase_download(meta.conn_id, download_id);
+                    }
+                    debug_log::write(
+                        Area::Browser,
+                        format_args!("Adopted a finished browser download from {site}"),
+                    );
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    debug_log::write(
+                        Area::Browser,
+                        format_args!("Couldn't adopt browser download from {site}: {error}"),
+                    );
+                }
+            }
+        });
+    }
+
+    fn remember_adoptable(&self, offer_id: &str, meta: AdoptMeta) {
+        let mut adoptable = self
+            .adoptable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        adoptable.retain(|(id, _)| id != offer_id);
+        adoptable.push_back((offer_id.to_owned(), meta));
+        while adoptable.len() > SEEN_KEPT {
+            adoptable.pop_front();
+        }
+    }
+
+    fn forget_adoptable(&self, offer_id: &str) -> Option<AdoptMeta> {
+        let mut adoptable = self
+            .adoptable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let pos = adoptable.iter().position(|(id, _)| id == offer_id)?;
+        adoptable.remove(pos).map(|(_, meta)| meta)
+    }
+
+    fn send_erase_download(&self, conn_id: u64, download_id: u64) {
+        let sender = self
+            .connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&conn_id)
+            .cloned();
+        if let Some(sender) = sender {
+            sender.send_json(&json!({ "type": "eraseDownload", "downloadId": download_id }));
+        }
     }
 
     fn event(&self, message: &Value) {
@@ -362,6 +735,7 @@ impl Bridge {
             }
             "browserInterrupted" => {
                 if let Some(offer) = text("offerId") {
+                    self.forget_adoptable(&offer);
                     let outcome = if text("error").as_deref() == Some(CANCELLED_BY_USER) {
                         BrowserOutcome::Cancelled
                     } else {
@@ -378,6 +752,62 @@ impl Bridge {
         if let Some(download) = download {
             self.listener.seen(&download);
         }
+    }
+}
+
+impl BrowserCookies for Bridge {
+    fn cookies_for(&self, url: &str, store_id: Option<&str>) -> Option<String> {
+        let senders: Vec<Arc<dyn FrameSender>> = self
+            .connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        let sender = senders.into_iter().last()?;
+        let id = format!("a{}", self.next_question_id.fetch_add(1, Ordering::SeqCst));
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.pending_questions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.clone(), tx);
+        let request = json!({
+            "id": id,
+            "type": "getCookies",
+            "url": url,
+            "storeId": store_id,
+        });
+        if !sender.send_json(&request) {
+            self.pending_questions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
+            return None;
+        }
+        let reply = match rx.recv_timeout(COOKIES_WAIT) {
+            Ok(reply) => reply,
+            Err(_) => {
+                self.pending_questions
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&id);
+                return None;
+            }
+        };
+        if !reply.get("refused").is_none_or(Value::is_null) {
+            return None;
+        }
+        let pairs: Vec<String> = reply
+            .get("cookies")
+            .and_then(Value::as_array)?
+            .iter()
+            .filter_map(|cookie| {
+                let name = cookie.get("name")?.as_str()?;
+                let value = cookie.get("value")?.as_str()?;
+                (!name.is_empty()).then(|| format!("{name}={value}"))
+            })
+            .collect();
+        Some(pairs.join("; "))
     }
 }
 
@@ -421,14 +851,42 @@ mod tests {
         }
     }
 
-    /// A bridge serving one connection over the loopback address, as the pipe would, and the helper's end of it.
-    fn connected(folder: &std::path::Path) -> (Arc<Bridge>, Arc<Heard>, TcpStream) {
+    #[derive(Default)]
+    struct TestSink {
+        taken: Mutex<Vec<TakenDirect>>,
+        adopted: Mutex<Vec<AdoptedDirect>>,
+        connected: AtomicUsize,
+    }
+
+    impl TakeSink for TestSink {
+        fn take_browser_download(&self, taken: TakenDirect) -> Result<i64, String> {
+            self.taken.lock().unwrap().push(taken);
+            Ok(1)
+        }
+        fn adopt_browser_download(&self, adopted: AdoptedDirect) -> Result<bool, String> {
+            self.adopted.lock().unwrap().push(adopted);
+            Ok(true)
+        }
+        fn browser_connected(&self) {
+            self.connected.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn connected_with(
+        folder: &std::path::Path,
+        take: bool,
+        picked_check: fn(&str, Option<&str>) -> bool,
+    ) -> (Arc<Bridge>, Arc<Heard>, Arc<TestSink>, TcpStream) {
         let heard = Arc::new(Heard::default());
-        let bridge = Bridge::new(
+        let sink = Arc::new(TestSink::default());
+        let bridge = Bridge::new_with_picked_check(
             folder.to_path_buf(),
-            "0.2.86".to_owned(),
-            Some("0.1.0".to_owned()),
+            "0.2.106".to_owned(),
+            Some("0.2.0".to_owned()),
+            take,
             Arc::clone(&heard) as Arc<dyn BridgeListener>,
+            Arc::clone(&sink) as Arc<dyn TakeSink>,
+            picked_check,
         )
         .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -439,7 +897,15 @@ mod tests {
         helper
             .set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
-        (bridge, heard, helper)
+        (bridge, heard, sink, helper)
+    }
+
+    /// A bridge serving one connection over the loopback address, as the pipe would, and the helper's end of it.
+    fn connected(
+        folder: &std::path::Path,
+        take: bool,
+    ) -> (Arc<Bridge>, Arc<Heard>, Arc<TestSink>, TcpStream) {
+        connected_with(folder, take, |_, _| false)
     }
 
     fn send(helper: &TcpStream, message: Value) {
@@ -474,35 +940,38 @@ mod tests {
             "/file.zip" => Reply::new(200, vec![1u8; 300]).with("Content-Type", "application/zip"),
             _ => Reply::new(410, "Gone"),
         });
-        let (bridge, heard, helper) = connected(folder.path());
+        let (bridge, heard, sink, helper) = connected(folder.path(), false);
         wait_for(|| bridge.is_connected());
 
         send(&helper, json!({ "type": "helper", "browser": "Zen" }));
         send(
             &helper,
-            json!({ "id": "e1", "type": "hello", "extension": "0.1.0", "mode": "look",
+            json!({ "id": "e1", "type": "hello", "extension": "0.2.0", "enabled": true,
                     "browser": { "name": "Firefox", "version": "161.0.1" } }),
         );
         let greeting = answer(&helper);
         assert_eq!(greeting["replyTo"], "e1");
-        assert_eq!(greeting["version"], "0.2.86");
-        assert_eq!(greeting["extension"], "0.1.0");
+        assert_eq!(greeting["version"], "0.2.106");
+        assert_eq!(greeting["extension"], "0.2.0");
+        assert_eq!(greeting["take"], false);
+        assert_eq!(sink.connected.load(Ordering::SeqCst), 1);
         let last = bridge.last_connection().unwrap();
         assert_eq!(last.browser.as_deref(), Some("Zen"));
         assert_eq!(last.engine.as_deref(), Some("Firefox 161.0.1"));
-        assert_eq!(last.mode.as_deref(), Some("look"));
+        assert_eq!(last.mode.as_deref(), Some("on"));
 
         send(
             &helper,
-            json!({ "id": "e2", "type": "offer", "mode": "look", "offer": offer("o1", &server.url("/file.zip"), 300) }),
+            json!({ "id": "e2", "type": "offer", "offer": offer("o1", &server.url("/file.zip"), 300) }),
         );
         let verdict = answer(&helper);
         assert_eq!(verdict["replyTo"], "e2");
+        assert_eq!(verdict["take"], false);
         assert_eq!(verdict["match"], true);
         assert_eq!(verdict["status"], 200);
         send(
             &helper,
-            json!({ "id": "e3", "type": "offer", "mode": "look", "offer": offer("o2", &server.url("/once"), 300) }),
+            json!({ "id": "e3", "type": "offer", "offer": offer("o2", &server.url("/once"), 300) }),
         );
         let refused = answer(&helper);
         assert_eq!(refused["match"], false);
@@ -556,9 +1025,11 @@ mod tests {
         wait_for(|| !bridge.is_connected());
         let kept = Bridge::new(
             folder.path().to_path_buf(),
-            "0.2.86".to_owned(),
+            "0.2.106".to_owned(),
             None,
+            false,
             Arc::new(Heard::default()),
+            Arc::new(TestSink::default()),
         )
         .unwrap();
         assert_eq!(kept.last_connection(), Some(last));
@@ -566,6 +1037,115 @@ mod tests {
         let written = fs::read_to_string(folder.path().join(LAST_CONNECTION_FILE)).unwrap();
         assert!(!written.contains("a=1"), "{written}");
         assert!(heard.changes.load(Ordering::SeqCst) >= 3);
+    }
+
+    #[test]
+    fn takes_adopts_and_asks_cookies_when_take_is_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let server = TestServer::start(|request| match request.path.as_str() {
+            "/take.zip" => {
+                Reply::new(200, b"zip-body".to_vec()).with("Content-Type", "application/zip")
+            }
+            "/once.zip" => Reply::new(410, "Gone"),
+            _ => Reply::new(404, "Missing"),
+        });
+        let (bridge, _, sink, helper) = connected(folder.path(), true);
+        wait_for(|| bridge.is_connected());
+
+        // 1. Taken download hands live response to sink and marks SeenVerdict::Taken.
+        send(
+            &helper,
+            json!({ "id": "e1", "type": "offer", "offer": offer("o-take", &server.url("/take.zip"), 8) }),
+        );
+        let verdict = answer(&helper);
+        assert_eq!(verdict["take"], true);
+        assert_eq!(verdict["match"], true);
+        send(
+            &helper,
+            json!({ "type": "decision", "offerId": "o-take", "cancelled": true, "answered": true, "ms": 35, "holdMs": 3000 }),
+        );
+        wait_for(|| sink.taken.lock().unwrap().len() == 1);
+        assert!(sink.taken.lock().unwrap()[0].response.is_some());
+        wait_for(|| {
+            bridge
+                .seen()
+                .iter()
+                .any(|entry| entry.id == "o-take" && entry.verdict == SeenVerdict::Taken)
+        });
+
+        // 2. Refusal finished by browser is adopted and extension is told to erase it.
+        send(
+            &helper,
+            json!({ "id": "e2", "type": "offer", "offer": offer("o-refuse", &server.url("/once.zip"), 128) }),
+        );
+        let refused = answer(&helper);
+        assert_eq!(refused["match"], false);
+        send(
+            &helper,
+            json!({ "type": "decision", "offerId": "o-refuse", "cancelled": false, "answered": true, "ms": 20, "holdMs": 3000 }),
+        );
+        send(
+            &helper,
+            json!({ "type": "browserFinished", "offerId": "o-refuse", "downloadId": 77, "path": r"C:\Downloads\once.zip", "bytes": 128 }),
+        );
+        let erase = answer(&helper);
+        assert_eq!(erase["type"], "eraseDownload");
+        assert_eq!(erase["downloadId"], 77);
+        wait_for(|| sink.adopted.lock().unwrap().len() == 1);
+        wait_for(|| {
+            bridge
+                .seen()
+                .iter()
+                .any(|entry| entry.id == "o-refuse" && entry.verdict == SeenVerdict::Adopted)
+        });
+
+        // 3. set_take broadcasts live config update.
+        bridge.set_take(false);
+        let config = answer(&helper);
+        assert_eq!(config["type"], "config");
+        assert_eq!(config["take"], false);
+
+        // 4. BrowserCookies asks extension over the connection.
+        let cookie_bridge = Arc::clone(&bridge);
+        let handle = thread::spawn(move || {
+            cookie_bridge.cookies_for("https://example.com/file.zip", Some("firefox-default"))
+        });
+        let question = answer(&helper);
+        assert_eq!(question["type"], "getCookies");
+        assert_eq!(question["url"], "https://example.com/file.zip");
+        send(
+            &helper,
+            json!({ "replyTo": question["id"], "cookies": [{ "name": "sid", "value": "xyz" }], "refused": null }),
+        );
+        assert_eq!(handle.join().unwrap().as_deref(), Some("sid=xyz"));
+    }
+
+    #[test]
+    fn picked_folder_headers_refusal_is_never_adopted() {
+        let folder = tempfile::tempdir().unwrap();
+        let server = TestServer::start(|_| Reply::new(410, "Gone"));
+        let (bridge, _, sink, helper) =
+            connected_with(folder.path(), true, |path, _| path.contains("Picked"));
+        wait_for(|| bridge.is_connected());
+
+        send(
+            &helper,
+            json!({ "id": "e1", "type": "offer", "offer": offer("o-picked", &server.url("/once.zip"), 128) }),
+        );
+        let refused = answer(&helper);
+        assert_eq!(refused["match"], false);
+        send(
+            &helper,
+            json!({ "type": "decision", "offerId": "o-picked", "cancelled": false, "answered": true, "ms": 20, "holdMs": 3000 }),
+        );
+        send(
+            &helper,
+            json!({ "type": "browserFinished", "offerId": "o-picked", "downloadId": 88, "path": r"D:\Picked\once.zip", "bytes": 128 }),
+        );
+        // Still responsive (`whatever` comes back, no `eraseDownload` was sent ahead of it) and never adopted.
+        send(&helper, json!({ "id": "ping", "type": "whatever" }));
+        assert_eq!(answer(&helper)["replyTo"], "ping");
+        assert!(sink.adopted.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -579,22 +1159,23 @@ mod tests {
             browser: Some("Zen".to_owned()),
             engine: None,
             extension: extension.map(str::to_owned),
-            mode: Some("look".to_owned()),
+            mode: Some("on".to_owned()),
             at: 0,
         };
         let status = |installed, ships| {
             BrowserStatus::new(
                 HelperRegistration::Registered,
                 None,
+                false,
                 Some(last(installed)),
                 false,
                 shipped(ships),
             )
             .extension_outdated
         };
-        assert!(status(Some("0.1.0"), "0.1.1"));
-        assert!(!status(Some("0.1.1"), "0.1.1"));
-        assert!(!status(Some("0.2.0"), "0.1.9"));
-        assert!(!status(None, "0.1.1"));
+        assert!(status(Some("0.1.0"), "0.2.0"));
+        assert!(!status(Some("0.2.0"), "0.2.0"));
+        assert!(!status(Some("0.3.0"), "0.2.9"));
+        assert!(!status(None, "0.2.0"));
     }
 }

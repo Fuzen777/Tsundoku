@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  describeDownloadError,
   describeHistoryError,
   describePreviewError,
   describeToolError,
@@ -185,5 +186,14 @@ describe("describeTorrentError", () => {
     expect(describeTorrentError({ kind: "noPeers", seconds: 180, withoutDht: true }).message).toBe(
       `${text.noPeers(3)} ${text.withoutDht}`,
     )
+  })
+})
+
+describe("directLinkExpired", () => {
+  it("explains an expired link and offers Open Source Page when given a web URL", () => {
+    const error = { kind: "directLinkExpired" as const, site: "example.com", page: "https://example.com/post" }
+    expect(describeDownloadError(error).message).toBe(strings.queue.errors.directLinkExpired("example.com"))
+    expect(fixFor(error)).toBe("openSourcePage")
+    expect(fixFor({ kind: "directLinkExpired", site: "example.com", page: "not-a-url" })).toBeNull()
   })
 })

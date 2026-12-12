@@ -1,21 +1,24 @@
-// Showing the browser's downloads to Tsundoku, through its helper (Tsundoku's own exe, which the browser starts and
-// which passes messages on to the running app).
+// Handing the browser's downloads over to Tsundoku, through its helper (Tsundoku's own exe, which the browser starts
+// and which passes messages on to the running app).
 //
 // A download is caught where the browser has its answer's headers and nothing of its body yet, or once the browser
-// started it when it never passed there (a link with the download attribute, Save Link As). In Look, the extension
-// offers it to Tsundoku, which asks the site for the same address itself and says whether it got strictly the file.
-// The browser never waits and nothing is ever cancelled: the extension only notes how long Tsundoku's answer took,
-// since in a later step the browser's answer will be held for it, `HOLD_MS` at most.
+// started it when it never passed there (a link with the download attribute, Save Link As…). In Look mode, the
+// browser never waits and nothing is cancelled; in Take mode, headers are held up to `HOLD_MS` (or `REDIRECT_HOLD_MS`
+// after a redirect), and the browser's copy is cancelled only when Tsundoku got strictly the file. Anything else stays
+// with the browser, and Tsundoku adopts finished files (moving by Rules, unpacking, recording in History) except
+// manual Save As folders, POST forms, and private windows.
 
 /** The helper's name: the app's identifier (Tsundoku writes the one of the copy that packs this file in its place). */
 export const HOST = 'io.github.fuzen777.tsundoku'
-/** How long the browser's answer will be held for Tsundoku's, once downloads are taken: a later answer is too late. */
+/** How long a direct download's headers are held for Tsundoku's answer in Take mode. */
 export const HOLD_MS = 3000
-/** How long Tsundoku has to answer, since nothing waits for it. */
+/** How long a redirected download's headers are held in Take mode. */
+export const REDIRECT_HOLD_MS = 6000
+/** How long Tsundoku has to answer when nothing is held for it. */
 const ANSWER_MS = 20_000
-export const MODES = ['off', 'look']
 const CAUGHT_FRAMES = ['main_frame', 'sub_frame']
 const KEPT_RECORDS = 60
+const KEPT_HOSTS = 200
 const KEPT_REQUESTS = 300
 const REQUEST_AGE_MS = 2 * 60 * 1000
 
@@ -41,9 +44,10 @@ const DOWNLOAD_TYPES = new Set([
   'application/epub+zip',
 ])
 
-let mode = null
+let enabled = null
+let take = null
 let port = null
-/** Tsundoku's greeting: its version and the version of this extension it ships. */
+/** Tsundoku's greeting: its version, the shipped extension version, and whether Take is enabled. */
 let app = null
 let appError = null
 /** The greeting under way with the helper just started. */
@@ -57,10 +61,14 @@ const waiting = new Map()
 const sent = new Map()
 /** The same by address, for a download offered once the browser has started it. In memory only, two minutes. */
 const sentByAddress = new Map()
-/** The downloads seen at their headers, by address: the offer's ID. */
-const seenAtHeaders = new Map()
+/** Offers caught at their headers recently (`url -> { id, at }`), so `downloads.onCreated` for the same navigation isn't offered twice. */
+const RECENT_HEADER_MS = 15_000
+const recentHeaders = new Map()
+/** Active browser downloads mapped to their offer IDs (`downloadId -> offerId`). */
+const offerByDownloadId = new Map()
 /** The sites a download was offered from: the only ones Tsundoku is given cookies for. */
-const offeredHosts = new Set()
+let offeredHosts = []
+const offeredHostSet = new Set()
 
 /** How many times this page has started: more than once in a session means the browser put it to sleep. */
 const starts = (async () => {
@@ -70,21 +78,56 @@ const starts = (async () => {
   return count
 })()
 
+const hostsReady = browser.storage.local.get('offeredHosts').then((stored) => {
+  if (Array.isArray(stored.offeredHosts)) {
+    for (const host of stored.offeredHosts) {
+      if (typeof host === 'string' && host && !offeredHostSet.has(host)) {
+        offeredHosts.push(host)
+        offeredHostSet.add(host)
+      }
+    }
+    if (offeredHosts.length > KEPT_HOSTS) {
+      offeredHosts = offeredHosts.slice(-KEPT_HOSTS)
+      offeredHostSet.clear()
+      for (const host of offeredHosts) offeredHostSet.add(host)
+    }
+  }
+})
+
 browser.storage.session.get('records').then((stored) => {
   if (Array.isArray(stored.records)) records = [...stored.records, ...records].slice(-KEPT_RECORDS)
 })
 
-export async function currentMode() {
-  if (mode === null) {
-    const stored = await browser.storage.local.get('mode')
-    // Unless the popup changed it meanwhile.
-    mode ??= MODES.includes(stored.mode) ? stored.mode : 'look'
+export async function isEnabled() {
+  if (enabled === null) {
+    const stored = await browser.storage.local.get(['enabled', 'mode'])
+    if (typeof stored.enabled === 'boolean') {
+      enabled ??= stored.enabled
+    } else if (stored.mode === 'off') {
+      enabled ??= false
+    } else {
+      enabled ??= true
+    }
   }
-  return mode
+  return enabled
+}
+
+async function currentTake() {
+  if (take === null) {
+    const stored = await browser.storage.local.get('lastTake')
+    take ??= stored.lastTake === true
+  }
+  return take
 }
 
 browser.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.mode && MODES.includes(changes.mode.newValue)) mode = changes.mode.newValue
+  if (area === 'local' && changes.enabled && typeof changes.enabled.newValue === 'boolean') {
+    enabled = changes.enabled.newValue
+    if (port) void greet(port)
+  }
+  if (area === 'local' && changes.lastTake && typeof changes.lastTake.newValue === 'boolean') {
+    take = changes.lastTake.newValue
+  }
 })
 
 /** Notes something that happened, for the popup: names and verdicts, never an address. */
@@ -92,6 +135,23 @@ function record(kind, data = {}) {
   records.push({ at: Date.now(), kind, ...data })
   if (records.length > KEPT_RECORDS) records.shift()
   browser.storage.session.set({ records }).catch(() => null)
+}
+
+function rememberHost(address) {
+  if (!address) return
+  try {
+    const host = new URL(address).host
+    if (!host || offeredHostSet.has(host)) return
+    offeredHosts.push(host)
+    offeredHostSet.add(host)
+    if (offeredHosts.length > KEPT_HOSTS) {
+      const removed = offeredHosts.shift()
+      offeredHostSet.delete(removed)
+    }
+    void browser.storage.local.set({ offeredHosts }).catch(() => null)
+  } catch {
+    // Not an address Tsundoku would ask anyway.
+  }
 }
 
 function trim(map, most) {
@@ -127,13 +187,15 @@ async function greet(opened) {
   const payload = {
     extension: browser.runtime.getManifest().version,
     browser: await browser.runtime.getBrowserInfo(),
-    mode: await currentMode(),
+    enabled: await isEnabled(),
     starts: await starts,
   }
   const answer = await askOn(opened, 'hello', payload, 15_000)
   if (answer && !answer.error) {
     app = answer
     appError = null
+    take = answer.take === true
+    void browser.storage.local.set({ lastTake: take }).catch(() => null)
   } else if (answer?.error === 'noApp') {
     appError = "Tsundoku isn't running and couldn't be started"
   } else {
@@ -210,15 +272,25 @@ function fromApp(opened, message) {
     entry?.answer(message)
     return
   }
+  if (message.type === 'config' && typeof message.take === 'boolean') {
+    take = message.take
+    void browser.storage.local.set({ lastTake: take }).catch(() => null)
+    return
+  }
+  if (message.type === 'eraseDownload' && typeof message.downloadId === 'number') {
+    browser.downloads.erase({ id: message.downloadId }).catch(() => null)
+    return
+  }
   if (message.type === 'getCookies') void answerCookies(opened, message)
 }
 
 /** A site's cookies for Tsundoku, from the container it names: only for a site a download was offered from. */
 async function answerCookies(opened, message) {
+  await hostsReady
   let cookies = []
   let refused = null
   try {
-    if (!offeredHosts.has(new URL(message.url).host)) {
+    if (!offeredHostSet.has(new URL(message.url).host)) {
       refused = 'no download was offered from this site'
     } else {
       const query = { url: message.url }
@@ -323,12 +395,13 @@ function downloadIn(details) {
 function newOffer(fields) {
   const offer = { id: `o${Date.now().toString(36)}-${nextOffer}`, ...fields }
   nextOffer += 1
-  try {
-    offeredHosts.add(new URL(offer.url).host)
-  } catch {
-    // Not an address Tsundoku would ask anyway.
-  }
+  rememberHost(offer.url)
+  rememberHost(offer.firstUrl)
   return offer
+}
+
+function holdFor(offer) {
+  return offer.firstUrl && offer.firstUrl !== offer.url ? REDIRECT_HOLD_MS : HOLD_MS
 }
 
 /** A download the extension doesn't offer: a form's answer, which can't be asked for again without sending the form. */
@@ -339,8 +412,9 @@ async function notOffered(address, name, method) {
   if (await reach()) tell('event', { name: 'notOffered', data: { id, url: address, name, method } })
 }
 
-/** Offers a download to Tsundoku, then tells it how long its answer took, or that none came in time. */
-async function settle(offer) {
+/** Offers a download in Look mode without holding or cancelling the browser's copy. */
+async function settleLook(offer) {
+  const holdMs = holdFor(offer)
   const started = performance.now()
   const verdict = await ask('offer', { offer, mode: 'look' }, ANSWER_MS)
   const ms = Math.round(performance.now() - started)
@@ -348,18 +422,91 @@ async function settle(offer) {
   record('decision', {
     name: offer.name,
     answered,
+    taken: false,
     match: answered ? verdict.match === true : null,
     reason: answered ? verdict.reason : verdict?.error === 'noApp' ? "Tsundoku isn't running" : 'no answer in time',
     ms,
-    late: ms > HOLD_MS,
+    late: ms > holdMs,
   })
-  tell('decision', { offerId: offer.id, cancelled: false, answered, ms })
+  tell('decision', { offerId: offer.id, cancelled: false, answered, ms, holdMs })
+}
+
+/** Offers a download in Take mode, holding up to `holdMs`, and cancels the browser's copy only if Tsundoku matched. */
+async function settleTake(offer, holdMs, cancelBrowsers) {
+  const started = performance.now()
+  const verdict = await ask('offer', { offer, mode: 'take' }, holdMs)
+  const ms = Math.round(performance.now() - started)
+  const answered = verdict !== null && !verdict.error
+  let outcome = { cancelled: false }
+  if (verdict?.take === true && verdict?.match === true) {
+    outcome = await cancelBrowsers()
+  }
+  const cancelled = outcome.cancelled === true
+  const reason = answered
+    ? !cancelled && verdict?.take === true && verdict?.match === true
+      ? 'the browser had finished'
+      : verdict.reason
+    : verdict?.error === 'noApp'
+      ? "Tsundoku isn't running"
+      : 'no answer in time'
+  record('decision', {
+    name: offer.name,
+    answered,
+    taken: cancelled,
+    match: answered ? verdict.match === true : null,
+    reason,
+    ms,
+    late: ms > holdMs,
+  })
+  tell('decision', {
+    offerId: offer.id,
+    cancelled,
+    answered,
+    ms,
+    holdMs,
+    browserFinished: outcome.browserFinished === true,
+    path: outcome.path ?? null,
+    bytes: outcome.bytes ?? null,
+    downloadId: outcome.downloadId ?? null,
+  })
+  return cancelled
+}
+
+/** A tab opened only for a download stays empty once the download is cancelled: close it as the browser would. */
+function closeIfLeftBlank(details) {
+  if (details.type !== 'main_frame' || details.tabId < 0) return
+  setTimeout(async () => {
+    try {
+      const tab = await browser.tabs.get(details.tabId)
+      if (tab.url !== 'about:blank') return
+      await browser.tabs.remove(tab.id)
+    } catch {
+      // The tab is gone already.
+    }
+  }, 400)
 }
 
 /**
  * The offer for a download at its headers, made at once: a small file is done in moments, and the browser's request
  * is forgotten then.
  */
+function pruneRecentHeaders(now = Date.now()) {
+  for (const [address, entry] of recentHeaders) {
+    if (now - entry.at >= RECENT_HEADER_MS) recentHeaders.delete(address)
+  }
+  trim(recentHeaders, KEPT_REQUESTS)
+}
+
+function takeRecentHeaderOffer(url) {
+  pruneRecentHeaders()
+  const entry = recentHeaders.get(url)
+  if (!entry) return null
+  for (const [address, candidate] of recentHeaders) {
+    if (candidate.id === entry.id) recentHeaders.delete(address)
+  }
+  return entry.id
+}
+
 function offerAtHeaders(details, found) {
   const request = sent.get(details.requestId)
   const offer = newOffer({
@@ -375,27 +522,41 @@ function offerAtHeaders(details, found) {
     frame: details.type,
     headers: request?.headers ?? [],
   })
-  seenAtHeaders.set(offer.url, offer.id)
-  seenAtHeaders.set(offer.firstUrl, offer.id)
-  trim(seenAtHeaders, KEPT_REQUESTS)
+  const now = Date.now()
+  pruneRecentHeaders(now)
+  recentHeaders.set(offer.url, { id: offer.id, at: now })
+  recentHeaders.set(offer.firstUrl, { id: offer.id, at: now })
+  trim(recentHeaders, KEPT_REQUESTS)
   return offer
 }
 
-async function settleWhenOn(offer) {
-  if ((await currentMode()) !== 'off') await settle(offer)
+async function handleHeaders(details, offer) {
+  if (!(await isEnabled())) return {}
+  if (!(await currentTake())) {
+    void settleLook(offer)
+    return {}
+  }
+  const cancelled = await settleTake(offer, holdFor(offer), async () => ({ cancelled: true }))
+  if (!cancelled) return {}
+  closeIfLeftBlank(details)
+  return { cancel: true }
 }
 
-// Blocking, though it answers at once and never holds anything: the browser then hears it before it starts the download,
-// so a download caught here is never taken for one that never passed (`created`).
+// Blocking so Take mode can hold headers, and Look mode captures offers before Firefox forgets small requests.
 browser.webRequest.onHeadersReceived.addListener(
   (details) => {
     const found = downloadIn(details)
-    if (!found || details.incognito || mode === 'off') return
+    if (!found || details.incognito || enabled === false) return
     if (details.method !== 'GET') {
-      void currentMode().then((now) => now !== 'off' && notOffered(details.url, found.name, details.method))
+      void isEnabled().then((on) => on && notOffered(details.url, found.name, details.method))
       return
     }
-    void settleWhenOn(offerAtHeaders(details, found))
+    const offer = offerAtHeaders(details, found)
+    if (enabled === true && take === false) {
+      void settleLook(offer)
+      return
+    }
+    return handleHeaders(details, offer)
   },
   { urls: ['<all_urls>'], types: CAUGHT_FRAMES },
   ['blocking', 'responseHeaders'],
@@ -407,9 +568,34 @@ function fileName(filePath) {
   return String(filePath ?? '').split(/[\\/]/).at(-1) || 'download'
 }
 
+async function cancelBrowserDownload(id) {
+  const [latest] = await browser.downloads.search({ id })
+  if (latest?.state === 'in_progress') {
+    await browser.downloads.cancel(id)
+    await browser.downloads.erase({ id })
+    return { cancelled: true }
+  }
+  if (latest?.state === 'complete') {
+    return {
+      cancelled: false,
+      browserFinished: true,
+      path: latest.filename || null,
+      bytes: latest.fileSize,
+      downloadId: id,
+    }
+  }
+  return { cancelled: false }
+}
+
 async function created(item) {
-  if (seenAtHeaders.has(item.url) || item.incognito || !/^https?:/i.test(item.url)) return
-  if ((await currentMode()) === 'off') return
+  if (item.incognito || !/^https?:/i.test(item.url)) return
+  const headerOfferId = takeRecentHeaderOffer(item.url)
+  if (headerOfferId) {
+    offerByDownloadId.set(item.id, headerOfferId)
+    trim(offerByDownloadId, KEPT_REQUESTS)
+    return
+  }
+  if (!(await isEnabled())) return
 
   // It never passed the headers: a link with the download attribute, Save Link As… The browser is downloading it.
   const known = sentByAddress.get(item.url)
@@ -430,22 +616,36 @@ async function created(item) {
     page: item.referrer || request?.page || null,
     storeId: item.cookieStoreId ?? request?.storeId ?? null,
     frame: request?.type ?? null,
+    path: item.filename || null,
+    downloadId: item.id,
     headers: request?.headers ?? [],
   })
-  seenAtHeaders.set(offer.url, offer.id)
-  trim(seenAtHeaders, KEPT_REQUESTS)
-  await settle(offer)
+  offerByDownloadId.set(item.id, offer.id)
+  trim(offerByDownloadId, KEPT_REQUESTS)
+  if (await currentTake()) {
+    await settleTake(offer, ANSWER_MS, () => cancelBrowserDownload(item.id))
+  } else {
+    await settleLook(offer)
+  }
 }
 
 async function changed(delta) {
   if (!delta.state) return
   const [item] = await browser.downloads.search({ id: delta.id })
-  const offerId = item ? seenAtHeaders.get(item.url) : null
+  const offerId =
+    offerByDownloadId.get(delta.id) ?? (item ? takeRecentHeaderOffer(item.url) : null)
   if (!offerId) return
   if (delta.state.current === 'complete') {
-    tell('browserFinished', { offerId, bytes: item.fileSize })
+    offerByDownloadId.delete(delta.id)
+    tell('browserFinished', {
+      offerId,
+      downloadId: item?.id ?? delta.id,
+      path: item?.filename || null,
+      bytes: item?.fileSize ?? null,
+    })
   } else if (delta.state.current === 'interrupted') {
-    tell('event', { name: 'browserInterrupted', data: { offerId, error: item.error ?? null } })
+    offerByDownloadId.delete(delta.id)
+    tell('event', { name: 'browserInterrupted', data: { offerId, error: item?.error ?? null } })
   }
 }
 
@@ -457,10 +657,12 @@ browser.downloads.onChanged.addListener((delta) => void changed(delta))
 browser.runtime.onMessage.addListener((message) => {
   if (message?.type !== 'state') return undefined
   return (async () => {
-    const now = await currentMode()
+    const on = await isEnabled()
     const reached = await reach()
+    const taking = await currentTake()
     return {
-      mode: now,
+      enabled: on,
+      take: taking,
       app: reached,
       appError,
       version: browser.runtime.getManifest().version,

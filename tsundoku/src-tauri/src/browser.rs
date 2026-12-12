@@ -3,18 +3,19 @@
 //! passes messages on (`helper_mode`), before anything of Tauri runs.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tsundoku_core::browser::{
     Bridge, BridgeListener, BrowserStatus, HelperRegistration, SeenDownload, ShippedExtension,
-    extension, host_name,
+    TakeSink, extension, host_name,
 };
-use tsundoku_core::data_folder::DataPaths;
+use tsundoku_core::downloads::{AdoptedDirect, BrowserCookies, DownloadQueue, TakenDirect};
+use tsundoku_core::settings::{BrowserSettings, SettingsStore};
 
 /// Sent with a download in Seen in the Browser whenever it changes.
 const SEEN_EVENT: &str = "browser-seen";
-/// Sent when a browser connects or leaves.
+/// Sent when a browser connects or leaves, or when Take mode changes.
 const STATUS_EVENT: &str = "browser-status-changed";
 
 /// Started by a browser as its helper: passes messages between it and the running app until either side closes, and
@@ -41,6 +42,7 @@ pub struct Browser {
     helper: HelperRegistration,
     pipe_error: Option<String>,
     extension: ShippedExtension,
+    settings: Arc<SettingsStore>,
 }
 
 struct EventListener {
@@ -57,10 +59,44 @@ impl BridgeListener for EventListener {
     }
 }
 
-/// Registers this exe as the browser's helper and listens for it. A failure leaves the browser's downloads as they
-/// are and is shown in Settings → Browser.
-pub fn start(app: &AppHandle, paths: &DataPaths) {
-    let folder = paths.browser_extension_folder();
+struct QueueTakeSink {
+    queue: Weak<DownloadQueue>,
+}
+
+impl TakeSink for QueueTakeSink {
+    fn take_browser_download(&self, taken: TakenDirect) -> Result<i64, String> {
+        let queue = self
+            .queue
+            .upgrade()
+            .ok_or_else(|| "the download queue is closed".to_owned())?;
+        queue.take_direct(taken).map_err(|error| error.to_string())
+    }
+
+    fn adopt_browser_download(&self, adopted: AdoptedDirect) -> Result<bool, String> {
+        let queue = self
+            .queue
+            .upgrade()
+            .ok_or_else(|| "the download queue is closed".to_owned())?;
+        queue
+            .adopt_direct(adopted)
+            .map_err(|error| error.to_string())
+    }
+
+    fn browser_connected(&self) {
+        if let Some(queue) = self.queue.upgrade() {
+            queue.browser_connected();
+        }
+    }
+}
+
+/// Registers this exe as the browser's helper and listens for it, connecting the bridge to `queue` for Take/Adopt
+/// and live cookie queries. A failure leaves the browser's downloads as they are and is shown in Settings → Browser.
+pub fn start(
+    app: &AppHandle,
+    folder: PathBuf,
+    settings: Arc<SettingsStore>,
+    queue: Arc<DownloadQueue>,
+) {
     let identifier = app.config().identifier.clone();
     let helper = register(&folder, &identifier);
     // The extension to install, packed for this copy's helper.
@@ -70,13 +106,23 @@ pub fn start(app: &AppHandle, paths: &DataPaths) {
         file: packed.as_ref().ok().map(|file| file.display().to_string()),
         error: packed.err().map(|error| error.to_string()),
     };
+    let take = settings.get().browser.take;
     let bridge = Bridge::new(
         folder,
         app.package_info().version.to_string(),
         Some(extension.version.clone()),
+        take,
         Arc::new(EventListener { app: app.clone() }),
+        Arc::new(QueueTakeSink {
+            queue: Arc::downgrade(&queue),
+        }),
     )
     .ok();
+    if let Some(bridge) = &bridge {
+        let cloned = Arc::clone(bridge);
+        let cookies: Arc<dyn BrowserCookies> = cloned;
+        queue.set_browser_cookies(Arc::downgrade(&cookies));
+    }
     let pipe_error = match &bridge {
         Some(bridge) => listen(bridge, &identifier).err(),
         None => Some("Tsundoku's web client couldn't start".to_owned()),
@@ -86,6 +132,7 @@ pub fn start(app: &AppHandle, paths: &DataPaths) {
         helper,
         pipe_error,
         extension,
+        settings,
     });
 }
 
@@ -127,6 +174,7 @@ pub fn browser_status(browser: State<'_, Browser>) -> BrowserStatus {
     BrowserStatus::new(
         browser.helper.clone(),
         browser.pipe_error.clone(),
+        browser.settings.get().browser.take,
         browser
             .bridge
             .as_ref()
@@ -137,6 +185,22 @@ pub fn browser_status(browser: State<'_, Browser>) -> BrowserStatus {
             .is_some_and(|bridge| bridge.is_connected()),
         browser.extension.clone(),
     )
+}
+
+/// Saves Settings → Browser and pushes Look/Take mode to any connected extension.
+#[tauri::command]
+pub fn set_browser_options(
+    browser: State<'_, Browser>,
+    options: BrowserSettings,
+) -> Result<BrowserSettings, String> {
+    browser
+        .settings
+        .update(|settings| settings.browser = options)
+        .map_err(|error| error.to_string())?;
+    if let Some(bridge) = &browser.bridge {
+        bridge.set_take(options.take);
+    }
+    Ok(options)
 }
 
 /// Shows the packed extension in its folder, for installing it in the browser.

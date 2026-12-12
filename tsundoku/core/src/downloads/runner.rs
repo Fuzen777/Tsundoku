@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
+use super::direct_runner::{self, DirectJob};
 use super::unpacking::{self, DownloadedFiles, UnpackJob};
 use super::{DownloadError, DownloadProgress, DownloadStage, file_runner, post_runner, progress};
 use crate::cancel::CancelToken;
@@ -66,6 +67,8 @@ pub struct JobSpec {
     pub caught_links: Vec<String>,
     /// The download the person just started in the check window, which this run answers for (`window_offer`).
     pub window_offer: Option<super::JobOffer>,
+    /// Set for a direct HTTP file download (`direct_runner`).
+    pub direct: Option<DirectJob>,
     /// Unpack the archives among the files once downloaded (Settings → Archives), `None` when that's off.
     pub unpack: Option<UnpackJob>,
     /// The files of an earlier run whose archives weren't all unpacked: this run only unpacks them.
@@ -105,6 +108,8 @@ pub enum JobOutcome {
     /// A file host's files that need a person to open its check (`hosts::check`): the download waits for them, with
     /// the files it could download already saved.
     NeedsCheck(BrowserCheck),
+    /// A taken browser download needs its browser open for fresh cookies before continuing.
+    NeedsBrowser(Option<String>),
     /// Downloaded, but its archives weren't all unpacked: it was stopped while unpacking (`error` is `None`), or one
     /// couldn't be. Resume or Retry unpacks the rest of `files` without downloading again.
     NotUnpacked {
@@ -152,10 +157,11 @@ impl JobRunner for ToolRunner {
                 },
             };
         }
-        let outcome = match (&job.post, &job.files) {
-            (Some(post), _) => post_runner::run(job, post, cancel, on_progress),
-            (None, Some(_)) => file_runner::run(job, cancel, on_progress),
-            (None, None) => run_yt_dlp(job, cancel, on_progress),
+        let outcome = match (&job.post, &job.direct, &job.files) {
+            (Some(post), _, _) => post_runner::run(job, post, cancel, on_progress),
+            (None, Some(direct), _) => direct_runner::run(job, direct, cancel, on_progress),
+            (None, None, Some(_)) => file_runner::run(job, cancel, on_progress),
+            (None, None, None) => run_yt_dlp(job, cancel, on_progress),
         };
         match (outcome, &job.unpack) {
             (
@@ -449,6 +455,7 @@ mod tests {
             shared_file_name: None,
             caught_links: Vec::new(),
             window_offer: None,
+            direct: None,
             unpack: None,
             unpack_only: None,
             password: None,

@@ -28,7 +28,7 @@ export interface ErrorDescription {
 }
 
 /** Whether an action's error came from the core, rather than from somewhere unexpected. */
-function isCoreError<CoreError extends { kind: string }>(error: unknown): error is CoreError {
+export function isCoreError<CoreError extends { kind: string }>(error: unknown): error is CoreError {
   return typeof error === "object" && error !== null && "kind" in error
 }
 
@@ -290,6 +290,8 @@ export function describeDownloadError(error: unknown): ErrorDescription {
       return { message: text.shortcutTaken(error.keys) }
     case "unpack":
       return describeUnpackProblem(error.archive, error.problem)
+    case "directLinkExpired":
+      return { message: text.directLinkExpired(error.site) }
     case "torrent":
       return describeTorrentError(error.error)
     case "unexpected":
@@ -440,11 +442,15 @@ export type FailureFix =
   | "fanboxSignIn"
   | "setUpImages"
   | "archivePassword"
+  | "openSourcePage"
 
 export function fixFor(error: unknown): FailureFix | null {
   if (isCoreError<DownloadError>(error) && error.kind === "unpack") {
     const { kind } = error.problem
     return kind === "needsPassword" || kind === "wrongPassword" ? "archivePassword" : null
+  }
+  if (isCoreError<DownloadError>(error) && error.kind === "directLinkExpired") {
+    return /^https?:\/\//i.test(error.page) ? "openSourcePage" : null
   }
   const failure = isCoreError<DownloadError>(error) && error.kind === "ytDlp" ? error.error : error
   if (!isCoreError<PreviewError>(failure)) return null

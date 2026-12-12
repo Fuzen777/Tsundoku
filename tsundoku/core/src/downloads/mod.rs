@@ -2,6 +2,7 @@
 //! they come back after a restart. A finished download is recorded in the history. See
 //! `DOCUMENTATION/Docs/Download Pipeline.md`.
 
+mod direct_runner;
 pub(crate) mod file_answer;
 mod file_runner;
 mod holds;
@@ -25,6 +26,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use sha2::{Digest, Sha256};
+
+use self::direct_runner::DirectRuntime;
+pub use self::direct_runner::{BrowserCookies, DirectFile, DirectJob, OpenedStream};
 pub(crate) use self::file_runner::free_name;
 pub use self::holds::{Hold, Recovery};
 use self::holds::{PasswordTries, asked_to_slow_down, watch_holds};
@@ -149,6 +154,11 @@ pub struct QueueItem {
     #[serde(skip)]
     #[ts(skip)]
     pub archive_password: Option<Password>,
+    /// A direct HTTP file download (`direct_runner`: taken from the browser, or pasted directly): URL, file name,
+    /// expected size, browser name, container store ID. Contains NO cookies or auth headers.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub direct: Option<DirectFile>,
 }
 
 /// What gave a download its folder (`QueueItem::folder_from`), as the rules decided when it was added.
@@ -353,8 +363,27 @@ pub enum DownloadError {
         archive: String,
         problem: UnpackProblem,
     },
+    /// A direct HTTP download link from the browser expired or refused resume (`direct_runner`).
+    #[error("the download link from {site} expired")]
+    DirectLinkExpired { site: String, page: String },
     #[error("unexpected error: {detail}")]
     Unexpected { detail: String },
+}
+
+/// A browser download accepted into Tsundoku in Take mode.
+pub struct TakenDirect {
+    pub offer: crate::browser::Offer,
+    pub browser: Option<String>,
+    pub size: u64,
+    pub response: Option<reqwest::blocking::Response>,
+}
+
+/// A browser download finished by the browser in Take mode and handed to Tsundoku to move, unpack, and record.
+pub struct AdoptedDirect {
+    pub offer: crate::browser::Offer,
+    pub browser: Option<String>,
+    pub source_path: PathBuf,
+    pub size: Option<u64>,
 }
 
 /// What a new download is added with besides its video and preset: each `None` for a link added as the rules say.
@@ -476,6 +505,10 @@ pub struct DownloadQueue {
     passwords: Arc<KnownPasswords>,
     /// What a download's source says of it over the rules: a watched source's own choices.
     source_choices: Arc<dyn SourceChoices>,
+    /// In-memory-only runtime state for direct browser downloads (headers and live probe response; never saved).
+    direct_runtime: Mutex<HashMap<i64, DirectRuntime>>,
+    /// Live bridge to ask the connected browser extension for fresh cookies on resume / retry.
+    browser_cookies: Mutex<Option<Weak<dyn BrowserCookies>>>,
     /// The queue's own `Arc`, for the threads it starts.
     myself: Weak<DownloadQueue>,
 }
@@ -516,6 +549,8 @@ impl DownloadQueue {
             limits: SiteLimits::new(),
             passwords,
             source_choices: services.source_choices,
+            direct_runtime: Mutex::new(HashMap::new()),
+            browser_cookies: Mutex::new(None),
             myself: myself.clone(),
         });
         queue.schedule();
@@ -650,6 +685,7 @@ impl DownloadQueue {
             caught_links: Vec::new(),
             unpack_files: None,
             archive_password: None,
+            direct: None,
         };
         item.id = self.store.insert(&item)?;
         log_added(&item);
@@ -787,11 +823,176 @@ impl DownloadQueue {
             caught_links: Vec::new(),
             unpack_files: None,
             archive_password: None,
+            direct: None,
         };
         item.id = self.store.insert(&item)?;
         log_added(&item);
         lock(&self.state).items.push(item.clone());
         Ok(item)
+    }
+
+    /// Connects the browser bridge as a live cookie provider for direct downloads that wait or resume.
+    pub fn set_browser_cookies(&self, cookies: Weak<dyn BrowserCookies>) {
+        *lock(&self.browser_cookies) = Some(cookies);
+    }
+
+    /// Wakes any waiting direct downloads held because the browser was closed (`Hold::BrowserClosed`) once a browser
+    /// reconnects.
+    pub fn browser_connected(&self) {
+        let mut woke = false;
+        {
+            let mut state = lock(&self.state);
+            for item in &mut state.items {
+                if item.state == QueueState::Waiting
+                    && item.recovery.browser_closed.take().is_some()
+                {
+                    woke = true;
+                }
+            }
+        }
+        if woke {
+            self.schedule();
+        }
+    }
+
+    /// Accepts a browser download into Downloads (Take mode), routing it by Rules and streaming the already-opened
+    /// probe response if it starts right away. Returns the new queue item's ID.
+    pub fn take_direct(&self, taken: TakenDirect) -> Result<i64, DownloadError> {
+        let TakenDirect {
+            offer,
+            browser,
+            size,
+            response,
+        } = taken;
+        let video = video_for_direct(&offer, Some(size));
+        let chosen = self.chosen_folder(None);
+        let folder_chosen = chosen.is_some();
+        let (folder, folder_from) = match chosen {
+            Some(folder) => (folder, None),
+            None => self.folder_by_rules(&video, None, None),
+        };
+        let file_name = self.rule_file_name(&video, None);
+        let direct = DirectFile {
+            download_url: offer.url,
+            file_name: video.title.clone(),
+            expected_size: Some(size),
+            browser,
+            store_id: offer.store_id,
+        };
+        let mut item = QueueItem {
+            id: 0,
+            folder,
+            folder_chosen,
+            rule_id: None,
+            folder_from,
+            source: None,
+            file_name,
+            password: None,
+            video,
+            preset: None,
+            state: QueueState::Waiting,
+            overwrite: false,
+            added_at: seconds_since_epoch(),
+            result: None,
+            error: None,
+            progress: None,
+            hold: None,
+            recovery: Recovery::default(),
+            caught_links: Vec::new(),
+            unpack_files: None,
+            archive_password: None,
+            direct: Some(direct),
+        };
+        item.id = self.store.insert(&item)?;
+        log_added(&item);
+        let runtime = DirectRuntime {
+            headers: offer.headers,
+            opened: response.map(|resp| Arc::new(OpenedStream::new(resp))),
+            opened_total: Some(size),
+        };
+        lock(&self.direct_runtime).insert(item.id, runtime);
+        lock(&self.state).items.push(item.clone());
+        self.schedule();
+        Ok(item.id)
+    }
+
+    /// Adopts a file the browser finished in Take mode: moves and renames it by Rules, unpacks archives if
+    /// configured, records it in History and Downloads, and returns whether it was adopted.
+    pub fn adopt_direct(&self, adopted: AdoptedDirect) -> Result<bool, DownloadError> {
+        let AdoptedDirect {
+            offer,
+            browser,
+            source_path,
+            size,
+        } = adopted;
+        let actual_size = wait_for_finished_file(&source_path, size)?;
+        let video = video_for_direct(&offer, actual_size);
+        let (folder, folder_from) = self.folder_by_rules(&video, None, None);
+        let file_name = self.rule_file_name(&video, None);
+        let destination = file_runner::destination_of(
+            Path::new(&folder),
+            Path::new(&video.title),
+            file_name.as_deref(),
+        );
+        let moved_path = move_adopted_file(&source_path, &destination)?;
+
+        let direct = DirectFile {
+            download_url: offer.url,
+            file_name: video.title.clone(),
+            expected_size: actual_size,
+            browser,
+            store_id: offer.store_id,
+        };
+        let mut item = QueueItem {
+            id: 0,
+            folder,
+            folder_chosen: false,
+            rule_id: None,
+            folder_from,
+            source: None,
+            file_name,
+            password: None,
+            video,
+            preset: None,
+            state: QueueState::Waiting,
+            overwrite: false,
+            added_at: seconds_since_epoch(),
+            result: None,
+            error: None,
+            progress: None,
+            hold: None,
+            recovery: Recovery::default(),
+            caught_links: Vec::new(),
+            unpack_files: None,
+            archive_password: None,
+            direct: Some(direct),
+        };
+
+        let options = self.options();
+        let should_unpack = self.unpack_job(&item, &options.unpack).is_some()
+            && !crate::unpack::sets_among(std::slice::from_ref(&moved_path)).is_empty();
+        if should_unpack {
+            item.unpack_files = Some(DownloadedFiles {
+                settled: Vec::new(),
+                archives: vec![moved_path],
+                shared: Vec::new(),
+            });
+            item.id = self.store.insert(&item)?;
+            log_added(&item);
+            lock(&self.state).items.push(item);
+            self.schedule();
+            return Ok(true);
+        }
+
+        let result = self.record(&item, std::slice::from_ref(&moved_path), &[], None)?;
+        item.state = QueueState::Done;
+        item.result = Some(result);
+        item.id = self.store.insert(&item)?;
+        log_added(&item);
+        log_finished(&item, None);
+        lock(&self.state).items.push(item);
+        self.notify();
+        Ok(true)
     }
 
     /// Stops a running download, keeping its partial files, or holds a waiting one.
@@ -970,7 +1171,8 @@ impl DownloadQueue {
             Area::Downloads,
             format_args!(
                 "#{} {} back in line (Resume or Try Again)",
-                item.id, item.video.url
+                item.id,
+                log_target(item)
             ),
         );
         item.state = QueueState::Waiting;
@@ -1082,6 +1284,7 @@ impl DownloadQueue {
         // The files go first, so once the item is gone, they are too.
         remove_folder(&temp_folder(item));
         state.items.retain(|item| item.id != id);
+        lock(&self.direct_runtime).remove(&id);
         self.store.delete(id)?;
         drop(state);
         if let Some(offered) = offered {
@@ -1114,6 +1317,7 @@ impl DownloadQueue {
             offers.extend(item.recovery.offer.take());
             // The files go first, so once the item is gone, they are too.
             remove_folder(&temp_folder(item));
+            lock(&self.direct_runtime).remove(&item.id);
             if let Err(error) = self.store.delete(item.id) {
                 first_error.get_or_insert(error);
             }
@@ -1475,7 +1679,7 @@ impl DownloadQueue {
                 item.progress = Some(DownloadProgress::at(DownloadStage::Starting));
                 debug_log::write(
                     Area::Downloads,
-                    format_args!("#{} {} starts", item.id, item.video.url),
+                    format_args!("#{} {} starts", item.id, log_target(item)),
                 );
                 if let Err(error) = self.store.update(item) {
                     item.state = QueueState::Failed;
@@ -1501,6 +1705,18 @@ impl DownloadQueue {
                     },
                 );
                 started.push((job, cancel));
+            }
+            // Any direct download that did not start right away (queue full, paused, or lacking room) drops its
+            // already-open HTTP response so no idle socket stays open; headers stay in memory for when it starts.
+            let mut runtime = lock(&self.direct_runtime);
+            for item in contents
+                .items
+                .iter()
+                .filter(|item| item.state == QueueState::Waiting && item.direct.is_some())
+            {
+                if let Some(entry) = runtime.get_mut(&item.id) {
+                    entry.opened = None;
+                }
             }
         }
         for (job, cancel) in started {
@@ -1550,6 +1766,24 @@ impl DownloadQueue {
                 .flatten(),
             caught_links: item.caught_links.clone(),
             window_offer: None,
+            direct: item.direct.as_ref().map(|file| {
+                let mut runtime = lock(&self.direct_runtime);
+                let (headers, opened, opened_total) = match runtime.get_mut(&item.id) {
+                    Some(entry) => (
+                        entry.headers.clone(),
+                        entry.opened.take(),
+                        entry.opened_total,
+                    ),
+                    None => (Vec::new(), None, None),
+                };
+                DirectJob {
+                    file: file.clone(),
+                    headers,
+                    opened,
+                    opened_total,
+                    browser_cookies: lock(&self.browser_cookies).as_ref().and_then(Weak::upgrade),
+                }
+            }),
             unpack: self.unpack_job(item, &options.unpack),
             // Downloaded before: unpacked again while the archives are all still there, else downloaded again.
             unpack_only: item
@@ -1681,20 +1915,33 @@ impl DownloadQueue {
         let stopped = end_request.is_some() || outcome == JobOutcome::Cancelled;
         // Why the run failed, for the debug log, which says it with where that left the download.
         let failure = match &outcome {
-            JobOutcome::Failed(error) if debug_log::writing() => Some(debug_log::described(error)),
+            JobOutcome::Failed(error) if debug_log::writing() => Some(if job.direct.is_some() {
+                direct_failure_text(error)
+            } else {
+                debug_log::described(error)
+            }),
             JobOutcome::NeedsCheck(_) => {
                 Some("its site showed a check only a person can pass".to_owned())
+            }
+            JobOutcome::NeedsBrowser(_) => {
+                Some("its browser was closed and fresh cookies are needed".to_owned())
             }
             _ => None,
         };
         if end_request == Some(EndRequest::Cancel) {
+            let removed_target = if job.direct.is_some() {
+                "direct download"
+            } else {
+                job.url.as_str()
+            };
             debug_log::write(
                 Area::Downloads,
-                format_args!("#{} {} removed while it ran", job.id, job.url),
+                format_args!("#{} {} removed while it ran", job.id, removed_target),
             );
             // The files go first, so once the item is gone, they are too.
             remove_folder(&job.temp_folder);
             state.items.retain(|item| item.id != job.id);
+            lock(&self.direct_runtime).remove(&job.id);
             let _ = self.store.delete(job.id);
             drop(state);
         } else if let Ok(item) = find(&mut state.items, job.id) {
@@ -1763,6 +2010,10 @@ impl DownloadQueue {
                     });
                     item.recovery.check = (!check.pages.is_empty()).then_some(check);
                 }
+                (_, JobOutcome::NeedsBrowser(browser)) => {
+                    item.state = QueueState::Waiting;
+                    item.recovery.browser_closed = Some(browser);
+                }
                 (_, JobOutcome::Failed(error)) => {
                     item.state = QueueState::Failed;
                     item.error = Some(error);
@@ -1792,6 +2043,7 @@ impl DownloadQueue {
                             item.caught_links.clear();
                             item.unpack_files = None;
                             item.archive_password = None;
+                            lock(&self.direct_runtime).remove(&item.id);
                             post_links = item.video.links.clone();
                         }
                         Err(error) => {
@@ -1936,9 +2188,37 @@ fn remove_folder(folder: &Path) {
     let _ = fs::remove_dir_all(folder);
 }
 
+fn log_target(item: &QueueItem) -> &str {
+    if item.direct.is_some() {
+        &item.video.site
+    } else {
+        &item.video.url
+    }
+}
+
+fn direct_failure_text(error: &DownloadError) -> String {
+    match error {
+        DownloadError::DirectLinkExpired { site, .. } => {
+            format!("direct link expired on {site}")
+        }
+        DownloadError::YtDlp { .. } => "direct transfer error".to_owned(),
+        other => debug_log::described(other),
+    }
+}
+
 /// Writes in the debug log that a download joined the queue: what it is, and the folder and preset it starts with.
 fn log_added(item: &QueueItem) {
     if !debug_log::writing() {
+        return;
+    }
+    if item.direct.is_some() {
+        debug_log::write(
+            Area::Downloads,
+            format_args!(
+                "#{} direct download on {} added, into {}",
+                item.id, item.video.site, item.folder
+            ),
+        );
         return;
     }
     debug_log::write(
@@ -1964,9 +2244,14 @@ fn log_finished(item: &QueueItem, failure: Option<&str>) {
         return;
     }
     let how = match item.state {
+        QueueState::Done if item.direct.is_some() => "done".to_owned(),
         QueueState::Done => item.result.as_ref().map_or_else(
             || "done".to_owned(),
             |result| format!("done: {}", debug_log::described(result)),
+        ),
+        QueueState::Failed if item.direct.is_some() => item.error.as_ref().map_or_else(
+            || "failed".to_owned(),
+            |error| format!("failed: {}", direct_failure_text(error)),
         ),
         QueueState::Failed => item.error.as_ref().map_or_else(
             || "failed".to_owned(),
@@ -1981,7 +2266,7 @@ fn log_finished(item: &QueueItem, failure: Option<&str>) {
     };
     debug_log::write(
         Area::Downloads,
-        format_args!("#{} {} {how}", item.id, item.video.url),
+        format_args!("#{} {} {how}", item.id, log_target(item)),
     );
 }
 
@@ -2028,6 +2313,129 @@ fn name_after_its_file(video: &mut VideoInfo, files: &[PathBuf]) {
             contents.bytes = fs::metadata(file).map_or(0, |metadata| metadata.len());
         }
     }
+}
+
+fn video_for_direct(offer: &crate::browser::Offer, size: Option<u64>) -> VideoInfo {
+    let site = {
+        let host = offer.site();
+        if host.is_empty() {
+            "direct".to_owned()
+        } else {
+            host
+        }
+    };
+    let url = offer
+        .page
+        .clone()
+        .or_else(|| offer.first_url.clone())
+        .unwrap_or_else(|| offer.url.clone());
+    let title = crate::hosts::safe_name(&offer.name);
+    let video_id = direct_video_id(&url, &title);
+    VideoInfo {
+        site: site.clone(),
+        site_name: site,
+        video_id,
+        url,
+        title,
+        uploader: None,
+        account: None,
+        duration_seconds: None,
+        upload_date: None,
+        thumbnail_url: None,
+        best_height: None,
+        post: None,
+        files: Some(crate::metadata::FileContents {
+            count: 1,
+            bytes: size.unwrap_or(0),
+        }),
+        post_files: Vec::new(),
+        shared_files: Vec::new(),
+        playlist: None,
+        tags: Vec::new(),
+        pixiv: None,
+        fanbox: None,
+        links: Vec::new(),
+        trackers: Vec::new(),
+    }
+}
+
+fn direct_video_id(page_or_url: &str, safe_name: &str) -> String {
+    let canonical = match reqwest::Url::parse(page_or_url) {
+        Ok(mut parsed) => {
+            parsed.set_query(None);
+            parsed.set_fragment(None);
+            parsed.to_string()
+        }
+        Err(_) => page_or_url
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .to_owned(),
+    };
+    let mut hasher = Sha256::new();
+    hasher.update(canonical.as_bytes());
+    hasher.update([0]);
+    hasher.update(safe_name.as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn wait_for_finished_file(
+    path: &Path,
+    reported_size: Option<u64>,
+) -> Result<Option<u64>, DownloadError> {
+    for attempt in 0..20 {
+        if let Ok(metadata) = fs::metadata(path)
+            && metadata.is_file()
+        {
+            return Ok(Some(metadata.len()).or(reported_size));
+        }
+        if attempt < 19 {
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    Err(DownloadError::Folder {
+        path: path.display().to_string(),
+        detail: "the browser's finished file isn't there anymore".to_owned(),
+    })
+}
+
+fn move_adopted_file(source: &Path, destination: &Path) -> Result<PathBuf, DownloadError> {
+    if same_path(source, destination) {
+        return Ok(source.to_path_buf());
+    }
+    for attempt in 0..20 {
+        match crate::relocate::move_file(source, destination) {
+            Ok(moved) => return Ok(moved),
+            Err(error)
+                if attempt < 19
+                    && (error.kind() == std::io::ErrorKind::PermissionDenied
+                        || matches!(error.raw_os_error(), Some(32 | 33))) =>
+            {
+                thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => {
+                return Err(DownloadError::Folder {
+                    path: destination.display().to_string(),
+                    detail: error.to_string(),
+                });
+            }
+        }
+    }
+    unreachable!()
+}
+
+fn same_path(first: &Path, second: &Path) -> bool {
+    if let (Ok(a), Ok(b)) = (fs::canonicalize(first), fs::canonicalize(second)) {
+        return a == b;
+    }
+    first
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&second.to_string_lossy())
 }
 
 #[cfg(test)]

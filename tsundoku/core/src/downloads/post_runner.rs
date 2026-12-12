@@ -205,6 +205,7 @@ mod tests {
             shared_file_name: None,
             caught_links: Vec::new(),
             window_offer: None,
+            direct: None,
             unpack: None,
             unpack_only: None,
             password: None,

@@ -692,6 +692,10 @@ export const strings = {
       pixivWarning:
         "Pixiv warned your account about downloading too much. This download waits until you go on, from the notice at the top.",
       paused: "Downloads are paused. This one starts once you resume them with the Pause button at the top.",
+      browserClosed: (browser: string | null) =>
+        browser
+          ? `Open ${browser} to continue this download.`
+          : "Open the browser to continue this download.",
       needsPassword: (wrong: boolean, tried: number) =>
         wrong
           ? "The password didn't open this download. It waits here until you enter the right one."
@@ -724,6 +728,8 @@ export const strings = {
       nothingPicked: "Tick at least one file to download it.",
       pickedFilesGone:
         "The files picked are no longer in the shared folder: they were moved, renamed or deleted. Paste the link again to pick from what it holds now.",
+      directLinkExpired: (site: string) =>
+        `${site}'s download link expired before Tsundoku could start it. Open the page you got it from to start a fresh download.`,
       shortcutTaken: (keys: string) => `Another app already uses ${keys}. Pick another shortcut.`,
       unpack: {
         needsPassword: (archive: string) =>
@@ -751,6 +757,7 @@ export const strings = {
       tryAgain: "Try Again",
       cookieSettings: "Cookie Settings",
       signInToPixiv: "Sign In to Pixiv",
+      openSourcePage: "Open Source Page",
       signInToFanbox: "Sign In to Fanbox",
       signInSettings: "Sign-In Settings",
       signInFailed: "The sign-in didn't work. Try again, or look at Settings → Sign-Ins.",
@@ -2541,8 +2548,9 @@ export const strings = {
     browser: {
       title: "Browser",
       extension: "Browser Extension",
-      extensionHint:
-        "Shows Tsundoku each download you start in the browser, so it can tell which ones it could take. The browser keeps every download for now.",
+      extensionHint: "Shows Tsundoku each download you start in the browser, so it can look at or take them.",
+      take: "Take Browser Downloads",
+      takeHint: "Takes downloads Tsundoku can handle into Downloads. Leave off to only look and leave every download in the browser.",
       neverConnected: "No browser has connected yet.",
       aBrowser: "A browser",
       connectedNow: (browser: string, extension: string) => `${browser}, extension ${extension}, connected now.`,
@@ -2550,7 +2558,7 @@ export const strings = {
         `${browser}, extension ${extension}, last connected ${ago}.`,
       helperFailed: "The browser can't start Tsundoku: its registration couldn't be written.",
       pipeFailed: "Tsundoku can't hear the browser: its connection couldn't be opened.",
-      modeOff: "The extension is set to Off, so Tsundoku sees no downloads. Turn it to Look from its button.",
+      modeOff: "The extension is set to Off in the browser, so Tsundoku sees no downloads. Turn it On from its button.",
       olderExtension: (installed: string, shipped: string) =>
         `The extension in the browser is ${installed}, and Tsundoku ships ${shipped}: install the new file.`,
       install: "Install in Zen",
@@ -2566,6 +2574,8 @@ export const strings = {
       seenEmptyTitle: "Nothing Seen Yet",
       seenEmpty: "Downloads you start in the browser show here, with whether Tsundoku could have taken them.",
       unnamed: "Unnamed Download",
+      taken: "Taken",
+      adopted: "Adopted",
       wouldTake: "Would Take",
       left: "Left to the Browser",
       looking: "Looking…",
@@ -2587,6 +2597,7 @@ export const strings = {
         late: (seconds: string) => `Tsundoku's answer took ${seconds} s, too late to take it.`,
         noReply: "Tsundoku's answer didn't reach the browser in time.",
         form: (method: string) => `A form's answer (${method}), which can't be asked for twice.`,
+        pickedFolder: "Saved to a chosen folder instead of the browser's default download folder.",
       },
     },
     signIns: {

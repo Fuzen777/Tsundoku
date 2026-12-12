@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Tsundoku",
-  "version": "0.1.0",
-  "description": "Shows Tsundoku the browser's downloads, so it can tell which ones it could take over. It never stops one.",
+  "version": "0.2.0",
+  "description": "Shows Tsundoku the browser's downloads, and hands them over when Take Browser Downloads is on in Tsundoku.",
   "browser_specific_settings": {
     "gecko": {
       "id": "tsundoku@fuzen777",
@@ -19,7 +19,8 @@
     "webRequestBlocking",
     "cookies",
     "downloads",
-    "storage"
+    "storage",
+    "tabs"
   ],
   "host_permissions": ["<all_urls>"],
   "background": {

@@ -182,8 +182,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
             ),
         );
     }
-    // The browser's downloads: this exe registered as the browser's helper, and its pipe listened on.
-    browser::start(app.handle(), &paths);
+    let browser_folder = paths.browser_extension_folder();
     let database = Arc::new(Database::open(&paths.database_file())?);
     // For Back Up and Restore, which copy the history out of it and back in.
     app.manage(Arc::clone(&database));
@@ -254,6 +253,13 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         }),
         source_choices: Arc::new(WatchedChoices::new(Arc::clone(&database))),
     })?;
+    // The browser's downloads: this exe registered as the browser's helper, and its pipe listened on.
+    browser::start(
+        app.handle(),
+        browser_folder,
+        Arc::clone(&settings),
+        Arc::clone(&queue),
+    );
     let watched_sources = WatchedSources::open(WatchedServices {
         database: Arc::clone(&database),
         history: Arc::clone(&history),
@@ -499,6 +505,7 @@ pub fn run() {
             open_data_folder,
             open_download_folder,
             browser::browser_status,
+            browser::set_browser_options,
             browser::browser_seen,
             browser::show_browser_extension,
             debug_logs::debug_log_status,

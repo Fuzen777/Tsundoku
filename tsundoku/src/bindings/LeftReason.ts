@@ -3,4 +3,4 @@
 /**
  * Why a download stays with the browser.
  */
-export type LeftReason = { "kind": "refused", status: number, } | { "kind": "page" } | { "kind": "noSize" } | { "kind": "otherSize", browser: number, site: number, } | { "kind": "noAnswer" } | { "kind": "unreachable" } | { "kind": "redirects" } | { "kind": "notWeb" } | { "kind": "late", ms: number, } | { "kind": "noReply" } | { "kind": "form", method: string, };
+export type LeftReason = { "kind": "refused", status: number, } | { "kind": "page" } | { "kind": "noSize" } | { "kind": "otherSize", browser: number, site: number, } | { "kind": "noAnswer" } | { "kind": "unreachable" } | { "kind": "redirects" } | { "kind": "notWeb" } | { "kind": "late", ms: number, } | { "kind": "noReply" } | { "kind": "form", method: string, } | { "kind": "pickedFolder" };

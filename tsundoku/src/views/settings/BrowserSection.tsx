@@ -7,10 +7,11 @@ import { seenDetails, seenReason } from "../../browserSeen"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
 import { EmptyState } from "../../components/EmptyState"
+import { Checkbox } from "../../components/Field"
 import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
 import { formatTimeAgo } from "../../format"
-import { useBrowserSeen, useBrowserStatus } from "../../queries"
+import { useBrowserSeen, useBrowserStatus, useSaveBrowserOptions } from "../../queries"
 import { strings } from "../../strings"
 
 const text = strings.settings.browser
@@ -22,6 +23,7 @@ const text = strings.settings.browser
 export function BrowserSection() {
   const { data: status } = useBrowserStatus()
   const { data: seen } = useBrowserSeen()
+  const { save, saving, error: saveError } = useSaveBrowserOptions()
   const [showError, setShowError] = useState<string | null>(null)
 
   async function showFile() {
@@ -42,6 +44,16 @@ export function BrowserSection() {
           <p className="text-fg-secondary">{text.extensionHint}</p>
           {status && <p className="text-xs text-fg-muted">{connectionLine(status)}</p>}
         </div>
+        <div className="flex flex-col gap-1 border-t border-line pt-3">
+          <Checkbox
+            label={text.take}
+            checked={status?.take ?? false}
+            disabled={!status || saving}
+            onChange={(checked) => void save({ take: checked })}
+          />
+          <p className="pl-6 text-xs text-fg-muted">{text.takeHint}</p>
+        </div>
+        {saveError && <StatusMessage tone="danger" message={saveError.message} detail={saveError.detail} />}
         {status?.helper.kind === "failed" && (
           <StatusMessage tone="danger" message={text.helperFailed} detail={status.helper.error} />
         )}
@@ -103,6 +115,18 @@ function SeenRow({ download }: { download: SeenDownload }) {
         <p className="min-w-0 flex-1 truncate font-medium" data-tooltip={download.name}>
           {download.name || text.unnamed}
         </p>
+        {verdict.kind === "taken" && (
+          <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-success">
+            <Check size={14} />
+            {text.taken}
+          </span>
+        )}
+        {verdict.kind === "adopted" && (
+          <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-accent">
+            <Check size={14} />
+            {text.adopted}
+          </span>
+        )}
         {verdict.kind === "wouldTake" && (
           <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-success">
             <Check size={14} />

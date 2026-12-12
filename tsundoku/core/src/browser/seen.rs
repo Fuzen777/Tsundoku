@@ -7,7 +7,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::look::{HOLD, LeftReason, LookAnswer};
+use super::look::{LeftReason, LookAnswer};
 use super::offer::{Offer, OfferVia, host_of};
 
 /// How many downloads the list keeps.
@@ -20,8 +20,12 @@ pub const SEEN_KEPT: usize = 200;
 pub enum SeenVerdict {
     /// Tsundoku is asking the site.
     Looking,
-    /// Strictly the file came, in time: Tsundoku would take it.
+    /// Strictly the file came, in time: Tsundoku would take it (Look mode).
     WouldTake,
+    /// Tsundoku took the download into Downloads and cancelled the browser's copy.
+    Taken,
+    /// The browser finished first (race or refusal) and Tsundoku moved and recorded the file.
+    Adopted,
     /// The browser keeps it, and why.
     Left { reason: LeftReason },
 }
@@ -88,19 +92,42 @@ pub struct SeenList {
 impl SeenList {
     /// Notes a download offered, being looked at.
     pub fn offered(&self, offer: &Offer, at: i64) -> SeenDownload {
-        self.add(SeenDownload {
-            id: offer.id.clone(),
-            at,
-            via: Some(offer.via),
-            site: offer.site(),
-            name: offer.name.clone(),
-            size: offer.size,
-            kind: offer.kind.clone(),
-            redirected: offer.redirected(),
-            verdict: SeenVerdict::Looking,
-            answered_in: None,
-            browser: None,
-        })
+        self.add_with_decided(
+            SeenDownload {
+                id: offer.id.clone(),
+                at,
+                via: Some(offer.via),
+                site: offer.site(),
+                name: offer.name.clone(),
+                size: offer.size,
+                kind: offer.kind.clone(),
+                redirected: offer.redirected(),
+                verdict: SeenVerdict::Looking,
+                answered_in: None,
+                browser: None,
+            },
+            false,
+        )
+    }
+
+    /// Notes an offered download that Tsundoku immediately left to the browser (e.g. `LeftReason::PickedFolder`).
+    pub fn left_offer(&self, offer: &Offer, reason: LeftReason, at: i64) -> SeenDownload {
+        self.add_with_decided(
+            SeenDownload {
+                id: offer.id.clone(),
+                at,
+                via: Some(offer.via),
+                site: offer.site(),
+                name: offer.name.clone(),
+                size: offer.size,
+                kind: offer.kind.clone(),
+                redirected: offer.redirected(),
+                verdict: SeenVerdict::Left { reason },
+                answered_in: Some(0),
+                browser: None,
+            },
+            true,
+        )
     }
 
     /// Notes a download the extension doesn't offer (`LeftReason::Form`).
@@ -112,19 +139,22 @@ impl SeenList {
         reason: LeftReason,
         at: i64,
     ) -> SeenDownload {
-        self.add(SeenDownload {
-            id,
-            at,
-            via: None,
-            site: host_of(url).unwrap_or_default(),
-            name,
-            size: None,
-            kind: String::new(),
-            redirected: false,
-            verdict: SeenVerdict::Left { reason },
-            answered_in: None,
-            browser: None,
-        })
+        self.add_with_decided(
+            SeenDownload {
+                id,
+                at,
+                via: None,
+                site: host_of(url).unwrap_or_default(),
+                name,
+                size: None,
+                kind: String::new(),
+                redirected: false,
+                verdict: SeenVerdict::Left { reason },
+                answered_in: None,
+                browser: None,
+            },
+            false,
+        )
     }
 
     /// Notes what the look found, unless the extension already gave up on it.
@@ -142,26 +172,46 @@ impl SeenList {
         })
     }
 
-    /// Notes the extension's word: how long Tsundoku's answer took to reach it, or `None` when it didn't in time. An
-    /// answer of the file that came after the hold is left to the browser, which would have gone on meanwhile.
-    pub fn decided(&self, id: &str, answered_in: Option<u64>) -> Option<SeenDownload> {
+    /// Notes the extension's word: how long Tsundoku's answer took to reach it (or `None` when it didn't in time),
+    /// against `hold_ms` (3 s direct, 6 s redirected), and whether the browser's copy was cancelled (`taken`).
+    pub fn decided(
+        &self,
+        id: &str,
+        answered_in: Option<u64>,
+        hold_ms: u64,
+        taken: bool,
+    ) -> Option<SeenDownload> {
         self.change(id, |entry| {
             entry.decided = true;
             entry.shown.answered_in = answered_in;
-            let late = |ms: u64| ms > u64::try_from(HOLD.as_millis()).unwrap_or(u64::MAX);
+            if entry.shown.verdict == SeenVerdict::Adopted {
+                return;
+            }
+            if taken {
+                entry.shown.verdict = SeenVerdict::Taken;
+                return;
+            }
             match answered_in {
                 None => {
                     entry.shown.verdict = SeenVerdict::Left {
                         reason: LeftReason::NoReply,
                     };
                 }
-                Some(ms) if late(ms) && entry.shown.verdict == SeenVerdict::WouldTake => {
+                Some(ms) if ms > hold_ms && entry.shown.verdict == SeenVerdict::WouldTake => {
                     entry.shown.verdict = SeenVerdict::Left {
                         reason: LeftReason::Late { ms },
                     };
                 }
                 Some(_) => {}
             }
+        })
+    }
+
+    /// Notes that Tsundoku adopted a file the browser finished.
+    pub fn adopted(&self, id: &str) -> Option<SeenDownload> {
+        self.change(id, |entry| {
+            entry.decided = true;
+            entry.shown.verdict = SeenVerdict::Adopted;
         })
     }
 
@@ -179,13 +229,13 @@ impl SeenList {
             .collect()
     }
 
-    fn add(&self, shown: SeenDownload) -> SeenDownload {
+    fn add_with_decided(&self, shown: SeenDownload, decided: bool) -> SeenDownload {
         let mut entries = self.lock();
         // The same download offered again (the extension restarted) replaces the first.
         entries.retain(|entry| entry.shown.id != shown.id);
         entries.push_back(Entry {
             shown: shown.clone(),
-            decided: false,
+            decided,
         });
         while entries.len() > SEEN_KEPT {
             entries.pop_front();
@@ -226,6 +276,8 @@ mod tests {
             why: "attachment".to_owned(),
             frame: None,
             store_id: None,
+            path: None,
+            download_id: None,
             headers: vec![SentHeader {
                 name: "Cookie".to_owned(),
                 value: "secret".to_owned(),
@@ -243,7 +295,7 @@ mod tests {
 
         let looked = seen.looked("o1", &LookAnswer::File { size: 10 }).unwrap();
         assert_eq!(looked.verdict, SeenVerdict::WouldTake);
-        let decided = seen.decided("o1", Some(120)).unwrap();
+        let decided = seen.decided("o1", Some(120), 3000, false).unwrap();
         assert_eq!(decided.verdict, SeenVerdict::WouldTake);
         assert_eq!(decided.answered_in, Some(120));
         let ended = seen
@@ -264,10 +316,21 @@ mod tests {
         seen.offered(&offer("late"), 1);
         seen.looked("late", &LookAnswer::File { size: 10 });
         assert_eq!(
-            seen.decided("late", Some(4200)).unwrap().verdict,
+            seen.decided("late", Some(4200), 3000, false)
+                .unwrap()
+                .verdict,
             SeenVerdict::Left {
                 reason: LeftReason::Late { ms: 4200 }
             }
+        );
+        // Redirected downloads allow a 6 s hold.
+        seen.offered(&offer("redirected"), 1);
+        seen.looked("redirected", &LookAnswer::File { size: 10 });
+        assert_eq!(
+            seen.decided("redirected", Some(4200), 6000, true)
+                .unwrap()
+                .verdict,
+            SeenVerdict::Taken
         );
 
         // A refusal stays the reason, however long it took.
@@ -277,15 +340,23 @@ mod tests {
             &LookAnswer::Left(LeftReason::Refused { status: 410 }),
         );
         assert_eq!(
-            seen.decided("refused", Some(5000)).unwrap().verdict,
+            seen.decided("refused", Some(5000), 3000, false)
+                .unwrap()
+                .verdict,
             SeenVerdict::Left {
                 reason: LeftReason::Refused { status: 410 }
             }
         );
 
+        // Adopted updates the verdict even after a refusal.
+        assert_eq!(
+            seen.adopted("refused").unwrap().verdict,
+            SeenVerdict::Adopted
+        );
+
         // The extension gave up before the look ended: the look's answer comes too late to count.
         seen.offered(&offer("gave-up"), 3);
-        seen.decided("gave-up", None);
+        seen.decided("gave-up", None, 3000, false);
         assert_eq!(
             seen.looked("gave-up", &LookAnswer::File { size: 10 })
                 .unwrap()
@@ -299,7 +370,11 @@ mod tests {
             .into_iter()
             .map(|download| download.id)
             .collect();
-        assert_eq!(ids, ["gave-up", "refused", "late"], "newest first");
+        assert_eq!(
+            ids,
+            ["gave-up", "refused", "redirected", "late"],
+            "newest first"
+        );
     }
 
     #[test]

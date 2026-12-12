@@ -36,6 +36,8 @@ export function describeHold(hold: Hold): string {
       return strings.queue.holds.pixivWarning
     case "paused":
       return strings.queue.holds.paused
+    case "browserClosed":
+      return strings.queue.holds.browserClosed(hold.browser)
   }
 }
 
@@ -63,6 +65,7 @@ export function holdEnd(hold: Hold): number | null {
     case "needsPassword":
     case "pixivWarning":
     case "paused":
+    case "browserClosed":
       return null
     default:
       return hold.until

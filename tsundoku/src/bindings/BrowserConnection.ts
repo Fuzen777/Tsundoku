@@ -17,7 +17,7 @@ engine: string | null,
  */
 extension: string | null, 
 /**
- * The extension's mode then: "off" or "look".
+ * Whether the extension is paused in this browser ("off") or active ("on" / "look").
  */
 mode: string | null, 
 /**

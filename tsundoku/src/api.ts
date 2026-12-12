@@ -19,6 +19,7 @@ import type { ButtonPlace } from "./bindings/ButtonPlace"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
 import type { LibtorrentNotice } from "./bindings/LibtorrentNotice"
 import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
+import type { BrowserSettings } from "./bindings/BrowserSettings"
 import type { BrowserStatus } from "./bindings/BrowserStatus"
 import type { SeenDownload } from "./bindings/SeenDownload"
 import type { AccountError } from "./bindings/AccountError"
@@ -1177,15 +1178,29 @@ export function onClickNLoadChanged(handler: (status: ClickNLoadStatus) => void)
   return listen<ClickNLoadStatus>(CLICK_N_LOAD_CHANGED_EVENT, (event) => handler(event.payload))
 }
 
+let standInBrowserTake: boolean | null = null
+
 /** Where the browser's hand-over stands: the helper's registration, the last browser connected, the extension shipped.
  * In a browser, `?noBrowser` shows none connected yet. */
 export function getBrowserStatus(): Promise<BrowserStatus> {
   if (!isTauri()) {
+    const take = standInBrowserTake ?? standIns.browserStatus.take
     return Promise.resolve(
-      addressHas("noBrowser") ? { ...standIns.browserStatus, last: null, connected: false } : standIns.browserStatus,
+      addressHas("noBrowser")
+        ? { ...standIns.browserStatus, take, last: null, connected: false }
+        : { ...standIns.browserStatus, take },
     )
   }
   return invoke<BrowserStatus>("browser_status")
+}
+
+/** Saves Settings → Browser and pushes Look/Take mode to any connected extension. */
+export function setBrowserOptions(options: BrowserSettings): Promise<BrowserSettings> {
+  if (!isTauri()) {
+    standInBrowserTake = options.take
+    return Promise.resolve(options)
+  }
+  return invoke<BrowserSettings>("set_browser_options", { options })
 }
 
 /** What the browser showed Tsundoku since it started, newest first. In a browser, `?noBrowser` shows none. */

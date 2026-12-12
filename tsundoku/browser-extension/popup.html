@@ -52,18 +52,22 @@
       .problem {
         color: light-dark(#b3261e, #ff6467);
       }
+      .hint {
+        opacity: 0.75;
+      }
     </style>
   </head>
   <body>
     <h1>Tsundoku</h1>
     <p id="app">Looking for Tsundoku…</p>
+    <p id="mode-hint" class="hint" hidden></p>
     <p id="update" hidden></p>
-    <h2>Downloads</h2>
+    <h2>This Browser</h2>
     <form id="modes">
-      <label><input type="radio" name="mode" value="off" /> Off</label>
-      <small>Tsundoku isn't told about downloads.</small>
-      <label><input type="radio" name="mode" value="look" /> Look</label>
-      <small>The browser downloads as usual; Tsundoku notes which downloads it could take.</small>
+      <label><input type="radio" name="enabled" value="on" /> On</label>
+      <small>Send downloads from this browser to Tsundoku.</small>
+      <label><input type="radio" name="enabled" value="off" /> Off</label>
+      <small>Pause in this browser. Tsundoku isn't told about downloads.</small>
     </form>
     <h2>Latest</h2>
     <ul id="latest"></ul>

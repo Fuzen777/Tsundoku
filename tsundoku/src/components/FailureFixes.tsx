@@ -5,14 +5,16 @@ import {
   onFanboxSignInFailed,
   onPixivAccountChanged,
   onPixivSignInFailed,
+  openWebPage,
   setYtDlpChannel,
   signInToFanbox,
   signInToPixiv,
   updateGalleryDl,
   updateYtDlp,
 } from "../api"
+import type { DownloadError } from "../bindings/DownloadError"
 import type { ToolId } from "../bindings/ToolId"
-import { describeToolError, fixFor, isCancelled, type ErrorDescription } from "../errors"
+import { describeToolError, fixFor, isCancelled, isCoreError, type ErrorDescription } from "../errors"
 import { useAppActions } from "../navigation"
 import { useDownloadOptions, useStoreToolStatus, useStoreYtDlpChannel, useToolsOverview } from "../queries"
 import { strings } from "../strings"
@@ -73,6 +75,13 @@ export function FailureFixes({
     return <InstallTool tool="galleryDl" label={strings.queue.fixes.setUpImages} onDone={onRetry} />
   }
   if (fix === "archivePassword" && onArchivePassword) return <EnterArchivePassword onEnter={onArchivePassword} />
+  if (fix === "openSourcePage" && isCoreError<DownloadError>(error) && error.kind === "directLinkExpired") {
+    return (
+      <Button size="sm" onClick={() => void openWebPage(error.page)}>
+        {strings.queue.fixes.openSourcePage}
+      </Button>
+    )
+  }
   return null
 }
 

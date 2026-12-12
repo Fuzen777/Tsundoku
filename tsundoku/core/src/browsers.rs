@@ -10,7 +10,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use reqwest::Url;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -348,6 +350,179 @@ pub fn signed_in_since(uses: &[CookieUse], site: &SignInSite) -> Option<i64> {
         })
         .map(|cookie| cookie.last_used)
         .max()
+}
+
+/// A browser's name (as reported by the browser helper, e.g. "Zen", "Firefox", "Chrome") mapped to `CookiesBrowser`.
+pub fn browser_named(name: &str) -> Option<CookiesBrowser> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "firefox" => Some(CookiesBrowser::Firefox),
+        "zen" => Some(CookiesBrowser::Zen),
+        "librewolf" => Some(CookiesBrowser::LibreWolf),
+        "floorp" => Some(CookiesBrowser::Floorp),
+        "waterfox" => Some(CookiesBrowser::Waterfox),
+        "chrome" => Some(CookiesBrowser::Chrome),
+        "edge" => Some(CookiesBrowser::Edge),
+        "brave" => Some(CookiesBrowser::Brave),
+        "opera" => Some(CookiesBrowser::Opera),
+        "vivaldi" => Some(CookiesBrowser::Vivaldi),
+        "chromium" => Some(CookiesBrowser::Chromium),
+        _ => None,
+    }
+}
+
+/// Reads the `Cookie` header value for `url` from a closed Firefox-family profile's `cookies.sqlite`, matching
+/// domain, path, expiry, secure flag, and Firefox container `store_id` (`firefox-container-N` or default). Returns
+/// `None` for Chromium browsers (whose Windows DB is encrypted/locked) or when no matching cookies are found. Never
+/// logs cookie values.
+pub fn firefox_cookie_header(
+    url: &str,
+    browser_name: Option<&str>,
+    store_id: Option<&str>,
+) -> Option<String> {
+    let only = match browser_name.and_then(browser_named) {
+        Some(browser) if !browser.is_firefox_family() => return None,
+        other => other,
+    };
+    let parsed = Url::parse(url).ok()?;
+    let host = parsed.host_str()?;
+    let profiles = BrowserRoots::of_this_user()
+        .map(|roots| find_profiles(&roots))
+        .unwrap_or_default();
+    let mut candidates: Vec<&BrowserProfile> = profiles
+        .iter()
+        .filter(|profile| {
+            profile.browser.is_firefox_family()
+                && only.is_none_or(|wanted| profile.browser == wanted)
+        })
+        .collect();
+    // Prefer the default profile first.
+    candidates.sort_by_key(|profile| !profile.default);
+    let domains = vec![host.to_owned()];
+    let site = sites::sign_in_site(url);
+    // Pick the matching Firefox profile that is signed in or used this host's cookies most recently.
+    let best = candidates
+        .iter()
+        .filter_map(|profile| {
+            let uses = cookie_uses(profile, &domains).ok()?;
+            let score = match site {
+                Some(site) => signed_in_since(&uses, site),
+                None => uses.iter().map(|cookie| cookie.last_used).max(),
+            }?;
+            Some((score, *profile))
+        })
+        .max_by_key(|(score, _)| *score)
+        .map(|(_, profile)| profile)
+        .or_else(|| candidates.first().copied())?;
+    let database = best.cookie_database()?;
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64);
+    firefox_cookie_header_from_db(&database, &parsed, store_id, now_secs)
+}
+
+/// Reads matching cookies for `url` from a Firefox-family `cookies.sqlite` file at `database`.
+pub(crate) fn firefox_cookie_header_from_db(
+    database: &Path,
+    url: &Url,
+    store_id: Option<&str>,
+    now_secs: i64,
+) -> Option<String> {
+    let host = url.host_str()?.to_ascii_lowercase();
+    let is_https = url.scheme() == "https";
+    let req_path = if url.path().is_empty() {
+        "/"
+    } else {
+        url.path()
+    };
+    let wanted_context = firefox_container_id(store_id);
+
+    let copy = DatabaseCopy::new(database).ok()?;
+    let connection = Connection::open(&copy.path).ok()?;
+    let mut statement = connection
+        .prepare(
+            "SELECT name, value, host, path, expiry, isSecure, originAttributes FROM moz_cookies",
+        )
+        .ok()?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, bool>(5)?,
+                row.get::<_, String>(6)?,
+            ))
+        })
+        .ok()?;
+
+    let mut pairs = Vec::new();
+    for row in rows.flatten() {
+        let (name, value, cookie_host, cookie_path, expiry, is_secure, origin_attrs) = row;
+        if name.is_empty() {
+            continue;
+        }
+        if is_secure && !is_https {
+            continue;
+        }
+        if expiry > 0 && expiry <= now_secs {
+            continue;
+        }
+        if !cookie_host_matches(&host, &cookie_host) {
+            continue;
+        }
+        if !cookie_path_matches(req_path, &cookie_path) {
+            continue;
+        }
+        if !container_matches(&origin_attrs, wanted_context) {
+            continue;
+        }
+        pairs.push(format!("{name}={value}"));
+    }
+    (!pairs.is_empty()).then(|| pairs.join("; "))
+}
+
+fn firefox_container_id(store_id: Option<&str>) -> Option<u32> {
+    store_id
+        .and_then(|id| id.strip_prefix("firefox-container-"))
+        .and_then(|num| num.parse().ok())
+}
+
+fn container_matches(origin_attrs: &str, wanted_context: Option<u32>) -> bool {
+    let found = origin_attrs
+        .trim_start_matches('^')
+        .split('&')
+        .find_map(|part| part.strip_prefix("userContextId="))
+        .and_then(|num| num.parse::<u32>().ok());
+    match wanted_context {
+        Some(wanted) => found == Some(wanted),
+        None => found.is_none() || found == Some(0),
+    }
+}
+
+fn cookie_host_matches(request_host: &str, cookie_host: &str) -> bool {
+    let cookie_host = cookie_host.trim().to_ascii_lowercase();
+    if let Some(domain) = cookie_host.strip_prefix('.') {
+        request_host == domain || request_host.ends_with(&format!(".{domain}"))
+    } else {
+        request_host == cookie_host
+    }
+}
+
+fn cookie_path_matches(request_path: &str, cookie_path: &str) -> bool {
+    let cookie_path = if cookie_path.is_empty() {
+        "/"
+    } else {
+        cookie_path
+    };
+    if request_path == cookie_path {
+        return true;
+    }
+    if !request_path.starts_with(cookie_path) {
+        return false;
+    }
+    cookie_path.ends_with('/') || request_path.as_bytes().get(cookie_path.len()) == Some(&b'/')
 }
 
 /// The profile to read `link`'s cookies from: among `profiles` (of `only` when given), the one signed in to the
@@ -754,5 +929,59 @@ mod tests {
             .unwrap();
         let uses = cookie_uses(&chrome, &["x.com".to_owned()]).unwrap();
         assert_eq!(uses, [cookie(".x.com", "auth_token", 1_700_000_000)]);
+    }
+
+    #[test]
+    fn reads_firefox_cookie_header_matching_host_path_secure_expiry_and_container() {
+        let folder = tempfile::tempdir().unwrap();
+        let db = folder.path().join("cookies.sqlite");
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE moz_cookies (
+                    name TEXT,
+                    value TEXT,
+                    host TEXT,
+                    path TEXT,
+                    expiry INTEGER,
+                    isSecure INTEGER,
+                    originAttributes TEXT
+                );
+                INSERT INTO moz_cookies VALUES ('exact', 'v1', 'files.example.com', '/dl', 2000, 1, '');
+                INSERT INTO moz_cookies VALUES ('sub', 'v2', '.example.com', '/', 0, 0, '');
+                INSERT INTO moz_cookies VALUES ('expired', 'v3', '.example.com', '/', 500, 0, '');
+                INSERT INTO moz_cookies VALUES ('otherpath', 'v4', '.example.com', '/other', 0, 0, '');
+                INSERT INTO moz_cookies VALUES ('work', 'v5', '.example.com', '/', 0, 0, '^userContextId=2');
+                INSERT INTO moz_cookies VALUES ('otherhost', 'v6', 'badexample.com', '/', 0, 0, '');",
+            )
+            .unwrap();
+        drop(connection);
+
+        let https = Url::parse("https://files.example.com/dl/file.zip").unwrap();
+        assert_eq!(
+            firefox_cookie_header_from_db(&db, &https, None, 1000).as_deref(),
+            Some("exact=v1; sub=v2")
+        );
+        assert_eq!(
+            firefox_cookie_header_from_db(&db, &https, Some("firefox-default"), 1000).as_deref(),
+            Some("exact=v1; sub=v2")
+        );
+        assert_eq!(
+            firefox_cookie_header_from_db(&db, &https, Some("firefox-container-2"), 1000)
+                .as_deref(),
+            Some("work=v5")
+        );
+
+        let http = Url::parse("http://files.example.com/dl/file.zip").unwrap();
+        assert_eq!(
+            firefox_cookie_header_from_db(&db, &http, None, 1000).as_deref(),
+            Some("sub=v2"),
+            "secure cookie omitted on http"
+        );
+        assert_eq!(
+            browser_named("Chrome").map(|b| b.is_firefox_family()),
+            Some(false)
+        );
+        assert_eq!(browser_named("Zen"), Some(CookiesBrowser::Zen));
     }
 }

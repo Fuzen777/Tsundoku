@@ -54,12 +54,25 @@ pub struct Settings {
     /// A value from a newer version, which this one can't read, only lets the torrent engine pick its port again.
     #[serde(deserialize_with = "default_if_unreadable")]
     pub torrents: TorrentSettings,
+    /// Settings → Browser: whether Tsundoku takes downloads from the browser. A value from a newer version turns
+    /// taking off.
+    #[serde(deserialize_with = "default_if_unreadable")]
+    pub browser: BrowserSettings,
     /// What Pause Everything paused (the title bar's Pause button), kept until it's resumed. A value from a newer
     /// version, which this one can't read, resumes everything.
     #[serde(deserialize_with = "default_if_unreadable")]
     pub paused: Paused,
     /// The version that ran last, so the first start on a newer one can say what changed (`changelog::whats_new`).
     pub last_run_version: Option<String>,
+}
+
+/// Settings → Browser: whether Tsundoku takes downloads from the browser, or only looks at them. Off to start with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct BrowserSettings {
+    /// Take downloads from the browser into Tsundoku; false means Look only.
+    pub take: bool,
 }
 
 /// The torrents' own settings (Settings → Torrents): when seeding stops, the speed limits, and the engine's network.
@@ -2469,5 +2482,24 @@ mod tests {
             "not json"
         );
         assert!(!folder.path().join("settings.json").exists());
+    }
+
+    #[test]
+    fn browser_settings_default_to_look_and_round_trip() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = store_in(&folder);
+        assert!(!store.get().browser.take);
+
+        store
+            .update(|settings| settings.browser.take = true)
+            .unwrap();
+        assert!(store_in(&folder).get().browser.take);
+
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{ "browser": { "take": "not-a-bool" } }"#,
+        )
+        .unwrap();
+        assert!(!store_in(&folder).get().browser.take);
     }
 }

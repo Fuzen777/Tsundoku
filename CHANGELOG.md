@@ -2,6 +2,18 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.108 · 2026-12-12
+
+### Added
+
+- **Browser Download Hand-Over — Take & Adopt (Extension 0.2.0, TSUN-028 Step 2)**: added **Take Browser Downloads** in Settings → Browser (off by default for Look-only mode, pushed live to connected extensions without restarting). When turned on, Tsundoku cancels matching browser downloads and streams them straight into Downloads with speed limits, `Range` resume, Rules routing (`{site}`), archive unpacking, and History recording. If the browser already finished first (fast `<a download>` race) or Tsundoku's probe was refused (`410`, HTML bot-check page, mismatched size), Tsundoku adopts the finished file into the right folder and erases the entry from the browser's list while keeping it in Tsundoku.
+- **Direct Download Resilience & Cookie Recovery**: waiting or resumed direct downloads resolve fresh cookies live from the connected extension (`getCookies`), fall back to in-memory headers if the browser closed mid-session, and after a Tsundoku restart read Firefox-family `cookies.sqlite` (respecting containers) or wait with `"Open <Browser> to continue this download."` until the browser reconnects. Expired one-time direct links surface with an **Open Source Page** fix button.
+- **Manual Save As, POST & Private Exclusions**: downloads saved into a folder picked via **Save Link As… / Save Image As…** outside the browser's default download folder (`pickedFolder`), form `POST` responses, and private browsing windows stay completely untouched in the browser.
+
+### Changed
+
+- **Browser Extension 0.2.0**: simplified the popup switch to **On / Off** for that browser (showing whether Tsundoku is currently Looking or Taking), extended the held wait to 6 seconds after redirects, persisted offered hosts across browser wakes, and added **Taken** / **Adopted** verdicts in Seen in the Browser.
+
 ## 0.2.107 · 2026-12-11
 
 ### Changed

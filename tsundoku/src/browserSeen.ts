@@ -41,6 +41,8 @@ export function seenReason(reason: LeftReason): string {
       return text.reasons.noReply
     case "form":
       return text.reasons.form(reason.method)
+    case "pickedFolder":
+      return text.reasons.pickedFolder
   }
 }
 

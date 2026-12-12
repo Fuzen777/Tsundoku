@@ -4,4 +4,4 @@ import type { LeftReason } from "./LeftReason";
 /**
  * What Tsundoku made of a download the browser offered.
  */
-export type SeenVerdict = { "kind": "looking" } | { "kind": "wouldTake" } | { "kind": "left", reason: LeftReason, };
+export type SeenVerdict = { "kind": "looking" } | { "kind": "wouldTake" } | { "kind": "taken" } | { "kind": "adopted" } | { "kind": "left", reason: LeftReason, };

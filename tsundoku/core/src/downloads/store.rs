@@ -23,7 +23,7 @@ impl QueueStore {
         let mut statement = connection
             .prepare(
                 "SELECT id, video, preset, folder, state, overwrite, added_at, result, error, folder_chosen, file_name,
-                    rule, password, source, folder_from
+                    rule, password, source, folder_from, direct
                 FROM queue_items ORDER BY position, id",
             )
             .map_err(storage_error)?;
@@ -45,6 +45,7 @@ impl QueueStore {
                     row.get::<_, Option<String>>(12)?,
                     row.get::<_, Option<String>>(13)?,
                     row.get::<_, Option<String>>(14)?,
+                    row.get::<_, Option<String>>(15)?,
                 ))
             })
             .map_err(storage_error)?;
@@ -67,6 +68,7 @@ impl QueueStore {
                 password,
                 source,
                 folder_from,
+                direct,
             ) = row.map_err(storage_error)?;
             // An item that can't be read (from a newer version, say) is skipped rather than blocking the queue.
             let (Ok(video), Ok(preset), Some(state)) = (
@@ -100,6 +102,7 @@ impl QueueStore {
                 unpack_files: None,
                 password: password.and_then(Password::new),
                 archive_password: None,
+                direct: direct.and_then(|json| serde_json::from_str(&json).ok()),
             });
         }
         Ok(items)
@@ -122,8 +125,8 @@ impl QueueStore {
             .query_row(
                 "INSERT INTO queue_items
                     (id, video, preset, folder, state, overwrite, added_at, result, error, position, folder_chosen,
-                    file_name, rule, password, source, folder_from)
-                VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13, ?14, ?15, ?16) RETURNING id",
+                    file_name, rule, password, source, folder_from, direct)
+                VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) RETURNING id",
                 params![
                     to_json(&item.video),
                     to_json(&item.preset),
@@ -141,6 +144,7 @@ impl QueueStore {
                     item.password.as_ref().map(Password::reveal),
                     item.source.as_ref().map(to_json),
                     item.folder_from.as_ref().map(to_json),
+                    item.direct.as_ref().map(to_json),
                 ],
                 |row| row.get(0),
             )

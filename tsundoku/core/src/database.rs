@@ -331,6 +331,9 @@ const MIGRATIONS: &[&str] = &[
     SET state = 'locked'
     WHERE state IN ('new', 'skipped')
         AND json_extract(video, '$.fanbox.locked') = 1;",
+    // 39: a direct HTTP file download (taken from the browser, or pasted directly later): `DirectFile` as JSON
+    // (download URL, safe file name, expected size, browser name, container store ID; never cookies or request headers).
+    "ALTER TABLE queue_items ADD COLUMN direct TEXT;",
 ];
 
 pub struct Database {

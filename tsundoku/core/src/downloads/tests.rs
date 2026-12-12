@@ -986,6 +986,7 @@ pub(super) fn item_in(state: QueueState) -> QueueItem {
         unpack_files: None,
         password: None,
         archive_password: None,
+        direct: None,
     }
 }
 
@@ -3773,5 +3774,211 @@ fn an_archives_password_is_tried_with_the_known_ones_and_kept_once_it_opens_one(
         ["listed", "typed"],
         "tried on the next download's archives by itself"
     );
+    test.cancel_all();
+}
+
+#[test]
+fn take_direct_routes_and_wakes_on_browser_connected() {
+    let test = Test::new();
+    let offer = crate::browser::Offer {
+        id: "o-take".to_owned(),
+        via: crate::browser::OfferVia::Headers,
+        url: "https://files.example.com/patch.zip?token=secret".to_owned(),
+        first_url: Some("https://example.com/mod/1".to_owned()),
+        page: Some("https://example.com/mod/1".to_owned()),
+        name: "patch.zip".to_owned(),
+        size: Some(256),
+        kind: "application/zip".to_owned(),
+        why: "attachment".to_owned(),
+        frame: Some("main_frame".to_owned()),
+        store_id: Some("firefox-default".to_owned()),
+        path: None,
+        download_id: None,
+        headers: vec![crate::browser::SentHeader {
+            name: "Cookie".to_owned(),
+            value: "sid=secret".to_owned(),
+        }],
+    };
+
+    let id = test
+        .queue
+        .take_direct(super::TakenDirect {
+            offer,
+            browser: Some("Zen".to_owned()),
+            size: 256,
+            response: None,
+        })
+        .unwrap();
+    wait_until("direct download starts", || test.times_started(id) == 1);
+    let job = test.runner.last_job(id);
+    assert_eq!(
+        job.direct
+            .as_ref()
+            .map(|direct| direct.file.file_name.as_str()),
+        Some("patch.zip")
+    );
+
+    test.runner
+        .complete(id, JobOutcome::NeedsBrowser(Some("Zen".to_owned())));
+    wait_until("waits for browser", || {
+        matches!(
+            test.item(id).hold,
+            Some(Hold::BrowserClosed {
+                browser: Some(ref browser)
+            }) if browser == "Zen"
+        )
+    });
+
+    test.queue.browser_connected();
+    wait_until("restarts when browser connects", || {
+        test.times_started(id) == 2
+    });
+    test.runner.complete(id, test.finished_file("patch.zip"));
+    wait_until("finishes", || test.state(id) == Some(QueueState::Done));
+    assert_eq!(
+        test.history
+            .page(&crate::history::HistoryQuery::default(), 0, 10)
+            .unwrap()
+            .total,
+        1
+    );
+}
+
+#[test]
+fn adopt_direct_moves_handles_same_path_and_queues_archive_unpacking() {
+    let test = Test::new();
+    let browser_dir = test.folder.path().join("browser-downloads");
+    fs::create_dir_all(&browser_dir).unwrap();
+
+    // 1. Plain file from browser folder moves into the Rules folder and records in History.
+    let src_plain = browser_dir.join("readme.txt");
+    fs::write(&src_plain, b"hello world").unwrap();
+    let offer_plain = crate::browser::Offer {
+        id: "o-adopt-1".to_owned(),
+        via: crate::browser::OfferVia::Downloads,
+        url: "https://example.com/readme.txt".to_owned(),
+        first_url: None,
+        page: Some("https://example.com/page".to_owned()),
+        name: "readme.txt".to_owned(),
+        size: Some(11),
+        kind: "text/plain".to_owned(),
+        why: "started".to_owned(),
+        frame: None,
+        store_id: None,
+        path: Some(src_plain.display().to_string()),
+        download_id: Some(1),
+        headers: Vec::new(),
+    };
+    assert!(
+        test.queue
+            .adopt_direct(super::AdoptedDirect {
+                offer: offer_plain,
+                browser: Some("Zen".to_owned()),
+                source_path: src_plain.clone(),
+                size: Some(11),
+            })
+            .unwrap()
+    );
+    assert!(!src_plain.exists(), "original moved out of browser folder");
+    let done_item = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|item| item.video.title == "readme.txt")
+        .unwrap();
+    assert_eq!(done_item.state, QueueState::Done);
+    let saved_path = PathBuf::from(&done_item.result.unwrap().file_path);
+    assert_eq!(fs::read(&saved_path).unwrap(), b"hello world");
+    assert_eq!(
+        test.history
+            .page(&crate::history::HistoryQuery::default(), 0, 10)
+            .unwrap()
+            .total,
+        1
+    );
+
+    // 2. Same destination path does not duplicate as " (2)".
+    let same_offer = crate::browser::Offer {
+        id: "o-adopt-same".to_owned(),
+        via: crate::browser::OfferVia::Downloads,
+        url: "https://example.com/same.txt".to_owned(),
+        first_url: None,
+        page: Some("https://example.com/page".to_owned()),
+        name: "same.txt".to_owned(),
+        size: Some(4),
+        kind: "text/plain".to_owned(),
+        why: "started".to_owned(),
+        frame: None,
+        store_id: None,
+        path: None,
+        download_id: Some(2),
+        headers: Vec::new(),
+    };
+    let same_dest = PathBuf::from(&done_item.folder).join("same.txt");
+    fs::write(&same_dest, b"same").unwrap();
+    assert!(
+        test.queue
+            .adopt_direct(super::AdoptedDirect {
+                offer: same_offer,
+                browser: Some("Zen".to_owned()),
+                source_path: same_dest.clone(),
+                size: Some(4),
+            })
+            .unwrap()
+    );
+    let same_item = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|item| item.video.title == "same.txt")
+        .unwrap();
+    assert_eq!(
+        PathBuf::from(&same_item.result.unwrap().file_path),
+        same_dest,
+        "kept in place without creating same (2).txt"
+    );
+
+    // 3. Adopted archive with unpacking enabled queues an unpack-only job.
+    test.settings
+        .update(|settings| settings.downloads.unpack.enabled = true)
+        .unwrap();
+    let zip_src = browser_dir.join("mod.zip");
+    fs::write(&zip_src, b"PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0").unwrap();
+    let zip_offer = crate::browser::Offer {
+        id: "o-adopt-zip".to_owned(),
+        via: crate::browser::OfferVia::Downloads,
+        url: "https://example.com/mod.zip".to_owned(),
+        first_url: None,
+        page: Some("https://example.com/page".to_owned()),
+        name: "mod.zip".to_owned(),
+        size: Some(22),
+        kind: "application/zip".to_owned(),
+        why: "started".to_owned(),
+        frame: None,
+        store_id: None,
+        path: Some(zip_src.display().to_string()),
+        download_id: Some(3),
+        headers: Vec::new(),
+    };
+    assert!(
+        test.queue
+            .adopt_direct(super::AdoptedDirect {
+                offer: zip_offer,
+                browser: Some("Zen".to_owned()),
+                source_path: zip_src,
+                size: Some(22),
+            })
+            .unwrap()
+    );
+    let zip_item = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|item| item.video.title == "mod.zip")
+        .unwrap();
+    wait_until("archive unpack job starts", || {
+        test.times_started(zip_item.id) == 1
+    });
+    assert!(test.runner.last_job(zip_item.id).unpack_only.is_some());
     test.cancel_all();
 }

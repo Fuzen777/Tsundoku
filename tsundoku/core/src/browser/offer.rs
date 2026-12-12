@@ -1,10 +1,13 @@
 //! A download the browser offers: what Tsundoku's extension sends for each one it catches, as it sends it.
 
 use std::fmt;
+use std::time::Duration;
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+use super::look::{HOLD, REDIRECT_HOLD};
 
 /// Where the extension caught a download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -58,12 +61,26 @@ pub struct Offer {
     /// The container its cookies come from.
     #[serde(default)]
     pub store_id: Option<String>,
+    /// The file's local path when caught via `downloads.onCreated`, never logged or serialized to DB.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// The browser's own download ID when caught via `downloads.onCreated`, used to erase adopted files.
+    #[serde(default)]
+    pub download_id: Option<u64>,
     /// What the browser sent with it, cookies included.
     #[serde(default)]
     pub headers: Vec<SentHeader>,
 }
 
 impl Offer {
+    /// How long the extension holds a download at its headers: longer when the address redirected.
+    pub fn hold_duration(&self) -> Duration {
+        if self.redirected() {
+            REDIRECT_HOLD
+        } else {
+            HOLD
+        }
+    }
     /// The site it comes from as the person sees it: the page's host, else the file's, without "www.".
     pub fn site(&self) -> String {
         self.page

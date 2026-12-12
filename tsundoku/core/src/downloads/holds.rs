@@ -72,6 +72,8 @@ pub struct Recovery {
     /// The passwords Tsundoku knows, tried by themselves since its link was found to need one
     /// (`DownloadQueue::try_next_password`). `None` until then, so a fresh start tries them again.
     pub(super) password_tries: Option<PasswordTries>,
+    /// A taken browser download resumed after a restart needs its browser open for fresh cookies (`Hold::BrowserClosed`).
+    pub(super) browser_closed: Option<Option<String>>,
 }
 
 /// What a download that waits for its password says.
@@ -276,6 +278,8 @@ pub enum Hold {
     /// Pause Everything paused the downloads, or the torrents downloading or seeding (`pause`): none starts until
     /// they're resumed. A waiting download's timed wait goes on underneath, unshown.
     Paused,
+    /// A taken browser download resumed after a restart needs the browser open for fresh cookies.
+    BrowserClosed { browser: Option<String> },
 }
 
 impl Hold {
@@ -291,7 +295,8 @@ impl Hold {
             | Self::WindowDownload { .. }
             | Self::NeedsPassword { .. }
             | Self::PixivWarning
-            | Self::Paused => i64::MAX,
+            | Self::Paused
+            | Self::BrowserClosed { .. } => i64::MAX,
         }
     }
 }
@@ -365,6 +370,9 @@ impl DownloadQueue {
                         self.limits.end(&site.key, now_ms());
                     }
                     item.recovery.wait = None;
+                }
+                (QueueState::Waiting, Some(Hold::BrowserClosed { .. })) => {
+                    item.recovery.browser_closed = None;
                 }
                 _ => return Err(DownloadError::WrongState),
             }
@@ -544,6 +552,11 @@ impl DownloadQueue {
         }
         if paused {
             return Some(Hold::Paused);
+        }
+        if let Some(browser) = &item.recovery.browser_closed {
+            return Some(Hold::BrowserClosed {
+                browser: browser.clone(),
+            });
         }
         if let Some(wait) = &item.recovery.wait {
             return Some(wait.clone());

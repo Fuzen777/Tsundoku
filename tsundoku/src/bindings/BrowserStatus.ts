@@ -16,6 +16,10 @@ helper: HelperRegistration,
  */
 pipeError: string | null, 
 /**
+ * Whether Tsundoku takes downloads from the browser (Settings → Browser → Take Browser Downloads).
+ */
+take: boolean, 
+/**
  * The last browser that said hello.
  */
 last: BrowserConnection | null, 
