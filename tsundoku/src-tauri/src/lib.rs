@@ -500,6 +500,7 @@ pub fn run() {
             accounts::sign_out_of_pixiv,
             accounts::fanbox_sign_in,
             accounts::sign_in_to_fanbox,
+            accounts::sign_out_of_fanbox,
             pixiv_messages::pixiv_warning_status,
             pixiv_messages::check_pixiv_messages,
             pixiv_messages::dismiss_pixiv_warning,

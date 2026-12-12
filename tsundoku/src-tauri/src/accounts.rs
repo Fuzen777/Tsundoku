@@ -7,13 +7,14 @@
 //! `pixiv-sign-in-failed` says why it didn't work.
 
 use std::fs;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 
-use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 use tsundoku_core::data_folder::DataPaths;
+use tsundoku_core::debug_log::{self, Area};
 use tsundoku_core::fanbox_account::{self, FanboxSignIn};
 use tsundoku_core::pixiv_account::{self, AccountError, PixivAccount, PixivLogin};
 use tsundoku_core::site_limits::now_ms;
@@ -59,6 +60,7 @@ const FANBOX_CHECK_LABEL: &str = "fanbox-sign-in-check";
 const FANBOX_READER_LABEL: &str = "fanbox-reader";
 /// Fanbox's file server, whose session cookie its supported posts' files need.
 const FANBOX_FILES: &str = "https://downloads.fanbox.cc/";
+static FANBOX_READER: OnceLock<Arc<KeptReader>> = OnceLock::new();
 /// The pause between two of Fanbox's requests, at random within it: Fanbox, like Pixiv, flags requests made with no
 /// pause between them.
 const FANBOX_PAUSE_MS: (u64, u64) = (1000, 2000);
@@ -139,9 +141,35 @@ pub fn fanbox_sign_in() -> Option<FanboxSignIn> {
     fanbox_account::signed_in()
 }
 
+/// Clears Fanbox's cookies in the shared sign-in browser profile without touching Pixiv's session.
+fn clear_fanbox_cookies() {
+    let Some(reader) = FANBOX_READER.get() else {
+        return;
+    };
+    if let Err(error) = reader.clear_cookies(FANBOX_DOMAIN) {
+        debug_log::write(
+            Area::Window,
+            format_args!("Couldn't clear Fanbox cookies: {error}"),
+        );
+    }
+}
+
+/// Forgets Tsundoku's Fanbox sign-in and clears Fanbox's cookies without touching Pixiv's sign-in.
+#[tauri::command]
+pub async fn sign_out_of_fanbox(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(FANBOX_LABEL) {
+        let _ = window.destroy();
+    }
+    let _ = tauri::async_runtime::spawn_blocking(clear_fanbox_cookies).await;
+    fanbox_account::forget();
+    let _ = app.emit(FANBOX_CHANGED_EVENT, None::<FanboxSignIn>);
+    Ok(())
+}
+
 /// Opens Fanbox's sign-in in Tsundoku's window, on the profile Pixiv's sign-in uses: Fanbox signs in with the pixiv
-/// account, and the person continues there once. When the window comes back to Fanbox's home page, Fanbox is asked
-/// whether the session is signed in, and the window closes. `async` for the reason `sign_in_to_pixiv` is.
+/// account, and the person continues there once. Stale `.fanbox.cc` cookies are cleared first while keeping Pixiv's
+/// session. When Fanbox's home page finishes loading, Fanbox is asked whether the session is signed in, and the window
+/// closes. `async` for the reason `sign_in_to_pixiv` is.
 #[tauri::command]
 pub async fn sign_in_to_fanbox(
     app: AppHandle,
@@ -152,9 +180,11 @@ pub async fn sign_in_to_fanbox(
         let _ = window.set_focus();
         return Ok(());
     }
+    let _ = tauri::async_runtime::spawn_blocking(clear_fanbox_cookies).await;
     let url = Url::parse(FANBOX_LOGIN).map_err(|error| error.to_string())?;
     let profile = DataPaths::new(data_folder.path.clone()).accounts_browser_folder();
     let taken = Arc::new(AtomicBool::new(false));
+    let taken_for_load = Arc::clone(&taken);
     let finisher = app.clone();
     let reader_profile = profile.clone();
     WebviewWindowBuilder::new(&app, FANBOX_LABEL, WebviewUrl::External(url))
@@ -162,11 +192,18 @@ pub async fn sign_in_to_fanbox(
         .inner_size(WIDTH, HEIGHT)
         .center()
         .data_directory(profile)
-        .on_navigation(move |url| {
-            if is_fanbox_home(url) && !taken.swap(true, Ordering::SeqCst) {
-                finish_fanbox(finisher.clone(), reader_profile.clone());
+        .on_navigation(move |url| is_login_page(url) || on_fanbox(url))
+        .on_page_load(move |_, payload| {
+            if payload.event() == PageLoadEvent::Finished
+                && is_fanbox_home(payload.url())
+                && !taken_for_load.swap(true, Ordering::SeqCst)
+            {
+                finish_fanbox(
+                    finisher.clone(),
+                    reader_profile.clone(),
+                    Arc::clone(&taken_for_load),
+                );
             }
-            is_login_page(url) || on_fanbox(url)
         })
         .on_permission_request(|_, kind| permission(kind))
         .on_new_window(|_, _| NewWindowResponse::Deny)
@@ -176,12 +213,10 @@ pub async fn sign_in_to_fanbox(
 }
 
 /// Asks Fanbox, from the window's session, whether it's signed in, keeps the answer, closes the window and tells the
-/// UI, on a thread of its own.
-fn finish_fanbox(app: AppHandle, profile: std::path::PathBuf) {
+/// UI, on a thread of its own. If Fanbox answers with a non-401 refusal (e.g. a Cloudflare challenge) while the sign-in
+/// window is still open, leaves it open so the user can pass it.
+fn finish_fanbox(app: AppHandle, profile: std::path::PathBuf, taken: Arc<AtomicBool>) {
     thread::spawn(move || {
-        if let Some(window) = app.get_webview_window(FANBOX_LABEL) {
-            let _ = window.close();
-        }
         let reader = PageReader {
             app: app.clone(),
             profile,
@@ -199,21 +234,47 @@ fn finish_fanbox(app: AppHandle, profile: std::path::PathBuf) {
                     .ok_or_else(|| "Fanbox didn't answer".to_owned())
             })
             .and_then(|answer| answer);
-        let outcome = match answer.map(|answer| fanbox_account::answer_signed_in(answer.status)) {
-            Ok(Some(true)) => fanbox_account::keep(now_ms()),
-            Ok(Some(false)) => Err("Fanbox didn't count the window as signed in".to_owned()),
-            Ok(None) => Err("Fanbox didn't say whether it's signed in".to_owned()),
-            Err(error) => Err(error),
-        };
-        let _ = match outcome {
-            Ok(sign_in) => app.emit(FANBOX_CHANGED_EVENT, Some(sign_in)),
-            Err(error) => app.emit(FANBOX_FAILED_EVENT, error),
-        };
+        match answer.map(|answer| fanbox_account::answer_signed_in(answer.status)) {
+            Ok(Some(true)) => {
+                if let Some(window) = app.get_webview_window(FANBOX_LABEL) {
+                    let _ = window.close();
+                }
+                let _ = match fanbox_account::keep(now_ms()) {
+                    Ok(sign_in) => app.emit(FANBOX_CHANGED_EVENT, Some(sign_in)),
+                    Err(error) => app.emit(FANBOX_FAILED_EVENT, error),
+                };
+            }
+            Ok(None) => {
+                if app.get_webview_window(FANBOX_LABEL).is_some() {
+                    taken.store(false, Ordering::SeqCst);
+                } else {
+                    let _ = app.emit(
+                        FANBOX_FAILED_EVENT,
+                        "Fanbox didn't say whether it's signed in".to_owned(),
+                    );
+                }
+            }
+            Ok(Some(false)) => {
+                if let Some(window) = app.get_webview_window(FANBOX_LABEL) {
+                    let _ = window.close();
+                }
+                let _ = app.emit(
+                    FANBOX_FAILED_EVENT,
+                    "Fanbox didn't count the window as signed in".to_owned(),
+                );
+            }
+            Err(error) => {
+                if let Some(window) = app.get_webview_window(FANBOX_LABEL) {
+                    let _ = window.close();
+                }
+                let _ = app.emit(FANBOX_FAILED_EVENT, error);
+            }
+        }
     });
 }
 
 /// Gives the core the reader Fanbox's API is asked through: the sign-in window's session, in a hidden window kept open
-/// between reads.
+/// between reads, and wires `fanbox_account` forget notices to the UI event.
 pub fn start_fanbox(app: &AppHandle, profile: std::path::PathBuf) {
     let kept = KeptReader::start(
         PageReader {
@@ -224,6 +285,11 @@ pub fn start_fanbox(app: &AppHandle, profile: std::path::PathBuf) {
         },
         FANBOX_PAUSE_MS,
     );
+    let _ = FANBOX_READER.set(Arc::clone(&kept));
+    let app_for_changes = app.clone();
+    fanbox_account::on_change(Box::new(move |sign_in| {
+        let _ = app_for_changes.emit(FANBOX_CHANGED_EVENT, sign_in);
+    }));
     tsundoku_core::hosts::fanbox::start(Box::new(FanboxReader(kept)));
 }
 
@@ -247,6 +313,22 @@ impl tsundoku_core::hosts::fanbox::FanboxApi for FanboxReader {
     fn session(&self) -> Result<Option<String>, String> {
         self.0
             .cookie(FANBOX_FILES, tsundoku_core::hosts::fanbox::SESSION_COOKIE)
+    }
+
+    fn get_anonymous(
+        &self,
+        addresses: &[String],
+    ) -> Result<Vec<Result<tsundoku_core::hosts::fanbox::ApiAnswer, String>>, String> {
+        Ok(self
+            .0
+            .get_anonymous(addresses)?
+            .into_iter()
+            .map(|answer| answer.map(crate::web_reader::api_answer))
+            .collect())
+    }
+
+    fn clear_cookies(&self) -> Result<(), String> {
+        self.0.clear_cookies(FANBOX_DOMAIN)
     }
 }
 

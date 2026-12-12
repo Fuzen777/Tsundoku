@@ -62,6 +62,20 @@ pub trait FanboxApi: Send + Sync {
     fn session(&self) -> Result<Option<String>, String> {
         Ok(None)
     }
+
+    /// Each address's answer in turn without sending cookies (`credentials: 'omit'`), or why Fanbox couldn't be
+    /// asked.
+    fn get_anonymous(
+        &self,
+        _addresses: &[String],
+    ) -> Result<Vec<Result<ApiAnswer, String>>, String> {
+        Err("anonymous fetch unavailable".to_owned())
+    }
+
+    /// Removes Fanbox's cookies from the sign-in window's session without touching other sites'.
+    fn clear_cookies(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// The cookie Fanbox keeps its session in, which its file server (`downloads.fanbox.cc`) asks for the files of a post
@@ -197,15 +211,38 @@ fn day_of(date: &str) -> Option<String> {
 /// failure.
 pub(crate) fn ask_all(addresses: &[String]) -> Result<Vec<Value>, PreviewError> {
     let api = API.get().ok_or_else(no_window)?;
-    api.get(addresses)
-        .map_err(|detail| PreviewError::Network { detail })?
-        .into_iter()
-        .map(|answer| {
-            answer
-                .map_err(|detail| PreviewError::Network { detail })
-                .and_then(|answer| answer_body(&answer))
-        })
-        .collect()
+    ask_all_with(
+        api.as_ref(),
+        addresses,
+        || fanbox_account::signed_in().is_some(),
+        fanbox_account::forget,
+    )
+}
+
+fn ask_all_with(
+    api: &dyn FanboxApi,
+    addresses: &[String],
+    is_signed_in: impl Fn() -> bool,
+    forget_sign_in: impl Fn(),
+) -> Result<Vec<Value>, PreviewError> {
+    let answers = api
+        .get(addresses)
+        .map_err(|detail| PreviewError::Network { detail })?;
+    let mut bodies = Vec::with_capacity(answers.len());
+    for (address, answer) in addresses.iter().zip(answers) {
+        let answer = answer.map_err(|detail| PreviewError::Network { detail })?;
+        if answer.status == 403 {
+            return Err(handle_listing_forbidden(
+                api,
+                address,
+                &answer.body,
+                &is_signed_in,
+                &forget_sign_in,
+            ));
+        }
+        bodies.push(answer_body_with(&answer, &is_signed_in, &forget_sign_in)?);
+    }
+    Ok(bodies)
 }
 
 fn no_window() -> PreviewError {
@@ -280,16 +317,52 @@ fn with_files(post: Post) -> Result<Post, PreviewError> {
 
 /// Reads a Fanbox post: its files, with each image's size asked of Fanbox's file server, and what it is.
 pub fn read_post(client: &Client, link: &str, cancel: &CancelToken) -> Result<Post, PreviewError> {
+    let api = API.get().ok_or_else(no_window)?;
+    read_post_with(
+        client,
+        link,
+        cancel,
+        api.as_ref(),
+        || fanbox_account::signed_in().is_some(),
+        fanbox_account::forget,
+        crate::creator_pictures::note,
+    )
+}
+
+fn read_post_with(
+    client: &Client,
+    link: &str,
+    cancel: &CancelToken,
+    api: &dyn FanboxApi,
+    is_signed_in: impl Fn() -> bool,
+    forget_sign_in: impl Fn(),
+    note_creator: impl Fn(Creator),
+) -> Result<Post, PreviewError> {
     let id = post_id(link).ok_or_else(|| Host::Fanbox.link_not_recognized())?;
-    let answer = ask(&format!("{POST_INFO}{id}"))?;
+    let address = format!("{POST_INFO}{id}");
+    let answer = ask_raw(api, &address)?;
+    let body = if answer.status == 403 {
+        return Err(handle_post_forbidden(
+            api,
+            &id,
+            &answer.body,
+            &is_signed_in,
+            &forget_sign_in,
+            &note_creator,
+        ));
+    } else {
+        answer_body_with(&answer, &is_signed_in, &forget_sign_in)?
+    };
     // Its creator, with their picture and its cover, also for a post the account can't open.
-    if let Some(creator) = creator_of(&answer) {
-        crate::creator_pictures::note(creator);
+    if let Some(creator) = creator_of(&body) {
+        note_creator(creator);
     }
-    let listed = listed_post(&answer).map_err(|error| match error {
+    let listed = listed_post(&body).map_err(|error| match error {
         // Locked: for a plan the account doesn't support, or for anyone signed out, as Fanbox shows a post for
         // supporters to everyone signed out. Fanbox is asked which, since its session can end without Tsundoku knowing.
-        PreviewError::FanboxLocked { .. } => locked_for(error, session_signed_in()),
+        PreviewError::FanboxLocked { .. } => {
+            locked_post_error(error, api, &is_signed_in, &forget_sign_in)
+        }
         other => other,
     })?;
     let sizes = sizes(client, &listed.files, cancel)?;
@@ -325,23 +398,242 @@ pub(super) fn address(file: &FanboxFile) -> Address {
     }
 }
 
-/// Asks Fanbox's API for one address, and gives its answer's `body`.
-fn ask(address: &str) -> Result<Value, PreviewError> {
-    ask_all(&[address.to_owned()])?
+/// What an HTTP 403 answer from Fanbox's API turned out to be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ForbiddenKind {
+    CloudflareWaf,
+    CloudflareChallenge,
+    ApiJson(String),
+    Other,
+}
+
+/// Classifies a 403 body from `api.fanbox.cc`: API JSON error, Cloudflare challenge, Pixiv's custom Cloudflare
+/// WAF block, or anything else. JSON and challenge attributes are checked before `block_waf` because Pixiv's custom
+/// WAF page embeds a translation dictionary containing `"challenge_basic_security"` inside `<head>`.
+fn classify_forbidden(body: &str) -> ForbiddenKind {
+    if let Ok(json) = serde_json::from_str::<Value>(body)
+        && let Some(reason) = text(&json, "error").or_else(|| text(&json, "message"))
+    {
+        return ForbiddenKind::ApiJson(reason);
+    }
+    if body.contains("_cf_chl_opt")
+        || body.contains("<title>Just a moment...</title>")
+        || body.contains(r#"data-trans-key="challenge_basic_security:"#)
+    {
+        return ForbiddenKind::CloudflareChallenge;
+    }
+    if body.contains("block_waf_FANBOX") || body.contains(r#"data-trans-key="block_waf:"#) {
+        return ForbiddenKind::CloudflareWaf;
+    }
+    ForbiddenKind::Other
+}
+
+fn format_forbidden_detail(kind: &ForbiddenKind) -> String {
+    match kind {
+        ForbiddenKind::CloudflareWaf => "Fanbox answered 403 (Cloudflare WAF)".to_owned(),
+        ForbiddenKind::CloudflareChallenge => {
+            "Fanbox answered 403 (Cloudflare challenge)".to_owned()
+        }
+        ForbiddenKind::ApiJson(reason) => format!("Fanbox answered 403: {reason}"),
+        ForbiddenKind::Other => "Fanbox answered 403".to_owned(),
+    }
+}
+
+fn log_forbidden(kind: &ForbiddenKind) {
+    match kind {
+        ForbiddenKind::CloudflareWaf => crate::debug_log::write(
+            crate::debug_log::Area::Window,
+            format_args!("Fanbox 403 classified as Cloudflare WAF"),
+        ),
+        ForbiddenKind::CloudflareChallenge => crate::debug_log::write(
+            crate::debug_log::Area::Window,
+            format_args!("Fanbox 403 classified as Cloudflare challenge"),
+        ),
+        ForbiddenKind::ApiJson(reason) => crate::debug_log::write(
+            crate::debug_log::Area::Window,
+            format_args!("Fanbox 403 classified as API error: {reason}"),
+        ),
+        ForbiddenKind::Other => crate::debug_log::write(
+            crate::debug_log::Area::Window,
+            format_args!("Fanbox 403 classified as other"),
+        ),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SessionCheck {
+    SignedIn,
+    Refused,
+    Failed,
+}
+
+fn check_session(
+    api: &dyn FanboxApi,
+    is_signed_in: &impl Fn() -> bool,
+    forget_sign_in: &impl Fn(),
+) -> SessionCheck {
+    if !is_signed_in() {
+        return SessionCheck::Refused;
+    }
+    match ask_raw(api, SIGNED_IN_CHECK) {
+        Ok(answer) => match answer.status {
+            200..=299 => SessionCheck::SignedIn,
+            401 => {
+                forget_sign_in();
+                SessionCheck::Refused
+            }
+            403 => {
+                let kind = classify_forbidden(&answer.body);
+                log_forbidden(&kind);
+                if kind == ForbiddenKind::CloudflareWaf {
+                    let _ = api.clear_cookies();
+                }
+                forget_sign_in();
+                SessionCheck::Refused
+            }
+            _ => SessionCheck::Failed,
+        },
+        Err(_) => SessionCheck::Failed,
+    }
+}
+
+fn handle_listing_forbidden(
+    api: &dyn FanboxApi,
+    address: &str,
+    body: &str,
+    is_signed_in: &impl Fn() -> bool,
+    forget_sign_in: &impl Fn(),
+) -> PreviewError {
+    let kind = classify_forbidden(body);
+    log_forbidden(&kind);
+    if kind == ForbiddenKind::CloudflareWaf {
+        let _ = api.clear_cookies();
+    }
+    if is_signed_in() {
+        let refused = matches!(
+            kind,
+            ForbiddenKind::CloudflareWaf | ForbiddenKind::CloudflareChallenge
+        ) || address == SIGNED_IN_CHECK
+            || check_session(api, is_signed_in, forget_sign_in) == SessionCheck::Refused;
+        if refused {
+            forget_sign_in();
+            return PreviewError::FanboxSignInNeeded { refused: true };
+        }
+    }
+    PreviewError::Failed {
+        detail: format_forbidden_detail(&kind),
+    }
+}
+
+fn handle_post_forbidden(
+    api: &dyn FanboxApi,
+    id: &str,
+    body: &str,
+    is_signed_in: &impl Fn() -> bool,
+    forget_sign_in: &impl Fn(),
+    note_creator: &impl Fn(Creator),
+) -> PreviewError {
+    let kind = classify_forbidden(body);
+    log_forbidden(&kind);
+    match &kind {
+        ForbiddenKind::CloudflareWaf => {
+            let _ = api.clear_cookies();
+            if is_signed_in() {
+                forget_sign_in();
+                return PreviewError::FanboxSignInNeeded { refused: true };
+            }
+        }
+        ForbiddenKind::CloudflareChallenge => {
+            if is_signed_in() {
+                forget_sign_in();
+                return PreviewError::FanboxSignInNeeded { refused: true };
+            }
+        }
+        ForbiddenKind::ApiJson(_) | ForbiddenKind::Other => {
+            if is_signed_in() {
+                match check_session(api, is_signed_in, forget_sign_in) {
+                    SessionCheck::Refused => {
+                        forget_sign_in();
+                        return PreviewError::FanboxSignInNeeded { refused: true };
+                    }
+                    SessionCheck::SignedIn => {
+                        let address = format!("{POST_INFO}{id}");
+                        if let Ok(mut answers) = api.get_anonymous(&[address])
+                            && let Some(Ok(answer)) = answers.pop()
+                            && (200..=299).contains(&answer.status)
+                            && let Ok(body) =
+                                answer_body_with(&answer, is_signed_in, forget_sign_in)
+                        {
+                            if let Some(creator) = creator_of(&body) {
+                                note_creator(creator);
+                            }
+                            if let Err(locked @ PreviewError::FanboxLocked { .. }) =
+                                listed_post(&body)
+                            {
+                                return locked;
+                            }
+                        }
+                    }
+                    SessionCheck::Failed => {}
+                }
+            }
+        }
+    }
+    PreviewError::Failed {
+        detail: format_forbidden_detail(&kind),
+    }
+}
+
+fn locked_post_error(
+    error: PreviewError,
+    api: &dyn FanboxApi,
+    is_signed_in: &impl Fn() -> bool,
+    forget_sign_in: &impl Fn(),
+) -> PreviewError {
+    if !is_signed_in() {
+        return locked_for(error, false);
+    }
+    match check_session(api, is_signed_in, forget_sign_in) {
+        SessionCheck::Refused => {
+            forget_sign_in();
+            PreviewError::FanboxSignInNeeded { refused: true }
+        }
+        SessionCheck::SignedIn | SessionCheck::Failed => error,
+    }
+}
+
+/// Asks Fanbox's API for one address without parsing its body.
+fn ask_raw(api: &dyn FanboxApi, address: &str) -> Result<ApiAnswer, PreviewError> {
+    api.get(&[address.to_owned()])
+        .map_err(|detail| PreviewError::Network { detail })?
         .pop()
         .ok_or_else(|| PreviewError::Network {
             detail: "Fanbox didn't answer".to_owned(),
-        })
+        })?
+        .map_err(|detail| PreviewError::Network { detail })
 }
 
 /// The `body` of an answer of Fanbox's API, or what its status says went wrong.
+#[cfg(test)]
 fn answer_body(answer: &ApiAnswer) -> Result<Value, PreviewError> {
+    answer_body_with(
+        answer,
+        &|| fanbox_account::signed_in().is_some(),
+        &fanbox_account::forget,
+    )
+}
+
+fn answer_body_with(
+    answer: &ApiAnswer,
+    is_signed_in: &impl Fn() -> bool,
+    forget_sign_in: &impl Fn(),
+) -> Result<Value, PreviewError> {
     match answer.status {
         200..=299 => {}
         401 => {
             // The window's session is signed out.
-            let refused = fanbox_account::signed_in().is_some();
-            fanbox_account::forget();
+            let refused = is_signed_in();
+            forget_sign_in();
             return Err(PreviewError::FanboxSignInNeeded { refused });
         }
         404 => {
@@ -398,18 +690,6 @@ fn text(value: &Value, key: &str) -> Option<String> {
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_owned)
-}
-
-/// Whether Fanbox counts the window's session as signed in: `post.listSupporting` answers 401 when it doesn't (and
-/// `ask` then forgets the sign-in). Anything else counts as signed in.
-fn session_signed_in() -> bool {
-    if fanbox_account::signed_in().is_none() {
-        return false;
-    }
-    !matches!(
-        ask(SIGNED_IN_CHECK),
-        Err(PreviewError::FanboxSignInNeeded { .. })
-    )
 }
 
 /// What a locked post means: signed out, Fanbox shows every post for supporters as locked, so it's a sign-in that's
@@ -959,5 +1239,256 @@ mod tests {
             answer_body(&answer(429)),
             Err(PreviewError::TooManyRequests { .. })
         ));
+    }
+
+    struct FakeFanboxApi {
+        signed_in: AtomicBool,
+        cleared: AtomicBool,
+        responses: Mutex<std::collections::HashMap<String, Result<ApiAnswer, String>>>,
+        anonymous_responses: Mutex<std::collections::HashMap<String, Result<ApiAnswer, String>>>,
+        noted_creators: Mutex<Vec<Creator>>,
+    }
+
+    impl FakeFanboxApi {
+        fn new(signed_in: bool) -> Self {
+            Self {
+                signed_in: AtomicBool::new(signed_in),
+                cleared: AtomicBool::new(false),
+                responses: Mutex::new(std::collections::HashMap::new()),
+                anonymous_responses: Mutex::new(std::collections::HashMap::new()),
+                noted_creators: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn with_reply(self, url: &str, status: u16, body: &str) -> Self {
+            self.responses.lock().unwrap().insert(
+                url.to_owned(),
+                Ok(ApiAnswer {
+                    status,
+                    body: body.to_owned(),
+                }),
+            );
+            self
+        }
+
+        fn with_anonymous_reply(self, url: &str, status: u16, body: &str) -> Self {
+            self.anonymous_responses.lock().unwrap().insert(
+                url.to_owned(),
+                Ok(ApiAnswer {
+                    status,
+                    body: body.to_owned(),
+                }),
+            );
+            self
+        }
+    }
+
+    use std::sync::Mutex;
+
+    impl FanboxApi for FakeFanboxApi {
+        fn get(&self, addresses: &[String]) -> Result<Vec<Result<ApiAnswer, String>>, String> {
+            let map = self.responses.lock().unwrap();
+            Ok(addresses
+                .iter()
+                .map(|address| {
+                    map.get(address)
+                        .cloned()
+                        .unwrap_or_else(|| Err(format!("unexpected URL: {address}")))
+                })
+                .collect())
+        }
+
+        fn get_anonymous(
+            &self,
+            addresses: &[String],
+        ) -> Result<Vec<Result<ApiAnswer, String>>, String> {
+            let map = self.anonymous_responses.lock().unwrap();
+            Ok(addresses
+                .iter()
+                .map(|address| {
+                    map.get(address)
+                        .cloned()
+                        .unwrap_or_else(|| Err(format!("unexpected anonymous URL: {address}")))
+                })
+                .collect())
+        }
+
+        fn clear_cookies(&self) -> Result<(), String> {
+            self.cleared.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn classifies_403_responses() {
+        // Pixiv's custom WAF page contains `challenge_basic_security` in its <head> i18n JSON.
+        let waf_html = r#"<html><head><title>FANBOX</title><script>var r={challenge_basic_security:{title:"Verify"},block_waf:{title:"Blocked"}};</script></head><body><h1 data-trans-key="block_waf:title">Blocked</h1><script>gtag("event","block_waf_FANBOX");</script></body></html>"#;
+        assert_eq!(classify_forbidden(waf_html), ForbiddenKind::CloudflareWaf);
+
+        let chl_html = r#"<html><head><title>Just a moment...</title><script>window._cf_chl_opt={};</script></head></html>"#;
+        assert_eq!(
+            classify_forbidden(chl_html),
+            ForbiddenKind::CloudflareChallenge
+        );
+
+        let pixiv_chl = r#"<html><body><h1 data-trans-key="challenge_basic_security:title">Verify</h1></body></html>"#;
+        assert_eq!(
+            classify_forbidden(pixiv_chl),
+            ForbiddenKind::CloudflareChallenge
+        );
+
+        assert_eq!(
+            classify_forbidden(r#"{"error":"general_error"}"#),
+            ForbiddenKind::ApiJson("general_error".to_owned())
+        );
+
+        assert_eq!(classify_forbidden("Forbidden"), ForbiddenKind::Other);
+    }
+
+    #[test]
+    fn handles_403_variants_on_post_and_listing() {
+        let client = Client::new();
+        let cancel = CancelToken::new();
+        let link = "https://icecake.fanbox.cc/posts/13007064";
+        let post_url = format!("{POST_INFO}13007064");
+        let waf_html = r#"<h1 data-trans-key="block_waf:title">Blocked</h1>"#;
+        let chl_html = r#"<title>Just a moment...</title>"#;
+
+        // 1. Signed-in + 403 Cloudflare WAF -> clears cookies, forgets sign-in, FanboxSignInNeeded { refused: true }
+        let api = FakeFanboxApi::new(true).with_reply(&post_url, 403, waf_html);
+        let result = read_post_with(
+            &client,
+            link,
+            &cancel,
+            &api,
+            || api.signed_in.load(Ordering::SeqCst),
+            || api.signed_in.store(false, Ordering::SeqCst),
+            |c| api.noted_creators.lock().unwrap().push(c),
+        );
+        assert_eq!(
+            result,
+            Err(PreviewError::FanboxSignInNeeded { refused: true })
+        );
+        assert!(api.cleared.load(Ordering::SeqCst));
+        assert!(!api.signed_in.load(Ordering::SeqCst));
+
+        // 2. Signed-out + 403 Cloudflare WAF -> clears cookies, Failed with WAF detail
+        let api = FakeFanboxApi::new(false).with_reply(&post_url, 403, waf_html);
+        let result = read_post_with(
+            &client,
+            link,
+            &cancel,
+            &api,
+            || api.signed_in.load(Ordering::SeqCst),
+            || api.signed_in.store(false, Ordering::SeqCst),
+            |c| api.noted_creators.lock().unwrap().push(c),
+        );
+        assert_eq!(
+            result,
+            Err(PreviewError::Failed {
+                detail: "Fanbox answered 403 (Cloudflare WAF)".to_owned()
+            })
+        );
+        assert!(api.cleared.load(Ordering::SeqCst));
+
+        // 3. Signed-in + 403 Cloudflare challenge -> forgets sign-in, FanboxSignInNeeded { refused: true }
+        let api = FakeFanboxApi::new(true).with_reply(&post_url, 403, chl_html);
+        let result = read_post_with(
+            &client,
+            link,
+            &cancel,
+            &api,
+            || api.signed_in.load(Ordering::SeqCst),
+            || api.signed_in.store(false, Ordering::SeqCst),
+            |c| api.noted_creators.lock().unwrap().push(c),
+        );
+        assert_eq!(
+            result,
+            Err(PreviewError::FanboxSignInNeeded { refused: true })
+        );
+        assert!(!api.cleared.load(Ordering::SeqCst));
+        assert!(!api.signed_in.load(Ordering::SeqCst));
+
+        // 4. Signed-in + 403 JSON + listSupporting 401 -> forgets sign-in, FanboxSignInNeeded { refused: true }
+        let api = FakeFanboxApi::new(true)
+            .with_reply(&post_url, 403, r#"{"error":"general_error"}"#)
+            .with_reply(SIGNED_IN_CHECK, 401, r#"{"error":"general_error"}"#);
+        let result = read_post_with(
+            &client,
+            link,
+            &cancel,
+            &api,
+            || api.signed_in.load(Ordering::SeqCst),
+            || api.signed_in.store(false, Ordering::SeqCst),
+            |c| api.noted_creators.lock().unwrap().push(c),
+        );
+        assert_eq!(
+            result,
+            Err(PreviewError::FanboxSignInNeeded { refused: true })
+        );
+        assert!(!api.signed_in.load(Ordering::SeqCst));
+
+        // 5. Signed-in + 403 JSON + listSupporting 200 + anonymous restricted post -> notes creator, FanboxLocked { fee: 1199 }
+        let restricted = r#"{"body":{"post":{"id":"13007064","title":"Locked","creatorId":"icecake","feeRequired":1199,"isRestricted":true,"coverImageUrl":"https://pixiv.pximg.net/cover.jpeg","user":{"name":"Icecake","iconUrl":"https://pixiv.pximg.net/icon.jpeg"},"body":null}}}"#;
+        let api = FakeFanboxApi::new(true)
+            .with_reply(&post_url, 403, r#"{"error":"forbidden"}"#)
+            .with_reply(SIGNED_IN_CHECK, 200, r#"{"body":{"items":[]}}"#)
+            .with_anonymous_reply(&post_url, 200, restricted);
+        let result = read_post_with(
+            &client,
+            link,
+            &cancel,
+            &api,
+            || api.signed_in.load(Ordering::SeqCst),
+            || api.signed_in.store(false, Ordering::SeqCst),
+            |c| api.noted_creators.lock().unwrap().push(c),
+        );
+        assert_eq!(result, Err(PreviewError::FanboxLocked { fee: 1199 }));
+        assert!(api.signed_in.load(Ordering::SeqCst));
+        let noted = api.noted_creators.lock().unwrap();
+        assert_eq!(noted.len(), 1);
+        assert_eq!(noted[0].id, "icecake");
+        assert_eq!(
+            noted[0].cover_url.as_deref(),
+            Some("https://pixiv.pximg.net/cover.jpeg")
+        );
+
+        // 6. Signed-in + 403 JSON + listSupporting 200 + anonymous post is open -> Failed with JSON reason
+        let open = article().to_string();
+        let api = FakeFanboxApi::new(true)
+            .with_reply(&post_url, 403, r#"{"error":"forbidden"}"#)
+            .with_reply(SIGNED_IN_CHECK, 200, r#"{"body":{"items":[]}}"#)
+            .with_anonymous_reply(&post_url, 200, &open);
+        let result = read_post_with(
+            &client,
+            link,
+            &cancel,
+            &api,
+            || api.signed_in.load(Ordering::SeqCst),
+            || api.signed_in.store(false, Ordering::SeqCst),
+            |c| api.noted_creators.lock().unwrap().push(c),
+        );
+        assert_eq!(
+            result,
+            Err(PreviewError::Failed {
+                detail: "Fanbox answered 403: forbidden".to_owned()
+            })
+        );
+
+        // 7. Listing path signed-in + 403 Cloudflare WAF -> clears cookies, forgets sign-in, FanboxSignInNeeded { refused: true }
+        let list_url = "https://api.fanbox.cc/creator.get?creatorId=icecake".to_owned();
+        let api = FakeFanboxApi::new(true).with_reply(&list_url, 403, waf_html);
+        let result = ask_all_with(
+            &api,
+            &[list_url],
+            || api.signed_in.load(Ordering::SeqCst),
+            || api.signed_in.store(false, Ordering::SeqCst),
+        );
+        assert_eq!(
+            result,
+            Err(PreviewError::FanboxSignInNeeded { refused: true })
+        );
+        assert!(api.cleared.load(Ordering::SeqCst));
+        assert!(!api.signed_in.load(Ordering::SeqCst));
     }
 }

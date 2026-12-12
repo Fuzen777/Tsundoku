@@ -1370,6 +1370,12 @@ export function signInToFanbox(): Promise<void> {
   return invoke<void>("sign_in_to_fanbox")
 }
 
+/** Forgets Tsundoku's Fanbox sign-in and clears Fanbox's cookies without touching Pixiv's sign-in. */
+export function signOutOfFanbox(): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<void>("sign_out_of_fanbox")
+}
+
 export function onFanboxSignInChanged(handler: (signIn: FanboxSignIn | null) => void): Promise<UnlistenFn> {
   if (!isTauri()) return Promise.resolve(() => {})
   return listen<FanboxSignIn | null>(FANBOX_SIGN_IN_CHANGED_EVENT, (event) => handler(event.payload))

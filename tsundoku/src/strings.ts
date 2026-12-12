@@ -2676,7 +2676,7 @@ export const strings = {
       fanbox: "Fanbox",
       fanboxSignedIn: "Signed in with your pixiv account",
       fanboxHint:
-        "Fanbox signs in with your pixiv account. Sign In opens Fanbox's sign-in in a window of Tsundoku's: continue there once as your pixiv account. Tsundoku then reads Fanbox in that window's session. Signing out of Pixiv signs out of Fanbox too.",
+        "Fanbox signs in with your pixiv account. Sign In opens Fanbox's sign-in in a window of Tsundoku's: continue there once as your pixiv account. Tsundoku then reads Fanbox in that window's session. Signing out of Fanbox leaves Pixiv signed in; signing out of Pixiv signs out of Fanbox too.",
       fanboxWaiting: "Finish signing in in Fanbox's window.",
       fanboxFailed: "Fanbox's sign-in didn't work.",
       checkHint:

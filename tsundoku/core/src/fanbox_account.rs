@@ -30,6 +30,12 @@ struct Account {
 }
 
 static ACCOUNT: OnceLock<Account> = OnceLock::new();
+static ON_CHANGE: OnceLock<Box<dyn Fn(Option<FanboxSignIn>) + Send + Sync>> = OnceLock::new();
+
+/// Sets the listener called when Fanbox's sign-in is forgotten (`forget`).
+pub fn on_change(listener: Box<dyn Fn(Option<FanboxSignIn>) + Send + Sync>) {
+    let _ = ON_CHANGE.set(listener);
+}
 
 /// Reads the sign-in kept in `folder` (the data folder's accounts folder), once, at startup.
 pub fn open(folder: &Path) {
@@ -74,11 +80,16 @@ pub fn forget() {
     let Some(account) = ACCOUNT.get() else {
         return;
     };
-    *account
+    let had = account
         .signed_in
         .write()
-        .unwrap_or_else(PoisonError::into_inner) = None;
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .is_some();
     let _ = fs::remove_file(account.folder.join(ACCOUNT_FILE));
+    if had && let Some(listener) = ON_CHANGE.get() {
+        listener(None);
+    }
 }
 
 /// Whether Fanbox's answer to a request needing a sign-in says the session is signed in: 401 is signed out.

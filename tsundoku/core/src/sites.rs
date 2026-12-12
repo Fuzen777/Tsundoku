@@ -189,7 +189,7 @@ pub fn site_of(link: &str) -> Option<Site> {
 }
 
 /// Whether `host` is `domain` or one of its subdomains. A cookie host's leading dot is ignored.
-pub(crate) fn on_domain(host: &str, domain: &str) -> bool {
+pub fn on_domain(host: &str, domain: &str) -> bool {
     let host = host.strip_prefix('.').unwrap_or(host);
     host.eq_ignore_ascii_case(domain)
         || host.len() > domain.len()

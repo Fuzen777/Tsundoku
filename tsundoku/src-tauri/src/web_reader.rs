@@ -85,6 +85,31 @@ impl PageReader {
         opened
     }
 
+    /// Opens a temporary hidden window on `about:blank` using the reader's profile, for cookie operations that
+    /// shouldn't hit the site over the network. WebView2's `CookieManager` is ready as soon as `.build()` returns, and
+    /// `about:blank` can finish loading before Tauri registers the webview for `on_page_load`, so no load wait is
+    /// needed.
+    fn open_blank(&self) -> Result<WebviewWindow, String> {
+        let label = format!(
+            "{}-blank-{}",
+            self.label,
+            NEXT_WINDOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let page = Url::parse("about:blank").map_err(|error| error.to_string())?;
+        WebviewWindowBuilder::new(&self.app, label, WebviewUrl::External(page))
+            .title("Tsundoku")
+            .visible(false)
+            .focused(false)
+            .skip_taskbar(true)
+            .data_directory(self.profile.clone())
+            .on_navigation(|url| url.as_str() == "about:blank")
+            .on_new_window(|_, _| NewWindowResponse::Deny)
+            .on_permission_request(|_, _| PermissionResponse::Deny)
+            .on_download(|_, _| false)
+            .build()
+            .map_err(|error| error.to_string())
+    }
+
     fn open_page(&self) -> Result<WebviewWindow, String> {
         // A label of its own each time: a window destroyed a moment before keeps its label until Tauri lets it go, so
         // building another under it fails ("already exists").
@@ -203,6 +228,22 @@ impl KeptReader {
 
     /// Each address's answer in turn, or why the site's page couldn't be opened.
     pub fn get(&self, addresses: &[String]) -> Result<Vec<Result<PageAnswer, String>>, String> {
+        self.get_with_credentials(addresses, true)
+    }
+
+    /// Each address's answer in turn without sending cookies (`credentials: 'omit'`).
+    pub fn get_anonymous(
+        &self,
+        addresses: &[String],
+    ) -> Result<Vec<Result<PageAnswer, String>>, String> {
+        self.get_with_credentials(addresses, false)
+    }
+
+    fn get_with_credentials(
+        &self,
+        addresses: &[String],
+        include_credentials: bool,
+    ) -> Result<Vec<Result<PageAnswer, String>>, String> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let window = self.window(&mut state)?;
         let mut answers = Vec::with_capacity(addresses.len());
@@ -215,11 +256,32 @@ impl KeptReader {
             {
                 std::thread::sleep(pause - waited);
             }
-            answers.push(ask(&window, address));
+            answers.push(ask_with_credentials(&window, address, include_credentials));
             state.last = Some(Instant::now());
         }
         state.window = Some(window);
         Ok(answers)
+    }
+
+    /// Removes all cookies belonging to `domain` from the reader's profile without touching other sites' cookies,
+    /// and closes any kept window so the next request opens fresh.
+    pub fn clear_cookies(&self, domain: &str) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let open = state.window.take().filter(|window| window.title().is_ok());
+        let window = match open {
+            Some(window) => window,
+            None => self.reader.open_blank()?,
+        };
+        // WebView2 returns every cookie in the profile for `""`, and `delete_cookies_of` filters by `domain`.
+        let result = delete_cookies(&window, "", domain);
+        let _ = window.destroy();
+        state.last = None;
+        let cleared = result?;
+        debug_log::write(
+            Area::Window,
+            format_args!("Cleared {cleared} {domain} cookie(s)"),
+        );
+        Ok(())
     }
 
     /// The value of the cookie `name` the window's session sends to `address` (`cookie`).
@@ -289,25 +351,45 @@ pub fn api_answer(answer: PageAnswer) -> tsundoku_core::hosts::ApiAnswer {
 
 /// Asks the page of a reader's window (`PageReader::open`) for one address and gives the site's answer.
 pub fn ask(window: &WebviewWindow, address: &str) -> Result<PageAnswer, String> {
+    ask_with_credentials(window, address, true)
+}
+
+fn ask_with_credentials(
+    window: &WebviewWindow,
+    address: &str,
+    include_credentials: bool,
+) -> Result<PageAnswer, String> {
     let started = Instant::now();
-    let answer = ask_page(window, address);
+    let answer = ask_page(window, address, include_credentials);
     let seconds = started.elapsed().as_secs_f64();
+    let mode = if include_credentials {
+        ""
+    } else {
+        " (anonymous)"
+    };
     match &answer {
         Ok(answer) => debug_log::write(
             Area::Window,
-            format_args!("GET {address}: {} after {seconds:.1} s", answer.status),
+            format_args!(
+                "GET {address}{mode}: {} after {seconds:.1} s",
+                answer.status
+            ),
         ),
         Err(error) => debug_log::write(
             Area::Window,
-            format_args!("GET {address}: failed after {seconds:.1} s: {error}"),
+            format_args!("GET {address}{mode}: failed after {seconds:.1} s: {error}"),
         ),
     }
     answer
 }
 
-fn ask_page(window: &WebviewWindow, address: &str) -> Result<PageAnswer, String> {
+fn ask_page(
+    window: &WebviewWindow,
+    address: &str,
+    include_credentials: bool,
+) -> Result<PageAnswer, String> {
     let (answered, answer) = mpsc::channel::<Result<String, String>>();
-    let expression = script(address);
+    let expression = fetch_script(address, include_credentials);
     window
         .with_webview(move |webview| {
             // SAFETY: WebView2's calls, made on the window's thread as `with_webview` runs it.
@@ -392,13 +474,90 @@ unsafe fn cookie_of(
     }
 }
 
-/// The script that asks for `address` with the page's cookies: the site's status and body, as JSON.
-fn script(address: &str) -> String {
+/// Deletes every cookie returned for `address` whose domain matches `domain`.
+fn delete_cookies(window: &WebviewWindow, address: &str, domain: &str) -> Result<usize, String> {
+    let (answered, answer) = mpsc::channel::<Result<usize, String>>();
+    let (address, domain) = (address.to_owned(), domain.to_owned());
+    window
+        .with_webview(move |webview| {
+            // SAFETY: WebView2's calls, made on the window's thread as `with_webview` runs it.
+            if let Err(error) = unsafe {
+                delete_cookies_of(&webview.controller(), &address, domain, answered.clone())
+            } {
+                let _ = answered.send(Err(error.to_string()));
+            }
+        })
+        .map_err(|error| error.to_string())?;
+    answer
+        .recv_timeout(ANSWER_WAIT)
+        .map_err(|_| "the window didn't answer".to_owned())?
+}
+
+unsafe fn delete_cookies_of(
+    controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
+    address: &str,
+    domain: String,
+    answered: Sender<Result<usize, String>>,
+) -> windows::core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_2, ICoreWebView2CookieList, ICoreWebView2CookieManager,
+    };
+    use webview2_com::{GetCookiesCompletedHandler, take_pwstr};
+    use windows::core::{HSTRING, Interface, PWSTR};
+    let delete = move |manager: &ICoreWebView2CookieManager,
+                       list: Option<ICoreWebView2CookieList>|
+          -> windows::core::Result<usize> {
+        let Some(list) = list else {
+            return Ok(0);
+        };
+        let mut deleted = 0usize;
+        // SAFETY: WebView2's calls, on the window's thread, where the completed handler runs.
+        unsafe {
+            let mut count = 0;
+            list.Count(&mut count)?;
+            for index in 0..count {
+                let cookie = list.GetValueAtIndex(index)?;
+                let mut cookie_domain = PWSTR::null();
+                cookie.Domain(&mut cookie_domain)?;
+                if tsundoku_core::sites::on_domain(&take_pwstr(cookie_domain), &domain) {
+                    manager.DeleteCookie(&cookie)?;
+                    deleted += 1;
+                }
+            }
+        }
+        Ok(deleted)
+    };
+    // SAFETY: the caller is on the window's thread.
+    unsafe {
+        let webview: ICoreWebView2_2 = controller.CoreWebView2()?.cast()?;
+        let manager = webview.CookieManager()?;
+        let manager_for_handler = manager.clone();
+        manager.GetCookies(
+            &HSTRING::from(address),
+            &GetCookiesCompletedHandler::create(Box::new(move |result, list| {
+                let _ = answered.send(
+                    result
+                        .and_then(|()| delete(&manager_for_handler, list))
+                        .map_err(|error| error.to_string()),
+                );
+                Ok(())
+            })),
+        )
+    }
+}
+
+/// The script that asks for `address` with or without the page's cookies: the site's status and body, as JSON.
+fn fetch_script(address: &str, include_credentials: bool) -> String {
     let address = serde_json::to_string(address).unwrap_or_default();
+    let credentials = if include_credentials {
+        "include"
+    } else {
+        "omit"
+    };
     format!(
-        "(async () => {{ const answer = await fetch({address}, {{ credentials: 'include', signal: \
-         AbortSignal.timeout({FETCH_TIMEOUT_MS}) }}); return JSON.stringify({{ status: answer.status, body: await \
-         answer.text() }}); }})()"
+        "(async () => {{ const answer = await fetch({address}, {{ credentials: '{credentials}', headers: {{ Accept: \
+         'application/json, text/plain, */*' }}, signal: AbortSignal.timeout({FETCH_TIMEOUT_MS}) }}); return \
+         JSON.stringify({{ status: answer.status, body: await answer.text() }}); }})()"
     )
 }
 
@@ -491,8 +650,12 @@ mod tests {
 
     #[test]
     fn quotes_the_address_it_asks() {
-        let asked = script("/rpc/index.php?mode=latest_message_threads2&num=5");
+        let asked = fetch_script("/rpc/index.php?mode=latest_message_threads2&num=5", true);
         assert!(asked.contains(r#"fetch("/rpc/index.php?mode=latest_message_threads2&num=5", "#));
-        assert!(script("x'); alert(1); ('").contains(r#"fetch("x'); alert(1); ('", "#));
+        assert!(asked.contains("credentials: 'include'"));
+        assert!(asked.contains("Accept: 'application/json, text/plain, */*'"));
+        let anon = fetch_script("https://api.fanbox.cc/post.info?postId=1", false);
+        assert!(anon.contains("credentials: 'omit'"));
+        assert!(fetch_script("x'); alert(1); ('", true).contains(r#"fetch("x'); alert(1); ('", "#));
     }
 }

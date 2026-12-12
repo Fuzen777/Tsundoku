@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.113 · 2026-12-13
+
+### Added
+
+- **Independent Fanbox Sign In Again… & Sign Out**: Settings → Sign-Ins now offers **Sign In Again…** (clearing stale Fanbox cookies first) and **Sign Out** directly on the Fanbox card, resetting only Fanbox's session and `.fanbox.cc` cookies while leaving Pixiv signed in.
+
+### Fixed
+
+- **Fanbox `403` Recovery into Pending → Needs an Account**: HTTP `403` responses from `api.fanbox.cc` are now classified and safely logged to the Debug Log (without response bodies or cookies), automatically clearing `.fanbox.cc` cookies on Cloudflare WAF blocks, forgetting refused sessions with a live Settings → Sign-Ins update, and falling back to an anonymous metadata read for post-specific `403`s on a still-valid session so locked posts land under Pending → **Needs an Account** with their plan fee and creator picture instead of failing under **Couldn't Be Read**. Also sends an explicit `Accept` header on Fanbox API reads and waits for `PageLoadEvent::Finished` before checking Fanbox sign-in completion.
+
 ## 0.2.112 · 2026-12-12
 
 ### Added
