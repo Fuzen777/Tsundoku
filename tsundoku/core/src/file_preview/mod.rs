@@ -19,7 +19,8 @@ use ts_rs::TS;
 
 use crate::cancel::CancelToken;
 use crate::downloads::DownloadError;
-use crate::history::{History, HistoryError};
+use crate::history::{History, HistoryError, HistoryFile};
+use crate::metadata::PostPreviewImage;
 use crate::passwords::KnownPasswords;
 use crate::sync::lock;
 use crate::tools::ToolManager;
@@ -517,6 +518,18 @@ impl FilePreviewService {
         epub_reader::read_epub_chapter(&path, chapter_index)
     }
 
+    /// Resolves local existing image files belonging to a downloaded item for `MultiImageGallery` (`TSUN-009`).
+    pub fn download_preview_images(
+        &self,
+        download_id: i64,
+    ) -> Result<Vec<PostPreviewImage>, FilePreviewError> {
+        let files = self
+            .history
+            .files_of(download_id)
+            .map_err(map_history_error)?;
+        Ok(preview_images_from_files(download_id, files))
+    }
+
     pub fn resolve_stream(&self, segment: &str) -> Result<ResolvedStream, FilePreviewError> {
         let parsed = PreviewToken::parse(segment).ok_or(FilePreviewError::NotFound)?;
         match parsed {
@@ -921,6 +934,30 @@ impl FilePreviewService {
     }
 }
 
+fn preview_images_from_files(download_id: i64, files: Vec<HistoryFile>) -> Vec<PostPreviewImage> {
+    files
+        .into_iter()
+        .filter(|file| {
+            file.exists && classify_path(Path::new(&file.path)).kind == PreviewKind::Image
+        })
+        .map(|file| {
+            let name = Path::new(&file.path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned());
+            PostPreviewImage {
+                name,
+                remote_url: None,
+                local_token: Some(PreviewToken::for_source(&PreviewSource::Download {
+                    download_id,
+                    position: Some(file.position),
+                })),
+                video: false,
+                position: Some(file.position),
+            }
+        })
+        .collect()
+}
+
 fn map_history_error(error: HistoryError) -> FilePreviewError {
     match error {
         HistoryError::FileMissing { path } => FilePreviewError::FileMissing { path },
@@ -985,5 +1022,57 @@ mod tests {
         assert_eq!(PreviewToken::parse("d-1/../etc/passwd"), None);
         assert_eq!(PreviewToken::parse("c-../secret.jpg"), None);
         assert_eq!(PreviewToken::parse("C:\\Windows\\win.ini"), None);
+    }
+
+    #[test]
+    fn download_preview_images_filters_existing_images_by_position() {
+        let images = preview_images_from_files(
+            12,
+            vec![
+                HistoryFile {
+                    position: 0,
+                    path: "01.png".to_owned(),
+                    size: Some(3),
+                    exists: true,
+                },
+                HistoryFile {
+                    position: 1,
+                    path: "02.mp4".to_owned(),
+                    size: Some(3),
+                    exists: true,
+                },
+                HistoryFile {
+                    position: 2,
+                    path: "03.jpg".to_owned(),
+                    size: Some(3),
+                    exists: false,
+                },
+                HistoryFile {
+                    position: 3,
+                    path: "04.webp".to_owned(),
+                    size: Some(4),
+                    exists: true,
+                },
+            ],
+        );
+        assert_eq!(
+            images,
+            [
+                PostPreviewImage {
+                    name: Some("01.png".to_owned()),
+                    remote_url: None,
+                    local_token: Some("d-12-0".to_owned()),
+                    video: false,
+                    position: Some(0),
+                },
+                PostPreviewImage {
+                    name: Some("04.webp".to_owned()),
+                    remote_url: None,
+                    local_token: Some("d-12-3".to_owned()),
+                    video: false,
+                    position: Some(3),
+                },
+            ]
+        );
     }
 }

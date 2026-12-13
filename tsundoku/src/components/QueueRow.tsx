@@ -6,6 +6,7 @@ import {
   FileText,
   FolderInput,
   FolderOpen,
+  Images,
   KeyRound,
   Link,
   ListStart,
@@ -37,6 +38,7 @@ import { useCopyLink } from "../copyLink"
 import { describeDownloadError, fixFor, type ErrorDescription } from "../errors"
 import { formatContents, joinDetails } from "../format"
 import { canTryNow, describeHold, holdEnd, useTimeLeft } from "../holds"
+import { videoGalleryInfo } from "../multiImagePreview"
 import { useAppActions } from "../navigation"
 import { pickSummary } from "../postFiles"
 import { cachedPreviewSource } from "../previewThumbnails"
@@ -64,6 +66,7 @@ import { ContextMenu } from "./ContextMenu"
 import { CopyDetailsButton } from "./CopyDetailsButton"
 import { FailureFixes } from "./FailureFixes"
 import { IconButton } from "./IconButton"
+import { ImagesBadge } from "./ImagesBadge"
 import { LogPanel } from "./LogPanel"
 import { Menu, type MenuItem } from "./Menu"
 import { PasswordForm } from "./PasswordForm"
@@ -103,12 +106,26 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
   const look = useQueueLook()
   const copyLink = useCopyLink()
   const menu = useContextMenu()
-  const { previewFile } = useAppActions()
+  const { previewFile, previewImages } = useAppActions()
   const doubleClickPreview = useDoubleClickPreviews()
+  const gallery = videoGalleryInfo(item.video)
   const openBuiltInPreview = () => {
     if (!item.result) return
     previewFile({ kind: "download", downloadId: item.result.downloadId, position: null })
   }
+  const openGallery = gallery
+    ? () =>
+        previewImages({
+          title: item.video.title,
+          subtitle: joinDetails([item.video.uploader, item.video.siteName]),
+          url: item.video.url,
+          downloadId: opensFile ? item.result!.downloadId : null,
+          fileExists: opensFile,
+          images: gallery.images,
+          fanboxUrl: gallery.fanboxOnDemand ? item.video.url : null,
+          cacheOnDisk: !opensFile,
+        })
+    : undefined
 
   const copyDetails = () => {
     if (!item.error) return
@@ -137,6 +154,8 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
         }
       case "retry":
         return { label: queue.retry, icon: RefreshCw, onSelect: () => act(retryDownload) }
+      case "previewImages":
+        return { label: strings.imageGallery.previewImages, icon: Images, onSelect: () => openGallery?.() }
       case "preview":
         return { label: strings.filePreview.preview, icon: Eye, onSelect: openBuiltInPreview }
       case "openFile":
@@ -185,20 +204,23 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
 
   const thumbnail = cachedPreviewSource(item.video.thumbnailUrl)
 
+  const canSpacePreview = opensFile || Boolean(openGallery)
+
   return (
     <Card
-      tabIndex={opensFile ? 0 : undefined}
+      tabIndex={canSpacePreview ? 0 : undefined}
       // A download that just finished flashes green as it's drawn, in Downloading or again under Done.
       className={classes(
         "flex items-start gap-3 p-3",
-        opensFile && "focus-visible:outline-2 focus-visible:outline-accent",
+        canSpacePreview && "focus-visible:outline-2 focus-visible:outline-accent",
         justFinished(item.id) && "motion-safe:animate-finished",
       )}
       onContextMenu={menu.onContextMenu}
       onKeyDown={(event) => {
-        if (opensFile && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
+        if (canSpacePreview && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
           event.preventDefault()
-          openBuiltInPreview()
+          if (openGallery) openGallery()
+          else openBuiltInPreview()
           return
         }
         menu.openFromKey(event)
@@ -296,6 +318,7 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
         {showsLog && item.state !== "waiting" && <LogPanel downloadId={item.id} live={item.state === "running"} />}
       </div>
       <div className="flex shrink-0 flex-wrap items-start justify-end gap-1">
+        {gallery && openGallery && <ImagesBadge variant="row" count={gallery.count} onClick={openGallery} />}
         {(item.state === "running" || item.state === "waiting") && (
           <IconButton
             label={strings.queue.pause}

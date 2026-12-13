@@ -25,7 +25,9 @@ use super::{
 use crate::cancel::CancelToken;
 use crate::creator_pictures::Creator;
 use crate::fanbox_account;
-use crate::metadata::{FanboxDetails, FileContents, PreviewError, VideoInfo, VideoTag, tags_from};
+use crate::metadata::{
+    FanboxDetails, FileContents, PostPreviewImage, PreviewError, VideoInfo, VideoTag, tags_from,
+};
 use crate::sites;
 
 pub(super) const FACTS: HostFacts = HostFacts {
@@ -102,6 +104,7 @@ pub fn start(api: Box<dyn FanboxApi>) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FanboxFile {
     pub url: String,
+    pub thumbnail_url: Option<String>,
 }
 
 /// What a post is, besides its files, for the preview card and the rules.
@@ -329,15 +332,49 @@ pub fn read_post(client: &Client, link: &str, cancel: &CancelToken) -> Result<Po
     )
 }
 
-fn read_post_with(
-    client: &Client,
+/// Fetches post images for the multi-image preview gallery without probing per-file download sizes.
+pub fn preview_images(link: &str) -> Result<Vec<PostPreviewImage>, PreviewError> {
+    let api = API.get().ok_or_else(no_window)?;
+    preview_images_with(
+        link,
+        api.as_ref(),
+        || fanbox_account::signed_in().is_some(),
+        fanbox_account::forget,
+        crate::creator_pictures::note,
+    )
+}
+
+fn preview_images_with(
     link: &str,
-    cancel: &CancelToken,
     api: &dyn FanboxApi,
     is_signed_in: impl Fn() -> bool,
     forget_sign_in: impl Fn(),
     note_creator: impl Fn(Creator),
-) -> Result<Post, PreviewError> {
+) -> Result<Vec<PostPreviewImage>, PreviewError> {
+    let listed = fetch_listed_post_with(link, api, is_signed_in, forget_sign_in, note_creator)?;
+    Ok(listed
+        .files
+        .into_iter()
+        .filter_map(|file| {
+            let remote_url = file.thumbnail_url?;
+            Some(PostPreviewImage {
+                name: Some(file.name),
+                remote_url: Some(remote_url),
+                local_token: None,
+                video: false,
+                position: None,
+            })
+        })
+        .collect())
+}
+
+fn fetch_listed_post_with(
+    link: &str,
+    api: &dyn FanboxApi,
+    is_signed_in: impl Fn() -> bool,
+    forget_sign_in: impl Fn(),
+    note_creator: impl Fn(Creator),
+) -> Result<Listed, PreviewError> {
     let id = post_id(link).ok_or_else(|| Host::Fanbox.link_not_recognized())?;
     let address = format!("{POST_INFO}{id}");
     let answer = ask_raw(api, &address)?;
@@ -357,14 +394,26 @@ fn read_post_with(
     if let Some(creator) = creator_of(&body) {
         note_creator(creator);
     }
-    let listed = listed_post(&body).map_err(|error| match error {
+    listed_post(&body).map_err(|error| match error {
         // Locked: for a plan the account doesn't support, or for anyone signed out, as Fanbox shows a post for
         // supporters to everyone signed out. Fanbox is asked which, since its session can end without Tsundoku knowing.
         PreviewError::FanboxLocked { .. } => {
             locked_post_error(error, api, &is_signed_in, &forget_sign_in)
         }
         other => other,
-    })?;
+    })
+}
+
+fn read_post_with(
+    client: &Client,
+    link: &str,
+    cancel: &CancelToken,
+    api: &dyn FanboxApi,
+    is_signed_in: impl Fn() -> bool,
+    forget_sign_in: impl Fn(),
+    note_creator: impl Fn(Creator),
+) -> Result<Post, PreviewError> {
+    let listed = fetch_listed_post_with(link, api, is_signed_in, forget_sign_in, note_creator)?;
     let sizes = sizes(client, &listed.files, cancel)?;
     let files = listed
         .files
@@ -373,7 +422,10 @@ fn read_post_with(
         .map(|(file, size)| RemoteFile {
             path: PathBuf::from(file.name),
             size,
-            source: FileSource::Fanbox(FanboxFile { url: file.url }),
+            source: FileSource::Fanbox(FanboxFile {
+                url: file.url,
+                thumbnail_url: file.thumbnail_url,
+            }),
         })
         .collect();
     Ok(Post {
@@ -681,6 +733,7 @@ struct ListedFile {
     url: String,
     /// Fanbox gives a file's size, not an image's.
     size: Option<u64>,
+    thumbnail_url: Option<String>,
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {
@@ -890,11 +943,13 @@ fn post_files(id: &str, content: &Value) -> Vec<ListedFile> {
         .enumerate()
         .filter_map(|(index, image)| {
             let url = text(image, "originalUrl").or_else(|| text(image, "url"))?;
+            let thumbnail_url = text(image, "thumbnailUrl").or_else(|| Some(url.clone()));
             let extension = text(image, "extension").unwrap_or_else(|| "jpeg".to_owned());
             Some(ListedFile {
                 name: safe_name(&format!("{id} {:0digits$}.{extension}", index + 1)),
                 url,
                 size: None,
+                thumbnail_url,
             })
         })
         .collect();
@@ -918,6 +973,7 @@ fn post_files(id: &str, content: &Value) -> Vec<ListedFile> {
                     name: safe_name(&name),
                     url,
                     size: file.get("size").and_then(Value::as_u64),
+                    thumbnail_url: None,
                 })
             }),
     );
@@ -1581,5 +1637,104 @@ mod tests {
             file_page_error("13007064 01.png", &plain_403),
             PreviewError::FanboxSignInNeeded { refused: true }
         );
+    }
+
+    #[test]
+    fn preview_images_maps_thumbnails_without_size_probes_and_maps_shared_files() {
+        struct MockApi(ApiAnswer);
+        impl FanboxApi for MockApi {
+            fn get(&self, _addresses: &[String]) -> Result<Vec<Result<ApiAnswer, String>>, String> {
+                Ok(vec![Ok(self.0.clone())])
+            }
+        }
+        let body = serde_json::json!({
+            "body": {
+                "id": "13007064",
+                "title": "Art pack",
+                "creatorId": "creator1",
+                "user": {"name": "Creator", "iconUrl": "https://pixiv.pximg.net/icon.png"},
+                "coverImageUrl": "https://downloads.fanbox.cc/cover.png",
+                "isRestricted": false,
+                "feeRequired": 0,
+                "publishedDatetime": "2026-12-01T12:00:00+09:00",
+                "tags": [],
+                "body": {
+                    "images": [
+                        {"id": "1", "extension": "png", "originalUrl": "https://downloads.fanbox.cc/images/1.png", "thumbnailUrl": "https://downloads.fanbox.cc/images/1_thumb.png"},
+                        {"id": "2", "extension": "jpg", "originalUrl": "https://downloads.fanbox.cc/images/2.jpg"}
+                    ],
+                    "files": [
+                        {"id": "f1", "name": "Bonus", "extension": "zip", "size": 500, "url": "https://downloads.fanbox.cc/files/1.zip"}
+                    ]
+                }
+            }
+        });
+        let api = MockApi(ApiAnswer {
+            status: 200,
+            body: body.to_string(),
+        });
+        let images = preview_images_with(
+            "https://www.fanbox.cc/@creator1/posts/13007064",
+            &api,
+            || true,
+            || {},
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            images,
+            [
+                PostPreviewImage {
+                    name: Some("13007064 01.png".to_owned()),
+                    remote_url: Some("https://downloads.fanbox.cc/images/1_thumb.png".to_owned()),
+                    local_token: None,
+                    video: false,
+                    position: None,
+                },
+                PostPreviewImage {
+                    name: Some("13007064 02.jpg".to_owned()),
+                    remote_url: Some("https://downloads.fanbox.cc/images/2.jpg".to_owned()),
+                    local_token: None,
+                    video: false,
+                    position: None,
+                },
+            ]
+        );
+
+        let listed = listed_post(&body["body"]).unwrap();
+        let share = Share {
+            host: Host::Fanbox,
+            id: listed.id.clone(),
+            url: post_page(&listed.details.creator, &listed.id),
+            title: listed.title.clone(),
+            upload_date: listed.date.clone(),
+            files: listed
+                .files
+                .iter()
+                .map(|file| RemoteFile {
+                    path: PathBuf::from(&file.name),
+                    size: file.size.unwrap_or(0),
+                    source: FileSource::Fanbox(FanboxFile {
+                        url: file.url.clone(),
+                        thumbnail_url: file.thumbnail_url.clone(),
+                    }),
+                })
+                .collect(),
+        };
+        let post = Post {
+            share,
+            details: listed.details,
+            links: listed.links,
+        };
+        let info = post.video_info();
+        assert_eq!(
+            info.shared_files[0].thumbnail_url.as_deref(),
+            Some("https://downloads.fanbox.cc/images/1_thumb.png")
+        );
+        assert_eq!(
+            info.shared_files[1].thumbnail_url.as_deref(),
+            Some("https://downloads.fanbox.cc/images/2.jpg")
+        );
+        assert_eq!(info.shared_files[2].thumbnail_url, None);
     }
 }

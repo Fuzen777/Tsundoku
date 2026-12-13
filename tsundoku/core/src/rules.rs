@@ -2184,6 +2184,7 @@ mod tests {
                     path: format!("Big/{index}.mkv"),
                     size: *size,
                     picked: !unticked.contains(&index),
+                    thumbnail_url: None,
                 })
                 .collect(),
             ..torrent(&[])

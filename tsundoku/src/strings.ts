@@ -115,6 +115,15 @@ export const strings = {
       io: "Couldn't read this file for preview.",
     },
   },
+  imageGallery: {
+    previewImages: "Preview Images",
+    loading: "Loading Images…",
+    noImages: "This post has no images to preview.",
+    videoBadge: "Video",
+    imageLabel: (index: number, total: number) => `Image ${index.toLocaleString()} of ${total.toLocaleString()}`,
+    countHint: (count: number) => `Preview ${count.toLocaleString()} Images`,
+    fanboxHint: "Preview Images",
+  },
   /** The buttons that put a placeholder in a field (PlaceholderButtons.tsx). */
   placeholders: {
     insert: "Insert",

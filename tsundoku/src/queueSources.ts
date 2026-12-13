@@ -4,6 +4,7 @@ import type { QueueItem } from "./bindings/QueueItem"
 import type { QueueState } from "./bindings/QueueState"
 import { joinDetails } from "./format"
 import { canTryNow } from "./holds"
+import { videoGalleryInfo } from "./multiImagePreview"
 import { strings } from "./strings"
 
 /*
@@ -82,6 +83,7 @@ export type TileAction =
   | "enterPassword"
   | "resume"
   | "retry"
+  | "previewImages"
   | "preview"
   | "openFile"
   | "showInFolder"
@@ -102,7 +104,9 @@ export function tileActions(item: QueueItem): TileAction[] {
   const { state } = item
   const hold = state === "waiting" ? item.hold : null
   const movable = state === "waiting" || state === "stopped" || state === "failed"
+  const hasGallery = item.video ? videoGalleryInfo(item.video) !== null : false
   const actions: (TileAction | false)[] = [
+    hasGallery && "previewImages",
     (state === "running" || state === "waiting") && "stop",
     canTryNow(hold) && "tryNow",
     hold?.kind === "browserCheck" && "openCheck",

@@ -2046,6 +2046,7 @@ fn shared_folder(id: &str, picked: &[usize]) -> VideoInfo {
                 path: (*path).to_owned(),
                 size: 10 * (index as u64 + 1),
                 picked: picked.contains(&index),
+                thumbnail_url: None,
             })
             .collect(),
         ..video(id)

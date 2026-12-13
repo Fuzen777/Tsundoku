@@ -451,6 +451,7 @@ fn shared_folder_at(link: &str) -> VideoInfo {
                 path: (*path).to_owned(),
                 size: 100,
                 picked: true,
+                thumbnail_url: None,
             })
             .collect(),
         ..video_at(link)

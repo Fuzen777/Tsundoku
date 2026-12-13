@@ -824,6 +824,7 @@ mod tests {
                 path: format!("Pack/{index}.zip"),
                 size,
                 picked,
+                thumbnail_url: None,
             })
             .collect();
         run.update(&[item(1, QueueState::Running), share]);

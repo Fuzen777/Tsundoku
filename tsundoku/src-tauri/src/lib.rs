@@ -617,6 +617,8 @@ pub fn run() {
             file_preview::prepare_media_preview,
             file_preview::cancel_file_preview,
             file_preview::read_epub_chapter,
+            file_preview::download_preview_images,
+            file_preview::fetch_fanbox_post_images,
             downloads::presets_overview,
             downloads::save_preset,
             downloads::duplicate_preset,

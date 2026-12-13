@@ -82,6 +82,7 @@ import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
 import { FailureFixes } from "../components/FailureFixes"
 import { PendingBatchPanel } from "../components/PendingBatchPanel"
+import { ImagesBadge } from "../components/ImagesBadge"
 import { PostFilesPicker } from "../components/PostFilesPicker"
 import { SavedSharedFiles } from "../components/SavedSharedFiles"
 import { Checkbox, SelectInput } from "../components/Field"
@@ -104,6 +105,7 @@ import { describeDownloadError, describePreviewError, fixFor, needsPassword, typ
 import { useFoldedGroups } from "../foldedGroups"
 import { formatCalendarDate, formatContents, formatDay, formatDuration, hostOf, joinDetails, linkLabel } from "../format"
 import { listsPostFiles, pickedOf, pickSummary, postLeftOutMessage } from "../postFiles"
+import { videoGalleryInfo } from "../multiImagePreview"
 import { useHeldTicks } from "../heldTicks"
 import { describeSiteWait, useTimeLeft } from "../holds"
 import { useAppActions } from "../navigation"
@@ -677,12 +679,25 @@ function PendingRow({
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
   const removeLinks = useRemoveLinks()
   const copyLink = useCopyLink()
-  const { pickFromPending } = useAppActions()
+  const { pickFromPending, previewImages } = useAppActions()
   const { data: rules } = useFolderRules()
   const ruleLabel = useRuleLabel()
   const listed = useListed(link)
   const preview = link.preview
   const video = preview?.video ?? null
+  const gallery = video ? videoGalleryInfo(video) : null
+  const openGallery =
+    gallery && video
+      ? () =>
+          previewImages({
+            title,
+            subtitle: joinDetails([video.uploader, video.siteName]),
+            url: pageOf(link),
+            images: gallery.images,
+            fanboxUrl: gallery.fanboxOnDemand ? pageOf(link) : null,
+            cacheOnDisk: true,
+          })
+      : undefined
   // The post's own picture, else its creator's, as long as it can't be read or has none of its own.
   const picture = pendingPicture(link)
   const thumbnail = picture?.kind === "thumbnail" ? cachedPreviewSource(picture.url) : null
@@ -718,6 +733,7 @@ function PendingRow({
     ...(link.state === "needsPicking"
       ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link) }]
       : []),
+    ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
     ...(link.state === "failed"
       ? [{ label: strings.pending.tryAgain, icon: RefreshCw, onSelect: () => act(() => readPendingLinkAgain(link.id)) }]
       : []),
@@ -759,9 +775,20 @@ function PendingRow({
   return (
     <Card
       data-select-key={onHide ? undefined : String(link.id)}
-      className="flex items-start gap-3 p-3"
+      tabIndex={openGallery ? 0 : undefined}
+      className={classes(
+        "flex items-start gap-3 p-3",
+        openGallery && "focus-visible:outline-2 focus-visible:outline-accent",
+      )}
       onContextMenu={menu.onContextMenu}
-      onKeyDown={menu.openFromKey}
+      onKeyDown={(event) => {
+        if (openGallery && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
+          event.preventDefault()
+          openGallery()
+          return
+        }
+        menu.openFromKey(event)
+      }}
       onDoubleClick={(event) => {
         if (opensPicker && !onAControl(event.target)) pickFromPending(link.id, link.link)
       }}
@@ -917,6 +944,7 @@ function PendingRow({
             </SelectInput>
           </>
         )}
+        {gallery && openGallery && <ImagesBadge variant="row" count={gallery.count} onClick={openGallery} />}
         {picksFiles && (
           <IconButton
             label={showsFiles ? strings.postFiles.hideFiles : strings.postFiles.pickFiles}
@@ -1127,11 +1155,12 @@ function PendingTile({
 }) {
   const removeLinks = useRemoveLinks()
   const copyLink = useCopyLink()
-  const { pickFromPending } = useAppActions()
+  const { pickFromPending, previewImages } = useAppActions()
   const { data: rules } = useFolderRules()
   const ruleLabel = useRuleLabel()
   const listed = useListed(link)
   const video = link.preview?.video ?? null
+  const gallery = video ? videoGalleryInfo(video) : null
   const picture = pendingPicture(link)
   const thumbnail = picture?.kind === "thumbnail" ? cachedPreviewSource(picture.url) : null
   const status = pendingStatus(link)
@@ -1151,6 +1180,18 @@ function PendingTile({
         ])
       : joinDetails([link.creator?.name, hostOf(link.link)])
   const opensPicker = opensPickerOnDoubleClick(link)
+  const openGallery =
+    gallery && video
+      ? () =>
+          previewImages({
+            title,
+            subtitle: joinDetails([video.uploader, video.siteName]),
+            url: pageOf(link),
+            images: gallery.images,
+            fanboxUrl: gallery.fanboxOnDemand ? pageOf(link) : null,
+            cacheOnDisk: true,
+          })
+      : undefined
   const statusText = shownStatus === "reading" ? strings.pending.reading : strings.pending.groups[status]
   // Its whole link while not read, the picture showing it shortened.
   const hint = [
@@ -1171,6 +1212,7 @@ function PendingTile({
     ...(link.state === "needsPicking"
       ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link) }]
       : []),
+    ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
     ...(link.state === "failed"
       ? [{ label: strings.pending.tryAgain, icon: RefreshCw, onSelect: () => act(() => readPendingLinkAgain(link.id)) }]
       : []),
@@ -1237,6 +1279,9 @@ function PendingTile({
           </TileLabel>
         )
       }
+      bottomRight={
+        gallery && openGallery ? <ImagesBadge variant="tile" count={gallery.count} onClick={openGallery} /> : undefined
+      }
       selection={{
         selected: facts.selected,
         showing: facts.anySelected,
@@ -1247,6 +1292,7 @@ function PendingTile({
       menuItems={menuItems}
       onToggle={place.shown ? onHide : () => onShow(null)}
       onOpen={opensPicker ? () => pickFromPending(link.id, link.link) : undefined}
+      onPreview={openGallery}
     />
   )
 }

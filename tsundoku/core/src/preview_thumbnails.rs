@@ -211,6 +211,11 @@ impl PreviewImageMaker for FfmpegPreviewMaker {
             && let Some(referer) = referer_for(host)
         {
             request = request.header(REFERER, referer);
+            if host.eq_ignore_ascii_case("downloads.fanbox.cc")
+                && let Some(cookie) = crate::hosts::fanbox::session_header()
+            {
+                request = request.header(reqwest::header::COOKIE, cookie);
+            }
         }
         let response = request.send().map_err(|error| error.to_string())?;
         let status = response.status();
@@ -529,8 +534,8 @@ impl PreviewThumbnails {
         outcome
     }
 
-    /// Whether `url` appears as a primary thumbnail, locked cover, or `postFiles[].thumbnailUrl` in `pending_links` or
-    /// `queue_items`.
+    /// Whether `url` appears as a primary thumbnail, locked cover, `postFiles[].thumbnailUrl`, or
+    /// `sharedFiles[].thumbnailUrl` in `pending_links` or `queue_items`.
     pub fn is_referenced(&self, url: &str) -> bool {
         let connection = self.database.lock();
         let in_pending: bool = connection
@@ -544,6 +549,12 @@ impl PreviewThumbnails {
                            AND EXISTS (
                                SELECT 1 FROM json_each(pending_links.video, '$.postFiles') AS pf
                                WHERE json_extract(pf.value, '$.thumbnailUrl') = ?1
+                           ))
+                       OR (video IS NOT NULL
+                           AND json_type(video, '$.sharedFiles') = 'array'
+                           AND EXISTS (
+                               SELECT 1 FROM json_each(pending_links.video, '$.sharedFiles') AS sf
+                               WHERE json_extract(sf.value, '$.thumbnailUrl') = ?1
                            ))
                 )",
                 [url],
@@ -562,6 +573,11 @@ impl PreviewThumbnails {
                            AND EXISTS (
                                SELECT 1 FROM json_each(queue_items.video, '$.postFiles') AS pf
                                WHERE json_extract(pf.value, '$.thumbnailUrl') = ?1
+                           ))
+                       OR (json_type(video, '$.sharedFiles') = 'array'
+                           AND EXISTS (
+                               SELECT 1 FROM json_each(queue_items.video, '$.sharedFiles') AS sf
+                               WHERE json_extract(sf.value, '$.thumbnailUrl') = ?1
                            ))
                 )",
                 [url],
@@ -605,10 +621,16 @@ impl PreviewThumbnails {
             "SELECT json_extract(pf.value, '$.thumbnailUrl')
              FROM pending_links, json_each(pending_links.video, '$.postFiles') AS pf
              WHERE pending_links.video IS NOT NULL AND json_type(pending_links.video, '$.postFiles') = 'array'",
+            "SELECT json_extract(sf.value, '$.thumbnailUrl')
+             FROM pending_links, json_each(pending_links.video, '$.sharedFiles') AS sf
+             WHERE pending_links.video IS NOT NULL AND json_type(pending_links.video, '$.sharedFiles') = 'array'",
             "SELECT json_extract(video, '$.thumbnailUrl') FROM queue_items",
             "SELECT json_extract(pf.value, '$.thumbnailUrl')
              FROM queue_items, json_each(queue_items.video, '$.postFiles') AS pf
              WHERE json_type(queue_items.video, '$.postFiles') = 'array'",
+            "SELECT json_extract(sf.value, '$.thumbnailUrl')
+             FROM queue_items, json_each(queue_items.video, '$.sharedFiles') AS sf
+             WHERE json_type(queue_items.video, '$.sharedFiles') = 'array'",
         ];
         let mut keys = HashSet::new();
         for query in queries {
@@ -1191,5 +1213,47 @@ mod tests {
         let r2 = t2.join().unwrap().unwrap();
         assert_eq!(r1.bytes, r2.bytes);
         assert_eq!(maker.fetches.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn lazy_caches_and_prunes_shared_files_thumbnails() {
+        let setup = setup(b"\x89PNG\r\n\x1a\nfake-png".to_vec());
+        let shared = "https://downloads.fanbox.cc/images/post/1/thumb.png";
+        let shared_json = serde_json::json!({
+            "site": "fanbox",
+            "siteName": "fanbox.cc",
+            "videoId": "1",
+            "url": "https://www.fanbox.cc/@creator/posts/1",
+            "title": "Post",
+            "uploader": "Creator",
+            "durationSeconds": null,
+            "uploadDate": null,
+            "thumbnailUrl": null,
+            "bestHeight": null,
+            "post": null,
+            "files": null,
+            "sharedFiles": [{"path": "1 01.png", "size": 100, "picked": true, "thumbnailUrl": shared}]
+        })
+        .to_string();
+        setup
+            .database
+            .lock()
+            .execute(
+                "INSERT INTO pending_links (id, link, state, video, missing_js_runtime, start_when_read, added_at, caught, creator) VALUES (50, 'https://www.fanbox.cc/@creator/posts/1', 'ready', ?1, 0, 0, 1, 0, NULL)",
+                [shared_json],
+            )
+            .unwrap();
+
+        assert!(setup.previews.primary_urls().is_empty());
+        assert!(setup.previews.is_referenced(shared));
+        assert!(setup.previews.get(&encode(shared)).is_ok());
+        assert_eq!(setup.previews.prune(), 0);
+
+        setup
+            .database
+            .lock()
+            .execute("DELETE FROM pending_links WHERE id = 50", [])
+            .unwrap();
+        assert_eq!(setup.previews.prune(), 1);
     }
 }

@@ -92,6 +92,8 @@ interface ItemTileProps {
   failed?: boolean
   /** A label in its top corner, such as where it stands: at the top right when it has a tick box, else the top left. */
   corner?: ReactNode
+  /** Interactive badge pinned bottom-right outside the tile button (such as multi-image gallery count). */
+  bottomRight?: ReactNode
   /** Across its bottom, such as a download's progress. */
   bottom?: ReactNode
   /** Its tick box at the top left, for acting on several items at once: shown while it's ticked, while any is
@@ -130,6 +132,7 @@ export function ItemTile({
   dimmed = false,
   failed: inDanger = false,
   corner,
+  bottomRight,
   bottom,
   selection,
   menuLabel,
@@ -251,6 +254,17 @@ export function ItemTile({
         )}
         {bottom && <span className="absolute inset-x-1 bottom-1">{bottom}</span>}
       </div>
+      {bottomRight && labels !== "hidden" && (
+        <span
+          className={classes(
+            "absolute right-1 z-10 origin-bottom-right",
+            bottom ? "bottom-2.5" : "bottom-1",
+            labels !== "full" && "scale-75",
+          )}
+        >
+          {bottomRight}
+        </span>
+      )}
       {selection && (
         // Beside the picture's button rather than inside it, so it's a control of its own.
         <input

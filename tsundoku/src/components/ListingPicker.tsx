@@ -43,6 +43,8 @@ import {
 } from "../format"
 import { useTimeLeft } from "../holds"
 import { useListingProgressDisplay } from "../listingProgress"
+import { videoGalleryInfo, type MultiImageRequest } from "../multiImagePreview"
+import { useAppActions } from "../navigation"
 import {
   firstNewSince,
   discardedKeys,
@@ -93,6 +95,7 @@ import { Button } from "./Button"
 import { ContextMenu } from "./ContextMenu"
 import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
+import { ImagesBadge } from "./ImagesBadge"
 import { MediaTiles, TileLabel, type MediaTile } from "./MediaTiles"
 import { PickerToolbar } from "./PickerToolbar"
 import { ProgressBar } from "./ProgressBar"
@@ -981,6 +984,7 @@ export function ListedRow({
   disabled,
   onSelect,
 }: ListedRowProps) {
+  const { previewImages } = useAppActions()
   const { video, lastDownload } = item
   const copyLink = useCopyLink()
   const row = useRef<HTMLLIElement>(null)
@@ -989,19 +993,38 @@ export function ListedRow({
   const known = isKnown(item) || (locked && !allowLocked)
   const queued = isQueued(item)
   const untickable = !isSelectable(item, allowLocked)
+  const gallery = videoGalleryInfo(video)
+  const openGallery = gallery
+    ? () =>
+        previewImages({
+          title: video.title,
+          subtitle: joinDetails([video.uploader, video.siteName]),
+          url: video.url,
+          images: gallery.images,
+          fanboxUrl: gallery.fanboxOnDemand ? video.url : null,
+          cacheOnDisk: false,
+        })
+    : undefined
   return (
     <li
       ref={row}
       data-item={itemKey(item)}
       data-select-key={itemKey(item)}
       data-select-disabled={disabled || untickable ? "true" : undefined}
-      className="rounded-md [contain-intrinsic-size:auto_4.25rem] [content-visibility:auto]"
+      tabIndex={openGallery ? 0 : undefined}
+      className="flex items-center gap-1 rounded-md [contain-intrinsic-size:auto_4.25rem] [content-visibility:auto] focus-visible:outline-2 focus-visible:outline-accent"
       onContextMenu={menu.onContextMenu}
-      onKeyDown={menu.openFromKey}
+      onKeyDown={(event) => {
+        if (menu.openFromKey(event)) return
+        if (openGallery && event.key === " " && event.target === row.current && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault()
+          openGallery()
+        }
+      }}
     >
       <label
         className={classes(
-          "flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors",
+          "flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-1.5 transition-colors",
           untickable ? "cursor-default" : "cursor-pointer hover:bg-input",
         )}
       >
@@ -1052,10 +1075,14 @@ export function ListedRow({
           )
         )}
       </label>
+      {gallery && openGallery && (
+        <ImagesBadge variant="row" count={gallery.count} onClick={openGallery} className="mr-2" />
+      )}
       {menu.at && (
         <ContextMenu
           label={strings.tiles.menu(video.title)}
           items={[
+            ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
             { label: strings.openLink, icon: ExternalLink, onSelect: () => void openWebPage(video.url).catch(() => {}) },
             { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
           ]}
@@ -1105,6 +1132,7 @@ export function ListedItems<Item extends ListedItem>({
   fill = false,
 }: ListedItemsProps<Item>) {
   const copyLink = useCopyLink()
+  const { previewImages } = useAppActions()
   const height = fill ? "min-h-0" : "max-h-[min(28rem,50vh)]"
   const byKey = new Map(items.map((item) => [itemKey(item), item]))
   const { bindContainer, bindOverlay, handleToggle } = useMarqueeSelection({
@@ -1165,6 +1193,7 @@ export function ListedItems<Item extends ListedItem>({
             isSkipped?.(item) ?? false,
             (ticked) => handleToggle(itemKey(item), ticked),
             copyLink,
+            previewImages,
           ),
         )}
         view={layout.view}
@@ -1189,6 +1218,7 @@ function listedTile(
   skipped: boolean,
   onToggle: (ticked: boolean) => void,
   copyLink: (url: string) => void,
+  previewImages: (request: MultiImageRequest) => void,
 ): MediaTile {
   const { video, lastDownload } = item
   const queued = isQueued(item)
@@ -1198,6 +1228,18 @@ function listedTile(
   const post = video.post
   const fileCount = post ? post.images + post.videos + post.others : 0
   const onlyVideo = post !== null && fileCount === 1 && post.videos === 1
+  const gallery = videoGalleryInfo(video)
+  const openGallery = gallery
+    ? () =>
+        previewImages({
+          title: video.title,
+          subtitle: listedDetails(item, showUploader, source),
+          url: video.url,
+          images: gallery.images,
+          fanboxUrl: gallery.fanboxOnDemand ? video.url : null,
+          cacheOnDisk: false,
+        })
+    : undefined
   const known = locked
     ? strings.picker.lockedHint(fee)
     : queued
@@ -1217,6 +1259,8 @@ function listedTile(
     corner:
       video.durationSeconds !== null ? (
         <TileLabel>{formatDuration(video.durationSeconds)}</TileLabel>
+      ) : gallery && openGallery ? (
+        <ImagesBadge variant="tile" count={gallery.count} onClick={openGallery} />
       ) : fileCount > 1 ? (
         <TileLabel>
           <span className="flex items-center gap-1">
@@ -1242,9 +1286,11 @@ function listedTile(
           : null,
     menuLabel: strings.tiles.menu(video.title),
     menuItems: () => [
+      ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
       { label: strings.openLink, icon: ExternalLink, onSelect: () => void openWebPage(video.url).catch(() => {}) },
       { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
     ],
     onToggle,
+    onPreview: openGallery,
   }
 }

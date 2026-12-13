@@ -11,6 +11,7 @@ interface ImagePreviewProps {
   fileName: string
   zoom: ImageZoom
   onZoomChange: (zoom: ImageZoom) => void
+  onError?: () => void
 }
 
 export function ImagePreviewToolbar({
@@ -38,7 +39,7 @@ export function ImagePreviewToolbar({
 }
 
 /** Zoomable image canvas. SVGs stay strictly inside `<img>` (never inline DOM or scripts). */
-export function ImagePreview({ url, fileName, zoom, onZoomChange }: ImagePreviewProps) {
+export function ImagePreview({ url, fileName, zoom, onZoomChange, onError }: ImagePreviewProps) {
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const dragging = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
   const isZoomed = zoom !== "fit"
@@ -71,6 +72,8 @@ export function ImagePreview({ url, fileName, zoom, onZoomChange }: ImagePreview
         src={url}
         alt={fileName}
         draggable={false}
+        referrerPolicy="no-referrer"
+        onError={onError}
         style={
           zoom === "fit"
             ? undefined

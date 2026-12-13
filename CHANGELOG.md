@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.138 · 2026-12-13
+
+### Added
+
+- **Multi-Image Post Gallery Preview Across Views (TSUN-009)**: added clickable `<Images /> N` badges, right-click **Preview Images**, and focused-item `Space` triggers across channel/account **Pickers**, **Watched** source lists, **Pending** (tiles and rows, adding the missing count badge to `PendingTile`), **Downloads** (`QueueRow` and `QueueTiles`), and **History** (loading local downloaded images via `preview://` with **Open in Default App** and **Show in Folder**), opening a shared full-window lightbox gallery (`MultiImageGallery` inside `Lightbox`) with Prev/Next arrows, mouse-wheel navigation when fit to screen, zoom/pan, and a scrollable thumbnail strip. Populated per-image preview thumbnails for **Fanbox** and **Patreon** multi-image posts (`sharedFiles[].thumbnailUrl` cached lazily on disk and served safely through `sitepicture`/`previewthumbnail`), and added on-demand `fetch_fanbox_post_images` (`post.info` without size probes) so unlocked Fanbox listing items can be browsed before starting.
+
 ## 0.2.137 · 2026-12-13
 
 ### Added

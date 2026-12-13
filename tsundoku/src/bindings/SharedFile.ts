@@ -12,4 +12,8 @@ path: string, size: number,
 /**
  * Whether the download takes it. Every file does to start with; a list unticks the ones not wanted.
  */
-picked: boolean, };
+picked: boolean, 
+/**
+ * Image preview URL when known (Fanbox and Patreon post images), for the multi-image gallery.
+ */
+thumbnailUrl?: string, };

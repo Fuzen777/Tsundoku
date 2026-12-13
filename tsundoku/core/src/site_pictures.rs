@@ -11,9 +11,12 @@ use reqwest::header::{CONTENT_TYPE, REFERER};
 
 use crate::hosts;
 
-/// The hosts whose pictures need their site's Referer.
+/// Pixiv (`i.pximg.net`, `s.pximg.net`) and Fanbox (`pixiv.pximg.net`, `downloads.fanbox.cc`) servers require
+/// site `Referer` headers (and Fanbox downloads may need the signed-in cookie), which the WebView cannot send.
 const PIXIV_PICTURE_HOSTS: [&str; 2] = ["i.pximg.net", "s.pximg.net"];
+const FANBOX_PICTURE_HOSTS: [&str; 2] = ["pixiv.pximg.net", "downloads.fanbox.cc"];
 const PIXIV_REFERER: &str = "https://www.pixiv.net/";
+const FANBOX_REFERER: &str = "https://www.fanbox.cc/";
 /// The largest picture read: a preview's is far smaller.
 const LARGEST: u64 = 15 * 1024 * 1024;
 
@@ -23,8 +26,24 @@ pub struct SitePicture {
     pub bytes: Vec<u8>,
 }
 
-/// The picture whose address is `name` in base64url (no padding), when it's on one of Pixiv's picture servers and
-/// answers with a picture. Why not, otherwise.
+pub fn referer_for_host(host: &str) -> Option<&'static str> {
+    if PIXIV_PICTURE_HOSTS
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(host))
+    {
+        Some(PIXIV_REFERER)
+    } else if FANBOX_PICTURE_HOSTS
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(host))
+    {
+        Some(FANBOX_REFERER)
+    } else {
+        None
+    }
+}
+
+/// The picture whose address is `name` in base64url (no padding), when it's on an allowed Pixiv or Fanbox picture
+/// server and answers with a picture. Why not, otherwise.
 pub fn fetch(name: &str) -> Result<SitePicture, String> {
     let address = URL_SAFE_NO_PAD
         .decode(name.trim_start_matches('/'))
@@ -32,19 +51,19 @@ pub fn fetch(name: &str) -> Result<SitePicture, String> {
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .ok_or("not a picture's address")?;
     let url = reqwest::Url::parse(&address).map_err(|error| error.to_string())?;
-    let allowed = url.scheme() == "https"
-        && url
-            .host_str()
-            .is_some_and(|host| PIXIV_PICTURE_HOSTS.contains(&host));
-    if !allowed {
-        return Err(format!("{address} isn't one of Pixiv's pictures"));
-    }
+    let host = url.host_str().unwrap_or_default();
+    let referer = (url.scheme() == "https")
+        .then(|| referer_for_host(host))
+        .flatten()
+        .ok_or_else(|| format!("{address} isn't an allowed Pixiv or Fanbox picture"))?;
     let client = hosts::client().map_err(|error| error.to_string())?;
-    let response = client
-        .get(url)
-        .header(REFERER, PIXIV_REFERER)
-        .send()
-        .map_err(|error| error.to_string())?;
+    let mut request = client.get(url.clone()).header(REFERER, referer);
+    if host.eq_ignore_ascii_case("downloads.fanbox.cc")
+        && let Some(cookie) = hosts::fanbox::session_header()
+    {
+        request = request.header(reqwest::header::COOKIE, cookie);
+    }
+    let response = request.send().map_err(|error| error.to_string())?;
     let status = response.status();
     if !status.is_success() {
         return Err(format!("Pixiv answered {status}"));
@@ -112,6 +131,18 @@ mod tests {
             Some("https://i.pximg.net/c/540x540_70/img-master/img/2018/01/15/13/24/48/66806629_master1200.jpg")
         );
         assert_eq!(pixiv_preview("https://pbs.twimg.com/media/x.jpg"), None);
+    }
+
+    #[test]
+    fn allows_pixiv_and_fanbox_hosts_with_expected_referers() {
+        assert_eq!(referer_for_host("i.pximg.net"), Some(PIXIV_REFERER));
+        assert_eq!(referer_for_host("s.pximg.net"), Some(PIXIV_REFERER));
+        assert_eq!(referer_for_host("pixiv.pximg.net"), Some(FANBOX_REFERER));
+        assert_eq!(
+            referer_for_host("downloads.fanbox.cc"),
+            Some(FANBOX_REFERER)
+        );
+        assert_eq!(referer_for_host("example.com"), None);
     }
 
     #[test]

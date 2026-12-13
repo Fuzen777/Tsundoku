@@ -60,6 +60,7 @@ import type { Torrent } from "./bindings/Torrent"
 import type { TorrentDetails } from "./bindings/TorrentDetails"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { EpubChapterContent } from "./bindings/EpubChapterContent"
+import type { PostPreviewImage } from "./bindings/PostPreviewImage"
 import type { PreparedPreview } from "./bindings/PreparedPreview"
 import type { PreviewDescriptor } from "./bindings/PreviewDescriptor"
 import type { PreviewSource } from "./bindings/PreviewSource"
@@ -1918,6 +1919,39 @@ export const standIns = {
       html: `<!DOCTYPE html><html><body style="font-family:sans-serif;padding:24px">${body}</body></html>`,
     }
   },
+  downloadPreviewImages(downloadId: number): PostPreviewImage[] {
+    const svgData = (label: string, accent: string) =>
+      `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500"><rect width="800" height="500" fill="${accent}"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="36">${label}</text></svg>`)}`
+    return [
+      {
+        name: "3780_1.svg",
+        localToken: svgData(`Local Post ${downloadId} · Image 1`, "#165e83"),
+        video: false,
+        position: 0,
+      },
+      {
+        name: "3780_2.svg",
+        localToken: svgData(`Local Post ${downloadId} · Image 2`, "#2b6b4f"),
+        video: false,
+        position: 1,
+      },
+      {
+        name: "3780_3.svg",
+        localToken: svgData(`Local Post ${downloadId} · Image 3`, "#6b3b75"),
+        video: false,
+        position: 2,
+      },
+    ]
+  },
+  fetchFanboxPostImages(_url: string): PostPreviewImage[] {
+    const svgData = (label: string, accent: string) =>
+      `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500"><rect width="800" height="500" fill="${accent}"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="36">${label}</text></svg>`)}`
+    return [
+      { name: "9000 01.svg", remoteUrl: svgData("Fanbox Post Image 1", "#165e83"), video: false },
+      { name: "9000 02.svg", remoteUrl: svgData("Fanbox Post Image 2", "#2b6b4f"), video: false },
+      { name: "9000 03.svg", remoteUrl: svgData("Fanbox Post Image 3", "#6b3b75"), video: false },
+    ]
+  },
   /**
    * A downloaded video after a short wait; a post of images for an Instagram link; a post of files for a Gofile link
    * (downloaded before when the link has "again"); a shared folder for a MEGA link (of
@@ -2184,7 +2218,29 @@ function watchedStandIns(): WatchedSource[] {
       checking: false,
       downloadedCount: 1,
       latestPost: "2026-11-11",
-      newItems: [],
+      newItems: [
+        {
+          video: {
+            ...account.items[0].video,
+            site: "fanbox",
+            siteName: "fanbox.cc",
+            videoId: "9000",
+            url: "https://www.fanbox.cc/@creator/posts/9000",
+            title: "Free Fanbox Artwork Pack",
+            uploader: "Creator",
+            post: null,
+            files: { count: 0, bytes: 0 },
+            postFiles: [],
+            sharedFiles: [],
+            fanbox: { fee: 0, locked: false },
+          },
+          approximateDate: null,
+          firstSeenAt: now - 1800,
+          lastDownload: null,
+          inQueue: false,
+          picked: null,
+        },
+      ],
       lockedItems: [
         {
           video: {

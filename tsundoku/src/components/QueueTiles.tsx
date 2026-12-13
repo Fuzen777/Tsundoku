@@ -44,6 +44,7 @@ import { useCopyLink } from "../copyLink"
 import { describeDownloadError, type ErrorDescription } from "../errors"
 import { joinDetails } from "../format"
 import { describeHold } from "../holds"
+import { videoGalleryInfo } from "../multiImagePreview"
 import { useAppActions } from "../navigation"
 import { cachedPreviewSource } from "../previewThumbnails"
 import { useDoubleClickPreviews } from "../queries"
@@ -63,6 +64,7 @@ import { tileActions, type TileAction } from "../queueSources"
 import { strings } from "../strings"
 import type { TileRows } from "../tileRows"
 import { ItemTile, ItemTiles, type TilePlace } from "./ItemTiles"
+import { ImagesBadge } from "./ImagesBadge"
 import { TileLabel } from "./MediaTiles"
 import type { MenuItem } from "./Menu"
 import { ProgressBar } from "./ProgressBar"
@@ -133,7 +135,7 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
   const progress = useDownloadProgress(item)
   const { act, removeWithUndo, actOnFile } = useItemActions(item, onError)
   const copyLink = useCopyLink()
-  const { previewFile } = useAppActions()
+  const { previewFile, previewImages } = useAppActions()
   const doubleClickPreview = useDoubleClickPreviews()
   const { shown, labels } = place
 
@@ -154,6 +156,20 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
   const showsState = !(look.byStatus && shownState === state)
   const cornerLabel = showsState || (percent !== null && labels !== "hidden")
   const opensFile = state === "done" && item.result !== null
+  const gallery = videoGalleryInfo(video)
+  const openGallery = gallery
+    ? () =>
+        previewImages({
+          title: video.title,
+          subtitle: joinDetails([video.uploader, video.siteName]),
+          url: video.url,
+          downloadId: opensFile ? item.result!.downloadId : null,
+          fileExists: opensFile,
+          images: gallery.images,
+          fanboxUrl: gallery.fanboxOnDemand ? video.url : null,
+          cacheOnDisk: !opensFile,
+        })
+    : undefined
   const origin = joinDetails([video.uploader, video.siteName])
   const hint = [
     video.title,
@@ -187,6 +203,8 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
         return { label: queue.resume, icon: Play, onSelect: () => act(resumeDownload) }
       case "retry":
         return { label: queue.retry, icon: RefreshCw, onSelect: () => act(retryDownload) }
+      case "previewImages":
+        return { label: strings.imageGallery.previewImages, icon: Images, onSelect: () => openGallery?.() }
       case "preview":
         return {
           label: strings.filePreview.preview,
@@ -257,6 +275,9 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
           </TileLabel>
         )
       }
+      bottomRight={
+        gallery && openGallery ? <ImagesBadge variant="tile" count={gallery.count} onClick={openGallery} /> : undefined
+      }
       bottom={downloading && <ProgressBar value={progress?.fraction ?? undefined} label={stage} />}
       menuLabel={text.menu(video.title)}
       menuItems={() => tileActions(item).map(menuItem)}
@@ -273,9 +294,11 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
           : undefined
       }
       onPreview={
-        opensFile && item.result
-          ? () => previewFile({ kind: "download", downloadId: item.result!.downloadId, position: null })
-          : undefined
+        openGallery
+          ? openGallery
+          : opensFile && item.result
+            ? () => previewFile({ kind: "download", downloadId: item.result!.downloadId, position: null })
+            : undefined
       }
     />
   )

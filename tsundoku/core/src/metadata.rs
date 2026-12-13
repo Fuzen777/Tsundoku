@@ -349,6 +349,27 @@ pub struct PostFile {
     pub size: Option<u64>,
 }
 
+/// One image (or video cover) entry in the multi-image preview gallery (`TSUN-009`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PostPreviewImage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub remote_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub local_token: Option<String>,
+    #[serde(default)]
+    pub video: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub position: Option<u32>,
+}
+
 fn picked_by_default() -> bool {
     true
 }
@@ -366,6 +387,10 @@ pub struct SharedFile {
     /// Whether the download takes it. Every file does to start with; a list unticks the ones not wanted.
     #[serde(default = "picked_by_default")]
     pub picked: bool,
+    /// Image preview URL when known (Fanbox and Patreon post images), for the multi-image gallery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub thumbnail_url: Option<String>,
 }
 
 /// The files behind a file host's link, such as a MEGA folder.

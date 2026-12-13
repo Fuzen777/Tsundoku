@@ -1847,6 +1847,7 @@ fn shared_files_of(contents: &TorrentContents) -> Vec<SharedFile> {
             path: file.path.clone(),
             size: file.size,
             picked: true,
+            thumbnail_url: None,
         })
         .collect()
 }

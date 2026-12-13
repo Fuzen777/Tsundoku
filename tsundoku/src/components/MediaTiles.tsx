@@ -40,6 +40,7 @@ export interface MediaTile {
   menuLabel?: string
   menuItems?: () => ContextMenuItem[]
   onToggle: (picked: boolean) => void
+  onPreview?: () => void
 }
 
 interface MediaTilesProps {
@@ -154,7 +155,7 @@ function Tile({ spec, ratio, labels, disabled }: TileProps) {
   const [ownRatio, setOwnRatio] = useState<number | null>(null)
   const tile = useRef<HTMLLIElement>(null)
   const menu = useContextMenu(tile)
-  const { thumbnailUrl, fallbackThumbnailUrl = null, fallbackIcon: FallbackIcon, picked, locked, mark, menuLabel, menuItems } = spec
+  const { thumbnailUrl, fallbackThumbnailUrl = null, fallbackIcon: FallbackIcon, picked, locked, mark, menuLabel, menuItems, onPreview } = spec
   const { source, advance } = useImageSource(thumbnailUrl, fallbackThumbnailUrl)
   const pictured = source !== null
   const shown = picked && !locked
@@ -165,65 +166,77 @@ function Tile({ spec, ratio, labels, disabled }: TileProps) {
       data-item={spec.key}
       data-select-key={spec.key}
       data-select-disabled={inactive ? "true" : undefined}
-      className={classes("min-w-0 rounded-md", !inactive && LIFTS_ON_HOVER)}
+      tabIndex={onPreview ? 0 : undefined}
+      className={classes(
+        "min-w-0 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        !inactive && LIFTS_ON_HOVER,
+      )}
       onContextMenu={menuItems ? menu.onContextMenu : undefined}
-      onKeyDown={menuItems ? menu.openFromKey : undefined}
+      onKeyDown={(event) => {
+        if (menuItems && menu.openFromKey(event)) return
+        if (onPreview && event.key === " " && event.target === tile.current && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault()
+          onPreview()
+        }
+      }}
     >
-      <label
-        data-tooltip={spec.hint}
-        style={{ aspectRatio: ratio ?? (pictured ? (ownRatio ?? spec.ratio) : 1) }}
-        className={classes(
-          "relative block w-full overflow-hidden rounded-md bg-input",
-          !inactive && LIFTED_SHADOW,
-          "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent",
-          inactive ? "cursor-default" : "cursor-pointer",
-          mark?.tone === "notPicked" && "ring-2 ring-accent",
-        )}
-      >
-        {pictured ? (
-          <img
-            key={source}
-            src={sitePictureUrl(source)}
-            alt=""
-            draggable={false}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            className={classes("size-full object-cover transition-opacity", !shown && "opacity-35")}
-            onLoad={(event) => {
-              const shape = ownShape(event.currentTarget)
-              if (shape !== null) setOwnRatio(shape)
-            }}
-            onError={advance}
+      <div className="relative">
+        <label
+          data-tooltip={spec.hint}
+          style={{ aspectRatio: ratio ?? (pictured ? (ownRatio ?? spec.ratio) : 1) }}
+          className={classes(
+            "relative block w-full overflow-hidden rounded-md bg-input",
+            !inactive && LIFTED_SHADOW,
+            "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent",
+            inactive ? "cursor-default" : "cursor-pointer",
+            mark?.tone === "notPicked" && "ring-2 ring-accent",
+          )}
+        >
+          {pictured ? (
+            <img
+              key={source}
+              src={sitePictureUrl(source)}
+              alt=""
+              draggable={false}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              className={classes("size-full object-cover transition-opacity", !shown && "opacity-35")}
+              onLoad={(event) => {
+                const shape = ownShape(event.currentTarget)
+                if (shape !== null) setOwnRatio(shape)
+              }}
+              onError={advance}
+            />
+          ) : (
+            <span
+              className={classes(
+                "flex size-full items-center justify-center text-fg-muted transition-opacity",
+                !shown && "opacity-35",
+              )}
+            >
+              <FallbackIcon size={labels === "full" ? 24 : 16} />
+            </span>
+          )}
+          <input
+            type="checkbox"
+            className="absolute top-1.5 left-1.5 size-4 accent-accent"
+            aria-label={spec.label}
+            checked={shown}
+            disabled={inactive}
+            onChange={(event) => spec.onToggle(event.target.checked)}
           />
-        ) : (
-          <span
-            className={classes(
-              "flex size-full items-center justify-center text-fg-muted transition-opacity",
-              !shown && "opacity-35",
-            )}
-          >
-            <FallbackIcon size={labels === "full" ? 24 : 16} />
-          </span>
-        )}
-        <input
-          type="checkbox"
-          className="absolute top-1.5 left-1.5 size-4 accent-accent"
-          aria-label={spec.label}
-          checked={shown}
-          disabled={inactive}
-          onChange={(event) => spec.onToggle(event.target.checked)}
-        />
-        {spec.badge && labels !== "hidden" && (
-          <span className={classes("absolute bottom-1 left-1 origin-bottom-left", labels === "small" && "scale-75")}>
-            {spec.badge}
-          </span>
-        )}
+          {spec.badge && labels !== "hidden" && (
+            <span className={classes("absolute bottom-1 left-1 origin-bottom-left", labels === "small" && "scale-75")}>
+              {spec.badge}
+            </span>
+          )}
+        </label>
         {spec.corner && labels !== "hidden" && (
-          <span className={classes("absolute right-1 bottom-1 origin-bottom-right", labels === "small" && "scale-75")}>
+          <span className={classes("absolute right-1 bottom-1 z-10 origin-bottom-right", labels === "small" && "scale-75")}>
             {spec.corner}
           </span>
         )}
-      </label>
+      </div>
       {mark && (
         <p
           data-tooltip={mark.text}

@@ -347,6 +347,7 @@ mod tests {
             size: 100,
             source: FileSource::Fanbox(crate::hosts::fanbox::FanboxFile {
                 url: url.to_owned(),
+                thumbnail_url: None,
             }),
         };
         let url0 = "https://downloads.fanbox.cc/files/post/13007064/a.zip";

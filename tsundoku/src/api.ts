@@ -104,6 +104,7 @@ import type { UpdateChannel } from "./bindings/UpdateChannel"
 import type { Torrent } from "./bindings/Torrent"
 import type { TorrentDetails } from "./bindings/TorrentDetails"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
+import type { PostPreviewImage } from "./bindings/PostPreviewImage"
 import type { VideoInfo } from "./bindings/VideoInfo"
 import { standIns } from "./standIns"
 
@@ -168,6 +169,8 @@ export const queryKeys = {
   whatsNew: ["whats-new"],
   releaseNotes: ["release-notes"],
   libtorrentRelease: ["libtorrent-release"],
+  downloadPreviewImages: (downloadId: number) => ["download-preview-images", downloadId] as const,
+  fanboxPostImages: (url: string) => ["fanbox-post-images", url] as const,
 } as const
 
 /** Sent by the core while a tool is installed or updated. */
@@ -1813,7 +1816,7 @@ function toBase64Url(text: string): string {
  * through the `sitepicture` protocol (`history::serve_site_picture`), named by its address in base64url; any other as
  * it is. */
 export function sitePictureUrl<T extends string | null | undefined>(url: T): T {
-  if (!url || !isTauri() || !/^https:\/\/[is]\.pximg\.net\//.test(url)) return url
+  if (!url || !isTauri() || !/^https:\/\/(?:[is]\.pximg\.net|pixiv\.pximg\.net|downloads\.fanbox\.cc)\//i.test(url)) return url
   return convertFileSrc(toBase64Url(url), "sitepicture") as T
 }
 
@@ -2254,4 +2257,14 @@ export async function openTorrentFile(id: number, fileIndex: number): Promise<vo
 export async function showTorrentFileInFolder(id: number, fileIndex: number): Promise<void> {
   if (!isTauri()) return
   await invoke("show_torrent_file_in_folder", { id, fileIndex })
+}
+
+export function getDownloadPreviewImages(downloadId: number): Promise<PostPreviewImage[]> {
+  if (!isTauri()) return Promise.resolve(standIns.downloadPreviewImages(downloadId))
+  return invoke<PostPreviewImage[]>("download_preview_images", { downloadId })
+}
+
+export function fetchFanboxPostImages(url: string): Promise<PostPreviewImage[]> {
+  if (!isTauri()) return Promise.resolve(standIns.fetchFanboxPostImages(url))
+  return invoke<PostPreviewImage[]>("fetch_fanbox_post_images", { url })
 }

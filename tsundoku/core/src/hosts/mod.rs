@@ -351,6 +351,11 @@ impl Share {
                         path: shared_path(&file.path),
                         size: file.size,
                         picked: true,
+                        thumbnail_url: match &file.source {
+                            FileSource::Fanbox(found) => found.thumbnail_url.clone(),
+                            FileSource::Patreon(found) => found.thumbnail_url.clone(),
+                            _ => None,
+                        },
                     })
                     .collect()
             } else {
@@ -1062,11 +1067,13 @@ mod tests {
                     path: "Pack/a.zip".to_owned(),
                     size: 5,
                     picked: true,
+                    thumbnail_url: None,
                 },
                 SharedFile {
                     path: "Pack/Sub/b.zip".to_owned(),
                     size: 5,
                     picked: true,
+                    thumbnail_url: None,
                 },
             ],
             "the folders joined with slashes, in the share's order"

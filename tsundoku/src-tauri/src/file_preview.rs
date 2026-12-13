@@ -11,6 +11,7 @@ use tsundoku_core::file_preview::{
     FilePreviewError, FilePreviewService, PreparedPreview, PreviewDescriptor, PreviewSource,
     ResolvedStream,
 };
+use tsundoku_core::metadata::{PostPreviewImage, PreviewError};
 
 const MAX_FULL_SERVE_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -63,6 +64,26 @@ pub async fn read_epub_chapter(
 ) -> Result<EpubChapterContent, FilePreviewError> {
     let service = Arc::clone(&service);
     blocking(move || service.read_epub_chapter(source, cache_key, chapter_index)).await
+}
+
+#[tauri::command]
+pub async fn download_preview_images(
+    service: State<'_, Arc<FilePreviewService>>,
+    download_id: i64,
+) -> Result<Vec<PostPreviewImage>, FilePreviewError> {
+    let service = Arc::clone(&service);
+    blocking(move || service.download_preview_images(download_id)).await
+}
+
+#[tauri::command]
+pub async fn fetch_fanbox_post_images(url: String) -> Result<Vec<PostPreviewImage>, PreviewError> {
+    tauri::async_runtime::spawn_blocking(move || tsundoku_core::hosts::fanbox::preview_images(&url))
+        .await
+        .unwrap_or_else(|error| {
+            Err(PreviewError::Failed {
+                detail: error.to_string(),
+            })
+        })
 }
 
 /// Serves local files, cached previews, and ZIP/CBZ archive entries over `preview://localhost/<token>`

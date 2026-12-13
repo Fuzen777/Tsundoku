@@ -59,6 +59,7 @@ pub fn start(api: Box<dyn PatreonApi>) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PatreonFile {
     pub url: String,
+    pub thumbnail_url: Option<String>,
 }
 
 /// Where a file downloads from: the address the post gave, which the download read moments before.
@@ -255,7 +256,10 @@ fn share_of(
             .map(|(file, size)| RemoteFile {
                 path: PathBuf::from(safe_name(&file.name)),
                 size,
-                source: FileSource::Patreon(PatreonFile { url: file.url }),
+                source: FileSource::Patreon(PatreonFile {
+                    url: file.url,
+                    thumbnail_url: file.thumbnail_url,
+                }),
             })
             .collect(),
     })

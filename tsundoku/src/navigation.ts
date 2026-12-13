@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 import type { PreviewSource } from "./bindings/PreviewSource"
 import type { LinkFilesRead } from "./linkFiles"
+import type { MultiImageRequest } from "./multiImagePreview"
 import { strings } from "./strings"
 import type { RuleFilter } from "./views/rules/ruleFilters"
 
@@ -111,6 +112,8 @@ export interface AppActions {
   showWhatsNew: () => void
   /** Opens Tsundoku's built-in file previewer lightbox for a completed download or torrent file. */
   previewFile: (source: PreviewSource) => void
+  /** Opens the full-window multi-image gallery lightbox for a post across any view. */
+  previewImages: (request: MultiImageRequest) => void
 }
 
 /** What the history opens showing, when another view sends the user there: a new object each time, so the history
@@ -135,6 +138,7 @@ export const AppActionsContext = createContext<AppActions>({
   showRules: () => {},
   showWhatsNew: () => {},
   previewFile: () => {},
+  previewImages: () => {},
 })
 
 export function useAppActions(): AppActions {

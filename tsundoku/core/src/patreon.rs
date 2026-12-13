@@ -264,6 +264,7 @@ fn escape_html(text: &str) -> String {
 pub(crate) struct PostFile {
     pub name: String,
     pub url: String,
+    pub thumbnail_url: Option<String>,
 }
 
 /// A post's files (`post_from_api`), in the post's order and each once: its images (named by the post and their place
@@ -278,31 +279,34 @@ pub(crate) fn files(post: &Value, media: bool) -> Vec<PostFile> {
             .cloned()
             .unwrap_or_default()
     };
-    let mut pictures: Vec<(String, Option<String>)> = Vec::new();
+    let mut pictures: Vec<(String, Option<String>, Option<String>)> = Vec::new();
     for image in list("images") {
+        let urls = object(&image, "image_urls");
         let url = text(&image, "download_url").or_else(|| {
-            object(&image, "image_urls")
-                .and_then(|urls| text(urls, "original").or_else(|| text(urls, "default")))
+            urls.and_then(|urls| text(urls, "original").or_else(|| text(urls, "default")))
         });
-        pictures.extend(url.map(|url| (url, text(&image, "file_name"))));
+        let thumb = urls
+            .and_then(|urls| text(urls, "default").or_else(|| text(urls, "original")))
+            .or_else(|| text(&image, "download_url"));
+        pictures.extend(url.map(|url| (url, text(&image, "file_name"), thumb)));
     }
     if let Some(image) = object(post, "image")
         && let Some(url) = text(image, "large_url")
     {
-        pictures.push((url, None));
+        pictures.push((url.clone(), None, Some(url)));
     }
     if let Some(file) = object(post, "post_file")
         && !media
         && let Some(url) = text(file, "url")
         && !is_media_name(&url)
     {
-        pictures.push((url, text(file, "name")));
+        pictures.push((url.clone(), text(file, "name"), Some(url)));
     }
     let content = text(post, "content").unwrap_or_default();
     pictures.extend(
         content_pictures(&content)
             .into_iter()
-            .map(|url| (url, None)),
+            .map(|url| (url.clone(), None, Some(url))),
     );
 
     let id = text(post, "id").unwrap_or_default();
@@ -315,13 +319,15 @@ pub(crate) fn files(post: &Value, media: bool) -> Vec<PostFile> {
         }
         new
     };
-    let pictures: Vec<(String, Option<String>)> =
-        pictures.into_iter().filter(|(url, _)| fresh(url)).collect();
+    let pictures: Vec<(String, Option<String>, Option<String>)> = pictures
+        .into_iter()
+        .filter(|(url, _, _)| fresh(url))
+        .collect();
     let digits = pictures.len().to_string().len().max(2);
     let mut found: Vec<PostFile> = pictures
         .into_iter()
         .enumerate()
-        .map(|(index, (url, name))| {
+        .map(|(index, (url, name, thumbnail_url))| {
             let extension = name
                 .as_deref()
                 .and_then(extension_of)
@@ -330,6 +336,7 @@ pub(crate) fn files(post: &Value, media: bool) -> Vec<PostFile> {
             PostFile {
                 name: format!("{id} {:0digits$}.{extension}", index + 1),
                 url,
+                thumbnail_url,
             }
         })
         .collect();
@@ -347,7 +354,11 @@ pub(crate) fn files(post: &Value, media: bool) -> Vec<PostFile> {
         let name = text(&attachment, "file_name")
             .or_else(|| text(&attachment, "name"))
             .unwrap_or_else(|| "attachment".to_owned());
-        found.push(PostFile { name, url });
+        found.push(PostFile {
+            name,
+            url,
+            thumbnail_url: None,
+        });
     }
     found
 }
@@ -941,5 +952,21 @@ mod tests {
         }));
         assert_eq!(title(&untitled).as_deref(), Some("+3 outfits ^_^ & more"));
         assert_eq!(creator_handle(&untitled).as_deref(), Some("samsart"));
+    }
+
+    #[test]
+    fn populates_image_thumbnails_and_leaves_attachments_none() {
+        let parsed = post_from_api(&api_answer()).unwrap();
+        let listed = files(&parsed, false);
+        assert_eq!(listed.len(), 3);
+        assert_eq!(
+            listed[0].thumbnail_url.as_deref(),
+            Some(
+                "https://c10.patreonusercontent.com/4/patreon-media/p/post/12497641/0123456789abcdef0123456789abcdef/eyJhIjoxfQ%3D%3D/1.png?token-hash=a"
+            )
+        );
+        assert!(listed[1].thumbnail_url.is_some());
+        assert_eq!(listed[2].name, "brushes.zip");
+        assert_eq!(listed[2].thumbnail_url, None);
     }
 }

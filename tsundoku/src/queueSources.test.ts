@@ -141,4 +141,29 @@ describe("tileActions", () => {
     expect(password).toContain("enterPassword")
     expect(password).not.toContain("tryNow")
   })
+
+  it("offers previewImages whenever a download is a multi-image post", () => {
+    const postItem = plain("waiting", {
+      video: {
+        site: "instagram",
+        siteName: "instagram.com",
+        videoId: "abc",
+        url: "https://instagram.com/p/abc",
+        title: "Post",
+        uploader: null,
+        durationSeconds: null,
+        uploadDate: null,
+        thumbnailUrl: null,
+        bestHeight: null,
+        post: { images: 2, videos: 0, others: 0 },
+        files: null,
+        postFiles: [
+          { number: 1, video: false, thumbnailUrl: "https://cdn/1.jpg", picked: true },
+          { number: 2, video: false, thumbnailUrl: "https://cdn/2.jpg", picked: true },
+        ],
+        sharedFiles: [],
+      },
+    })
+    expect(tileActions(postItem)[0]).toBe("previewImages")
+  })
 })

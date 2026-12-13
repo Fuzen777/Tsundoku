@@ -486,6 +486,7 @@ mod tests {
                     path: file[0].as_str().unwrap().to_owned(),
                     size: file[1].as_u64().unwrap(),
                     picked: file[2].as_bool().unwrap(),
+                    thumbnail_url: None,
                 })
                 .collect();
             video.files = Some(FileContents {

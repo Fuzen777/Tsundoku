@@ -53,6 +53,7 @@ import { EmptyState } from "../components/EmptyState"
 import { ExpandToggle } from "../components/LinkButton"
 import { SelectInput, TextInput } from "../components/Field"
 import { IconButton } from "../components/IconButton"
+import { ImagesBadge } from "../components/ImagesBadge"
 import { ItemTile, ItemTiles, type TilePlace } from "../components/ItemTiles"
 import { TileLabel } from "../components/MediaTiles"
 import { Menu, type MenuItem } from "../components/Menu"
@@ -65,6 +66,7 @@ import { Thumbnail } from "../components/Thumbnail"
 import { CreatorThumbnail } from "../components/CreatorThumbnail"
 import { ListingPicture } from "../components/ListingPicker"
 import { historyCreatorPicture } from "../creatorPictures"
+import { historyGalleryInfo } from "../multiImagePreview"
 import { onAControl } from "../queueItems"
 import { historyRenameTarget } from "../rename"
 import { describeHistoryError, type ErrorDescription } from "../errors"
@@ -759,7 +761,7 @@ function HistoryTile({
   onRename,
   onError,
 }: HistoryTileProps) {
-  const { showLink, previewFile } = useAppActions()
+  const { showLink, previewFile, previewImages } = useAppActions()
   const copyLink = useCopyLink()
   const queryClient = useQueryClient()
   const doubleClickPreview = useDoubleClickPreviews()
@@ -796,7 +798,21 @@ function HistoryTile({
     .join("\n")
   const tileRename = historyRenameTarget(video)
   const openBuiltInPreview = () => previewFile({ kind: "download", downloadId: lastDownload.id, position: null })
+  const gallery = historyGalleryInfo(video)
+  const openGallery = gallery
+    ? () =>
+        previewImages({
+          title: video.title,
+          subtitle: details || undefined,
+          url: video.url,
+          downloadId: lastDownload.id,
+          fileExists: exists,
+          images: gallery.fallbackImages,
+          cacheOnDisk: false,
+        })
+    : undefined
   const menuItems = (): MenuItem[] => [
+    ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
     ...(exists
       ? [
           { label: strings.filePreview.preview, icon: Eye, onSelect: openBuiltInPreview },
@@ -844,6 +860,9 @@ function HistoryTile({
           </TileLabel>
         )
       }
+      bottomRight={
+        gallery && openGallery ? <ImagesBadge variant="tile" count={gallery.count} onClick={openGallery} /> : undefined
+      }
       selection={{
         selected,
         showing: anySelected,
@@ -858,7 +877,7 @@ function HistoryTile({
           ? () => (doubleClickPreview ? openBuiltInPreview() : run(() => openDownload(lastDownload.id)))
           : undefined
       }
-      onPreview={exists ? openBuiltInPreview : undefined}
+      onPreview={openGallery ?? (exists ? openBuiltInPreview : undefined)}
     />
   )
 }
@@ -937,7 +956,7 @@ const HistoryRow = memo(function HistoryRow({
   onRename,
   onHide,
 }: HistoryRowProps) {
-  const { showLink, previewFile } = useAppActions()
+  const { showLink, previewFile, previewImages } = useAppActions()
   const copyLink = useCopyLink()
   const queryClient = useQueryClient()
   const [error, setError] = useState<ErrorDescription | null>(null)
@@ -957,7 +976,21 @@ const HistoryRow = memo(function HistoryRow({
   const renameTarget = historyRenameTarget(video)
   const renameLabel = renameTarget?.kind === "file" ? strings.rename.renameFile : strings.rename.renameFolder
   const openBuiltInPreview = () => previewFile({ kind: "download", downloadId: lastDownload.id, position: null })
+  const gallery = historyGalleryInfo(video)
+  const openGallery = gallery
+    ? () =>
+        previewImages({
+          title: video.title,
+          subtitle: joinDetails([video.uploader, video.siteName]),
+          url: video.url,
+          downloadId: lastDownload.id,
+          fileExists: exists,
+          images: gallery.fallbackImages,
+          cacheOnDisk: false,
+        })
+    : undefined
   const rowMenuItems = (): MenuItem[] => [
+    ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
     ...(exists
       ? [
           { label: strings.filePreview.preview, icon: Eye, onSelect: openBuiltInPreview },
@@ -973,19 +1006,22 @@ const HistoryRow = memo(function HistoryRow({
     { label: text.forget, icon: Trash2, danger: true, onSelect: forget },
   ]
 
+  const canSpacePreview = exists || Boolean(openGallery)
+
   return (
     <Card
       data-select-key={onHide ? undefined : String(video.id)}
-      tabIndex={exists ? 0 : undefined}
+      tabIndex={canSpacePreview ? 0 : undefined}
       className={classes(
         "flex flex-col gap-2 p-3",
-        exists && "focus-visible:outline-2 focus-visible:outline-accent",
+        canSpacePreview && "focus-visible:outline-2 focus-visible:outline-accent",
       )}
       onContextMenu={menu.onContextMenu}
       onKeyDown={(event) => {
-        if (exists && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
+        if (canSpacePreview && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
           event.preventDefault()
-          openBuiltInPreview()
+          if (openGallery) openGallery()
+          else openBuiltInPreview()
           return
         }
         menu.openFromKey(event)
@@ -1067,7 +1103,10 @@ const HistoryRow = memo(function HistoryRow({
             )}
           </div>
         </div>
-        <div className="flex shrink-0">
+        <div className="flex shrink-0 items-center">
+          {gallery && openGallery && (
+            <ImagesBadge variant="row" count={gallery.count} onClick={openGallery} className="mr-1" />
+          )}
           <FileButtons download={lastDownload} onError={setError} />
           <IconButton
             label={strings.openLink}

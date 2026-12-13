@@ -31,6 +31,7 @@ import { Card } from "./components/Card"
 import { IconButton } from "./components/IconButton"
 import { PreviewCard } from "./components/PreviewCard"
 import { FilePreviewLightbox } from "./components/preview/FilePreviewLightbox"
+import { MultiImageGallery } from "./components/preview/MultiImageGallery"
 import { Sidebar } from "./components/Sidebar"
 import { StatusMessage } from "./components/StatusMessage"
 import { classes } from "./components/styles"
@@ -71,6 +72,7 @@ import { useSidebarFold } from "./sidebarFold"
 import { strings } from "./strings"
 import { keptPicker } from "./keptPickers"
 import { useLibtorrentAnnouncement } from "./libtorrentRelease"
+import type { MultiImageRequest } from "./multiImagePreview"
 import { addedMessage, addedTogether, NOTHING_ADDED, unfinishedTorrentCount } from "./torrents"
 import { DetailsDockContext } from "./tileRows"
 import { OfferToastContext, useToasts } from "./undo"
@@ -468,7 +470,15 @@ export function App() {
   const [browsingWhatsNew, setBrowsingWhatsNew] = useState(false)
   const showWhatsNew = useCallback(() => setBrowsingWhatsNew(true), [])
   const [previewSource, setPreviewSource] = useState<PreviewSource | null>(null)
-  const previewFile = useCallback((source: PreviewSource) => setPreviewSource(source), [])
+  const [galleryRequest, setGalleryRequest] = useState<MultiImageRequest | null>(null)
+  const previewFile = useCallback((source: PreviewSource) => {
+    setGalleryRequest(null)
+    setPreviewSource(source)
+  }, [])
+  const previewImages = useCallback((request: MultiImageRequest) => {
+    setPreviewSource(null)
+    setGalleryRequest(request)
+  }, [])
   // The pending link whose picker shows above Pending, which Needs Attention leaves out meanwhile.
   const openPickerId = preview.state.stage === "idle" ? null : pickingId
   const actions = useMemo(
@@ -483,6 +493,7 @@ export function App() {
       showRules,
       showWhatsNew,
       previewFile,
+      previewImages,
     }),
     [
       navigate,
@@ -495,6 +506,7 @@ export function App() {
       showRules,
       showWhatsNew,
       previewFile,
+      previewImages,
     ],
   )
 
@@ -673,6 +685,7 @@ export function App() {
           onClose={() => setPreviewSource(null)}
         />
       )}
+      {galleryRequest && <MultiImageGallery request={galleryRequest} onClose={() => setGalleryRequest(null)} />}
     </AppActionsContext>
   )
 }

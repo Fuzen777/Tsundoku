@@ -2801,6 +2801,7 @@ mod tests {
                     path: (*path).to_owned(),
                     size: 10,
                     picked: true,
+                    thumbnail_url: None,
                 })
                 .collect(),
             ..video("mega", "Pack", "Pack", "someone", 0.0)
@@ -2869,6 +2870,7 @@ mod tests {
             path: "Pack/e.zip".to_owned(),
             size: 10,
             picked: true,
+            thumbnail_url: None,
         });
         assert_eq!(
             test.history.left_out_shared_files(&grown),
