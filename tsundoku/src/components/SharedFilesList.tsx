@@ -35,8 +35,10 @@ import {
   type SharedRow,
 } from "../sharedFiles"
 import { strings } from "../strings"
+import { useMarqueeSelection } from "../marqueeSelection"
 import { useVirtualRows } from "../virtualRows"
 import { TextInput } from "./Field"
+import { MarqueeOverlay } from "./MarqueeOverlay"
 import { TiledItems, type TileLabels } from "./MediaTiles"
 import { Tooltip } from "./Tooltip"
 import { classes, LIFTED_SHADOW, LIFTS_ON_HOVER } from "./styles"
@@ -153,10 +155,13 @@ export function SharedFilesList({
   useLayoutEffect(() => {
     latest.current = { picked, onChange, matching, onFileMenu }
   })
-  const toggleFile = useCallback((index: number, on: boolean) => {
+  const toggleFiles = useCallback((indices: readonly number[], on: boolean) => {
     const { picked, onChange } = latest.current
-    onChange(withFiles(picked, [index], on))
+    onChange(withFiles(picked, indices, on))
   }, [])
+  const toggleFile = useCallback((index: number, on: boolean) => {
+    toggleFiles([index], on)
+  }, [toggleFiles])
   const toggleFolder = useCallback((folder: SharedFolder, on: boolean) => {
     const { picked, onChange, matching } = latest.current
     // While filtering, a folder ticks the files shown under it.
@@ -203,6 +208,7 @@ export function SharedFilesList({
     markOf,
     progressOf,
     onToggleFile: toggleFile,
+    onToggleFiles: toggleFiles,
     onToggleFolder: toggleFolder,
     onFold: fold,
     onFileMenu: onFileMenu ? openFileMenu : undefined,
@@ -285,6 +291,7 @@ interface ShownFiles {
   markOf: (index: number) => Mark | null
   progressOf?: (index: number) => FileProgress | null
   onToggleFile: (index: number, on: boolean) => void
+  onToggleFiles: (indices: readonly number[], on: boolean) => void
   onToggleFolder: (folder: SharedFolder, on: boolean) => void
   onFold: (path: string) => void
   onFileMenu?: (index: number, event: MouseEvent<HTMLElement>) => void
@@ -302,33 +309,59 @@ function FileRows({ rows, shown, className }: { rows: readonly SharedRow[]; show
     estimate: ROW_HEIGHT_PX,
     overscan: OVERSCAN_PX,
   })
+  const orderedKeys = useMemo(
+    () =>
+      rows.flatMap((row) => (row.kind === "file" ? [String(row.index)] : [])),
+    [rows],
+  )
+  const { bindContainer, bindOverlay, handleToggle } = useMarqueeSelection({
+    enabled: !shown.disabled,
+    scrollRef: scroller,
+    orderedKeys,
+    isSelected: (key) => shown.picked.has(Number(key)),
+    onCommit: (keys, on) => shown.onToggleFiles(keys.map(Number), on),
+  })
+  const setScrollerRef = useCallback(
+    (node: HTMLUListElement | null) => {
+      scroller.current = node
+      bindContainer(node)
+    },
+    [bindContainer],
+  )
+  const toggleRow = useCallback(
+    (index: number, on: boolean) => handleToggle(String(index), on),
+    [handleToggle],
+  )
   return (
-    <ul ref={scroller} className={classes("-mx-2 overflow-y-auto", className)}>
-      {drawn.before > 0 && <li aria-hidden style={{ height: drawn.before }} />}
-      {rows.slice(drawn.first, drawn.last + 1).map((row) =>
-        row.kind === "folder" ? (
-          <ShownFolderRow key={`folder:${row.folder.path}`} row={row} shown={shown} />
-        ) : (
-          <FileRow
-            key={`file:${row.index}`}
-            index={row.index}
-            name={row.name}
-            shownPath={shown.paths[row.index]}
-            path={shown.files[row.index].path}
-            number={shown.files[row.index].number}
-            size={shown.files[row.index].size}
-            depth={row.depth}
-            picked={shown.picked.has(row.index)}
-            mark={shown.markOf(row.index)}
-            progress={shown.progressOf?.(row.index) ?? null}
-            disabled={shown.disabled}
-            onToggle={shown.onToggleFile}
-            onMenu={shown.onFileMenu}
-          />
-        ),
-      )}
-      {drawn.after > 0 && <li aria-hidden style={{ height: drawn.after }} />}
-    </ul>
+    <>
+      <ul ref={setScrollerRef} className={classes("-mx-2 overflow-y-auto", className)}>
+        {drawn.before > 0 && <li aria-hidden style={{ height: drawn.before }} />}
+        {rows.slice(drawn.first, drawn.last + 1).map((row) =>
+          row.kind === "folder" ? (
+            <ShownFolderRow key={`folder:${row.folder.path}`} row={row} shown={shown} />
+          ) : (
+            <FileRow
+              key={`file:${row.index}`}
+              index={row.index}
+              name={row.name}
+              shownPath={shown.paths[row.index]}
+              path={shown.files[row.index].path}
+              number={shown.files[row.index].number}
+              size={shown.files[row.index].size}
+              depth={row.depth}
+              picked={shown.picked.has(row.index)}
+              mark={shown.markOf(row.index)}
+              progress={shown.progressOf?.(row.index) ?? null}
+              disabled={shown.disabled}
+              onToggle={toggleRow}
+              onMenu={shown.onFileMenu}
+            />
+          ),
+        )}
+        {drawn.after > 0 && <li aria-hidden style={{ height: drawn.after }} />}
+      </ul>
+      <MarqueeOverlay boxRef={bindOverlay} />
+    </>
   )
 }
 
@@ -363,47 +396,64 @@ function FileCards({
   className: string
 }) {
   const blocks = useMemo(() => galleryBlocks(rows), [rows])
+  const orderedKeys = useMemo(
+    () => rows.flatMap((row) => (row.kind === "file" ? [String(row.index)] : [])),
+    [rows],
+  )
+  const { bindContainer, bindOverlay, handleToggle } = useMarqueeSelection({
+    enabled: !shown.disabled,
+    orderedKeys,
+    isSelected: (key) => shown.picked.has(Number(key)),
+    onCommit: (keys, on) => shown.onToggleFiles(keys.map(Number), on),
+  })
+  const toggleCard = useCallback(
+    (index: number, on: boolean) => handleToggle(String(index), on),
+    [handleToggle],
+  )
   return (
     // The scrollbar's room is kept, so its coming and going never changes how many columns fit.
-    <div className={classes("-mx-2 overflow-y-auto [scrollbar-gutter:stable]", className)}>
-      {blocks.map((block) =>
-        block.kind === "folder" ? (
-          <ul key={`folder:${block.row.folder.path}`}>
-            <ShownFolderRow row={block.row} shown={shown} />
-          </ul>
-        ) : (
-          <div
-            key={`files:${block.files[0].index}`}
-            className="pt-1 pr-2 pb-3 [contain-intrinsic-size:auto_10rem] [content-visibility:auto]"
-            // In line with a folder's files in List: past the chevrons' column, one level in.
-            style={{ paddingLeft: 8 + block.depth * INDENT_PX + (block.depth > 0 ? INDENT_PX + 4 : 0) }}
-          >
-            <TiledItems
-              items={block.files}
-              view="gallery"
-              size={size}
-              render={(file, labels) => (
-                <FileCard
-                  key={file.index}
-                  index={file.index}
-                  name={file.name}
-                  shownPath={shown.paths[file.index]}
-                  path={shown.files[file.index].path}
-                  size={shown.files[file.index].size}
-                  picked={shown.picked.has(file.index)}
-                  mark={shown.markOf(file.index)}
-                  progress={shown.progressOf?.(file.index) ?? null}
-                  labels={labels}
-                  disabled={shown.disabled}
-                  onToggle={shown.onToggleFile}
-                  onMenu={shown.onFileMenu}
-                />
-              )}
-            />
-          </div>
-        ),
-      )}
-    </div>
+    <>
+      <div ref={bindContainer} className={classes("-mx-2 overflow-y-auto [scrollbar-gutter:stable]", className)}>
+        {blocks.map((block) =>
+          block.kind === "folder" ? (
+            <ul key={`folder:${block.row.folder.path}`}>
+              <ShownFolderRow row={block.row} shown={shown} />
+            </ul>
+          ) : (
+            <div
+              key={`files:${block.files[0].index}`}
+              className="pt-1 pr-2 pb-3 [contain-intrinsic-size:auto_10rem] [content-visibility:auto]"
+              // In line with a folder's files in List: past the chevrons' column, one level in.
+              style={{ paddingLeft: 8 + block.depth * INDENT_PX + (block.depth > 0 ? INDENT_PX + 4 : 0) }}
+            >
+              <TiledItems
+                items={block.files}
+                view="gallery"
+                size={size}
+                render={(file, labels) => (
+                  <FileCard
+                    key={file.index}
+                    index={file.index}
+                    name={file.name}
+                    shownPath={shown.paths[file.index]}
+                    path={shown.files[file.index].path}
+                    size={shown.files[file.index].size}
+                    picked={shown.picked.has(file.index)}
+                    mark={shown.markOf(file.index)}
+                    progress={shown.progressOf?.(file.index) ?? null}
+                    labels={labels}
+                    disabled={shown.disabled}
+                    onToggle={toggleCard}
+                    onMenu={shown.onFileMenu}
+                  />
+                )}
+              />
+            </div>
+          ),
+        )}
+      </div>
+      <MarqueeOverlay boxRef={bindOverlay} />
+    </>
   )
 }
 
@@ -548,7 +598,11 @@ const FileRow = memo(function FileRow({
   onMenu,
 }: FileRowProps) {
   return (
-    <li onContextMenu={onMenu && ((event) => onMenu(index, event))}>
+    <li
+      data-select-key={disabled ? undefined : String(index)}
+      className="rounded-md"
+      onContextMenu={onMenu && ((event) => onMenu(index, event))}
+    >
       <label
         className={classes(
           "flex h-7 items-center gap-2 rounded-md pr-2 transition-colors",
@@ -635,7 +689,8 @@ const FileCard = memo(function FileCard({
   return (
     <li
       data-file={index}
-      className={classes("min-w-0", !disabled && LIFTS_ON_HOVER)}
+      data-select-key={disabled ? undefined : String(index)}
+      className={classes("min-w-0 rounded-md", !disabled && LIFTS_ON_HOVER)}
       onContextMenu={onMenu && ((event) => onMenu(index, event))}
     >
       <label

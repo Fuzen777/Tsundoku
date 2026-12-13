@@ -86,6 +86,9 @@ import { scrollWithin } from "../scrollWithin"
 import { strings } from "../strings"
 import { useContextMenu } from "../useContextMenu"
 import { useTypeFilter } from "../useTypeFilter"
+import { cannotTick } from "../listingPicker"
+import { useMarqueeSelection } from "../marqueeSelection"
+import { MarqueeOverlay } from "./MarqueeOverlay"
 import { Button } from "./Button"
 import { ContextMenu } from "./ContextMenu"
 import { SelectInput } from "./Field"
@@ -290,6 +293,19 @@ export function ListingPicker({
   /** Ticks or unticks an item: it moves to Selected, or to Discarded, at once. */
   function select(item: ListedItem, ticked: boolean) {
     setSelection((current) => withItem(current, item, ticked))
+  }
+
+  /** Ticks or unticks a marquee/Shift-click batch as one atomic Undo entry. */
+  function selectMany(batch: readonly ListedItem[], ticked: boolean) {
+    setSelection((current) => {
+      const next = new Set(current)
+      for (const item of batch) {
+        if (cannotTick(item)) continue
+        if (ticked) next.add(itemKey(item))
+        else next.delete(itemKey(item))
+      }
+      return next
+    })
   }
 
   // After Load New, the list scrolls to the first new item it listed, past the known ones before it. Its last batch may
@@ -581,6 +597,7 @@ export function ListingPicker({
                 isSkipped={(item) => skippedKeys.has(itemKey(item))}
                 disabled={isAdding}
                 onSelect={select}
+                onSelectMany={selectMany}
                 fill
               />
             )}
@@ -924,6 +941,7 @@ export function ListingPicture({
         <img
           src={sitePictureUrl(listing.thumbnailUrl)}
           alt=""
+          draggable={false}
           referrerPolicy="no-referrer"
           className="size-full object-cover"
           onError={() => setFailed(true)}
@@ -975,7 +993,9 @@ export function ListedRow({
     <li
       ref={row}
       data-item={itemKey(item)}
-      className="[contain-intrinsic-size:auto_4.25rem] [content-visibility:auto]"
+      data-select-key={itemKey(item)}
+      data-select-disabled={disabled || untickable ? "true" : undefined}
+      className="rounded-md [contain-intrinsic-size:auto_4.25rem] [content-visibility:auto]"
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.openFromKey}
     >
@@ -1061,6 +1081,7 @@ interface ListedItemsProps<Item extends ListedItem> {
   isSkipped?: (item: Item) => boolean
   disabled: boolean
   onSelect: (item: Item, ticked: boolean) => void
+  onSelectMany?: (items: Item[], ticked: boolean) => void
   /** In All New Items and the listing picker: the items take what the height around them leaves (a column that shrinks
    * to the view, or the picker's card or full page), rather than at most 28 rem or half the window. */
   fill?: boolean
@@ -1080,50 +1101,80 @@ export function ListedItems<Item extends ListedItem>({
   isSkipped,
   disabled,
   onSelect,
+  onSelectMany,
   fill = false,
 }: ListedItemsProps<Item>) {
   const copyLink = useCopyLink()
   const height = fill ? "min-h-0" : "max-h-[min(28rem,50vh)]"
+  const byKey = new Map(items.map((item) => [itemKey(item), item]))
+  const { bindContainer, bindOverlay, handleToggle } = useMarqueeSelection({
+    enabled: !disabled,
+    orderedKeys: items.map(itemKey),
+    isSelected: (key) => {
+      const item = byKey.get(key)
+      return item ? isSelected(item) : false
+    },
+    isDisabled: (key) => {
+      const item = byKey.get(key)
+      return !item || !isSelectable(item, allowLocked)
+    },
+    onCommit: (keys, ticked) => {
+      const batch = keys.flatMap((key) => {
+        const item = byKey.get(key)
+        return item && isSelectable(item, allowLocked) ? [item] : []
+      })
+      if (batch.length === 0) return
+      if (onSelectMany) onSelectMany(batch, ticked)
+      else for (const item of batch) onSelect(item, ticked)
+    },
+  })
   if (layout.view === "list") {
     return (
-      <ul className={classes("-mx-2 flex flex-col overflow-y-auto", height)}>
-        {items.map((item) => (
-          <ListedRow
-            key={itemKey(item)}
-            item={item}
-            skipped={isSkipped?.(item) ?? false}
-            allowLocked={allowLocked}
-            showUploader={showUploader}
-            source={sourceOf?.(item) ?? null}
-            selected={isSelected(item)}
-            disabled={disabled}
-            onSelect={(ticked) => onSelect(item, ticked)}
-          />
-        ))}
-      </ul>
+      <>
+        <ul ref={bindContainer} className={classes("-mx-2 flex flex-col overflow-y-auto", height)}>
+          {items.map((item) => (
+            <ListedRow
+              key={itemKey(item)}
+              item={item}
+              skipped={isSkipped?.(item) ?? false}
+              allowLocked={allowLocked}
+              showUploader={showUploader}
+              source={sourceOf?.(item) ?? null}
+              selected={isSelected(item)}
+              disabled={disabled}
+              onSelect={(ticked) => handleToggle(itemKey(item), ticked)}
+            />
+          ))}
+        </ul>
+        <MarqueeOverlay boxRef={bindOverlay} />
+      </>
     )
   }
   const posts = items.some((item) => item.video.post !== null)
   return (
-    <MediaTiles
-      tiles={items.map((item) =>
-        listedTile(
-          item,
-          allowLocked,
-          showUploader,
-          sourceOf?.(item) ?? null,
-          isSelected(item),
-          isSkipped?.(item) ?? false,
-          (ticked) => onSelect(item, ticked),
-          copyLink,
-        ),
-      )}
-      view={layout.view}
-      size={layout.size}
-      galleryRatio={posts ? 1 : 16 / 9}
-      disabled={disabled}
-      className={classes("-mx-1", height)}
-    />
+    <>
+      <MediaTiles
+        containerRef={bindContainer}
+        tiles={items.map((item) =>
+          listedTile(
+            item,
+            allowLocked,
+            showUploader,
+            sourceOf?.(item) ?? null,
+            isSelected(item),
+            isSkipped?.(item) ?? false,
+            (ticked) => handleToggle(itemKey(item), ticked),
+            copyLink,
+          ),
+        )}
+        view={layout.view}
+        size={layout.size}
+        galleryRatio={posts ? 1 : 16 / 9}
+        disabled={disabled}
+        className={classes("-mx-1", height)}
+      />
+      <MarqueeOverlay boxRef={bindOverlay} />
+    </>
   )
 }
 

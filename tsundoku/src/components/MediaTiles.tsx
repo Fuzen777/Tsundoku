@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import { Check, type LucideIcon } from "lucide-react"
 import { columnsFor, intoColumns, ownShape, SMALL_TILE, TILE_WIDTHS, TINY_TILE, tileWidthIn } from "../pickerLayout"
 import { useContextMenu } from "../useContextMenu"
@@ -50,6 +50,8 @@ interface MediaTilesProps {
   /** Gallery's one shape for every picture, as width over height. */
   galleryRatio: number
   disabled?: boolean
+  /** Scrolling container ref (e.g. for marquee drag selection). */
+  containerRef?: Ref<HTMLDivElement>
   /** The scrolling box's own classes, such as its height. */
   className?: string
 }
@@ -59,10 +61,10 @@ interface MediaTilesProps {
  * Masonry, columns of pictures in their own shapes, dealt left to right so the first ones stay at the top. The whole
  * tile ticks it; Tab and Space work.
  */
-export function MediaTiles({ tiles, view, size, galleryRatio, disabled, className }: MediaTilesProps) {
+export function MediaTiles({ tiles, view, size, galleryRatio, disabled, containerRef, className }: MediaTilesProps) {
   return (
     // The scrollbar's room is kept, so its coming and going never changes how many columns fit.
-    <div className={classes("overflow-y-auto [scrollbar-gutter:stable]", className)}>
+    <div ref={containerRef} className={classes("overflow-y-auto [scrollbar-gutter:stable]", className)}>
       {/* Padded for the focus outline. */}
       <div className="p-1">
         <TiledItems
@@ -161,7 +163,9 @@ function Tile({ spec, ratio, labels, disabled }: TileProps) {
     <li
       ref={tile}
       data-item={spec.key}
-      className={classes("min-w-0", !inactive && LIFTS_ON_HOVER)}
+      data-select-key={spec.key}
+      data-select-disabled={inactive ? "true" : undefined}
+      className={classes("min-w-0 rounded-md", !inactive && LIFTS_ON_HOVER)}
       onContextMenu={menuItems ? menu.onContextMenu : undefined}
       onKeyDown={menuItems ? menu.openFromKey : undefined}
     >
@@ -181,6 +185,7 @@ function Tile({ spec, ratio, labels, disabled }: TileProps) {
             key={source}
             src={sitePictureUrl(source)}
             alt=""
+            draggable={false}
             loading="lazy"
             referrerPolicy="no-referrer"
             className={classes("size-full object-cover transition-opacity", !shown && "opacity-35")}

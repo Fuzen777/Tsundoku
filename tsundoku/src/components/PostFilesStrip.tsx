@@ -2,8 +2,10 @@ import { useEffect, useRef } from "react"
 import { Check, Film, Image as ImageIcon, Play } from "lucide-react"
 import type { PostFile } from "../bindings/PostFile"
 import { formatBytes } from "../format"
+import { useMarqueeSelection } from "../marqueeSelection"
 import { usePickerLayout } from "../queries"
 import { strings } from "../strings"
+import { MarqueeOverlay } from "./MarqueeOverlay"
 import { MediaTiles, TileLabel, type MediaTile } from "./MediaTiles"
 import { PickerViewControls } from "./PickerViewControls"
 import { classes } from "./styles"
@@ -53,11 +55,23 @@ export function PostFilesStrip({
     if (allBox.current) allBox.current.indeterminate = some
   }, [some])
 
+  const { bindContainer, bindOverlay, handleToggle } = useMarqueeSelection({
+    enabled: !disabled,
+    orderedKeys: files.map((file) => String(file.number)),
+    isSelected: (key) => picked.has(Number(key)),
+    onCommit: (keys, on) => {
+      const next = new Set(picked)
+      for (const key of keys) {
+        const number = Number(key)
+        if (on) next.add(number)
+        else next.delete(number)
+      }
+      onChange(next)
+    },
+  })
+
   function toggle(number: number, on: boolean) {
-    const next = new Set(picked)
-    if (on) next.add(number)
-    else next.delete(number)
-    onChange(next)
+    handleToggle(String(number), on)
   }
 
   function markOf(number: number): Mark | null {
@@ -84,7 +98,7 @@ export function PostFilesStrip({
         <PickerViewControls layout={layout} onChange={changeLayout} />
       </div>
       {layout.view === "list" ? (
-        <ul className="-mx-2 flex max-h-[min(28rem,50vh)] flex-col overflow-y-auto">
+        <ul ref={bindContainer} className="-mx-2 flex max-h-[min(28rem,50vh)] flex-col overflow-y-auto">
           {files.map((file) => (
             <PostFileRow
               key={file.number}
@@ -99,6 +113,7 @@ export function PostFilesStrip({
         </ul>
       ) : (
         <MediaTiles
+          containerRef={bindContainer}
           tiles={files.map((file) =>
             fileTile(file, picked.has(file.number), markOf(file.number), cacheThumbnails, (on) =>
               toggle(file.number, on),
@@ -111,6 +126,7 @@ export function PostFilesStrip({
           className="-mx-1 max-h-[min(28rem,50vh)]"
         />
       )}
+      <MarqueeOverlay boxRef={bindOverlay} />
     </div>
   )
 }
@@ -171,7 +187,11 @@ function PostFileRow({ file, picked, mark, disabled, cacheThumbnails = false, on
   const label = text.file(file.number, file.video)
   const FallbackIcon = file.video ? Film : ImageIcon
   return (
-    <li>
+    <li
+      data-select-key={String(file.number)}
+      data-select-disabled={disabled ? "true" : undefined}
+      className="rounded-md"
+    >
       <label
         data-tooltip={
           mark === "notPicked" ? text.notPickedHint : mark === "downloaded" ? text.downloadedHint : undefined
@@ -200,6 +220,7 @@ function PostFileRow({ file, picked, mark, disabled, cacheThumbnails = false, on
               key={source}
               src={sitePictureUrl(source)}
               alt=""
+              draggable={false}
               loading="lazy"
               referrerPolicy="no-referrer"
               className="size-full object-cover"

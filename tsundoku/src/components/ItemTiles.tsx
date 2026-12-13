@@ -147,7 +147,10 @@ export function ItemTile({
   const inGallery = ratio !== null
 
   return (
-    <div className={classes("relative", inGallery && "h-full", LIFTS_ON_HOVER)}>
+    <div
+      data-select-key={selection ? String(id) : undefined}
+      className={classes("relative rounded-md", inGallery && "h-full", LIFTS_ON_HOVER)}
+    >
       <div
         ref={tile}
         data-tile={id}
@@ -188,6 +191,7 @@ export function ItemTile({
             key={source}
             src={sitePictureUrl(source)}
             alt=""
+            draggable={false}
             loading="lazy"
             referrerPolicy="no-referrer"
             className={classes("size-full object-cover transition-opacity", dimmed && "opacity-50")}

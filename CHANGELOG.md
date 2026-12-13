@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.131 · 2026-12-13
+
+### Added
+
+- **Marquee and Shift-Click Selection Across All Selectable Views (TSUN-024)**: added reusable pointer-based marquee box selection (`useMarqueeSelection` + `MarqueeOverlay`) and Shift-click range selection across both List and Masonry/Gallery tile layouts in **Pending**, **History** (virtualized), **ListingPicker**, **Watched** (cards and **All New Items**), **PostFilesStrip**, and **SharedFilesList** (virtualized rows and Gallery cards, including pre-start torrent file pickers). Features smart select/deselect locking from the first touched item, live preview highlights with atomic commit on release (suppressing synthetic clicks on tiles/labels and recording a single **Undo** step), top/bottom edge auto-scrolling across virtualized ranges, Escape-to-cancel, `draggable={false}` on item thumbnails, and `data-marquee-scope` isolation so nested file pickers never cross-trigger outer Pending rows.
+
 ## 0.2.130 · 2026-12-13
 
 ### Added

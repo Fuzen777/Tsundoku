@@ -22,6 +22,7 @@ export function Thumbnail({ url, fallbackUrl = null, className }: ThumbnailProps
           key={source}
           src={sitePictureUrl(source)}
           alt=""
+          draggable={false}
           loading="lazy"
           referrerPolicy="no-referrer"
           className="size-full object-cover"

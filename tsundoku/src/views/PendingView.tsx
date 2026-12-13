@@ -133,6 +133,8 @@ import { useDeleteKey } from "../shortcuts"
 import { strings } from "../strings"
 import { useShownRow, type ShownRow, type TileRows } from "../tileRows"
 import { confirmTargetForIds, useTwoStepConfirm } from "../twoStepConfirm"
+import { useMarqueeSelection } from "../marqueeSelection"
+import { MarqueeOverlay } from "../components/MarqueeOverlay"
 import { useContextMenu } from "../useContextMenu"
 import { useOfferUndo } from "../undo"
 import { SiteIcon } from "../components/SiteIcon"
@@ -258,6 +260,36 @@ export function PendingView() {
   const shownLink = tiles && tileRows.shown ? links.find((link) => link.id === tileRows.shown?.id) : undefined
   const showsBatch = !shownLink && selected.length >= 2
 
+  const shownOtherGroups = firstItems(groups, shownCount).filter(({ items }) => items.length > 0)
+  const orderedKeys = [...attentionGroups, ...shownOtherGroups].flatMap((group) => {
+    const collect = (entry: ItemGroup<PendingLink>, prefix: string): string[] => {
+      const path = `${prefix}/${entry.key}`
+      if (folds.isFolded(path)) return []
+      return entry.subgroups
+        ? entry.subgroups.flatMap((sub) => collect(sub, path))
+        : entry.items.map((link) => String(link.id))
+    }
+    return collect(group, "")
+  })
+
+  const { bindContainer, bindOverlay, handleToggle } = useMarqueeSelection({
+    enabled: links.length > 0,
+    scrollRef,
+    orderedKeys,
+    isSelected: (key) => selection.has(Number(key)),
+    onCommit: (keys, on) => {
+      setSelection((current) => {
+        const next = new Set(current)
+        for (const key of keys) {
+          const id = Number(key)
+          if (on) next.add(id)
+          else next.delete(id)
+        }
+        return next
+      })
+    },
+  })
+
   async function run(action: () => Promise<void>) {
     setBusy(true)
     setError(null)
@@ -364,12 +396,7 @@ export function PendingView() {
   }
 
   function toggle(id: number, on: boolean) {
-    setSelection((current) => {
-      const next = new Set(current)
-      if (on) next.add(id)
-      else next.delete(id)
-      return next
-    })
+    handleToggle(String(id), on)
   }
 
   const watchSwitch = (
@@ -520,43 +547,46 @@ export function PendingView() {
           </div>
           {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
           {error && <StatusMessage tone="danger" {...error} />}
-          {[attentionGroups, firstItems(groups, shownCount).filter(({ items }) => items.length > 0)].map(
-            (shownGroups, index) =>
-              shownGroups.length > 0 && (
-                <GroupedList
-                  key={index}
-                  view="pending"
-                  listKey={index === 0 ? "pending:attention" : "pending"}
-                  groups={shownGroups}
-                  grouped={index === 0 || headed}
-                  keyOf={(link) => link.id}
-                  selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
-                  groupActions={groupActions}
-                  renderItem={(link) => pendingRow(link)}
-                  renderItems={
-                    tiles
-                      ? (run) => (
-                          <PendingTiles
-                            links={run}
-                            view={tiles}
-                            size={layout.size}
-                            rows={tileRows}
-                            tileOf={(link) => ({
-                              byStatus,
-                              selected: selection.has(link.id),
-                              anySelected: selected.length > 0,
-                              busy,
-                              onSelect: (on) => toggle(link.id, on),
-                              onStart: startsFromTile(link) && presetId && !busy ? () => void start([link]) : null,
-                            })}
-                          />
-                        )
-                      : undefined
-                  }
-                  folds={folds}
-                />
-              ),
-          )}
+          <div ref={bindContainer} className="flex flex-col gap-3">
+            {[attentionGroups, shownOtherGroups].map(
+              (shownGroups, index) =>
+                shownGroups.length > 0 && (
+                  <GroupedList
+                    key={index}
+                    view="pending"
+                    listKey={index === 0 ? "pending:attention" : "pending"}
+                    groups={shownGroups}
+                    grouped={index === 0 || headed}
+                    keyOf={(link) => link.id}
+                    selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
+                    groupActions={groupActions}
+                    renderItem={(link) => pendingRow(link)}
+                    renderItems={
+                      tiles
+                        ? (run) => (
+                            <PendingTiles
+                              links={run}
+                              view={tiles}
+                              size={layout.size}
+                              rows={tileRows}
+                              tileOf={(link) => ({
+                                byStatus,
+                                selected: selection.has(link.id),
+                                anySelected: selected.length > 0,
+                                busy,
+                                onSelect: (on) => toggle(link.id, on),
+                                onStart: startsFromTile(link) && presetId && !busy ? () => void start([link]) : null,
+                              })}
+                            />
+                          )
+                        : undefined
+                    }
+                    folds={folds}
+                  />
+                ),
+            )}
+          </div>
+          <MarqueeOverlay boxRef={bindOverlay} />
           {others.length > shownCount && (
             <div>
               <Button size="sm" onClick={() => setShownCount((count) => count + PENDING_PAGE)}>
@@ -695,6 +725,7 @@ function PendingRow({
 
   return (
     <Card
+      data-select-key={onHide ? undefined : String(link.id)}
       className="flex items-start gap-3 p-3"
       onContextMenu={menu.onContextMenu}
       onKeyDown={menu.openFromKey}

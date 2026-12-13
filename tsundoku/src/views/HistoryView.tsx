@@ -89,6 +89,8 @@ import {
 } from "../queries"
 import { strings } from "../strings"
 import { useShownRow } from "../tileRows"
+import { useMarqueeSelection } from "../marqueeSelection"
+import { MarqueeOverlay } from "../components/MarqueeOverlay"
 import { useContextMenu } from "../useContextMenu"
 import { useDebouncedValue } from "../useDebouncedValue"
 import { useVirtualRows } from "../virtualRows"
@@ -278,16 +280,41 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
   const [ticked, setTicked] = useState<{ queryKey: string; ids: ReadonlySet<number> }>({ queryKey, ids: new Set() })
   const selected = ticked.queryKey === queryKey ? ticked.ids : NOTHING_TICKED
   const allSelected = total !== undefined && total > 0 && selected.size === total
-  const tick = useCallback(
-    (id: number, on: boolean) =>
+  const orderedKeys = useMemo(
+    () =>
+      entries.flatMap((entry) =>
+        entry.kind === "row"
+          ? [String(entry.video.id)]
+          : entry.kind === "tiles"
+            ? entry.videos.map((video) => String(video.id))
+            : [],
+      ),
+    [entries],
+  )
+  const { bindContainer, bindOverlay, handleToggle: handleMarqueeToggle } = useMarqueeSelection({
+    enabled: entries.length > 0,
+    scrollRef: scroller,
+    orderedKeys,
+    isSelected: (key) => selected.has(Number(key)),
+    onCommit: (keys, on) =>
       setTicked((current) => {
         const ids = new Set(current.queryKey === queryKey ? current.ids : [])
-        if (on) ids.add(id)
-        else ids.delete(id)
+        for (const key of keys) {
+          const id = Number(key)
+          if (on) ids.add(id)
+          else ids.delete(id)
+        }
         return { queryKey, ids }
       }),
-    [queryKey],
+  })
+  const setListRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      list.current = node
+      bindContainer(node)
+    },
+    [bindContainer],
   )
+  const tick = useCallback((id: number, on: boolean) => handleMarqueeToggle(String(id), on), [handleMarqueeToggle])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
   // In Masonry and Gallery, the video whose row shows in the details panel, kept across the list's blocks.
@@ -628,7 +655,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
             ))}
         </div>
 
-        <div ref={list}>
+        <div ref={setListRef}>
           {rows.before > 0 && <div style={{ height: rows.before }} />}
           {entries.slice(rows.first, rows.last + 1).map((entry, index) => (
             <div
@@ -643,6 +670,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
           ))}
           {rows.after > 0 && <div style={{ height: rows.after }} />}
         </div>
+        <MarqueeOverlay boxRef={bindOverlay} />
       </div>
       <DetailsDock>
         {shownVideo && tileRows.shown && (
@@ -890,7 +918,12 @@ const HistoryRow = memo(function HistoryRow({
   ]
 
   return (
-    <Card className="flex flex-col gap-2 p-3" onContextMenu={menu.onContextMenu} onKeyDown={menu.openFromKey}>
+    <Card
+      data-select-key={onHide ? undefined : String(video.id)}
+      className="flex flex-col gap-2 p-3"
+      onContextMenu={menu.onContextMenu}
+      onKeyDown={menu.openFromKey}
+    >
       <div className="flex items-start gap-3">
         <input
           type="checkbox"

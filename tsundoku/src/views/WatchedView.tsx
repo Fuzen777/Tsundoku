@@ -1047,6 +1047,10 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
             setError(null)
             lockedTicks.setPicked([item], on)
           }}
+          onSelectMany={(batch, on) => {
+            setError(null)
+            lockedTicks.setPicked(batch, on)
+          }}
           fill={fill}
         />
         {error && <StatusMessage tone="danger" {...error} />}
@@ -1141,6 +1145,11 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
           isSelected={() => newTab === "selected"}
           disabled={busy}
           onSelect={tick}
+          onSelectMany={(batch, on) => {
+            if (chosenTab === null) chooseTab(activeTab)
+            setError(null)
+            tabTicks.apply(batch, on ? "selected" : "discarded")
+          }}
           fill={fill}
         />
       )}
@@ -1261,6 +1270,10 @@ function PlainItemPicker<Item extends WatchedItem>({
         isSelected={isTicked}
         disabled={busy}
         onSelect={tick}
+        onSelectMany={(batch, on) => {
+          setError(null)
+          pickedState.setPicked(batch, on)
+        }}
       />
       {error && <StatusMessage tone="danger" {...error} />}
       <div className="flex justify-end gap-2">{actions({ shown, picked, unpicked }, run, busy)}</div>

@@ -280,3 +280,15 @@ optgroup {
     --tooltip-shift: 0px;
   }
 }
+
+/* Marquee selection preview highlights on selectable rows and tiles (`marqueeSelection.ts`). */
+[data-marquee-preview="select"] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  background-color: color-mix(in oklab, var(--color-accent) 12%, transparent);
+}
+[data-marquee-preview="deselect"] {
+  outline: 2px dashed var(--color-fg-muted);
+  outline-offset: -2px;
+  opacity: 0.65;
+}
