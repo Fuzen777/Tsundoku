@@ -228,6 +228,7 @@ fn entry_of(row: &Row<'_>) -> rusqlite::Result<Entry> {
         finished_at: row.get(19)?,
         history_id: row.get(20)?,
         start_when_read: row.get(21)?,
+        skip_duplicate: false,
         seeding_ms: bytes(22)?,
         seed_past_target: row.get(23)?,
         move_to,

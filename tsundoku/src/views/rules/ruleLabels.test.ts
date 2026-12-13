@@ -267,6 +267,7 @@ describe("conditions with several values", () => {
       "media",
       "post",
       "fileHost",
+      "browser",
       "torrent",
     ])
     expect(
@@ -277,5 +278,12 @@ describe("conditions with several values", () => {
       { value: "audio-mp3", label: "Audio MP3" },
     ])
     expect(fieldSuggestions("link", known, [], [])).toEqual([])
+    expect(fieldSuggestions("page", known, [], [])).toEqual([])
+    expect(
+      describeConditions(
+        [listed("source", "is", "browser"), listed("page", "contains", "/post/"), listed("size", "under", "5 MB")],
+        [],
+      ),
+    ).toBe("When it comes from the browser AND the page contains “/post/” AND the size is under 5 MB")
   })
 })

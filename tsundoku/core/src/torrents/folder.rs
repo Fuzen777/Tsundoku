@@ -270,7 +270,7 @@ impl Torrents {
             );
             return Outcome::Done;
         }
-        match self.add_read(name, Ok(contents), Origin::Folder, None) {
+        match self.add_read(name, Ok(contents), Origin::Folder, None, false) {
             Ok(added) if added.added > 0 => {
                 if settings.recycle {
                     match self.recycle_bin.recycle(path) {

@@ -1,22 +1,21 @@
 import { useState } from "react"
-import { FolderOpen, KeyRound, Loader2, Play, X } from "lucide-react"
-import { addPostToQueue, addToQueue, confirmWithUser, openDownload, showDownloadInFolder } from "../api"
-import type { PastDownload } from "../bindings/PastDownload"
+import { KeyRound, Loader2, X } from "lucide-react"
+import { addPostToQueue, addToQueue, confirmWithUser } from "../api"
 import type { VideoPreview } from "../bindings/VideoPreview"
 import {
   describeDownloadError,
-  describeHistoryError,
   describePreviewError,
   fixFor,
   needsPassword,
   type ErrorDescription,
 } from "../errors"
-import { formatCalendarDate, formatContents, formatDay, formatDuration, joinDetails } from "../format"
+import { formatCalendarDate, formatContents, formatDuration, joinDetails } from "../format"
 import { defaultPick, listsPostFiles, postLeftOutMessage, withPicked } from "../postFiles"
 import { useDownloadDestination, useLeftOutFiles, useLeftOutSharedFiles, usePresets, useRulePreset } from "../queries"
 import { defaultSharedPick, sharedLeftOutMessage, withSharedPicked } from "../sharedFiles"
 import { strings } from "../strings"
 import type { PreviewState } from "../usePreview"
+import { AlreadyDownloaded } from "./AlreadyDownloaded"
 import { Button } from "./Button"
 import { Card } from "./Card"
 import { DestinationLine, PickedRuleWarning } from "./DestinationLine"
@@ -372,42 +371,5 @@ function PostDownloadControls({ preview, password, onAdded }: DownloadControlsPr
         <PickedRuleWarning destination={destination} className="self-stretch" />
       </div>
     </div>
-  )
-}
-
-/** The duplicate warning: when and how the video was downloaded, and where the file is. */
-function AlreadyDownloaded({ download }: { download: PastDownload }) {
-  const [openError, setOpenError] = useState<ErrorDescription | null>(null)
-  const run = (action: (downloadId: number) => Promise<void>) => {
-    setOpenError(null)
-    action(download.id).catch((error: unknown) => setOpenError(describeHistoryError(error)))
-  }
-  return (
-    <>
-      <StatusMessage
-        tone="warning"
-        message={strings.preview.alreadyDownloaded(formatDay(download.downloadedAt), download.preset)}
-        detail={download.filePath}
-      >
-        {download.fileExists ? (
-          <>
-            <IconButton
-              label={strings.preview.openFile}
-              icon={Play}
-              variant="secondary"
-              onClick={() => run(openDownload)}
-            />
-            <IconButton
-              label={strings.preview.showInFolder}
-              icon={FolderOpen}
-              onClick={() => run(showDownloadInFolder)}
-            />
-          </>
-        ) : (
-          <p className="text-xs text-fg-secondary">{strings.history.errors.fileMissing}</p>
-        )}
-      </StatusMessage>
-      {openError && <StatusMessage tone="danger" {...openError} />}
-    </>
   )
 }

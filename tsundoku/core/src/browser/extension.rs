@@ -25,8 +25,8 @@ const FILES: [(&str, &str); 7] = [
         include_str!("../../../browser-extension/handover.js"),
     ),
     (
-        "magnet.js",
-        include_str!("../../../browser-extension/magnet.js"),
+        "page.js",
+        include_str!("../../../browser-extension/page.js"),
     ),
     (
         "popup.html",
@@ -138,8 +138,8 @@ mod tests {
                 "background.js",
                 "handover.js",
                 "icon.svg",
-                "magnet.js",
                 "manifest.json",
+                "page.js",
                 "popup.html",
                 "popup.js"
             ]

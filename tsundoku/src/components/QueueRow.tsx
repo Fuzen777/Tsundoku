@@ -51,6 +51,7 @@ import {
 import { strings } from "../strings"
 import { tileActions, type TileAction } from "../queueSources"
 import { useContextMenu } from "../useContextMenu"
+import { AlreadyDownloaded } from "./AlreadyDownloaded"
 import { Button } from "./Button"
 import { Card } from "./Card"
 import { ContextMenu } from "./ContextMenu"
@@ -117,7 +118,11 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
       case "enterPassword":
         return { label: queue.enterPassword, icon: KeyRound, onSelect: () => setEntersPassword(true) }
       case "resume":
-        return { label: queue.resume, icon: Play, onSelect: () => act(resumeDownload) }
+        return {
+          label: item.previousDownload ? queue.downloadAgain : queue.resume,
+          icon: Play,
+          onSelect: () => act(resumeDownload),
+        }
       case "retry":
         return { label: queue.retry, icon: RefreshCw, onSelect: () => act(retryDownload) }
       case "openFile":
@@ -235,6 +240,9 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
             )}
           </StatusMessage>
         )}
+        {item.state === "stopped" && item.previousDownload && (
+          <AlreadyDownloaded download={item.previousDownload} />
+        )}
         {actionError && <StatusMessage tone="danger" {...actionError} />}
         {showsLog && item.state !== "waiting" && <LogPanel downloadId={item.id} live={item.state === "running"} />}
       </div>
@@ -252,7 +260,7 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
         )}
         {item.state === "stopped" && (
           <IconButton
-            label={strings.queue.resume}
+            label={item.previousDownload ? strings.queue.downloadAgain : strings.queue.resume}
             icon={Play}
             variant="secondary"
             onClick={() => act(resumeDownload)}

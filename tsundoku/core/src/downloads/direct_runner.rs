@@ -539,6 +539,7 @@ mod tests {
             store_id: None,
             path: None,
             download_id: None,
+            skip_duplicate: false,
             headers: vec![SentHeader {
                 name: "Cookie".to_owned(),
                 value: "session=secret-cookie".to_owned(),

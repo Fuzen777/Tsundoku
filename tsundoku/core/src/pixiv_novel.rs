@@ -205,6 +205,7 @@ impl Novel {
             fanbox: None,
             links: Vec::new(),
             trackers: Vec::new(),
+            direct: None,
         }
     }
 

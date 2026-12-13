@@ -3,4 +3,4 @@
 /**
  * Where a download comes from, for the rules' Source condition and `{source}`.
  */
-export type DownloadSource = "media" | "post" | "fileHost" | "torrent";
+export type DownloadSource = "media" | "post" | "fileHost" | "browser" | "torrent";

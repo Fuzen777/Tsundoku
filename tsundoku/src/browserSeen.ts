@@ -45,6 +45,10 @@ export function seenReason(reason: LeftReason): string {
       return text.reasons.pickedFolder
     case "notTorrent":
       return text.reasons.notTorrent
+    case "rule":
+      return text.reasons.rule(reason.rule, reason.name)
+    case "bypassed":
+      return text.reasons.bypassed
   }
 }
 

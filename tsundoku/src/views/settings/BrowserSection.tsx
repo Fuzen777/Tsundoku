@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Check, Globe, Loader2 } from "lucide-react"
+import { Check, Globe, History, Loader2, Send } from "lucide-react"
 import type { BrowserStatus } from "../../bindings/BrowserStatus"
 import type { SeenDownload } from "../../bindings/SeenDownload"
 import { showBrowserExtension } from "../../api"
@@ -10,20 +10,28 @@ import { EmptyState } from "../../components/EmptyState"
 import { Checkbox } from "../../components/Field"
 import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
-import { formatTimeAgo } from "../../format"
-import { useBrowserSeen, useBrowserStatus, useSaveBrowserOptions } from "../../queries"
+import { formatDay, formatTimeAgo } from "../../format"
+import {
+  useBrowserSeen,
+  useBrowserStatus,
+  useClearBrowserSeen,
+  useRepairBrowserConnection,
+  useSaveBrowserOptions,
+} from "../../queries"
 import { strings } from "../../strings"
 
 const text = strings.settings.browser
 
 /**
- * Settings → Browser: which browser connected last through Tsundoku's extension, how to install the extension, and
- * what the browser showed Tsundoku since it started, with what Tsundoku would have done with each download.
+ * Settings → Browser: which browser connected last through Tsundoku's extension, how to install and repair the
+ * connection, and what the browser showed Tsundoku since it started.
  */
 export function BrowserSection() {
   const { data: status } = useBrowserStatus()
   const { data: seen } = useBrowserSeen()
   const { save, saving, error: saveError } = useSaveBrowserOptions()
+  const { repair, repairing, error: repairError } = useRepairBrowserConnection()
+  const { clear, clearing } = useClearBrowserSeen()
   const [showError, setShowError] = useState<string | null>(null)
 
   async function showFile() {
@@ -36,6 +44,13 @@ export function BrowserSection() {
   }
 
   const shipped = status?.extension
+  const needsRepair =
+    status !== undefined &&
+    (status.helper.kind === "missing" ||
+      status.helper.kind === "otherCopy" ||
+      status.helper.kind === "failed" ||
+      status.pipeError !== null)
+
   return (
     <Section title={text.title}>
       <Card className="flex flex-col gap-3 px-4 py-3">
@@ -52,12 +67,42 @@ export function BrowserSection() {
             onChange={(checked) => void save({ take: checked })}
           />
           <p className="pl-6 text-xs text-fg-muted">{text.takeHint}</p>
+          <p className="pl-6 text-xs text-fg-muted">{text.shortcutsHint}</p>
         </div>
         {saveError && <StatusMessage tone="danger" message={saveError.message} detail={saveError.detail} />}
-        {status?.helper.kind === "failed" && (
-          <StatusMessage tone="danger" message={text.helperFailed} detail={status.helper.error} />
+        {status?.helper.kind === "missing" && (
+          <StatusMessage tone="warning" message={text.helperMissing}>
+            <Button size="sm" loading={repairing} onClick={() => void repair()}>
+              {text.repairConnection}
+            </Button>
+          </StatusMessage>
         )}
-        {status?.pipeError && <StatusMessage tone="danger" message={text.pipeFailed} detail={status.pipeError} />}
+        {status?.helper.kind === "otherCopy" && (
+          <StatusMessage tone="warning" message={text.helperOtherCopy(status.helper.path)}>
+            <Button size="sm" loading={repairing} onClick={() => void repair()}>
+              {text.repairConnection}
+            </Button>
+          </StatusMessage>
+        )}
+        {status?.helper.kind === "failed" && (
+          <StatusMessage tone="danger" message={text.helperFailed} detail={status.helper.error}>
+            <Button size="sm" loading={repairing} onClick={() => void repair()}>
+              {text.repairConnection}
+            </Button>
+          </StatusMessage>
+        )}
+        {status?.pipeError && (
+          <StatusMessage tone="danger" message={text.pipeFailed} detail={status.pipeError}>
+            {needsRepair && status.helper.kind === "registered" && (
+              <Button size="sm" loading={repairing} onClick={() => void repair()}>
+                {text.repairConnection}
+              </Button>
+            )}
+          </StatusMessage>
+        )}
+        {repairError && (
+          <StatusMessage tone="danger" message={text.repairFailed} detail={repairError.detail ?? repairError.message} />
+        )}
         {status?.last?.mode === "off" && <StatusMessage tone="neutral" message={text.modeOff} />}
         {status?.extensionOutdated && (
           <StatusMessage
@@ -87,9 +132,16 @@ export function BrowserSection() {
         {showError !== null && <StatusMessage tone="danger" message={text.showFailed} detail={showError} />}
       </Card>
       <Card className="flex flex-col px-4 py-3">
-        <div className="flex items-baseline gap-2 pb-2">
-          <p className="font-medium">{text.seen}</p>
-          {seen && seen.length > 0 && <p className="text-xs text-fg-muted tabular-nums">{seen.length}</p>}
+        <div className="flex items-center justify-between gap-2 pb-2">
+          <div className="flex items-baseline gap-2">
+            <p className="font-medium">{text.seen}</p>
+            {seen && seen.length > 0 && <p className="text-xs text-fg-muted tabular-nums">{seen.length}</p>}
+          </div>
+          {seen && seen.length > 0 && (
+            <Button size="sm" variant="ghost" loading={clearing} onClick={() => void clear()}>
+              {text.clearSeen}
+            </Button>
+          )}
         </div>
         <p className="pb-3 text-xs text-fg-secondary">{text.seenHint}</p>
         {seen && seen.length > 0 ? (
@@ -127,6 +179,18 @@ function SeenRow({ download }: { download: SeenDownload }) {
             {text.adopted}
           </span>
         )}
+        {verdict.kind === "duplicate" && (
+          <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-warning">
+            <History size={14} />
+            {text.duplicate}
+          </span>
+        )}
+        {verdict.kind === "sent" && (
+          <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-accent">
+            <Send size={14} />
+            {text.sent}
+          </span>
+        )}
         {verdict.kind === "wouldTake" && (
           <span className="flex shrink-0 items-center gap-1 text-xs font-medium text-success">
             <Check size={14} />
@@ -142,6 +206,9 @@ function SeenRow({ download }: { download: SeenDownload }) {
         )}
       </div>
       <p className="text-xs text-fg-secondary tabular-nums">{seenDetails(download)}</p>
+      {verdict.kind === "duplicate" && (
+        <p className="text-xs text-fg-muted">{text.downloadedBeforeAt(formatDay(verdict.downloadedAt))}</p>
+      )}
       {verdict.kind === "left" && <p className="text-xs text-fg-muted">{seenReason(verdict.reason)}</p>}
     </li>
   )

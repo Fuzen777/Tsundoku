@@ -711,6 +711,7 @@ mod tests {
                 fanbox: None,
                 links: Vec::new(),
                 trackers: Vec::new(),
+                direct: None,
             },
             approximate_date: None,
             last_download: None,

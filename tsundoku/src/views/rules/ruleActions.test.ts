@@ -39,6 +39,14 @@ describe("describeActions", () => {
     expect(describeActions({ ...newRule(), seed: undefined }, [audioMp3])).toEqual([])
   })
 
+  it("says whether browser downloads are taken or left, nothing when unset", () => {
+    expect(describeActions({ ...newRule(), takeBrowser: true }, [audioMp3])).toEqual(["Takes browser downloads"])
+    expect(describeActions({ ...newRule(), takeBrowser: false }, [audioMp3])).toEqual([
+      "Leaves browser downloads to the browser",
+    ])
+    expect(describeActions({ ...newRule(), takeBrowser: undefined }, [audioMp3])).toEqual([])
+  })
+
   it("says nothing for a rule that only picks a folder", () => {
     expect(describeActions({ ...newRule(), folder: "D:\\Music" }, [audioMp3])).toEqual([])
   })

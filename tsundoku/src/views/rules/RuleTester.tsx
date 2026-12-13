@@ -17,6 +17,7 @@ import {
   useRuleLabel,
   useRulePreset,
   useRuleRightAway,
+  useRuleTakeBrowser,
   useRuleUnpacking,
 } from "../../queries"
 import { strings } from "../../strings"
@@ -107,6 +108,7 @@ function TrialOutcome({ video, ruleId, onChooseRule }: TrialOutcomeProps) {
   const ready = !hasPreset || (presetId !== null && !pickingPreset)
   const { data: destination } = useDownloadDestination(video, presetId, ready, ruleId)
   const { data: rightAway } = useRuleRightAway(video, presetId, ready)
+  const { data: takeBrowser } = useRuleTakeBrowser(video, presetId, ready)
   const { data: unpacking } = useRuleUnpacking(video, presetId, ready, ruleId)
   const ruleLabel = useRuleLabel()
   const presetName = presets?.presets.find((preset) => preset.id === presetId)?.name
@@ -168,6 +170,16 @@ function TrialOutcome({ video, ruleId, onChooseRule }: TrialOutcomeProps) {
             </span>
           ) : (
             <span className="text-fg-secondary">{text.asSettingsSay}</span>
+          )}
+        </Row>
+        <Row label={text.browserDownloads}>
+          {takeBrowser ? (
+            <span className="flex items-center gap-1.5 text-fg-secondary">
+              {takeBrowser.takeBrowser ? text.takeInBrowser : text.leaveInBrowser}
+              {ruleLink(takeBrowser.rule)}
+            </span>
+          ) : (
+            <span className="text-fg-secondary">{text.asBrowserSettingsSay}</span>
           )}
         </Row>
         <Row label={text.archives}>

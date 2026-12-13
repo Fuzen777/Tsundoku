@@ -23,7 +23,7 @@ impl QueueStore {
         let mut statement = connection
             .prepare(
                 "SELECT id, video, preset, folder, state, overwrite, added_at, result, error, folder_chosen, file_name,
-                    rule, password, source, folder_from, direct
+                    rule, password, source, folder_from, direct, previous_download
                 FROM queue_items ORDER BY position, id",
             )
             .map_err(storage_error)?;
@@ -46,6 +46,7 @@ impl QueueStore {
                     row.get::<_, Option<String>>(13)?,
                     row.get::<_, Option<String>>(14)?,
                     row.get::<_, Option<String>>(15)?,
+                    row.get::<_, Option<String>>(16)?,
                 ))
             })
             .map_err(storage_error)?;
@@ -69,6 +70,7 @@ impl QueueStore {
                 source,
                 folder_from,
                 direct,
+                previous_download,
             ) = row.map_err(storage_error)?;
             // An item that can't be read (from a newer version, say) is skipped rather than blocking the queue.
             let (Ok(video), Ok(preset), Some(state)) = (
@@ -103,6 +105,8 @@ impl QueueStore {
                 password: password.and_then(Password::new),
                 archive_password: None,
                 direct: direct.and_then(|json| serde_json::from_str(&json).ok()),
+                previous_download: previous_download
+                    .and_then(|json| serde_json::from_str(&json).ok()),
             });
         }
         Ok(items)
@@ -125,8 +129,8 @@ impl QueueStore {
             .query_row(
                 "INSERT INTO queue_items
                     (id, video, preset, folder, state, overwrite, added_at, result, error, position, folder_chosen,
-                    file_name, rule, password, source, folder_from, direct)
-                VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) RETURNING id",
+                    file_name, rule, password, source, folder_from, direct, previous_download)
+                VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) RETURNING id",
                 params![
                     to_json(&item.video),
                     to_json(&item.preset),
@@ -145,6 +149,7 @@ impl QueueStore {
                     item.source.as_ref().map(to_json),
                     item.folder_from.as_ref().map(to_json),
                     item.direct.as_ref().map(to_json),
+                    item.previous_download.as_ref().map(to_json),
                 ],
                 |row| row.get(0),
             )
@@ -156,7 +161,7 @@ impl QueueStore {
         let connection = self.database.lock();
         connection
             .execute(
-                "UPDATE queue_items SET state = ?2, result = ?3, error = ?4, video = ?5 WHERE id = ?1",
+                "UPDATE queue_items SET state = ?2, result = ?3, error = ?4, video = ?5, previous_download = ?6 WHERE id = ?1",
                 params![
                     item.id,
                     state_name(item.state),
@@ -164,6 +169,7 @@ impl QueueStore {
                     item.error.as_ref().map(to_json),
                     // A link read through the check window takes its file's name once downloaded.
                     to_json(&item.video),
+                    item.previous_download.as_ref().map(to_json),
                 ],
             )
             .map_err(storage_error)?;

@@ -3,4 +3,4 @@
 /**
  * Where the helper's registration stands, for Settings → Browser.
  */
-export type HelperRegistration = { "kind": "registered" } | { "kind": "failed", error: string, } | { "kind": "unsupported" };
+export type HelperRegistration = { "kind": "registered" } | { "kind": "missing" } | { "kind": "otherCopy", path: string, } | { "kind": "failed", error: string, } | { "kind": "unsupported" };

@@ -104,6 +104,13 @@ pub fn remember_sizes(video: &VideoInfo, sizes: FormatSizes) {
 /// folder that leaves some out), a video by yt-dlp's estimate when its link was read since the app started. `None` when
 /// it isn't known, such as for a post.
 pub fn expected_bytes(video: &VideoInfo, preset: Option<&Preset>) -> Option<u64> {
+    if video
+        .direct
+        .as_ref()
+        .is_some_and(|direct| direct.size_unknown)
+    {
+        return None;
+    }
     if let Some(files) = video.picked_contents() {
         return Some(files.bytes);
     }
@@ -324,6 +331,7 @@ mod tests {
             fanbox: None,
             links: Vec::new(),
             trackers: Vec::new(),
+            direct: None,
         }
     }
 

@@ -324,6 +324,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         Arc::clone(&settings),
         Arc::clone(&queue),
         Arc::clone(&torrents),
+        Arc::clone(&history),
     );
     // Links copied in other apps, while Settings → Adding Links has the watcher on: magnet links go to the torrents.
     #[cfg(windows)]
@@ -506,6 +507,8 @@ pub fn run() {
             open_data_folder,
             open_download_folder,
             browser::browser_status,
+            browser::repair_browser_connection,
+            browser::clear_browser_seen,
             browser::set_browser_options,
             browser::browser_seen,
             browser::show_browser_extension,
@@ -579,6 +582,7 @@ pub fn run() {
             downloads::download_destination,
             downloads::rule_preset,
             downloads::rule_download_right_away,
+            downloads::rule_take_browser,
             downloads::rule_unpacking,
             downloads::rule_suggestions,
             downloads::queue_items,

@@ -47,6 +47,7 @@ const DOWNLOAD_TYPES = new Set([
 
 let enabled = null
 let take = null
+let hold = null
 let port = null
 /** Tsundoku's greeting: its version, the shipped extension version, and whether Take is enabled. */
 let app = null
@@ -64,7 +65,12 @@ const sent = new Map()
 const sentByAddress = new Map()
 /** Offers caught at their headers recently (`url -> { id, at }`), so `downloads.onCreated` for the same navigation isn't offered twice. */
 const RECENT_HEADER_MS = 15_000
+const RECENT_BYPASSED_MS = 15_000
+const CLICK_MODIFIER_MS = 5_000
 const recentHeaders = new Map()
+const recentBypassed = new Map()
+/** Recent Alt+click / Shift+Alt+click events reported by `page.js`: { tabId, href, page, modifier, at }. */
+let clickModifiers = []
 /** Active browser downloads mapped to their offer IDs (`downloadId -> offerId`). */
 const offerByDownloadId = new Map()
 /** The sites a download was offered from: the only ones Tsundoku is given cookies for. */
@@ -121,6 +127,14 @@ async function currentTake() {
   return take
 }
 
+async function currentHold() {
+  if (hold === null) {
+    const stored = await browser.storage.local.get(['lastHold', 'lastTake'])
+    hold ??= typeof stored.lastHold === 'boolean' ? stored.lastHold : stored.lastTake !== false
+  }
+  return hold
+}
+
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.enabled && typeof changes.enabled.newValue === 'boolean') {
     enabled = changes.enabled.newValue
@@ -128,6 +142,9 @@ browser.storage.onChanged.addListener((changes, area) => {
   }
   if (area === 'local' && changes.lastTake && typeof changes.lastTake.newValue === 'boolean') {
     take = changes.lastTake.newValue
+  }
+  if (area === 'local' && changes.lastHold && typeof changes.lastHold.newValue === 'boolean') {
+    hold = changes.lastHold.newValue
   }
 })
 
@@ -154,6 +171,135 @@ function rememberHost(address) {
     // Not an address Tsundoku would ask anyway.
   }
 }
+
+function pruneModifiers(now = Date.now()) {
+  clickModifiers = clickModifiers.filter((entry) => now - entry.at < CLICK_MODIFIER_MS)
+}
+
+function recordClickModifier(tabId, message) {
+  if (message.modifier !== 'bypass' && message.modifier !== 'skipDuplicate') return
+  const now = Date.now()
+  pruneModifiers(now)
+  clickModifiers.push({
+    tabId: typeof tabId === 'number' ? tabId : -1,
+    href: typeof message.href === 'string' && message.href ? message.href : null,
+    page: typeof message.page === 'string' && message.page ? message.page : null,
+    modifier: message.modifier,
+    at: now,
+  })
+  if (clickModifiers.length > KEPT_RECORDS) clickModifiers.shift()
+}
+
+function consumeClickModifier({ tabId, urls, pages }) {
+  pruneModifiers()
+  const urlList = urls.filter(Boolean)
+  const pageList = pages.filter(Boolean)
+  for (let index = clickModifiers.length - 1; index >= 0; index -= 1) {
+    const entry = clickModifiers[index]
+    const matches =
+      (entry.href && urlList.includes(entry.href)) ||
+      (entry.page && pageList.includes(entry.page)) ||
+      (tabId >= 0 && entry.tabId === tabId)
+    if (matches) {
+      clickModifiers.splice(index, 1)
+      return entry.modifier
+    }
+  }
+  return null
+}
+
+function pruneBypassed(now = Date.now()) {
+  for (const [address, at] of recentBypassed) {
+    if (now - at >= RECENT_BYPASSED_MS) recentBypassed.delete(address)
+  }
+  trim(recentBypassed, KEPT_REQUESTS)
+}
+
+function markBypassed(urls) {
+  const now = Date.now()
+  pruneBypassed(now)
+  for (const address of urls) {
+    if (!address) continue
+    recentBypassed.delete(address)
+    recentBypassed.set(address, now)
+  }
+  trim(recentBypassed, KEPT_REQUESTS)
+}
+
+function isRecentBypassed(urls) {
+  pruneBypassed()
+  return urls.some((address) => address && recentBypassed.has(address))
+}
+
+async function notifyBypassed({ url, name, page, mime, size }) {
+  const id = `b${Date.now().toString(36)}-${nextOffer}`
+  nextOffer += 1
+  record('bypassed', { name })
+  if (await reach()) {
+    tell('event', {
+      name: 'bypassed',
+      data: { id, url, name, page: page ?? null, mime: mime ?? '', size: size ?? null },
+    })
+  }
+}
+
+/** Answers Tsundoku with a link sent from context menu or popup. */
+async function sendLink(address, page) {
+  if (!/^(https?|magnet):/i.test(address)) {
+    return { ok: false, error: "This page can't be sent to Tsundoku." }
+  }
+  const reply = await ask('sendLink', { url: address, page: page ?? null }, 10_000)
+  const outcome = reply?.outcome ?? null
+  if (outcome === 'torrents' || outcome === 'pending') {
+    const name = /^magnet:/i.test(address) ? magnetDisplayName(address) : lastPart(address)
+    record('sent', { name, outcome })
+  }
+  return {
+    ok: Boolean(reply && !reply.error),
+    outcome,
+    error: reply?.error ?? (reply ? null : "Tsundoku didn't answer."),
+  }
+}
+
+async function registerMenus() {
+  if (!browser.contextMenus) return
+  try {
+    await browser.contextMenus.removeAll()
+    browser.contextMenus.create({
+      id: 'tsundoku-send-link',
+      title: 'Send Link to Tsundoku',
+      contexts: ['link'],
+    })
+    browser.contextMenus.create({
+      id: 'tsundoku-send-media',
+      title: 'Send Media to Tsundoku',
+      contexts: ['image', 'video', 'audio'],
+    })
+    browser.contextMenus.create({
+      id: 'tsundoku-send-page',
+      title: 'Send Page to Tsundoku',
+      contexts: ['page'],
+    })
+  } catch {
+    // Context menus may be restricted in an older engine.
+  }
+}
+
+void registerMenus()
+browser.runtime.onInstalled?.addListener(() => {
+  void registerMenus()
+})
+browser.contextMenus?.onClicked.addListener((info, tab) => {
+  if (tab?.incognito) return
+  const target =
+    info.menuItemId === 'tsundoku-send-link'
+      ? info.linkUrl
+      : info.menuItemId === 'tsundoku-send-media'
+        ? info.srcUrl
+        : info.pageUrl || tab?.url
+  if (!target || !/^(https?|magnet):/i.test(target)) return
+  void sendLink(target, info.pageUrl || tab?.url || null)
+})
 
 function trim(map, most) {
   while (map.size > most) map.delete(map.keys().next().value)
@@ -196,7 +342,8 @@ async function greet(opened) {
     app = answer
     appError = null
     take = answer.take === true
-    void browser.storage.local.set({ lastTake: take }).catch(() => null)
+    hold = typeof answer.hold === 'boolean' ? answer.hold : take
+    void browser.storage.local.set({ lastTake: take, lastHold: hold }).catch(() => null)
   } else if (answer?.error === 'noApp') {
     appError = "Tsundoku isn't running and couldn't be started"
   } else {
@@ -275,7 +422,8 @@ function fromApp(opened, message) {
   }
   if (message.type === 'config' && typeof message.take === 'boolean') {
     take = message.take
-    void browser.storage.local.set({ lastTake: take }).catch(() => null)
+    hold = typeof message.hold === 'boolean' ? message.hold : take
+    void browser.storage.local.set({ lastTake: take, lastHold: hold }).catch(() => null)
     return
   }
   if (message.type === 'eraseDownload' && typeof message.downloadId === 'number') {
@@ -454,6 +602,7 @@ async function settleTake(offer, holdMs, cancelBrowsers) {
     name: offer.name,
     answered,
     taken: cancelled,
+    duplicate: verdict?.duplicate === true,
     match: answered ? verdict.match === true : null,
     reason,
     ms,
@@ -508,7 +657,7 @@ function takeRecentHeaderOffer(url) {
   return entry.id
 }
 
-function offerAtHeaders(details, found) {
+function offerAtHeaders(details, found, skipDuplicate = false) {
   const request = sent.get(details.requestId)
   const offer = newOffer({
     via: 'headers',
@@ -521,6 +670,7 @@ function offerAtHeaders(details, found) {
     page: details.originUrl ?? null,
     storeId: details.cookieStoreId ?? null,
     frame: details.type,
+    skipDuplicate,
     headers: request?.headers ?? [],
   })
   const now = Date.now()
@@ -533,7 +683,7 @@ function offerAtHeaders(details, found) {
 
 async function handleHeaders(details, offer) {
   if (!(await isEnabled())) return {}
-  if (!(await currentTake())) {
+  if (!(await currentHold())) {
     void settleLook(offer)
     return {}
   }
@@ -560,47 +710,92 @@ function magnetDisplayName(magnetUrl) {
   return 'Magnet Link'
 }
 
-async function handleMagnet(magnetUrl, page) {
-  if (!(await isEnabled()) || !(await currentTake())) return false
+async function handleMagnet(magnetUrl, page, skipDuplicate = false) {
+  if (!(await isEnabled()) || !(await currentHold())) return false
   const started = performance.now()
-  const reply = await ask('magnet', { url: magnetUrl, page: page ?? null }, HOLD_MS)
+  const reply = await ask(
+    'magnet',
+    { url: magnetUrl, page: page ?? null, skipDuplicate: Boolean(skipDuplicate) },
+    HOLD_MS,
+  )
   const ms = Math.round(performance.now() - started)
   const handled = reply?.handled === true
   record('decision', {
     name: magnetDisplayName(magnetUrl),
     answered: reply !== null && !reply.error,
     taken: handled,
+    duplicate: false,
     match: handled,
-    reason: handled ? 'the file' : reply?.error === 'noApp' ? "Tsundoku isn't running" : 'left to the browser',
+    reason: handled
+      ? 'the file'
+      : reply?.error === 'noApp'
+        ? "Tsundoku isn't running"
+        : (reply?.reason ?? 'left to the browser'),
     ms,
     late: ms > HOLD_MS,
   })
   return handled
 }
 
-async function handleMagnetRedirect(details, magnetUrl) {
-  const handled = await handleMagnet(magnetUrl, details.originUrl ?? null)
+async function handleMagnetRedirect(details, magnetUrl, skipDuplicate = false) {
+  const handled = await handleMagnet(magnetUrl, details.originUrl ?? null, skipDuplicate)
   if (!handled) return {}
   closeIfLeftBlank(details)
   return { cancel: true }
 }
 
-// Blocking so Take mode can hold headers, and Look mode captures offers before Firefox forgets small requests.
+// Blocking so Take/Rules mode can hold headers, and Look mode captures offers before Firefox forgets small requests.
 browser.webRequest.onHeadersReceived.addListener(
   (details) => {
+    const request = sent.get(details.requestId)
+    const candidateUrls = [details.url, request?.firstUrl]
     const magnetUrl = magnetLocationIn(details)
     if (magnetUrl && !details.incognito && enabled !== false) {
-      if (enabled === true && take === false) return
-      return handleMagnetRedirect(details, magnetUrl)
+      if (isRecentBypassed(candidateUrls)) return
+      const modifier = consumeClickModifier({
+        tabId: details.tabId,
+        urls: candidateUrls,
+        pages: [details.originUrl, request?.page],
+      })
+      if (modifier === 'bypass') {
+        markBypassed(candidateUrls)
+        void notifyBypassed({
+          url: magnetUrl,
+          name: magnetDisplayName(magnetUrl),
+          page: details.originUrl ?? null,
+          mime: '',
+          size: null,
+        })
+        return
+      }
+      if (enabled === true && hold === false) return
+      return handleMagnetRedirect(details, magnetUrl, modifier === 'skipDuplicate')
     }
     const found = downloadIn(details)
     if (!found || details.incognito || enabled === false) return
+    if (isRecentBypassed(candidateUrls)) return
+    const modifier = consumeClickModifier({
+      tabId: details.tabId,
+      urls: candidateUrls,
+      pages: [details.originUrl, request?.page],
+    })
+    if (modifier === 'bypass') {
+      markBypassed(candidateUrls)
+      void notifyBypassed({
+        url: details.url,
+        name: found.name,
+        page: details.originUrl ?? null,
+        mime: found.kind,
+        size: found.size,
+      })
+      return
+    }
     if (details.method !== 'GET') {
       void isEnabled().then((on) => on && notOffered(details.url, found.name, details.method))
       return
     }
-    const offer = offerAtHeaders(details, found)
-    if (enabled === true && take === false) {
+    const offer = offerAtHeaders(details, found, modifier === 'skipDuplicate')
+    if (enabled === true && hold === false) {
       void settleLook(offer)
       return
     }
@@ -637,6 +832,7 @@ async function cancelBrowserDownload(id) {
 
 async function created(item) {
   if (item.incognito || !/^https?:/i.test(item.url)) return
+  if (isRecentBypassed([item.url])) return
   const headerOfferId = takeRecentHeaderOffer(item.url)
   if (headerOfferId) {
     offerByDownloadId.set(item.id, headerOfferId)
@@ -649,6 +845,19 @@ async function created(item) {
   const known = sentByAddress.get(item.url)
   const request = known && Date.now() - known.at < REQUEST_AGE_MS ? known : null
   const name = fileName(item.filename)
+  const size = item.totalBytes > 0 ? item.totalBytes : null
+  const mime = item.mime ?? ''
+  const page = item.referrer || request?.page || null
+  const modifier = consumeClickModifier({
+    tabId: -1,
+    urls: [item.url],
+    pages: [page],
+  })
+  if (modifier === 'bypass') {
+    markBypassed([item.url])
+    void notifyBypassed({ url: item.url, name, page, mime, size })
+    return
+  }
   if (request && request.method !== 'GET') {
     void notOffered(item.url, name, request.method)
     return
@@ -658,19 +867,20 @@ async function created(item) {
     url: item.url,
     firstUrl: item.url,
     name,
-    size: item.totalBytes > 0 ? item.totalBytes : null,
-    kind: item.mime ?? '',
+    size,
+    kind: mime,
     why: 'started',
-    page: item.referrer || request?.page || null,
+    page,
     storeId: item.cookieStoreId ?? request?.storeId ?? null,
     frame: request?.type ?? null,
     path: item.filename || null,
     downloadId: item.id,
+    skipDuplicate: modifier === 'skipDuplicate',
     headers: request?.headers ?? [],
   })
   offerByDownloadId.set(item.id, offer.id)
   trim(offerByDownloadId, KEPT_REQUESTS)
-  if (await currentTake()) {
+  if (await currentHold()) {
     await settleTake(offer, ANSWER_MS, () => cancelBrowserDownload(item.id))
   } else {
     await settleLook(offer)
@@ -700,20 +910,50 @@ async function changed(delta) {
 browser.downloads.onCreated.addListener((item) => void created(item))
 browser.downloads.onChanged.addListener((delta) => void changed(delta))
 
-// Messages from popup and `magnet.js` content script ------------------------------------------------------------------
+// Messages from popup and `page.js` content script --------------------------------------------------------------------
 
-browser.runtime.onMessage.addListener((message) => {
+browser.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type === 'clickModifier') {
+    recordClickModifier(sender?.tab?.id ?? -1, message)
+    return undefined
+  }
+  if (message?.type === 'magnetBypassed' && typeof message.url === 'string') {
+    void notifyBypassed({
+      url: message.url,
+      name: magnetDisplayName(message.url),
+      page: message.page ?? null,
+      mime: '',
+      size: null,
+    })
+    return undefined
+  }
   if (message?.type === 'magnet' && typeof message.url === 'string') {
-    return handleMagnet(message.url, message.page ?? null).then((handled) => ({ handled }))
+    return handleMagnet(message.url, message.page ?? null, message.skipDuplicate === true).then(
+      (handled) => ({ handled }),
+    )
+  }
+  if (message?.type === 'sendPage') {
+    return (async () => {
+      const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
+      if (!tab || tab.incognito || !/^https?:/i.test(tab.url ?? '')) {
+        return { ok: false, error: "This page can't be sent to Tsundoku." }
+      }
+      return sendLink(tab.url, tab.url)
+    })()
   }
   if (message?.type !== 'state') return undefined
   return (async () => {
     const on = await isEnabled()
     const reached = await reach()
     const taking = await currentTake()
+    const holding = await currentHold()
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true }).catch(() => [])
+    const canSendPage = Boolean(tab && !tab.incognito && /^https?:/i.test(tab.url ?? ''))
     return {
       enabled: on,
       take: taking,
+      hold: holding,
+      canSendPage,
       app: reached,
       appError,
       version: browser.runtime.getManifest().version,

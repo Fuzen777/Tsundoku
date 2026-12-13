@@ -362,6 +362,7 @@ impl Share {
             fanbox: None,
             links: Vec::new(),
             trackers: Vec::new(),
+            direct: None,
         }
     }
 }

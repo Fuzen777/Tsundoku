@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.112 · 2026-12-12
+
+### Added
+
+- **Browser Hand-Over Rules Integration & Starter Rule (TSUN-028 Steps 3–4)**: **Source: Browser** and **Page** (the referring web page) rule conditions, plus per-rule **Take Browser Downloads** / **Leave to Browser** overrides that override Settings → Browser in both directions (while the extension popup's **Off** switch remains a full pause). Ships a disabled **Small Browser Downloads** starter rule (`Source is Browser AND Size is under 5 MB → Leave to Browser`) on fresh installs and once on upgrade.
+- **Downloaded Before Protection for Browser Downloads**: repeat regular browser downloads cancel the browser copy and insert a paused **Downloads** entry carrying **Already Downloaded** (**Open File**, **Show in Folder**, **Download Again**, **Cancel**), fire an **Already Downloaded** Windows notification while unfocused, record **Downloaded Before** in **Seen in the Browser**, and are skipped by **Resume All** until explicitly started with **Download Again**.
+- **Click Modifiers, Extension 0.3.0 Send Link & Settings → Browser Polish**: `Alt+click` leaves a download to the browser (**Left to the Browser** — Bypassed, with Windows `AltGr` guard) and `Shift+Alt+click` skips the duplicate check to download again; extension `0.3.0` (`page.js`, replacing `magnet.js`) adds **Send Link to Tsundoku**, **Send Media to Tsundoku**, and **Send Page to Tsundoku** context menus plus a **Send This Page** button in the extension popup; and Settings → Browser adds live connection state inspection (**Other Copy** / **Missing**), **Repair Connection**, and **Clear** on **Seen in the Browser**.
+- **Direct HTTP File Links from Unknown Sites**: pasting or dropping a direct HTTP(S) file link from an unsupported host (including upgrading `yt-dlp` `generic` non-media and `gallery-dl` `directlink` matches) now probes response headers, previews the file's name and size, and streams directly into Downloads with speed limits, `Range` resume, Rules routing, and archive unpacking while keeping passive clipboard watching strict.
+- **App-Level Browser E2E Test Suite (`Scripts\Test-Browser.cmd`)**: replaced the standalone `browser-prototype` and `Scripts\Browser-Prototype.cmd` with a pure-Node end-to-end suite (`Scripts\browser-test\`) against the real app binary and isolated Zen profiles.
+
 ## 0.2.111 · 2026-12-12
 
 ### Added

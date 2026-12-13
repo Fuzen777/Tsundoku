@@ -74,4 +74,10 @@ unpack: RuleUnpacking | null,
  * from: the torrent ends once its files are there, rather than seed from files about to go. Missing in rules saved
  * before 0.2.74, and left out of the JSON while `None`.
  */
-seed?: boolean, };
+seed?: boolean, 
+/**
+ * Whether matching browser downloads are taken into Tsundoku (`Some(true)`), left to the browser (`Some(false)`),
+ * or follow Settings → Browser → Take Browser Downloads (`None`). Only automatic rules set this. Missing in rules
+ * saved before 0.2.112, and left out of the JSON while `None`.
+ */
+takeBrowser?: boolean, };

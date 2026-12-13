@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-query"
 import {
   checkForAppUpdate,
+  clearBrowserSeen,
   detectTools,
   dismissWhatsNew,
   getAddingOptions,
@@ -63,6 +64,7 @@ import {
   getWatchedSources,
   getWatchedPictureChoices,
   getRuleRightAway,
+  getRuleTakeBrowser,
   getRuleUnpacking,
   getToolDownloads,
   getToolsNeedSetup,
@@ -70,6 +72,7 @@ import {
   getWhatsNew,
   getLibtorrentRelease,
   queryKeys,
+  repairBrowserConnection,
   saveAddingOptions,
   saveAppearanceOptions,
   saveBackgroundOptions,
@@ -108,6 +111,7 @@ import type { PickerLayouts } from "./bindings/PickerLayouts"
 import type { Preset } from "./bindings/Preset"
 import type { PresetsOverview } from "./bindings/PresetsOverview"
 import type { RulePreset } from "./bindings/RulePreset"
+import type { SeenDownload } from "./bindings/SeenDownload"
 import type { ToolCaches } from "./bindings/ToolCaches"
 import type { ToolStatus } from "./bindings/ToolStatus"
 import type { ToolsOverview } from "./bindings/ToolsOverview"
@@ -326,6 +330,15 @@ export function useRuleRightAway(video: VideoInfo | null, presetId: string | nul
   return useQuery({
     queryKey: [...queryKeys.ruleRightAway, video?.site, video?.videoId, presetId],
     queryFn: () => (video ? getRuleRightAway(video, presetId) : null),
+    enabled: enabled && video !== null,
+  })
+}
+
+/** Whether a rule overrides Settings → Browser → Take Browser Downloads, and which rule: null when Settings decides. */
+export function useRuleTakeBrowser(video: VideoInfo | null, presetId: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.ruleTakeBrowser, video?.site, video?.videoId, presetId],
+    queryFn: () => (video ? getRuleTakeBrowser(video, presetId) : null),
     enabled: enabled && video !== null,
   })
 }
@@ -761,6 +774,44 @@ export function useSaveBrowserOptions() {
 /** What the browser showed Tsundoku, newest first; the app's event keeps it current (main.tsx). */
 export function useBrowserSeen() {
   return useQuery({ queryKey: queryKeys.browserSeen, queryFn: getBrowserSeen, staleTime: Infinity })
+}
+
+/** Repairs the browser native messaging host registration and re-packs the extension. */
+export function useRepairBrowserConnection() {
+  const queryClient = useQueryClient()
+  const [repairing, setRepairing] = useState(false)
+  const [error, setError] = useState<ErrorDescription | null>(null)
+  const repair = async () => {
+    setError(null)
+    setRepairing(true)
+    try {
+      const status = await repairBrowserConnection()
+      queryClient.setQueryData(queryKeys.browserStatus, status)
+      return status
+    } catch (caught) {
+      setError(describeDownloadError(caught))
+      return null
+    } finally {
+      setRepairing(false)
+    }
+  }
+  return { repair, repairing, error }
+}
+
+/** Clears the in-memory Seen in the Browser list. */
+export function useClearBrowserSeen() {
+  const queryClient = useQueryClient()
+  const [clearing, setClearing] = useState(false)
+  const clear = async () => {
+    setClearing(true)
+    try {
+      await clearBrowserSeen()
+      queryClient.setQueryData<SeenDownload[]>(queryKeys.browserSeen, [])
+    } finally {
+      setClearing(false)
+    }
+  }
+  return { clear, clearing }
 }
 
 /** Whether Click'n'Load buttons can send links here; the app's event keeps it current (main.tsx). */

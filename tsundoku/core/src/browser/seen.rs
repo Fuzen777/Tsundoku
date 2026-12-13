@@ -26,6 +26,14 @@ pub enum SeenVerdict {
     Taken,
     /// The browser finished first (race or refusal) and Tsundoku moved and recorded the file.
     Adopted,
+    /// Already downloaded before: browser copy cancelled, row added Paused in Downloads.
+    Duplicate {
+        #[serde(rename = "downloadedAt")]
+        #[ts(type = "number")]
+        downloaded_at: i64,
+    },
+    /// Sent from the extension menu or popup to Pending or Torrents.
+    Sent,
     /// The browser keeps it, and why.
     Left { reason: LeftReason },
 }
@@ -210,7 +218,10 @@ impl SeenList {
         self.change(id, |entry| {
             entry.decided = true;
             entry.shown.answered_in = answered_in;
-            if entry.shown.verdict == SeenVerdict::Adopted {
+            if matches!(
+                entry.shown.verdict,
+                SeenVerdict::Adopted | SeenVerdict::Duplicate { .. } | SeenVerdict::Sent
+            ) {
                 return;
             }
             if taken {
@@ -239,6 +250,94 @@ impl SeenList {
             entry.decided = true;
             entry.shown.verdict = SeenVerdict::Adopted;
         })
+    }
+
+    /// Notes that Tsundoku caught a duplicate download already in History, cancelling the browser's copy and leaving
+    /// it Paused in Downloads.
+    pub fn duplicate(
+        &self,
+        offer: &Offer,
+        size: Option<u64>,
+        downloaded_at: i64,
+        at: i64,
+    ) -> SeenDownload {
+        self.add_with_decided(
+            SeenDownload {
+                id: offer.id.clone(),
+                at,
+                via: Some(offer.via),
+                site: offer.site(),
+                name: offer.name.clone(),
+                size: size.or(offer.size),
+                kind: offer.kind.clone(),
+                redirected: offer.redirected(),
+                verdict: SeenVerdict::Duplicate { downloaded_at },
+                answered_in: Some(0),
+                browser: None,
+            },
+            true,
+        )
+    }
+
+    /// Notes a link sent straight to Pending or Torrents via the extension context menu or popup.
+    pub fn sent_link(&self, id: String, url: &str, name: String, at: i64) -> SeenDownload {
+        self.add_with_decided(
+            SeenDownload {
+                id,
+                at,
+                via: None,
+                site: host_of(url).unwrap_or_default(),
+                name,
+                size: None,
+                kind: String::new(),
+                redirected: false,
+                verdict: SeenVerdict::Sent,
+                answered_in: Some(0),
+                browser: None,
+            },
+            true,
+        )
+    }
+
+    /// Notes a download left to the browser by `Alt+click`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn bypassed(
+        &self,
+        id: String,
+        url: &str,
+        page: Option<&str>,
+        name: String,
+        size: Option<u64>,
+        kind: String,
+        at: i64,
+    ) -> SeenDownload {
+        let site = page
+            .and_then(host_of)
+            .or_else(|| host_of(url))
+            .unwrap_or_default();
+        self.add_with_decided(
+            SeenDownload {
+                id,
+                at,
+                via: None,
+                site,
+                name,
+                size,
+                kind,
+                redirected: false,
+                verdict: SeenVerdict::Left {
+                    reason: LeftReason::Bypassed,
+                },
+                answered_in: Some(0),
+                browser: None,
+            },
+            true,
+        )
+    }
+
+    /// Clears the in-memory list of downloads seen from the browser.
+    pub fn clear(&self) {
+        self.lock().clear();
     }
 
     /// Notes what the browser did with it.
@@ -304,6 +403,7 @@ mod tests {
             store_id: None,
             path: None,
             download_id: None,
+            skip_duplicate: false,
             headers: vec![SentHeader {
                 name: "Cookie".to_owned(),
                 value: "secret".to_owned(),
@@ -429,5 +529,25 @@ mod tests {
         );
         assert_eq!(form.site, "example.org");
         assert_eq!(form.via, None);
+
+        let dup = seen.duplicate(&offer("d1"), Some(256), 555, 11_000);
+        assert_eq!(dup.verdict, SeenVerdict::Duplicate { downloaded_at: 555 });
+        assert_eq!(dup.size, Some(256));
+        assert_eq!(
+            seen.decided("d1", Some(10), 3000, true).unwrap().verdict,
+            SeenVerdict::Duplicate { downloaded_at: 555 },
+            "decided preserves Duplicate"
+        );
+
+        let sent = seen.sent_link(
+            "s1".to_owned(),
+            "https://www.example.com/watch",
+            "watch".to_owned(),
+            12_000,
+        );
+        assert_eq!(sent.verdict, SeenVerdict::Sent);
+
+        seen.clear();
+        assert!(seen.list().is_empty());
     }
 }

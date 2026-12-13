@@ -624,6 +624,7 @@ fn video_of(found: &PostMessages, link: &str) -> Result<VideoInfo, PreviewError>
         fanbox: None,
         links: Vec::new(),
         trackers: Vec::new(),
+        direct: None,
     })
 }
 

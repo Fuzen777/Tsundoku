@@ -90,7 +90,7 @@ Gaps between the app and the workspace's shared `Coding/DESIGN.md` (written 2026
 
 #### Not Now
 
-- [ ] **Browser extension.** A toolbar button and a right-click Send Link to Tsundoku entry for a link on the page, through the same `tsundoku://add?url=…` links as the bookmark. Zen runs an unsigned one, installed to stay once `xpinstall.signatures.required` is off or as a temporary add-on, so signing only matters for sharing it. A prototype that goes further and takes the browser's downloads over is in `tsundoku/browser-prototype` (AGENTS.md → Browser Interception).
+- [x] **Browser extension.** `tsundoku/browser-extension` (`0.3.0`, shipped inside the app as `.xpi`) handles browser download Look/Take/Adopt, `.torrent`/`magnet:` hand-off, Rules integration, `Downloaded Before` duplicate pausing, `Alt+click` / `Shift+Alt+click`, right-click **Send Link / Media / Page to Tsundoku**, and popup **Send This Page**; only AMO signing/distribution remains if shared publicly later.
 
 ---
 

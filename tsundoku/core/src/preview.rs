@@ -2,10 +2,12 @@
 //! hosts Tsundoku reads itself, listing.rs for a channel, playlist or account) and when it was last downloaded
 //! (history.rs).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use reqwest::StatusCode;
+use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE, LOCATION};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -20,7 +22,9 @@ use crate::hosts::{self, Host};
 use crate::listing::saved::{self, PendingListings, SavedPendingListing, SavedTicks};
 use crate::listing::skipped::SkippedItems;
 use crate::listing::{self, Found, Listing, ListingMore, MoreItems, MoreRead};
-use crate::metadata::{self, FetchTools, Fetched, PreviewError, VideoInfo};
+use crate::metadata::{
+    self, DirectDetails, FetchTools, Fetched, FileContents, PreviewError, VideoInfo,
+};
 use crate::mirrors;
 use crate::passwords::{self, Password};
 use crate::patreon;
@@ -758,6 +762,20 @@ fn read_with_tools(
             set.gallery_dl.is_some(),
         ),
     };
+    let fetched = if any_page
+        && let Some(skip_media) = match &fetched {
+            Ok(item) => direct_probe_mode(&item.video),
+            Err(error) => is_direct_fallback_error(error, link).then_some(false),
+        }
+        && let Some(video) = try_read_direct_file(link, skip_media, cancel)
+    {
+        Ok(Fetched {
+            video,
+            missing_js_runtime: false,
+        })
+    } else {
+        fetched
+    };
     fetched.map_err(|error| followed.explain(with_sign_in_state(error, cookies_choice, link)))
 }
 
@@ -824,7 +842,180 @@ fn read_for_preview(
             set.gallery_dl.is_some(),
         )
     };
+    let found = if let Some(skip_media) = match &found {
+        Ok(Found::One(item)) => direct_probe_mode(&item.video),
+        Ok(Found::Listing(_)) => None,
+        Err(error) => is_direct_fallback_error(error, link).then_some(false),
+    } && let Some(video) = try_read_direct_file(link, skip_media, cancel)
+    {
+        Ok(Found::One(Fetched {
+            video,
+            missing_js_runtime: false,
+        }))
+    } else {
+        found
+    };
     found.map_err(|error| followed.explain(with_sign_in_state(error, cookies_choice, link)))
+}
+
+/// Returns `Some(skip_media)` when a tool result came from an unspecific direct extractor that should be upgraded
+/// into a direct HTTP file if probing confirms one (`skip_media` keeps video/audio links on `yt-dlp`).
+fn direct_probe_mode(video: &VideoInfo) -> Option<bool> {
+    if video.site.eq_ignore_ascii_case("directlink") {
+        Some(false)
+    } else if video.site.eq_ignore_ascii_case("generic")
+        && video.best_height.is_none()
+        && video.duration_seconds.is_none()
+    {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+fn is_direct_fallback_error(error: &PreviewError, _link: &str) -> bool {
+    matches!(
+        error,
+        PreviewError::UnsupportedSite | PreviewError::NoVideo { .. } | PreviewError::ImagesNotSetUp
+    )
+}
+
+fn is_web_or_text_type(media_type: &str) -> bool {
+    media_type.starts_with("text/")
+        || matches!(
+            media_type,
+            "application/json"
+                | "application/xml"
+                | "application/javascript"
+                | "application/xhtml+xml"
+                | "application/rss+xml"
+                | "application/atom+xml"
+                | "image/svg+xml"
+        )
+}
+
+fn try_read_direct_file(link: &str, skip_media: bool, cancel: &CancelToken) -> Option<VideoInfo> {
+    if cancel.is_cancelled() {
+        return None;
+    }
+    let mut url = crate::browser::look::web_address(link)?;
+    let client = crate::browser::look::client().ok()?;
+    for hop in 0..=crate::browser::look::REDIRECTS_AT_MOST {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        let response = client
+            .get(url.clone())
+            .timeout(Duration::from_secs(12))
+            .send()
+            .ok()?;
+        if cancel.is_cancelled() {
+            return None;
+        }
+        let status = response.status();
+        if crate::browser::look::is_redirect(status) {
+            let next = response
+                .headers()
+                .get(LOCATION)
+                .and_then(|location| location.to_str().ok())
+                .and_then(|location| url.join(location).ok())
+                .filter(crate::browser::look::is_web);
+            drop(response);
+            let next = next.filter(|_| hop < crate::browser::look::REDIRECTS_AT_MOST)?;
+            url = next;
+            continue;
+        }
+        if status != StatusCode::OK {
+            return None;
+        }
+        let headers = response.headers();
+        let media_type = headers
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| {
+                value
+                    .split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase()
+            })
+            .unwrap_or_default();
+        if media_type == "application/x-bittorrent" {
+            return None;
+        }
+        if skip_media && (media_type.starts_with("video/") || media_type.starts_with("audio/")) {
+            return None;
+        }
+        let attachment = hosts::is_attachment(headers);
+        if !attachment {
+            if crate::downloads::file_answer::is_page(headers) || is_web_or_text_type(&media_type) {
+                return None;
+            }
+            crate::downloads::file_answer::strictly_the_file(status, headers, 0, None).ok()?;
+        }
+        let size = response.content_length().filter(|&bytes| bytes > 0)?;
+        let raw_name = headers
+            .get(CONTENT_DISPOSITION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(hosts::attachment_name)
+            .or_else(|| {
+                let segment = url.path_segments()?.rfind(|seg| !seg.is_empty())?;
+                let decoded = hosts::percent_decode(segment);
+                if !attachment
+                    && Path::new(&decoded)
+                        .extension()
+                        .is_none_or(|ext| ext.is_empty())
+                {
+                    return None;
+                }
+                Some(decoded)
+            })?;
+        let title = hosts::safe_name(&raw_name);
+        if title.is_empty() {
+            return None;
+        }
+        let final_url = url.to_string();
+        let site = url
+            .host_str()
+            .map(|host| host.strip_prefix("www.").unwrap_or(host))
+            .filter(|host| !host.is_empty())
+            .unwrap_or("direct")
+            .to_owned();
+        let video_id = crate::downloads::direct_video_id(&final_url, &title);
+        return Some(VideoInfo {
+            site: site.clone(),
+            site_name: site,
+            video_id,
+            url: final_url,
+            title,
+            uploader: None,
+            account: None,
+            duration_seconds: None,
+            upload_date: None,
+            thumbnail_url: None,
+            best_height: None,
+            post: None,
+            files: Some(FileContents {
+                count: 1,
+                bytes: size,
+            }),
+            post_files: Vec::new(),
+            shared_files: Vec::new(),
+            playlist: None,
+            tags: Vec::new(),
+            pixiv: None,
+            fanbox: None,
+            links: Vec::new(),
+            trackers: Vec::new(),
+            direct: Some(DirectDetails {
+                from_browser: false,
+                page: None,
+                size_unknown: false,
+            }),
+        });
+    }
+    None
 }
 
 /// The address a link is read at: where a short link leads, then the mirror a mirror page names.
@@ -1075,6 +1266,7 @@ mod tests {
             fanbox: None,
             links: Vec::new(),
             trackers: Vec::new(),
+            direct: None,
         }
     }
 
@@ -1385,5 +1577,99 @@ mod tests {
             None,
         );
         assert_eq!(result.unwrap_err(), PreviewError::UnsupportedSite);
+    }
+
+    #[test]
+    fn reads_direct_http_files_and_rejects_pages_torrents_and_errors() {
+        use crate::hosts::test_server::{Reply, TestServer};
+
+        let server = TestServer::start(|request| match request.path.as_str() {
+            "/files/mod-pack.zip" => {
+                Reply::new(200, vec![9u8; 4096]).with("Content-Type", "application/zip")
+            }
+            "/dl/42" => Reply::new(200, vec![5u8; 2048])
+                .with("Content-Type", "application/octet-stream")
+                .with(
+                    "Content-Disposition",
+                    "attachment; filename=\"installer.exe\"",
+                ),
+            "/redirect-me" => Reply::new(302, Vec::new()).with("Location", "/files/mod-pack.zip"),
+            "/page.html" => Reply::new(200, b"<html>hi</html>".to_vec())
+                .with("Content-Type", "text/html; charset=utf-8"),
+            "/sample.torrent" => Reply::new(200, b"d8:announce1:a".to_vec())
+                .with("Content-Type", "application/x-bittorrent"),
+            "/video.mp4" => Reply::new(200, vec![9u8; 2048]).with("Content-Type", "video/mp4"),
+            _ => Reply::new(404, b"missing".to_vec()).with("Content-Type", "text/plain"),
+        });
+
+        let cancel = CancelToken::new();
+        let zip = try_read_direct_file(&server.url("/files/mod-pack.zip"), false, &cancel)
+            .expect("direct zip succeeds");
+        assert_eq!(zip.title, "mod-pack.zip");
+        assert_eq!(zip.files.as_ref().map(|f| f.bytes), Some(4096));
+        assert_eq!(
+            zip.direct,
+            Some(DirectDetails {
+                from_browser: false,
+                page: None,
+                size_unknown: false,
+            })
+        );
+
+        let attached = try_read_direct_file(&server.url("/dl/42"), false, &cancel)
+            .expect("attachment succeeds");
+        assert_eq!(attached.title, "installer.exe");
+        assert_eq!(attached.files.as_ref().map(|f| f.bytes), Some(2048));
+
+        let redirected = try_read_direct_file(&server.url("/redirect-me"), false, &cancel)
+            .expect("redirect to zip succeeds");
+        assert_eq!(redirected.url, server.url("/files/mod-pack.zip"));
+        assert_eq!(redirected.title, "mod-pack.zip");
+
+        assert!(try_read_direct_file(&server.url("/page.html"), false, &cancel).is_none());
+        assert!(try_read_direct_file(&server.url("/sample.torrent"), false, &cancel).is_none());
+        assert!(try_read_direct_file(&server.url("/missing.zip"), false, &cancel).is_none());
+        assert!(try_read_direct_file(&server.url("/video.mp4"), true, &cancel).is_none());
+        assert!(try_read_direct_file(&server.url("/files/mod-pack.zip"), true, &cancel).is_some());
+
+        assert_eq!(
+            direct_probe_mode(&VideoInfo {
+                site: "directlink".to_owned(),
+                ..zip.clone()
+            }),
+            Some(false)
+        );
+        assert_eq!(
+            direct_probe_mode(&VideoInfo {
+                site: "Directlink".to_owned(),
+                ..zip.clone()
+            }),
+            Some(false)
+        );
+        assert_eq!(
+            direct_probe_mode(&VideoInfo {
+                site: "generic".to_owned(),
+                best_height: None,
+                duration_seconds: None,
+                ..zip.clone()
+            }),
+            Some(true)
+        );
+        assert_eq!(
+            direct_probe_mode(&VideoInfo {
+                site: "generic".to_owned(),
+                best_height: Some(1080),
+                duration_seconds: None,
+                ..zip.clone()
+            }),
+            None
+        );
+        assert_eq!(
+            direct_probe_mode(&VideoInfo {
+                site: "youtube".to_owned(),
+                ..zip
+            }),
+            None
+        );
     }
 }

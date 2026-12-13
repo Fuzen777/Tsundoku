@@ -84,6 +84,10 @@ pub enum LeftReason {
     PickedFolder,
     /// The bytes answered for a `.torrent` link did not parse as a valid torrent.
     NotTorrent,
+    /// Left to the browser by a folder rule (`rule` is 1-based).
+    Rule { rule: u32, name: Option<String> },
+    /// User held Alt+click to leave the download to the browser.
+    Bypassed,
 }
 
 /// The body held briefly in Take mode after probing a matching offer.
@@ -356,6 +360,11 @@ pub(crate) fn reason_in_words(reason: &LeftReason) -> String {
         LeftReason::Form { method } => format!("a {method} request"),
         LeftReason::PickedFolder => "you picked a folder for this download".to_owned(),
         LeftReason::NotTorrent => "not a valid torrent".to_owned(),
+        LeftReason::Rule { rule, name } => match name.as_deref().filter(|n| !n.trim().is_empty()) {
+            Some(name) => format!("rule #{rule} ({name})"),
+            None => format!("rule #{rule}"),
+        },
+        LeftReason::Bypassed => "you held Alt+click to leave it to the browser".to_owned(),
     }
 }
 
@@ -384,6 +393,7 @@ mod tests {
             store_id: None,
             path: None,
             download_id: None,
+            skip_duplicate: false,
             headers: [
                 ("User-Agent", "Mozilla/5.0 Firefox/161.0"),
                 ("Accept", "text/html"),

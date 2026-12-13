@@ -525,6 +525,7 @@ function helpTopics(downloadFolder: string): HelpTopic[] {
     { title: text.missingValues, paragraphs: help.missingValues },
     { title: text.startAs, paragraphs: help.startAs },
     { title: text.downloadRightAway, paragraphs: [help.downloadRightAway] },
+    { title: text.takeBrowserDownloads, paragraphs: [help.takeBrowserDownloads] },
     { title: text.unpackArchives, paragraphs: help.unpackArchives },
     { title: text.sections.manual, paragraphs: help.manual },
   ]

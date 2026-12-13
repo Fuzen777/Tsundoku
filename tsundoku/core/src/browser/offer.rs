@@ -67,6 +67,9 @@ pub struct Offer {
     /// The browser's own download ID when caught via `downloads.onCreated`, used to erase adopted files.
     #[serde(default)]
     pub download_id: Option<u64>,
+    /// User held Shift+Alt+click to download again even if Downloaded Before matched.
+    #[serde(default)]
+    pub skip_duplicate: bool,
     /// What the browser sent with it, cookies included.
     #[serde(default)]
     pub headers: Vec<SentHeader>,

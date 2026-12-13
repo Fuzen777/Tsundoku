@@ -326,6 +326,60 @@ pub fn is_sent_link(args: &[String]) -> bool {
     })
 }
 
+/// Adds a link or page sent from the browser extension menu/popup, routing magnets and `.torrent` links to Torrents
+/// and all other web links to Pending.
+pub(crate) fn send_from_extension(
+    app: &AppHandle,
+    url: &str,
+) -> tsundoku_core::browser::SentLinkOutcome {
+    use tsundoku_core::browser::SentLinkOutcome;
+
+    let found = found_links::found_in_copy(url);
+    if !found.magnets.is_empty() {
+        let Some(torrents) = app.try_state::<Arc<Torrents>>() else {
+            return SentLinkOutcome::Nothing;
+        };
+        return match torrents.add_sent(&found.magnets) {
+            Ok(added) if added.added > 0 => SentLinkOutcome::Torrents,
+            Ok(added) if added.already_here > 0 => SentLinkOutcome::AlreadyHere,
+            _ => SentLinkOutcome::Nothing,
+        };
+    }
+    let mut web_links = found.links;
+    if !found.torrent_files.is_empty()
+        && let Some(torrents) = app.try_state::<Arc<Torrents>>()
+        && let Ok(fetched) = torrents.add_sent_web_links(&found.torrent_files)
+    {
+        if fetched.torrents.added > 0 {
+            return SentLinkOutcome::Torrents;
+        }
+        if fetched.torrents.already_here > 0 {
+            return SentLinkOutcome::AlreadyHere;
+        }
+        web_links.extend(fetched.links);
+    }
+    if web_links.is_empty() {
+        return SentLinkOutcome::Nothing;
+    }
+    let Some(pending) = app.try_state::<Arc<PendingLinks>>() else {
+        return SentLinkOutcome::Nothing;
+    };
+    match pending.add_sent(&web_links) {
+        Ok(added) if added.added > 0 => SentLinkOutcome::Pending,
+        Ok(added) if added.already_pending > 0 => SentLinkOutcome::AlreadyHere,
+        _ => SentLinkOutcome::Nothing,
+    }
+}
+
+/// Announces that a browser download matched Downloaded Before and was paused in Downloads, when not in front.
+pub(crate) fn browser_duplicate(app: &AppHandle, name: &str, _downloaded_at: i64) {
+    tell(
+        app,
+        "Already Downloaded",
+        &format!("{name} was downloaded before — paused in Downloads."),
+    );
+}
+
 fn add_sent_from_browser(app: &AppHandle, urls: &[Url]) {
     let links: Vec<String> = urls
         .iter()

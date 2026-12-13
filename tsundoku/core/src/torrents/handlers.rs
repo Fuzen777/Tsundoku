@@ -419,7 +419,7 @@ impl Torrents {
     pub fn add_opened(&self, opened: &Opened) -> Option<AddedTorrents> {
         match opened {
             Opened::Magnet(link) => self
-                .insert_magnets(std::slice::from_ref(link), Origin::Opened)
+                .insert_magnets(std::slice::from_ref(link), Origin::Opened, false)
                 .ok(),
             Opened::File(path) => {
                 let name = path.file_name().map_or_else(
@@ -432,7 +432,7 @@ impl Torrents {
                     .and_then(|_| fs::read(path).ok());
                 match bytes.map(|bytes| self.engine.read_file(&bytes)) {
                     Some(Ok(contents)) => self
-                        .add_read(&name, Ok(contents), Origin::Opened, None)
+                        .add_read(&name, Ok(contents), Origin::Opened, None, false)
                         .ok(),
                     _ => {
                         debug_log::write(

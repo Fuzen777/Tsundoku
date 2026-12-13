@@ -55,6 +55,21 @@
       .hint {
         opacity: 0.75;
       }
+      button {
+        margin-top: 4px;
+        padding: 5px 10px;
+        font: inherit;
+        font-weight: 500;
+        border-radius: 6px;
+        border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+        background: color-mix(in srgb, currentColor 8%, transparent);
+        color: inherit;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
     </style>
   </head>
   <body>
@@ -62,6 +77,8 @@
     <p id="app">Looking for Tsundoku…</p>
     <p id="mode-hint" class="hint" hidden></p>
     <p id="update" hidden></p>
+    <p><button id="send-page" type="button" hidden>Send This Page</button></p>
+    <p id="send-result" class="hint" hidden></p>
     <h2>This Browser</h2>
     <form id="modes">
       <label><input type="radio" name="enabled" value="on" /> On</label>

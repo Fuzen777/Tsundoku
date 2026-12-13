@@ -86,6 +86,25 @@ pub struct VideoInfo {
     /// A torrent's trackers (`torrents`), for the rules' Tracker condition and `{tracker}`. Empty anywhere else.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trackers: Vec<String>,
+    /// Direct HTTP file metadata (taken from a browser or pasted as a direct link). `None` anywhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub direct: Option<DirectDetails>,
+}
+
+/// Details kept on a direct HTTP file `VideoInfo` so Rules and Downloads tell browser hand-offs apart from pasted
+/// file hosts, match `Page`, and avoid treating unknown-size browser downloads as 0 B.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DirectDetails {
+    #[serde(default)]
+    pub from_browser: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub size_unknown: bool,
 }
 
 /// A Fanbox post's plan.
@@ -954,6 +973,7 @@ pub(crate) fn parse_info(json: &str) -> Result<VideoInfo, PreviewError> {
         fanbox: None,
         links: Vec::new(),
         trackers: Vec::new(),
+        direct: None,
         tags: tags_from(
             info.tags
                 .unwrap_or_default()

@@ -104,6 +104,12 @@ pub struct FolderRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub seed: Option<bool>,
+    /// Whether matching browser downloads are taken into Tsundoku (`Some(true)`), left to the browser (`Some(false)`),
+    /// or follow Settings → Browser → Take Browser Downloads (`None`). Only automatic rules set this. Missing in rules
+    /// saved before 0.2.112, and left out of the JSON while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub take_browser: Option<bool>,
 }
 
 /// What a rule says of the archives a matching download brings, over Settings → Archives, or a watched source of its
@@ -192,8 +198,10 @@ pub enum RuleField {
     /// The channel or account, by its name or its handle ("National Geographic" or "natgeo").
     Uploader,
     Title,
-    /// The link to the video or post.
+    /// The link to the video, post, or downloaded file.
     Link,
+    /// The web page a browser download came from (`DirectDetails::page`), if any.
+    Page,
     /// What it holds, as a file type (Settings → File Types): Videos, Images, Archives… (`file_types::content_type`).
     /// Before 0.2.95 it was video, audio, a post, a file host's files or a torrent, which `FolderRule::with_kinds_split`
     /// turns into Kind and Source conditions.
@@ -280,6 +288,8 @@ pub enum DownloadSource {
     Post,
     /// A file host's file or shared folder (`hosts`).
     FileHost,
+    /// A file downloaded through the browser extension (taken or adopted direct HTTP download).
+    Browser,
     Torrent,
 }
 
@@ -290,6 +300,7 @@ impl DownloadSource {
             Self::Media => "media",
             Self::Post => "post",
             Self::FileHost => "fileHost",
+            Self::Browser => "browser",
             Self::Torrent => "torrent",
         }
     }
@@ -300,6 +311,7 @@ impl DownloadSource {
             Self::Media => "Video Sites",
             Self::Post => "Posts",
             Self::FileHost => "File Hosts",
+            Self::Browser => "Browser",
             Self::Torrent => "Torrents",
         }
     }
@@ -341,6 +353,19 @@ pub struct SeedingRule {
     pub seed: bool,
     /// The rule, numbered from 1 as the Rules view lists them.
     pub rule: u32,
+}
+
+/// Whether browser downloads are taken by the rules, and the rule that says so, for Rules' Test a Link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TakeBrowserRule {
+    pub take_browser: bool,
+    /// The rule, numbered from 1 as the Rules view lists them.
+    pub rule: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
 }
 
 /// Where a download goes, and what decided it, for the preview card.
@@ -430,16 +455,28 @@ pub struct RulesSettings {
     /// it reverses the list (`Settings::from_json`), so every rule keeps deciding what it did.
     #[serde(default)]
     pub last_wins: bool,
+    /// Whether the disabled starter rule for small browser downloads (`SMALL_BROWSER_RULE_ID`) was added once.
+    /// Missing (`false`) in settings saved before 0.2.112, even though `Default` starts `true` for new installs.
+    #[serde(default = "missing_starter_flag")]
+    pub browser_starter_added: bool,
+}
+
+fn missing_starter_flag() -> bool {
+    false
 }
 
 impl Default for RulesSettings {
     fn default() -> Self {
         Self {
-            list: vec![catch_all_rule()],
+            list: vec![catch_all_rule(), small_browser_downloads_rule()],
             last_wins: true,
+            browser_starter_added: true,
         }
     }
 }
+
+/// The ID of the disabled starter rule leaving small browser downloads to the browser (`small_browser_downloads_rule`).
+pub const SMALL_BROWSER_RULE_ID: &str = "browser-small-files";
 
 /// The rules with the catch-all first, where it always is, without conditions, since it takes everything, and picking
 /// only a folder. The posts rule of 0.1.11 to 0.1.29 ("kind is post → {site}") becomes it, keeping its folder and
@@ -460,6 +497,8 @@ pub fn with_catch_all_first(rules: Vec<FolderRule>) -> Vec<FolderRule> {
             preset_id: None,
             download_right_away: None,
             unpack: None,
+            seed: None,
+            take_browser: None,
             join: ConditionJoin::All,
             ..rule
         },
@@ -472,6 +511,7 @@ pub fn with_catch_all_first(rules: Vec<FolderRule>) -> Vec<FolderRule> {
     let manual = manual.into_iter().map(|rule| FolderRule {
         enabled: true,
         download_right_away: None,
+        take_browser: None,
         ..rule
     });
     std::iter::once(catch_all)
@@ -496,6 +536,43 @@ pub fn catch_all_rule() -> FolderRule {
         download_right_away: None,
         unpack: None,
         seed: None,
+        take_browser: None,
+        join: ConditionJoin::All,
+    }
+}
+
+/// The disabled starter rule added for browser hand-over (`SMALL_BROWSER_RULE_ID`): leaves browser files under 5 MB
+/// to the browser when turned on. Editable and removable like any other rule.
+pub fn small_browser_downloads_rule() -> FolderRule {
+    FolderRule {
+        id: SMALL_BROWSER_RULE_ID.to_owned(),
+        name: "Small Browser Downloads".to_owned(),
+        enabled: false,
+        manual: false,
+        conditions: vec![
+            RuleCondition {
+                field: RuleField::Source,
+                operator: RuleOperator::Is,
+                value: DownloadSource::Browser.as_str().to_owned(),
+                case_sensitive: false,
+                join: ConditionJoin::All,
+            },
+            RuleCondition {
+                field: RuleField::Size,
+                operator: RuleOperator::Under,
+                value: "5 MB".to_owned(),
+                case_sensitive: false,
+                join: ConditionJoin::All,
+            },
+        ],
+        folder: String::new(),
+        file_name: String::new(),
+        missing_values: MissingValues::StandIn,
+        preset_id: None,
+        download_right_away: None,
+        unpack: None,
+        seed: None,
+        take_browser: Some(false),
         join: ConditionJoin::All,
     }
 }
@@ -524,6 +601,7 @@ pub fn posts_folder_rule(folder: &str) -> FolderRule {
         download_right_away: None,
         unpack: None,
         seed: None,
+        take_browser: None,
         join: ConditionJoin::All,
     }
 }
@@ -590,6 +668,13 @@ impl<'a> RuleSubject<'a> {
     pub fn source(&self) -> DownloadSource {
         if self.video.site == crate::torrents::SITE {
             DownloadSource::Torrent
+        } else if self
+            .video
+            .direct
+            .as_ref()
+            .is_some_and(|direct| direct.from_browser)
+        {
+            DownloadSource::Browser
         } else if self.video.post.is_some() {
             DownloadSource::Post
         } else if self.video.files.is_some() {
@@ -609,6 +694,10 @@ impl<'a> RuleSubject<'a> {
     /// What a condition on `field` compares as text: every name the download's value goes by. The size is a number,
     /// compared by `RuleCondition::size_matches` alone.
     fn values(&self, field: RuleField) -> Vec<&str> {
+        self.values_with(field, &[])
+    }
+
+    fn values_with<'b>(&'b self, field: RuleField, extra_links: &'b [&'b str]) -> Vec<&'b str> {
         let video = self.video;
         match field {
             RuleField::Site => {
@@ -624,7 +713,21 @@ impl<'a> RuleSubject<'a> {
                 .map(String::as_str)
                 .collect(),
             RuleField::Title => vec![video.title.as_str()],
-            RuleField::Link => vec![video.url.as_str()],
+            RuleField::Link => {
+                let mut links = vec![video.url.as_str()];
+                for &link in extra_links {
+                    if !link.is_empty() && !links.contains(&link) {
+                        links.push(link);
+                    }
+                }
+                links
+            }
+            RuleField::Page => video
+                .direct
+                .as_ref()
+                .and_then(|direct| direct.page.as_deref())
+                .into_iter()
+                .collect(),
             RuleField::Kind => vec![self.content_type()],
             RuleField::Source => vec![self.source().as_str()],
             RuleField::Preset => self
@@ -706,6 +809,7 @@ pub fn stand_in(url: &str, uploader: Option<&str>, account: Option<&str>) -> Vid
         fanbox: None,
         links: Vec::new(),
         trackers: Vec::new(),
+        direct: None,
     }
 }
 
@@ -739,6 +843,10 @@ impl FolderRule {
     /// Whether the conditions match the download: OR binds first, so the conditions joined by OR form groups of which
     /// one must match, and every group joined by AND must. A rule without conditions matches every download.
     pub fn matches(&self, subject: &RuleSubject<'_>) -> bool {
+        self.matches_with(subject, &[])
+    }
+
+    fn matches_with(&self, subject: &RuleSubject<'_>, extra_links: &[&str]) -> bool {
         let mut group_matched = true;
         for (index, condition) in self.conditions.iter().enumerate() {
             let starts_group = index == 0 || condition.join == ConditionJoin::All;
@@ -748,7 +856,7 @@ impl FolderRule {
                 }
                 group_matched = false;
             }
-            group_matched = group_matched || condition.matches(subject);
+            group_matched = group_matched || condition.matches_with(subject, extra_links);
         }
         group_matched
     }
@@ -895,6 +1003,7 @@ impl FolderRule {
             && self.download_right_away.is_none()
             && self.unpack.is_none()
             && self.seed.is_none()
+            && self.take_browser.is_none()
         {
             return Err(RuleError::NoAction { rule: number });
         }
@@ -937,10 +1046,19 @@ impl RuleCondition {
     /// the negative ones. A pattern that isn't valid, which only a settings.json edited by hand can hold, matches
     /// nothing either way. The size is compared as a number (`size_matches`).
     pub fn matches(&self, subject: &RuleSubject<'_>) -> bool {
+        self.matches_with(subject, &[])
+    }
+
+    fn matches_with(&self, subject: &RuleSubject<'_>, extra_links: &[&str]) -> bool {
         if self.field == RuleField::Size || self.compares_size() {
             return self.size_matches(subject);
         }
-        let found = |test: &dyn Fn(&str) -> bool| subject.values(self.field).into_iter().any(test);
+        let found = |test: &dyn Fn(&str) -> bool| {
+            subject
+                .values_with(self.field, extra_links)
+                .into_iter()
+                .any(test)
+        };
         let case_sensitive = self.minds_case();
         let folded = |text: &str| {
             if case_sensitive {
@@ -1363,6 +1481,54 @@ pub fn seeding_rule(
                     .flatten()
             })
         })
+}
+
+/// Whether matching browser downloads are taken by the rules, and the rule that decides it.
+pub fn take_browser_rule(
+    rules: &[FolderRule],
+    subject: &RuleSubject<'_>,
+) -> Option<TakeBrowserRule> {
+    take_browser_rule_with_links(rules, subject, &[])
+}
+
+/// `take_browser_rule`, also matching `Link` conditions against `extra_links` (used by the browser bridge so `Link`
+/// matches both the file URL and original URL before redirects even when `video.url` holds the referring page).
+pub fn take_browser_rule_with_links(
+    rules: &[FolderRule],
+    subject: &RuleSubject<'_>,
+    extra_links: &[&str],
+) -> Option<TakeBrowserRule> {
+    rules.iter().enumerate().rev().find_map(|(index, rule)| {
+        let take_browser = rule.take_browser?;
+        (rule.applies_by_itself() && rule.matches_with(subject, extra_links)).then(|| {
+            let trimmed = rule.name.trim();
+            TakeBrowserRule {
+                take_browser,
+                rule: rule_number(index),
+                name: (!trimmed.is_empty()).then(|| trimmed.to_owned()),
+            }
+        })
+    })
+}
+
+/// Whether any enabled automatic rule explicitly asks to Take browser downloads (`Some(true)`), so connected
+/// extensions hold headers for rules even when Settings → Browser → Take Browser Downloads is off.
+pub fn has_take_browser_rules(rules: &[FolderRule]) -> bool {
+    rules
+        .iter()
+        .any(|rule| rule.applies_by_itself() && rule.take_browser == Some(true))
+}
+
+/// Whether any enabled automatic rule setting `take_browser` inspects `Size`.
+pub fn take_browser_depends_on_size(rules: &[FolderRule]) -> bool {
+    rules.iter().any(|rule| {
+        rule.applies_by_itself()
+            && rule.take_browser.is_some()
+            && rule
+                .conditions
+                .iter()
+                .any(|condition| condition.field == RuleField::Size)
+    })
 }
 
 /// A rule's number, from 1, as the Rules view lists them.
@@ -1842,6 +2008,7 @@ mod tests {
             fanbox: None,
             links: Vec::new(),
             trackers: Vec::new(),
+            direct: None,
         }
     }
 
@@ -2244,6 +2411,7 @@ mod tests {
             download_right_away: None,
             unpack: None,
             seed: None,
+            take_browser: None,
             join: ConditionJoin::All,
         }
     }
@@ -3793,11 +3961,11 @@ mod tests {
         let manager = manager_in(&folder);
         assert_eq!(
             manager.list(),
-            vec![catch_all_rule()],
-            "every install starts with the catch-all"
+            vec![catch_all_rule(), small_browser_downloads_rule()],
+            "every install starts with the catch-all and the disabled small-browser-downloads starter rule"
         );
 
-        let mut rules = manager.list();
+        let mut rules = vec![catch_all_rule()];
         rules.push(FolderRule {
             name: " Nat Geo ".to_owned(),
             ..rule(
@@ -4102,7 +4270,11 @@ mod tests {
                 "{wrong}"
             );
         }
-        assert_eq!(manager.list(), vec![catch_all_rule()], "nothing saved");
+        assert_eq!(
+            manager.list(),
+            vec![catch_all_rule(), small_browser_downloads_rule()],
+            "nothing saved"
+        );
         let saved = manager.save(size(" 1,5 TB ")).unwrap();
         assert_eq!(
             saved[1].conditions[0].value, "1,5 TB",
@@ -4432,6 +4604,140 @@ mod tests {
         assert_eq!(
             file_name(&[named], &subject, None).as_deref(),
             Some("genshin impact {tags} {post} {number}")
+        );
+    }
+
+    #[test]
+    fn browser_source_page_and_take_browser_rules_work() {
+        let mut dl = mega_file();
+        dl.site = "cdn.example.com".to_owned();
+        dl.site_name = "cdn.example.com".to_owned();
+        dl.url = "https://example.com/post/42".to_owned();
+        dl.files = Some(FileContents {
+            count: 1,
+            bytes: 2 * (1 << 20),
+        });
+        dl.direct = Some(crate::metadata::DirectDetails {
+            from_browser: true,
+            page: Some("https://example.com/post/42".to_owned()),
+            size_unknown: false,
+        });
+
+        let starter = small_browser_downloads_rule();
+        assert!(!starter.enabled);
+        assert_eq!(starter.take_browser, Some(false));
+        assert!(starter.validate(2).is_ok());
+
+        let mut active_starter = starter.clone();
+        active_starter.enabled = true;
+        let rules = vec![
+            catch_all_rule(),
+            active_starter,
+            FolderRule {
+                id: "rule-take".to_owned(),
+                take_browser: Some(true),
+                ..rule(
+                    vec![condition(RuleField::Page, RuleOperator::Contains, "/post/")],
+                    "",
+                )
+            },
+        ];
+        assert!(has_take_browser_rules(&rules));
+        assert!(take_browser_depends_on_size(&rules));
+
+        // Page rule (last) overrides starter rule to Take.
+        let subject = subject_of(&dl, None);
+        assert_eq!(
+            take_browser_rule(&rules, &subject),
+            Some(TakeBrowserRule {
+                take_browser: true,
+                rule: 3,
+                name: None,
+            })
+        );
+
+        // When Page doesn't match, active starter rule leaves < 5 MB to browser.
+        let mut other = dl.clone();
+        other.direct.as_mut().unwrap().page = Some("https://example.com/other".to_owned());
+        assert_eq!(
+            take_browser_rule(&rules, &subject_of(&other, None)),
+            Some(TakeBrowserRule {
+                take_browser: false,
+                rule: 2,
+                name: Some("Small Browser Downloads".to_owned()),
+            })
+        );
+
+        // Unknown size does NOT match Size is Under 5 MB.
+        other.files = Some(FileContents { count: 1, bytes: 0 });
+        other.direct.as_mut().unwrap().size_unknown = true;
+        assert_eq!(take_browser_rule(&rules, &subject_of(&other, None)), None);
+
+        // A torrent stays Source::Torrent even when coming from the browser.
+        let tor = torrent(&[]);
+        assert_eq!(subject_of(&tor, None).source(), DownloadSource::Torrent);
+        assert_eq!(take_browser_rule(&rules, &subject_of(&tor, None)), None);
+
+        // Link extra_links matches the CDN file URL even when video.url holds the referring page.
+        let link_rule = vec![FolderRule {
+            id: "rule-link".to_owned(),
+            take_browser: Some(false),
+            ..rule(
+                vec![condition(
+                    RuleField::Link,
+                    RuleOperator::Contains,
+                    "cdn.example.com/pack.zip",
+                )],
+                "",
+            )
+        }];
+        assert_eq!(
+            take_browser_rule_with_links(
+                &link_rule,
+                &subject_of(&dl, None),
+                &["https://cdn.example.com/pack.zip?token=x"],
+            ),
+            Some(TakeBrowserRule {
+                take_browser: false,
+                rule: 1,
+                name: None,
+            })
+        );
+
+        // Negative Link operator fails when ANY candidate link (primary or extra) matches the exclusion.
+        let neg_link_rule = vec![FolderRule {
+            id: "rule-neg-link".to_owned(),
+            take_browser: Some(false),
+            ..rule(
+                vec![condition(
+                    RuleField::Link,
+                    RuleOperator::DoesNotContain,
+                    "cdn.example.com",
+                )],
+                "",
+            )
+        }];
+        let mut plain_dl = dl.clone();
+        plain_dl.url = "https://site.example/dl".to_owned();
+        assert_eq!(
+            take_browser_rule_with_links(
+                &neg_link_rule,
+                &subject_of(&plain_dl, None),
+                &["https://cdn.example.com/archive.zip"],
+            ),
+            None
+        );
+        assert_eq!(
+            take_browser_rule_with_links(
+                &neg_link_rule,
+                &subject_of(&plain_dl, None),
+                &["https://mirror.example.org/archive.zip"],
+            ),
+            Some(TakeBrowserRule {
+                take_browser: false,
+                rule: 1,
+                name: None,
+            })
         );
     }
 }

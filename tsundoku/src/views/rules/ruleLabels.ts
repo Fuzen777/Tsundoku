@@ -50,6 +50,7 @@ export const RULE_FIELDS: readonly RuleField[] = [
   "uploader",
   "title",
   "link",
+  "page",
   "tags",
   "tracker",
   "size",
@@ -60,7 +61,7 @@ export const RULE_FIELDS: readonly RuleField[] = [
 /** What the history keeps a download as, for its Kind filter. */
 export const DOWNLOAD_KINDS: readonly DownloadKind[] = ["video", "audio", "post", "file", "torrent"]
 /** Where a download comes from, a Source condition's values (`DownloadSource`). */
-export const DOWNLOAD_SOURCES: readonly DownloadSource[] = ["media", "post", "fileHost", "torrent"]
+export const DOWNLOAD_SOURCES: readonly DownloadSource[] = ["media", "post", "fileHost", "browser", "torrent"]
 
 /** The comparisons that fit a field: a kind, a source or a preset is picked from a list, so it's either equal or not; a
  * size is over or under one. Text can also be matched with a pattern. */
@@ -152,6 +153,7 @@ export function fieldSuggestions(
     case "preset":
       return presets.map((preset) => ({ value: preset.id, label: preset.name }))
     case "link":
+    case "page":
     case "tags":
     case "size":
       return []
@@ -229,6 +231,7 @@ export function newCondition(field: RuleField, defaultPresetId: string): RuleCon
       return { field, operator: "is", value: defaultPresetId, caseSensitive: false, join: "all" }
     case "title":
     case "link":
+    case "page":
       return { field, operator: "contains", value: "", caseSensitive: false, join: "all" }
     case "site":
     case "uploader":
@@ -301,6 +304,7 @@ export function describeActions(rule: FolderRule, presets: readonly Preset[]): s
     phrases.push(preset ? actions.startsAs(preset.name) : actions.presetDeleted)
   }
   if (rule.downloadRightAway !== null) phrases.push(rule.downloadRightAway ? actions.rightAway : actions.notRightAway)
+  if (rule.takeBrowser !== undefined) phrases.push(rule.takeBrowser ? actions.takeBrowser : actions.leaveBrowser)
   if (rule.unpack !== null) phrases.push(describeUnpacking(rule.unpack))
   if (rule.seed !== undefined) phrases.push(rule.seed ? actions.seeds : actions.doesntSeed)
   return phrases

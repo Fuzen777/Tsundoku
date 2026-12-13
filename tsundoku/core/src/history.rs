@@ -92,7 +92,7 @@ pub struct HistoryFile {
 }
 
 /// A download in the history.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct PastDownload {
@@ -115,7 +115,7 @@ pub struct PastDownload {
 }
 
 /// A video in the history, with its latest download.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct HistoryVideo {
@@ -136,7 +136,7 @@ pub struct HistoryVideo {
 }
 
 /// One page of the history view's results.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct HistoryPage {
@@ -550,6 +550,56 @@ impl History {
             |row| row.get(0),
         )?;
         Ok(found)
+    }
+
+    /// Finds the newest past download matching a browser download by canonical page/URL (`canonical_url`), safe file
+    /// name (`hosts::safe_name` / saved basename), and byte size when both sizes are known.
+    pub fn find_browser_duplicate(
+        &self,
+        page_or_url: &str,
+        file_name: &str,
+        size: Option<u64>,
+    ) -> Result<Option<PastDownload>, HistoryError> {
+        let safe = crate::hosts::safe_name(file_name);
+        if safe.is_empty() || page_or_url.trim().is_empty() {
+            return Ok(None);
+        }
+        let canon = canonical_url(page_or_url);
+        let escaped_safe = escape_like(&safe);
+        let slash_suffix = format!("%/{escaped_safe}");
+        let backslash_suffix = format!(r"%\{escaped_safe}");
+        let connection = self.database.lock();
+        let mut statement = connection.prepare(&format!(
+            "SELECT {DOWNLOAD_COLUMNS}, v.url, v.title FROM downloads d JOIN videos v ON v.id = d.video
+             WHERE LOWER(v.title) = LOWER(?1)
+                OR d.file_path LIKE ?2 ESCAPE '\\'
+                OR d.file_path LIKE ?3 ESCAPE '\\'
+             ORDER BY d.downloaded_at DESC, d.id DESC"
+        ))?;
+        let mut rows = statement.query(params![safe, slash_suffix, backslash_suffix])?;
+        while let Some(row) = rows.next()? {
+            let download = download_from_row(row, 0)?;
+            let url: String = row.get(DOWNLOAD_WIDTH)?;
+            let title: String = row.get(DOWNLOAD_WIDTH + 1)?;
+            if canonical_url(&url) != canon {
+                continue;
+            }
+            let same_name = title.eq_ignore_ascii_case(&safe)
+                || Path::new(&download.file_path)
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(&safe));
+            if !same_name {
+                continue;
+            }
+            let same_size = match (size, download.file_size) {
+                (Some(expected), Some(actual)) if actual >= 0 => actual as u64 == expected,
+                _ => true,
+            };
+            if same_size {
+                return Ok(Some(download.with_file_checked()));
+            }
+        }
+        Ok(None)
     }
 
     /// The files of a post that its downloads so far left out, by their number (`PostFile::number`), in the post's
@@ -1243,6 +1293,7 @@ fn video_from_row(row: &Row) -> rusqlite::Result<VideoInfo> {
         fanbox: None,
         links: Vec::new(),
         trackers: Vec::new(),
+        direct: None,
     })
 }
 
@@ -1471,6 +1522,18 @@ impl PastDownload {
     }
 }
 
+/// Strips query string and fragment so one-time tokens don't defeat `direct_video_id` or Downloaded Before checks.
+pub(crate) fn canonical_url(url: &str) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(mut parsed) => {
+            parsed.set_query(None);
+            parsed.set_fragment(None);
+            parsed.to_string()
+        }
+        Err(_) => url.split(['?', '#']).next().unwrap_or("").to_owned(),
+    }
+}
+
 /// Reads `DOWNLOAD_COLUMNS` starting at column `offset`. Its `file_exists` is false until `with_file_checked`.
 fn download_from_row(row: &Row, offset: usize) -> rusqlite::Result<PastDownload> {
     Ok(PastDownload {
@@ -1547,6 +1610,7 @@ mod tests {
             fanbox: None,
             links: Vec::new(),
             trackers: Vec::new(),
+            direct: None,
         }
     }
 
@@ -3263,6 +3327,53 @@ mod tests {
                 .unwrap()
                 .file_count,
             1
+        );
+    }
+
+    #[test]
+    fn finds_browser_duplicate_by_canonical_page_name_and_size() {
+        let test = TestHistory::new();
+        let mut pack = video("example.com", "d1", "ModPack.zip", "modder", 0.0);
+        pack.url = "https://example.com/mods/123?ref=tab".to_owned();
+        let mut saved = download("Direct", 100, 4096);
+        saved.file_path = r"C:\does\not\exist\ModPack.zip".to_owned();
+        saved.kind = DownloadKind::File;
+        test.history.record(&pack, &saved).unwrap();
+
+        // Same canonical page (different query/fragment), different case filename, same size -> match.
+        let hit = test
+            .history
+            .find_browser_duplicate(
+                "https://Example.com/mods/123?token=abc#dl",
+                "modpack.zip",
+                Some(4096),
+            )
+            .unwrap();
+        assert!(hit.is_some());
+        assert_eq!(hit.unwrap().downloaded_at, 100);
+
+        // Unknown size still matches by page and name.
+        assert!(
+            test.history
+                .find_browser_duplicate("https://example.com/mods/123", "ModPack.zip", None)
+                .unwrap()
+                .is_some()
+        );
+
+        // Different size -> updated upload, NOT duplicate.
+        assert!(
+            test.history
+                .find_browser_duplicate("https://example.com/mods/123", "ModPack.zip", Some(8192))
+                .unwrap()
+                .is_none()
+        );
+
+        // Different page -> NOT duplicate.
+        assert!(
+            test.history
+                .find_browser_duplicate("https://example.com/mods/999", "ModPack.zip", Some(4096))
+                .unwrap()
+                .is_none()
         );
     }
 }

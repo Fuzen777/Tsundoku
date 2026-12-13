@@ -355,6 +355,8 @@ const MIGRATIONS: &[&str] = &[
         item TEXT NOT NULL,
         UNIQUE (pending_id, site, video_id)
     );",
+    // 41: paused duplicate row for a browser download that matched Downloaded Before (`PastDownload` JSON).
+    "ALTER TABLE queue_items ADD COLUMN previous_download TEXT;",
 ];
 
 pub struct Database {

@@ -68,6 +68,13 @@ const SEED_CHOICES: readonly { value: RightAwayChoice; label: string }[] = [
   { value: "off", label: text.dontSeed },
 ]
 
+/** A rule's Take Browser Downloads: unset follows Settings → Browser; on/off override in both directions. */
+const TAKE_BROWSER_CHOICES: readonly { value: RightAwayChoice; label: string }[] = [
+  { value: "unset", label: text.leaveAsIs },
+  { value: "on", label: text.takeBrowserChoices.take },
+  { value: "off", label: text.takeBrowserChoices.leave },
+]
+
 /** The tab last picked, kept while the app runs so the next rule opened shows it too. */
 let lastTab: RuleEditorTab = "basic"
 
@@ -351,14 +358,24 @@ function RuleActions({ draft, presets, onChange }: RuleActionsProps) {
         </SelectInput>
       </Field>
       {!draft.manual && (
-        <Field label={text.downloadRightAway}>
-          <SegmentedControl
-            label={text.downloadRightAway}
-            options={RIGHT_AWAY_CHOICES}
-            value={rightAway}
-            onChange={(choice) => onChange({ downloadRightAway: choice === "unset" ? null : choice === "on" })}
-          />
-        </Field>
+        <>
+          <Field label={text.downloadRightAway}>
+            <SegmentedControl
+              label={text.downloadRightAway}
+              options={RIGHT_AWAY_CHOICES}
+              value={rightAway}
+              onChange={(choice) => onChange({ downloadRightAway: choice === "unset" ? null : choice === "on" })}
+            />
+          </Field>
+          <Field label={text.takeBrowserDownloads} hint={text.takeBrowserHint}>
+            <SegmentedControl
+              label={text.takeBrowserDownloads}
+              options={TAKE_BROWSER_CHOICES}
+              value={draft.takeBrowser === undefined ? "unset" : draft.takeBrowser ? "on" : "off"}
+              onChange={(choice) => onChange({ takeBrowser: choice === "unset" ? undefined : choice === "on" })}
+            />
+          </Field>
+        </>
       )}
       <Field label={text.unpackArchives}>
         <SegmentedControl

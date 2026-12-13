@@ -3,19 +3,26 @@
 //! passes messages on (`helper_mode`), before anything of Tauri runs.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tsundoku_core::browser::{
-    Bridge, BridgeListener, BrowserStatus, HelperRegistration, SeenDownload, ShippedExtension,
-    TakeSink, extension, host_name,
+    Bridge, BridgeListener, BrowserStatus, HelperRegistration, Offer, SeenDownload,
+    SentLinkOutcome, ShippedExtension, TakeSink, extension, host_name,
 };
-use tsundoku_core::downloads::{AdoptedDirect, BrowserCookies, DownloadQueue, TakenDirect};
+use tsundoku_core::downloads::{
+    AdoptedDirect, BrowserCookies, DownloadQueue, TakenDirect, video_for_direct,
+};
+use tsundoku_core::history::{History, PastDownload};
+use tsundoku_core::metadata::{DirectDetails, VideoInfo};
+use tsundoku_core::rules::{self, RuleSubject, TakeBrowserRule};
 use tsundoku_core::settings::{BrowserSettings, SettingsStore};
-use tsundoku_core::torrents::Torrents;
+use tsundoku_core::torrents::{self, Torrents};
 
 /// Sent with a download in Seen in the Browser whenever it changes.
 const SEEN_EVENT: &str = "browser-seen";
+/// Sent when Seen in the Browser is cleared.
+const SEEN_CLEARED_EVENT: &str = "browser-seen-cleared";
 /// Sent when a browser connects or leaves, or when Take mode changes.
 const STATUS_EVENT: &str = "browser-status-changed";
 
@@ -40,10 +47,22 @@ pub fn helper_mode(identifier: &str) -> Option<i32> {
 /// The hand-over's state, for the commands.
 pub struct Browser {
     bridge: Option<Arc<Bridge>>,
+    folder: PathBuf,
+    identifier: String,
     helper: HelperRegistration,
     pipe_error: Option<String>,
-    extension: ShippedExtension,
+    extension: Mutex<ShippedExtension>,
     settings: Arc<SettingsStore>,
+}
+
+impl Browser {
+    /// Updates connected extensions when rules change (e.g. a rule now enables/disables `Take` on browser downloads).
+    pub fn rules_changed(&self) {
+        if let Some(bridge) = &self.bridge {
+            let hold = rules::has_take_browser_rules(&self.settings.get().rules.list);
+            bridge.set_rules_hold(hold);
+        }
+    }
 }
 
 struct EventListener {
@@ -55,6 +74,14 @@ impl BridgeListener for EventListener {
         let _ = self.app.emit(SEEN_EVENT, download);
     }
 
+    fn seen_cleared(&self) {
+        let _ = self.app.emit(SEEN_CLEARED_EVENT, ());
+    }
+
+    fn duplicate_caught(&self, name: &str, downloaded_at: i64) {
+        crate::background::browser_duplicate(&self.app, name, downloaded_at);
+    }
+
     fn connections_changed(&self) {
         let _ = self.app.emit(STATUS_EVENT, ());
     }
@@ -63,6 +90,40 @@ impl BridgeListener for EventListener {
 struct QueueTakeSink {
     queue: Weak<DownloadQueue>,
     torrents: Weak<Torrents>,
+    history: Weak<History>,
+    settings: Arc<SettingsStore>,
+    app: AppHandle,
+}
+
+fn torrent_stand_in(url: String, title: String, page: Option<String>) -> VideoInfo {
+    VideoInfo {
+        site: torrents::SITE.to_owned(),
+        site_name: torrents::SITE_NAME.to_owned(),
+        video_id: String::new(),
+        url,
+        title,
+        uploader: None,
+        account: None,
+        duration_seconds: None,
+        upload_date: None,
+        thumbnail_url: None,
+        best_height: None,
+        post: None,
+        files: None,
+        post_files: Vec::new(),
+        shared_files: Vec::new(),
+        playlist: None,
+        tags: Vec::new(),
+        pixiv: None,
+        fanbox: None,
+        links: Vec::new(),
+        trackers: Vec::new(),
+        direct: Some(DirectDetails {
+            from_browser: true,
+            page,
+            size_unknown: true,
+        }),
+    }
 }
 
 impl TakeSink for QueueTakeSink {
@@ -72,6 +133,34 @@ impl TakeSink for QueueTakeSink {
             .upgrade()
             .ok_or_else(|| "the download queue is closed".to_owned())?;
         queue.take_direct(taken).map_err(|error| error.to_string())
+    }
+
+    fn take_browser_duplicate(
+        &self,
+        taken: TakenDirect,
+        previous: PastDownload,
+    ) -> Result<i64, String> {
+        let queue = self
+            .queue
+            .upgrade()
+            .ok_or_else(|| "the download queue is closed".to_owned())?;
+        queue
+            .take_direct_duplicate(taken, previous)
+            .map_err(|error| error.to_string())
+    }
+
+    fn find_browser_duplicate(&self, offer: &Offer, size: Option<u64>) -> Option<PastDownload> {
+        let history = self.history.upgrade()?;
+        let page_or_url = offer
+            .page
+            .as_deref()
+            .or(offer.first_url.as_deref())
+            .unwrap_or(&offer.url);
+        let safe_name = video_for_direct(offer, size).title;
+        history
+            .find_browser_duplicate(page_or_url, &safe_name, size)
+            .ok()
+            .flatten()
     }
 
     fn adopt_browser_download(&self, adopted: AdoptedDirect) -> Result<bool, String> {
@@ -90,26 +179,87 @@ impl TakeSink for QueueTakeSink {
             .is_some_and(|torrents| torrents.is_valid_torrent_file(bytes))
     }
 
-    fn take_browser_torrent(&self, name: &str, bytes: &[u8]) -> Result<bool, String> {
+    fn take_browser_torrent(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        skip_duplicate: bool,
+    ) -> Result<bool, String> {
         let torrents = self
             .torrents
             .upgrade()
             .ok_or_else(|| "the torrent list is closed".to_owned())?;
         torrents
-            .add_browser_file(name, bytes)
+            .add_browser_file(name, bytes, skip_duplicate)
             .map(|added| added.added > 0 || added.already_here > 0)
             .map_err(|error| error.to_string())
     }
 
-    fn take_browser_magnet(&self, link: &str) -> Result<bool, String> {
+    fn take_browser_magnet(&self, link: &str, skip_duplicate: bool) -> Result<bool, String> {
         let torrents = self
             .torrents
             .upgrade()
             .ok_or_else(|| "the torrent list is closed".to_owned())?;
         torrents
-            .add_browser_magnet(link)
+            .add_browser_magnet(link, skip_duplicate)
             .map(|added| added.added > 0 || added.already_here > 0)
             .map_err(|error| error.to_string())
+    }
+
+    fn take_browser_rule(
+        &self,
+        offer: &Offer,
+        size: Option<u64>,
+        is_torrent: bool,
+    ) -> Option<TakeBrowserRule> {
+        let settings = self.settings.get();
+        let file_types = &settings.file_types.0;
+        let rules = &settings.rules.list;
+        let direct_video = video_for_direct(offer, size.or(offer.size));
+        let video = if is_torrent {
+            torrent_stand_in(direct_video.url, direct_video.title, offer.page.clone())
+        } else {
+            direct_video
+        };
+        let mut extra_links = vec![offer.url.as_str()];
+        if let Some(first) = offer.first_url.as_deref() {
+            extra_links.push(first);
+        }
+        let subject = RuleSubject {
+            video: &video,
+            preset: None,
+            file_types,
+        };
+        rules::take_browser_rule_with_links(rules, &subject, &extra_links)
+    }
+
+    fn take_browser_depends_on_size(&self) -> bool {
+        rules::take_browser_depends_on_size(&self.settings.get().rules.list)
+    }
+
+    fn take_browser_rule_for_magnet(
+        &self,
+        link: &str,
+        page: Option<&str>,
+    ) -> Option<TakeBrowserRule> {
+        let settings = self.settings.get();
+        let file_types = &settings.file_types.0;
+        let rules = &settings.rules.list;
+        let video = torrent_stand_in(
+            link.to_owned(),
+            "Magnet Link".to_owned(),
+            page.map(str::to_owned),
+        );
+        let subject = RuleSubject {
+            video: &video,
+            preset: None,
+            file_types,
+        };
+        rules::take_browser_rule_with_links(rules, &subject, &[])
+    }
+
+    fn send_browser_link(&self, url: &str) -> SentLinkOutcome {
+        crate::background::send_from_extension(&self.app, url)
     }
 
     fn browser_connected(&self) {
@@ -119,28 +269,25 @@ impl TakeSink for QueueTakeSink {
     }
 }
 
-/// Registers this exe as the browser's helper and listens for it, connecting the bridge to `queue` and `torrents` for
-/// Take/Adopt and live cookie queries. A failure leaves the browser's downloads as they are and is shown in
-/// Settings → Browser.
+/// Registers this exe as the browser's helper and listens for it, connecting the bridge to `queue`, `torrents`, and
+/// `history` for Take/Adopt, rule decisions, duplicate checks, and live cookie queries. A failure leaves the
+/// browser's downloads as they are and is shown in Settings → Browser.
 pub fn start(
     app: &AppHandle,
     folder: PathBuf,
     settings: Arc<SettingsStore>,
     queue: Arc<DownloadQueue>,
     torrents: Arc<Torrents>,
+    history: Arc<History>,
 ) {
     let identifier = app.config().identifier.clone();
     let helper = register(&folder, &identifier);
     // The extension to install, packed for this copy's helper.
-    let packed = extension::write(&folder, &host_name(&identifier));
-    let extension = ShippedExtension {
-        version: extension::version(),
-        file: packed.as_ref().ok().map(|file| file.display().to_string()),
-        error: packed.err().map(|error| error.to_string()),
-    };
+    let extension = pack_extension(&folder, &identifier);
     let take = settings.get().browser.take;
+    let hold_rules = rules::has_take_browser_rules(&settings.get().rules.list);
     let bridge = Bridge::new(
-        folder,
+        folder.clone(),
         app.package_info().version.to_string(),
         Some(extension.version.clone()),
         take,
@@ -148,10 +295,14 @@ pub fn start(
         Arc::new(QueueTakeSink {
             queue: Arc::downgrade(&queue),
             torrents: Arc::downgrade(&torrents),
+            history: Arc::downgrade(&history),
+            settings: Arc::clone(&settings),
+            app: app.clone(),
         }),
     )
     .ok();
     if let Some(bridge) = &bridge {
+        bridge.set_rules_hold(hold_rules);
         let cloned = Arc::clone(bridge);
         let cookies: Arc<dyn BrowserCookies> = cloned;
         queue.set_browser_cookies(Arc::downgrade(&cookies));
@@ -162,11 +313,45 @@ pub fn start(
     };
     app.manage(Browser {
         bridge,
+        folder,
+        identifier,
         helper,
         pipe_error,
-        extension,
+        extension: Mutex::new(extension),
         settings,
     });
+}
+
+fn pack_extension(folder: &std::path::Path, identifier: &str) -> ShippedExtension {
+    let packed = extension::write(folder, &host_name(identifier));
+    ShippedExtension {
+        version: extension::version(),
+        file: packed.as_ref().ok().map(|file| file.display().to_string()),
+        error: packed.err().map(|error| error.to_string()),
+    }
+}
+
+#[cfg(windows)]
+fn live_registration(
+    folder: &std::path::Path,
+    identifier: &str,
+    fallback: &HelperRegistration,
+) -> HelperRegistration {
+    use tsundoku_core::torrents::handlers::WindowsAssociations;
+
+    let Ok(exe) = std::env::current_exe() else {
+        return fallback.clone();
+    };
+    tsundoku_core::browser::inspect(&WindowsAssociations, folder, identifier, &exe)
+}
+
+#[cfg(not(windows))]
+fn live_registration(
+    _folder: &std::path::Path,
+    _identifier: &str,
+    _fallback: &HelperRegistration,
+) -> HelperRegistration {
+    HelperRegistration::Unsupported
 }
 
 #[cfg(windows)]
@@ -201,11 +386,17 @@ fn listen(_bridge: &Arc<Bridge>, _identifier: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Where the hand-over stands.
+/// Where the hand-over stands (inspecting native messaging registration live).
 #[tauri::command]
 pub fn browser_status(browser: State<'_, Browser>) -> BrowserStatus {
+    let helper = live_registration(&browser.folder, &browser.identifier, &browser.helper);
+    let extension = browser
+        .extension
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
     BrowserStatus::new(
-        browser.helper.clone(),
+        helper,
         browser.pipe_error.clone(),
         browser.settings.get().browser.take,
         browser
@@ -216,8 +407,47 @@ pub fn browser_status(browser: State<'_, Browser>) -> BrowserStatus {
             .bridge
             .as_ref()
             .is_some_and(|bridge| bridge.is_connected()),
-        browser.extension.clone(),
+        extension,
     )
+}
+
+/// Re-registers the native messaging host for this copy and re-packs the extension, returning updated status.
+#[tauri::command]
+pub fn repair_browser_connection(app: AppHandle, browser: State<'_, Browser>) -> BrowserStatus {
+    let reg = register(&browser.folder, &browser.identifier);
+    let extension = pack_extension(&browser.folder, &browser.identifier);
+    *browser
+        .extension
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = extension.clone();
+    let _ = app.emit(STATUS_EVENT, ());
+    let helper = if matches!(reg, HelperRegistration::Registered) {
+        live_registration(&browser.folder, &browser.identifier, &reg)
+    } else {
+        reg
+    };
+    BrowserStatus::new(
+        helper,
+        browser.pipe_error.clone(),
+        browser.settings.get().browser.take,
+        browser
+            .bridge
+            .as_ref()
+            .and_then(|bridge| bridge.last_connection()),
+        browser
+            .bridge
+            .as_ref()
+            .is_some_and(|bridge| bridge.is_connected()),
+        extension,
+    )
+}
+
+/// Clears the in-memory list of downloads seen from the browser.
+#[tauri::command]
+pub fn clear_browser_seen(browser: State<'_, Browser>) {
+    if let Some(bridge) = &browser.bridge {
+        bridge.clear_seen();
+    }
 }
 
 /// Saves Settings → Browser and pushes Look/Take mode to any connected extension.
@@ -239,8 +469,13 @@ pub fn set_browser_options(
 /// Shows the packed extension in its folder, for installing it in the browser.
 #[tauri::command]
 pub async fn show_browser_extension(browser: State<'_, Browser>) -> Result<(), String> {
-    let Some(file) = browser.extension.file.clone().map(PathBuf::from) else {
-        return Err(browser.extension.error.clone().unwrap_or_default());
+    let extension = browser
+        .extension
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let Some(file) = extension.file.map(PathBuf::from) else {
+        return Err(extension.error.unwrap_or_default());
     };
     crate::shell::in_background(
         move || crate::shell::show_in_folders(&[file]).map_err(|error| error.to_string()),

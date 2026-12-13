@@ -242,6 +242,7 @@ fn video(video_id: &str) -> VideoInfo {
         fanbox: None,
         links: Vec::new(),
         trackers: Vec::new(),
+        direct: None,
     }
 }
 
@@ -987,6 +988,7 @@ pub(super) fn item_in(state: QueueState) -> QueueItem {
         password: None,
         archive_password: None,
         direct: None,
+        previous_download: None,
     }
 }
 
@@ -1470,6 +1472,7 @@ fn post(post_id: &str) -> VideoInfo {
         fanbox: None,
         links: Vec::new(),
         trackers: Vec::new(),
+        direct: None,
     }
 }
 
@@ -2383,6 +2386,7 @@ fn a_rule_picks_the_folder() {
                 download_right_away: None,
                 unpack: None,
                 seed: None,
+                take_browser: None,
                 join: crate::rules::ConditionJoin::All,
             });
         })
@@ -3794,6 +3798,7 @@ fn take_direct_routes_and_wakes_on_browser_connected() {
         store_id: Some("firefox-default".to_owned()),
         path: None,
         download_id: None,
+        skip_duplicate: false,
         headers: vec![crate::browser::SentHeader {
             name: "Cookie".to_owned(),
             value: "sid=secret".to_owned(),
@@ -3867,6 +3872,7 @@ fn adopt_direct_moves_handles_same_path_and_queues_archive_unpacking() {
         store_id: None,
         path: Some(src_plain.display().to_string()),
         download_id: Some(1),
+        skip_duplicate: false,
         headers: Vec::new(),
     };
     assert!(
@@ -3912,6 +3918,7 @@ fn adopt_direct_moves_handles_same_path_and_queues_archive_unpacking() {
         store_id: None,
         path: None,
         download_id: Some(2),
+        skip_duplicate: false,
         headers: Vec::new(),
     };
     let same_dest = PathBuf::from(&done_item.folder).join("same.txt");
@@ -3958,6 +3965,7 @@ fn adopt_direct_moves_handles_same_path_and_queues_archive_unpacking() {
         store_id: None,
         path: Some(zip_src.display().to_string()),
         download_id: Some(3),
+        skip_duplicate: false,
         headers: Vec::new(),
     };
     assert!(
@@ -3981,4 +3989,91 @@ fn adopt_direct_moves_handles_same_path_and_queues_archive_unpacking() {
     });
     assert!(test.runner.last_job(zip_item.id).unpack_only.is_some());
     test.cancel_all();
+}
+
+#[test]
+fn take_direct_duplicate_pauses_skips_resume_all_and_resumes_explicitly() {
+    let test = Test::new();
+    let offer = crate::browser::Offer {
+        id: "o-dup".to_owned(),
+        via: crate::browser::OfferVia::Headers,
+        url: "https://files.example.com/patch.zip".to_owned(),
+        first_url: Some("https://example.com/mod/1".to_owned()),
+        page: Some("https://example.com/mod/1".to_owned()),
+        name: "patch.zip".to_owned(),
+        size: Some(128),
+        kind: "application/zip".to_owned(),
+        why: "attachment".to_owned(),
+        frame: None,
+        store_id: None,
+        path: None,
+        download_id: None,
+        skip_duplicate: false,
+        headers: Vec::new(),
+    };
+    let previous = crate::history::PastDownload {
+        id: 1,
+        preset: String::new(),
+        file_path: r"C:\previous\patch.zip".to_owned(),
+        file_size: Some(128),
+        format: None,
+        downloaded_at: 100,
+        file_exists: false,
+        file_count: 1,
+    };
+    let id = test
+        .queue
+        .take_direct_duplicate(
+            super::TakenDirect {
+                offer,
+                browser: Some("Zen".to_owned()),
+                size: 128,
+                response: None,
+            },
+            previous.clone(),
+        )
+        .unwrap();
+    let item = test.item(id);
+    assert_eq!(item.state, QueueState::Stopped);
+    assert_eq!(item.previous_download, Some(previous));
+    assert_eq!(test.times_started(id), 0);
+
+    // Resume All skips paused duplicates.
+    test.queue.resume_all().unwrap();
+    assert_eq!(test.item(id).state, QueueState::Stopped);
+    assert_eq!(test.times_started(id), 0);
+
+    // Explicit Download Again (single resume) clears previous_download and starts.
+    test.queue.resume(id).unwrap();
+    wait_until("direct duplicate resumes", || test.times_started(id) == 1);
+    assert_eq!(test.item(id).previous_download, None);
+    test.runner.complete(id, test.finished_file("patch.zip"));
+    wait_until("finishes", || test.state(id) == Some(QueueState::Done));
+}
+
+#[test]
+fn pasted_direct_file_adds_as_direct_download() {
+    let test = Test::new();
+    let mut direct_video = video("direct-1");
+    direct_video.site = "files.example.org".to_owned();
+    direct_video.site_name = "files.example.org".to_owned();
+    direct_video.url = "https://files.example.org/pack.zip".to_owned();
+    direct_video.title = "pack.zip".to_owned();
+    direct_video.files = Some(crate::metadata::FileContents {
+        count: 1,
+        bytes: 512,
+    });
+    direct_video.direct = Some(crate::metadata::DirectDetails {
+        from_browser: false,
+        page: None,
+        size_unknown: false,
+    });
+    let item = test.queue.add_post(direct_video).unwrap();
+    wait_until("pasted direct file starts", || {
+        test.times_started(item.id) == 1
+    });
+    assert!(test.runner.last_job(item.id).direct.is_some());
+    test.runner
+        .complete(item.id, test.finished_file("pack.zip"));
+    wait_until("finishes", || test.state(item.id) == Some(QueueState::Done));
 }

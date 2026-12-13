@@ -419,6 +419,7 @@ fn video_at(link: &str) -> VideoInfo {
         fanbox: None,
         links: Vec::new(),
         trackers: Vec::new(),
+        direct: None,
     }
 }
 
@@ -803,6 +804,7 @@ fn no_actions() -> rules::FolderRule {
         download_right_away: None,
         unpack: None,
         seed: None,
+        take_browser: None,
         join: rules::ConditionJoin::All,
     }
 }
@@ -2227,5 +2229,6 @@ fn test_video(site: &str, id: &str) -> VideoInfo {
         fanbox: None,
         links: Vec::new(),
         trackers: Vec::new(),
+        direct: None,
     }
 }

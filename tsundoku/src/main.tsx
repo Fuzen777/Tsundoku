@@ -9,6 +9,7 @@ import {
   getToolsNeedSetup,
   onAddingOptionsChanged,
   onBrowserSeen,
+  onBrowserSeenCleared,
   onBrowserStatusChanged,
   onClickNLoadChanged,
   onFanboxSignInChanged,
@@ -55,6 +56,7 @@ void onClickNLoadChanged((status) => queryClient.setQueryData(queryKeys.clickNLo
 void onBrowserSeen((download) =>
   queryClient.setQueryData<SeenDownload[]>(queryKeys.browserSeen, (seen) => withSeen(seen, download)),
 )
+void onBrowserSeenCleared(() => queryClient.setQueryData<SeenDownload[]>(queryKeys.browserSeen, []))
 void onBrowserStatusChanged(() => void queryClient.invalidateQueries({ queryKey: queryKeys.browserStatus }))
 // The tray's Pause Everything, and Watch Clipboard switched, change what's paused outside the title bar.
 void onPausedChanged((paused) => queryClient.setQueryData(queryKeys.paused, paused))

@@ -21,12 +21,13 @@ mod registration;
 mod seen;
 
 pub use self::bridge::{
-    Bridge, BridgeListener, BrowserConnection, BrowserStatus, ShippedExtension, TakeSink,
+    Bridge, BridgeListener, BrowserConnection, BrowserStatus, SentLinkOutcome, ShippedExtension,
+    TakeSink,
 };
 pub use self::look::{HOLD, LeftReason, Look, LookAnswer, REDIRECT_HOLD, client, look};
 pub(crate) use self::offer::host_of;
 pub use self::offer::{Offer, OfferVia, SentHeader};
 #[cfg(windows)]
 pub use self::pipe::pipe_name;
-pub use self::registration::{EXTENSION_ID, HelperRegistration, host_name, register};
+pub use self::registration::{EXTENSION_ID, HelperRegistration, host_name, inspect, register};
 pub use self::seen::{BrowserOutcome, SEEN_KEPT, SeenDownload, SeenList, SeenVerdict};

@@ -43,9 +43,9 @@ use crate::browsers;
 use crate::cancel::CancelToken;
 use crate::database::Database;
 use crate::debug_log::{self, Area};
-use crate::history::{History, NewDownload, SavedFile};
+use crate::history::{History, NewDownload, PastDownload, SavedFile, canonical_url};
 use crate::listing::ListingKind;
-use crate::metadata::{PreviewError, VideoInfo};
+use crate::metadata::{DirectDetails, PreviewError, VideoInfo};
 use crate::passwords::{KnownPasswords, Password};
 use crate::pixiv_account;
 use crate::post_names::{self, PostNameError};
@@ -159,6 +159,10 @@ pub struct QueueItem {
     #[serde(skip)]
     #[ts(skip)]
     pub direct: Option<DirectFile>,
+    /// The matching past download in History when a browser download was paused on Downloaded Before (`take_direct_duplicate`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous_download: Option<PastDownload>,
 }
 
 /// What gave a download its folder (`QueueItem::folder_from`), as the rules decided when it was added.
@@ -686,6 +690,7 @@ impl DownloadQueue {
             unpack_files: None,
             archive_password: None,
             direct: None,
+            previous_download: None,
         };
         item.id = self.store.insert(&item)?;
         log_added(&item);
@@ -801,6 +806,22 @@ impl DownloadQueue {
         };
         let file_name = self.rule_file_name(&video, rule_id.as_deref());
         let password = self.password_for(&video, password);
+        let direct =
+            (video.direct.is_some() && crate::hosts::Host::of(&video.url).is_none()).then(|| {
+                DirectFile {
+                    download_url: video.url.clone(),
+                    file_name: video.title.clone(),
+                    expected_size: video.files.as_ref().and_then(|files| {
+                        (!video
+                            .direct
+                            .as_ref()
+                            .is_some_and(|direct| direct.size_unknown))
+                        .then_some(files.bytes)
+                    }),
+                    browser: None,
+                    store_id: None,
+                }
+            });
         let mut item = QueueItem {
             id: 0,
             folder,
@@ -823,7 +844,8 @@ impl DownloadQueue {
             caught_links: Vec::new(),
             unpack_files: None,
             archive_password: None,
-            direct: None,
+            direct,
+            previous_download: None,
         };
         item.id = self.store.insert(&item)?;
         log_added(&item);
@@ -902,6 +924,7 @@ impl DownloadQueue {
             unpack_files: None,
             archive_password: None,
             direct: Some(direct),
+            previous_download: None,
         };
         item.id = self.store.insert(&item)?;
         log_added(&item);
@@ -913,6 +936,76 @@ impl DownloadQueue {
         lock(&self.direct_runtime).insert(item.id, runtime);
         lock(&self.state).items.push(item.clone());
         self.schedule();
+        Ok(item.id)
+    }
+
+    /// Accepts a browser download that matched Downloaded Before: adds it as Paused with `previous_download` and keeps
+    /// its headers in memory for immediate retry when the user chooses Download Again. Returns the new queue item's ID.
+    pub fn take_direct_duplicate(
+        &self,
+        taken: TakenDirect,
+        previous: PastDownload,
+    ) -> Result<i64, DownloadError> {
+        let TakenDirect {
+            offer,
+            browser,
+            size,
+            response,
+        } = taken;
+        drop(response);
+        let expected_size = (size > 0 || offer.size.is_some()).then_some(size);
+        let video = video_for_direct(&offer, expected_size);
+        let chosen = self.chosen_folder(None);
+        let folder_chosen = chosen.is_some();
+        let (folder, folder_from) = match chosen {
+            Some(folder) => (folder, None),
+            None => self.folder_by_rules(&video, None, None),
+        };
+        let file_name = self.rule_file_name(&video, None);
+        let direct = DirectFile {
+            download_url: offer.url,
+            file_name: video.title.clone(),
+            expected_size,
+            browser,
+            store_id: offer.store_id,
+        };
+        let mut item = QueueItem {
+            id: 0,
+            folder,
+            folder_chosen,
+            rule_id: None,
+            folder_from,
+            source: None,
+            file_name,
+            password: None,
+            video,
+            preset: None,
+            state: QueueState::Stopped,
+            overwrite: false,
+            added_at: seconds_since_epoch(),
+            result: None,
+            error: None,
+            progress: None,
+            hold: None,
+            recovery: Recovery::default(),
+            caught_links: Vec::new(),
+            unpack_files: None,
+            archive_password: None,
+            direct: Some(direct),
+            previous_download: Some(previous),
+        };
+        item.id = self.store.insert(&item)?;
+        log_added(&item);
+        lock(&self.direct_runtime).insert(
+            item.id,
+            DirectRuntime {
+                headers: offer.headers,
+                opened: None,
+                opened_total: expected_size,
+            },
+        );
+        lock(&self.state).items.push(item.clone());
+        self.notify();
         Ok(item.id)
     }
 
@@ -966,6 +1059,7 @@ impl DownloadQueue {
             unpack_files: None,
             archive_password: None,
             direct: Some(direct),
+            previous_download: None,
         };
 
         let options = self.options();
@@ -1137,14 +1231,17 @@ impl DownloadQueue {
             if item.state != from {
                 return Err(DownloadError::WrongState);
             }
+            if from == QueueState::Stopped {
+                item.previous_download = None;
+            }
             self.put_back_in_line(item)?;
         }
         self.schedule();
         Ok(())
     }
 
-    /// Puts every download in the state `from` that `pick` takes by its ID back in line. One that can't be saved still
-    /// goes; the first error is the answer.
+    /// Puts every download in the state `from` that `pick` takes by its ID back in line. Skips paused duplicate rows
+    /// (`previous_download.is_some()`) on Resume All so only an explicit Download Again starts them.
     fn requeue_where(
         &self,
         from: QueueState,
@@ -1153,11 +1250,9 @@ impl DownloadQueue {
         let mut saved = Ok(());
         {
             let mut state = lock(&self.state);
-            for item in state
-                .items
-                .iter_mut()
-                .filter(|item| item.state == from && pick(item.id))
-            {
+            for item in state.items.iter_mut().filter(|item| {
+                item.state == from && pick(item.id) && item.previous_download.is_none()
+            }) {
                 saved = saved.and(self.put_back_in_line(item));
             }
         }
@@ -2315,7 +2410,7 @@ fn name_after_its_file(video: &mut VideoInfo, files: &[PathBuf]) {
     }
 }
 
-fn video_for_direct(offer: &crate::browser::Offer, size: Option<u64>) -> VideoInfo {
+pub fn video_for_direct(offer: &crate::browser::Offer, size: Option<u64>) -> VideoInfo {
     let site = {
         let host = offer.site();
         if host.is_empty() {
@@ -2356,22 +2451,16 @@ fn video_for_direct(offer: &crate::browser::Offer, size: Option<u64>) -> VideoIn
         fanbox: None,
         links: Vec::new(),
         trackers: Vec::new(),
+        direct: Some(DirectDetails {
+            from_browser: true,
+            page: offer.page.clone(),
+            size_unknown: size.is_none(),
+        }),
     }
 }
 
-fn direct_video_id(page_or_url: &str, safe_name: &str) -> String {
-    let canonical = match reqwest::Url::parse(page_or_url) {
-        Ok(mut parsed) => {
-            parsed.set_query(None);
-            parsed.set_fragment(None);
-            parsed.to_string()
-        }
-        Err(_) => page_or_url
-            .split(['?', '#'])
-            .next()
-            .unwrap_or("")
-            .to_owned(),
-    };
+pub(crate) fn direct_video_id(page_or_url: &str, safe_name: &str) -> String {
+    let canonical = canonical_url(page_or_url);
     let mut hasher = Sha256::new();
     hasher.update(canonical.as_bytes());
     hasher.update([0]);

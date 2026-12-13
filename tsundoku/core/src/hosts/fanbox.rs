@@ -182,6 +182,7 @@ pub(crate) fn listed_video(item: &Value) -> Option<VideoInfo> {
         }),
         links: Vec::new(),
         trackers: Vec::new(),
+        direct: None,
         video_id: id,
     })
 }

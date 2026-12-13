@@ -49,6 +49,11 @@ describe("seenReason and seenDetails", () => {
       "Saved to a chosen folder instead of the browser's default download folder.",
     )
     expect(seenReason({ kind: "notTorrent" })).toBe("The file wasn't a valid .torrent.")
+    expect(seenReason({ kind: "rule", rule: 2, name: "Small Browser Downloads" })).toBe(
+      "Left to the browser by Small Browser Downloads (Rule 2).",
+    )
+    expect(seenReason({ kind: "rule", rule: 4, name: null })).toBe("Left to the browser by Rule 4.")
+    expect(seenReason({ kind: "bypassed" })).toBe("You held Alt while clicking to leave it to the browser.")
   })
 
   it("lists what's known of it", () => {

@@ -77,6 +77,7 @@ import type { RuleSuggestions } from "./bindings/RuleSuggestions"
 import type { RuleUnpacking } from "./bindings/RuleUnpacking"
 import type { ShownError } from "./bindings/ShownError"
 import type { SupportedSites } from "./bindings/SupportedSites"
+import type { TakeBrowserRule } from "./bindings/TakeBrowserRule"
 import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
 import type { TorrentOptions } from "./bindings/TorrentOptions"
 import type { NetworkStatus } from "./bindings/NetworkStatus"
@@ -117,6 +118,7 @@ export const queryKeys = {
   downloadLog: ["download-log"],
   rulePreset: ["rule-preset"],
   ruleRightAway: ["rule-right-away"],
+  ruleTakeBrowser: ["rule-take-browser"],
   ruleUnpacking: ["rule-unpacking"],
   ruleSuggestions: ["rule-suggestions"],
   queue: ["queue"],
@@ -179,6 +181,8 @@ const ADDING_OPTIONS_CHANGED_EVENT = "adding-options-changed"
 const CLICK_N_LOAD_CHANGED_EVENT = "click-n-load-changed"
 /** Sent by the app with a download in Settings → Browser's Seen in the Browser whenever it changes. */
 const BROWSER_SEEN_EVENT = "browser-seen"
+/** Sent by the app when Seen in the Browser is cleared. */
+const BROWSER_SEEN_CLEARED_EVENT = "browser-seen-cleared"
 /** Sent by the app when a browser connects or leaves. */
 const BROWSER_STATUS_EVENT = "browser-status-changed"
 /** Sent by the app with what's paused when the title bar's Pause button, the tray or Watch Clipboard changes it. */
@@ -719,6 +723,12 @@ export function getRuleRightAway(video: VideoInfo, presetId: string | null): Pro
   return invoke<RightAwayRule | null>("rule_download_right_away", { video, presetId })
 }
 
+/** Whether a rule overrides Settings → Browser → Take Browser Downloads, and which rule: null when Settings decides. */
+export function getRuleTakeBrowser(video: VideoInfo, presetId: string | null): Promise<TakeBrowserRule | null> {
+  if (!isTauri()) return Promise.resolve(standIns.ruleTakeBrowser(video))
+  return invoke<TakeBrowserRule | null>("rule_take_browser", { video, presetId })
+}
+
 /** Whether a rule unpacks a video's archives, and where, and which rule, `ruleId`'s first when one was picked for
  * it: null when Settings → Archives decides. `presetId` is the preset it would start with, none for a post or a file
  * host's files. */
@@ -1240,6 +1250,18 @@ export function getBrowserSeen(): Promise<SeenDownload[]> {
   return invoke<SeenDownload[]>("browser_seen")
 }
 
+/** Re-registers the native messaging helper for this copy and re-packs the extension, returning updated status. */
+export function repairBrowserConnection(): Promise<BrowserStatus> {
+  if (!isTauri()) return Promise.resolve(getBrowserStatus())
+  return invoke<BrowserStatus>("repair_browser_connection")
+}
+
+/** Clears Seen in the Browser in memory. */
+export function clearBrowserSeen(): Promise<void> {
+  if (!isTauri()) return Promise.resolve()
+  return invoke("clear_browser_seen")
+}
+
 /** Shows the packed extension in its folder. Rejects with why. */
 export async function showBrowserExtension(): Promise<void> {
   if (!isTauri()) return outsideTauri()
@@ -1249,6 +1271,11 @@ export async function showBrowserExtension(): Promise<void> {
 export function onBrowserSeen(handler: (download: SeenDownload) => void): Promise<UnlistenFn> {
   if (!isTauri()) return Promise.resolve(() => {})
   return listen<SeenDownload>(BROWSER_SEEN_EVENT, (event) => handler(event.payload))
+}
+
+export function onBrowserSeenCleared(handler: () => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen(BROWSER_SEEN_CLEARED_EVENT, () => handler())
 }
 
 export function onBrowserStatusChanged(handler: () => void): Promise<UnlistenFn> {

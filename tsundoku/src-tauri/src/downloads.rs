@@ -16,7 +16,7 @@ use tsundoku_core::presets::{Preset, PresetError, PresetManager, PresetsOverview
 use tsundoku_core::rules::suggestions::{self, RuleSuggestions};
 use tsundoku_core::rules::{
     self, Destination, FolderRule, RightAwayRule, RuleError, RuleManager, RulePreset, RuleSubject,
-    UnpackingRule,
+    TakeBrowserRule, UnpackingRule,
 };
 use tsundoku_core::settings::{DownloadSettings, ListArrangements, PickerLayouts, SettingsStore};
 
@@ -123,10 +123,14 @@ pub fn folder_rules(manager: Rules<'_>) -> Vec<FolderRule> {
 /// Replaces every folder rule, and answers with them as saved: trimmed, new ones with their ID.
 #[tauri::command]
 pub fn save_folder_rules(
+    browser: State<'_, crate::browser::Browser>,
     manager: Rules<'_>,
     rules: Vec<FolderRule>,
 ) -> Result<Vec<FolderRule>, RuleError> {
     let saved = manager.save(rules);
+    if saved.is_ok() {
+        browser.rules_changed();
+    }
     // A rule gone may have been all that kept a creator's picture or a site's icon.
     if let Some(pictures) = tsundoku_core::creator_pictures::pictures() {
         pictures.prune_soon();
@@ -177,6 +181,24 @@ pub fn rule_download_right_away(
         file_types: &file_types,
     };
     rules::right_away_rule(&manager.list(), &subject)
+}
+
+/// Whether a rule overrides Settings → Browser → Take Browser Downloads, and which rule, for Rules' Test a Link.
+#[tauri::command]
+pub fn rule_take_browser(
+    manager: Rules<'_>,
+    presets: Presets<'_>,
+    video: VideoInfo,
+    preset_id: Option<String>,
+) -> Option<TakeBrowserRule> {
+    let preset = preset_id.and_then(|id| presets.get(&id));
+    let file_types = manager.file_types();
+    let subject = RuleSubject {
+        video: &video,
+        preset: preset.as_ref(),
+        file_types: &file_types,
+    };
+    rules::take_browser_rule(&manager.list(), &subject)
 }
 
 /// Whether a rule unpacks a video's archives, and where, and which rule, the one picked for it first, for Rules' Test

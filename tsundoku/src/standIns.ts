@@ -50,6 +50,7 @@ import type { RulePreset } from "./bindings/RulePreset"
 import type { RuleSuggestions } from "./bindings/RuleSuggestions"
 import type { SharedFile } from "./bindings/SharedFile"
 import type { SupportedSites } from "./bindings/SupportedSites"
+import type { TakeBrowserRule } from "./bindings/TakeBrowserRule"
 import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
 import type { TorrentOptions } from "./bindings/TorrentOptions"
 import type { NetworkStatus } from "./bindings/NetworkStatus"
@@ -684,14 +685,14 @@ export const standIns = {
     last: {
       browser: "Zen",
       engine: "Firefox 161.0.1",
-      extension: "0.2.1",
+      extension: "0.3.0",
       mode: "on",
       at: Date.now() - 4 * 60_000,
     },
     connected: true,
     extension: {
-      version: "0.2.1",
-      file: String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku\browser-extension\Tsundoku Extension 0.2.1.xpi`,
+      version: "0.3.0",
+      file: String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku\browser-extension\Tsundoku Extension 0.3.0.xpi`,
       error: null,
     },
     extensionOutdated: false,
@@ -1072,6 +1073,12 @@ export const standIns = {
   ruleRightAway(video: VideoInfo): RightAwayRule | null {
     // As the stand-in rules have it: rule 3 downloads videos with "zoo" in their title right away.
     return video.title.toLowerCase().includes("zoo") ? { downloadRightAway: true, rule: 4 } : null
+  },
+  ruleTakeBrowser(video: VideoInfo): TakeBrowserRule | null {
+    if (video.direct?.fromBrowser && (video.files?.bytes ?? 0) < 5 * (1 << 20)) {
+      return { takeBrowser: false, rule: 2, name: "Small Browser Downloads" }
+    }
+    return null
   },
   ruleUnpacking(video: VideoInfo, ruleId: string | null = null): UnpackingRule | null {
     const picked = standIns.folderRules.findIndex((rule) => rule.id === ruleId && rule.unpack !== null)

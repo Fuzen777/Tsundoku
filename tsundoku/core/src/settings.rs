@@ -17,7 +17,8 @@ use crate::pause::Paused;
 use crate::post_names;
 use crate::presets::PresetsSettings;
 use crate::rules::{
-    FolderRule, RulesSettings, catch_all_rule, posts_folder_rule, with_catch_all_first,
+    FolderRule, RulesSettings, SMALL_BROWSER_RULE_ID, catch_all_rule, posts_folder_rule,
+    small_browser_downloads_rule, with_catch_all_first,
 };
 use crate::sites::{self, PacedSite};
 use crate::sync::lock;
@@ -492,6 +493,7 @@ impl Settings {
         {
             settings.rules.list = vec![catch_all_rule(), posts_folder_rule(posts_folder)];
             settings.rules.last_wins = true;
+            settings.rules.browser_starter_added = false;
         }
         if !settings.rules.last_wins {
             settings.rules.list.reverse();
@@ -509,12 +511,39 @@ impl Settings {
         {
             settings.downloads.pacing.pixiv = SitePace::PIXIV;
         }
+        // Disabled starter rule for small browser downloads: added once on first upgrade from before 0.2.112, never
+        // re-added if deleted afterwards.
+        if !settings.rules.browser_starter_added {
+            settings.rules.browser_starter_added = true;
+            if !ran_since(
+                settings.last_run_version.as_deref(),
+                BROWSER_STARTER_RULE_SINCE,
+            ) && !settings
+                .rules
+                .list
+                .iter()
+                .any(|rule| rule.id == SMALL_BROWSER_RULE_ID)
+            {
+                let insert_at = settings
+                    .rules
+                    .list
+                    .iter()
+                    .position(|rule| rule.manual)
+                    .unwrap_or(settings.rules.list.len());
+                settings
+                    .rules
+                    .list
+                    .insert(insert_at, small_browser_downloads_rule());
+            }
+        }
         Some(settings)
     }
 }
 
 /// The version Pixiv's pace started with `SitePace::PIXIV`.
 const PIXIV_PACE_SINCE: (u32, u32, u32) = (0, 2, 18);
+/// The version that introduced the disabled starter rule for small browser downloads.
+const BROWSER_STARTER_RULE_SINCE: (u32, u32, u32) = (0, 2, 112);
 
 /// Whether the version that ran last (`Settings::last_run_version`) is `version` or a later one.
 fn ran_since(last_run: Option<&str>, version: (u32, u32, u32)) -> bool {
@@ -2397,7 +2426,11 @@ mod tests {
         let settings = store_in(&folder).get();
         assert_eq!(
             settings.rules.list,
-            vec![catch_all_rule(), posts_folder_rule(r"D:\Posts")]
+            vec![
+                catch_all_rule(),
+                posts_folder_rule(r"D:\Posts"),
+                small_browser_downloads_rule()
+            ]
         );
         assert_eq!(settings.downloads.at_once, 3);
 
@@ -2408,11 +2441,14 @@ mod tests {
         .unwrap();
         assert_eq!(
             store_in(&folder).get().rules.list,
-            vec![FolderRule {
-                enabled: false,
-                ..catch_all_rule()
-            }],
-            "saved rules stay as they are, with the catch-all back but off"
+            vec![
+                FolderRule {
+                    enabled: false,
+                    ..catch_all_rule()
+                },
+                small_browser_downloads_rule(),
+            ],
+            "saved rules stay as they are, with the catch-all back but off and starter rule once on upgrade"
         );
 
         fs::write(
@@ -2432,11 +2468,37 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["catch-all", "rule-1"],
+            ["catch-all", "rule-1", SMALL_BROWSER_RULE_ID],
             "the posts rule becomes the catch-all, first"
         );
 
         fs::write(folder.path().join("settings.json"), "{}").unwrap();
+        assert_eq!(
+            store_in(&folder).get().rules.list,
+            vec![catch_all_rule(), small_browser_downloads_rule()]
+        );
+
+        // Upgrading from 0.2.111 without the starter rule adds it once.
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{ "lastRunVersion": "0.2.111", "rules": { "lastWins": true, "list": [
+                { "id": "catch-all", "enabled": true, "conditions": [], "folder": "{site}" }
+            ] } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store_in(&folder).get().rules.list,
+            vec![catch_all_rule(), small_browser_downloads_rule()]
+        );
+
+        // Once on 0.2.112+, deleting the starter rule does not bring it back.
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{ "lastRunVersion": "0.2.112", "rules": { "lastWins": true, "list": [
+                { "id": "catch-all", "enabled": true, "conditions": [], "folder": "{site}" }
+            ] } }"#,
+        )
+        .unwrap();
         assert_eq!(store_in(&folder).get().rules.list, vec![catch_all_rule()]);
     }
 
@@ -2457,7 +2519,7 @@ mod tests {
         let ids: Vec<&str> = rules.list.iter().map(|rule| rule.id.as_str()).collect();
         assert_eq!(
             ids,
-            ["catch-all", "rule-2", "rule-1"],
+            ["catch-all", "rule-2", "rule-1", SMALL_BROWSER_RULE_ID],
             "rule-1 decided first, so it's last"
         );
         assert!(rules.last_wins);
@@ -2472,7 +2534,7 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["catch-all", "rule-2", "rule-1"],
+            ["catch-all", "rule-2", "rule-1", SMALL_BROWSER_RULE_ID],
             "saved in the new order, so it isn't reversed again"
         );
     }

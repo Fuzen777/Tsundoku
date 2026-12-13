@@ -36,7 +36,9 @@ use crate::app_info::compare_versions;
 use crate::atomic_file::write_atomically;
 use crate::debug_log::{self, Area};
 use crate::downloads::{AdoptedDirect, BrowserCookies, TakenDirect};
+use crate::history::PastDownload;
 use crate::pending::files::MAX_FILE_BYTES;
+use crate::rules::TakeBrowserRule;
 use crate::site_limits::now_ms;
 
 /// The file in the extension's folder that keeps the last browser connected.
@@ -126,10 +128,25 @@ pub struct ShippedExtension {
     pub error: Option<String>,
 }
 
+/// What sending a link or page from the browser extension resulted in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SentLinkOutcome {
+    Torrents,
+    Pending,
+    AlreadyHere,
+    Nothing,
+}
+
 /// What the bridge tells the app's UI.
 pub trait BridgeListener: Send + Sync {
     /// A download in Seen changed.
     fn seen(&self, download: &SeenDownload);
+    /// Seen in the Browser was cleared.
+    fn seen_cleared(&self) {}
+    /// A browser download matched Downloaded Before and was paused in Downloads.
+    fn duplicate_caught(&self, _name: &str, _downloaded_at: i64) {}
     /// A browser connected or left, or Take mode changed.
     fn connections_changed(&self);
 }
@@ -137,10 +154,34 @@ pub trait BridgeListener: Send + Sync {
 /// How the bridge hands taken or adopted browser downloads and torrents to the core.
 pub trait TakeSink: Send + Sync {
     fn take_browser_download(&self, taken: TakenDirect) -> Result<i64, String>;
+    fn take_browser_duplicate(
+        &self,
+        taken: TakenDirect,
+        previous: PastDownload,
+    ) -> Result<i64, String>;
+    fn find_browser_duplicate(&self, offer: &Offer, size: Option<u64>) -> Option<PastDownload>;
     fn adopt_browser_download(&self, adopted: AdoptedDirect) -> Result<bool, String>;
     fn is_valid_torrent(&self, bytes: &[u8]) -> bool;
-    fn take_browser_torrent(&self, name: &str, bytes: &[u8]) -> Result<bool, String>;
-    fn take_browser_magnet(&self, link: &str) -> Result<bool, String>;
+    fn take_browser_torrent(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        skip_duplicate: bool,
+    ) -> Result<bool, String>;
+    fn take_browser_magnet(&self, link: &str, skip_duplicate: bool) -> Result<bool, String>;
+    fn take_browser_rule(
+        &self,
+        offer: &Offer,
+        size: Option<u64>,
+        is_torrent: bool,
+    ) -> Option<TakeBrowserRule>;
+    fn take_browser_depends_on_size(&self) -> bool;
+    fn take_browser_rule_for_magnet(
+        &self,
+        link: &str,
+        page: Option<&str>,
+    ) -> Option<TakeBrowserRule>;
+    fn send_browser_link(&self, url: &str) -> SentLinkOutcome;
     fn browser_connected(&self);
 }
 
@@ -163,6 +204,7 @@ struct PendingTake {
     browser: Option<String>,
     size: u64,
     body: Option<ProbeBody>,
+    previous: Option<PastDownload>,
     conn_id: u64,
 }
 
@@ -185,6 +227,7 @@ pub struct Bridge {
     last_file: PathBuf,
     last: Mutex<Option<BrowserConnection>>,
     take: AtomicBool,
+    hold_rules: AtomicBool,
     open: AtomicUsize,
     next_conn_id: AtomicU64,
     next_question_id: AtomicU64,
@@ -219,6 +262,7 @@ impl Bridge {
             last_file,
             last: Mutex::new(last),
             take: AtomicBool::new(take),
+            hold_rules: AtomicBool::new(false),
             open: AtomicUsize::new(0),
             next_conn_id: AtomicU64::new(1),
             next_question_id: AtomicU64::new(1),
@@ -252,6 +296,12 @@ impl Bridge {
         self.seen.list()
     }
 
+    /// Clears the in-memory Seen in the Browser list and notifies the UI.
+    pub fn clear_seen(&self) {
+        self.seen.clear();
+        self.listener.seen_cleared();
+    }
+
     /// The last browser that said hello, kept across restarts.
     pub fn last_connection(&self) -> Option<BrowserConnection> {
         self.last
@@ -270,10 +320,33 @@ impl Bridge {
         self.take.load(Ordering::SeqCst)
     }
 
-    /// Updates Take Browser Downloads and pushes `{ "type": "config", "take": ... }` to every connected extension.
+    /// Whether connected extensions should hold downloads (because global Take or a Take rule is active).
+    pub fn hold_enabled(&self) -> bool {
+        self.take_enabled() || self.hold_rules.load(Ordering::SeqCst)
+    }
+
+    /// Updates Take Browser Downloads and pushes `{ "type": "config", "take": ..., "hold": ... }`.
     pub fn set_take(&self, take: bool) {
         self.take.store(take, Ordering::SeqCst);
-        let msg = json!({ "type": "config", "take": take });
+        self.broadcast_config();
+        self.listener.connections_changed();
+    }
+
+    /// Updates whether any enabled automatic rule explicitly takes browser downloads (`hold_rules`).
+    pub fn set_rules_hold(&self, hold: bool) {
+        let previous = self.hold_rules.swap(hold, Ordering::SeqCst);
+        if previous != hold {
+            self.broadcast_config();
+            self.listener.connections_changed();
+        }
+    }
+
+    fn broadcast_config(&self) {
+        let msg = json!({
+            "type": "config",
+            "take": self.take_enabled(),
+            "hold": self.hold_enabled(),
+        });
         let senders: Vec<Arc<dyn FrameSender>> = self
             .connections
             .lock()
@@ -284,7 +357,6 @@ impl Bridge {
         for sender in senders {
             sender.send_json(&msg);
         }
-        self.listener.connections_changed();
     }
 
     /// Listens on the pipe named `name` from a thread of its own, serving each helper on a thread of its own. Fails
@@ -372,6 +444,7 @@ impl Bridge {
                     "version": self.app_version,
                     "extension": self.shipped_extension,
                     "take": self.take_enabled(),
+                    "hold": self.hold_enabled(),
                 });
                 reply(connection, id, answer);
                 self.sink.browser_connected();
@@ -385,7 +458,6 @@ impl Bridge {
                     reply(connection, id, json!({ "error": "not an offer" }));
                     return;
                 };
-                let take = self.take_enabled();
                 let browser_name = browser.clone();
                 if offer.via == OfferVia::Downloads
                     && let Some(path) = offer.path.as_deref()
@@ -416,9 +488,47 @@ impl Bridge {
                     );
                     return;
                 }
+                let global_take = self.take_enabled();
+                let depends_on_size = self.sink.take_browser_depends_on_size();
+                let pre_rule = self
+                    .sink
+                    .take_browser_rule(&offer, offer.size, offer.is_torrent());
+                if let Some(rule) = &pre_rule
+                    && !rule.take_browser
+                    && (!depends_on_size || offer.size.is_some())
+                {
+                    let reason = LeftReason::Rule {
+                        rule: rule.rule,
+                        name: rule.name.clone(),
+                    };
+                    self.changed(Some(self.seen.left_offer(&offer, reason.clone(), now_ms())));
+                    debug_log::write(
+                        Area::Browser,
+                        format_args!(
+                            "Left a download from {} to the browser: {}",
+                            offer.file_site(),
+                            reason_in_words(&reason)
+                        ),
+                    );
+                    reply(
+                        connection,
+                        id,
+                        json!({
+                            "take": false,
+                            "match": false,
+                            "reason": reason_in_words(&reason),
+                            "status": Value::Null,
+                            "ms": 0,
+                        }),
+                    );
+                    return;
+                }
+                let can_take = global_take
+                    || self.hold_enabled()
+                    || pre_rule.as_ref().is_some_and(|r| r.take_browser);
                 // Noted at once, so what the browser says of it next finds it.
                 self.changed(Some(self.seen.offered(&offer, now_ms())));
-                if take {
+                if can_take {
                     // Register adopt metadata synchronously before spawning `looked()` so a fast-finishing
                     // `via: "downloads"` file that reports `browserFinished` before `probe` completes is still adopted.
                     self.remember_adoptable(
@@ -437,7 +547,7 @@ impl Bridge {
                 let connection = Arc::clone(connection);
                 // A look may take seconds: the next messages don't wait for it.
                 thread::spawn(move || {
-                    let answer = bridge.looked(offer, take, browser_name, conn_id);
+                    let answer = bridge.looked(offer, global_take, can_take, browser_name, conn_id);
                     reply(&connection, id, answer);
                 });
             }
@@ -460,8 +570,25 @@ impl Bridge {
             "magnet" => {
                 let url = text("url").unwrap_or_default();
                 let page = text("page");
-                let handled = self.handle_magnet(&url, page.as_deref());
-                reply(connection, id, json!({ "handled": handled }));
+                let skip_duplicate = message
+                    .get("skipDuplicate")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let (handled, reason) = self.handle_magnet(&url, page.as_deref(), skip_duplicate);
+                reply(
+                    connection,
+                    id,
+                    json!({ "handled": handled, "reason": reason }),
+                );
+            }
+            "sendLink" => {
+                let url = text("url").unwrap_or_default();
+                let bridge = Arc::clone(self);
+                let connection = Arc::clone(connection);
+                thread::spawn(move || {
+                    let outcome = bridge.handle_send_link(&url);
+                    reply(&connection, id, json!({ "outcome": outcome }));
+                });
             }
             _ => {
                 if id.is_some() {
@@ -517,19 +644,63 @@ impl Bridge {
         self.listener.connections_changed();
     }
 
-    /// Probes an offer, keeps any live response or verified `.torrent` bytes when in Take mode, and answers the
-    /// extension.
+    /// Probes an offer, keeps any live response or verified `.torrent` bytes when taking is possible, and answers
+    /// the extension.
     fn looked(
         self: &Arc<Self>,
         offer: Offer,
-        take: bool,
+        global_take: bool,
+        can_take: bool,
         browser: Option<String>,
         conn_id: u64,
     ) -> Value {
-        let (look, body) = look::probe_with_torrent_check(&self.client, &offer, take, |bytes| {
-            self.sink.is_valid_torrent(bytes)
-        });
-        if take && let LookAnswer::File { size } = look.answer {
+        let (look, mut body) =
+            look::probe_with_torrent_check(&self.client, &offer, can_take, |bytes| {
+                self.sink.is_valid_torrent(bytes)
+            });
+        let ms = u64::try_from(look.took.as_millis()).unwrap_or(u64::MAX);
+        if let LookAnswer::File { size } = look.answer {
+            let is_torrent = matches!(body, Some(ProbeBody::Torrent(_))) || offer.is_torrent();
+            let rule = self.sink.take_browser_rule(&offer, Some(size), is_torrent);
+            let should_take = rule.as_ref().map(|r| r.take_browser).unwrap_or(global_take);
+            if !should_take {
+                drop(body.take());
+                self.forget_adoptable(&offer.id);
+                if let Some(rule) = rule {
+                    let reason = LeftReason::Rule {
+                        rule: rule.rule,
+                        name: rule.name,
+                    };
+                    self.changed(
+                        self.seen
+                            .looked(&offer.id, &LookAnswer::Left(reason.clone())),
+                    );
+                    return json!({
+                        "take": false,
+                        "match": false,
+                        "reason": reason_in_words(&reason),
+                        "status": look.status,
+                        "ms": ms,
+                    });
+                }
+                self.changed(self.seen.looked(&offer.id, &look.answer));
+                return json!({
+                    "take": false,
+                    "match": true,
+                    "reason": "the file",
+                    "status": look.status,
+                    "ms": ms,
+                });
+            }
+            let previous = if !is_torrent && !offer.skip_duplicate {
+                self.sink.find_browser_duplicate(&offer, Some(size))
+            } else {
+                None
+            };
+            let is_duplicate = previous.is_some();
+            if is_duplicate {
+                drop(body.take());
+            }
             let id = offer.id.clone();
             self.pending_takes
                 .lock()
@@ -541,6 +712,7 @@ impl Bridge {
                         browser,
                         size,
                         body,
+                        previous,
                         conn_id,
                     },
                 );
@@ -555,18 +727,28 @@ impl Bridge {
                         .remove(&id);
                 }
             });
+            self.changed(self.seen.looked(&offer.id, &look.answer));
+            return json!({
+                "take": true,
+                "match": true,
+                "duplicate": is_duplicate,
+                "reason": "the file",
+                "status": look.status,
+                "ms": ms,
+            });
         }
+        drop(body.take());
         self.changed(self.seen.looked(&offer.id, &look.answer));
-        let (matched, reason) = match &look.answer {
-            LookAnswer::File { .. } => (true, "the file".to_owned()),
-            LookAnswer::Left(reason) => (false, reason_in_words(reason)),
+        let reason = match &look.answer {
+            LookAnswer::Left(reason) => reason_in_words(reason),
+            LookAnswer::File { .. } => "the file".to_owned(),
         };
         json!({
-            "take": take,
-            "match": matched,
+            "take": global_take,
+            "match": false,
             "reason": reason,
             "status": look.status,
-            "ms": u64::try_from(look.took.as_millis()).unwrap_or(u64::MAX),
+            "ms": ms,
         })
     }
 
@@ -598,20 +780,58 @@ impl Bridge {
         if cancelled && let Some(pending) = pending {
             self.forget_adoptable(offer_id);
             let sink = Arc::clone(&self.sink);
+            if let Some(previous) = pending.previous {
+                let name = pending.offer.name.clone();
+                let site = pending.offer.file_site();
+                let downloaded_at = previous.downloaded_at;
+                let taken = TakenDirect {
+                    offer: pending.offer.clone(),
+                    browser: pending.browser,
+                    size: pending.size,
+                    response: None,
+                };
+                self.changed(Some(self.seen.duplicate(
+                    &pending.offer,
+                    Some(pending.size),
+                    downloaded_at,
+                    now_ms(),
+                )));
+                self.changed(self.seen.decided(offer_id, ms, hold_ms, true));
+                let listener = Arc::clone(&self.listener);
+                thread::spawn(move || match sink.take_browser_duplicate(taken, previous) {
+                    Ok(_) => {
+                        listener.duplicate_caught(&name, downloaded_at);
+                        debug_log::write(
+                            Area::Browser,
+                            format_args!(
+                                "Paused duplicate browser download from {site} (downloaded before)"
+                            ),
+                        );
+                    }
+                    Err(error) => debug_log::write(
+                        Area::Browser,
+                        format_args!("Couldn't pause duplicate download from {site}: {error}"),
+                    ),
+                });
+                return;
+            }
             match pending.body {
                 Some(ProbeBody::Torrent(bytes)) => {
                     let name = pending.offer.name.clone();
                     let site = pending.offer.file_site();
-                    thread::spawn(move || match sink.take_browser_torrent(&name, &bytes) {
-                        Ok(true) => debug_log::write(
-                            Area::Browser,
-                            format_args!("Took a .torrent from {site} straight to Torrents"),
-                        ),
-                        Ok(false) => {}
-                        Err(error) => debug_log::write(
-                            Area::Browser,
-                            format_args!("Couldn't add taken .torrent from {site}: {error}"),
-                        ),
+                    let skip_duplicate = pending.offer.skip_duplicate;
+                    thread::spawn(move || {
+                        match sink.take_browser_torrent(&name, &bytes, skip_duplicate) {
+                            Ok(true) => debug_log::write(
+                                Area::Browser,
+                                format_args!("Took a .torrent from {site} straight to Torrents"),
+                            ),
+                            Ok(false) => {}
+                            Err(error) => debug_log::write(
+                                Area::Browser,
+                                format_args!("Couldn't add taken .torrent from {site}: {error}"),
+                            ),
+                        }
                     });
                 }
                 body => {
@@ -658,15 +878,49 @@ impl Bridge {
         }
     }
 
-    fn handle_magnet(&self, url: &str, page: Option<&str>) -> bool {
+    fn handle_magnet(
+        &self,
+        url: &str,
+        page: Option<&str>,
+        skip_duplicate: bool,
+    ) -> (bool, Option<String>) {
         let trimmed = url.trim();
-        if !self.take_enabled() || !trimmed.to_ascii_lowercase().starts_with("magnet:") {
-            return false;
+        if !trimmed.to_ascii_lowercase().starts_with("magnet:") {
+            return (false, None);
+        }
+        let rule = self.sink.take_browser_rule_for_magnet(trimmed, page);
+        let should_take = rule
+            .as_ref()
+            .map(|r| r.take_browser)
+            .unwrap_or_else(|| self.take_enabled());
+        if !should_take {
+            if let Some(rule) = rule {
+                let id = format!(
+                    "m{}-{}",
+                    now_ms(),
+                    self.next_question_id.fetch_add(1, Ordering::SeqCst)
+                );
+                let name = magnet_display_name(trimmed);
+                let reason = LeftReason::Rule {
+                    rule: rule.rule,
+                    name: rule.name,
+                };
+                let reason_text = reason_in_words(&reason);
+                self.changed(Some(self.seen.not_offered(
+                    id,
+                    page.unwrap_or(trimmed),
+                    name,
+                    reason,
+                    now_ms(),
+                )));
+                return (false, Some(reason_text));
+            }
+            return (false, None);
         }
         let site = page
             .and_then(host_of)
             .unwrap_or_else(|| "browser".to_owned());
-        match self.sink.take_browser_magnet(trimmed) {
+        match self.sink.take_browser_magnet(trimmed, skip_duplicate) {
             Ok(true) => {
                 let id = format!(
                     "m{}-{}",
@@ -684,17 +938,35 @@ impl Bridge {
                     Area::Browser,
                     format_args!("Added a magnet link from {site} straight to Torrents"),
                 );
-                true
+                (true, None)
             }
-            Ok(false) => false,
+            Ok(false) => (false, None),
             Err(error) => {
                 debug_log::write(
                     Area::Browser,
                     format_args!("Couldn't add magnet link from {site}: {error}"),
                 );
-                false
+                (false, None)
             }
         }
+    }
+
+    fn handle_send_link(&self, url: &str) -> SentLinkOutcome {
+        let trimmed = url.trim();
+        let outcome = self.sink.send_browser_link(trimmed);
+        if matches!(
+            outcome,
+            SentLinkOutcome::Torrents | SentLinkOutcome::Pending
+        ) {
+            let id = format!(
+                "s{}-{}",
+                now_ms(),
+                self.next_question_id.fetch_add(1, Ordering::SeqCst)
+            );
+            let name = sent_link_name(trimmed);
+            self.changed(Some(self.seen.sent_link(id, trimmed, name, now_ms())));
+        }
+        outcome
     }
 
     fn maybe_adopt(
@@ -704,9 +976,6 @@ impl Bridge {
         size: Option<u64>,
         download_id: Option<u64>,
     ) {
-        if !self.take_enabled() {
-            return;
-        }
         let Some(path) = path.filter(|path| !path.trim().is_empty()) else {
             return;
         };
@@ -728,6 +997,21 @@ impl Bridge {
         let is_torrent = meta.offer.is_torrent() || path.to_ascii_lowercase().ends_with(".torrent");
         thread::spawn(move || {
             let site = meta.offer.file_site();
+            let rule = bridge.sink.take_browser_rule(&meta.offer, size, is_torrent);
+            let should_take = rule
+                .as_ref()
+                .map(|r| r.take_browser)
+                .unwrap_or_else(|| bridge.take_enabled());
+            if !should_take {
+                if let Some(rule) = rule {
+                    let reason = LeftReason::Rule {
+                        rule: rule.rule,
+                        name: rule.name,
+                    };
+                    bridge.changed(bridge.seen.looked(&offer_id, &LookAnswer::Left(reason)));
+                }
+                return;
+            }
             let source_path = PathBuf::from(&path);
             if is_torrent {
                 let Ok(bytes) = read_adopted_torrent(&source_path) else {
@@ -741,7 +1025,10 @@ impl Bridge {
                     .map(|part| part.to_string_lossy().into_owned())
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| meta.offer.name.clone());
-                match bridge.sink.take_browser_torrent(&name, &bytes) {
+                match bridge
+                    .sink
+                    .take_browser_torrent(&name, &bytes, meta.offer.skip_duplicate)
+                {
                     Ok(true) => {
                         remove_adopted_file(&source_path);
                         bridge.changed(bridge.seen.adopted(&offer_id));
@@ -758,6 +1045,44 @@ impl Bridge {
                         debug_log::write(
                             Area::Browser,
                             format_args!("Couldn't adopt .torrent from {site}: {error}"),
+                        );
+                    }
+                }
+                return;
+            }
+            if !meta.offer.skip_duplicate
+                && let Some(previous) = bridge.sink.find_browser_duplicate(&meta.offer, size)
+            {
+                let downloaded_at = previous.downloaded_at;
+                let name = meta.offer.name.clone();
+                let taken = TakenDirect {
+                    offer: meta.offer.clone(),
+                    browser: meta.browser.clone(),
+                    size: size.unwrap_or(0),
+                    response: None,
+                };
+                match bridge.sink.take_browser_duplicate(taken, previous) {
+                    Ok(_) => {
+                        remove_adopted_file(&source_path);
+                        bridge.changed(Some(bridge.seen.duplicate(
+                            &meta.offer,
+                            size,
+                            downloaded_at,
+                            now_ms(),
+                        )));
+                        if let Some(download_id) = download_id {
+                            bridge.send_erase_download(meta.conn_id, download_id);
+                        }
+                        bridge.listener.duplicate_caught(&name, downloaded_at);
+                        debug_log::write(
+                            Area::Browser,
+                            format_args!("Paused finished duplicate from {site}"),
+                        );
+                    }
+                    Err(error) => {
+                        debug_log::write(
+                            Area::Browser,
+                            format_args!("Couldn't pause finished duplicate from {site}: {error}"),
                         );
                     }
                 }
@@ -856,6 +1181,33 @@ impl Bridge {
                     self.changed(self.seen.browser_ended(&offer, outcome));
                 }
             }
+            "bypassed" => {
+                let Some(url) = text("url") else {
+                    return;
+                };
+                let id = text("id").unwrap_or_else(|| {
+                    format!(
+                        "b{}-{}",
+                        now_ms(),
+                        self.next_question_id.fetch_add(1, Ordering::SeqCst)
+                    )
+                });
+                let name = text("name")
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| sent_link_name(&url));
+                let size = data.get("size").and_then(Value::as_u64);
+                let kind = text("mime").unwrap_or_default();
+                let page = text("page");
+                self.changed(Some(self.seen.bypassed(
+                    id,
+                    &url,
+                    page.as_deref(),
+                    name,
+                    size,
+                    kind,
+                    now_ms(),
+                )));
+            }
             _ => {}
         }
     }
@@ -950,6 +1302,23 @@ fn magnet_display_name(magnet: &str) -> String {
         .unwrap_or_else(|| "Magnet Link".to_owned())
 }
 
+fn sent_link_name(url: &str) -> String {
+    if url.trim().to_ascii_lowercase().starts_with("magnet:") {
+        return magnet_display_name(url);
+    }
+    Url::parse(url)
+        .ok()
+        .and_then(|parsed| {
+            parsed
+                .path_segments()
+                .and_then(|mut segments| segments.rfind(|seg| !seg.is_empty()))
+                .map(crate::hosts::percent_decode)
+                .filter(|seg| !seg.trim().is_empty())
+                .or_else(|| parsed.host_str().map(str::to_owned))
+        })
+        .unwrap_or_else(|| url.to_owned())
+}
+
 fn read_adopted_torrent(path: &Path) -> Result<Vec<u8>, String> {
     for attempt in 0..20 {
         if let Ok(metadata) = fs::metadata(path)
@@ -998,12 +1367,23 @@ mod tests {
     #[derive(Default)]
     struct Heard {
         seen: Mutex<Vec<SeenDownload>>,
+        duplicates: Mutex<Vec<(String, i64)>>,
+        cleared: AtomicUsize,
         changes: AtomicUsize,
     }
 
     impl BridgeListener for Heard {
         fn seen(&self, download: &SeenDownload) {
             self.seen.lock().unwrap().push(download.clone());
+        }
+        fn seen_cleared(&self) {
+            self.cleared.fetch_add(1, Ordering::SeqCst);
+        }
+        fn duplicate_caught(&self, name: &str, downloaded_at: i64) {
+            self.duplicates
+                .lock()
+                .unwrap()
+                .push((name.to_owned(), downloaded_at));
         }
         fn connections_changed(&self) {
             self.changes.fetch_add(1, Ordering::SeqCst);
@@ -1013,9 +1393,16 @@ mod tests {
     #[derive(Default)]
     struct TestSink {
         taken: Mutex<Vec<TakenDirect>>,
+        taken_duplicates: Mutex<Vec<(TakenDirect, PastDownload)>>,
+        duplicate_match: Mutex<Option<PastDownload>>,
         adopted: Mutex<Vec<AdoptedDirect>>,
-        torrents: Mutex<Vec<(String, Vec<u8>)>>,
-        magnets: Mutex<Vec<String>>,
+        torrents: Mutex<Vec<(String, Vec<u8>, bool)>>,
+        magnets: Mutex<Vec<(String, bool)>>,
+        rule_decision: Mutex<Option<TakeBrowserRule>>,
+        depends_on_size: AtomicBool,
+        magnet_rule: Mutex<Option<TakeBrowserRule>>,
+        sent_links: Mutex<Vec<String>>,
+        send_outcome: Mutex<Option<SentLinkOutcome>>,
         connected: AtomicUsize,
     }
 
@@ -1024,6 +1411,24 @@ mod tests {
             self.taken.lock().unwrap().push(taken);
             Ok(1)
         }
+        fn take_browser_duplicate(
+            &self,
+            taken: TakenDirect,
+            previous: PastDownload,
+        ) -> Result<i64, String> {
+            self.taken_duplicates
+                .lock()
+                .unwrap()
+                .push((taken, previous));
+            Ok(2)
+        }
+        fn find_browser_duplicate(
+            &self,
+            _offer: &Offer,
+            _size: Option<u64>,
+        ) -> Option<PastDownload> {
+            self.duplicate_match.lock().unwrap().clone()
+        }
         fn adopt_browser_download(&self, adopted: AdoptedDirect) -> Result<bool, String> {
             self.adopted.lock().unwrap().push(adopted);
             Ok(true)
@@ -1031,16 +1436,49 @@ mod tests {
         fn is_valid_torrent(&self, bytes: &[u8]) -> bool {
             bytes.starts_with(b"d4:info")
         }
-        fn take_browser_torrent(&self, name: &str, bytes: &[u8]) -> Result<bool, String> {
+        fn take_browser_torrent(
+            &self,
+            name: &str,
+            bytes: &[u8],
+            skip_duplicate: bool,
+        ) -> Result<bool, String> {
             self.torrents
                 .lock()
                 .unwrap()
-                .push((name.to_owned(), bytes.to_vec()));
+                .push((name.to_owned(), bytes.to_vec(), skip_duplicate));
             Ok(true)
         }
-        fn take_browser_magnet(&self, link: &str) -> Result<bool, String> {
-            self.magnets.lock().unwrap().push(link.to_owned());
+        fn take_browser_magnet(&self, link: &str, skip_duplicate: bool) -> Result<bool, String> {
+            self.magnets
+                .lock()
+                .unwrap()
+                .push((link.to_owned(), skip_duplicate));
             Ok(true)
+        }
+        fn take_browser_rule(
+            &self,
+            _offer: &Offer,
+            _size: Option<u64>,
+            _is_torrent: bool,
+        ) -> Option<TakeBrowserRule> {
+            self.rule_decision.lock().unwrap().clone()
+        }
+        fn take_browser_depends_on_size(&self) -> bool {
+            self.depends_on_size.load(Ordering::SeqCst)
+        }
+        fn take_browser_rule_for_magnet(
+            &self,
+            _link: &str,
+            _page: Option<&str>,
+        ) -> Option<TakeBrowserRule> {
+            self.magnet_rule.lock().unwrap().clone()
+        }
+        fn send_browser_link(&self, url: &str) -> SentLinkOutcome {
+            self.sent_links.lock().unwrap().push(url.to_owned());
+            self.send_outcome
+                .lock()
+                .unwrap()
+                .unwrap_or(SentLinkOutcome::Pending)
         }
         fn browser_connected(&self) {
             self.connected.fetch_add(1, Ordering::SeqCst);
@@ -1388,11 +1826,139 @@ mod tests {
         );
         let mag_reply = answer(&helper);
         assert_eq!(mag_reply["handled"], true);
-        assert_eq!(sink.magnets.lock().unwrap().as_slice(), [magnet_url]);
+        assert_eq!(
+            sink.magnets.lock().unwrap().as_slice(),
+            [(magnet_url.to_owned(), false)]
+        );
         let seen = bridge.seen();
         assert_eq!(seen[0].name, "Release Pack");
         assert_eq!(seen[0].site, "site.example");
         assert_eq!(seen[0].verdict, SeenVerdict::Taken);
+    }
+
+    #[test]
+    fn rules_duplicates_send_link_bypassed_and_clear_seen_work() {
+        let folder = tempfile::tempdir().unwrap();
+        let server = TestServer::start(|_| {
+            Reply::new(200, b"zip-body".to_vec()).with("Content-Type", "application/zip")
+        });
+        let (bridge, heard, sink, helper) = connected(folder.path(), false);
+        wait_for(|| bridge.is_connected());
+
+        // 1. set_rules_hold broadcasts hold = true while global take = false.
+        bridge.set_rules_hold(true);
+        let cfg = answer(&helper);
+        assert_eq!(cfg["type"], "config");
+        assert_eq!(cfg["take"], false);
+        assert_eq!(cfg["hold"], true);
+
+        // 2. Explicit Take rule takes download even though global take is false.
+        *sink.rule_decision.lock().unwrap() = Some(TakeBrowserRule {
+            take_browser: true,
+            rule: 2,
+            name: Some("Rule Two".to_owned()),
+        });
+        send(
+            &helper,
+            json!({ "id": "r1", "type": "offer", "offer": offer("o-rule-take", &server.url("/take.zip"), 8) }),
+        );
+        let take_verdict = answer(&helper);
+        assert_eq!(take_verdict["take"], true);
+        assert_eq!(take_verdict["match"], true);
+        send(
+            &helper,
+            json!({ "type": "decision", "offerId": "o-rule-take", "cancelled": true, "answered": true, "ms": 15, "holdMs": 3000 }),
+        );
+        wait_for(|| sink.taken.lock().unwrap().len() == 1);
+
+        // 3. Explicit Leave rule leaves download even when global take is true.
+        bridge.set_take(true);
+        assert_eq!(answer(&helper)["type"], "config");
+        *sink.rule_decision.lock().unwrap() = Some(TakeBrowserRule {
+            take_browser: false,
+            rule: 3,
+            name: Some("Leave Small".to_owned()),
+        });
+        send(
+            &helper,
+            json!({ "id": "r2", "type": "offer", "offer": offer("o-rule-leave", &server.url("/small.zip"), 8) }),
+        );
+        let leave_verdict = answer(&helper);
+        assert_eq!(leave_verdict["take"], false);
+        assert_eq!(leave_verdict["match"], false);
+        assert!(
+            leave_verdict["reason"]
+                .as_str()
+                .unwrap()
+                .contains("rule #3")
+        );
+
+        // 4. Duplicate match drops stream, calls take_browser_duplicate, notifies duplicate_caught;
+        //    skip_duplicate: true bypasses it.
+        *sink.rule_decision.lock().unwrap() = None;
+        *sink.duplicate_match.lock().unwrap() = Some(PastDownload {
+            id: 9,
+            preset: String::new(),
+            file_path: r"C:\Downloads\file.zip".to_owned(),
+            file_size: Some(8),
+            format: None,
+            downloaded_at: 4242,
+            file_exists: false,
+            file_count: 1,
+        });
+        send(
+            &helper,
+            json!({ "id": "d1", "type": "offer", "offer": offer("o-dup", &server.url("/dup.zip"), 8) }),
+        );
+        let dup_verdict = answer(&helper);
+        assert_eq!(dup_verdict["take"], true);
+        assert_eq!(dup_verdict["duplicate"], true);
+        send(
+            &helper,
+            json!({ "type": "decision", "offerId": "o-dup", "cancelled": true, "answered": true, "ms": 20, "holdMs": 3000 }),
+        );
+        wait_for(|| sink.taken_duplicates.lock().unwrap().len() == 1);
+        wait_for(|| heard.duplicates.lock().unwrap().len() == 1);
+        assert!(bridge.seen().iter().any(|e| e.id == "o-dup"
+            && e.verdict
+                == SeenVerdict::Duplicate {
+                    downloaded_at: 4242
+                }));
+
+        let mut skip_offer = offer("o-skip", &server.url("/dup.zip"), 8);
+        skip_offer["skipDuplicate"] = json!(true);
+        send(
+            &helper,
+            json!({ "id": "d2", "type": "offer", "offer": skip_offer }),
+        );
+        let skip_verdict = answer(&helper);
+        assert_eq!(skip_verdict["duplicate"], false);
+        send(
+            &helper,
+            json!({ "type": "decision", "offerId": "o-skip", "cancelled": true, "answered": true, "ms": 20, "holdMs": 3000 }),
+        );
+        wait_for(|| sink.taken.lock().unwrap().len() == 2);
+
+        // 5. sendLink records SeenVerdict::Sent; bypassed event records LeftReason::Bypassed; clear_seen clears.
+        send(
+            &helper,
+            json!({ "id": "s1", "type": "sendLink", "url": "https://www.youtube.com/watch?v=abc" }),
+        );
+        assert_eq!(answer(&helper)["outcome"], "pending");
+        send(
+            &helper,
+            json!({ "type": "event", "name": "bypassed", "data": { "id": "b1", "url": "https://example.com/a.zip", "name": "a.zip" } }),
+        );
+        wait_for(|| bridge.seen().iter().any(|e| e.id == "b1"));
+        assert!(matches!(
+            bridge.seen().iter().find(|e| e.id == "b1").unwrap().verdict,
+            SeenVerdict::Left {
+                reason: LeftReason::Bypassed
+            }
+        ));
+        bridge.clear_seen();
+        assert!(bridge.seen().is_empty());
+        assert_eq!(heard.cleared.load(Ordering::SeqCst), 1);
     }
 
     #[test]

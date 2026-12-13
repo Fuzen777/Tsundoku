@@ -601,6 +601,7 @@ export const strings = {
     /** Pause: a running download keeps its partial files, and Resume goes on from there; a waiting one is held. */
     pause: "Pause",
     resume: "Resume",
+    downloadAgain: "Download Again",
     cancel: "Cancel",
     retry: "Retry",
     tryNow: "Try Now",
@@ -1716,7 +1717,7 @@ export const strings = {
         "Conditions joined by OR are alternatives, of which one must match; AND joins those, and each must. So “site is X OR site is Bluesky AND title contains cat” takes a cat from either site. A rule without conditions matches every download.",
         "Is, Is Not, Contains and Doesn't Contain take several values: type each, then Enter or a comma, or pick one of those offered, from your history and the torrents in Torrents. Is matches when any of them does, Is Not when none does; Contains when the text holds any of them, Doesn't Contain when it holds none.",
         "Text is compared ignoring case and the spaces around it, unless Match Case is on. Matches takes one regular expression, found anywhere in the text; what it captures in parentheses can go in the folder and the file name as {1}, {2} and so on.",
-        "Kind is what a download holds, by Settings → File Types: the type holding at least half of its files picked (by size when it's known, else by count), Subtitles left out, or Mixed when none does. A video's is its preset's file, such as Videos for MKV and Audio for MP3. Source is where it comes from: a video site, a post, a file host or a torrent.",
+        "Kind is what a download holds, by Settings → File Types: the type holding at least half of its files picked (by size when it's known, else by count), Subtitles left out, or Mixed when none does. A video's is its preset's file, such as Videos for MKV and Audio for MP3. Source is where it comes from: a video site, a post, a file host, a browser download or a torrent.",
         "Size is what a download takes, counted as Windows counts it (1 GB is 1024 MB): the files ticked of a torrent, once its file list is read, or of a shared folder; for a video, yt-dlp's estimate for the preset it starts as. A download whose size isn't known, such as a post, a video whose site gives none or one read before Tsundoku last started, matches neither Is Over nor Is Under, so the rules above decide for it.",
       ],
       saveIn: (downloadFolder: string) => [
@@ -1738,6 +1739,8 @@ export const strings = {
       ],
       downloadRightAway:
         "Whether matching links you copy, or that the clipboard shortcut or your browser send, start downloading once they're read. Leave as Is follows Settings.",
+      takeBrowserDownloads:
+        "Whether matching downloads started in the browser are taken into Tsundoku or left to the browser. Overrides Settings → Browser in both directions. Leave as Is follows Settings.",
       manual: [
         "Manual rules never take a download by themselves. Apply one to a link with Apply a Rule…, the rules button beside where it will be saved, on its card, in Pending or in Test a Link: it then decides the folder, file name, preset and unpacking it sets for that link, before every other rule and whatever its conditions.",
         "Their conditions are there for their patterns: what a Matches pattern captures in parentheses fills {1}, {2} and so on in the folder and the file name. On a link the pattern doesn't match, those have no value, as When a Placeholder Has No Value says.",
@@ -1777,6 +1780,10 @@ export const strings = {
       rightAway: "Download right away",
       waitInPending: "Wait in Pending",
       asSettingsSay: "As Settings → Adding Links says",
+      browserDownloads: "Browser Downloads",
+      takeInBrowser: "Take into Tsundoku",
+      leaveInBrowser: "Leave to browser",
+      asBrowserSettingsSay: "As Settings → Browser says",
       archives: "Archives",
       leftPacked: "Left as they are",
       unpackedTo: (place: string) => `Unpacked: ${place}`,
@@ -1896,6 +1903,9 @@ export const strings = {
     dontSeed: "Don't Seed",
     seedTorrentsHint:
       "For a folder another app takes files from, such as Hydrus's import folder: the torrent ends once its files are there, rather than seed files about to go. Seed follows Settings → Torrents.",
+    takeBrowserDownloads: "Take Browser Downloads",
+    takeBrowserChoices: { take: "Take", leave: "Leave to Browser" },
+    takeBrowserHint: "Overrides Settings → Browser → Take Browser Downloads in both directions.",
     /** What a rule does besides picking a folder, under its folder in the list. */
     actions: {
       namesFiles: (name: string) => `Names files “${name}”`,
@@ -1906,12 +1916,15 @@ export const strings = {
       notRightAway: "Waits to be started",
       seeds: "Seeds torrents",
       doesntSeed: "Doesn't seed torrents",
+      takeBrowser: "Takes browser downloads",
+      leaveBrowser: "Leaves browser downloads to the browser",
     },
     fields: {
       site: "Site",
       uploader: "Uploader",
       title: "Title",
       link: "Link",
+      page: "Page",
       kind: "Kind",
       source: "Source",
       preset: "Preset",
@@ -1927,6 +1940,7 @@ export const strings = {
       uploader: "Account or Channel",
       title: "Words in the Title",
       link: "Part of the Link",
+      page: "Part of the Referring Page",
       tags: "Part of a Tag",
       tracker: "Tracker's Site or Address",
       tagList: "Tags, Enter After Each",
@@ -1953,6 +1967,7 @@ export const strings = {
       media: "Video Site",
       post: "Post",
       fileHost: "File Host",
+      browser: "Browser",
       torrent: "Torrent",
     },
     /** A Kind condition's file type that was removed from Settings → File Types since: it matches nothing. */
@@ -1969,6 +1984,7 @@ export const strings = {
         uploader: "the uploader",
         title: "the title",
         link: "the link",
+        page: "the page",
         preset: "the preset",
         size: "the size",
       },
@@ -2009,6 +2025,7 @@ export const strings = {
         media: "a video site",
         post: "a post",
         fileHost: "a file host",
+        browser: "the browser",
         torrent: "a torrent",
       },
       quoted: (value: string) => `“${value}”`,
@@ -2588,7 +2605,14 @@ export const strings = {
       connectedAgo: (browser: string, extension: string, ago: string) =>
         `${browser}, extension ${extension}, last connected ${ago}.`,
       helperFailed: "The browser can't start Tsundoku: its registration couldn't be written.",
+      helperMissing:
+        "The browser connection isn't registered for this copy yet. Repair it so the extension can reach Tsundoku.",
+      helperOtherCopy: (path: string) => `Another copy holds the browser connection (${path}).`,
+      repairConnection: "Repair Connection",
+      repairFailed: "Couldn't repair the browser connection.",
       pipeFailed: "Tsundoku can't hear the browser: its connection couldn't be opened.",
+      shortcutsHint:
+        "Hold Alt while clicking a download to leave it to the browser, or Shift+Alt while clicking to download again even if downloaded before.",
       modeOff: "The extension is set to Off in the browser, so Tsundoku sees no downloads. Turn it On from its button.",
       olderExtension: (installed: string, shipped: string) =>
         `The extension in the browser is ${installed}, and Tsundoku ships ${shipped}: install the new file.`,
@@ -2601,12 +2625,16 @@ export const strings = {
       showFailed: "Couldn't show the extension's file.",
       packFailed: "Couldn't write the extension's file.",
       seen: "Seen in the Browser",
+      clearSeen: "Clear",
       seenHint: "Since Tsundoku started, newest first. Nothing here is kept.",
       seenEmptyTitle: "Nothing Seen Yet",
       seenEmpty: "Downloads you start in the browser show here, with whether Tsundoku could have taken them.",
       unnamed: "Unnamed Download",
       taken: "Taken",
       adopted: "Adopted",
+      duplicate: "Downloaded Before",
+      sent: "Sent",
+      downloadedBeforeAt: (date: string) => `Previously downloaded on ${date}.`,
       wouldTake: "Would Take",
       left: "Left to the Browser",
       looking: "Looking…",
@@ -2630,6 +2658,9 @@ export const strings = {
         form: (method: string) => `A form's answer (${method}), which can't be asked for twice.`,
         pickedFolder: "Saved to a chosen folder instead of the browser's default download folder.",
         notTorrent: "The file wasn't a valid .torrent.",
+        rule: (rule: number, name: string | null) =>
+          name ? `Left to the browser by ${name} (Rule ${rule}).` : `Left to the browser by Rule ${rule}.`,
+        bypassed: "You held Alt while clicking to leave it to the browser.",
       },
     },
     signIns: {

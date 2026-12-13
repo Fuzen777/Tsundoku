@@ -360,6 +360,7 @@ fn video(id: &str) -> VideoInfo {
         fanbox: None,
         links: Vec::new(),
         trackers: Vec::new(),
+        direct: None,
     }
 }
 

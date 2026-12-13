@@ -1099,6 +1099,7 @@ fn the_folder_rule() -> FolderRule {
         download_right_away: None,
         unpack: None,
         seed: None,
+        take_browser: None,
     }
 }
 
@@ -1135,6 +1136,7 @@ fn the_folder_follows_the_rules() {
         download_right_away: None,
         unpack: None,
         seed: None,
+        take_browser: None,
     };
     test.settings
         .update(|settings| settings.rules.list.push(rule))
@@ -1143,7 +1145,7 @@ fn the_folder_follows_the_rules() {
     assert_eq!(destination.folder, "D:\\Torrents\\Holiday");
     assert!(matches!(
         destination.source,
-        DestinationSource::Rule { number: 2 }
+        DestinationSource::Rule { number: 3 }
     ));
 }
 
@@ -3931,7 +3933,7 @@ fn browser_torrent_and_magnet_go_straight_to_torrents_and_wait_if_in_history() {
     assert!(!test.torrents.is_valid_torrent_file(b"not-a-torrent"));
     assert_eq!(
         test.torrents
-            .add_browser_file("Holiday.torrent", &bytes)
+            .add_browser_file("Holiday.torrent", &bytes, false)
             .unwrap()
             .added,
         1
@@ -3942,7 +3944,7 @@ fn browser_torrent_and_magnet_go_straight_to_torrents_and_wait_if_in_history() {
     // Invalid .torrent bytes are rejected without inserting a NeedsAttention placeholder.
     assert!(
         test.torrents
-            .add_browser_file("bad.torrent", b"<html>bad</html>")
+            .add_browser_file("bad.torrent", b"<html>bad</html>", false)
             .is_err()
     );
     assert_eq!(test.torrents.list().len(), 1);
@@ -3957,14 +3959,27 @@ fn browser_torrent_and_magnet_go_straight_to_torrents_and_wait_if_in_history() {
     let ubuntu_bytes = test.engine.torrent_file(holiday(Some(UBUNTU), None));
     let again = test
         .torrents
-        .add_browser_file("Ubuntu.torrent", &ubuntu_bytes)
+        .add_browser_file("Ubuntu.torrent", &ubuntu_bytes, false)
         .unwrap();
     assert_eq!(again.added, 1);
     let second = test.only();
     assert_eq!(second.state, TorrentState::Ready);
 
+    // Shift+Alt+click (`skip_duplicate = true`) bypasses Downloaded Before and auto-starts when Download Right Away applies.
+    test.torrents.remove(&[second.id], false).unwrap();
+    let forced = test
+        .torrents
+        .add_browser_file("Ubuntu.torrent", &ubuntu_bytes, true)
+        .unwrap();
+    assert_eq!(forced.added, 1);
+    let third = test.only();
+    test.wait_for_state(third.id, TorrentState::Downloading);
+
     // Browser magnet link uses Origin::Browser and is read immediately.
-    let mag = test.torrents.add_browser_magnet(&magnet(&hash(2))).unwrap();
+    let mag = test
+        .torrents
+        .add_browser_magnet(&magnet(&hash(2)), false)
+        .unwrap();
     assert_eq!(mag.added, 1);
 }
 

@@ -1429,6 +1429,7 @@ fn item_from_entry(entry: &Value, rough_dates: bool) -> Option<ListedItem> {
             fanbox: None,
             links: Vec::new(),
             trackers: Vec::new(),
+            direct: None,
         },
         approximate_date,
         last_download: None,

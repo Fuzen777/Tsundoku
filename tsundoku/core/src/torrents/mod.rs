@@ -352,6 +352,8 @@ struct Entry {
     history_id: Option<i64>,
     /// Start was pressed while its file list was read: it starts once read.
     start_when_read: bool,
+    /// Shift+Alt+click from the browser skipped Downloaded Before for this session.
+    skip_duplicate: bool,
     /// How long it seeded, over all its runs, counted only while it seeds, in milliseconds.
     seeding_ms: u64,
     /// Resume Seeding was pressed once its stop rule's target was behind it: it seeds until stopped by hand.
@@ -389,6 +391,7 @@ impl Entry {
             finished_at: None,
             history_id: None,
             start_when_read: false,
+            skip_duplicate: false,
             seeding_ms: 0,
             seed_past_target: false,
             move_to: None,
@@ -698,26 +701,32 @@ impl Torrents {
     /// Adds magnet links pasted, typed, dropped or sent by the clipboard shortcut, skipping anything that isn't one and
     /// torrents here already. Their file lists are read at once.
     pub fn add_magnets(&self, links: &[String]) -> Result<AddedTorrents, DownloadError> {
-        self.insert_magnets(links, Origin::Added)
+        self.insert_magnets(links, Origin::Added, false)
     }
 
     /// Adds magnet links copied in another app (the clipboard watcher), as `add_magnets` does. Once a file list is
     /// read, the listener hears of it, to tell the user while the window is hidden, and it starts by itself when
     /// Download Right Away says so (a rule's, else Settings').
     pub fn catch(&self, links: &[String]) -> Result<AddedTorrents, DownloadError> {
-        self.insert_magnets(links, Origin::Copied)
+        self.insert_magnets(links, Origin::Copied, false)
     }
 
     /// Adds magnet links the clipboard shortcut sent, as `add_magnets` does; each starts by itself once read when
     /// Download Right Away says so, as a copied one does.
     pub fn add_sent(&self, links: &[String]) -> Result<AddedTorrents, DownloadError> {
-        self.insert_magnets(links, Origin::Sent)
+        self.insert_magnets(links, Origin::Sent, false)
     }
 
     /// Adds a .torrent file dropped on the window, read from its bytes without the network: ready at once, its
     /// metadata kept. A file that isn't a torrent stays, under its name, to say so.
     pub fn add_file(&self, name: &str, bytes: &[u8]) -> Result<AddedTorrents, DownloadError> {
-        self.add_read(name, self.engine.read_file(bytes), Origin::File, None)
+        self.add_read(
+            name,
+            self.engine.read_file(bytes),
+            Origin::File,
+            None,
+            false,
+        )
     }
 
     /// Whether `bytes` parses as a valid .torrent within the size limit.
@@ -726,22 +735,32 @@ impl Torrents {
     }
 
     /// Adds a valid .torrent file handed over by the browser directly into Torrents (without adding the .torrent file
-    /// itself to Downloads or History). Rejects invalid bytes without creating a placeholder row.
+    /// itself to Downloads or History). Rejects invalid bytes without creating a placeholder row. With
+    /// `skip_duplicate`, skips the History check (Shift+Alt+click).
     pub fn add_browser_file(
         &self,
         name: &str,
         bytes: &[u8],
+        skip_duplicate: bool,
     ) -> Result<AddedTorrents, DownloadError> {
         let contents = self
             .engine
             .read_file(bytes)
             .map_err(|error| DownloadError::Torrent { error })?;
-        self.add_read(name, Ok(contents), Origin::Browser, None)
+        self.add_read(name, Ok(contents), Origin::Browser, None, skip_duplicate)
     }
 
     /// Adds a magnet link handed over by the browser directly into Torrents.
-    pub fn add_browser_magnet(&self, link: &str) -> Result<AddedTorrents, DownloadError> {
-        self.insert_magnets(std::slice::from_ref(&link.to_owned()), Origin::Browser)
+    pub fn add_browser_magnet(
+        &self,
+        link: &str,
+        skip_duplicate: bool,
+    ) -> Result<AddedTorrents, DownloadError> {
+        self.insert_magnets(
+            std::slice::from_ref(&link.to_owned()),
+            Origin::Browser,
+            skip_duplicate,
+        )
     }
 
     /// Fetches web links to .torrent files pasted, typed or dropped in the window (`web_links`): each that's a
@@ -784,7 +803,7 @@ impl Torrents {
                 });
             match read {
                 Ok((name, contents)) => {
-                    let added = self.add_read(&name, Ok(contents), origin, Some(link))?;
+                    let added = self.add_read(&name, Ok(contents), origin, Some(link), false)?;
                     fetched.torrents = fetched.torrents.and(added);
                 }
                 Err(why) => {
@@ -811,6 +830,7 @@ impl Torrents {
         read: Result<TorrentContents, TorrentError>,
         origin: Origin,
         from: Option<&str>,
+        skip_duplicate: bool,
     ) -> Result<AddedTorrents, DownloadError> {
         let how = match from {
             Some(link) => format!("fetched from {link}, {}", origin.described()),
@@ -822,6 +842,7 @@ impl Torrents {
         {
             let mut state = lock(&self.state);
             let mut entry = Entry::new(origin, seconds_since_epoch());
+            entry.skip_duplicate = skip_duplicate;
             match read {
                 Ok(contents) => {
                     if state.entries.iter().any(|entry| {
@@ -1226,6 +1247,7 @@ impl Torrents {
         &self,
         links: &[String],
         origin: Origin,
+        skip_duplicate: bool,
     ) -> Result<AddedTorrents, DownloadError> {
         let mut outcome = AddedTorrents::default();
         {
@@ -1263,6 +1285,7 @@ impl Torrents {
                 }
                 here.push((magnet.v1.clone(), magnet.v2.clone()));
                 let mut entry = Entry::new(origin, added_at);
+                entry.skip_duplicate = skip_duplicate;
                 entry.add_trackers(&magnet.trackers);
                 entry.v1 = magnet.v1;
                 entry.v2 = magnet.v2;
@@ -1556,10 +1579,12 @@ impl Torrents {
         let Some(video) = video_of(entry) else {
             return false;
         };
-        if matches!(
-            self.history.last_download(&video.site, &video.video_id),
-            Ok(Some(_))
-        ) {
+        if !entry.skip_duplicate
+            && matches!(
+                self.history.last_download(&video.site, &video.video_id),
+                Ok(Some(_))
+            )
+        {
             return false;
         }
         if entry.start_when_read {
@@ -1764,6 +1789,7 @@ fn video_of(entry: &Entry) -> Option<VideoInfo> {
         fanbox: None,
         links: Vec::new(),
         trackers: entry.trackers.clone(),
+        direct: None,
     })
 }
 

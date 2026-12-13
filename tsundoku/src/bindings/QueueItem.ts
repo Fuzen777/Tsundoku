@@ -4,6 +4,7 @@ import type { DownloadProgress } from "./DownloadProgress";
 import type { DownloadResult } from "./DownloadResult";
 import type { FolderFrom } from "./FolderFrom";
 import type { Hold } from "./Hold";
+import type { PastDownload } from "./PastDownload";
 import type { Preset } from "./Preset";
 import type { QueueSource } from "./QueueSource";
 import type { QueueState } from "./QueueState";
@@ -65,4 +66,8 @@ progress: DownloadProgress | null,
  * Why it waits instead of starting, and until when: its site asked to slow down, or the hourly limit is reached.
  * Worked out again whenever the queue schedules, so it isn't saved.
  */
-hold: Hold | null, };
+hold: Hold | null, 
+/**
+ * The matching past download in History when a browser download was paused on Downloaded Before (`take_direct_duplicate`).
+ */
+previousDownload?: PastDownload, };

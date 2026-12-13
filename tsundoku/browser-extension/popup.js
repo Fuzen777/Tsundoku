@@ -1,4 +1,4 @@
-// The popup: whether Tsundoku answers, On/Off for this browser, Look vs Take status, and latest verdicts.
+// The popup: whether Tsundoku answers, On/Off for this browser, Take / Rules / Look status, Send This Page, and latest verdicts.
 
 const SHOWN = 12
 
@@ -17,30 +17,53 @@ function sentence(entry) {
   const name = entry.name ?? 'A download'
   if (entry.kind === 'decision') {
     if (!entry.answered) return `${name}: left to the browser (${entry.reason})`
+    if (entry.taken && entry.duplicate) return `${name}: downloaded before (paused in Downloads)`
     if (entry.taken) return `${name}: taken by Tsundoku (answered in ${entry.ms} ms)`
     if (entry.match && entry.late) return `${name}: Tsundoku could take it, but answered too late (${entry.ms} ms)`
     if (entry.match) return `${name}: Tsundoku would take it (answered in ${entry.ms} ms)`
     return `${name}: left to the browser (${entry.reason})`
   }
   if (entry.kind === 'notOffered') return `${name}: left to the browser (a ${entry.method} request)`
+  if (entry.kind === 'bypassed') return `${name}: left to the browser (Alt+click)`
+  if (entry.kind === 'sent') {
+    const target = entry.outcome === 'torrents' ? 'Torrents' : 'Pending'
+    return `${name}: sent to ${target}`
+  }
   return null
+}
+
+function outcomeText(reply) {
+  if (!reply?.ok) return reply?.error || "Couldn't send page."
+  if (reply.outcome === 'torrents') return 'Sent to Torrents.'
+  if (reply.outcome === 'pending') return 'Sent to Pending.'
+  if (reply.outcome === 'alreadyHere') return 'Already in Tsundoku.'
+  return 'Nothing to download found on this link.'
 }
 
 function show(state) {
   const app = document.getElementById('app')
   const modeHint = document.getElementById('mode-hint')
+  const sendButton = document.getElementById('send-page')
   if (state.app) {
     app.textContent = `Tsundoku ${state.app.version} answers.`
     app.className = ''
     modeHint.hidden = false
-    modeHint.textContent = state.take
-      ? 'Taking downloads (Settings → Browser).'
-      : 'Looking only — turn on Take Browser Downloads in Settings → Browser to take downloads.'
+    if (state.take) {
+      modeHint.textContent = 'Taking downloads (Settings → Browser).'
+    } else if (state.hold) {
+      modeHint.textContent = 'Taking by rules only.'
+    } else {
+      modeHint.textContent =
+        'Looking only — turn on Take Browser Downloads in Settings → Browser to take downloads.'
+    }
+    sendButton.hidden = !state.canSendPage
+    sendButton.disabled = false
   } else {
     const why = state.appError ? ` (${state.appError})` : ''
     app.textContent = `Tsundoku doesn't answer${why}. Open Tsundoku, then this again.`
     app.className = 'problem'
     modeHint.hidden = true
+    sendButton.hidden = true
   }
   const update = document.getElementById('update')
   const shipped = state.app?.extension
@@ -64,6 +87,21 @@ document.getElementById('modes').addEventListener('change', (event) => {
   if (event.target.name === 'enabled') {
     browser.storage.local.set({ enabled: event.target.value === 'on' })
   }
+})
+
+document.getElementById('send-page').addEventListener('click', async () => {
+  const button = document.getElementById('send-page')
+  const result = document.getElementById('send-result')
+  button.disabled = true
+  const reply = await browser.runtime.sendMessage({ type: 'sendPage' }).catch((error) => ({
+    ok: false,
+    error: error?.message ?? 'Failed',
+  }))
+  result.hidden = false
+  result.textContent = outcomeText(reply)
+  button.disabled = false
+  const refreshed = await browser.runtime.sendMessage({ type: 'state' }).catch(() => null)
+  if (refreshed) show(refreshed)
 })
 
 browser.runtime.sendMessage({ type: 'state' }).then(show, (error) => {
