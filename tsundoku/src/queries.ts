@@ -2,11 +2,9 @@ import { useCallback, useRef, useState } from "react"
 import {
   keepPreviousData,
   useInfiniteQuery,
-  useQueries,
   useQuery,
   useQueryClient,
   type QueryClient,
-  type QueryObserverResult,
 } from "@tanstack/react-query"
 import {
   checkForAppUpdate,
@@ -27,6 +25,7 @@ import {
   getDebugLogStatus,
   getDefaultDownloadFolder,
   getDownloadDestination,
+  getDownloadDestinations,
   getDownloadFiles,
   getDownloadLog,
   getDownloadOptions,
@@ -60,6 +59,7 @@ import {
   getReleaseNotes,
   getQueueItems,
   getRulePreset,
+  getRulePresets,
   getWatchedOptions,
   getWatchedSources,
   getWatchedPictureChoices,
@@ -100,6 +100,7 @@ import type { BackgroundSettings } from "./bindings/BackgroundSettings"
 import type { BrowserSettings } from "./bindings/BrowserSettings"
 import type { DebugLogMode } from "./bindings/DebugLogMode"
 import type { Destination } from "./bindings/Destination"
+import type { DestinationQuery } from "./bindings/DestinationQuery"
 import type { FolderFrom } from "./bindings/FolderFrom"
 import type { HistoryArrangement } from "./bindings/HistoryArrangement"
 import type { HistoryQuery } from "./bindings/HistoryQuery"
@@ -111,6 +112,7 @@ import type { PickerLayouts } from "./bindings/PickerLayouts"
 import type { Preset } from "./bindings/Preset"
 import type { PresetsOverview } from "./bindings/PresetsOverview"
 import type { RulePreset } from "./bindings/RulePreset"
+import type { RulePresetQuery } from "./bindings/RulePresetQuery"
 import type { SeenDownload } from "./bindings/SeenDownload"
 import type { ToolCaches } from "./bindings/ToolCaches"
 import type { ToolStatus } from "./bindings/ToolStatus"
@@ -287,10 +289,47 @@ export interface DestinationRequest {
   ruleId?: string | null
 }
 
-/** Where several downloads would go, in the order asked, each undefined until it's known. They share their answers
- * with `useDownloadDestination`. */
+/** Deduplicates enabled destination requests into one batch query plus a slot-to-key lookup array. */
+export function planDestinationBatch(requests: readonly DestinationRequest[]): {
+  keys: (string | null)[]
+  uniqueKeys: string[]
+  uniqueQueries: DestinationQuery[]
+  batchKey: string
+} {
+  const keys: (string | null)[] = []
+  const uniqueKeys: string[] = []
+  const uniqueQueries: DestinationQuery[] = []
+  const seen = new Set<string>()
+  for (const request of requests) {
+    if (!request.enabled) {
+      keys.push(null)
+      continue
+    }
+    const ruleId = request.ruleId ?? null
+    const key = `${request.video.site}\0${request.video.videoId}\0${request.presetId ?? ""}\0${ruleId ?? ""}`
+    keys.push(key)
+    if (!seen.has(key)) {
+      seen.add(key)
+      uniqueKeys.push(key)
+      uniqueQueries.push({ video: request.video, presetId: request.presetId, ruleId })
+    }
+  }
+  return { keys, uniqueKeys, uniqueQueries, batchKey: uniqueKeys.join("\n") }
+}
+
+/** Where several downloads would go, in the order asked, each undefined until it's known, resolved in one batch call. */
 export function useDownloadDestinations(requests: readonly DestinationRequest[]): (Destination | undefined)[] {
-  return useQueries({ queries: requests.map(destinationQuery), combine: destinationsOf })
+  const { keys, uniqueKeys, uniqueQueries, batchKey } = planDestinationBatch(requests)
+  const { data } = useQuery({
+    queryKey: [...queryKeys.downloadDestination, "batch", batchKey],
+    queryFn: async () => {
+      const answers = await getDownloadDestinations(uniqueQueries)
+      return new Map(uniqueKeys.map((key, index) => [key, answers[index]]))
+    },
+    placeholderData: keepPreviousData,
+    enabled: uniqueQueries.length > 0,
+  })
+  return keys.map((key) => (key === null ? undefined : data?.get(key)))
 }
 
 function destinationQuery({ video, presetId, enabled, ruleId = null }: DestinationRequest) {
@@ -300,10 +339,6 @@ function destinationQuery({ video, presetId, enabled, ruleId = null }: Destinati
     placeholderData: keepPreviousData,
     enabled,
   }
-}
-
-function destinationsOf(results: QueryObserverResult<Destination>[]): (Destination | undefined)[] {
-  return results.map((result) => result.data)
 }
 
 /** The files of a post its downloads left out (`getLeftOutFiles`), asked only for a post downloaded before. */
@@ -378,16 +413,55 @@ export function useRulePreset(video: VideoInfo, ruleId: string | null = null) {
   return useQuery(rulePresetQuery(video, ruleId))
 }
 
+/** Deduplicates eligible (non-post, non-files) videos into one batch rule-preset query. */
+export function planRulePresetBatch(
+  videos: readonly VideoInfo[],
+  ruleIds: readonly (string | null)[] = [],
+): {
+  keys: (string | null)[]
+  uniqueKeys: string[]
+  uniqueQueries: RulePresetQuery[]
+  batchKey: string
+} {
+  const keys: (string | null)[] = []
+  const uniqueKeys: string[] = []
+  const uniqueQueries: RulePresetQuery[] = []
+  const seen = new Set<string>()
+  for (let index = 0; index < videos.length; index += 1) {
+    const video = videos[index]
+    if (video.post || video.files) {
+      keys.push(null)
+      continue
+    }
+    const ruleId = ruleIds[index] ?? null
+    const key = `${video.site}\0${video.videoId}\0${ruleId ?? ""}`
+    keys.push(key)
+    if (!seen.has(key)) {
+      seen.add(key)
+      uniqueKeys.push(key)
+      uniqueQueries.push({ video, ruleId })
+    }
+  }
+  return { keys, uniqueKeys, uniqueQueries, batchKey: uniqueKeys.join("\n") }
+}
+
 /** The presets rules pick for several videos, in the order asked, each with the rule picked for it in `ruleIds`
- * first, if any: undefined until known, null when no rule picks one. They share their answers with `useRulePreset`. */
+ * first, if any: undefined until known, null when no rule picks one. Resolved in one batch call. */
 export function useRulePresets(
   videos: readonly VideoInfo[],
   ruleIds: readonly (string | null)[] = [],
 ): (RulePreset | null | undefined)[] {
-  return useQueries({
-    queries: videos.map((video, index) => rulePresetQuery(video, ruleIds[index] ?? null)),
-    combine: rulePresetsOf,
+  const { keys, uniqueKeys, uniqueQueries, batchKey } = planRulePresetBatch(videos, ruleIds)
+  const { data } = useQuery({
+    queryKey: [...queryKeys.rulePreset, "batch", batchKey],
+    queryFn: async () => {
+      const answers = await getRulePresets(uniqueQueries)
+      return new Map(uniqueKeys.map((key, index) => [key, answers[index]]))
+    },
+    placeholderData: keepPreviousData,
+    enabled: uniqueQueries.length > 0,
   })
+  return keys.map((key) => (key === null ? undefined : data?.get(key)))
 }
 
 function rulePresetQuery(video: VideoInfo, ruleId: string | null = null) {
@@ -396,10 +470,6 @@ function rulePresetQuery(video: VideoInfo, ruleId: string | null = null) {
     queryFn: () => getRulePreset(video, ruleId),
     enabled: !video.post && !video.files,
   }
-}
-
-function rulePresetsOf(results: QueryObserverResult<RulePreset | null>[]): (RulePreset | null | undefined)[] {
-  return results.map((result) => result.data)
 }
 
 /** The yt-dlp arguments a preset gives, kept while the next ones load so the editor doesn't flicker. */
@@ -936,8 +1006,8 @@ export function useSaveAppearanceOptions() {
   const { data: appInfo } = useAppInfo()
   const { data: options } = useAppearanceOptions()
   const [error, setError] = useState<ErrorDescription | null>(null)
-  const save = async (changes: Partial<AppearanceSettings>) => {
-    if (!options) return
+  const save = async (changes: Partial<AppearanceSettings>): Promise<boolean> => {
+    if (!options) return false
     const changed = { ...options, ...changes }
     setError(null)
     applyAppearance(changed, appInfo)
@@ -945,9 +1015,11 @@ export function useSaveAppearanceOptions() {
       const saved = await saveAppearanceOptions(changed)
       queryClient.setQueryData(queryKeys.appearanceOptions, saved)
       applyAppearance(saved, appInfo)
+      return true
     } catch (caught) {
       applyAppearance(options, appInfo)
       setError(describeDownloadError(caught))
+      return false
     }
   }
   return { options, save, error }

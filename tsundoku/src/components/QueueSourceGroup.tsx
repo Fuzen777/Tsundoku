@@ -35,16 +35,13 @@ interface QueueSourceGroupProps {
   rows: ReactNode
 }
 
+type QueueSourceHeaderProps = Omit<QueueSourceGroupProps, "rows">
+
 /**
- * The downloads picked together from one channel, playlist or account, under a heading of their own: a card with the
- * source's picture, name, kind and site, how far its downloads have come ("3 of 12 done · 2 downloading") with their
- * progress together while any downloads or waits, and the actions a row has, for all of them at once. Grouped by
- * status, it only says how many there are, since the status's heading says where they stand. A right-click on it
- * opens those actions as a menu, with Copy Links, and Clear and Cancel apart while some are finished and some aren't.
- * Its downloads hang under it on a line, as rows or pictures, as the whole view shows them. The chevron, or a click on
- * the picture or the name, folds them away.
+ * Header card for downloads picked together from one channel, playlist, or account, shared between animated
+ * `QueueSourceGroup` sections and virtualized Downloads lists.
  */
-export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueSourceGroupProps) {
+export function QueueSourceHeader({ source, items, folded, onFold }: QueueSourceHeaderProps) {
   const [error, setError] = useState<ErrorDescription | null>(null)
   const look = useQueueLook()
   const { data: watched } = useWatchedSources()
@@ -83,74 +80,89 @@ export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueS
   })()
 
   return (
-    <section className="flex flex-col gap-2" aria-label={name}>
-      <Card className="flex flex-col gap-2 p-3" onContextMenu={menu.onContextMenu}>
-        {/* The controls move under the name when both don't fit on one line, so the name stays readable. */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <div className="flex min-w-64 flex-1 items-center gap-3">
-            <IconButton
-              label={folded ? strings.lists.expand(name) : strings.lists.collapse(name)}
-              icon={folded ? ChevronRight : ChevronDown}
-              aria-expanded={!folded}
-              onClick={onFold}
-            />
-            {/* The chevron is the control; the picture and the name only make it easier to hit. */}
-            <div className="flex min-w-0 flex-1 cursor-pointer items-center gap-3" onClick={onFold}>
-              <QueueSourcePicture listing={source} />
-              <div className="flex min-w-0 flex-col gap-1">
-                <p className="truncate font-semibold" data-tooltip={name}>
-                  {name}
-                </p>
-                <p className="truncate text-xs text-fg-secondary">
-                  {joinDetails([strings.picker.kinds[source.kind], source.siteName])}
-                </p>
-                <p className="truncate text-xs text-fg-secondary tabular-nums">{sourceSummary(items, look.byStatus)}</p>
-              </div>
+    <Card className="flex flex-col gap-2 p-3" aria-label={name} onContextMenu={menu.onContextMenu}>
+      {/* The controls move under the name when both don't fit on one line, so the name stays readable. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex min-w-64 flex-1 items-center gap-3">
+          <IconButton
+            label={folded ? strings.lists.expand(name) : strings.lists.collapse(name)}
+            icon={folded ? ChevronRight : ChevronDown}
+            aria-expanded={!folded}
+            onClick={onFold}
+          />
+          {/* The chevron is the control; the picture and the name only make it easier to hit. */}
+          <div className="flex min-w-0 flex-1 cursor-pointer items-center gap-3" onClick={onFold}>
+            <QueueSourcePicture listing={source} />
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="truncate font-semibold" data-tooltip={name}>
+                {name}
+              </p>
+              <p className="truncate text-xs text-fg-secondary">
+                {joinDetails([strings.picker.kinds[source.kind], source.siteName])}
+              </p>
+              <p className="truncate text-xs text-fg-secondary tabular-nums">{sourceSummary(items, look.byStatus)}</p>
             </div>
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            {active && (
-              <IconButton
-                label={text.pauseAll(name)}
-                icon={Pause}
-                variant="secondary"
-                onClick={() => act(() => stopTheseDownloads(ids))}
-              />
-            )}
-            {counts.stopped > 0 && (
-              <IconButton
-                label={text.resumeAll(name)}
-                icon={Play}
-                variant="secondary"
-                onClick={() => act(() => resumeTheseDownloads(ids))}
-              />
-            )}
-            {counts.failed > 0 && (
-              <IconButton
-                label={text.retryFailed(name)}
-                icon={RefreshCw}
-                variant="secondary"
-                onClick={() => act(() => retryTheseDownloads(ids))}
-              />
-            )}
-            {unfinished > 0 ? (
-              <IconButton label={text.cancelAll(name)} icon={Trash2} onClick={() => act(cancelAll)} />
-            ) : (
-              <IconButton label={text.clearFinished(name)} icon={Trash2} onClick={() => act(clearFinished)} />
-            )}
-          </div>
         </div>
-        {showsBar && <ProgressBar value={fraction} label={text.progress(name)} />}
-        {error && <StatusMessage tone="danger" {...error} />}
-        {menu.at && (
-          <ContextMenu
-            label={strings.lists.groupActions(name)}
-            items={menuItems}
-            at={menu.at}
-            onClose={menu.close}
-          />
-        )}
-      </Card>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {active && (
+            <IconButton
+              label={text.pauseAll(name)}
+              icon={Pause}
+              variant="secondary"
+              onClick={() => act(() => stopTheseDownloads(ids))}
+            />
+          )}
+          {counts.stopped > 0 && (
+            <IconButton
+              label={text.resumeAll(name)}
+              icon={Play}
+              variant="secondary"
+              onClick={() => act(() => resumeTheseDownloads(ids))}
+            />
+          )}
+          {counts.failed > 0 && (
+            <IconButton
+              label={text.retryFailed(name)}
+              icon={RefreshCw}
+              variant="secondary"
+              onClick={() => act(() => retryTheseDownloads(ids))}
+            />
+          )}
+          {unfinished > 0 ? (
+            <IconButton label={text.cancelAll(name)} icon={Trash2} onClick={() => act(cancelAll)} />
+          ) : (
+            <IconButton label={text.clearFinished(name)} icon={Trash2} onClick={() => act(clearFinished)} />
+          )}
+        </div>
+      </div>
+      {showsBar && <ProgressBar value={fraction} label={text.progress(name)} />}
+      {error && <StatusMessage tone="danger" {...error} />}
+      {menu.at && (
+        <ContextMenu
+          label={strings.lists.groupActions(name)}
+          items={menuItems}
+          at={menu.at}
+          onClose={menu.close}
+        />
+      )}
+    </Card>
+  )
+}
+
+/**
+ * The downloads picked together from one channel, playlist or account, under a heading of their own: a card with the
+ * source's picture, name, kind and site, how far its downloads have come ("3 of 12 done · 2 downloading") with their
+ * progress together while any downloads or waits, and the actions a row has, for all of them at once. Grouped by
+ * status, it only says how many there are, since the status's heading says where they stand. A right-click on it
+ * opens those actions as a menu, with Copy Links, and Clear and Cancel apart while some are finished and some aren't.
+ * Its downloads hang under it on a line, as rows or pictures, as the whole view shows them. The chevron, or a click on
+ * the picture or the name, folds them away.
+ */
+export function QueueSourceGroup({ source, items, folded, onFold, rows }: QueueSourceGroupProps) {
+  return (
+    <section className="flex flex-col gap-2">
+      <QueueSourceHeader source={source} items={items} folded={folded} onFold={onFold} />
       <Collapsible open={!folded} gap={2} className="ml-6 flex flex-col gap-2 border-l-2 border-line pl-2">
         {rows}
       </Collapsible>

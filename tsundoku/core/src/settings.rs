@@ -783,10 +783,19 @@ pub struct AppearanceSettings {
     /// Whether the sidebar is folded to a narrow strip, its chapters hidden and the add bar's buttons as icons alone.
     /// Its Collapse Sidebar and Expand Sidebar buttons change it.
     pub sidebar_collapsed: bool,
+    /// Above this many items, animated grouped views (Pending, Downloads, Torrents) switch from animated sections to
+    /// virtual scrolling. `0` always virtualizes.
+    pub virtualize_above: u32,
 }
 
 /// Ai-iro's fill, what the custom accent starts as.
 pub const DEFAULT_CUSTOM_ACCENT: &str = "#165e83";
+
+/// How many items Pending, Downloads and Torrents render with animated groups before switching to virtual scrolling.
+pub const DEFAULT_VIRTUALIZE_ABOVE: u32 = 300;
+
+/// Maximum threshold accepted for `AppearanceSettings::virtualize_above`.
+pub const MAX_VIRTUALIZE_ABOVE: u32 = 5_000;
 
 impl Default for AppearanceSettings {
     fn default() -> Self {
@@ -796,12 +805,14 @@ impl Default for AppearanceSettings {
             accent: Accent::default(),
             custom_accent: DEFAULT_CUSTOM_ACCENT.to_owned(),
             sidebar_collapsed: false,
+            virtualize_above: DEFAULT_VIRTUALIZE_ABOVE,
         }
     }
 }
 
 impl AppearanceSettings {
-    /// The settings with a custom accent that's a `#rrggbb` color, in lowercase, else the one it starts as.
+    /// The settings with a custom accent that's a `#rrggbb` color, in lowercase, else the one it starts as, and the
+    /// virtualization threshold clamped to `0..=MAX_VIRTUALIZE_ABOVE`.
     pub fn checked(mut self) -> Self {
         let color = self.custom_accent.trim().to_ascii_lowercase();
         let valid = color.len() == 7
@@ -812,6 +823,7 @@ impl AppearanceSettings {
         } else {
             DEFAULT_CUSTOM_ACCENT.to_owned()
         };
+        self.virtualize_above = self.virtualize_above.min(MAX_VIRTUALIZE_ABOVE);
         self
     }
 }
@@ -1971,6 +1983,31 @@ mod tests {
             let encoded = serde_json::to_string(&parsed.appearance.backdrop).unwrap();
             assert_eq!(encoded, format!(r#""{raw}""#));
         }
+    }
+
+    #[test]
+    fn appearance_virtualize_above_defaults_round_trips_and_clamps() {
+        assert_eq!(
+            AppearanceSettings::default().virtualize_above,
+            DEFAULT_VIRTUALIZE_ABOVE
+        );
+
+        let legacy = Settings::from_json(br#"{ "appearance": { "theme": "dark" } }"#).unwrap();
+        assert_eq!(legacy.appearance.virtualize_above, DEFAULT_VIRTUALIZE_ABOVE);
+
+        let zero = AppearanceSettings {
+            virtualize_above: 0,
+            ..AppearanceSettings::default()
+        }
+        .checked();
+        assert_eq!(zero.virtualize_above, 0);
+
+        let clamped = AppearanceSettings {
+            virtualize_above: 9_999,
+            ..AppearanceSettings::default()
+        }
+        .checked();
+        assert_eq!(clamped.virtualize_above, MAX_VIRTUALIZE_ABOVE);
     }
 
     #[test]

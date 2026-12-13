@@ -29,4 +29,9 @@ customAccent: string,
  * Whether the sidebar is folded to a narrow strip, its chapters hidden and the add bar's buttons as icons alone.
  * Its Collapse Sidebar and Expand Sidebar buttons change it.
  */
-sidebarCollapsed: boolean, };
+sidebarCollapsed: boolean, 
+/**
+ * Above this many items, animated grouped views (Pending, Downloads, Torrents) switch from animated sections to
+ * virtual scrolling. `0` always virtualizes.
+ */
+virtualizeAbove: number, };

@@ -28,6 +28,7 @@ import type { PixivAccount } from "./bindings/PixivAccount"
 import type { PixivWarningStatus } from "./bindings/PixivWarningStatus"
 import type { Paused } from "./bindings/Paused"
 import type { Destination } from "./bindings/Destination"
+import type { DestinationQuery } from "./bindings/DestinationQuery"
 import type { DetectedTool } from "./bindings/DetectedTool"
 import type { DownloadLog } from "./bindings/DownloadLog"
 import type { DownloadProgressEvent } from "./bindings/DownloadProgressEvent"
@@ -81,6 +82,7 @@ import type { QueuePick } from "./bindings/QueuePick"
 import type { QueueSource } from "./bindings/QueueSource"
 import type { RightAwayRule } from "./bindings/RightAwayRule"
 import type { RulePreset } from "./bindings/RulePreset"
+import type { RulePresetQuery } from "./bindings/RulePresetQuery"
 import type { SavedPendingListing } from "./bindings/SavedPendingListing"
 import type { SavedTicks } from "./bindings/SavedTicks"
 import type { RuleSuggestions } from "./bindings/RuleSuggestions"
@@ -106,7 +108,14 @@ import type { TorrentDetails } from "./bindings/TorrentDetails"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { PostPreviewImage } from "./bindings/PostPreviewImage"
 import type { VideoInfo } from "./bindings/VideoInfo"
-import { standIns } from "./standIns"
+import {
+  manyDownloadFilesStandIns,
+  manyPendingStandIns,
+  manyQueueStandIns,
+  manySupportedSitesStandIn,
+  manyTorrentStandIns,
+  standIns,
+} from "./standIns"
 
 /*
   The only place the UI calls the Rust side. Types come from src/bindings, generated from the Rust core.
@@ -226,6 +235,14 @@ function addressHas(name: string): boolean {
 function addressNumber(name: string): number | null {
   const value = Number(new URLSearchParams(window.location.search).get(name))
   return Number.isInteger(value) && value > 0 ? value : null
+}
+
+/** In a browser, a non-negative integer in `?name=0`, or null without one. */
+function addressNonNegative(name: string): number | null {
+  const raw = new URLSearchParams(window.location.search).get(name)
+  if (raw === null || raw.trim() === "") return null
+  const value = Number(raw)
+  return Number.isInteger(value) && value >= 0 ? value : null
 }
 
 /** In a browser, adding `?portable` to the address shows a portable copy. */
@@ -466,8 +483,8 @@ export function fetchPreview(
   pendingId: number | null = null,
   onProgress: (progress: ListingProgress) => void = () => {},
 ): Promise<LinkPreview> {
-  // `?folder=2000` gives a MEGA link that many files, to check how the list copes.
-  if (!isTauri()) return standIns.fetchPreview(link, password, addressNumber("folder"))
+  // `?folder=2000` gives a MEGA link that many files, `?listing=400` a listing that many items.
+  if (!isTauri()) return standIns.fetchPreview(link, password, addressNumber("folder"), addressNumber("listing"))
   const channel = new Channel<ListingProgress>()
   channel.onmessage = onProgress
   return invoke<LinkPreview>("fetch_preview", { link, password, pendingId, onProgress: channel })
@@ -635,8 +652,12 @@ export function getPresetArguments(preset: Preset): Promise<string[]> {
 }
 
 export function getQueueItems(): Promise<QueueItem[]> {
-  // `?empty` shows an empty queue, with its ways to add links.
-  if (!isTauri()) return Promise.resolve(addressHas("empty") ? [] : [...standIns.queueItems])
+  // `?empty` shows an empty queue, `?queue=400` a long list.
+  if (!isTauri()) {
+    if (addressHas("empty")) return Promise.resolve([])
+    const count = addressNumber("queue")
+    return Promise.resolve(count ? manyQueueStandIns(count) : [...standIns.queueItems])
+  }
   return invoke<QueueItem[]>("queue_items")
 }
 
@@ -741,11 +762,25 @@ export function getDownloadDestination(
   return invoke<Destination>("download_destination", { video, presetId, ruleId })
 }
 
+/** Resolves destinations for several downloads in one IPC call, preserving order. */
+export function getDownloadDestinations(queries: readonly DestinationQuery[]): Promise<Destination[]> {
+  if (queries.length === 0) return Promise.resolve([])
+  if (!isTauri()) return Promise.resolve(queries.map((query) => standIns.destination(query.video, query.ruleId)))
+  return invoke<Destination[]>("download_destinations", { queries })
+}
+
 /** The preset a rule picks for a video, and which rule: null when no rule picks one, and for a post or a file host's
  * files. */
 export function getRulePreset(video: VideoInfo, ruleId: string | null = null): Promise<RulePreset | null> {
   if (!isTauri()) return Promise.resolve(standIns.rulePreset(video, ruleId))
   return invoke<RulePreset | null>("rule_preset", { video, ruleId })
+}
+
+/** Resolves rule-picked presets for several videos in one IPC call, preserving order. */
+export function getRulePresets(queries: readonly RulePresetQuery[]): Promise<(RulePreset | null)[]> {
+  if (queries.length === 0) return Promise.resolve([])
+  if (!isTauri()) return Promise.resolve(queries.map((query) => standIns.rulePreset(query.video, query.ruleId)))
+  return invoke<(RulePreset | null)[]>("rule_presets", { queries })
 }
 
 /** Whether a rule makes copied and sent links of a video start once read, and which rule: null when Settings' Download
@@ -933,8 +968,12 @@ export function onQueueChanged(handler: (items: QueueItem[]) => void): Promise<U
 
 /** Links waiting to be started, oldest first. */
 export function getPendingLinks(): Promise<PendingLink[]> {
-  // `?empty` shows an empty Pending, with its ways to add links.
-  if (!isTauri()) return Promise.resolve(addressHas("empty") ? [] : [...standIns.pendingLinks])
+  // `?empty` shows an empty Pending, `?pending=400` a long list.
+  if (!isTauri()) {
+    if (addressHas("empty")) return Promise.resolve([])
+    const count = addressNumber("pending")
+    return Promise.resolve(count ? manyPendingStandIns(count) : [...standIns.pendingLinks])
+  }
   return invoke<PendingLink[]>("pending_links")
 }
 
@@ -1125,8 +1164,12 @@ export async function startPendingLinks(ids: number[], presetId: string): Promis
 
 /** Every torrent, oldest first. */
 export function getTorrents(): Promise<Torrent[]> {
-  // `?empty` shows an empty Torrents view too.
-  if (!isTauri()) return Promise.resolve(addressHas("empty") ? [] : [...standIns.torrents])
+  // `?empty` shows an empty Torrents view, `?torrents=400` a long list.
+  if (!isTauri()) {
+    if (addressHas("empty")) return Promise.resolve([])
+    const count = addressNumber("torrents")
+    return Promise.resolve(count ? manyTorrentStandIns(count) : [...standIns.torrents])
+  }
   return invoke<Torrent[]>("torrents")
 }
 
@@ -1553,7 +1596,14 @@ export function saveBackgroundOptions(options: BackgroundSettings): Promise<Back
 
 /** Whether Tsundoku is light, dark, or follows Windows. main.tsx reads it before the first render. */
 export function getAppearanceOptions(): Promise<AppearanceSettings> {
-  if (!isTauri()) return Promise.resolve(standIns.appearanceOptions)
+  if (!isTauri()) {
+    const virtualizeAbove = addressNonNegative("virtualizeAbove")
+    return Promise.resolve(
+      virtualizeAbove === null
+        ? standIns.appearanceOptions
+        : { ...standIns.appearanceOptions, virtualizeAbove },
+    )
+  }
   return invoke<AppearanceSettings>("appearance_options")
 }
 
@@ -1870,7 +1920,10 @@ export function getVideoDownloads(videoId: number): Promise<PastDownload[]> {
 
 /** Every file of a download, in order, with whether each is still there. */
 export function getDownloadFiles(downloadId: number): Promise<HistoryFile[]> {
-  if (!isTauri()) return Promise.resolve(standIns.downloadFiles)
+  if (!isTauri()) {
+    const count = addressNumber("historyFiles")
+    return Promise.resolve(count ? manyDownloadFilesStandIns(count) : standIns.downloadFiles)
+  }
   return invoke<HistoryFile[]>("download_files", { downloadId })
 }
 
@@ -1974,7 +2027,10 @@ export function getRuleSuggestions(): Promise<RuleSuggestions> {
 }
 
 export function getSupportedSites(): Promise<SupportedSites> {
-  if (!isTauri()) return Promise.resolve(standIns.supportedSites)
+  if (!isTauri()) {
+    const extra = addressNumber("sites")
+    return Promise.resolve(extra ? manySupportedSitesStandIn(extra) : standIns.supportedSites)
+  }
   return invoke<SupportedSites>("supported_sites")
 }
 

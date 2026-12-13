@@ -317,6 +317,16 @@ impl DownloadSource {
     }
 }
 
+/// Input for resolving a video's rule-picked preset in a batch (`rule_presets`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RulePresetQuery {
+    pub video: VideoInfo,
+    #[serde(default)]
+    pub rule_id: Option<String>,
+}
+
 /// The preset a rule picks for a video, and which rule, for the preview card and Pending.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -325,6 +335,18 @@ pub struct RulePreset {
     pub preset_id: String,
     /// The rule, numbered from 1 as the Rules view lists them.
     pub rule: u32,
+}
+
+/// Input for resolving a download's destination in a batch (`download_destinations`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DestinationQuery {
+    pub video: VideoInfo,
+    #[serde(default)]
+    pub preset_id: Option<String>,
+    #[serde(default)]
+    pub rule_id: Option<String>,
 }
 
 /// Whether copied and sent links start once read, and the rule that says so, for Rules' Test a Link.

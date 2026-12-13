@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { layOutRows, rowsBetween } from "./virtualRows"
+import { layOutRows, pruneHeights, rowsBetween } from "./virtualRows"
 
 describe("layOutRows", () => {
   it("uses measured heights where known and the estimate elsewhere", () => {
@@ -9,6 +9,31 @@ describe("layOutRows", () => {
 
   it("lays out no rows", () => {
     expect(layOutRows([], new Map(), 100)).toEqual({ starts: [], total: 0 })
+  })
+})
+
+describe("pruneHeights", () => {
+  it("keeps the exact Map reference when no keys are stale", () => {
+    const heights = new Map([
+      ["a", 100],
+      ["b", 120],
+    ])
+    expect(pruneHeights(heights, ["a", "b", "c"])).toBe(heights)
+  })
+
+  it("evicts stale keys when list items or columns change", () => {
+    const heights = new Map([
+      ["1", 100],
+      ["2", 120],
+      ["3", 90],
+    ])
+    const pruned = pruneHeights(heights, ["2", "4"])
+    expect([...pruned.entries()]).toEqual([["2", 120]])
+  })
+
+  it("evicts everything when keys become empty", () => {
+    const heights = new Map([["1", 100]])
+    expect(pruneHeights(heights, []).size).toBe(0)
   })
 })
 

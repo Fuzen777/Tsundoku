@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import {
   ChevronDown,
@@ -107,6 +107,8 @@ import { Thumbnail } from "./Thumbnail"
 import { WatchForm } from "./WatchForm"
 import { keepListing, keepPicker, keptPicker } from "../keptPickers"
 import { sitePictureUrl } from "../api"
+import { assignRef, useVirtualRows } from "../virtualRows"
+import { DEFAULT_OVERSCAN } from "../virtualGroups"
 
 interface ListingPickerProps {
   listing: Listing
@@ -212,6 +214,7 @@ export function ListingPicker({
   // Once Load New ends, the items listed before it, so the list can scroll to the first new one after them.
   const listedBeforeNew = useRef<ReadonlySet<string> | null>(null)
   const list = useRef<HTMLDivElement>(null)
+  const scrollToItemRef = useRef<((key: string) => boolean) | null>(null)
   const savingTicks = useRef(false)
   const queuedTicks = useRef<SavedTicks | null>(null)
   useEffect(() => {
@@ -317,7 +320,12 @@ export function ListingPicker({
     const before = listedBeforeNew.current
     if (loading !== null || !before) return
     const first = firstNewSince(shown, before)
-    const tile = first && list.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(itemKey(first))}"]`)
+    if (!first) return
+    if (scrollToItemRef.current?.(itemKey(first))) {
+      listedBeforeNew.current = null
+      return
+    }
+    const tile = list.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(itemKey(first))}"]`)
     if (!tile) return
     listedBeforeNew.current = null
     scrollWithin(tile, "start", "smooth")
@@ -583,7 +591,7 @@ export function ListingPicker({
               card's 60%. */}
           <div
             ref={list}
-            className={classes("-mx-2 flex min-h-0 flex-col gap-3 overflow-y-auto px-2", fullPage && "flex-1")}
+            className={classes("-mx-2 flex min-h-0 flex-col gap-3 overflow-hidden px-2", fullPage && "flex-1")}
           >
             {shown.length === 0 ? (
               <p className="text-fg-secondary">{strings.picker.allHidden}</p>
@@ -601,6 +609,7 @@ export function ListingPicker({
                 disabled={isAdding}
                 onSelect={select}
                 onSelectMany={selectMany}
+                scrollToItemRef={scrollToItemRef}
                 fill
               />
             )}
@@ -967,12 +976,15 @@ interface ListedRowProps {
   selected: boolean
   disabled: boolean
   onSelect: (ticked: boolean) => void
+  rowRef?: Ref<HTMLLIElement>
+  rowKey?: string
 }
+
+const LISTED_ROW_ESTIMATE = 68
 
 /**
  * One item of the picker: its box, thumbnail, title, and "date · length" or what a post holds. Greyed when the history
- * or the queue has it, with Downloaded or In Queue. Rows off screen aren't laid out (`content-visibility`), so a
- * playlist of hundreds scrolls smoothly.
+ * or the queue has it, with Downloaded or In Queue.
  */
 export function ListedRow({
   item,
@@ -983,11 +995,20 @@ export function ListedRow({
   selected,
   disabled,
   onSelect,
+  rowRef,
+  rowKey,
 }: ListedRowProps) {
   const { previewImages } = useAppActions()
   const { video, lastDownload } = item
   const copyLink = useCopyLink()
   const row = useRef<HTMLLIElement>(null)
+  const setRowRef = useCallback(
+    (node: HTMLLIElement | null) => {
+      row.current = node
+      return assignRef(rowRef, node)
+    },
+    [rowRef],
+  )
   const menu = useContextMenu(row)
   const locked = isLocked(item)
   const known = isKnown(item) || (locked && !allowLocked)
@@ -1007,12 +1028,13 @@ export function ListedRow({
     : undefined
   return (
     <li
-      ref={row}
+      ref={setRowRef}
+      data-row-key={rowKey}
       data-item={itemKey(item)}
       data-select-key={itemKey(item)}
       data-select-disabled={disabled || untickable ? "true" : undefined}
       tabIndex={openGallery ? 0 : undefined}
-      className="flex items-center gap-1 rounded-md [contain-intrinsic-size:auto_4.25rem] [content-visibility:auto] focus-visible:outline-2 focus-visible:outline-accent"
+      className="flex items-center gap-1 rounded-md focus-visible:outline-2 focus-visible:outline-accent"
       onContextMenu={menu.onContextMenu}
       onKeyDown={(event) => {
         if (menu.openFromKey(event)) return
@@ -1112,11 +1134,14 @@ interface ListedItemsProps<Item extends ListedItem> {
   /** In All New Items and the listing picker: the items take what the height around them leaves (a column that shrinks
    * to the view, or the picker's card or full page), rather than at most 28 rem or half the window. */
   fill?: boolean
+  /** Optional scroll-to-key callback populated once laid out (used by ListingPicker's Load New). */
+  scrollToItemRef?: RefObject<((key: string) => boolean) | null>
 }
 
 /**
  * A listing's items as the picker's view shows them: a row each (List), or their pictures (Masonry, Gallery), each with
- * its box. Gallery cuts a video's picture to 16:9 and a post's to a square. They scroll on their own.
+ * its box. Gallery cuts a video's picture to 16:9 and a post's to a square. They scroll on their own and virtualize
+ * off-screen rows/blocks.
  */
 export function ListedItems<Item extends ListedItem>({
   items,
@@ -1130,14 +1155,19 @@ export function ListedItems<Item extends ListedItem>({
   onSelect,
   onSelectMany,
   fill = false,
+  scrollToItemRef,
 }: ListedItemsProps<Item>) {
   const copyLink = useCopyLink()
   const { previewImages } = useAppActions()
   const height = fill ? "min-h-0" : "max-h-[min(28rem,50vh)]"
   const byKey = new Map(items.map((item) => [itemKey(item), item]))
+  const listScrollerRef = useRef<HTMLUListElement | null>(null)
+  const [listScrollerEl, setListScrollerEl] = useState<HTMLUListElement | null>(null)
+  const orderedKeys = useMemo(() => items.map(itemKey), [items])
   const { bindContainer, bindOverlay, handleToggle } = useMarqueeSelection({
     enabled: !disabled,
-    orderedKeys: items.map(itemKey),
+    scrollRef: layout.view === "list" ? listScrollerRef : undefined,
+    orderedKeys,
     isSelected: (key) => {
       const item = byKey.get(key)
       return item ? isSelected(item) : false
@@ -1156,23 +1186,60 @@ export function ListedItems<Item extends ListedItem>({
       else for (const item of batch) onSelect(item, ticked)
     },
   })
+  const bindListScroller = useCallback(
+    (node: HTMLUListElement | null) => {
+      listScrollerRef.current = node
+      setListScrollerEl((current) => (current === node ? current : node))
+      return assignRef(bindContainer, node)
+    },
+    [bindContainer],
+  )
+  const listRows = useVirtualRows({
+    keys: orderedKeys,
+    scrollElement: listScrollerEl,
+    offset: 0,
+    estimate: LISTED_ROW_ESTIMATE,
+    overscan: DEFAULT_OVERSCAN,
+    enabled: layout.view === "list",
+  })
+  useLayoutEffect(() => {
+    if (!scrollToItemRef || layout.view !== "list") return
+    scrollToItemRef.current = (key: string) => {
+      if (!listScrollerEl) return false
+      const index = orderedKeys.indexOf(key)
+      const top = index === -1 ? undefined : listRows.layout.starts[index]
+      if (top === undefined) return false
+      listScrollerEl.scrollTo({ top, behavior: "smooth" })
+      return true
+    }
+    return () => {
+      scrollToItemRef.current = null
+    }
+  }, [scrollToItemRef, layout.view, listScrollerEl, orderedKeys, listRows.layout.starts])
   if (layout.view === "list") {
     return (
       <>
-        <ul ref={bindContainer} className={classes("-mx-2 flex flex-col overflow-y-auto", height)}>
-          {items.map((item) => (
-            <ListedRow
-              key={itemKey(item)}
-              item={item}
-              skipped={isSkipped?.(item) ?? false}
-              allowLocked={allowLocked}
-              showUploader={showUploader}
-              source={sourceOf?.(item) ?? null}
-              selected={isSelected(item)}
-              disabled={disabled}
-              onSelect={(ticked) => handleToggle(itemKey(item), ticked)}
-            />
-          ))}
+        <ul ref={bindListScroller} className={classes("-mx-2 flex flex-col overflow-y-auto", height)}>
+          {listRows.before > 0 && <li aria-hidden style={{ height: listRows.before }} />}
+          {items.slice(listRows.first, listRows.last + 1).map((item) => {
+            const key = itemKey(item)
+            return (
+              <ListedRow
+                key={key}
+                item={item}
+                skipped={isSkipped?.(item) ?? false}
+                allowLocked={allowLocked}
+                showUploader={showUploader}
+                source={sourceOf?.(item) ?? null}
+                selected={isSelected(item)}
+                disabled={disabled}
+                onSelect={(ticked) => handleToggle(key, ticked)}
+                rowRef={listRows.measure}
+                rowKey={key}
+              />
+            )
+          })}
+          {listRows.after > 0 && <li aria-hidden style={{ height: listRows.after }} />}
         </ul>
         <MarqueeOverlay boxRef={bindOverlay} />
       </>
@@ -1183,6 +1250,7 @@ export function ListedItems<Item extends ListedItem>({
     <>
       <MediaTiles
         containerRef={bindContainer}
+        scrollToKeyRef={scrollToItemRef}
         tiles={items.map((item) =>
           listedTile(
             item,

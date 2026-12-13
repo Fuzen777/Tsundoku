@@ -57,9 +57,10 @@ import type { ButtonVariant } from "../components/Button"
 import { Card } from "../components/Card"
 import { ContextMenu } from "../components/ContextMenu"
 import { Button } from "../components/Button"
-import { chaptersOf, groupSortedNested, sortedBy, type ItemGroup } from "../arrange"
+import { chaptersOf, groupPath, groupSortedNested, sortedBy, type ItemGroup } from "../arrange"
 import { useFilterChapters } from "../chapters"
 import { ArrangeControls, GroupedList, type HeadingAction } from "../components/ArrangedList"
+import { VirtualGroupedListBody } from "../components/VirtualGroupedList"
 import { DetailsDock } from "../components/DetailsDock"
 import { RenameDialog } from "../components/RenameDialog"
 import { torrentRenameTarget } from "../rename"
@@ -102,6 +103,7 @@ import { useMarqueeSelection } from "../marqueeSelection"
 import { useAppActions } from "../navigation"
 import {
   useAddingOptions,
+  useAppearanceOptions,
   useDoubleClickPreviews,
   useFolderRules,
   useRuleGroupOf,
@@ -142,6 +144,7 @@ import { confirmTargetForIds, useTwoStepConfirm } from "../twoStepConfirm"
 import { useOfferUndo } from "../undo"
 import { useContextMenu } from "../useContextMenu"
 import { useDebouncedValue } from "../useDebouncedValue"
+import { DEFAULT_VIRTUALIZE_ABOVE, useVirtualGroupedList, type VirtualGroupSection } from "../virtualGroups"
 
 /** The ways to add a torrent the empty view offers: a magnet link pasted, or copied while the watcher is on. */
 const TORRENT_WAYS: readonly WayToAdd[] = ["paste", "watch"]
@@ -152,6 +155,12 @@ const LAYOUTS: readonly { value: TorrentLayout; label: string; hint: string }[] 
   { value: "rings", label: strings.torrents.layouts.rings, hint: strings.torrents.layouts.ringsHint },
   { value: "compact", label: strings.torrents.layouts.compact, hint: strings.torrents.layouts.compactHint },
 ]
+
+const TORRENT_ROW_ESTIMATES: Record<TorrentLayout, number> = {
+  slots: 118,
+  rings: 110,
+  compact: 46,
+}
 
 /** The filter picked last, kept while the app runs, as other views keep their folded groups. */
 let keptFilter: TorrentFilter = "all"
@@ -169,6 +178,8 @@ export function TorrentsView() {
   const queryClient = useQueryClient()
   const { showRules } = useAppActions()
   const { data: torrents = [] } = useTorrents()
+  const { data: appearance } = useAppearanceOptions()
+  const virtualizeAbove = appearance?.virtualizeAbove ?? DEFAULT_VIRTUALIZE_ABOVE
   const [renaming, setRenaming] = useState<Torrent | null>(null)
   const { data: rules } = useFolderRules()
   const ruleLabel = useRuleLabel()
@@ -214,6 +225,7 @@ export function TorrentsView() {
       .flatMap((id) => map.get(Number(id)) ?? [])
   }, [searchedTorrents, ordered])
   const grouped = group !== "none" || byStatus
+  const virtualized = shown.length > virtualizeAbove
   const groups = groupSortedNested(
     shown,
     byStatus ? torrentStatusGroup : null,
@@ -230,6 +242,23 @@ export function TorrentsView() {
     scrollRef,
     // The top-level groups: the sidebar holds two levels, the filters and these.
     groups: grouped ? chaptersOf(groups).map((chapter) => ({ ...chapter, subchapters: undefined })) : undefined,
+    reveal: (id) => {
+      const holder = groupPath("", id.split("/")[1])
+      if (holder !== id && folds.collapsed.has(holder)) folds.toggle(holder)
+    },
+    place: virtualized ? (id) => place(id) : undefined,
+  })
+  const sections: VirtualGroupSection<Torrent>[] = groups.length > 0 ? [{ groups, grouped }] : []
+  const { entries: virtualEntries, rows: virtualRows, bindHead, bindList, place } = useVirtualGroupedList({
+    enabled: virtualized && shown.length > 0,
+    scroller: scrollRef,
+    sections,
+    collapsed: folds.collapsed,
+    keyOf: (torrent) => `${layout}:${torrent.id}`,
+    tiles: false,
+    tileSize: 0,
+    galleryRatio: 16 / 9,
+    rowEstimate: TORRENT_ROW_ESTIMATES[layout],
   })
 
   // Changing search or filter drops hidden torrents from the active selection so off-screen items aren't acted on.
@@ -384,6 +413,21 @@ export function TorrentsView() {
   const filesShown = torrents.find((torrent) => torrent.id === filesOf) ?? null
   const toggleDetails = (id: number) => setDetailsId((current) => (current === id ? null : id))
   const hasSearchQuery = debouncedSearch.trim() !== ""
+  const renderTorrentRow = (torrent: Torrent) => (
+    <TorrentRow
+      torrent={torrent}
+      layout={layout}
+      selected={selection.has(torrent.id)}
+      selectedCount={selected.length}
+      batchMenuItems={selection.has(torrent.id) && selected.length >= 2 ? batchMenuFor(selected) : null}
+      detailsShown={torrent.id === detailsId}
+      onSelect={(checked) => handleToggle(String(torrent.id), checked)}
+      onToggleDetails={() => toggleDetails(torrent.id)}
+      onShowFiles={() => setFilesOf(torrent.id)}
+      onRename={() => setRenaming(torrent)}
+      onRemoveWithFiles={() => void removeWithFiles([torrent])}
+    />
+  )
 
   return (
     <Page
@@ -442,48 +486,50 @@ export function TorrentsView() {
         </EmptyState>
       ) : (
         <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <label className="flex items-center gap-2 text-fg-secondary">
-              <input
-                ref={selectAllRef}
-                type="checkbox"
-                className="size-4 accent-accent"
-                aria-label={strings.torrents.selectAll}
-                data-tooltip={strings.torrents.selectAll}
-                checked={allSelected}
-                disabled={shown.length === 0}
-                onChange={(event) => selectAllOf(shown, event.target.checked)}
-              />
-              <span className="tabular-nums">
-                {strings.torrents.count(shown.length)}
-                {selected.length > 0 && strings.separator + strings.torrents.selectedCount(selected.length)}
-              </span>
-            </label>
-            <div className="relative min-w-48 flex-1 sm:max-w-xs">
-              <Search
-                size={14}
-                aria-hidden
-                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-muted"
-              />
-              <TextInput
-                type="search"
-                aria-label={strings.torrents.searchPlaceholder}
-                placeholder={strings.torrents.searchPlaceholder}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                className="w-full pl-8"
+          <div ref={bindHead} className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <label className="flex items-center gap-2 text-fg-secondary">
+                <input
+                  ref={selectAllRef}
+                  type="checkbox"
+                  className="size-4 accent-accent"
+                  aria-label={strings.torrents.selectAll}
+                  data-tooltip={strings.torrents.selectAll}
+                  checked={allSelected}
+                  disabled={shown.length === 0}
+                  onChange={(event) => selectAllOf(shown, event.target.checked)}
+                />
+                <span className="tabular-nums">
+                  {strings.torrents.count(shown.length)}
+                  {selected.length > 0 && strings.separator + strings.torrents.selectedCount(selected.length)}
+                </span>
+              </label>
+              <div className="relative min-w-48 flex-1 sm:max-w-xs">
+                <Search
+                  size={14}
+                  aria-hidden
+                  className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-muted"
+                />
+                <TextInput
+                  type="search"
+                  aria-label={strings.torrents.searchPlaceholder}
+                  placeholder={strings.torrents.searchPlaceholder}
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  className="w-full pl-8"
+                />
+              </div>
+              <ArrangeControls
+                arrangement={arrangement}
+                groups={TORRENT_GROUPS}
+                sorts={TORRENT_SORTS}
+                disabled={!ready}
+                onChange={(changes) => void changeArrangement(changes)}
               />
             </div>
-            <ArrangeControls
-              arrangement={arrangement}
-              groups={TORRENT_GROUPS}
-              sorts={TORRENT_SORTS}
-              disabled={!ready}
-              onChange={(changes) => void changeArrangement(changes)}
-            />
+            {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
+            {batchError && <StatusMessage tone="danger" {...batchError} />}
           </div>
-          {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
-          {batchError && <StatusMessage tone="danger" {...batchError} />}
           {shown.length === 0 ? (
             <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
               <p>{hasSearchQuery ? strings.torrents.noneInSearch : strings.torrents.noneInFilter}</p>
@@ -499,32 +545,29 @@ export function TorrentsView() {
             <>
               <div ref={bindContainer} className="flex flex-col gap-1.5 pt-0.5 @container">
                 {layout === "compact" && <TorrentColumnsHeader />}
-                <GroupedList
-                  view="torrents"
-                  groups={groups}
-                  grouped={grouped}
-                  keyOf={(torrent) => torrent.id}
-                  folds={folds}
-                  selection={{ isSelected: (torrent) => selection.has(torrent.id), onSelect: selectAllOf }}
-                  groupActions={(groupItems) => batchMenuFor(groupItems.items)}
-                  renderItem={(torrent) => (
-                    <TorrentRow
-                      torrent={torrent}
-                      layout={layout}
-                      selected={selection.has(torrent.id)}
-                      selectedCount={selected.length}
-                      batchMenuItems={
-                        selection.has(torrent.id) && selected.length >= 2 ? batchMenuFor(selected) : null
-                      }
-                      detailsShown={torrent.id === detailsId}
-                      onSelect={(checked) => handleToggle(String(torrent.id), checked)}
-                      onToggleDetails={() => toggleDetails(torrent.id)}
-                      onShowFiles={() => setFilesOf(torrent.id)}
-                      onRename={() => setRenaming(torrent)}
-                      onRemoveWithFiles={() => void removeWithFiles([torrent])}
+                <div ref={bindList}>
+                  {virtualized ? (
+                    <VirtualGroupedListBody
+                      entries={virtualEntries}
+                      rows={virtualRows}
+                      folds={folds}
+                      selection={{ isSelected: (torrent) => selection.has(torrent.id), onSelect: selectAllOf }}
+                      groupActions={(groupItems) => batchMenuFor(groupItems.items)}
+                      renderItem={renderTorrentRow}
+                    />
+                  ) : (
+                    <GroupedList
+                      view="torrents"
+                      groups={groups}
+                      grouped={grouped}
+                      keyOf={(torrent) => torrent.id}
+                      folds={folds}
+                      selection={{ isSelected: (torrent) => selection.has(torrent.id), onSelect: selectAllOf }}
+                      groupActions={(groupItems) => batchMenuFor(groupItems.items)}
+                      renderItem={renderTorrentRow}
                     />
                   )}
-                />
+                </div>
               </div>
               <MarqueeOverlay boxRef={bindOverlay} />
             </>

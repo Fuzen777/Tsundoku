@@ -153,6 +153,42 @@ export function galleryBlocks(rows: readonly SharedRow[]): GalleryBlock[] {
   return blocks
 }
 
+/** A virtualized entry in Gallery: either one folder header or one chunk of `perBlock` file cards. */
+export type ChunkedGalleryEntry =
+  | { kind: "folder"; key: string; row: Extract<SharedRow, { kind: "folder" }> }
+  | {
+      kind: "files"
+      key: string
+      depth: number
+      files: { index: number; name: string }[]
+      firstChunk: boolean
+      lastChunk: boolean
+    }
+
+/** Slices `galleryBlocks` file runs into bounded chunks of `perBlock` for virtualized Gallery rendering. */
+export function chunkGalleryBlocks(blocks: readonly GalleryBlock[], perBlock: number): ChunkedGalleryEntry[] {
+  const entries: ChunkedGalleryEntry[] = []
+  const chunkSize = Math.max(1, perBlock)
+  for (const block of blocks) {
+    if (block.kind === "folder") {
+      entries.push({ kind: "folder", key: `folder:${block.row.folder.path}`, row: block.row })
+      continue
+    }
+    for (let at = 0; at < block.files.length; at += chunkSize) {
+      const files = block.files.slice(at, at + chunkSize)
+      entries.push({
+        kind: "files",
+        key: `files:${block.depth}:${files[0].index}:${chunkSize}`,
+        depth: block.depth,
+        files,
+        firstChunk: at === 0,
+        lastChunk: at + chunkSize >= block.files.length,
+      })
+    }
+  }
+  return entries
+}
+
 /** Whether a folder's files are all ticked, some, or none: only those `matching`, while filtering. */
 export function folderState(
   folder: SharedFolder,

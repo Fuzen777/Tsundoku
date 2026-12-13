@@ -2544,6 +2544,11 @@ export const strings = {
       purple: "Purple",
       custom: "Pick a Color",
     },
+    virtualizeAbove: "Virtualize Lists Above",
+    virtualizeAboveUnit: "items",
+    virtualizeAboveHint:
+      "Pending, Downloads and Torrents switch from animated groups to virtual scrolling above this many items. Set to 0 to always virtualize.",
+    virtualizeAboveInvalid: "Enter a whole number from 0 to 5,000.",
     keyboardShortcuts: "Keyboard Shortcuts",
     shortcutActions: {
       paste:

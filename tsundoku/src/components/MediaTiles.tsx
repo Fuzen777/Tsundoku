@@ -1,11 +1,33 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from "react"
 import { Check, type LucideIcon } from "lucide-react"
-import { columnsFor, intoColumns, ownShape, SMALL_TILE, TILE_WIDTHS, TINY_TILE, tileWidthIn } from "../pickerLayout"
+import {
+  columnsFor,
+  intoColumns,
+  ownShape,
+  sizeStep,
+  SMALL_TILE,
+  TILE_GAP,
+  TILE_WIDTHS,
+  TINY_TILE,
+  tileWidthIn,
+} from "../pickerLayout"
 import { useContextMenu } from "../useContextMenu"
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu"
 import { classes, LIFTED_SHADOW, LIFTS_ON_HOVER } from "./styles"
 import { sitePictureUrl } from "../api"
 import { useImageSource } from "../previewThumbnails"
+import { DEFAULT_OVERSCAN, LINES_PER_BLOCK, TILES_PADDING } from "../virtualGroups"
+import { assignRef, useVirtualRows } from "../virtualRows"
 
 /** What a tile says under its picture, as the post strip's marks do. */
 export interface TileMark {
@@ -53,35 +75,131 @@ interface MediaTilesProps {
   disabled?: boolean
   /** Scrolling container ref (e.g. for marquee drag selection). */
   containerRef?: Ref<HTMLDivElement>
+  /** Optional scroll-to-key callback populated once laid out (used by ListingPicker's Load New). */
+  scrollToKeyRef?: RefObject<((key: string) => boolean) | null>
   /** The scrolling box's own classes, such as its height. */
   className?: string
 }
 
+/** Module-level aspect-ratio cache so virtualized tiles keep their loaded aspect ratios when re-mounted. */
+const knownShapes = new Map<string, number>()
+
+const BLOCK_PAD_PX = 8
+const MARK_LINE_PX = 20
+
 /**
  * Pictures to tick, in as many columns as fit at the size picked: in Gallery, a grid of pictures cut to one shape; in
  * Masonry, columns of pictures in their own shapes, dealt left to right so the first ones stay at the top. The whole
- * tile ticks it; Tab and Space work.
+ * tile ticks it; Tab and Space work. Virtualized in `LINES_PER_BLOCK`-row blocks so large listings render only visible
+ * tiles.
  */
-export function MediaTiles({ tiles, view, size, galleryRatio, disabled, containerRef, className }: MediaTilesProps) {
+export function MediaTiles({
+  tiles,
+  view,
+  size,
+  galleryRatio,
+  disabled,
+  containerRef,
+  scrollToKeyRef,
+  className,
+}: MediaTilesProps) {
+  const [scrollerEl, setScrollerEl] = useState<HTMLDivElement | null>(null)
+  const [width, setWidth] = useState(0)
+
+  const bindScroller = useCallback(
+    (node: HTMLDivElement | null) => {
+      setScrollerEl((current) => (current === node ? current : node))
+      return assignRef(containerRef, node)
+    },
+    [containerRef],
+  )
+
+  useEffect(() => {
+    if (!scrollerEl) return
+    const update = () => {
+      const next = Math.max(0, scrollerEl.clientWidth - TILES_PADDING)
+      setWidth((current) => (current === next ? current : next))
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(scrollerEl)
+    return () => observer.disconnect()
+  }, [scrollerEl])
+
+  const columns = columnsFor(width, size)
+  const perBlock = columns * LINES_PER_BLOCK
+  const blocks = useMemo(() => {
+    const out: { key: string; items: MediaTile[] }[] = []
+    for (let at = 0; at < tiles.length; at += perBlock) {
+      out.push({ key: `block:${at / perBlock}:${perBlock}`, items: tiles.slice(at, at + perBlock) })
+    }
+    return out
+  }, [tiles, perBlock])
+  const keys = useMemo(() => blocks.map((block) => block.key), [blocks])
+  const tileWidth = width > 0 ? tileWidthIn(width, columns) : TILE_WIDTHS[sizeStep(size)]
+  const lineHeight = tileWidth / galleryRatio + TILE_GAP
+  const estimate = useCallback(
+    (index: number) => {
+      const block = blocks[index]
+      if (!block) return lineHeight + BLOCK_PAD_PX
+      const lines = Math.ceil(block.items.length / columns)
+      const hasMarks = block.items.some((item) => item.mark != null)
+      return lines * (lineHeight + (hasMarks ? MARK_LINE_PX : 0)) + BLOCK_PAD_PX
+    },
+    [blocks, columns, lineHeight],
+  )
+
+  const rows = useVirtualRows({
+    keys,
+    scrollElement: scrollerEl,
+    offset: 0,
+    estimate,
+    overscan: DEFAULT_OVERSCAN,
+  })
+
+  useLayoutEffect(() => {
+    if (!scrollToKeyRef) return
+    scrollToKeyRef.current = (key: string) => {
+      if (!scrollerEl) return false
+      const index = tiles.findIndex((item) => item.key === key)
+      if (index === -1) return false
+      const blockIndex = Math.floor(index / perBlock)
+      const start = rows.layout.starts[blockIndex]
+      if (start === undefined) return false
+      const lineInBlock = Math.floor((index % perBlock) / columns)
+      scrollerEl.scrollTo({ top: start + lineInBlock * lineHeight, behavior: "smooth" })
+      return true
+    }
+    return () => {
+      scrollToKeyRef.current = null
+    }
+  }, [scrollToKeyRef, scrollerEl, tiles, perBlock, columns, lineHeight, rows.layout.starts])
+
   return (
     // The scrollbar's room is kept, so its coming and going never changes how many columns fit.
-    <div ref={containerRef} className={classes("overflow-y-auto [scrollbar-gutter:stable]", className)}>
+    <div ref={bindScroller} className={classes("overflow-y-auto [scrollbar-gutter:stable]", className)}>
       {/* Padded for the focus outline. */}
       <div className="p-1">
-        <TiledItems
-          items={tiles}
-          view={view}
-          size={size}
-          render={(spec, labels) => (
-            <Tile
-              key={spec.key}
-              spec={spec}
-              ratio={view === "gallery" ? galleryRatio : null}
-              labels={labels}
-              disabled={disabled}
+        {rows.before > 0 && <div style={{ height: rows.before }} />}
+        {blocks.slice(rows.first, rows.last + 1).map((block) => (
+          <div key={block.key} data-row-key={block.key} ref={rows.measure} className="pb-2 last:pb-0">
+            <TiledItems
+              items={block.items}
+              view={view}
+              size={size}
+              width={width}
+              render={(spec, labels) => (
+                <Tile
+                  key={spec.key}
+                  spec={spec}
+                  ratio={view === "gallery" ? galleryRatio : null}
+                  labels={labels}
+                  disabled={disabled}
+                />
+              )}
             />
-          )}
-        />
+          </div>
+        ))}
+        {rows.after > 0 && <div style={{ height: rows.after }} />}
       </div>
     </div>
   )
@@ -92,6 +210,8 @@ interface TiledItemsProps<Item> {
   view: "masonry" | "gallery"
   /** The step of the size buttons (`TILE_WIDTHS`). */
   size: number
+  /** Pre-measured container width so virtualized tile blocks share one observer on the outer scroller. */
+  width?: number
   /** One item's tile: an `li`, with its key, its labels as they fit at the size the tiles came to. */
   render: (item: Item, labels: TileLabels) => ReactNode
 }
@@ -100,22 +220,25 @@ interface TiledItemsProps<Item> {
  * Items as tiles, in as many columns as fit the box's width at the size picked: a grid in Gallery, columns dealt left to
  * right in Masonry, so the first ones stay at the top. The pickers' pictures and the Queue's both lay out this way.
  */
-export function TiledItems<Item>({ items, view, size, render }: TiledItemsProps<Item>) {
+export function TiledItems<Item>({ items, view, size, width: providedWidth, render }: TiledItemsProps<Item>) {
   const inner = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(0)
+  const [measuredWidth, setMeasuredWidth] = useState(0)
+  const usesOwnObserver = providedWidth === undefined || providedWidth <= 0
 
-  // Measured before the first paint, so the columns never show at one before settling.
+  // Measured before the first paint when no outer width is supplied, so the columns settle right away.
   useLayoutEffect(() => {
+    if (!usesOwnObserver) return
     const box = inner.current
     if (!box) return
-    setWidth(box.getBoundingClientRect().width)
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
+    setMeasuredWidth(box.getBoundingClientRect().width)
+    const observer = new ResizeObserver(([entry]) => setMeasuredWidth(entry.contentRect.width))
     observer.observe(box)
     return () => observer.disconnect()
-  }, [])
+  }, [usesOwnObserver])
 
+  const width = !usesOwnObserver ? providedWidth : measuredWidth
   const columns = columnsFor(width, size)
-  const tileWidth = width > 0 ? tileWidthIn(width, columns) : TILE_WIDTHS[size]
+  const tileWidth = width > 0 ? tileWidthIn(width, columns) : TILE_WIDTHS[sizeStep(size)]
   const labels: TileLabels = tileWidth < TINY_TILE ? "hidden" : tileWidth < SMALL_TILE ? "small" : "full"
   return (
     <div ref={inner}>
@@ -152,7 +275,9 @@ interface TileProps {
 /** One picture, with its box at the top left, dimmed while unticked, and its mark under it. In Masonry, one without a
  * picture is square. */
 function Tile({ spec, ratio, labels, disabled }: TileProps) {
-  const [ownRatio, setOwnRatio] = useState<number | null>(null)
+  const [ownRatio, setOwnRatio] = useState<number | null>(() =>
+    spec.thumbnailUrl === null ? null : (knownShapes.get(spec.thumbnailUrl) ?? null),
+  )
   const tile = useRef<HTMLLIElement>(null)
   const menu = useContextMenu(tile)
   const { thumbnailUrl, fallbackThumbnailUrl = null, fallbackIcon: FallbackIcon, picked, locked, mark, menuLabel, menuItems, onPreview } = spec
@@ -203,7 +328,10 @@ function Tile({ spec, ratio, labels, disabled }: TileProps) {
               className={classes("size-full object-cover transition-opacity", !shown && "opacity-35")}
               onLoad={(event) => {
                 const shape = ownShape(event.currentTarget)
-                if (shape !== null) setOwnRatio(shape)
+                if (shape !== null) {
+                  setOwnRatio(shape)
+                  if (thumbnailUrl !== null) knownShapes.set(thumbnailUrl, shape)
+                }
               }}
               onError={advance}
             />

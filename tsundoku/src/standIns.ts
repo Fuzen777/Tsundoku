@@ -1055,6 +1055,7 @@ export const standIns = {
     accent: "indigo",
     customAccent: "#165e83",
     sidebarCollapsed: false,
+    virtualizeAbove: 300,
   } satisfies AppearanceSettings,
   defaultDownloadFolder: String.raw`C:\Users\You\Downloads\Tsundoku`,
   folderRules: [
@@ -1959,7 +1960,12 @@ export const standIns = {
    * account (`listingKind`); or a failure for a link containing "fail", or "images" (gallery-dl not set up). A link
    * with "#P!" needs a password, "secret".
    */
-  fetchPreview(link: string, password: string | null = null, folderSize: number | null = null): Promise<LinkPreview> {
+  fetchPreview(
+    link: string,
+    password: string | null = null,
+    folderSize: number | null = null,
+    listingSize: number | null = null,
+  ): Promise<LinkPreview> {
     const kind = standIns.listingKind(link)
     return new Promise((resolve, reject) =>
       setTimeout(() => {
@@ -1970,7 +1976,7 @@ export const standIns = {
         } else if (link.includes("images")) {
           reject({ kind: "imagesNotSetUp" })
         } else if (kind) {
-          resolve({ kind: "listing", listing: listingStandIn(kind, isOnX(link), isBig(link)), skipped: [] })
+          resolve({ kind: "listing", listing: listingStandIn(kind, isOnX(link), isBig(link), listingSize), skipped: [] })
         } else if (link.includes("instagram")) {
           resolve({ kind: "video", ...postStandIn })
         } else if (link.includes("gofile.io")) {
@@ -2310,9 +2316,9 @@ const loadingMore: { stopped: boolean; timer: ReturnType<typeof setTimeout> | nu
 
 /** A channel, a playlist or an account: Instagram's, which says how many posts it has, or with `onX` X's, which says
  * how many photos and videos instead: 372, or 28,260 on the `big` one. */
-function listingStandIn(kind: ListingKind, onX = false, big = false): Listing {
+function listingStandIn(kind: ListingKind, onX = false, big = false, customCount: number | null = null): Listing {
   const posts = kind === "account"
-  const count = kind === "playlist" ? 300 : 50
+  const count = customCount ?? (kind === "playlist" ? 300 : 50)
   if (posts && onX) {
     const link = big ? "https://x.com/bigaccount/media" : "https://x.com/someone/media"
     const title = big ? "A Big Account on X" : "Someone on X"
@@ -2348,13 +2354,13 @@ function listingStandIn(kind: ListingKind, onX = false, big = false): Listing {
     siteName: posts ? "instagram.com" : "youtube.com",
     url: posts ? "https://www.instagram.com/someaccount/" : link,
     thumbnailUrl: previewStandIn.video.thumbnailUrl,
-    total: posts ? 8634 : null,
+    total: posts ? Math.max(8634, count) : null,
     mediaTotal: null,
     pace: null,
     newestOnly: kind !== "playlist",
     items: Array.from({ length: count }, (_, index) => listedStandIn(kind, index)),
     more:
-      kind === "playlist"
+      kind === "playlist" && customCount === null
         ? null
         : { link, title, read: count, cursor: null, channelId: posts ? null : "UC4QobU6STFB0P71PMvOGN5A", media: null },
   }
@@ -2409,4 +2415,183 @@ function standInPicture(index: number): string {
     `</linearGradient></defs><rect width="100%" height="100%" fill="url(#g)"/>` +
     `<text x="50%" y="50%" font-family="sans-serif" font-size="96" fill="white" text-anchor="middle" dominant-baseline="central">${index + 1}</text></svg>`
   return `data:image/svg+xml,${encodeURIComponent(svg)}`
+}
+
+/** Browser-only helpers generating large datasets for virtualization testing (`?pending=N`, `?queue=N`, etc.). */
+export function manyPendingStandIns(count: number): PendingLink[] {
+  const base = standIns.pendingLinks
+  const result: PendingLink[] = base.slice(0, Math.min(count, base.length))
+  for (let index = result.length; index < count; index += 1) {
+    const id = 1000 + index
+    const mod = index % 4
+    const site = mod === 0 ? "youtube" : mod === 1 ? "instagram" : mod === 2 ? "pixiv" : "vimeo"
+    const siteName =
+      mod === 0 ? "youtube.com" : mod === 1 ? "instagram.com" : mod === 2 ? "pixiv.net" : "vimeo.com"
+    const isPost = mod === 1 || mod === 2
+    const url =
+      mod === 1
+        ? `https://www.instagram.com/p/Batch${id}/`
+        : mod === 2
+          ? `https://www.pixiv.net/artworks/${100000 + index}`
+          : mod === 3
+            ? `https://vimeo.com/${900000 + index}`
+            : `https://www.youtube.com/watch?v=batch_${id}`
+    const state = index % 17 === 0 ? "failed" : index % 23 === 0 ? "needsPassword" : index % 19 === 0 ? "waiting" : "ready"
+    const video: VideoInfo = {
+      ...previewStandIn.video,
+      site,
+      siteName,
+      videoId: `batch_${id}`,
+      url,
+      title: `Pending Item ${index + 1}`,
+      uploader: mod === 1 ? "Instagram" : mod === 2 ? "Pixiv Artist" : mod === 3 ? "Vimeo Creator" : "jawed",
+      post: isPost ? { images: 2, videos: 0, others: 0 } : null,
+      files: null,
+      postFiles:
+        index % 10 === 0 && isPost
+          ? [1, 2].map((number) => ({
+              number,
+              video: false,
+              thumbnailUrl: standInPicture(index + number),
+              picked: true,
+            }))
+          : undefined,
+      thumbnailUrl: isPost ? standInPicture(index) : previewStandIn.video.thumbnailUrl,
+    }
+    result.push(
+      pendingStandIn(id, url, {
+        state,
+        preview:
+          state === "ready"
+            ? {
+                video,
+                lastDownload: index % 9 === 0 ? historyStandIns[0].lastDownload : null,
+                inQueue: false,
+                missingJsRuntime: false,
+              }
+            : null,
+        error:
+          state === "failed"
+            ? { kind: "unavailable", detail: `[${site}] ${id}: Unavailable` }
+            : state === "needsPassword"
+              ? { kind: "passwordNeeded", wrong: false, tried: 0 }
+              : null,
+      }),
+    )
+  }
+  return result
+}
+
+export function manyQueueStandIns(count: number): QueueItem[] {
+  const base = standIns.queueItems
+  const result: QueueItem[] = base.slice(0, Math.min(count, base.length))
+  const states: QueueItem["state"][] = ["waiting", "running", "stopped", "failed", "done"]
+  for (let index = result.length; index < count; index += 1) {
+    const id = 1000 + index
+    const state = states[index % states.length]
+    const bundledSource = index < 40 ? channelSourceStandIn : index < 48 ? accountSourceStandIn : null
+    result.push(
+      queueStandIn(id, state, `Queued Download ${index + 1}`, {
+        source: bundledSource,
+        progress:
+          state === "running"
+            ? {
+                stage: "downloadingVideo",
+                fraction: 0.35,
+                downloadedBytes: 35_000_000,
+                totalBytes: 100_000_000,
+                speed: 2_500_000,
+                eta: 26,
+              }
+            : null,
+        result: state === "done" ? finishedStandIn(id) : null,
+        error:
+          state === "failed"
+            ? { kind: "ytDlp", error: { kind: "network", detail: "Connection reset by peer" } }
+            : null,
+      }),
+    )
+  }
+  return result
+}
+
+export function manyTorrentStandIns(count: number): Torrent[] {
+  const base = standIns.torrents
+  const result: Torrent[] = base.slice(0, Math.min(count, base.length))
+  const states: Torrent["state"][] = ["downloading", "seeding", "stopped", "finished", "ready", "needsAttention"]
+  for (let index = result.length; index < count; index += 1) {
+    const id = 1000 + index
+    const hash = id.toString(16).padStart(40, "a")
+    if (index === base.length) {
+      const files: [string, number][] = Array.from({ length: 250 }, (_, fileIndex) => [
+        `Set ${Math.floor(fileIndex / 125) + 1}/Photo ${String(fileIndex + 1).padStart(3, "0")}.jpg`,
+        2_000_000 + fileIndex * 10_000,
+      ])
+      result.push(
+        torrentStandIn(id, hash, {
+          link: magnetStandIn(hash, "Large Multi-Folder Archive"),
+          name: "Large Multi-Folder Archive",
+          state: "ready",
+          video: torrentVideoStandIn(hash, "Large Multi-Folder Archive", files),
+          destination: { folder: TORRENTS_FOLDER, source: { kind: "rule", number: 1 } },
+        }),
+      )
+      continue
+    }
+    const state = states[index % states.length]
+    const name = `Torrent Release ${index + 1}.mkv`
+    result.push(
+      startedTorrentStandIn(id, hash, name, 1_500_000_000 + index * 1_000_000, {
+        state,
+        destination: {
+          folder: index % 2 === 0 ? TORRENTS_FOLDER : String.raw`D:\Torrents\Archive`,
+          source: { kind: "rule", number: 1 },
+        },
+        progress: torrentProgressStandIn(
+          id,
+          state === "finished" || state === "seeding" ? 1_500_000_000 : 500_000_000,
+          1_500_000_000,
+          {
+            downloadSpeed: state === "downloading" ? 4_200_000 : 0,
+            uploadSpeed: state === "seeding" ? 900_000 : 0,
+            peers: state === "downloading" ? 14 : 0,
+            seeds: state === "downloading" ? 8 : 0,
+            secondsLeft: state === "downloading" ? 180 : null,
+          },
+        ),
+        finishedAt: state === "finished" || state === "seeding" ? Math.floor(Date.now() / 1000) - index * 60 : null,
+        problem:
+          state === "needsAttention"
+            ? {
+                kind: "trackerRefused",
+                tracker: "https://torrent.example.org/announce",
+                message: "Tracker timeout",
+              }
+            : null,
+      }),
+    )
+  }
+  return result
+}
+
+export function manyDownloadFilesStandIns(count: number): HistoryFile[] {
+  return Array.from({ length: count }, (_, position) => ({
+    position,
+    path: ["C:", "Users", "You", "Pictures", "Instagram", `batch_${String(position + 1).padStart(4, "0")}.jpg`].join(
+      "\\",
+    ),
+    size: 500_000 + (position % 20) * 100_000,
+    exists: position % 15 !== 0,
+  }))
+}
+
+export function manySupportedSitesStandIn(extraCount: number): SupportedSites {
+  const extra = Array.from({ length: extraCount }, (_, index) => ({
+    name: `site-${String(index + 1).padStart(4, "0")}.example`,
+    signedIn: null,
+  }))
+  return {
+    ...standIns.supportedSites,
+    sites: [...standIns.supportedSites.sites, ...extra],
+  }
 }

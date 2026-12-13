@@ -38,6 +38,7 @@ import {
 } from "../api"
 import type { DownloadKind } from "../bindings/DownloadKind"
 import type { FileState } from "../bindings/FileState"
+import type { HistoryFile } from "../bindings/HistoryFile"
 import type { HistoryQuery } from "../bindings/HistoryQuery"
 import type { HistoryVideo } from "../bindings/HistoryVideo"
 import type { MovedFiles } from "../bindings/MovedFiles"
@@ -103,7 +104,7 @@ import { useMarqueeSelection } from "../marqueeSelection"
 import { MarqueeOverlay } from "../components/MarqueeOverlay"
 import { useContextMenu } from "../useContextMenu"
 import { useDebouncedValue } from "../useDebouncedValue"
-import { useVirtualRows } from "../virtualRows"
+import { useToggledIds, useVirtualRows } from "../virtualRows"
 import { sourceLabels } from "../watchedSources"
 import { DOWNLOAD_KINDS } from "./rules/ruleLabels"
 import { SiteIcon } from "../components/SiteIcon"
@@ -895,18 +896,9 @@ function uniqueVideos(videos: readonly HistoryVideo[]): HistoryVideo[] {
   })
 }
 
-/** A set of IDs, and a function that adds an ID or takes it out. */
-function useToggledIds(): [ReadonlySet<number>, (id: number) => void] {
-  const [ids, setIds] = useState<ReadonlySet<number>>(new Set())
-  const toggle = useCallback((id: number) => {
-    setIds((current) => {
-      const next = new Set(current)
-      if (!next.delete(id)) next.add(id)
-      return next
-    })
-  }, [])
-  return [ids, toggle]
-}
+/** Files in an expanded history download above this count switch to a scrollable virtualized list. */
+const FILE_LIST_VIRTUALIZE_ABOVE = 50
+const FILE_LIST_ROW_ESTIMATE = 36
 
 interface HistoryRowProps {
   video: HistoryVideo
@@ -1136,73 +1128,107 @@ const HistoryRow = memo(function HistoryRow({
   )
 })
 
-/** Every file of a post's download, each with Open File and Show in Folder while it's still there. */
+/** Every file of a post's download, each with Open File and Show in Folder while it's still there. Virtualizes
+ * when a post has more than `FILE_LIST_VIRTUALIZE_ABOVE` files. */
 function FileList({ downloadId, onError }: { downloadId: number; onError: (error: ErrorDescription) => void }) {
   const { data: files } = useDownloadFiles(downloadId, true)
   const { previewFile } = useAppActions()
   const doubleClickPreview = useDoubleClickPreviews()
+  const [scrollerEl, setScrollerEl] = useState<HTMLDivElement | null>(null)
+  const virtualized = (files?.length ?? 0) > FILE_LIST_VIRTUALIZE_ABOVE
+  const rowKeys = useMemo(() => (files ?? []).map((file) => file.position), [files])
+  const rows = useVirtualRows({
+    keys: rowKeys,
+    scrollElement: scrollerEl,
+    offset: 0,
+    estimate: FILE_LIST_ROW_ESTIMATE,
+    overscan: 300,
+    enabled: virtualized,
+  })
   const run = (action: (downloadId: number, position: number) => Promise<void>, position: number) =>
     action(downloadId, position).catch((error: unknown) => onError(describeHistoryError(error)))
+
+  const renderFileRow = (file: HistoryFile, index: number, lastIndex: number) => {
+    const previewThisFile = () => previewFile({ kind: "download", downloadId, position: file.position })
+    return (
+      <div
+        key={file.position}
+        data-row-key={virtualized ? file.position : undefined}
+        ref={virtualized ? rows.measure : undefined}
+        tabIndex={file.exists ? 0 : undefined}
+        className={classes(
+          "flex items-center gap-3 py-1.5 focus-visible:outline-2 focus-visible:outline-accent",
+          index < lastIndex && "border-b border-line",
+        )}
+        onKeyDown={(event) => {
+          if (file.exists && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
+            event.preventDefault()
+            previewThisFile()
+          }
+        }}
+        onMouseDown={(event) => {
+          if (file.exists && (event.detail > 1 || event.button === 1) && !onAControl(event.target)) event.preventDefault()
+        }}
+        onAuxClick={(event) => {
+          if (file.exists && event.button === 1 && !onAControl(event.target)) {
+            event.preventDefault()
+            previewThisFile()
+          }
+        }}
+        onDoubleClick={(event) => {
+          if (!file.exists || onAControl(event.target)) return
+          if (doubleClickPreview) previewThisFile()
+          else void run(openDownloadFile, file.position)
+        }}
+      >
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-xs text-fg-secondary select-text" data-tooltip={file.path}>
+            {fileName(file.path)}
+            {file.size !== null && <span className="ml-2 text-fg-muted tabular-nums">{formatBytes(file.size)}</span>}
+            {!file.exists && <span className="ml-2 text-warning">{text.fileMissing}</span>}
+          </p>
+        </div>
+        <div className="flex shrink-0">
+          <IconButton
+            label={strings.filePreview.preview}
+            icon={Eye}
+            disabled={!file.exists}
+            onClick={previewThisFile}
+          />
+          <IconButton
+            label={text.openFile}
+            icon={Play}
+            disabled={!file.exists}
+            onClick={() => void run(openDownloadFile, file.position)}
+          />
+          <IconButton
+            label={text.showInFolder}
+            icon={FolderOpen}
+            disabled={!file.exists}
+            onClick={() => void run(showDownloadFileInFolder, file.position)}
+          />
+        </div>
+      </div>
+    )
+  }
+
+  const allFiles = files ?? []
+  const lastIndex = allFiles.length - 1
+  if (virtualized) {
+    return (
+      <div ref={setScrollerEl} className="ml-38 max-h-96 overflow-y-auto border-t border-line pr-2">
+        {rows.before > 0 && <div style={{ height: rows.before }} />}
+        {allFiles
+          .slice(rows.first, rows.last + 1)
+          .map((file, offset) => renderFileRow(file, rows.first + offset, lastIndex))}
+        {rows.after > 0 && <div style={{ height: rows.after }} />}
+      </div>
+    )
+  }
+
   return (
-    <div className="ml-38 flex flex-col divide-y divide-line border-t border-line">
-      {files?.map((file) => {
-        const previewThisFile = () => previewFile({ kind: "download", downloadId, position: file.position })
-        return (
-          <div
-            key={file.position}
-            tabIndex={file.exists ? 0 : undefined}
-            className="flex items-center gap-3 rounded py-1.5 focus-visible:outline-2 focus-visible:outline-accent"
-            onKeyDown={(event) => {
-              if (file.exists && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
-                event.preventDefault()
-                previewThisFile()
-              }
-            }}
-            onMouseDown={(event) => {
-              if (file.exists && (event.detail > 1 || event.button === 1) && !onAControl(event.target)) event.preventDefault()
-            }}
-            onAuxClick={(event) => {
-              if (file.exists && event.button === 1 && !onAControl(event.target)) {
-                event.preventDefault()
-                previewThisFile()
-              }
-            }}
-            onDoubleClick={(event) => {
-              if (!file.exists || onAControl(event.target)) return
-              if (doubleClickPreview) previewThisFile()
-              else void run(openDownloadFile, file.position)
-            }}
-          >
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs text-fg-secondary select-text" data-tooltip={file.path}>
-                {fileName(file.path)}
-                {file.size !== null && <span className="ml-2 text-fg-muted tabular-nums">{formatBytes(file.size)}</span>}
-                {!file.exists && <span className="ml-2 text-warning">{text.fileMissing}</span>}
-              </p>
-            </div>
-            <div className="flex shrink-0">
-              <IconButton
-                label={strings.filePreview.preview}
-                icon={Eye}
-                disabled={!file.exists}
-                onClick={previewThisFile}
-              />
-              <IconButton
-                label={text.openFile}
-                icon={Play}
-                disabled={!file.exists}
-                onClick={() => void run(openDownloadFile, file.position)}
-              />
-              <IconButton
-                label={text.showInFolder}
-                icon={FolderOpen}
-                disabled={!file.exists}
-                onClick={() => void run(showDownloadFileInFolder, file.position)}
-              />
-            </div>
-          </div>
-        )
-      })}
+    <div className="ml-38 flex flex-col border-t border-line">
+      {allFiles.map((file, index) => renderFileRow(file, index, lastIndex))}
     </div>
   )
 }

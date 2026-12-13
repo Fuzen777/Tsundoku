@@ -6,14 +6,16 @@ import type { Theme } from "../../bindings/Theme"
 import type { WindowBackdrop } from "../../bindings/WindowBackdrop"
 import { pickColor } from "../../api"
 import { Card } from "../../components/Card"
-import { Field } from "../../components/Field"
+import { Field, TextInput } from "../../components/Field"
 import { Section } from "../../components/Section"
 import { SegmentedControl } from "../../components/SegmentedControl"
 import { StatusMessage } from "../../components/StatusMessage"
 import { Tooltip } from "../../components/Tooltip"
+import { useFieldDraft } from "../../fieldDraft"
 import { useAppInfo, useSaveAppearanceOptions } from "../../queries"
 import { strings } from "../../strings"
 import { effectiveWindowBackdrop } from "../../theme"
+import { DEFAULT_VIRTUALIZE_ABOVE } from "../../virtualGroups"
 
 const text = strings.settings
 
@@ -33,6 +35,15 @@ const SELECTED_SWATCH_CLASSES = "outline-2 outline-offset-2 outline-fg-secondary
 export function AppearanceSection() {
   const { data: appInfo } = useAppInfo()
   const { options, save, error } = useSaveAppearanceOptions()
+  const [invalidThreshold, setInvalidThreshold] = useState(false)
+  const threshold = useFieldDraft(String(options?.virtualizeAbove ?? DEFAULT_VIRTUALIZE_ABOVE), async (typed) => {
+    const trimmed = typed.trim()
+    const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN
+    const valid = Number.isInteger(parsed) && parsed >= 0 && parsed <= 5000
+    setInvalidThreshold(!valid)
+    if (!valid) return false
+    return save({ virtualizeAbove: parsed })
+  })
 
   const supportsMica = appInfo?.supportsMicaBackdrop ?? true
   const supportsTranslucent = appInfo?.supportsTranslucentBackdrop ?? true
@@ -109,6 +120,22 @@ export function AppearanceSection() {
               )
             })}
             <CustomAccentSwatch options={options} onPick={(customAccent) => void save({ accent: "custom", customAccent })} />
+          </div>
+        </Field>
+        <Field label={text.virtualizeAbove} hint={text.virtualizeAboveHint} htmlFor="virtualize-above">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <TextInput
+                id="virtualize-above"
+                inputMode="numeric"
+                className="w-24 text-right tabular-nums"
+                disabled={!options}
+                aria-invalid={invalidThreshold || undefined}
+                {...threshold.inputProps}
+              />
+              <span className="text-sm text-fg-secondary">{text.virtualizeAboveUnit}</span>
+            </div>
+            {invalidThreshold && <p className="text-xs text-danger">{text.virtualizeAboveInvalid}</p>}
           </div>
         </Field>
         {error && <StatusMessage tone="danger" {...error} />}

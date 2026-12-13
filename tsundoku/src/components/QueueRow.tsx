@@ -85,21 +85,37 @@ interface QueueRowProps {
   opens?: RowOpening
   /** Shown for a picture: hides the row again, with a button of its own. */
   onHide?: () => void
+  logOpen?: boolean
+  onToggleLog?: () => void
+  enteringPassword?: boolean
+  onEnteringPasswordChange?: (entering: boolean) => void
 }
 
 /** A download in the Downloads view: its picture, title, what it's doing (left out where its status's heading says it)
  * and its actions. A double-click on a finished one opens its file, as Open File does. */
-export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
+export function QueueRow({
+  item,
+  opens = null,
+  onHide,
+  logOpen,
+  onToggleLog,
+  enteringPassword,
+  onEnteringPasswordChange,
+}: QueueRowProps) {
   const progress = useDownloadProgress(item)
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
-  const [showsLog, setShowsLog] = useState(opens === "log")
+  const [localShowsLog, setLocalShowsLog] = useState(opens === "log")
+  const showsLog = logOpen ?? localShowsLog
+  const toggleShownLog = onToggleLog ?? (() => setLocalShowsLog((shown) => !shown))
   const hold = item.state === "waiting" ? item.hold : null
   // The check window saving the file shows as a download, with its progress.
   const savingInWindow = hold?.kind === "windowDownload"
   const stage = savingInWindow ? strings.queue.stages.downloading : stageLabel(item, progress)
   const holdTimeLeft = useTimeLeft(hold ? holdEnd(hold) : null)
   // Enter Password shows the field; it's sent once, then the download runs with it.
-  const [entersPassword, setEntersPassword] = useState(opens === "password")
+  const [localEntersPassword, setLocalEntersPassword] = useState(opens === "password")
+  const entersPassword = enteringPassword ?? localEntersPassword
+  const setEntersPassword = onEnteringPasswordChange ?? setLocalEntersPassword
   const [sendingPassword, setSendingPassword] = useState(false)
   const { act, removeWithUndo, actOnFile } = useItemActions(item, setActionError)
   const opensFile = item.state === "done" && item.result !== null
@@ -166,7 +182,7 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
         return {
           label: showsLog ? queue.hideLog : queue.showLog,
           icon: FileText,
-          onSelect: () => setShowsLog((shown) => !shown),
+          onSelect: toggleShownLog,
         }
       case "copyDetails":
         return { label: queue.copyDetails, icon: ClipboardCopy, onSelect: copyDetails }
@@ -372,7 +388,7 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
             label={showsLog ? strings.queue.hideLog : strings.queue.showLog}
             icon={FileText}
             aria-expanded={showsLog}
-            onClick={() => setShowsLog((shown) => !shown)}
+            onClick={toggleShownLog}
           />
         )}
         {item.state === "failed" && item.error && (

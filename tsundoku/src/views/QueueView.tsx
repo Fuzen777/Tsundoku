@@ -32,13 +32,14 @@ import type { QueueState } from "../bindings/QueueState"
 import { useChapters } from "../chapters"
 import { useCopy } from "../copyLink"
 import { ArrangeControls, GroupedList, type Bundling } from "../components/ArrangedList"
+import { VirtualGroupedListBody } from "../components/VirtualGroupedList"
 import { Button } from "../components/Button"
 import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
 import { Page } from "../components/Page"
 import { PickerViewControls } from "../components/PickerViewControls"
 import { QueueRow, type RowOpening } from "../components/QueueRow"
-import { QueueSourceGroup } from "../components/QueueSourceGroup"
+import { QueueSourceGroup, QueueSourceHeader } from "../components/QueueSourceGroup"
 import { QueueTiles } from "../components/QueueTiles"
 import { RenameDialog } from "../components/RenameDialog"
 import { StatusMessage } from "../components/StatusMessage"
@@ -46,6 +47,7 @@ import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, type ErrorDescription } from "../errors"
 import { useFoldedGroups } from "../foldedGroups"
 import {
+  useAppearanceOptions,
   useDownloadDestinations,
   useFolderFromGroupOf,
   useListArrangement,
@@ -60,6 +62,8 @@ import { queueRenameTarget } from "../rename"
 import { strings } from "../strings"
 import { useShownRow } from "../tileRows"
 import { useOfferUndo, type UndoOffer } from "../undo"
+import { DEFAULT_VIRTUALIZE_ABOVE, useVirtualGroupedList, type VirtualGroupSection } from "../virtualGroups"
+import { useToggledIds } from "../virtualRows"
 
 /** The buttons for the whole queue, each shown while a download is in a state it acts on, as the row's own button. An
  * action that removes something offers to undo it. */
@@ -109,6 +113,11 @@ const QUEUE_WAYS: readonly WayToAdd[] = ["paste", "drop", "watch", "shortcut", "
 export function QueueView() {
   const queryClient = useQueryClient()
   const { data: items = [] } = useQueue()
+  const { data: appearance } = useAppearanceOptions()
+  const virtualizeAbove = appearance?.virtualizeAbove ?? DEFAULT_VIRTUALIZE_ABOVE
+  const virtualized = items.length > virtualizeAbove
+  const [openLogs, toggleLog] = useToggledIds()
+  const [enteringPasswords, , setEnteringPassword] = useToggledIds()
   const [renaming, setRenaming] = useState<QueueItem | null>(null)
   const [queueError, setQueueError] = useState<ErrorDescription | null>(null)
   const { arrangement, ready, change: changeArrangement, error: arrangeError } = useListArrangement("queue")
@@ -149,6 +158,20 @@ export function QueueView() {
       const holder = groupPath("", id.split("/")[1])
       if (holder !== id && folds.collapsed.has(holder)) folds.toggle(holder)
     },
+    place: virtualized ? (id) => place(id) : undefined,
+  })
+  const sections: VirtualGroupSection<QueueItem>[] = groups.length > 0 ? [{ groups, grouped }] : []
+  const { entries: virtualEntries, rows: virtualRows, bindHead, bindList, place } = useVirtualGroupedList({
+    enabled: virtualized && items.length > 0,
+    scroller: scrollRef,
+    sections,
+    collapsed: folds.collapsed,
+    keyOf: (item) => item.id,
+    bundleKeyOf: sourceKey,
+    tiles: tiles !== null,
+    tileSize: layout.size,
+    galleryRatio: items.every((item) => item.video.post !== null) ? 1 : 16 / 9,
+    rowEstimate: 102,
   })
   // In Masonry and Gallery, the download whose row shows in the details panel, one for the whole view.
   const tileRows = useShownRow<RowOpening>(scrollRef)
@@ -180,45 +203,98 @@ export function QueueView() {
       }
       viewControls={items.length > 0 && <PickerViewControls layout={layout} onChange={changeLayout} />}
     >
-      {queueError && <StatusMessage tone="danger" {...queueError} />}
       {items.length === 0 ? (
-        <EmptyState icon={ListVideo} title={strings.queue.emptyTitle} body={strings.queue.emptyBody}>
-          <WaysToAdd ways={QUEUE_WAYS} />
-        </EmptyState>
+        <>
+          {queueError && <StatusMessage tone="danger" {...queueError} />}
+          <EmptyState icon={ListVideo} title={strings.queue.emptyTitle} body={strings.queue.emptyBody}>
+            <WaysToAdd ways={QUEUE_WAYS} />
+          </EmptyState>
+        </>
       ) : (
         <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <p className="text-fg-secondary">{strings.queue.count(items.length)}</p>
-            <ArrangeControls
-              arrangement={arrangement}
-              groups={LIST_GROUPS}
-              sorts={LIST_SORTS}
-              disabled={!ready}
-              onChange={(changes) => void changeArrangement(changes)}
-            />
+          <div ref={bindHead} className="flex flex-col gap-3">
+            {queueError && <StatusMessage tone="danger" {...queueError} />}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <p className="text-fg-secondary">{strings.queue.count(items.length)}</p>
+              <ArrangeControls
+                arrangement={arrangement}
+                groups={LIST_GROUPS}
+                sorts={LIST_SORTS}
+                disabled={!ready}
+                onChange={(changes) => void changeArrangement(changes)}
+              />
+            </div>
+            {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
           </div>
-          {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
           <QueueLookContext value={look}>
-            <GroupedList
-              view="queue"
-              groups={groups}
-              grouped={grouped}
-              keyOf={(item) => item.id}
-              renderItem={(item) => <QueueRow item={item} />}
-              renderItems={
-                tiles ? (run) => <QueueTiles items={run} view={tiles} size={layout.size} rows={tileRows} /> : undefined
-              }
-              bundles={BY_SOURCE}
-              groupActions={(group) =>
-                queueBatchActions(group.items, {
-                  act,
-                  offerUndo,
-                  copy,
-                  cancelTitle: strings.queue.batches.cancelTitle,
-                })
-              }
-              folds={folds}
-            />
+            <div ref={bindList}>
+              {virtualized ? (
+                <VirtualGroupedListBody
+                  entries={virtualEntries}
+                  rows={virtualRows}
+                  folds={folds}
+                  renderBundleHeader={({ items: bundleItems, folded, onFold }) =>
+                    bundleItems[0].source && (
+                      <QueueSourceHeader
+                        source={bundleItems[0].source}
+                        items={bundleItems}
+                        folded={folded}
+                        onFold={onFold}
+                      />
+                    )
+                  }
+                  renderItem={(item) => (
+                    <QueueRow
+                      item={item}
+                      logOpen={openLogs.has(item.id)}
+                      onToggleLog={() => toggleLog(item.id)}
+                      enteringPassword={enteringPasswords.has(item.id)}
+                      onEnteringPasswordChange={(on) => setEnteringPassword(item.id, on)}
+                    />
+                  )}
+                  renderTiles={
+                    tiles ? (run) => <QueueTiles items={run} view={tiles} size={layout.size} rows={tileRows} /> : undefined
+                  }
+                  groupActions={(groupItems) =>
+                    queueBatchActions(groupItems.items, {
+                      act,
+                      offerUndo,
+                      copy,
+                      cancelTitle: strings.queue.batches.cancelTitle,
+                    })
+                  }
+                />
+              ) : (
+                <GroupedList
+                  view="queue"
+                  groups={groups}
+                  grouped={grouped}
+                  keyOf={(item) => item.id}
+                  renderItem={(item) => (
+                    <QueueRow
+                      item={item}
+                      logOpen={openLogs.has(item.id)}
+                      onToggleLog={() => toggleLog(item.id)}
+                      enteringPassword={enteringPasswords.has(item.id)}
+                      onEnteringPasswordChange={(on) => setEnteringPassword(item.id, on)}
+                    />
+                  )}
+                  renderItems={
+                    tiles ? (run) => <QueueTiles items={run} view={tiles} size={layout.size} rows={tileRows} /> : undefined
+                  }
+                  bundles={BY_SOURCE}
+                  groupActions={(groupItems) =>
+                    queueBatchActions(groupItems.items, {
+                      act,
+                      offerUndo,
+                      copy,
+                      cancelTitle: strings.queue.batches.cancelTitle,
+                    })
+                  }
+                  folds={folds}
+                />
+              )}
+            </div>
           </QueueLookContext>
         </div>
       )}

@@ -6,6 +6,7 @@ import { pickSummary } from "./postFiles"
 import { strings } from "./strings"
 import {
   allSized,
+  chunkGalleryBlocks,
   defaultSharedPick,
   filesByType,
   folderCount,
@@ -244,6 +245,26 @@ describe("Gallery's blocks", () => {
 
   it("is empty when nothing shows", () => {
     expect(galleryBlocks([])).toEqual([])
+  })
+
+  it("chunks file blocks for virtualization and flags first/last chunks", () => {
+    const rows = visibleRows(sharedTree(pack), pack, new Set(["Music"]), null, true)
+    const chunks = chunkGalleryBlocks(galleryBlocks(rows), 1)
+    expect(
+      chunks.map((entry) =>
+        entry.kind === "folder"
+          ? `folder:${entry.row.folder.name}`
+          : `files:${entry.files[0].name}:${entry.firstChunk}:${entry.lastChunk}`,
+      ),
+    ).toEqual([
+      "files:readme.txt:true:true",
+      "folder:Art",
+      "files:cover.png:true:false",
+      "files:back.png:false:true",
+      "folder:Sketches",
+      "files:one.png:true:true",
+      "folder:Music",
+    ])
   })
 })
 

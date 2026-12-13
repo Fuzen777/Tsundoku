@@ -2,6 +2,15 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.139 · 2026-12-13
+
+### Added
+
+- **List Virtualization & Batched Rule/Destination Lookups (TSUN-007)**:
+  - **Hybrid Virtualized Lists**: added **Settings → Appearance → Virtualize Lists Above** (`virtualize_above`, `0`–`5,000`, defaulting to `300`, where `0` always virtualizes) and shared windowed rendering (`virtualGroups.ts`, `VirtualGroupedList.tsx`, extending `virtualRows.ts`) across **Pending** (removing the 200-item **Show More** slice), **Downloads** (preserving grouped `QueueSource` headings, rails, inline logs, password inputs, and chapter jumps), and **Torrents** (across **Slots**, **Rings**, and **Compact** layouts with fixed column header and sidebar status filter jumps). Below the threshold, existing enter/leave animations stay active.
+  - **Always-Virtualized Secondary Views & Grids**: virtualized **MediaTiles** (across **Pending**, **Downloads**, **History**, and **Pickers** with cached image aspect shapes across mounts), **Channels/Playlists/Accounts & Watched Pickers** (preserving `Load New` scroll-to-first-new and full-page toggles), **Shared Files / Torrent Files Gallery** (row-chunked card blocks alongside existing virtualized List mode), **History** expanded post file lists (above 50 files), and **Settings → Supported Sites** (virtualized searchable multi-column grid).
+  - **Batched Destination & Rule IPC**: replaced per-item `useQueries` IPC fan-outs in `useDownloadDestinations` and `useRulePresets` with single batched Tauri commands (`download_destinations` and `rule_presets`) and deduplicated query-key batching.
+
 ## 0.2.138 · 2026-12-13
 
 ### Added

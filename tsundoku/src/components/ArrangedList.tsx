@@ -419,7 +419,7 @@ function HeadingActionButton({ action }: { action: HeadingDirectAction }) {
 }
 
 /** A group heading's box: ticked when all its items are, part-ticked when some are; it ticks or unticks them all. */
-function GroupCheckbox<Item>({
+export function GroupCheckbox<Item>({
   items,
   selection,
   label,

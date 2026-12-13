@@ -96,15 +96,7 @@ export function useChapters({ view, chapters, reveal, place }: ChaptersOptions) 
     if (asked.current !== null || !area) return asked.current
     const ids = everyId(latest.current.chapters)
     const placed = latest.current.place
-    if (placed) {
-      // The last one whose heading has reached the top, else the first.
-      let found = ids[0] ?? null
-      for (const id of ids) {
-        const top = placed(id)
-        if (top !== null && top <= area.scrollTop + REACHED_TOP) found = id
-      }
-      return found
-    }
+    if (placed) return placedChapterAtTop(area, ids, placed)
     return chapterAtTop(area, ids)
   }, [])
   const markShown = useCallback(() => {
@@ -199,6 +191,10 @@ interface FilterChaptersOptions {
    * chapter (its heading's `data-chapter`), and the one at the top marked as the view scrolls. None can share a
    * filter's ID. */
   groups?: readonly Chapter[]
+  /** Makes a group drawn before scrolling to it, such as unfolding a section holding it. */
+  reveal?: (id: string) => void
+  /** For virtualized grouped lists: pixel top of a group heading inside `scrollRef`, or null if absent. */
+  place?: (id: string) => number | null
 }
 
 const NO_GROUPS: readonly Chapter[] = []
@@ -217,16 +213,20 @@ export function useFilterChapters({
   onPick,
   scrollRef,
   groups = NO_GROUPS,
+  reveal,
+  place,
 }: FilterChaptersOptions) {
   const { publish, withdraw, target } = useContext(ChaptersContext)
-  const latest = useRef({ filters, groups, picked, onPick })
+  const latest = useRef({ filters, groups, picked, onPick, reveal, place })
   useLayoutEffect(() => {
-    latest.current = { filters, groups, picked, onPick }
+    latest.current = { filters, groups, picked, onPick, reveal, place }
   })
   // The group at the top of the view, null when the list isn't grouped.
   const shown = useRef<string | null>(null)
   // The group gone to last, marked until the user scrolls.
   const asked = useRef<string | null>(null)
+  // A group gone to that isn't drawn yet (its section unfolds first): scrolled to once it is.
+  const pending = useRef<string | null>(null)
 
   const tell = useCallback(() => {
     const current = latest.current
@@ -241,7 +241,10 @@ export function useFilterChapters({
   const groupAtTop = useCallback((): string | null => {
     const area = scrollRef.current
     if (asked.current !== null || !area) return asked.current
-    return chapterAtTop(area, latest.current.groups.map((group) => group.id))
+    const ids = latest.current.groups.map((group) => group.id)
+    const placed = latest.current.place
+    if (placed) return placedChapterAtTop(area, ids, placed)
+    return chapterAtTop(area, ids)
   }, [scrollRef])
   const markShown = useCallback(() => {
     const now = groupAtTop()
@@ -249,6 +252,25 @@ export function useFilterChapters({
     shown.current = now
     tell()
   }, [groupAtTop, tell])
+
+  const scrollToPending = useCallback(() => {
+    const area = scrollRef.current
+    if (!area || pending.current === null) return
+    const placed = latest.current.place
+    if (placed) {
+      const top = placed(pending.current)
+      if (top === null) return
+      pending.current = null
+      area.scrollTo({ top })
+      return
+    }
+    const element = chapterElement(area, pending.current)
+    if (!element) return
+    pending.current = null
+    scrollWithin(element, "start", "smooth")
+  }, [scrollRef])
+
+  useLayoutEffect(scrollToPending)
 
   // The sidebar's filters and groups follow the view's, and the group at the top with them.
   const listed = JSON.stringify([filters, groups])
@@ -266,23 +288,40 @@ export function useFilterChapters({
     const area = scrollRef.current
     if (target.id === null) {
       asked.current = null
+      pending.current = null
       area?.scrollTo({ top: 0, behavior: "smooth" })
       return
     }
     if (latest.current.filters.some((filter) => filter.id === target.id)) {
+      asked.current = null
+      pending.current = null
       latest.current.onPick(target.id)
       return
     }
-    const element = area && chapterElement(area, target.id)
-    if (!element) return
     asked.current = target.id
-    scrollWithin(element, "start", "smooth")
+    pending.current = target.id
+    latest.current.reveal?.(target.id)
+    scrollToPending()
     markShown()
-  }, [target, view, scrollRef, markShown])
+  }, [target, view, scrollRef, scrollToPending, markShown])
 
   useForgetOnScrollByHand(scrollRef, asked)
 
   return { markShown }
+}
+
+/** Of `ids`, the last chapter whose placed heading has reached the top of `area`, else the first; null for none. */
+function placedChapterAtTop(
+  area: HTMLElement,
+  ids: readonly string[],
+  place: (id: string) => number | null,
+): string | null {
+  let found = ids[0] ?? null
+  for (const id of ids) {
+    const top = place(id)
+    if (top !== null && top <= area.scrollTop + REACHED_TOP) found = id
+  }
+  return found
 }
 
 /** Every chapter's ID in the order they come, each one's subchapters after it. */

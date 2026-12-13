@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
   CircleAlert,
@@ -48,8 +48,6 @@ import {
   arrange,
   arrangeNested,
   chaptersOf,
-  firstIndexOf,
-  firstItems,
   folderGroup,
   groupPath,
   itemsByPath,
@@ -74,6 +72,7 @@ import { useCopy, useCopyLink } from "../copyLink"
 import { useKeptPicker } from "../keptPickers"
 import { nounOf } from "../listingPicker"
 import { ArrangeControls, GroupedList, type HeadingAction } from "../components/ArrangedList"
+import { VirtualGroupedListBody } from "../components/VirtualGroupedList"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
 import { ContextMenu, type ContextMenuItem } from "../components/ContextMenu"
@@ -122,6 +121,7 @@ import {
   type PendingBatchKind,
 } from "../pendingLinks"
 import {
+  useAppearanceOptions,
   useDownloadDestination,
   useDownloadDestinations,
   useFolderRules,
@@ -147,12 +147,12 @@ import { useContextMenu } from "../useContextMenu"
 import { useOfferUndo } from "../undo"
 import { SiteIcon } from "../components/SiteIcon"
 import { SiteThumbnail } from "../components/SiteThumbnail"
+import { DEFAULT_VIRTUALIZE_ABOVE, useVirtualGroupedList, type VirtualGroupSection } from "../virtualGroups"
+import { useToggledIds } from "../virtualRows"
 
 /** The ways to add links an empty Pending offers: the ones that work on their own first. */
 const PENDING_WAYS: readonly WayToAdd[] = ["watch", "shortcut", "bookmark", "sendButtons", "drop", "paste"]
 
-/** How many links Pending shows at first, and how many more Show More adds. */
-const PENDING_PAGE = 200
 /** The row's preset list's value for following Videos Start As. */
 const DEFAULT_PRESET = ""
 /** The icon of each of a heading's actions, as a row's own button has it. */
@@ -180,8 +180,10 @@ export function PendingView() {
   const [renaming, setRenaming] = useState<PendingLink | null>(null)
   const links = shownPendingLinks(allLinks)
   const checking = checkingCounts(allLinks)
-  // A long list, such as a bookmarks file's, shows a page at a time.
-  const [shownCount, setShownCount] = useState(PENDING_PAGE)
+  const { data: appearance } = useAppearanceOptions()
+  const virtualizeAbove = appearance?.virtualizeAbove ?? DEFAULT_VIRTUALIZE_ABOVE
+  const virtualized = links.length > virtualizeAbove
+  const [openFiles, toggleFiles] = useToggledIds()
   const adding = useSaveAddingOptions()
   const watching = adding.options?.watchClipboard ?? false
   const { data: presets } = usePresets()
@@ -202,7 +204,9 @@ export function PendingView() {
 
   const { arrangement, ready, change: changeArrangement, error: arrangeError } = useListArrangement("pending")
   const { group, byStatus } = arrangement
-  const needsDestinations = group === "destination" || group === "rule"
+  const { layout, change: changeLayout } = usePickerLayout("pending")
+  const tiles = layout.view === "list" ? null : layout.view
+  const needsDestinations = group === "destination" || group === "rule" || !tiles
   const ruleGroupOf = useRuleGroupOf(group === "rule")
   // Where each read link will be saved, to group them by folder. The rows ask the same, so they share the answers.
   const readLinks = links.flatMap((link) => (link.preview ? [{ link, video: link.preview.video }] : []))
@@ -248,12 +252,10 @@ export function PendingView() {
       ? arranged
       : arranged.map((only) => ({ ...only, key: "otherLinks", label: strings.pending.otherLinks }))
   const headed = grouped || toPick.length > 0
-  // Each heading's whole group, while the list shows a page at a time.
+  // Each heading's whole group, for batch heading actions.
   const wholeGroups = itemsByPath([...attentionGroups, ...groups])
-  const { layout, change: changeLayout } = usePickerLayout("pending")
-  const tiles = layout.view === "list" ? null : layout.view
 
-  // Going to a group shows the links up to it, and unfolds the status holding it.
+  // Going to a group unfolds any status section holding it.
   const folds = useFoldedGroups("pending")
   const { scrollRef, markShown } = useChapters({
     view: "pending",
@@ -261,17 +263,30 @@ export function PendingView() {
     reveal: (id) => {
       const holder = groupPath("", id.split("/")[1])
       if (holder !== id && folds.collapsed.has(holder)) folds.toggle(holder)
-      const first = firstIndexOf(groups, id)
-      if (first !== null && first >= shownCount) setShownCount((Math.floor(first / PENDING_PAGE) + 1) * PENDING_PAGE)
     },
+    place: virtualized ? (id) => place(id) : undefined,
+  })
+  const sections: VirtualGroupSection<PendingLink>[] = [
+    ...(attentionGroups.length > 0 ? [{ groups: attentionGroups, grouped: true }] : []),
+    ...(groups.length > 0 ? [{ groups, grouped: headed }] : []),
+  ]
+  const { entries: virtualEntries, rows: virtualRows, bindHead, bindList, place } = useVirtualGroupedList({
+    enabled: virtualized && links.length > 0,
+    scroller: scrollRef,
+    sections,
+    collapsed: folds.collapsed,
+    keyOf: (link) => link.id,
+    tiles: tiles !== null,
+    tileSize: layout.size,
+    galleryRatio: links.every((link) => link.preview?.video.post) ? 1 : 16 / 9,
+    rowEstimate: 108,
   })
   // In Masonry and Gallery, the link whose row shows in the details panel, one for the whole view.
   const tileRows = useShownRow<PendingOpening>(scrollRef)
   const shownLink = tiles && tileRows.shown ? links.find((link) => link.id === tileRows.shown?.id) : undefined
   const showsBatch = !shownLink && selected.length >= 2
 
-  const shownOtherGroups = firstItems(groups, shownCount).filter(({ items }) => items.length > 0)
-  const orderedKeys = [...attentionGroups, ...shownOtherGroups].flatMap((group) => {
+  const orderedKeys = [...attentionGroups, ...groups].flatMap((group) => {
     const collect = (entry: ItemGroup<PendingLink>, prefix: string): string[] => {
       const path = `${prefix}/${entry.key}`
       if (folds.isFolded(path)) return []
@@ -467,6 +482,14 @@ export function PendingView() {
     )
 
 
+  const setListRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      bindContainer(node)
+      bindList(node)
+    },
+    [bindContainer, bindList],
+  )
+
   const pendingRow = (link: PendingLink, shownFor?: { shown: ShownRow<PendingOpening>; hide: () => void }) => (
     <PendingRow
       key={shownFor?.shown.opened}
@@ -475,14 +498,36 @@ export function PendingView() {
       allPresetId={followedPreset(link)}
       batchPresetId={presetId}
       rulePreset={rulePresetOf.get(link.id) ?? null}
+      destination={destinationOf.get(link.id)}
+      destinationResolved={needsDestinations}
       folderInHeading={group === "destination"}
       selected={selection.has(link.id)}
       onSelect={(on) => toggle(link.id, on)}
       onStart={() => void start([link])}
       onRename={() => setRenaming(link)}
       busy={busy}
+      filesOpen={shownFor ? undefined : openFiles.has(link.id)}
+      onToggleFiles={shownFor ? undefined : () => toggleFiles(link.id)}
       opens={shownFor?.shown.opens}
       onHide={shownFor?.hide}
+    />
+  )
+
+  const renderTilesRun = (run: readonly PendingLink[]) => (
+    <PendingTiles
+      links={run}
+      view={tiles!}
+      size={layout.size}
+      rows={tileRows}
+      onRename={setRenaming}
+      tileOf={(link) => ({
+        byStatus,
+        selected: selection.has(link.id),
+        anySelected: selected.length > 0,
+        busy,
+        onSelect: (on) => toggle(link.id, on),
+        onStart: startsFromTile(link) && presetId && !busy ? () => void start([link]) : null,
+      })}
     />
   )
 
@@ -499,113 +544,116 @@ export function PendingView() {
       scrollRef={scrollRef}
       onScroll={markShown}
     >
-      {adding.error && <StatusMessage tone="danger" {...adding.error} />}
-      {[
-        checking.copied > 0 && strings.pending.checkingCopied(checking.copied),
-        checking.fromFiles > 0 && strings.pending.checkingFiles(checking.fromFiles),
-        checking.fromPages > 0 && strings.pending.checkingPages(checking.fromPages),
-      ].map(
-        (line) =>
-          line && (
-            <p key={line} className="mb-3 flex items-center gap-1.5 text-fg-secondary">
-              <Loader2 size={14} className="shrink-0 animate-spin" />
-              {line}
-            </p>
-          ),
-      )}
       {links.length === 0 ? (
-        <EmptyState icon={Inbox} title={strings.pending.emptyTitle} body={strings.pending.emptyBody}>
-          <WaysToAdd ways={PENDING_WAYS} />
-        </EmptyState>
+        <>
+          {adding.error && <StatusMessage tone="danger" {...adding.error} />}
+          {[
+            checking.copied > 0 && strings.pending.checkingCopied(checking.copied),
+            checking.fromFiles > 0 && strings.pending.checkingFiles(checking.fromFiles),
+            checking.fromPages > 0 && strings.pending.checkingPages(checking.fromPages),
+          ].map(
+            (line) =>
+              line && (
+                <p key={line} className="mb-3 flex items-center gap-1.5 text-fg-secondary">
+                  <Loader2 size={14} className="shrink-0 animate-spin" />
+                  {line}
+                </p>
+              ),
+          )}
+          <EmptyState icon={Inbox} title={strings.pending.emptyTitle} body={strings.pending.emptyBody}>
+            <WaysToAdd ways={PENDING_WAYS} />
+          </EmptyState>
+        </>
       ) : (
         <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <label className="flex items-center gap-2 text-fg-secondary">
-              <input
-                type="checkbox"
-                className="size-4 accent-accent"
-                aria-label={strings.pending.selectAll}
-                data-tooltip={strings.pending.selectAll}
-                checked={allSelected}
-                onChange={(event) => setSelection(new Set(event.target.checked ? links.map((link) => link.id) : []))}
-              />
-              {strings.pending.count(links.length)}
-            </label>
-            <ArrangeControls
-              arrangement={arrangement}
-              groups={LIST_GROUPS}
-              sorts={LIST_SORTS}
-              disabled={!ready}
-              onChange={(changes) => void changeArrangement(changes)}
-            />
-            <label
-              className="ml-auto flex items-center gap-2 text-fg-secondary"
-              data-tooltip={strings.pending.videosStartAsHint}
-            >
-              {strings.pending.videosStartAs}
-              <SelectInput
-                value={presetId ?? ""}
-                disabled={!presets}
-                onChange={(event) => setChosenPresetId(event.target.value)}
-              >
-                {presets?.presets.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.name}
-                  </option>
-                ))}
-              </SelectInput>
-            </label>
-          </div>
-          {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
-          {error && <StatusMessage tone="danger" {...error} />}
-          <div ref={bindContainer} className="flex flex-col gap-3">
-            {[attentionGroups, shownOtherGroups].map(
-              (shownGroups, index) =>
-                shownGroups.length > 0 && (
-                  <GroupedList
-                    key={index}
-                    view="pending"
-                    listKey={index === 0 ? "pending:attention" : "pending"}
-                    groups={shownGroups}
-                    grouped={index === 0 || headed}
-                    keyOf={(link) => link.id}
-                    selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
-                    groupActions={groupActions}
-                    renderItem={(link) => pendingRow(link)}
-                    renderItems={
-                      tiles
-                        ? (run) => (
-                            <PendingTiles
-                              links={run}
-                              view={tiles}
-                              size={layout.size}
-                              rows={tileRows}
-                              onRename={setRenaming}
-                              tileOf={(link) => ({
-                                byStatus,
-                                selected: selection.has(link.id),
-                                anySelected: selected.length > 0,
-                                busy,
-                                onSelect: (on) => toggle(link.id, on),
-                                onStart: startsFromTile(link) && presetId && !busy ? () => void start([link]) : null,
-                              })}
-                            />
-                          )
-                        : undefined
-                    }
-                    folds={folds}
-                  />
+          <div ref={bindHead} className="flex flex-col gap-3">
+            {adding.error && <StatusMessage tone="danger" {...adding.error} />}
+            {[
+              checking.copied > 0 && strings.pending.checkingCopied(checking.copied),
+              checking.fromFiles > 0 && strings.pending.checkingFiles(checking.fromFiles),
+              checking.fromPages > 0 && strings.pending.checkingPages(checking.fromPages),
+            ].map(
+              (line) =>
+                line && (
+                  <p key={line} className="flex items-center gap-1.5 text-fg-secondary">
+                    <Loader2 size={14} className="shrink-0 animate-spin" />
+                    {line}
+                  </p>
                 ),
+            )}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <label className="flex items-center gap-2 text-fg-secondary">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-accent"
+                  aria-label={strings.pending.selectAll}
+                  data-tooltip={strings.pending.selectAll}
+                  checked={allSelected}
+                  onChange={(event) => setSelection(new Set(event.target.checked ? links.map((link) => link.id) : []))}
+                />
+                {strings.pending.count(links.length)}
+              </label>
+              <ArrangeControls
+                arrangement={arrangement}
+                groups={LIST_GROUPS}
+                sorts={LIST_SORTS}
+                disabled={!ready}
+                onChange={(changes) => void changeArrangement(changes)}
+              />
+              <label
+                className="ml-auto flex items-center gap-2 text-fg-secondary"
+                data-tooltip={strings.pending.videosStartAsHint}
+              >
+                {strings.pending.videosStartAs}
+                <SelectInput
+                  value={presetId ?? ""}
+                  disabled={!presets}
+                  onChange={(event) => setChosenPresetId(event.target.value)}
+                >
+                  {presets?.presets.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </SelectInput>
+              </label>
+            </div>
+            {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
+            {error && <StatusMessage tone="danger" {...error} />}
+          </div>
+          <div ref={setListRef} className="flex flex-col gap-3">
+            {virtualized ? (
+              <VirtualGroupedListBody
+                entries={virtualEntries}
+                rows={virtualRows}
+                folds={folds}
+                selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
+                groupActions={groupActions}
+                renderItem={(link) => pendingRow(link)}
+                renderTiles={tiles ? renderTilesRun : undefined}
+              />
+            ) : (
+              sections.map(
+                (section, index) =>
+                  section.groups.length > 0 && (
+                    <GroupedList
+                      key={index}
+                      view="pending"
+                      listKey={index === 0 && attentionGroups.length > 0 ? "pending:attention" : "pending"}
+                      groups={section.groups}
+                      grouped={section.grouped}
+                      keyOf={(link) => link.id}
+                      selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
+                      groupActions={groupActions}
+                      renderItem={(link) => pendingRow(link)}
+                      renderItems={tiles ? renderTilesRun : undefined}
+                      folds={folds}
+                    />
+                  ),
+              )
             )}
           </div>
           <MarqueeOverlay boxRef={bindOverlay} />
-          {others.length > shownCount && (
-            <div>
-              <Button size="sm" onClick={() => setShownCount((count) => count + PENDING_PAGE)}>
-                {strings.pending.showMore(Math.min(PENDING_PAGE, others.length - shownCount))}
-              </Button>
-            </div>
-          )}
         </div>
       )}
       <DetailsDock>
@@ -642,6 +690,9 @@ interface PendingRowProps {
   allPresetId: string | null
   /** The preset a rule picks for the link, and which rule. */
   rulePreset: RulePreset | null
+  /** Pre-resolved destination from Pending's batched lookup. */
+  destination?: Destination
+  destinationResolved?: boolean
   /** Videos Start As: a row whose preset is that one shows Default. */
   batchPresetId: string | null
   /** Grouped by folder: the heading shows the folder, so the row shows only what picked it. */
@@ -651,6 +702,8 @@ interface PendingRowProps {
   onStart: () => void
   onRename: () => void
   busy: boolean
+  filesOpen?: boolean
+  onToggleFiles?: () => void
   /** Shown for a picture: what it opens with (its files, or its password field). */
   opens?: PendingOpening
   /** Shown for a picture: hides the row again, with a button of its own. */
@@ -666,6 +719,8 @@ function PendingRow({
   presets,
   allPresetId,
   rulePreset,
+  destination,
+  destinationResolved = false,
   batchPresetId,
   folderInHeading,
   selected,
@@ -673,6 +728,8 @@ function PendingRow({
   onStart,
   onRename,
   busy,
+  filesOpen,
+  onToggleFiles,
   opens = null,
   onHide,
 }: PendingRowProps) {
@@ -705,7 +762,9 @@ function PendingRow({
   // Videos Start As's preset shows as Default, unless a rule picks the link's preset, which the rule's link says.
   const showsDefault = presetId !== null && presetId === batchPresetId && !rulePreset
   const batchPresetName = presets?.presets.find((preset) => preset.id === batchPresetId)?.name
-  const [showsFiles, setShowsFiles] = useState(opens === "files")
+  const [localShowsFiles, setLocalShowsFiles] = useState(opens === "files")
+  const showsFiles = filesOpen ?? localShowsFiles
+  const toggleShownFiles = onToggleFiles ?? (() => setLocalShowsFiles((shown) => !shown))
   const sharedFiles = video?.sharedFiles ?? []
   const picksFiles = picksFilesOf(link)
   const nothingPicked = video !== null && nothingPickedIn(video)
@@ -751,7 +810,7 @@ function PendingRow({
           {
             label: showsFiles ? strings.postFiles.hideFiles : strings.postFiles.pickFiles,
             icon: ListChecks,
-            onSelect: () => setShowsFiles((shown) => !shown),
+            onSelect: toggleShownFiles,
           },
         ]
       : []),
@@ -856,6 +915,8 @@ function PendingRow({
             onChoose={(folder) => act(() => setPendingFolder(link.id, folder))}
             chosenRuleId={link.ruleId}
             onChooseRule={(ruleId) => act(() => setPendingRule(link.id, ruleId))}
+            resolved={destinationResolved}
+            provided={destination}
           />
         )}
         {!video && link.state !== "needsPicking" && (link.folder || link.ruleId) && (
@@ -950,7 +1011,7 @@ function PendingRow({
             label={showsFiles ? strings.postFiles.hideFiles : strings.postFiles.pickFiles}
             icon={ListChecks}
             aria-expanded={showsFiles}
-            onClick={() => setShowsFiles((shown) => !shown)}
+            onClick={toggleShownFiles}
           />
         )}
         {link.state === "needsPicking" ? (
@@ -1378,6 +1439,8 @@ function PendingDestination({
   folderInHeading,
   onChoose,
   onChooseRule,
+  resolved = false,
+  provided,
 }: {
   video: VideoInfo
   presetId: string | null
@@ -1386,14 +1449,17 @@ function PendingDestination({
   folderInHeading: boolean
   onChoose: (folder: string | null) => void
   onChooseRule: (ruleId: string | null) => void
+  resolved?: boolean
+  provided?: Destination
 }) {
-  const request = destinationRequest(video, presetId, chosenRuleId)
-  const { data: destination } = useDownloadDestination(
+  const request = destinationRequest(video, presetId, chosenRuleId, !resolved)
+  const { data: queried } = useDownloadDestination(
     request.video,
     request.presetId,
     request.enabled,
     request.ruleId,
   )
+  const destination = resolved ? provided : queried
   return destination || chosenFolder ? (
     <>
       <DestinationLine

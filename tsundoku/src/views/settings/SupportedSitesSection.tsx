@@ -1,4 +1,4 @@
-import { useDeferredValue, useState, type ReactNode } from "react"
+import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react"
 import type { SupportedSite } from "../../bindings/SupportedSite"
 import { Card } from "../../components/Card"
 import { TextInput } from "../../components/Field"
@@ -7,8 +7,14 @@ import { StatusMessage } from "../../components/StatusMessage"
 import { describeToolError } from "../../errors"
 import { useSupportedSites } from "../../queries"
 import { strings } from "../../strings"
+import { useVirtualRows } from "../../virtualRows"
 
 const text = strings.settings.sites
+
+const SITE_MIN_WIDTH_PX = 160
+const SITE_GAP_PX = 16
+const SITE_ROW_ESTIMATE_PX = 24
+const SITE_OVERSCAN_PX = 240
 
 /**
  * Settings → Supported Sites: every site Tsundoku can read, as one list whatever tool reads it. Sites that need an
@@ -57,13 +63,7 @@ export function SupportedSitesSection() {
               {others.length === 0 ? (
                 <p className="text-sm text-fg-muted">{text.noMatches}</p>
               ) : (
-                <ul className="grid max-h-72 grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-4 gap-y-1 overflow-y-auto text-sm">
-                  {others.map((site) => (
-                    <li key={site.name} className="truncate" data-tooltip={site.name}>
-                      {site.name}
-                    </li>
-                  ))}
-                </ul>
+                <VirtualSitesGrid sites={others} query={query} />
               )}
             </SiteGroup>
             {!data.imagesSetUp && <p className="text-xs text-fg-muted">{text.imagesNotSetUp}</p>}
@@ -71,6 +71,66 @@ export function SupportedSitesSection() {
         )}
       </Card>
     </Section>
+  )
+}
+
+/** Virtualized multi-column grid of supported sites so hundreds/thousands of extractors stay lightweight. */
+function VirtualSitesGrid({ sites, query }: { sites: readonly SupportedSite[]; query: string }) {
+  const [scrollerEl, setScrollerEl] = useState<HTMLDivElement | null>(null)
+  const [width, setWidth] = useState(0)
+
+  useEffect(() => {
+    if (!scrollerEl) return
+    const update = () => {
+      const next = scrollerEl.clientWidth
+      setWidth((current) => (current === next ? current : next))
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(scrollerEl)
+    return () => observer.disconnect()
+  }, [scrollerEl])
+
+  useEffect(() => {
+    scrollerEl?.scrollTo({ top: 0 })
+  }, [query, scrollerEl])
+
+  const columns = Math.max(1, Math.floor((width + SITE_GAP_PX) / (SITE_MIN_WIDTH_PX + SITE_GAP_PX)))
+  const logicalRows = useMemo(() => {
+    const out: { key: string; items: SupportedSite[] }[] = []
+    for (let at = 0; at < sites.length; at += columns) {
+      out.push({ key: `${columns}:${at / columns}`, items: sites.slice(at, at + columns) })
+    }
+    return out
+  }, [sites, columns])
+  const rowKeys = useMemo(() => logicalRows.map((row) => row.key), [logicalRows])
+  const rows = useVirtualRows({
+    keys: rowKeys,
+    scrollElement: scrollerEl,
+    offset: 0,
+    estimate: SITE_ROW_ESTIMATE_PX,
+    overscan: SITE_OVERSCAN_PX,
+  })
+
+  return (
+    <div ref={setScrollerEl} className="max-h-72 overflow-y-auto text-sm">
+      {rows.before > 0 && <div style={{ height: rows.before }} />}
+      {logicalRows.slice(rows.first, rows.last + 1).map((row) => (
+        <ul
+          key={row.key}
+          data-row-key={row.key}
+          ref={rows.measure}
+          className="grid gap-x-4 pb-1 last:pb-0"
+          style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+        >
+          {row.items.map((site) => (
+            <li key={site.name} className="truncate" data-tooltip={site.name}>
+              {site.name}
+            </li>
+          ))}
+        </ul>
+      ))}
+      {rows.after > 0 && <div style={{ height: rows.after }} />}
+    </div>
   )
 }
 

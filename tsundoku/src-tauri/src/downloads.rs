@@ -16,8 +16,8 @@ use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::presets::{Preset, PresetError, PresetManager, PresetsOverview};
 use tsundoku_core::rules::suggestions::{self, RuleSuggestions};
 use tsundoku_core::rules::{
-    self, Destination, FolderRule, RightAwayRule, RuleError, RuleManager, RulePreset, RuleSubject,
-    TakeBrowserRule, UnpackingRule,
+    self, Destination, DestinationQuery, FolderRule, RightAwayRule, RuleError, RuleManager,
+    RulePreset, RulePresetQuery, RuleSubject, TakeBrowserRule, UnpackingRule,
 };
 use tsundoku_core::settings::{DownloadSettings, ListArrangements, PickerLayouts, SettingsStore};
 
@@ -153,6 +153,22 @@ pub fn download_destination(
     queue.destination(&video, preset.as_ref(), rule_id.as_deref())
 }
 
+/// Resolves destinations for multiple links in one IPC call, in the order asked.
+#[tauri::command]
+pub fn download_destinations(
+    queue: Queue<'_>,
+    presets: Presets<'_>,
+    queries: Vec<DestinationQuery>,
+) -> Vec<Destination> {
+    queries
+        .into_iter()
+        .map(|query| {
+            let preset = query.preset_id.as_deref().and_then(|id| presets.get(id));
+            queue.destination(&query.video, preset.as_ref(), query.rule_id.as_deref())
+        })
+        .collect()
+}
+
 /// The preset a rule picks for a video, the one picked for it first, and which rule, for the preview card and
 /// Pending: `None` when no rule picks one, and for a post or a file host's files.
 #[tauri::command]
@@ -163,6 +179,23 @@ pub fn rule_preset(
     rule_id: Option<String>,
 ) -> Option<RulePreset> {
     manager.start_preset(&video, rule_id.as_deref(), |id| presets.get(id).is_some())
+}
+
+/// Resolves rule-picked presets for multiple videos in one IPC call, in the order asked.
+#[tauri::command]
+pub fn rule_presets(
+    manager: Rules<'_>,
+    presets: Presets<'_>,
+    queries: Vec<RulePresetQuery>,
+) -> Vec<Option<RulePreset>> {
+    queries
+        .into_iter()
+        .map(|query| {
+            manager.start_preset(&query.video, query.rule_id.as_deref(), |id| {
+                presets.get(id).is_some()
+            })
+        })
+        .collect()
 }
 
 /// Whether a rule makes copied and sent links of a video start once read, and which rule, for Rules' Test a Link:

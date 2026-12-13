@@ -19,6 +19,7 @@ import { formatBytes } from "../format"
 import {
   FOLDED_ABOVE,
   allSized,
+  chunkGalleryBlocks,
   filesByType,
   folderPaths,
   folderState,
@@ -36,7 +37,9 @@ import {
 } from "../sharedFiles"
 import { strings } from "../strings"
 import { useMarqueeSelection } from "../marqueeSelection"
-import { useVirtualRows } from "../virtualRows"
+import { columnsFor, sizeStep, TILE_GAP, TILE_WIDTHS, tileWidthIn } from "../pickerLayout"
+import { LINES_PER_BLOCK } from "../virtualGroups"
+import { assignRef, useVirtualRows } from "../virtualRows"
 import { TextInput } from "./Field"
 import { MarqueeOverlay } from "./MarqueeOverlay"
 import { TiledItems, type TileLabels } from "./MediaTiles"
@@ -400,8 +403,10 @@ function ShownFolderRow({ row, shown }: { row: Extract<SharedRow, { kind: "folde
   )
 }
 
-/** Gallery: each folder's row, with its files as cards under it, in as many columns as fit at the size picked. Each
- * folder's cards are laid out only once scrolled near (`content-visibility`). */
+const GALLERY_OVERSCAN_PX = 600
+const GALLERY_CARD_META_PX = 42
+
+/** Gallery: each folder's row, with its files as cards under it, virtualized in chunks of `LINES_PER_BLOCK` rows. */
 function FileCards({
   rows,
   shown,
@@ -413,17 +418,65 @@ function FileCards({
   size: number
   className: string
 }) {
+  const scrollerRef = useRef<HTMLDivElement | null>(null)
+  const [scrollerEl, setScrollerEl] = useState<HTMLDivElement | null>(null)
+  const [width, setWidth] = useState(0)
+
+  useEffect(() => {
+    if (!scrollerEl) return
+    const update = () => {
+      const next = Math.max(0, scrollerEl.clientWidth - 16)
+      setWidth((current) => (current === next ? current : next))
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(scrollerEl)
+    return () => observer.disconnect()
+  }, [scrollerEl])
+
+  const columns = columnsFor(width, size)
+  const perBlock = columns * LINES_PER_BLOCK
   const blocks = useMemo(() => galleryBlocks(rows), [rows])
+  const entries = useMemo(() => chunkGalleryBlocks(blocks, perBlock), [blocks, perBlock])
+  const entryKeys = useMemo(() => entries.map((entry) => entry.key), [entries])
+  const tileWidth = width > 0 ? tileWidthIn(width, columns) : TILE_WIDTHS[sizeStep(size)]
+  const lineHeight = tileWidth + GALLERY_CARD_META_PX + TILE_GAP
+  const estimate = useCallback(
+    (index: number) => {
+      const entry = entries[index]
+      if (!entry) return ROW_HEIGHT_PX
+      if (entry.kind === "folder") return ROW_HEIGHT_PX
+      const lines = Math.ceil(entry.files.length / columns)
+      return lines * lineHeight + (entry.firstChunk ? 4 : 0) + (entry.lastChunk ? 12 : 8)
+    },
+    [entries, columns, lineHeight],
+  )
+  const drawn = useVirtualRows({
+    keys: entryKeys,
+    scrollElement: scrollerEl,
+    offset: 0,
+    estimate,
+    overscan: GALLERY_OVERSCAN_PX,
+  })
+
   const orderedKeys = useMemo(
     () => rows.flatMap((row) => (row.kind === "file" ? [String(row.index)] : [])),
     [rows],
   )
   const { bindContainer, bindOverlay, handleToggle } = useMarqueeSelection({
     enabled: !shown.disabled,
+    scrollRef: scrollerRef,
     orderedKeys,
     isSelected: (key) => shown.picked.has(Number(key)),
     onCommit: (keys, on) => shown.onToggleFiles(keys.map(Number), on),
   })
+  const setScrollerRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollerRef.current = node
+      setScrollerEl((current) => (current === node ? current : node))
+      return assignRef(bindContainer, node)
+    },
+    [bindContainer],
+  )
   const toggleCard = useCallback(
     (index: number, on: boolean) => handleToggle(String(index), on),
     [handleToggle],
@@ -431,23 +484,27 @@ function FileCards({
   return (
     // The scrollbar's room is kept, so its coming and going never changes how many columns fit.
     <>
-      <div ref={bindContainer} className={classes("-mx-2 overflow-y-auto [scrollbar-gutter:stable]", className)}>
-        {blocks.map((block) =>
-          block.kind === "folder" ? (
-            <ul key={`folder:${block.row.folder.path}`}>
-              <ShownFolderRow row={block.row} shown={shown} />
+      <div ref={setScrollerRef} className={classes("-mx-2 overflow-y-auto [scrollbar-gutter:stable]", className)}>
+        {drawn.before > 0 && <div style={{ height: drawn.before }} />}
+        {entries.slice(drawn.first, drawn.last + 1).map((entry) =>
+          entry.kind === "folder" ? (
+            <ul key={entry.key} data-row-key={entry.key} ref={drawn.measure}>
+              <ShownFolderRow row={entry.row} shown={shown} />
             </ul>
           ) : (
             <div
-              key={`files:${block.files[0].index}`}
-              className="pt-1 pr-2 pb-3 [contain-intrinsic-size:auto_10rem] [content-visibility:auto]"
+              key={entry.key}
+              data-row-key={entry.key}
+              ref={drawn.measure}
+              className={classes("pr-2", entry.firstChunk && "pt-1", entry.lastChunk ? "pb-3" : "pb-2")}
               // In line with a folder's files in List: past the chevrons' column, one level in.
-              style={{ paddingLeft: 8 + block.depth * INDENT_PX + (block.depth > 0 ? INDENT_PX + 4 : 0) }}
+              style={{ paddingLeft: 8 + entry.depth * INDENT_PX + (entry.depth > 0 ? INDENT_PX + 4 : 0) }}
             >
               <TiledItems
-                items={block.files}
+                items={entry.files}
                 view="gallery"
                 size={size}
+                width={Math.max(0, width - entry.depth * INDENT_PX - (entry.depth > 0 ? INDENT_PX + 4 : 0))}
                 render={(file, labels) => (
                   <FileCard
                     key={file.index}
@@ -471,6 +528,7 @@ function FileCards({
             </div>
           ),
         )}
+        {drawn.after > 0 && <div style={{ height: drawn.after }} />}
       </div>
       <MarqueeOverlay boxRef={bindOverlay} />
     </>
