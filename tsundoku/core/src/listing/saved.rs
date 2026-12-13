@@ -198,7 +198,7 @@ impl SavedListings {
         }
         let mut statement = connection
             .prepare("SELECT item FROM saved_listing_items WHERE link = ?1 ORDER BY id")?;
-        let items = read_saved_items(&mut statement, [link], header.kind)?;
+        let items = read_saved_items(&mut statement, [link], header.kind, &header.url)?;
         Ok(Some(listing_from_parts(header, items, more, total)))
     }
 
@@ -335,7 +335,7 @@ impl PendingListings {
         let ticks = ticks.and_then(|raw| serde_json::from_str::<SavedTicks>(&raw).ok());
         let mut statement = connection
             .prepare("SELECT item FROM pending_listing_items WHERE pending_id = ?1 ORDER BY id")?;
-        let items = read_saved_items(&mut statement, [pending_id], header.kind)?;
+        let items = read_saved_items(&mut statement, [pending_id], header.kind, &header.url)?;
         Ok(Some((
             listing_from_parts(header, items, more, total),
             ticks,
@@ -473,7 +473,8 @@ impl PendingListings {
                 };
                 let mut statement = transaction
                     .prepare("SELECT item FROM saved_listing_items WHERE link = ?1 ORDER BY id")?;
-                let items = read_saved_items(&mut statement, [&candidate], header.kind)?;
+                let items =
+                    read_saved_items(&mut statement, [&candidate], header.kind, &header.url)?;
                 drop(statement);
                 transaction.execute(
                     "INSERT INTO pending_listings (pending_id, listing, more, total, item_count, saved_at)
@@ -525,6 +526,7 @@ fn read_saved_items<P: rusqlite::Params>(
     statement: &mut rusqlite::Statement<'_>,
     params: P,
     kind: ListingKind,
+    url: &str,
 ) -> Result<Vec<ListedItem>, HistoryError> {
     let mut items = statement
         .query_map(params, |row| row.get::<_, String>(0))?
@@ -541,7 +543,7 @@ fn read_saved_items<P: rusqlite::Params>(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if kind == ListingKind::Account {
+    if kind == ListingKind::Account && !super::preserves_collection_order(url) {
         super::sort_newest_first(&mut items);
     }
     Ok(items)
@@ -606,7 +608,7 @@ pub fn merge_refresh(mut fresh: Listing, saved: Listing) -> Listing {
             .collect()
     };
     fresh.items.extend(older);
-    if fresh.kind == ListingKind::Account {
+    if fresh.kind == ListingKind::Account && !super::preserves_collection_order(&fresh.url) {
         super::sort_newest_first(&mut fresh.items);
     }
     if fresh_more.is_none() {
@@ -682,7 +684,7 @@ pub fn with_saved(mut fresh: Listing, saved: Listing) -> Listing {
             .collect()
     };
     fresh.items.extend(older);
-    if fresh.kind == ListingKind::Account {
+    if fresh.kind == ListingKind::Account && !super::preserves_collection_order(&fresh.url) {
         super::sort_newest_first(&mut fresh.items);
     }
     fresh.more = saved.more;
@@ -1122,5 +1124,44 @@ mod tests {
             .query_row("SELECT count(*) FROM saved_listings", [], |row| row.get(0))
             .unwrap();
         assert_eq!(legacy_left, 0);
+    }
+
+    #[test]
+    fn collection_listings_preserve_native_order_across_save_and_refresh() {
+        let (_database, store) = pending_store();
+        let mut bookmarks = listing(
+            vec![item("old", "2020-01-01"), item("mid", "2026-10-01")],
+            Some(more(2)),
+        );
+        bookmarks.url = "https://x.com/i/bookmarks".to_owned();
+        if let Some(m) = bookmarks.more.as_mut() {
+            m.link = bookmarks.url.clone();
+        }
+        store.save(1, &bookmarks, NOW).unwrap();
+
+        let (loaded, _) = store.load(1).unwrap().unwrap();
+        assert_eq!(ids(&loaded), ["old", "mid"]);
+
+        let mut fresh = listing(
+            vec![
+                item("older-saved-today", "2019-05-05"),
+                item("old", "2020-01-01"),
+            ],
+            Some(more(2)),
+        );
+        fresh.url = "https://x.com/i/bookmarks".to_owned();
+        if let Some(m) = fresh.more.as_mut() {
+            m.link = fresh.url.clone();
+        }
+        let refreshed = merge_refresh(fresh, loaded);
+        assert_eq!(ids(&refreshed), ["older-saved-today", "old", "mid"]);
+
+        let mut saved_next = listing(vec![item("oldest", "2018-01-01")], Some(more(5)));
+        saved_next.url = "https://x.com/i/bookmarks".to_owned();
+        let combined = with_saved(refreshed, saved_next);
+        assert_eq!(
+            ids(&combined),
+            ["older-saved-today", "old", "mid", "oldest"]
+        );
     }
 }

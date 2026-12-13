@@ -73,7 +73,6 @@ fn a_video_stays_a_video() {
         "https://x.com/NASA/status/2105698284354367897",
         "https://x.com/NASA/status/2105698284354367897/photo/1",
         "https://x.com/i/status/2105698284354367897",
-        "https://x.com/NASA/likes",
         "https://x.com/NASA/followers",
         "https://x.com/home",
         "https://x.com/Explore",
@@ -149,8 +148,8 @@ fn lists_pixiv_artists_the_following_feed_and_tags() {
     assert_eq!(listing_of("https://pixiv.net/users/11/manga"), artist);
     assert_eq!(
         listing_of("https://www.pixiv.net/users/11/bookmarks/artworks"),
-        None,
-        "not their works"
+        account("https://www.pixiv.net/users/11/bookmarks/artworks"),
+        "artworks bookmarks list works"
     );
     assert_eq!(listing_of("https://www.pixiv.net/users/abc"), None);
     assert_eq!(
@@ -1066,4 +1065,291 @@ fn x_live_lists_an_account() {
             None => return,
         }
     }
+}
+
+#[test]
+fn lists_x_bookmarks_likes_instagram_saved_and_pixiv_bookmarks() {
+    let account = |link: &str| Some((ListingKind::Account, link.to_owned()));
+
+    // X Bookmarks & folders
+    for (input, expected) in [
+        ("https://x.com/i/bookmarks", "https://x.com/i/bookmarks"),
+        (
+            "https://twitter.com/i/bookmarks/",
+            "https://x.com/i/bookmarks",
+        ),
+        (
+            "https://mobile.x.com/i/bookmarks/12345?s=20",
+            "https://x.com/i/bookmarks/12345",
+        ),
+        ("https://x.com/NASA/likes", "https://x.com/NASA/likes"),
+        (
+            "https://mobile.twitter.com/nasa/likes/?s=20",
+            "https://x.com/nasa/likes",
+        ),
+        // Instagram Saved & named collections
+        (
+            "https://www.instagram.com/someuser/saved",
+            "https://www.instagram.com/someuser/saved/",
+        ),
+        (
+            "https://instagram.com/someuser/saved/",
+            "https://www.instagram.com/someuser/saved/",
+        ),
+        (
+            "https://www.instagram.com/someuser/saved/all-posts/",
+            "https://www.instagram.com/someuser/saved/all-posts/",
+        ),
+        (
+            "https://www.instagram.com/someuser/saved/art-refs/17912345678/",
+            "https://www.instagram.com/someuser/saved/art-refs/17912345678/",
+        ),
+        // Pixiv Bookmarks
+        (
+            "https://www.pixiv.net/users/11/bookmarks/artworks",
+            "https://www.pixiv.net/users/11/bookmarks/artworks",
+        ),
+        (
+            "https://www.pixiv.net/en/users/11/bookmarks/artworks?rest=hide&p=2",
+            "https://www.pixiv.net/users/11/bookmarks/artworks?rest=hide",
+        ),
+        (
+            "https://www.pixiv.net/users/11/bookmarks/artworks/%E5%8E%9F%E7%A5%9E?rest=hide",
+            "https://www.pixiv.net/users/11/bookmarks/artworks/%E5%8E%9F%E7%A5%9E?rest=hide",
+        ),
+        (
+            "https://www.pixiv.net/bookmark.php",
+            "https://www.pixiv.net/bookmark.php",
+        ),
+        (
+            "https://www.pixiv.net/bookmark.php?rest=hide&tag=%E5%8E%9F%E7%A5%9E&p=3",
+            "https://www.pixiv.net/bookmark.php?rest=hide&tag=%E5%8E%9F%E7%A5%9E",
+        ),
+    ] {
+        assert_eq!(listing_of(input), account(expected), "input: {input}");
+        assert_eq!(
+            listing_of(expected),
+            account(expected),
+            "canonical idempotency: {expected}"
+        );
+    }
+
+    // Rejected non-supported URLs (including out-of-scope novels & IG liked)
+    for rejected in [
+        "https://x.com/i/lists/1",
+        "https://x.com/bookmarks",
+        "https://www.instagram.com/your_activity/interactions/likes/",
+        "https://www.pixiv.net/users/11/bookmarks/novels",
+        "https://www.pixiv.net/users/11/bookmarks/novels/fantasy",
+        "https://www.pixiv.net/bookmark.php?type=novel",
+    ] {
+        assert_eq!(listing_of(rejected), None, "should reject: {rejected}");
+    }
+}
+
+#[test]
+fn x_media_tab_split_from_bookmarks_and_likes() {
+    assert!(is_x_media_tab("https://x.com/NASA/media"));
+    assert!(is_on_x("https://x.com/NASA/media"));
+    assert!(!is_x_media_tab("https://x.com/i/bookmarks"));
+    assert!(is_on_x("https://x.com/i/bookmarks"));
+    assert!(!is_x_media_tab("https://x.com/i/bookmarks/12345"));
+    assert!(!is_x_media_tab("https://x.com/NASA/likes"));
+    assert!(is_on_x("https://x.com/NASA/likes"));
+}
+
+#[test]
+fn collection_titles_cover_all_collection_variants() {
+    assert_eq!(
+        collection_title("https://x.com/i/bookmarks").as_deref(),
+        Some("X Bookmarks")
+    );
+    assert_eq!(
+        collection_title("https://x.com/i/bookmarks/folder42").as_deref(),
+        Some("X Bookmarks (folder42)")
+    );
+    assert_eq!(
+        collection_title("https://x.com/NASA/likes").as_deref(),
+        Some("@NASA Likes")
+    );
+    assert_eq!(
+        collection_title("https://www.instagram.com/me/saved/").as_deref(),
+        Some("Instagram Saved")
+    );
+    assert_eq!(
+        collection_title("https://www.instagram.com/me/saved/all-posts/").as_deref(),
+        Some("Instagram Saved")
+    );
+    assert_eq!(
+        collection_title("https://www.instagram.com/me/saved/art-refs/179/").as_deref(),
+        Some("Instagram Saved — Art Refs")
+    );
+    assert_eq!(
+        collection_title("https://www.pixiv.net/users/11/bookmarks/artworks").as_deref(),
+        Some("Pixiv Bookmarks")
+    );
+    assert_eq!(
+        collection_title("https://www.pixiv.net/users/11/bookmarks/artworks?rest=hide").as_deref(),
+        Some("Pixiv Private Bookmarks")
+    );
+    assert_eq!(
+        collection_title("https://www.pixiv.net/users/11/bookmarks/artworks/%E5%8E%9F%E7%A5%9E")
+            .as_deref(),
+        Some("Pixiv Bookmarks (#原神)")
+    );
+    assert_eq!(
+        collection_title("https://www.pixiv.net/bookmark.php?rest=hide&tag=%E5%8E%9F%E7%A5%9E")
+            .as_deref(),
+        Some("Pixiv Private Bookmarks (#原神)")
+    );
+}
+
+#[test]
+fn collections_preserve_native_order_and_multi_author_metadata() {
+    // 1. X Bookmarks: skips text-only tweets, keeps photo & video posts (including animated GIF MP4),
+    // keeps an older 2020 post first (preserving native bookmark order), and retains per-author names.
+    let x_json = r#"[
+        [2, {"category": "twitter", "tweet_id": 100, "date": "2020-02-01 12:00:00",
+             "content": "Old bookmarked post", "author": {"name": "artist_one", "nick": "Artist One"},
+             "user": {"name": "me", "nick": "Me", "media_count": 999}}],
+        [3, "https://pbs.twimg.com/media/old.jpg", {"category": "twitter", "tweet_id": 100, "extension": "jpg", "type": "photo",
+             "author": {"name": "artist_one", "nick": "Artist One"}}],
+        [2, {"category": "twitter", "tweet_id": 101, "date": "2026-11-05 12:00:00",
+             "content": "Text only tweet", "author": {"name": "writer", "nick": "Writer"}}],
+        [2, {"category": "twitter", "tweet_id": 102, "date": "2026-11-10 12:00:00",
+             "content": "Animated GIF", "author": {"name": "artist_two", "nick": "Artist Two"}}],
+        [3, "https://video.twimg.com/tweet_video/gif.mp4", {"category": "twitter", "tweet_id": 102, "extension": "mp4", "type": "animated_gif",
+             "author": {"name": "artist_two", "nick": "Artist Two"}}]
+    ]"#;
+    let x_listing = from_gallery_dl(x_json, "https://x.com/i/bookmarks", NEWEST_COUNT).unwrap();
+    assert_eq!(x_listing.title, "X Bookmarks");
+    assert_eq!(x_listing.url, "https://x.com/i/bookmarks");
+    assert_eq!(x_listing.total, None);
+    assert_eq!(x_listing.media_total, None);
+    assert_eq!(x_listing.thumbnail_url, None);
+    let x_ids: Vec<&str> = x_listing
+        .items
+        .iter()
+        .map(|item| item.video.video_id.as_str())
+        .collect();
+    assert_eq!(x_ids, ["100", "102"]);
+    assert_eq!(
+        x_listing.items[0].video.uploader.as_deref(),
+        Some("Artist One")
+    );
+    assert_eq!(
+        x_listing.items[0].video.account.as_deref(),
+        Some("artist_one")
+    );
+    assert_eq!(
+        x_listing.items[0].video.playlist.as_deref(),
+        Some("X Bookmarks")
+    );
+    assert_eq!(
+        x_listing.items[0].video.url,
+        "https://x.com/artist_one/status/100"
+    );
+    assert_eq!(
+        x_listing.items[1].video.uploader.as_deref(),
+        Some("Artist Two")
+    );
+    assert_eq!(
+        x_listing.items[1].video.playlist.as_deref(),
+        Some("X Bookmarks")
+    );
+
+    // 2. Instagram Saved Collection: preserves newly saved older post at top and multi-author info.
+    let ig_json = r#"[
+        [2, {"category": "instagram", "post_shortcode": "OLD1", "date": "2020-03-01 09:00:00",
+             "post_url": "https://www.instagram.com/p/OLD1/", "description": "Old Saved Art",
+             "user": {"username": "painter_a", "full_name": "Painter A", "media_count": 50}}],
+        [3, "https://cdn.example/old1.jpg", {"category": "instagram", "post_shortcode": "OLD1", "extension": "jpg"}],
+        [2, {"category": "instagram", "post_shortcode": "NEW2", "date": "2026-11-12 09:00:00",
+             "post_url": "https://www.instagram.com/p/NEW2/", "description": "New Saved Photo",
+             "user": {"username": "painter_b", "full_name": "Painter B", "media_count": 200}}],
+        [3, "https://cdn.example/new2.jpg", {"category": "instagram", "post_shortcode": "NEW2", "extension": "jpg"}]
+    ]"#;
+    let ig_link = "https://www.instagram.com/me/saved/art-refs/17912345678/";
+    let ig_listing = from_gallery_dl(ig_json, ig_link, NEWEST_COUNT).unwrap();
+    assert_eq!(ig_listing.title, "Instagram Saved — Art Refs");
+    assert_eq!(ig_listing.url, ig_link);
+    assert_eq!(ig_listing.total, None);
+    assert_eq!(ig_listing.thumbnail_url, None);
+    assert_eq!(
+        ig_listing
+            .items
+            .iter()
+            .map(|item| item.video.video_id.as_str())
+            .collect::<Vec<_>>(),
+        ["OLD1", "NEW2"]
+    );
+    assert_eq!(
+        ig_listing.items[0].video.uploader.as_deref(),
+        Some("Painter A")
+    );
+    assert_eq!(
+        ig_listing.items[0].video.account.as_deref(),
+        Some("painter_a")
+    );
+    assert_eq!(
+        ig_listing.items[0].video.playlist.as_deref(),
+        Some("Instagram Saved — Art Refs")
+    );
+
+    // 3. Pixiv Bookmarks: preserves bookmark order and collection title.
+    let pixiv_json = r#"[
+        [2, {"category": "pixiv", "id": 111, "type": "illust", "date": "2020-01-01 00:00:00",
+             "title": "Old Illust", "user": {"name": "Pixiv Artist A", "account": "pxa"}}],
+        [3, "https://i.pximg.net/img-original/111.png", {"category": "pixiv", "id": 111, "type": "illust", "extension": "png"}],
+        [2, {"category": "pixiv", "id": 222, "type": "illust", "date": "2026-11-11 00:00:00",
+             "title": "New Illust", "user": {"name": "Pixiv Artist B", "account": "pxb"}}],
+        [3, "https://i.pximg.net/img-original/222.png", {"category": "pixiv", "id": 222, "type": "illust", "extension": "png"}]
+    ]"#;
+    let pixiv_link = "https://www.pixiv.net/users/11/bookmarks/artworks?rest=hide";
+    let pixiv_listing = from_gallery_dl(pixiv_json, pixiv_link, NEWEST_COUNT).unwrap();
+    assert_eq!(pixiv_listing.title, "Pixiv Private Bookmarks");
+    assert_eq!(pixiv_listing.url, pixiv_link);
+    assert_eq!(
+        pixiv_listing
+            .items
+            .iter()
+            .map(|item| item.video.video_id.as_str())
+            .collect::<Vec<_>>(),
+        ["111", "222"]
+    );
+    assert_eq!(
+        pixiv_listing.items[0].video.playlist.as_deref(),
+        Some("Pixiv Private Bookmarks")
+    );
+
+    // 4. Rate-limited X single-stream collection still produces `more` even when answered < asked.
+    let limited_found = gallery::FoundPosts {
+        posts: Vec::new(),
+        account: None,
+        answered: 12,
+    };
+    let limited_listing = from_found_posts(
+        limited_found,
+        "https://x.com/i/bookmarks",
+        NEWEST_COUNT,
+        true,
+    );
+    assert_eq!(
+        limited_listing.more.as_ref().map(|more| more.read),
+        Some(12)
+    );
+
+    // 5. Watched `before_known_ground` picks newly bookmarked older post at index 0 cleanly.
+    let watched_new = before_known_ground(
+        x_listing.items.iter().chain([
+            &x_listing.items[1],
+            &x_listing.items[1],
+            &x_listing.items[1],
+            &x_listing.items[1],
+        ]),
+        |item| item.video.video_id != "100",
+    );
+    assert_eq!(watched_new.new.len(), 1);
+    assert_eq!(watched_new.new[0].video.video_id, "100");
+    assert!(watched_new.reached_known);
 }

@@ -2,6 +2,15 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.148 · 2026-12-13
+
+### Added
+
+- **X Bookmarks & Likes, Instagram Saved & Pixiv Bookmarks Listings & Watched (TSUN-066)**:
+  - Added canonical listing URL support across Preview, Pending (`Needs Attention`), Picker pagination (`Load More` / `Load New` / `Load All`), and **Watched** for **X Bookmarks** (`x.com/i/bookmarks` and bookmark folders `x.com/i/bookmarks/<folder_id>`), **X Likes** (`x.com/<handle>/likes`), **Instagram Saved** (`instagram.com/<user>/saved/`, `/saved/all-posts/`, and named collections `/saved/<collection>/<id>/`), and **Pixiv Artworks Bookmarks** (`pixiv.net/users/<id>/bookmarks/artworks[/<tag>][?rest=hide]` and `pixiv.net/bookmark.php[?id=...][&rest=hide][&tag=...]`), normalizing domains/prefixes and keeping novels and Instagram Liked out of scope.
+  - Split `is_x_media_tab` from `is_on_x` so X Bookmarks and X Likes bypass `x_media` `?filter=photos`/`videos` splitting and run through single-stream `gallery-dl` with cursor pagination, `STOP_AT_LIMIT`, rate-limit wait forwarding, and animated GIF support.
+  - Preserved native collection order (most recently bookmarked/liked/saved first instead of re-sorting by original `upload_date`) across initial reads, `read_more`, `SavedListings`, `PendingListings`, `merge_refresh`, and `with_saved`, and kept collection titles/canonical URLs separate from each post's original author (`uploader`/`account`), URL, and `playlist` tag.
+
 ## 0.2.147 · 2026-12-13
 
 ### Fixed

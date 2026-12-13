@@ -2257,12 +2257,21 @@ export const standIns = {
       }, 1500),
     )
   },
-  /** As the core tells them: a YouTube channel (`/@name`) or playlist (`/playlist?list=`), an Instagram or X account. */
+  /** As the core tells them: a YouTube channel (`/@name`) or playlist (`/playlist?list=`), an Instagram account or saved collection, an X account/bookmarks/likes, or a Pixiv artist/feed/bookmarks. */
   listingKind(link: string): ListingKind | null {
     if (/youtube\.com\/(@[^/?#]+|channel\/|c\/|user\/)/.test(link)) return "channel"
     if (/youtube\.com\/playlist\?list=/.test(link)) return "playlist"
-    if (/instagram\.com\/(?!p\/|reels?\/|stories\/|explore\/)[\w.]+\/?(posts\/?|reels\/?)?$/.test(link)) return "account"
-    if (isOnX(link) && /\.com\/(?!i\/|home\b|explore\b|search\b)\w{1,15}\/?(media\/?)?$/.test(link)) return "account"
+    if (/instagram\.com\/(?!p\/|reels?\/|stories\/|explore\/)[\w.]+\/?(posts\/?|reels\/?|saved\/?(all-posts\/?|[^/?#]+\/\d+\/?)?)?$/.test(link))
+      return "account"
+    if (
+      isOnX(link) &&
+      (/\.com\/i\/bookmarks(\/[\w-]+)?\/?([?#]|$)/i.test(link) ||
+        /\.com\/(?!i\/|home\b|explore\b|search\b)\w{1,15}\/(likes|media|with_replies|highlights)\/?([?#]|$)/i.test(link) ||
+        /\.com\/(?!i\/|home\b|explore\b|search\b)\w{1,15}\/?([?#]|$)/.test(link))
+    )
+      return "account"
+    if (/pixiv\.net\/(?:[a-z]{2}\/)?(users\/\d+(?:\/(?:artworks|illustrations|manga|bookmarks\/artworks(?:\/[^/?#]+)?))?|bookmark_new_illust\.php|bookmark\.php|tags\/[^/?#]+)/i.test(link))
+      return /pixiv\.net\/.*type=novel/i.test(link) ? null : "account"
     return null
   },
 }

@@ -194,8 +194,8 @@ const X_RESERVED: [&str; 26] = [
     "help",
 ];
 
-/// X's account tabs whose link lists the account: its posts, its replies, its highlights and its media. Its likes and
-/// who it follows aren't its own posts.
+/// X's account tabs whose link lists the account: its replies, its highlights and its media. Its likes and
+/// bookmarks are collections handled separately, and who it follows isn't listed.
 const X_ACCOUNT_TABS: [&str; 3] = ["media", "with_replies", "highlights"];
 
 /// The longest X handle.
@@ -420,17 +420,34 @@ pub fn listing_link(link: &str) -> Option<ListingLink> {
     }
 
     if sites::on_domain(&host, "instagram.com") {
-        let account = match segments.as_slice() {
-            [name] | [name, "posts" | "reels"] => *name,
-            _ => return None,
+        let valid_account = |account: &str| {
+            !account.is_empty()
+                && !INSTAGRAM_RESERVED.contains(&account.to_ascii_lowercase().as_str())
+                && account
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || "._".contains(character))
         };
-        let is_account = !INSTAGRAM_RESERVED.contains(&account.to_ascii_lowercase().as_str())
-            && account
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric() || "._".contains(character));
-        return is_account.then(|| ListingLink {
+        let path = match segments.as_slice() {
+            [name] | [name, "posts" | "reels"] if valid_account(name) => {
+                Some(format!("{name}/posts/"))
+            }
+            [name, "saved"] if valid_account(name) => Some(format!("{name}/saved/")),
+            [name, "saved", "all-posts"] if valid_account(name) => {
+                Some(format!("{name}/saved/all-posts/"))
+            }
+            [name, "saved", collection, id]
+                if valid_account(name)
+                    && !collection.is_empty()
+                    && !id.is_empty()
+                    && id.chars().all(|character| character.is_ascii_digit()) =>
+            {
+                Some(format!("{name}/saved/{collection}/{id}/"))
+            }
+            _ => None,
+        };
+        return path.map(|path| ListingLink {
             kind: ListingKind::Account,
-            link: format!("https://www.instagram.com/{account}/posts/"),
+            link: format!("https://www.instagram.com/{path}"),
         });
     }
 
@@ -439,39 +456,79 @@ pub fn listing_link(link: &str) -> Option<ListingLink> {
     }
 
     if on_x(&host) {
-        let account = match segments.as_slice() {
-            [name] => *name,
-            [name, tab] if X_ACCOUNT_TABS.contains(tab) => *name,
-            _ => return None,
+        let canonical = match segments.as_slice() {
+            [first, second]
+                if first.eq_ignore_ascii_case("i") && second.eq_ignore_ascii_case("bookmarks") =>
+            {
+                Some("https://x.com/i/bookmarks".to_owned())
+            }
+            [first, second, folder_id]
+                if first.eq_ignore_ascii_case("i")
+                    && second.eq_ignore_ascii_case("bookmarks")
+                    && !folder_id.is_empty()
+                    && folder_id.chars().all(|character| {
+                        character.is_ascii_alphanumeric() || "_-".contains(character)
+                    }) =>
+            {
+                Some(format!("https://x.com/i/bookmarks/{folder_id}"))
+            }
+            [name, tab] if tab.eq_ignore_ascii_case("likes") && is_x_handle(name) => {
+                Some(format!("https://x.com/{name}/likes"))
+            }
+            // Whatever profile tab opens (Media, Replies, Highlights), the Media tab is listed: the account's own
+            // posts with something to download, without its text-only posts or what it reposted.
+            [name] if is_x_handle(name) => Some(format!("https://x.com/{name}/media")),
+            [name, tab] if X_ACCOUNT_TABS.contains(tab) && is_x_handle(name) => {
+                Some(format!("https://x.com/{name}/media"))
+            }
+            _ => None,
         };
-        // Whatever tab the link opens, the Media tab is listed: the account's own posts that have something to
-        // download, without its text-only posts or what it reposted.
-        return is_x_handle(account).then(|| ListingLink {
+        return canonical.map(|link| ListingLink {
             kind: ListingKind::Account,
-            link: format!("https://x.com/{account}/media"),
+            link,
         });
     }
     None
 }
 
 /// A Pixiv listing, from its address's segments (a language first, such as "en", left out) and query: an artist's
-/// works (`/users/<id>`, with any of its tabs of works), the works of the artists the account follows
-/// (`/bookmark_new_illust.php`), or a tag's newest works (`/tags/<tag>`, with any of its tabs of works, keeping how the
-/// tag is matched, `s_mode`).
+/// works (`/users/<id>`, with any of its tabs of works), an artist's/own bookmarked artworks (`/users/<id>/bookmarks/
+/// artworks[/<tag>]` or `/bookmark.php`), the works of the artists the account follows (`/bookmark_new_illust.php`), or
+/// a tag's newest works (`/tags/<tag>`, with any of its tabs of works, keeping how the tag is matched, `s_mode`).
 fn pixiv_listing(segments: &[&str], query: &str) -> Option<ListingLink> {
-    let segments = match segments {
-        [language, rest @ ..]
-            if language.len() == 2 && language.chars().all(|c| c.is_ascii_lowercase()) =>
-        {
-            rest
-        }
-        all => all,
-    };
+    let segments = strip_pixiv_language(segments);
+    let private = query_value(query, "rest") == Some("hide");
+    let rest_suffix = if private { "?rest=hide" } else { "" };
+    let is_digits = |value: &str| !value.is_empty() && value.chars().all(|c| c.is_ascii_digit());
     let link = match segments {
-        ["users", id] | ["users", id, "artworks" | "illustrations" | "manga"]
-            if !id.is_empty() && id.chars().all(|character| character.is_ascii_digit()) =>
-        {
+        ["users", id] | ["users", id, "artworks" | "illustrations" | "manga"] if is_digits(id) => {
             format!("https://www.pixiv.net/users/{id}/artworks")
+        }
+        ["users", id, "bookmarks", "artworks"] if is_digits(id) => {
+            format!("https://www.pixiv.net/users/{id}/bookmarks/artworks{rest_suffix}")
+        }
+        ["users", id, "bookmarks", "artworks", tag] if is_digits(id) && !tag.is_empty() => {
+            format!("https://www.pixiv.net/users/{id}/bookmarks/artworks/{tag}{rest_suffix}")
+        }
+        ["bookmark.php"] => {
+            if query_value(query, "type").is_some_and(|kind| kind.eq_ignore_ascii_case("novel")) {
+                return None;
+            }
+            let mut params = Vec::new();
+            if let Some(id) = query_value(query, "id").filter(|id| is_digits(id)) {
+                params.push(format!("id={id}"));
+            }
+            if private {
+                params.push("rest=hide".to_owned());
+            }
+            if let Some(tag) = query_value(query, "tag") {
+                params.push(format!("tag={tag}"));
+            }
+            if params.is_empty() {
+                "https://www.pixiv.net/bookmark.php".to_owned()
+            } else {
+                format!("https://www.pixiv.net/bookmark.php?{}", params.join("&"))
+            }
         }
         ["bookmark_new_illust.php"] => PIXIV_FOLLOWING.to_owned(),
         ["tags", tag] | ["tags", tag, "artworks" | "illustrations" | "manga" | "top"]
@@ -491,6 +548,17 @@ fn pixiv_listing(segments: &[&str], query: &str) -> Option<ListingLink> {
     })
 }
 
+fn strip_pixiv_language<'a>(segments: &'a [&'a str]) -> &'a [&'a str] {
+    match segments {
+        [language, rest @ ..]
+            if language.len() == 2 && language.chars().all(|c| c.is_ascii_lowercase()) =>
+        {
+            rest
+        }
+        all => all,
+    }
+}
+
 /// The works of the artists the Pixiv account follows, newest first.
 const PIXIV_FOLLOWING: &str = "https://www.pixiv.net/bookmark_new_illust.php";
 
@@ -499,23 +567,138 @@ fn on_pixiv(link: &str) -> bool {
     sites::host(link).is_some_and(|host| sites::on_domain(&host, "pixiv.net"))
 }
 
-/// The name of a Pixiv listing of many artists' works, which no artist names: the following feed's, or a tag's.
-/// `None` for an artist's works and anything else.
-fn pixiv_list_title(link: &str) -> Option<String> {
-    if !on_pixiv(link) {
-        return None;
-    }
-    if link == PIXIV_FOLLOWING {
-        return Some("Pixiv Following".to_owned());
-    }
+/// Whether `link` is a user-curated collection (bookmarks, likes, saved) whose native gallery-dl order (most
+/// recently bookmarked/liked/saved first) should stay intact instead of sorting by original post `upload_date`.
+pub(super) fn preserves_collection_order(link: &str) -> bool {
     let (path, _) = path_and_query(link);
-    let tag = path.strip_prefix("tags/")?.split('/').next()?;
-    let decoded = reqwest::Url::parse(&format!("https://x/{tag}"))
+    let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    if is_on_x(link) {
+        return match segments.as_slice() {
+            [first, second, ..]
+                if first.eq_ignore_ascii_case("i") && second.eq_ignore_ascii_case("bookmarks") =>
+            {
+                true
+            }
+            [_, tab] if tab.eq_ignore_ascii_case("likes") => true,
+            _ => false,
+        };
+    }
+    if on_instagram(link) {
+        return matches!(segments.as_slice(), [_, tab, ..] if tab.eq_ignore_ascii_case("saved"));
+    }
+    if on_pixiv(link) {
+        return matches!(
+            strip_pixiv_language(&segments),
+            ["users", _, "bookmarks", "artworks", ..] | ["bookmark.php"]
+        );
+    }
+    false
+}
+
+/// The name of a collection or multi-artist listing (Pixiv following, tag searches, or Bookmarks; X Bookmarks or Likes;
+/// Instagram Saved or Collections), named after the collection itself rather than its newest post's author.
+fn collection_title(link: &str) -> Option<String> {
+    let (path, query) = path_and_query(link);
+    let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    if on_pixiv(link) {
+        if link == PIXIV_FOLLOWING {
+            return Some("Pixiv Following".to_owned());
+        }
+        let pixiv_segments = strip_pixiv_language(&segments);
+        if let ["tags", tag, ..] = pixiv_segments {
+            return Some(format!("#{}", decode_segment(tag, false)));
+        }
+        let tag = match pixiv_segments {
+            ["users", _, "bookmarks", "artworks"] => None,
+            ["users", _, "bookmarks", "artworks", tag] => Some(decode_segment(tag, false)),
+            ["bookmark.php"] => query_value(query, "tag").map(|tag| decode_segment(tag, true)),
+            _ => return None,
+        };
+        let base = if query_value(query, "rest") == Some("hide") {
+            "Pixiv Private Bookmarks"
+        } else {
+            "Pixiv Bookmarks"
+        };
+        return Some(match tag {
+            Some(tag) => format!("{base} (#{tag})"),
+            None => base.to_owned(),
+        });
+    }
+    if is_on_x(link) {
+        return match segments.as_slice() {
+            [first, second]
+                if first.eq_ignore_ascii_case("i") && second.eq_ignore_ascii_case("bookmarks") =>
+            {
+                Some("X Bookmarks".to_owned())
+            }
+            [first, second, folder_id]
+                if first.eq_ignore_ascii_case("i") && second.eq_ignore_ascii_case("bookmarks") =>
+            {
+                Some(format!("X Bookmarks ({folder_id})"))
+            }
+            [handle, tab] if tab.eq_ignore_ascii_case("likes") => Some(format!("@{handle} Likes")),
+            _ => None,
+        };
+    }
+    if on_instagram(link) {
+        return match segments.as_slice() {
+            [_, "saved"] | [_, "saved", "all-posts"] => Some("Instagram Saved".to_owned()),
+            [_, "saved", collection, _] => Some(format!(
+                "Instagram Saved — {}",
+                format_collection_name(collection)
+            )),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Decodes URL percent-escapes in a path or query segment, optionally turning `+` into spaces (for query values).
+fn decode_segment(text: &str, plus_as_space: bool) -> String {
+    let raw = if plus_as_space {
+        text.replace('+', " ")
+    } else {
+        text.to_owned()
+    };
+    reqwest::Url::parse(&format!("https://x/{raw}"))
         .ok()
         .and_then(|url| url.path_segments()?.next().map(str::to_owned))
         .map(|segment| percent_decoded(&segment))
-        .unwrap_or_else(|| tag.to_owned());
-    Some(format!("#{decoded}"))
+        .unwrap_or(raw)
+}
+
+/// Turns an Instagram saved collection slug (`art-refs` or `my_refs`) into a readable title.
+fn format_collection_name(raw: &str) -> String {
+    let decoded = decode_segment(raw, false);
+    let normalized = decoded.replace(['-', '_'], " ");
+    let words: Vec<&str> = normalized.split_whitespace().collect();
+    if words.is_empty() {
+        return decoded;
+    }
+    if !decoded.chars().any(|c| c.is_ascii_uppercase()) {
+        return words
+            .into_iter()
+            .map(|word| {
+                let mut chars = word.chars();
+                match chars.next() {
+                    Some(first) if first.is_ascii_lowercase() => {
+                        let mut title = String::with_capacity(word.len());
+                        title.push(first.to_ascii_uppercase());
+                        title.push_str(&chars.as_str().to_ascii_lowercase());
+                        title
+                    }
+                    _ => word.to_owned(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    words.join(" ")
+}
+
+#[cfg(test)]
+fn pixiv_list_title(link: &str) -> Option<String> {
+    on_pixiv(link).then(|| collection_title(link)).flatten()
 }
 
 /// Text with its %-escapes decoded as UTF-8, or as it is when they don't make UTF-8.
@@ -550,6 +733,16 @@ fn on_x(host: &str) -> bool {
 /// Whether a listing's page is on X.
 fn is_on_x(link: &str) -> bool {
     sites::host(link).is_some_and(|host| on_x(&host))
+}
+
+/// Whether a listing's page is an X account's Media tab (`x.com/<handle>/media`), which must be read as two separate
+/// `?filter=photos` and `?filter=videos` streams (`x_media`), unlike X Bookmarks or Likes.
+fn is_x_media_tab(link: &str) -> bool {
+    is_on_x(link)
+        && path_and_query(link)
+            .0
+            .trim_end_matches('/')
+            .ends_with("/media")
 }
 
 /// An account's own page, on the site of its listing's page (`link`).
@@ -633,7 +826,9 @@ pub fn read_with_progress(
     from_yt_dlp(&answer.json, Some(listing.kind), &listing.link)
 }
 
-/// An account's newest `count` posts, with gallery-dl: an X account's from both its lists (`read_x_account`).
+/// An account's or collection's newest `count` posts, with gallery-dl: an X account's Media tab from both its lists
+/// (`read_x_account`), and X Bookmarks / Likes, Instagram accounts / Saved, and Pixiv artists / feeds / Bookmarks
+/// through single-stream gallery-dl.
 fn read_account(
     images: &GalleryTools,
     listing: &ListingLink,
@@ -641,13 +836,17 @@ fn read_account(
     cancel: &CancelToken,
     on_progress: &(dyn Fn(ListingProgress) + Sync),
 ) -> Result<Listing, PreviewError> {
-    if is_on_x(&listing.link) {
+    if is_x_media_tab(&listing.link) {
         return read_x_account(images, &listing.link, count, cancel, on_progress)
             .map_err(|error| signed_out_failure(error, images.cookies.is_some()));
     }
+    let on_x = is_on_x(&listing.link);
     let range = format!("1-{count}");
     // Its debug lines say where it stopped, for Load More to start there (`gallery::last_cursor`).
-    let extra = ["--post-range", range.as_str(), "--verbose"];
+    let mut extra = vec!["--post-range", range.as_str(), "--verbose"];
+    if on_x {
+        extra.extend(gallery::STOP_AT_LIMIT);
+    }
     let mut tracker = GalleryTracker::new(
         shown_site(&listing.link),
         paging_of(&listing.link).page,
@@ -666,7 +865,15 @@ fn read_account(
         },
     )
     .and_then(|answer| {
-        let mut found = from_gallery_dl(&answer.json, &listing.link, count)?;
+        let (found, limited) = if on_x {
+            gallery::parse_posts_before_limit(&answer.json, &listing.link)?
+        } else {
+            (gallery::parse_posts(&answer.json, &listing.link)?, false)
+        };
+        if found.posts.is_empty() && limited {
+            return Err(listing_paused(&listing.link));
+        }
+        let mut found = from_found_posts(found, &listing.link, count, limited);
         if let Some(more) = found.more.as_mut() {
             more.cursor = gallery::last_cursor(&answer.log);
         }
@@ -888,14 +1095,15 @@ pub fn read_more(
         };
     }
     let paging = paging_of(&more.link);
-    let on_x = is_on_x(&more.link);
+    let use_x_media = is_x_media_tab(&more.link);
+    let on_x_single = is_on_x(&more.link) && !use_x_media;
     let lists = x_media::GalleryReader {
         images,
         media_tab: &more.link,
         cancel,
     };
-    // An X account's two lists, which keep what they read from one read to the next.
-    let mut x_reader = on_x.then(|| {
+    // An X account's Media tab uses two lists (`x_media`), keeping what they read from one run to the next.
+    let mut x_reader = use_x_media.then(|| {
         let from = more.media.clone().unwrap_or(x_media::FROM_THE_START);
         x_media::MediaReader::new(&lists, from)
     });
@@ -903,10 +1111,11 @@ pub fn read_more(
     let mut handed = HashSet::new();
     let mut found = 0;
     let mut nothing_in_a_row = 0;
+    let mut x_single_limited = false;
     loop {
         let count = match (read, wanted) {
             // An X list's read starts with the posts of its page listed before, half a page of them or so.
-            (MoreRead::Next, _) if on_x => paging.next + paging.page / 2,
+            (MoreRead::Next, _) if use_x_media => paging.next + paging.page / 2,
             (MoreRead::Next, _) => paging.next,
             (_, Some(wanted)) if found > 0 => {
                 whole_pages(wanted.saturating_sub(found), paging.page)
@@ -916,6 +1125,12 @@ pub fn read_more(
         };
         let batch = match x_reader.as_mut() {
             Some(reader) => x_more(reader, &from, count, on_pause),
+            None if on_x_single => {
+                let (items, limited) =
+                    x_single_more(images, &from, count, x_single_limited, cancel, on_pause)?;
+                x_single_limited = limited;
+                Ok(items)
+            }
             None => account_more(images, &from, count, cancel),
         };
         let mut batch =
@@ -933,8 +1148,10 @@ pub fn read_more(
         let next = batch.more.clone();
         found += on_batch(batch)?;
         let enough = match (read, wanted) {
-            // Load More's posts may take an X account a second read.
-            (MoreRead::Next, _) => !on_x || handed.len() >= paging.next as usize,
+            // Load More's posts may take an X Media tab a second read, or a waiting retry when X limited first.
+            (MoreRead::Next, _) if use_x_media => handed.len() >= paging.next as usize,
+            (MoreRead::Next, _) if on_x_single => !x_single_limited || !handed.is_empty(),
+            (MoreRead::Next, _) => true,
             (_, Some(wanted)) => found >= wanted,
             (_, None) => false,
         };
@@ -1196,11 +1413,19 @@ fn account_more(
     let answer = gallery::run_logged(images, &more.link, &extra, MORE_TIMEOUT, cancel)?;
     let found = gallery::parse_posts(&answer.json, &more.link)?;
     let answered = count_of(found.answered);
-    let total = found
-        .account
-        .and_then(|account| account.post_count)
-        .filter(|total| *total as usize >= found.posts.len());
-    let mut items = newest_first(found.posts);
+    let total = if collection_title(&more.link).is_some() {
+        None
+    } else {
+        found
+            .account
+            .and_then(|account| account.post_count)
+            .filter(|total| *total as usize >= found.posts.len())
+    };
+    let mut items = if preserves_collection_order(&more.link) {
+        listed(found.posts)
+    } else {
+        newest_first(found.posts)
+    };
     name_items(&mut items, &more.title);
 
     let reached_end = answered < count;
@@ -1215,6 +1440,79 @@ fn account_more(
         more: next,
         total,
     })
+}
+
+/// An X collection's next posts (`x.com/i/bookmarks`, `x.com/<handle>/likes`) read as a single stream: stopping at X's
+/// rate limit (`STOP_AT_LIMIT`) on first attempt, or sitting the wait out when `waits` is true (`on_pause`).
+fn x_single_more(
+    images: &GalleryTools,
+    more: &ListingMore,
+    count: u32,
+    waits: bool,
+    cancel: &CancelToken,
+    on_pause: &(dyn Fn(Option<i64>) + Sync),
+) -> Result<(MoreItems, bool), PreviewError> {
+    let cursor = more
+        .cursor
+        .as_deref()
+        .map(|cursor| format!("cursor={cursor}"));
+    let range = match &cursor {
+        Some(_) => format!("1-{count}"),
+        None => format!("{}-{}", more.read + 1, more.read + count),
+    };
+    let mut extra = vec!["--post-range", range.as_str(), "--verbose"];
+    if let Some(cursor) = &cursor {
+        extra.extend(["-o", cursor.as_str()]);
+    }
+    let timeout = if waits {
+        MORE_TIMEOUT + x_media::WINDOW
+    } else {
+        extra.extend(gallery::STOP_AT_LIMIT);
+        MORE_TIMEOUT
+    };
+    let mut waiting = false;
+    let answer = gallery::run_watched(images, &more.link, &extra, timeout, cancel, &mut |line| {
+        if let Some(time_of_day) = gallery::waits_until(line) {
+            waiting = true;
+            on_pause(Some(crate::local_time::next(time_of_day, x_media::WINDOW)));
+        } else if waiting {
+            waiting = false;
+            on_pause(None);
+        }
+    });
+    if waiting {
+        on_pause(None);
+    }
+    let answer = answer?;
+    let (found, limited) = gallery::parse_posts_before_limit(&answer.json, &more.link)?;
+    let answered = count_of(found.answered);
+    let mut items = if preserves_collection_order(&more.link) {
+        listed(found.posts)
+    } else {
+        newest_first(found.posts)
+    };
+    name_items(&mut items, &more.title);
+    let reached_end = !limited && answered < count;
+    let next_cursor = gallery::last_cursor(&answer.log);
+    let next = (!reached_end).then(|| {
+        if limited && answered == 0 && next_cursor.is_none() {
+            more.clone()
+        } else {
+            ListingMore {
+                read: more.read + answered,
+                cursor: next_cursor.filter(|next| more.cursor.as_ref() != Some(next)),
+                ..more.clone()
+            }
+        }
+    });
+    Ok((
+        MoreItems {
+            items,
+            more: next,
+            total: None,
+        },
+        limited,
+    ))
 }
 
 /// An X account's next posts, from one step of its lists' reader (`x_media::MediaReader::step`): at most `count` of
@@ -1589,41 +1887,48 @@ fn entry_thumbnail(entry: &Value) -> Option<String> {
         .and_then(|thumbnail| text(thumbnail, "url"))
 }
 
-/// Reads gallery-dl's answer for an account's newest `asked` posts: each post becomes an item, as reading its own link
-/// would make it, newest first (pinned posts come first in the answer). An answer of all the posts asked may have more.
+/// Reads gallery-dl's answer for an account's or collection's newest `asked` posts: each post becomes an item, as
+/// reading its own link would make it.
+#[cfg(test)]
 fn from_gallery_dl(json: &str, link: &str, asked: u32) -> Result<Listing, PreviewError> {
     let found = gallery::parse_posts(json, link)?;
-    let answered = count_of(found.answered);
-    Ok(account_listing(
-        found.account,
-        link,
-        newest_first(found.posts),
-        |title, total| {
-            (answered >= asked)
-                .then(|| ListingMore {
-                    link: link.to_owned(),
-                    title: title.to_owned(),
-                    read: answered,
-                    cursor: None,
-                    channel_id: None,
-                    media: None,
-                })
-                .filter(|more| total.is_none_or(|total| more.read < total))
-        },
-    ))
+    Ok(from_found_posts(found, link, asked, false))
 }
 
-/// An account's listing of `items` (newest first), named after the account, else the name in its link (`link`, the
-/// listing's page), with where its next items start: `more`, given the listing's title and how many posts the account
-/// says it has.
+/// Converts parsed gallery-dl posts into a `Listing`, preserving native order for collections (`preserves_collection_order`)
+/// and sorting account feeds newest-first so pinned posts sink to their date.
+fn from_found_posts(found: gallery::FoundPosts, link: &str, asked: u32, limited: bool) -> Listing {
+    let answered = count_of(found.answered);
+    let items = if preserves_collection_order(link) {
+        listed(found.posts)
+    } else {
+        newest_first(found.posts)
+    };
+    account_listing(found.account, link, items, |title, total| {
+        (limited || answered >= asked)
+            .then(|| ListingMore {
+                link: link.to_owned(),
+                title: title.to_owned(),
+                read: answered,
+                cursor: None,
+                channel_id: None,
+                media: None,
+            })
+            .filter(|more| total.is_none_or(|total| more.read < total))
+    })
+}
+
+/// An account's or collection's listing of `items`, named after the collection (`collection_title`) or account, else the
+/// name in its link (`link`, the listing's page), with where its next items start: `more`, given the listing's title
+/// and how many posts the account says it has.
 fn account_listing(
     account: Option<AccountInfo>,
     link: &str,
     mut items: Vec<ListedItem>,
     more: impl FnOnce(&str, Option<u32>) -> Option<ListingMore>,
 ) -> Listing {
-    // A Pixiv listing of many artists is named after itself, not after its newest work's artist.
-    let account = match pixiv_list_title(link) {
+    // A collection or multi-artist listing is named after itself, not after its newest post's author.
+    let account = match collection_title(link) {
         Some(title) => AccountInfo {
             full_name: Some(title),
             ..AccountInfo::default()

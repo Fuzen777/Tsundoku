@@ -792,6 +792,7 @@ fn post_id(site: &str, post: &Value) -> Option<String> {
 /// from its own page rather than the listing's. `None` keeps the link that was read.
 fn post_page(site: &str, post: &Value, post_id: &str) -> Option<String> {
     text(post, "post_url").or_else(|| match site {
+        "instagram" => Some(format!("https://www.instagram.com/p/{post_id}/")),
         "twitter" => {
             // X opens a post at /i/status/<ID> whoever posted it.
             let author = account(site, post).unwrap_or_else(|| "i".to_owned());
@@ -815,7 +816,7 @@ fn post_page(site: &str, post: &Value, post_id: &str) -> Option<String> {
 /// file names (`post_names`).
 fn account(site: &str, post: &Value) -> Option<String> {
     let fields: &[(&str, &str)] = match site {
-        "instagram" => &[("", "username")],
+        "instagram" => &[("", "username"), ("user", "username")],
         "twitter" => &[("author", "name"), ("user", "name")],
         _ => &[
             ("", "username"),
@@ -847,11 +848,11 @@ fn uploader(post: &Value) -> Option<String> {
         .or_else(|| author.and_then(|author| text(author, "name")))
         .or_else(|| text(post, "username"))
         .or_else(|| text(post, "author"))
-        // Pixiv's and Fanbox's artist.
+        // Pixiv's and Fanbox's artist, or Instagram's user object when `fullname` isn't top-level.
         .or_else(|| {
             post.get("user")
                 .filter(|user| user.is_object())
-                .and_then(|user| text(user, "name"))
+                .and_then(|user| text(user, "full_name").or_else(|| text(user, "name")))
         })
 }
 
