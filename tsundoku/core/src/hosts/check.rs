@@ -36,8 +36,8 @@ pub struct CheckPage {
 
 impl CheckPage {
     /// The page a person opens for `file` of `share`: its own page on the site when the host has one a person can
-    /// open (MediaFire's and Yandex Disk's file pages, a link read through the window), else the link's own for a
-    /// share of one file. `None` for a file of a folder without a page of its own.
+    /// open (MediaFire's, Yandex Disk's, and Fanbox's file pages, or a link read through the window), else the link's
+    /// own for a share of one file. `None` for a file of a folder without a page of its own.
     pub(crate) fn for_file(share: &Share, file: &RemoteFile) -> Option<Self> {
         let (url, file_id) = match &file.source {
             FileSource::MediaFire(file) => (
@@ -45,6 +45,7 @@ impl CheckPage {
                 file.quick_key.clone(),
             ),
             FileSource::YandexDisk(file) => (file.page(), file.path.clone()),
+            FileSource::Fanbox(file) => (file.url.clone(), file.url.replace('|', "%7C")),
             FileSource::Windowed(file) => (file.page.clone(), file.id.clone()),
             _ if share.files.len() == 1 => (share.url.clone(), share.id.clone()),
             _ => return None,
@@ -337,5 +338,48 @@ mod tests {
         assert!(check.passed(DOWNLOAD));
         assert_eq!(check.pages.len(), 1);
         assert!(!check.takes(DOWNLOAD), "passed already");
+    }
+
+    #[test]
+    fn creates_check_pages_for_multi_file_fanbox_posts() {
+        let fanbox_file = |name: &str, url: &str| RemoteFile {
+            path: PathBuf::from(name),
+            size: 100,
+            source: FileSource::Fanbox(crate::hosts::fanbox::FanboxFile {
+                url: url.to_owned(),
+            }),
+        };
+        let url0 = "https://downloads.fanbox.cc/files/post/13007064/a.zip";
+        let url1 = "https://downloads.fanbox.cc/files/post/13007064/b.zip";
+        let post = share(
+            Host::Fanbox,
+            vec![fanbox_file("a.zip", url0), fanbox_file("b.zip", url1)],
+        );
+        let pages: Vec<CheckPage> = post
+            .files
+            .iter()
+            .filter_map(|file| CheckPage::for_file(&post, file))
+            .collect();
+        assert_eq!(pages.len(), 2);
+        assert_eq!(pages[0].url, url0);
+        assert_eq!(pages[1].url, url1);
+        assert_ne!(pages[0].file_id(), pages[1].file_id());
+        assert!(pages[0].on_site("downloads.fanbox.cc"));
+
+        let saved0 = pages[0].saved_link(Path::new(r"D:\Temp\a.zip"));
+        let caught1 =
+            pages[1].caught_link("https://downloads.fanbox.cc/files/post/13007064/b.zip?sig=1");
+        assert!(pages[0].caught_in(std::slice::from_ref(&saved0)).is_some());
+        assert!(pages[1].caught_in(std::slice::from_ref(&saved0)).is_none());
+        assert!(pages[1].caught_in(std::slice::from_ref(&caught1)).is_some());
+        assert!(pages[0].caught_in(std::slice::from_ref(&caught1)).is_none());
+
+        let mut check = BrowserCheck {
+            site: "Fanbox".to_owned(),
+            pages,
+        };
+        assert!(check.passed(&saved0));
+        assert_eq!(check.pages.len(), 1);
+        assert_eq!(check.pages[0].url, url1);
     }
 }

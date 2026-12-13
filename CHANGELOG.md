@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.121 · 2026-12-13
+
+### Fixed
+
+- **Fanbox Empty-Array Map Attachments & Multi-File Cloudflare Check Handling (TSUN-002)**: fixed `hosts::fanbox` stopping early when `images` or `files` is an empty array `[]` instead of falling through to `imageMap` / `fileMap` (and falling back from `originalUrl` to `url` on mapped images), preserved `BrowserCheck` responses on 403 challenge pages from Fanbox's file server, added the `windowed::share` fallback to `hosts::read_preview` for Fanbox, and added `FileSource::Fanbox` handling in `CheckPage::for_file` so multi-file Fanbox downloads behind Cloudflare checks offer **Open Check** per attachment.
+
 ## 0.2.120 · 2026-12-13
 
 ### Fixed

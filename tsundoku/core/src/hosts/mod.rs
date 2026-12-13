@@ -591,6 +591,19 @@ pub fn read(
     host.read(&client_for(host)?, link, password, cancel)
 }
 
+fn preview_for_fanbox(
+    link: &str,
+    result: Result<fanbox::Post, PreviewError>,
+) -> Result<VideoInfo, PreviewError> {
+    match result {
+        Ok(post) => Ok(post.video_info()),
+        Err(PreviewError::BrowserCheck { .. }) => {
+            Ok(windowed::share(Host::Fanbox, link).video_info())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// A link's files as the preview card shows them: the share, with what a Fanbox post says of itself (its creator,
 /// cover and tags).
 pub fn read_preview(
@@ -601,7 +614,7 @@ pub fn read_preview(
     let host = Host::of(link).ok_or(PreviewError::UnsupportedSite)?;
     let client = client_for(host)?;
     if host == Host::Fanbox {
-        return fanbox::read_for_preview(&client, link, cancel).map(|post| post.video_info());
+        return preview_for_fanbox(link, fanbox::read_for_preview(&client, link, cancel));
     }
     host.read(&client, link, password, cancel)
         .map(|share| share.video_info())
@@ -1343,5 +1356,31 @@ mod tests {
         assert_eq!(video.site_name, "mediafire.com");
         assert_eq!(video.files, Some(FileContents { count: 2, bytes: 7 }));
         assert_eq!(video.post, None);
+    }
+
+    #[test]
+    fn fanbox_preview_falls_back_to_windowed_share_on_browser_check() {
+        let link = "https://icecake.fanbox.cc/posts/13007064";
+        let fallback = preview_for_fanbox(
+            link,
+            Err(PreviewError::BrowserCheck {
+                site: "Fanbox".to_owned(),
+            }),
+        )
+        .unwrap();
+        assert_eq!(fallback.site, "fanbox");
+        assert_eq!(fallback.url, link);
+
+        assert_eq!(
+            preview_for_fanbox(link, Err(PreviewError::FanboxLocked { fee: 500 })),
+            Err(PreviewError::FanboxLocked { fee: 500 })
+        );
+        assert_eq!(
+            preview_for_fanbox(
+                link,
+                Err(PreviewError::FanboxSignInNeeded { refused: false })
+            ),
+            Err(PreviewError::FanboxSignInNeeded { refused: false })
+        );
     }
 }

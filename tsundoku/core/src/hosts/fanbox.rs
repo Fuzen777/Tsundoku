@@ -856,7 +856,11 @@ fn embed_link(embed: &Value) -> Option<String> {
 /// A post's images, in the post's order, named by their place in it, then its files under their own names.
 fn post_files(id: &str, content: &Value) -> Vec<ListedFile> {
     let in_order = |list: &str, map: &str, block_key: &str| -> Vec<Value> {
-        if let Some(items) = content.get(list).and_then(Value::as_array) {
+        if let Some(items) = content
+            .get(list)
+            .and_then(Value::as_array)
+            .filter(|items| !items.is_empty())
+        {
             return items.clone();
         }
         let Some(map) = content.get(map).and_then(Value::as_object) else {
@@ -885,7 +889,7 @@ fn post_files(id: &str, content: &Value) -> Vec<ListedFile> {
         .iter()
         .enumerate()
         .filter_map(|(index, image)| {
-            let url = text(image, "originalUrl")?;
+            let url = text(image, "originalUrl").or_else(|| text(image, "url"))?;
             let extension = text(image, "extension").unwrap_or_else(|| "jpeg".to_owned());
             Some(ListedFile {
                 name: safe_name(&format!("{id} {:0digits$}.{extension}", index + 1)),
@@ -951,6 +955,24 @@ fn size_of(client: &Client, url: &str, cancel: &CancelToken) -> Result<Answer, P
     }
 }
 
+fn file_page_error(file_name: &str, page: &super::Page) -> PreviewError {
+    match Host::Fanbox.page_error(page) {
+        check @ PreviewError::BrowserCheck { .. } => check,
+        // Refused: the session's sign-in is missing or out of date.
+        _ if matches!(page.status.as_u16(), 401 | 403) => {
+            PreviewError::FanboxSignInNeeded { refused: true }
+        }
+        PreviewError::Failed { .. } => PreviewError::Failed {
+            detail: format!(
+                "{file_name}: Fanbox's file server answered {} ({})",
+                page.status,
+                sites::host(&page.url).unwrap_or_default()
+            ),
+        },
+        other => other,
+    }
+}
+
 /// Each file's size: Fanbox's own for a file, asked of its file server for an image, several at once.
 fn sizes(
     client: &Client,
@@ -973,21 +995,9 @@ fn sizes(
                         };
                         let answer = match size_of(client, &files[index].url, cancel) {
                             Ok(Answer::File(found)) => Ok(found.size),
-                            Ok(Answer::Page(page)) => Err(match Host::Fanbox.page_error(&page) {
-                                // Refused: the session's sign-in is missing or out of date.
-                                _ if matches!(page.status.as_u16(), 401 | 403) => {
-                                    PreviewError::FanboxSignInNeeded { refused: true }
-                                }
-                                PreviewError::Failed { .. } => PreviewError::Failed {
-                                    detail: format!(
-                                        "{}: Fanbox's file server answered {} ({})",
-                                        files[index].name,
-                                        page.status,
-                                        sites::host(&page.url).unwrap_or_default()
-                                    ),
-                                },
-                                other => other,
-                            }),
+                            Ok(Answer::Page(page)) => {
+                                Err(file_page_error(&files[index].name, &page))
+                            }
                             Err(error) => Err(error),
                         };
                         if answer.is_err() {
@@ -1490,5 +1500,86 @@ mod tests {
         );
         assert!(api.cleared.load(Ordering::SeqCst));
         assert!(!api.signed_in.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn falls_through_to_maps_when_images_or_files_arrays_are_empty() {
+        let body = serde_json::json!({"post": {
+            "id": "13007064",
+            "title": "Two Downloads",
+            "creatorId": "icecake",
+            "type": "article",
+            "isRestricted": false,
+            "feeRequired": 0,
+            "body": {
+                "blocks": [
+                    {"type": "image", "imageId": "img1"},
+                    {"type": "file", "fileId": "f1"}
+                ],
+                "images": [],
+                "files": [],
+                "imageMap": {
+                    "img1": {"id": "img1", "extension": "png", "url": "https://downloads.fanbox.cc/images/post/13007064/img1.png"}
+                },
+                "fileMap": {
+                    "f1": {"id": "f1", "name": "Pack A", "extension": "zip", "size": 100, "url": "https://downloads.fanbox.cc/files/post/13007064/a.zip"},
+                    "f2": {"id": "f2", "name": "Pack B.7z", "extension": "7z", "size": 250, "url": "https://downloads.fanbox.cc/files/post/13007064/b.7z"}
+                }
+            }
+        }});
+        let listed = listed_post(&body).unwrap();
+        let files: Vec<(&str, &str, Option<u64>)> = listed
+            .files
+            .iter()
+            .map(|file| (file.name.as_str(), file.url.as_str(), file.size))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                (
+                    "13007064 01.png",
+                    "https://downloads.fanbox.cc/images/post/13007064/img1.png",
+                    None,
+                ),
+                (
+                    "Pack A.zip",
+                    "https://downloads.fanbox.cc/files/post/13007064/a.zip",
+                    Some(100),
+                ),
+                (
+                    "Pack B.7z",
+                    "https://downloads.fanbox.cc/files/post/13007064/b.7z",
+                    Some(250),
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn preserves_browser_check_on_403_file_server_page() {
+        let challenge = super::super::Page {
+            url: "https://downloads.fanbox.cc/images/post/13007064/a.png".to_owned(),
+            status: reqwest::StatusCode::FORBIDDEN,
+            html: "<title>Just a moment...</title><script>window._cf_chl_opt = {};</script>"
+                .to_owned(),
+            challenged: true,
+        };
+        assert_eq!(
+            file_page_error("13007064 01.png", &challenge),
+            PreviewError::BrowserCheck {
+                site: "Fanbox".to_owned()
+            }
+        );
+
+        let plain_403 = super::super::Page {
+            url: "https://downloads.fanbox.cc/images/post/13007064/a.png".to_owned(),
+            status: reqwest::StatusCode::FORBIDDEN,
+            html: "Forbidden".to_owned(),
+            challenged: false,
+        };
+        assert_eq!(
+            file_page_error("13007064 01.png", &plain_403),
+            PreviewError::FanboxSignInNeeded { refused: true }
+        );
     }
 }
