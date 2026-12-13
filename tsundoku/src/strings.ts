@@ -284,6 +284,7 @@ export const strings = {
     },
   },
   torrents: {
+    torrentRules: "Torrent Rules",
     emptyTitle: "No Torrents",
     emptyBody: "Paste a magnet link or a link to a .torrent file, or drop a .torrent file, and its files show here.",
     /** A magnet link without a name of its own, by the start of its info hash. */
@@ -1779,6 +1780,32 @@ export const strings = {
       ],
     },
     addRule: "Add Rule",
+    searchPlaceholder: "Search Rules",
+    filters: {
+      label: "Filter Rules",
+      all: "All",
+      torrents: "Torrents",
+      browser: "Browser",
+      manual: "Manual",
+      count: (label: string, count: number) => `${label} (${count.toLocaleString()})`,
+      hints: {
+        all: "Shows every rule.",
+        torrents: "Shows rules for torrents, trackers or seeding.",
+        browser: "Shows rules for browser downloads or referring pages.",
+        manual: "Shows manual rules only.",
+      },
+    },
+    showingCount: (shown: number, total: number) =>
+      `Showing ${shown.toLocaleString()} of ${total.toLocaleString()} ${total === 1 ? "rule" : "rules"}`,
+    reorderDisabledHint: "Clear the search or filter to reorder rules.",
+    clearFilter: "Clear Filter",
+    noMatchesTitle: "No Matching Rules",
+    noMatchesBody: "No rule matches this search and filter.",
+    noMatchesForFilter: {
+      torrents: "No rule targets torrents yet.",
+      browser: "No rule targets browser downloads yet.",
+      manual: "No manual rules yet.",
+    },
     /** The two lists of rules: those that take the downloads they match, and those only applied by hand. */
     sections: { automatic: "Automatic Rules", manual: "Manual Rules" },
     manualIntro:

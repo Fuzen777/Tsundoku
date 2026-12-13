@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 import type { LinkFilesRead } from "./linkFiles"
 import { strings } from "./strings"
+import type { RuleFilter } from "./views/rules/ruleFilters"
 
 export type ViewId = "queue" | "pending" | "torrents" | "watched" | "history" | "presets" | "rules" | "settings"
 
@@ -102,6 +103,8 @@ export interface AppActions {
   addFileLinks: (read: LinkFilesRead) => void
   /** Opens the history at a watched source's downloads: its Source filter set, the others cleared. */
   showWatchedDownloads: (sourceId: number) => void
+  /** Opens Rules with a quick filter chip pre-selected (such as Torrent Rules from Torrents). */
+  showRules: (filter: RuleFilter) => void
   /** Opens the What's New card above the view on the running version's changes, with the earlier versions' to
    * pick from. */
   showWhatsNew: () => void
@@ -113,6 +116,11 @@ export interface HistoryTarget {
   watchedSource: number
 }
 
+/** What Rules opens filtered to, when another view sends the user there: a new object each time. */
+export interface RulesTarget {
+  filter: RuleFilter
+}
+
 export const AppActionsContext = createContext<AppActions>({
   navigate: () => {},
   showLink: () => {},
@@ -121,6 +129,7 @@ export const AppActionsContext = createContext<AppActions>({
   pasteFromClipboard: () => Promise.resolve(),
   addFileLinks: () => {},
   showWatchedDownloads: () => {},
+  showRules: () => {},
   showWhatsNew: () => {},
 })
 

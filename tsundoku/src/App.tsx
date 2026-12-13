@@ -45,8 +45,9 @@ import {
   AppActionsContext,
   mainNavItems,
   settingsNavItem,
-  type SettingsPlace,
   type HistoryTarget,
+  type RulesTarget,
+  type SettingsPlace,
   type SettingsTarget,
   type ViewId,
 } from "./navigation"
@@ -80,6 +81,7 @@ import { SettingsView } from "./views/SettingsView"
 import { SetupView } from "./views/SetupView"
 import { TorrentsView } from "./views/TorrentsView"
 import { WatchedView } from "./views/WatchedView"
+import type { RuleFilter } from "./views/rules/ruleFilters"
 
 /** How long Paste Link's note stays beside it. */
 const PASTE_NOTE_MS = 6000
@@ -88,6 +90,8 @@ export function App() {
   const [view, setShownView] = useState<ViewId>("queue")
   // What the history shows when a watched source's Show Downloads in History opens it, until another view is opened.
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null)
+  // What Rules filters to when Torrent Rules opens it, until another view is opened.
+  const [rulesTarget, setRulesTarget] = useState<RulesTarget | null>(null)
   // The open view's chapters, which the sidebar lists under it (`useChapters`), and the one asked for last there.
   const [chapters, setChapters] = useState<ShownChapters | null>(null)
   const [chapterTarget, setChapterTarget] = useState<ChapterTarget | null>(null)
@@ -101,6 +105,7 @@ export function App() {
   )
   const setView = useCallback((to: ViewId) => {
     setHistoryTarget(null)
+    setRulesTarget(null)
     setChapterTarget(null)
     setShownView(to)
   }, [])
@@ -441,8 +446,16 @@ export function App() {
     [setView],
   )
   const showWatchedDownloads = useCallback((sourceId: number) => {
+    setRulesTarget(null)
+    setChapterTarget(null)
     setShownView("history")
     setHistoryTarget({ watchedSource: sourceId })
+  }, [])
+  const showRules = useCallback((filter: RuleFilter) => {
+    setHistoryTarget(null)
+    setChapterTarget(null)
+    setRulesTarget({ filter })
+    setShownView("rules")
   }, [])
   // The What's New card opened by hand (Settings → About), to browse every version's changes, until it's closed.
   const [browsingWhatsNew, setBrowsingWhatsNew] = useState(false)
@@ -458,6 +471,7 @@ export function App() {
       pasteFromClipboard,
       addFileLinks: (read: LinkFilesRead) => void addFileLinks(read),
       showWatchedDownloads,
+      showRules,
       showWhatsNew,
     }),
     [
@@ -468,6 +482,7 @@ export function App() {
       pasteFromClipboard,
       addFileLinks,
       showWatchedDownloads,
+      showRules,
       showWhatsNew,
     ],
   )
@@ -623,7 +638,12 @@ export function App() {
                   <DetailsDockContext value={detailsDock}>
                     {/* Fading in as it opens, a new element for each view. */}
                     <div key={view} className="h-full motion-safe:animate-view-in">
-                      <CurrentView view={view} settingsPlace={settingsPlace} historyTarget={historyTarget} />
+                      <CurrentView
+                        view={view}
+                        settingsPlace={settingsPlace}
+                        historyTarget={historyTarget}
+                        rulesTarget={rulesTarget}
+                      />
                     </div>
                   </DetailsDockContext>
                 </ChaptersContext>
@@ -643,9 +663,10 @@ interface CurrentViewProps {
   view: ViewId
   settingsPlace: SettingsTarget | null
   historyTarget: HistoryTarget | null
+  rulesTarget: RulesTarget | null
 }
 
-function CurrentView({ view, settingsPlace, historyTarget }: CurrentViewProps) {
+function CurrentView({ view, settingsPlace, historyTarget, rulesTarget }: CurrentViewProps) {
   switch (view) {
     case "queue":
       return <QueueView />
@@ -660,7 +681,7 @@ function CurrentView({ view, settingsPlace, historyTarget }: CurrentViewProps) {
     case "presets":
       return <PresetsView />
     case "rules":
-      return <RulesView />
+      return <RulesView target={rulesTarget} />
     case "settings":
       return <SettingsView place={settingsPlace} />
   }

@@ -1,24 +1,27 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { ArrowDown, ArrowUp, Copy, FolderTree, GripVertical, Pencil, Plus } from "lucide-react"
+import { ArrowDown, ArrowUp, Copy, FolderTree, GripVertical, Pencil, Plus, Search } from "lucide-react"
 import { confirmWithUser, queryKeys, saveFolderRules } from "../api"
 import { useChapters, type Chapter } from "../chapters"
+import type { FileType } from "../bindings/FileType"
 import type { FolderRule } from "../bindings/FolderRule"
 import type { Preset } from "../bindings/Preset"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
 import { EmptyState } from "../components/EmptyState"
+import { TextInput } from "../components/Field"
 import { HelpMenu, type HelpTopic } from "../components/HelpMenu"
 import { IconButton } from "../components/IconButton"
 import { Menu, type MenuItem } from "../components/Menu"
 import { Page } from "../components/Page"
 import { Section } from "../components/Section"
+import { SegmentedControl } from "../components/SegmentedControl"
 import { StatusMessage } from "../components/StatusMessage"
 import { Tooltip } from "../components/Tooltip"
 import { classes } from "../components/styles"
 import { describeRuleError, type ErrorDescription } from "../errors"
 import { joinDetails } from "../format"
-import { useAppActions } from "../navigation"
+import { useAppActions, type RulesTarget } from "../navigation"
 import {
   refreshDestinations,
   useDefaultDownloadFolder,
@@ -27,10 +30,18 @@ import {
   useFolderRules,
   usePresets,
 } from "../queries"
+import { scrollWithin } from "../scrollWithin"
 import { strings } from "../strings"
 import { useOpenDownloadFolder } from "../useOpenDownloadFolder"
 import { RuleEditor } from "./rules/RuleEditor"
 import { RuleTester } from "./rules/RuleTester"
+import {
+  RULE_FILTERS,
+  countRulesByFilter,
+  matchesRuleFilter,
+  matchesRuleSearch,
+  type RuleFilter,
+} from "./rules/ruleFilters"
 import {
   AUTOSAVE_DELAY_MS,
   isUnfinishedRule,
@@ -79,13 +90,24 @@ interface Autosave {
  * catch-all stays first, so every other rule overrides it: it can't be moved, duplicated or deleted, and new rules go
  * at the bottom of their list. The core keeps the manual rules after the others, so each list is a run of the rules. The
  * two lists are the view's chapters in the sidebar, with how many rules each holds. */
-export function RulesView() {
+export function RulesView({ target = null }: { target?: RulesTarget | null }) {
   const queryClient = useQueryClient()
   const { navigate } = useAppActions()
   const { data: rules } = useFolderRules()
   const { data: presetsOverview } = usePresets()
   const { data: options } = useDownloadOptions()
   const { data: defaultFolder } = useDefaultDownloadFolder()
+  const fileTypes = useFileTypes()
+  const [filter, setFilter] = useState<RuleFilter>(() => target?.filter ?? "all")
+  const [search, setSearch] = useState("")
+  const [lastTarget, setLastTarget] = useState<RulesTarget | null>(target)
+  if (target !== lastTarget) {
+    setLastTarget(target)
+    if (target) {
+      setFilter(target.filter)
+      setSearch("")
+    }
+  }
   const [editing, setEditing] = useState<Editing | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
@@ -103,11 +125,20 @@ export function RulesView() {
   const latest = useRef<Editing | null>(null)
   const autosave = useRef<Autosave>({ sent: null, refused: false, queue: Promise.resolve() })
   const nextKey = useRef(0)
+  const revealTarget = useRef<number | null>(null)
   // While a rule is dragged: its place, and where it would go (before the rule at `before`, or at the end).
   const [dragged, setDragged] = useState<number | null>(null)
   const [dropBefore, setDropBefore] = useState<number | null>(null)
   const openFolder = useOpenDownloadFolder()
-  const { scrollRef, markShown } = useChapters({ view: "rules", chapters: rulesChapters(rules) })
+  const trimmedSearch = search.trim()
+  const isFiltered = filter !== "all" || trimmedSearch !== ""
+  const clearFilter = () => {
+    setFilter("all")
+    setSearch("")
+  }
+  const presets = presetsOverview?.presets ?? []
+  const chapterList = rulesChapters(rules, { filter, search: trimmedSearch, presets, fileTypes, editing })
+  const { scrollRef, markShown } = useChapters({ view: "rules", chapters: chapterList })
 
   /** Takes a list the core saved: the view, the preview card and Pending (which say which rule decides) follow it. */
   const applySaved = useCallback(
@@ -190,8 +221,17 @@ export function RulesView() {
     [saveEdited],
   )
 
+  // Scroll a rule tested in RuleTester into view once clearing the filter reveals it.
+  useEffect(() => {
+    const ruleNumber = revealTarget.current
+    if (ruleNumber === null) return
+    const row = document.getElementById(`rule-${ruleNumber}`)
+    if (!row) return
+    revealTarget.current = null
+    scrollWithin(row, "center", "smooth")
+  }, [isFiltered, rules])
+
   if (!rules) return <Page title={strings.nav.rules} scrollRef={scrollRef} onScroll={markShown} />
-  const presets = presetsOverview?.presets ?? []
   const downloadFolder = options?.folder ?? defaultFolder ?? ""
   const busy = saving || editing !== null
   // The core keeps the catch-all first, so rules below it are the ones that move, and the manual rules last.
@@ -241,7 +281,7 @@ export function RulesView() {
   /** Over a rule's row: the rule dragged would go before it, or after it past its middle, within the dragged rule's own
    * list, never above the catch-all. */
   function dragOver(event: DragEvent<HTMLDivElement>, index: number) {
-    if (dragged === null) return
+    if (dragged === null || isFiltered) return
     event.preventDefault()
     event.dataTransfer.dropEffect = "move"
     const box = event.currentTarget.getBoundingClientRect()
@@ -251,7 +291,7 @@ export function RulesView() {
 
   /** A drop anywhere in the list, rows and the gaps between them, puts the rule where the line shows. */
   function drop(event: DragEvent<HTMLDivElement>) {
-    if (dragged === null) return
+    if (dragged === null || isFiltered) return
     event.preventDefault()
     if (dropBefore !== null) moveBefore(dragged, dropBefore)
     endDrag()
@@ -383,14 +423,15 @@ export function RulesView() {
         rule={rule}
         number={numberOf(index)}
         presets={presets}
+        fileTypes={fileTypes}
         folder={rule.folder ? shownFolder(rule.folder, downloadFolder) : null}
         disabled={busy}
-        canMoveUp={index > listStart(index)}
-        canMoveDown={index >= firstMovable && index < listEnd(index) - 1}
+        canMoveUp={!isFiltered && index > listStart(index)}
+        canMoveDown={!isFiltered && index >= firstMovable && index < listEnd(index) - 1}
         onEdit={() => startEditing(index, rule, false)}
         onDuplicate={() => startEditing(index + 1, copyOfRule(rule), true)}
         onMove={(by) => moveBefore(index, by < 0 ? index - 1 : index + 2)}
-        draggable={!busy && index >= firstMovable}
+        draggable={!busy && !isFiltered && index >= firstMovable}
         dropMark={
           dragged === null || dropBefore === null || movedRule(rules, dragged, dropBefore) === null
             ? null
@@ -412,13 +453,33 @@ export function RulesView() {
         onDelete={() => void remove(index)}
       />
     )
-  const automaticRows = rules.slice(0, manualStart).map((rule, at) => rowOf(rule, at))
-  const manualRows = rules.slice(manualStart).map((rule, at) => rowOf(rule, manualStart + at))
-  // A new rule's editor goes where it will be saved, in its own list.
+  const matchesEntry = (rule: FolderRule, index: number) =>
+    (editing !== null && !editing.isNew && editing.index === index) ||
+    (matchesRuleFilter(rule, filter) &&
+      matchesRuleSearch(rule, trimmedSearch, { presets, fileTypes, number: numberOf(index) }))
+  const visibleAutomatic = rules
+    .slice(0, manualStart)
+    .flatMap((rule, at) => (matchesEntry(rule, at) ? [{ rule, index: at }] : []))
+  const visibleManual = rules
+    .slice(manualStart)
+    .flatMap((rule, at) => (matchesEntry(rule, manualStart + at) ? [{ rule, index: manualStart + at }] : []))
+  const automaticRows = visibleAutomatic.map(({ rule, index }) => rowOf(rule, index))
+  const manualRows = visibleManual.map(({ rule, index }) => rowOf(rule, index))
+  // A new rule's editor goes where it will be saved, in its own visible list.
   if (editing?.isNew) {
-    if (editing.draft.manual) manualRows.splice(editing.index - manualStart, 0, editor(editing))
-    else automaticRows.splice(editing.index, 0, editor(editing))
+    if (editing.draft.manual) {
+      const insertAt = visibleManual.findIndex((entry) => entry.index >= editing.index)
+      manualRows.splice(insertAt < 0 ? manualRows.length : insertAt, 0, editor(editing))
+    } else {
+      const insertAt = visibleAutomatic.findIndex((entry) => entry.index >= editing.index)
+      automaticRows.splice(insertAt < 0 ? automaticRows.length : insertAt, 0, editor(editing))
+    }
   }
+  const shownRuleCount = visibleAutomatic.length + visibleManual.length
+  const filterCounts = countRulesByFilter(rules, trimmedSearch, { presets, fileTypes })
+  const showAutomaticSection = !isFiltered || automaticRows.length > 0
+  const showManualSection = !isFiltered || manualRows.length > 0 || (filter === "manual" && !trimmedSearch)
+  const showNoMatches = isFiltered && !showAutomaticSection && !showManualSection
 
   return (
     <Page
@@ -444,42 +505,113 @@ export function RulesView() {
       >
         {/* The rules fill the width; the sentences explaining them keep to a width that reads well. */}
         <p className="max-w-3xl text-fg-secondary">{text.intro}</p>
-        <RuleTester />
+        <RuleTester
+          onRevealRule={(ruleNumber) => {
+            revealTarget.current = ruleNumber
+            clearFilter()
+          }}
+        />
+        {(rules.length > 0 || isFiltered) && (
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-48 flex-1">
+                <Search
+                  size={14}
+                  className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-muted"
+                />
+                <TextInput
+                  type="search"
+                  aria-label={text.searchPlaceholder}
+                  placeholder={text.searchPlaceholder}
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  className="w-full pl-8"
+                />
+              </div>
+              <SegmentedControl<RuleFilter>
+                label={text.filters.label}
+                value={filter}
+                onChange={setFilter}
+                options={RULE_FILTERS.map((option) => ({
+                  value: option,
+                  label: text.filters.count(text.filters[option], filterCounts[option]),
+                  hint: text.filters.hints[option],
+                }))}
+              />
+            </div>
+            {isFiltered && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
+                <p>
+                  {text.showingCount(shownRuleCount, rules.length)}
+                  {strings.separator}
+                  {text.reorderDisabledHint}
+                </p>
+                <Button size="sm" variant="ghost" onClick={clearFilter}>
+                  {text.clearFilter}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
         {error && !editing && <StatusMessage tone="danger" {...error} />}
-        <div id={RULES_SECTION_IDS.automatic} data-chapter={RULES_SECTION_IDS.automatic} className="mt-3 scroll-mt-4">
-          <Section title={text.sections.automatic}>
-            <div className="flex flex-col gap-3">
-              {automaticRows}
-              {rules.length === 0 && !editing && (
-                <div className="py-8">
-                  <EmptyState icon={FolderTree} title={text.emptyTitle} body={text.emptyBody} />
-                </div>
-              )}
-            </div>
-          </Section>
-        </div>
-        <div id={RULES_SECTION_IDS.manual} data-chapter={RULES_SECTION_IDS.manual} className="mt-3 scroll-mt-4">
-          <Section
-            title={text.sections.manual}
-            actions={
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => startEditing(rules.length, newRule(true), true)}
-              >
-                <Plus size={14} />
-                {text.addManualRule}
+        {showNoMatches ? (
+          <div className="py-8">
+            <EmptyState
+              icon={Search}
+              title={text.noMatchesTitle}
+              body={
+                trimmedSearch
+                  ? text.noMatchesBody
+                  : text.noMatchesForFilter[filter === "all" ? "torrents" : filter]
+              }
+            >
+              <Button size="sm" variant="secondary" onClick={clearFilter}>
+                {text.clearFilter}
               </Button>
-            }
-          >
-            <div className="flex flex-col gap-3">
-              <p className="max-w-3xl text-fg-secondary">{text.manualIntro}</p>
-              {manualRows}
-              {manualRows.length === 0 && <p className="text-xs text-fg-muted">{text.noManualRules}</p>}
-            </div>
-          </Section>
-        </div>
+            </EmptyState>
+          </div>
+        ) : (
+          <>
+            {showAutomaticSection && (
+              <div id={RULES_SECTION_IDS.automatic} data-chapter={RULES_SECTION_IDS.automatic} className="mt-3 scroll-mt-4">
+                <Section title={text.sections.automatic}>
+                  <div className="flex flex-col gap-3">
+                    {automaticRows}
+                    {rules.length === 0 && !editing && (
+                      <div className="py-8">
+                        <EmptyState icon={FolderTree} title={text.emptyTitle} body={text.emptyBody} />
+                      </div>
+                    )}
+                  </div>
+                </Section>
+              </div>
+            )}
+            {showManualSection && (
+              <div id={RULES_SECTION_IDS.manual} data-chapter={RULES_SECTION_IDS.manual} className="mt-3 scroll-mt-4">
+                <Section
+                  title={text.sections.manual}
+                  actions={
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => startEditing(rules.length, newRule(true), true)}
+                    >
+                      <Plus size={14} />
+                      {text.addManualRule}
+                    </Button>
+                  }
+                >
+                  <div className="flex flex-col gap-3">
+                    <p className="max-w-3xl text-fg-secondary">{text.manualIntro}</p>
+                    {manualRows}
+                    {manualRows.length === 0 && <p className="text-xs text-fg-muted">{text.noManualRules}</p>}
+                  </div>
+                </Section>
+              </div>
+            )}
+          </>
+        )}
         {downloadFolder && (
           <div className="flex items-center gap-3">
             <p className="min-w-0 flex-1 truncate text-xs text-fg-muted" data-tooltip={downloadFolder}>
@@ -501,17 +633,44 @@ export function RulesView() {
   )
 }
 
-/** The view's two lists as the sidebar lists them, each with how many rules it holds once they're read. */
-function rulesChapters(rules: readonly FolderRule[] | undefined): Chapter[] {
-  const manual = rules?.filter((rule) => rule.manual).length
-  return [
-    {
-      id: RULES_SECTION_IDS.automatic,
-      title: text.sections.automatic,
-      count: rules && manual !== undefined ? rules.length - manual : undefined,
-    },
-    { id: RULES_SECTION_IDS.manual, title: text.sections.manual, count: manual },
-  ]
+/** The view's rendered rule sections as the sidebar lists them, each with its visible count. */
+function rulesChapters(
+  rules: readonly FolderRule[] | undefined,
+  filtering: {
+    filter: RuleFilter
+    search: string
+    presets: readonly Preset[]
+    fileTypes: readonly FileType[]
+    editing: Editing | null
+  },
+): Chapter[] {
+  if (!rules) {
+    return [
+      { id: RULES_SECTION_IDS.automatic, title: text.sections.automatic, count: undefined },
+      { id: RULES_SECTION_IDS.manual, title: text.sections.manual, count: undefined },
+    ]
+  }
+  const { filter, search, presets, fileTypes, editing } = filtering
+  const isFiltered = filter !== "all" || search !== ""
+  let automatic = 0
+  let manual = 0
+  rules.forEach((rule, index) => {
+    const number = index + 1 + (editing?.isNew && index >= editing.index ? 1 : 0)
+    const shown =
+      (editing !== null && !editing.isNew && editing.index === index) ||
+      (matchesRuleFilter(rule, filter) && matchesRuleSearch(rule, search, { presets, fileTypes, number }))
+    if (!shown) return
+    if (rule.manual) manual += 1
+    else automatic += 1
+  })
+  const chapters: Chapter[] = []
+  if (!isFiltered || automatic > 0) {
+    chapters.push({ id: RULES_SECTION_IDS.automatic, title: text.sections.automatic, count: automatic })
+  }
+  if (!isFiltered || manual > 0 || (filter === "manual" && !search)) {
+    chapters.push({ id: RULES_SECTION_IDS.manual, title: text.sections.manual, count: manual })
+  }
+  return chapters
 }
 
 /** What each of the rule editor's fields means, in the editor's order, under the field's own label. */
@@ -535,6 +694,7 @@ interface RuleRowProps {
   rule: FolderRule
   number: number
   presets: readonly Preset[]
+  fileTypes: readonly FileType[]
   /** The rule's folder as it will be used, if it picks one. */
   folder: string | null
   /** While another rule is edited or the list is saving. */
@@ -564,6 +724,7 @@ function RuleRow({
   rule,
   number,
   presets,
+  fileTypes,
   folder,
   disabled,
   canMoveUp,
@@ -581,7 +742,6 @@ function RuleRow({
   onDelete,
 }: RuleRowProps) {
   const isCatchAll = rule.id === CATCH_ALL_RULE_ID
-  const fileTypes = useFileTypes()
   const sentence = isCatchAll
     ? text.sentence.everythingElse
     : rule.manual

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.123 · 2026-12-13
+
+### Added
+
+- **Rules Search, Source Filter Chips, and Torrent Rules Quick Access (TSUN-049)**: added a live **Search Rules** box (matching names, rule numbers, folders, file names, presets, conditions, and kind/source labels) and **All** / **Torrents** / **Browser** / **Manual** filter chips with dynamic counts to **Rules** while preserving true rule numbers and locking drag/arrow reordering during filtering (plus automatic filter clearing when jumping to a tested rule from **Test a Link**), and added a **Torrent Rules** quick-access button in the **Torrents** header that opens **Rules** pre-filtered to **Torrents**.
+
 ## 0.2.122 · 2026-12-13
 
 ### Added

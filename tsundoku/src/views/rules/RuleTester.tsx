@@ -38,7 +38,7 @@ type Trial =
  * one too, and stays picked for the next link tested. Nothing is downloaded, and the answers follow the rules as
  * they're edited.
  */
-export function RuleTester() {
+export function RuleTester({ onRevealRule }: { onRevealRule?: (ruleNumber: number) => void }) {
   const [link, setLink] = useState("")
   const [trial, setTrial] = useState<Trial>({ stage: "idle" })
   // A rule applied by hand to the link tested, as Pending and the preview card can.
@@ -84,7 +84,12 @@ export function RuleTester() {
         (trial.preview.kind === "listing" ? (
           <StatusMessage tone="neutral" message={text.listing} />
         ) : (
-          <TrialOutcome video={trial.preview.video} ruleId={ruleId} onChooseRule={setRuleId} />
+          <TrialOutcome
+            video={trial.preview.video}
+            ruleId={ruleId}
+            onChooseRule={setRuleId}
+            onRevealRule={onRevealRule}
+          />
         ))}
     </Card>
   )
@@ -95,11 +100,12 @@ interface TrialOutcomeProps {
   /** The rule applied to it by hand, if any. */
   ruleId: string | null
   onChooseRule: (ruleId: string | null) => void
+  onRevealRule?: (ruleNumber: number) => void
 }
 
 /** What the rules decide for a read video: its folder, its preset, Download Right Away and unpacking, each with its
  * rule, the one applied by hand first (Download Right Away is decided before one can be). */
-function TrialOutcome({ video, ruleId, onChooseRule }: TrialOutcomeProps) {
+function TrialOutcome({ video, ruleId, onChooseRule, onRevealRule }: TrialOutcomeProps) {
   const { navigate } = useAppActions()
   const { data: presets } = usePresets()
   const hasPreset = !video.post && !video.files
@@ -119,6 +125,7 @@ function TrialOutcome({ video, ruleId, onChooseRule }: TrialOutcomeProps) {
       onClick={() => {
         const row = document.getElementById(`rule-${rule}`)
         if (row) scrollWithin(row, "center", "smooth")
+        else onRevealRule?.(rule)
       }}
     >
       {strings.preview.destinationFrom(text.byRule(ruleLabel(rule)))}

@@ -5,6 +5,7 @@ import {
   Download,
   Files,
   FolderSearch,
+  FolderTree,
   ListChecks,
   Loader2,
   Magnet,
@@ -38,6 +39,7 @@ import type { TorrentLayout } from "../bindings/TorrentLayout"
 import type { ButtonVariant } from "../components/Button"
 import { Card } from "../components/Card"
 import { ContextMenu } from "../components/ContextMenu"
+import { Button } from "../components/Button"
 import { chaptersOf, groupSortedNested, sortedBy } from "../arrange"
 import { useFilterChapters } from "../chapters"
 import { ArrangeControls, GroupedList } from "../components/ArrangedList"
@@ -72,6 +74,7 @@ import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, describeTorrentError, type ErrorDescription } from "../errors"
 import { formatDay, joinDetails } from "../format"
 import { useNowEverySecond } from "../holds"
+import { useAppActions } from "../navigation"
 import { useAddingOptions, useRuleGroupOf, useTorrentArrangement, useTorrents } from "../queries"
 import { useTorrentProgress, useTorrentsComputed } from "../queueEvents"
 import { onAControl } from "../queueItems"
@@ -126,6 +129,7 @@ let keptFilter: TorrentFilter = "all"
  * full page or as a card over the list (Settings → Adding Links' Pick in Full Page, as for a listing).
  */
 export function TorrentsView() {
+  const { showRules } = useAppActions()
   const { data: torrents = [] } = useTorrents()
   const [filter, setFilter] = useState<TorrentFilter>(keptFilter)
   useEffect(() => {
@@ -183,6 +187,12 @@ export function TorrentsView() {
       title={strings.nav.torrents}
       scrollRef={scrollRef}
       onScroll={markShown}
+      actions={
+        <Button size="sm" variant="ghost" onClick={() => showRules("torrents")}>
+          <FolderTree size={14} aria-hidden />
+          {strings.torrents.torrentRules}
+        </Button>
+      }
       top={
         filesShown && (
           <TorrentFilesPicker
