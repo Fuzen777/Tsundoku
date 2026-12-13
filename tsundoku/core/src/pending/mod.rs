@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use self::store::PendingStore;
-use crate::browser::SentHeader;
+use crate::browser::{BrowserStream, SentHeader, SentLinkOutcome};
 use crate::cancel::CancelToken;
 use crate::change_notices::{self, ChangeNotices};
 use crate::creator_pictures::Creator;
@@ -622,6 +622,100 @@ impl PendingLinks {
         };
         self.notify();
         Ok(id)
+    }
+
+    /// Adds a browser-detected video stream (`Try This Video` / `Send Media` on `blob:` `<video>`) to Pending as
+    /// `Ready` (`StartWhenRead::No`), keeping captured request headers in memory only. Deduplicates against existing
+    /// Pending entries by matching video identity or URL while refreshing headers.
+    pub fn add_browser_stream(
+        &self,
+        stream: BrowserStream,
+        browser: Option<String>,
+    ) -> Result<SentLinkOutcome, DownloadError> {
+        let lower = stream.url.trim().to_ascii_lowercase();
+        if !lower.starts_with("http://") && !lower.starts_with("https://") {
+            return Ok(SentLinkOutcome::Nothing);
+        }
+        let (video, mut direct_file) = crate::downloads::video_for_stream(&stream);
+        if let Some(file) = &mut direct_file {
+            file.browser = browser;
+        }
+        let mut outcome = SentLinkOutcome::Pending;
+        {
+            let mut state = lock(&self.state);
+            let Contents {
+                entries,
+                direct_headers,
+                ..
+            } = &mut *state;
+            if let Some(entry) = entries.iter_mut().find(|entry| {
+                entry
+                    .fetched
+                    .as_ref()
+                    .is_some_and(|known| same_video(&known.video, &video))
+                    || entry.link == stream.url
+            }) {
+                entry.link = stream.url.clone();
+                entry.state = PendingState::Ready;
+                entry.fetched = Some(Fetched {
+                    video,
+                    missing_js_runtime: false,
+                });
+                entry.error = None;
+                entry.direct = direct_file;
+                self.store.update(entry)?;
+                let id = entry.id;
+                if stream.headers.is_empty() {
+                    direct_headers.remove(&id);
+                } else {
+                    direct_headers.insert(id, stream.headers);
+                }
+                debug_log::write(
+                    Area::Pending,
+                    format_args!(
+                        "#{} {} browser video stream already in Pending (updated)",
+                        id, entry.link
+                    ),
+                );
+                outcome = SentLinkOutcome::AlreadyHere;
+            } else {
+                let mut entry = Entry {
+                    id: 0,
+                    link: stream.url.clone(),
+                    state: PendingState::Ready,
+                    fetched: Some(Fetched {
+                        video,
+                        missing_js_runtime: false,
+                    }),
+                    error: None,
+                    preset_id: None,
+                    folder: None,
+                    rule_id: None,
+                    start_when_read: StartWhenRead::No,
+                    added_at: seconds_since_epoch(),
+                    origin: LinkOrigin::Added,
+                    password: None,
+                    creator: None,
+                    custom_name: None,
+                    direct: direct_file,
+                };
+                entry.id = self.store.insert(&entry)?;
+                let id = entry.id;
+                if !stream.headers.is_empty() {
+                    direct_headers.insert(id, stream.headers);
+                }
+                debug_log::write(
+                    Area::Pending,
+                    format_args!(
+                        "#{} {} browser video stream added to Pending",
+                        id, entry.link
+                    ),
+                );
+                entries.push(entry);
+            }
+        }
+        self.notify();
+        Ok(outcome)
     }
 
     /// Adds a link pasted or dropped in the window that lists several items (its address says so, or the preview card
@@ -1501,7 +1595,7 @@ impl PendingLinks {
                 .ok()
                 .flatten()
                 .is_some_and(|last| last.preset == preset.name);
-            self.queue.add_in_with_name(
+            self.queue.add_in_with_name_and_headers(
                 video,
                 &preset.id,
                 overwrite,
@@ -1509,6 +1603,7 @@ impl PendingLinks {
                 rule_id,
                 password,
                 custom_name,
+                headers,
             )
         };
         match added {

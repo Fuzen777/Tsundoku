@@ -4,4 +4,4 @@
  * Details kept on a direct HTTP file `VideoInfo` so Rules and Downloads tell browser hand-offs apart from pasted
  * file hosts, match `Page`, and avoid treating unknown-size browser downloads as 0 B.
  */
-export type DirectDetails = { fromBrowser: boolean, page?: string, sizeUnknown: boolean, };
+export type DirectDetails = { fromBrowser: boolean, page?: string, sizeUnknown: boolean, storeId?: string, };

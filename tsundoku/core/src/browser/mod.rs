@@ -27,7 +27,7 @@ pub use self::bridge::{
 };
 pub use self::look::{HOLD, LeftReason, Look, LookAnswer, REDIRECT_HOLD, client, look};
 pub(crate) use self::offer::host_of;
-pub use self::offer::{Offer, OfferVia, SentHeader};
+pub use self::offer::{BrowserStream, Offer, OfferVia, SentHeader, StreamKind};
 #[cfg(windows)]
 pub use self::pipe::pipe_name;
 pub use self::registration::{EXTENSION_ID, HelperRegistration, host_name, inspect, register};

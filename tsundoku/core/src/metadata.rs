@@ -105,6 +105,9 @@ pub struct DirectDetails {
     pub page: Option<String>,
     #[serde(default)]
     pub size_unknown: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub store_id: Option<String>,
 }
 
 /// A Fanbox post's plan.

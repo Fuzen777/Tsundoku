@@ -28,6 +28,15 @@ pub struct SentHeader {
     pub value: String,
 }
 
+impl fmt::Debug for SentHeader {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SentHeader")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A download the browser offers. Its `Debug` names only its ID, where it was caught and its site.
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -123,6 +132,68 @@ impl fmt::Debug for Offer {
     }
 }
 
+/// What kind of video stream or media file the browser extension detected on a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StreamKind {
+    Hls,
+    Dash,
+    Progressive,
+}
+
+/// A video stream detected on a browser page and sent to Pending via `sendStream` (`Try This Video` / `Send Media`).
+/// Request headers (`Referer`, `Origin`, `User-Agent`, `Cookie`, `Authorization`) stay in memory only.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserStream {
+    pub url: String,
+    pub kind: StreamKind,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub mime: String,
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub resolution: Option<String>,
+    #[serde(default)]
+    pub page_url: Option<String>,
+    #[serde(default)]
+    pub page_title: Option<String>,
+    #[serde(default)]
+    pub store_id: Option<String>,
+    #[serde(default)]
+    pub headers: Vec<SentHeader>,
+}
+
+impl BrowserStream {
+    /// The site it comes from as the user sees it: the page's host, else the stream's, without "www.".
+    pub fn site(&self) -> String {
+        self.page_url
+            .as_deref()
+            .and_then(host_of)
+            .or_else(|| host_of(&self.url))
+            .unwrap_or_default()
+    }
+
+    /// The host serving the stream playlist or file.
+    pub fn stream_site(&self) -> String {
+        host_of(&self.url).unwrap_or_default()
+    }
+}
+
+impl fmt::Debug for BrowserStream {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("BrowserStream")
+            .field("kind", &self.kind)
+            .field("site", &self.stream_site())
+            .field("resolution", &self.resolution)
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A web address's host, without "www.".
 pub(crate) fn host_of(address: &str) -> Option<String> {
     let url = Url::parse(address).ok()?;
@@ -163,5 +234,29 @@ mod tests {
         assert_eq!(started.site(), "example.org", "the file's site");
         assert!(!started.redirected());
         assert_eq!(started.size, None);
+    }
+
+    #[test]
+    fn reads_browser_stream_without_leaking_headers_in_debug() {
+        let stream: BrowserStream = serde_json::from_str(
+            r#"{
+                "url":"https://cdn.example.com/hls/master.m3u8?token=secret",
+                "kind":"hls",
+                "name":"master.m3u8",
+                "mime":"application/vnd.apple.mpegurl",
+                "size":null,
+                "resolution":"1080p",
+                "pageUrl":"https://www.vod.example.org/watch/42",
+                "pageTitle":"Episode 1",
+                "storeId":"firefox-container-1",
+                "headers":[{"name":"Cookie","value":"session=secret"}]
+            }"#,
+        )
+        .expect("a stream");
+        assert_eq!(stream.kind, StreamKind::Hls);
+        assert_eq!(stream.site(), "vod.example.org");
+        assert_eq!(stream.stream_site(), "cdn.example.com");
+        let debug = format!("{stream:?}");
+        assert!(!debug.contains("secret"), "{debug}");
     }
 }

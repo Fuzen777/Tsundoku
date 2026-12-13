@@ -8,7 +8,14 @@
 // with the browser, and Tsundoku adopts finished files (moving by Rules, unpacking, recording in History) except
 // manual Save As folders, POST forms, and private windows.
 
-import { BADGE_COLORS, adoptedToast, downloadToast, magnetToast, sendLinkToast } from './confirmations.js'
+import {
+  BADGE_COLORS,
+  adoptedToast,
+  downloadToast,
+  magnetToast,
+  sendLinkToast,
+  streamToast,
+} from './confirmations.js'
 import {
   CHECK_CHUNK_SIZE,
   RESTYLE_STORAGE_KEYS,
@@ -18,6 +25,17 @@ import {
   normalizeRestyleSettings,
   shouldScanUrl,
 } from './restyle.js'
+import {
+  MAX_MANIFEST_INSPECT_BYTES,
+  classifyStreamResponse,
+  filterStreamHeaders,
+  inspectDashManifest,
+  inspectHlsManifest,
+  isSuppressedPageHost,
+  normalizeStreamKey,
+  pickBestStreamForContext,
+  upsertTabStream,
+} from './streams.js'
 
 /** The helper's name: the app's identifier (Tsundoku writes the one of the copy that packs this file in its place). */
 export const HOST = 'io.github.fuzen777.tsundoku'
@@ -60,6 +78,7 @@ let enabled = null
 let take = null
 let hold = null
 let confirmInPage = null
+let detectStreams = null
 let badgeTimer = null
 let port = null
 /** Tsundoku's greeting: its version, the shipped extension version, and whether Take is enabled. */
@@ -73,11 +92,16 @@ const NO_APP_COOLDOWN_MS = 10_000
 let greeting = null
 let nextId = 1
 let nextOffer = 1
+let nextStreamId = 1
 let records = []
 /** Questions to the helper waiting for their answers, by ID. */
 const waiting = new Map()
 /** What the browser sent for each request still under way, by request ID. In memory only. */
 const sent = new Map()
+/** Headers/store/page captured for stream detection (`xmlhttprequest`, `media`, etc.), by request ID. */
+const streamSent = new Map()
+/** Detected video streams per tab: `{ pageUrl, pageTitle, streams, revealSuppressed }`. */
+const tabStreams = new Map()
 /** The same by address, for a download offered once the browser has started it. In memory only, two minutes. */
 const sentByAddress = new Map()
 /** Offers caught at their headers recently (`url -> { id, at }`), so `downloads.onCreated` for the same navigation isn't offered twice. */
@@ -164,9 +188,23 @@ async function shouldConfirmInPage() {
   return confirmInPage
 }
 
+async function shouldDetectStreams() {
+  if (detectStreams === null) {
+    const stored = await browser.storage.local.get('detectStreams')
+    detectStreams ??= stored.detectStreams !== false
+  }
+  return detectStreams
+}
+
+void shouldDetectStreams()
+
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.enabled && typeof changes.enabled.newValue === 'boolean') {
     enabled = changes.enabled.newValue
+    if (!enabled) {
+      tabStreams.clear()
+      void refreshActiveStreamBadge()
+    }
     if (port) void greet(port)
   }
   if (area === 'local' && changes.lastTake && typeof changes.lastTake.newValue === 'boolean') {
@@ -177,6 +215,11 @@ browser.storage.onChanged.addListener((changes, area) => {
   }
   if (area === 'local' && changes.confirmInPage && typeof changes.confirmInPage.newValue === 'boolean') {
     confirmInPage = changes.confirmInPage.newValue
+  }
+  if (area === 'local' && changes.detectStreams && typeof changes.detectStreams.newValue === 'boolean') {
+    detectStreams = changes.detectStreams.newValue
+    if (!detectStreams) tabStreams.clear()
+    void refreshActiveStreamBadge()
   }
 })
 
@@ -275,6 +318,45 @@ async function notifyBypassed({ url, name, page, mime, size }) {
   }
 }
 
+function tabStreamState(tabId) {
+  if (typeof tabId !== 'number' || tabId < 0) return null
+  return tabStreams.get(tabId) ?? null
+}
+
+function setTabBadge(tabId, text) {
+  if (!browser.action?.setBadgeText || badgeTimer) return
+  if (text) {
+    void browser.action.setBadgeBackgroundColor?.({ color: '#165e83', tabId }).catch(() => null)
+    void browser.action.setBadgeTextColor?.({ color: '#ffffff', tabId }).catch(() => null)
+  }
+  void browser.action.setBadgeText({ text, tabId }).catch(() => null)
+}
+
+function updateTabStreamBadge(tabId, tabUrl) {
+  if (typeof tabId !== 'number' || tabId < 0) return
+  if (enabled === false || detectStreams === false) {
+    setTabBadge(tabId, '')
+    return
+  }
+  const entry = tabStreamState(tabId)
+  if (!entry || entry.streams.length === 0) {
+    setTabBadge(tabId, '')
+    return
+  }
+  const pageUrl = entry.pageUrl || tabUrl || ''
+  const suppressed = isSuppressedPageHost(pageUrl) && !entry.revealSuppressed
+  setTabBadge(tabId, suppressed ? '' : String(entry.streams.length))
+}
+
+async function refreshActiveStreamBadge() {
+  try {
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
+    if (tab && typeof tab.id === 'number') updateTabStreamBadge(tab.id, tab.url)
+  } catch {
+    // Tabs query unavailable.
+  }
+}
+
 function flashBadge(toast) {
   if (!browser.action?.setBadgeText) return
   if (badgeTimer) clearTimeout(badgeTimer)
@@ -284,6 +366,7 @@ function flashBadge(toast) {
   badgeTimer = setTimeout(() => {
     badgeTimer = null
     void browser.action.setBadgeText({ text: '' }).catch(() => null)
+    void refreshActiveStreamBadge()
   }, 2200)
 }
 
@@ -401,6 +484,48 @@ browser.runtime.onInstalled?.addListener(() => {
 })
 browser.contextMenus?.onClicked.addListener((info, tab) => {
   if (tab?.incognito) return
+  if (info.menuItemId === 'tsundoku-send-media') {
+    const tabId = tab?.id ?? -1
+    const srcUrl = info.srcUrl ?? ''
+    const tabState = tabStreamState(tabId)
+    if (!srcUrl || /^blob:/i.test(srcUrl)) {
+      const picked = pickBestStreamForContext(tabState?.streams ?? [], info.frameId)
+      if (!picked) {
+        void notifyConfirmation(tabId, streamToast({ noneDetected: true }))
+        return
+      }
+      if (picked.drmOnly) {
+        void notifyConfirmation(
+          tabId,
+          streamToast({ name: picked.stream.name, drm: true, drmSystem: picked.stream.drmSystem }),
+        )
+        return
+      }
+      void sendStream(picked.stream, tabId).then((reply) =>
+        notifyConfirmation(tabId, streamToast({ name: picked.stream.pageTitle || picked.stream.name, ...reply })),
+      )
+      return
+    }
+    const matchedStream = (tabState?.streams ?? []).find(
+      (candidate) => normalizeStreamKey(candidate.url) === normalizeStreamKey(srcUrl),
+    )
+    if (matchedStream) {
+      if (matchedStream.drm) {
+        void notifyConfirmation(
+          tabId,
+          streamToast({ name: matchedStream.name, drm: true, drmSystem: matchedStream.drmSystem }),
+        )
+        return
+      }
+      void sendStream(matchedStream, tabId).then((reply) =>
+        notifyConfirmation(
+          tabId,
+          streamToast({ name: matchedStream.pageTitle || matchedStream.name, ...reply }),
+        ),
+      )
+      return
+    }
+  }
   const target =
     info.menuItemId === 'tsundoku-send-link'
       ? info.linkUrl
@@ -414,6 +539,72 @@ browser.contextMenus?.onClicked.addListener((info, tab) => {
     return notifyConfirmation(tab?.id ?? -1, sendLinkToast({ name, ...reply }))
   })
 })
+
+/** Sends a detected video stream (manifest or progressive) to Tsundoku Pending with headers, cookies, and page context. */
+async function sendStream(stream, tabId) {
+  if (!stream?.url || !/^https?:/i.test(stream.url)) {
+    return { ok: false, error: "This video stream can't be sent to Tsundoku." }
+  }
+  rememberHost(stream.url)
+  rememberHost(stream.pageUrl)
+
+  const headers = Array.isArray(stream.headers) ? [...stream.headers] : []
+  const hasHeader = (wanted) => headers.some((entry) => entry.name.toLowerCase() === wanted)
+  if (stream.pageUrl && !hasHeader('referer')) {
+    headers.push({ name: 'Referer', value: stream.pageUrl })
+  }
+  if (!hasHeader('cookie')) {
+    try {
+      const query = { url: stream.url }
+      if (stream.storeId) query.storeId = stream.storeId
+      const cookies = await browser.cookies.getAll(query)
+      const pairs = cookies.filter((c) => c.name).map((c) => `${c.name}=${c.value}`)
+      if (pairs.length > 0) headers.push({ name: 'Cookie', value: pairs.join('; ') })
+    } catch {
+      // Proceed without cookie header if unavailable.
+    }
+  }
+
+  let tabTitle = stream.pageTitle ?? ''
+  let tabUrl = stream.pageUrl ?? ''
+  if ((!tabTitle || !tabUrl) && typeof tabId === 'number' && tabId >= 0) {
+    try {
+      const tab = await browser.tabs.get(tabId)
+      if (!tabTitle && tab?.title) tabTitle = tab.title
+      if (!tabUrl && tab?.url) tabUrl = tab.url
+    } catch {
+      // Ignore closed/inaccessible tab.
+    }
+  }
+
+  const payload = {
+    url: stream.url,
+    kind: stream.kind,
+    name: stream.name || lastPart(stream.url),
+    mime: stream.mime || '',
+    size: stream.size ?? null,
+    resolution: stream.resolution ?? null,
+    pageUrl: tabUrl || null,
+    pageTitle: tabTitle || null,
+    storeId: stream.storeId ?? null,
+    headers,
+  }
+  const reply = await ask('sendStream', { stream: payload }, 10_000)
+  const outcome = reply?.outcome ?? null
+  if (outcome === 'torrents' || outcome === 'pending') {
+    record('sent', { name: tabTitle || payload.name, outcome })
+  }
+  const rawError = reply?.error ?? null
+  const error =
+    rawError === 'noApp'
+      ? "Tsundoku isn't running"
+      : rawError ?? (reply ? null : "Tsundoku didn't answer.")
+  return {
+    ok: Boolean(reply && !reply.error),
+    outcome,
+    error,
+  }
+}
 
 function trim(map, most) {
   while (map.size > most) map.delete(map.keys().next().value)
@@ -660,6 +851,200 @@ function forget(details) {
 }
 browser.webRequest.onCompleted.addListener(forget, { urls: ['<all_urls>'], types: [...CAUGHT_FRAMES, 'other'] })
 browser.webRequest.onErrorOccurred.addListener(forget, { urls: ['<all_urls>'], types: [...CAUGHT_FRAMES, 'other'] })
+
+// Video stream detection (HLS / DASH / progressive) -------------------------------------------------------------------
+
+const STREAM_TYPES = ['xmlhttprequest', 'media', 'other', 'object', 'sub_frame', 'main_frame']
+
+function getOrCreateTabEntry(tabId) {
+  let entry = tabStreams.get(tabId)
+  if (!entry) {
+    entry = { pageUrl: '', pageTitle: '', streams: [], revealSuppressed: false }
+    tabStreams.set(tabId, entry)
+    void browser.tabs
+      .get(tabId)
+      .then((tab) => {
+        if (!tab || tab.incognito) return
+        if (!entry.pageUrl && /^https?:/i.test(tab.url ?? '')) entry.pageUrl = tab.url
+        if (!entry.pageTitle && tab.title) entry.pageTitle = tab.title
+        updateTabStreamBadge(tabId, tab.url)
+      })
+      .catch(() => null)
+  }
+  return entry
+}
+
+function recordDetectedStream(tabId, candidate) {
+  const entry = getOrCreateTabEntry(tabId)
+  entry.streams = upsertTabStream(entry.streams, candidate)
+  updateTabStreamBadge(tabId, entry.pageUrl)
+}
+
+function inspectManifestResponse(details, candidate) {
+  if (typeof browser.webRequest.filterResponseData !== 'function') return
+  let filter
+  try {
+    filter = browser.webRequest.filterResponseData(details.requestId)
+  } catch {
+    return
+  }
+  const chunks = []
+  let total = 0
+  const decoder = new TextDecoder()
+
+  filter.ondata = (event) => {
+    try {
+      filter.write(event.data)
+    } catch {
+      // Response stream closed early.
+    }
+    if (total < MAX_MANIFEST_INSPECT_BYTES) {
+      chunks.push(decoder.decode(event.data, { stream: true }))
+      total += event.data.byteLength
+    }
+  }
+  filter.onstop = () => {
+    try {
+      filter.close()
+    } catch {
+      // Already closed.
+    }
+    if (total >= MAX_MANIFEST_INSPECT_BYTES) return
+    const text = chunks.join('') + decoder.decode()
+    const info =
+      candidate.kind === 'hls' ? inspectHlsManifest(text, candidate.url) : inspectDashManifest(text)
+    recordDetectedStream(details.tabId, {
+      ...candidate,
+      resolution: info.resolution ?? candidate.resolution,
+      isMaster: candidate.kind === 'hls' ? info.isMaster : false,
+      variants: info.variants ?? candidate.variants,
+      drm: Boolean(candidate.drm || info.drm),
+      drmSystem: info.drmSystem ?? candidate.drmSystem,
+    })
+  }
+  filter.onerror = () => {
+    try {
+      filter.disconnect()
+    } catch {
+      // Ignore disconnect errors.
+    }
+  }
+}
+
+browser.webRequest.onSendHeaders.addListener(
+  (details) => {
+    if (details.incognito || details.tabId < 0 || enabled === false || detectStreams === false) return
+    const headers = filterStreamHeaders(details.requestHeaders ?? [])
+    streamSent.set(details.requestId, {
+      at: Date.now(),
+      headers,
+      storeId: details.cookieStoreId ?? null,
+      page: details.originUrl ?? details.documentUrl ?? null,
+      frameId: typeof details.frameId === 'number' ? details.frameId : 0,
+    })
+    trim(streamSent, KEPT_REQUESTS)
+  },
+  { urls: ['<all_urls>'], types: STREAM_TYPES },
+  ['requestHeaders'],
+)
+
+function forgetStreamSent(details) {
+  streamSent.delete(details.requestId)
+}
+browser.webRequest.onCompleted.addListener(forgetStreamSent, { urls: ['<all_urls>'], types: STREAM_TYPES })
+browser.webRequest.onErrorOccurred.addListener(forgetStreamSent, { urls: ['<all_urls>'], types: STREAM_TYPES })
+
+const streamHeadersExtra =
+  typeof browser.webRequest.filterResponseData === 'function'
+    ? ['blocking', 'responseHeaders']
+    : ['responseHeaders']
+
+browser.webRequest.onHeadersReceived.addListener(
+  (details) => {
+    if (details.incognito || details.tabId < 0 || enabled === false || detectStreams === false) return {}
+    const classified = classifyStreamResponse({
+      url: details.url,
+      statusCode: details.statusCode,
+      method: details.method,
+      responseHeaders: details.responseHeaders ?? [],
+    })
+    if (!classified) return {}
+
+    const req = streamSent.get(details.requestId)
+    const entry = getOrCreateTabEntry(details.tabId)
+    const pageUrl =
+      entry.pageUrl ||
+      req?.page ||
+      details.originUrl ||
+      details.documentUrl ||
+      null
+    if (!entry.pageUrl && pageUrl && details.type === 'main_frame') entry.pageUrl = pageUrl
+
+    const candidate = {
+      id: `v${nextStreamId++}`,
+      url: details.url,
+      kind: classified.kind,
+      container: classified.container,
+      mime: classified.mime,
+      name: classified.name,
+      size: classified.size,
+      resolution: null,
+      isMaster: false,
+      variants: [],
+      drm: false,
+      drmSystem: null,
+      at: Date.now(),
+      frameId: typeof details.frameId === 'number' ? details.frameId : (req?.frameId ?? 0),
+      storeId: details.cookieStoreId ?? req?.storeId ?? null,
+      pageUrl,
+      pageTitle: entry.pageTitle || null,
+      headers: req?.headers ?? [],
+    }
+    recordDetectedStream(details.tabId, candidate)
+    if (classified.kind === 'hls' || classified.kind === 'dash') {
+      inspectManifestResponse(details, candidate)
+    }
+    return {}
+  },
+  { urls: ['<all_urls>'], types: STREAM_TYPES },
+  streamHeadersExtra,
+)
+
+browser.tabs?.onRemoved.addListener((tabId) => {
+  tabStreams.delete(tabId)
+})
+
+browser.tabs?.onActivated.addListener((activeInfo) => {
+  if (typeof activeInfo?.tabId === 'number') updateTabStreamBadge(activeInfo.tabId)
+})
+
+browser.tabs?.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.url) {
+    const cleanNext = changeInfo.url.split('#')[0]
+    const prev = tabStreams.get(tabId)
+    const cleanPrev = (prev?.pageUrl || '').split('#')[0]
+    if (!prev || (cleanNext && cleanPrev && cleanNext !== cleanPrev)) {
+      tabStreams.set(tabId, {
+        pageUrl: changeInfo.url,
+        pageTitle: tab?.title ?? '',
+        streams: [],
+        revealSuppressed: false,
+      })
+      updateTabStreamBadge(tabId, changeInfo.url)
+    } else if (prev && !prev.pageUrl) {
+      prev.pageUrl = changeInfo.url
+    }
+  }
+  if (typeof changeInfo.title === 'string') {
+    const entry = tabStreams.get(tabId)
+    if (entry) {
+      entry.pageTitle = changeInfo.title
+      for (const stream of entry.streams) {
+        if (!stream.pageTitle) stream.pageTitle = changeInfo.title
+      }
+    }
+  }
+})
 
 // A download at its headers -------------------------------------------------------------------------------------------
 
@@ -1160,6 +1545,44 @@ browser.runtime.onMessage.addListener((message, sender) => {
     recordClickModifier(sender?.tab?.id ?? -1, message)
     return undefined
   }
+  if (message?.type === 'streamDrm') {
+    const tabId = sender?.tab?.id ?? -1
+    const frameId = typeof sender?.frameId === 'number' ? sender.frameId : -1
+    const entry = tabStreamState(tabId)
+    if (entry) {
+      for (const stream of entry.streams) {
+        if (frameId < 0 || stream.frameId === frameId) {
+          stream.drm = true
+          stream.drmSystem ??= 'EME'
+        }
+      }
+      entry.streams = entry.streams.slice()
+      updateTabStreamBadge(tabId, entry.pageUrl)
+    }
+    return undefined
+  }
+  if (message?.type === 'sendStream' && typeof message.streamId === 'string') {
+    return (async () => {
+      let tabId = typeof message.tabId === 'number' && message.tabId >= 0 ? message.tabId : -1
+      if (tabId < 0) {
+        const [tab] = await browser.tabs.query({ active: true, currentWindow: true }).catch(() => [])
+        tabId = tab?.id ?? -1
+      }
+      const entry = tabStreamState(tabId)
+      const stream = entry?.streams.find((candidate) => candidate.id === message.streamId)
+      if (!stream) return { ok: false, error: 'Stream expired — reload the page and try again.' }
+      return sendStream(stream, tabId)
+    })()
+  }
+  if (message?.type === 'revealTabStreams') {
+    const tabId = typeof message.tabId === 'number' ? message.tabId : -1
+    const entry = tabStreamState(tabId)
+    if (entry) {
+      entry.revealSuppressed = true
+      updateTabStreamBadge(tabId, entry.pageUrl)
+    }
+    return Promise.resolve({ ok: true })
+  }
   if (message?.type === 'magnetBypassed' && typeof message.url === 'string') {
     void notifyBypassed({
       url: message.url,
@@ -1215,18 +1638,42 @@ browser.runtime.onMessage.addListener((message, sender) => {
     const taking = await currentTake()
     const holding = await currentHold()
     const confirming = await shouldConfirmInPage()
+    const streamDetecting = await shouldDetectStreams()
     const restyleStored = await browser.storage.local.get(RESTYLE_STORAGE_KEYS)
     const restyleSettings = normalizeRestyleSettings(restyleStored)
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true }).catch(() => [])
+    const tabId = tab?.id ?? -1
     const canSendPage = Boolean(tab && !tab.incognito && /^https?:/i.test(tab.url ?? ''))
     const currentHost = tab && !tab.incognito && /^https?:/i.test(tab.url ?? '') ? normalizeHost(tab.url) : ''
+    const tabEntry = !tab?.incognito ? tabStreamState(tabId) : null
+    const suppressed =
+      on && streamDetecting && isSuppressedPageHost(tab?.url || currentHost) && !tabEntry?.revealSuppressed
+    const rawStreams = tabEntry?.streams ?? []
+    const shownStreams =
+      on && streamDetecting && canSendPage && !suppressed
+        ? rawStreams.map(({ id, kind, container, name, size, resolution, drm, drmSystem }) => ({
+            id,
+            kind,
+            container,
+            name,
+            size,
+            resolution,
+            drm,
+            drmSystem,
+          }))
+        : []
     return {
       enabled: on,
       take: taking,
       hold: holding,
       confirmInPage: confirming,
+      detectStreams: streamDetecting,
+      tabId,
       canSendPage,
       currentHost,
+      streamsSuppressed: suppressed,
+      streamsSuppressedCount: suppressed ? rawStreams.length : 0,
+      streams: shownStreams,
       restyleEnabled: restyleSettings.enabled,
       restylePausedSites: restyleSettings.pausedSites,
       app: reached,

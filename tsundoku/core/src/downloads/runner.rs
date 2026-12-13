@@ -2,6 +2,7 @@
 //! (`post_runner`), its progress read as it goes and its output kept in the item's log. A trait, so the queue's
 //! tests can use a runner that doesn't download.
 
+use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -9,9 +10,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
-use super::direct_runner::{self, DirectJob};
+use std::sync::Arc;
+
+use super::direct_runner::{self, BrowserCookies, DirectJob};
 use super::unpacking::{self, DownloadedFiles, UnpackJob};
 use super::{DownloadError, DownloadProgress, DownloadStage, file_runner, post_runner, progress};
+use crate::browser::SentHeader;
 use crate::cancel::CancelToken;
 use crate::hosts::check::BrowserCheck;
 use crate::metadata::{FileContents, PreviewError, classify_failure};
@@ -26,7 +30,7 @@ use crate::tools::{ToolCacheFolder, ToolError, start_error};
 pub(super) const KEPT_ERROR_LINES: usize = 50;
 
 /// Everything one run of a download needs.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct JobSpec {
     pub id: i64,
     pub url: String,
@@ -77,6 +81,29 @@ pub struct JobSpec {
     pub unpack_only: Option<DownloadedFiles>,
     /// The password that opens the link, given beside it to the file host's reader or to yt-dlp, when it needs one.
     pub password: Option<Password>,
+    /// Extra headers captured from a browser-detected video stream (in memory only, redacted in logs).
+    pub stream_headers: Vec<SentHeader>,
+    /// Container `cookieStoreId` used with `browser_cookies` to refresh cookies when starting a browser stream.
+    pub stream_store_id: Option<String>,
+    /// Referring page URL captured for a browser-detected video stream (fallback `Referer` header).
+    pub stream_referer: Option<String>,
+    /// Clean title stem from the browser tab when naming a detected HLS/DASH stream.
+    pub stream_title: Option<String>,
+    /// Live bridge to fetch fresh container cookies before launching yt-dlp on a browser stream.
+    pub browser_cookies: Option<Arc<dyn BrowserCookies>>,
+}
+
+impl fmt::Debug for JobSpec {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("JobSpec")
+            .field("id", &self.id)
+            .field("url", &self.url)
+            .field("folder", &self.folder)
+            .field("has_stream_headers", &!self.stream_headers.is_empty())
+            .field("stream_title", &self.stream_title)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What downloading a post takes beyond a video's needs.
@@ -222,7 +249,8 @@ fn run_yt_dlp(
     }
     let result_file = job.temp_folder.join("tsundoku-result.json");
     let _ = fs::remove_file(&result_file);
-    let args = match arguments(job, &result_file) {
+    let resolved_headers = resolve_stream_headers(job);
+    let args = match arguments_with_headers(job, &result_file, &resolved_headers) {
         Ok(args) => args,
         Err(error) => return JobOutcome::Failed(DownloadError::Preset { error }),
     };
@@ -239,7 +267,7 @@ fn run_yt_dlp(
         &format!(
             "=== {} yt-dlp {}",
             seconds_since_epoch(),
-            passwords::hidden_in_arguments(&args)
+            redact_log_arguments(&args)
         ),
     );
     on_progress(DownloadProgress::at(DownloadStage::Starting));
@@ -281,7 +309,100 @@ fn run_yt_dlp(
 }
 
 /// yt-dlp's arguments for a download: Tsundoku's own (progress, paths, tools), then the preset's, then the link.
+#[cfg(test)]
 pub(crate) fn arguments(job: &JobSpec, result_file: &Path) -> Result<Vec<String>, PresetError> {
+    let headers = resolve_stream_headers(job);
+    arguments_with_headers(job, result_file, &headers)
+}
+
+fn sanitize_header_value(raw: &str) -> String {
+    raw.chars()
+        .filter(|ch| *ch != '\r' && *ch != '\n' && *ch != '\0')
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// Resolves browser-stream request headers and refreshes `Cookie` via the live browser bridge when connected.
+fn resolve_stream_headers(job: &JobSpec) -> Vec<SentHeader> {
+    let mut headers: Vec<SentHeader> = Vec::new();
+    for entry in &job.stream_headers {
+        let name = entry.name.trim();
+        let value = sanitize_header_value(&entry.value);
+        if name.is_empty() || value.is_empty() {
+            continue;
+        }
+        if let Some(existing) = headers
+            .iter_mut()
+            .find(|h| h.name.eq_ignore_ascii_case(name))
+        {
+            existing.value = value;
+        } else {
+            headers.push(SentHeader {
+                name: name.to_owned(),
+                value,
+            });
+        }
+    }
+    if let Some(referer) = job.stream_referer.as_deref().map(str::trim)
+        && !referer.is_empty()
+        && !headers
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("referer"))
+    {
+        headers.push(SentHeader {
+            name: "Referer".to_owned(),
+            value: sanitize_header_value(referer),
+        });
+    }
+    if let Some(cookies_bridge) = &job.browser_cookies
+        && let Some(fresh) = cookies_bridge.cookies_for(&job.url, job.stream_store_id.as_deref())
+    {
+        let fresh = sanitize_header_value(&fresh);
+        if !fresh.is_empty() {
+            if let Some(existing) = headers
+                .iter_mut()
+                .find(|h| h.name.eq_ignore_ascii_case("cookie"))
+            {
+                existing.value = fresh;
+            } else {
+                headers.push(SentHeader {
+                    name: "Cookie".to_owned(),
+                    value: fresh,
+                });
+            }
+        }
+    }
+    headers
+}
+
+/// Formats arguments for logs, redacting `--password` and sensitive `--add-header` values (`Cookie`, `Authorization`).
+fn redact_log_arguments(args: &[String]) -> String {
+    let mut sanitized = Vec::with_capacity(args.len());
+    let mut redact_next_header = false;
+    for arg in args {
+        if redact_next_header {
+            redact_next_header = false;
+            if let Some((name, _)) = arg.split_once(':') {
+                let lower = name.trim().to_ascii_lowercase();
+                if lower == "cookie" || lower == "authorization" {
+                    sanitized.push(format!("{}: [redacted]", name.trim()));
+                    continue;
+                }
+            }
+        } else if arg == "--add-header" {
+            redact_next_header = true;
+        }
+        sanitized.push(arg.clone());
+    }
+    passwords::hidden_in_arguments(&sanitized)
+}
+
+fn arguments_with_headers(
+    job: &JobSpec,
+    result_file: &Path,
+    stream_headers: &[SentHeader],
+) -> Result<Vec<String>, PresetError> {
     let preset = job.preset.as_ref().ok_or(PresetError::NotFound)?;
     let [download_template, postprocess_template] = progress::templates();
     let mut args: Vec<String> = [
@@ -323,8 +444,17 @@ pub(crate) fn arguments(job: &JobSpec, result_file: &Path) -> Result<Vec<String>
         ]),
         None => args.push("--no-js-runtimes".to_owned()),
     }
-    if let Some(cookies) = &job.cookies {
+    let has_cookie_header = stream_headers
+        .iter()
+        .any(|header| header.name.eq_ignore_ascii_case("cookie"));
+    if !has_cookie_header && let Some(cookies) = &job.cookies {
         args.extend(["--cookies-from-browser".to_owned(), cookies.clone()]);
+    }
+    for header in stream_headers {
+        args.extend([
+            "--add-header".to_owned(),
+            format!("{}: {}", header.name, header.value),
+        ]);
     }
     args.extend(
         crate::patreon::yt_dlp_args(&job.url)
@@ -344,14 +474,14 @@ pub(crate) fn arguments(job: &JobSpec, result_file: &Path) -> Result<Vec<String>
         ]);
     }
     args.extend(preset.to_args()?);
-    if let Some(custom_name) = &job.custom_name
-        && job.post.is_none()
+    if job.post.is_none()
         && job.direct.is_none()
         && job.files.is_none()
+        && let Some(name) = job.custom_name.as_deref().or(job.stream_title.as_deref())
     {
         args.extend([
             "-o".to_owned(),
-            format!("{}.%(ext)s", custom_name.replace('%', "%%")),
+            format!("{}.%(ext)s", name.replace('%', "%%")),
         ]);
     }
     // After "--", the link can't be taken for an option.
@@ -472,6 +602,11 @@ mod tests {
             unpack: None,
             unpack_only: None,
             password: None,
+            stream_headers: Vec::new(),
+            stream_store_id: None,
+            stream_referer: None,
+            stream_title: None,
+            browser_cookies: None,
         }
     }
 
@@ -655,6 +790,68 @@ mod tests {
         assert_eq!(
             read_result(&folder.path().join("missing.json")),
             JobOutcome::Failed(DownloadError::NoFile)
+        );
+    }
+
+    #[test]
+    fn browser_stream_forwards_headers_refreshes_cookies_and_redacts_logs() {
+        struct StubCookies;
+        impl BrowserCookies for StubCookies {
+            fn cookies_for(&self, _url: &str, store_id: Option<&str>) -> Option<String> {
+                assert_eq!(store_id, Some("firefox-container-2"));
+                Some("session=fresh_cookie".to_owned())
+            }
+        }
+
+        let mut spec = job("best-video", false);
+        spec.url = "https://cdn.example.com/v1/master.m3u8".to_owned();
+        spec.cookies = Some("firefox:profile".to_owned());
+        spec.stream_store_id = Some("firefox-container-2".to_owned());
+        spec.stream_referer = Some("https://vod.example.org/watch/1".to_owned());
+        spec.stream_title = Some("Great Video 100%".to_owned());
+        spec.stream_headers = vec![
+            SentHeader {
+                name: "User-Agent".to_owned(),
+                value: "Mozilla/5.0".to_owned(),
+            },
+            SentHeader {
+                name: "Authorization".to_owned(),
+                value: "Bearer top_secret".to_owned(),
+            },
+            SentHeader {
+                name: "Cookie".to_owned(),
+                value: "session=stale".to_owned(),
+            },
+        ];
+        spec.browser_cookies = Some(Arc::new(StubCookies));
+
+        let args = arguments(&spec, Path::new(r"C:\tmp\result.json")).unwrap();
+        assert!(!args.iter().any(|arg| arg == "--cookies-from-browser"));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--add-header", "Referer: https://vod.example.org/watch/1"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--add-header", "Cookie: session=fresh_cookie"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--add-header", "Authorization: Bearer top_secret"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-o", "Great Video 100%%.%(ext)s"])
+        );
+
+        let logged = redact_log_arguments(&args);
+        assert!(!logged.contains("fresh_cookie"), "{logged}");
+        assert!(!logged.contains("top_secret"), "{logged}");
+        assert!(logged.contains("Cookie: [redacted]"), "{logged}");
+        assert!(logged.contains("Authorization: [redacted]"), "{logged}");
+        assert!(
+            logged.contains("Referer: https://vod.example.org/watch/1"),
+            "{logged}"
         );
     }
 }

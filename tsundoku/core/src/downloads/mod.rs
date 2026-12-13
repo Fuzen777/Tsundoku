@@ -39,7 +39,7 @@ pub use self::runner::{JobOutcome, JobRunner, JobSpec, PostJob, ToolRunner};
 use self::store::QueueStore;
 pub use self::unpacking::{DownloadedFiles, OpenedWith, UnpackJob};
 pub use self::window_offer::{JobOffer, OFFER_WAIT, WindowAnswer, WindowOffer, WindowReply};
-use crate::browser::SentHeader;
+use crate::browser::{BrowserStream, SentHeader, StreamKind};
 use crate::browsers;
 use crate::cancel::CancelToken;
 use crate::database::Database;
@@ -655,6 +655,35 @@ impl DownloadQueue {
         password: Option<Password>,
         custom_name: Option<String>,
     ) -> Result<QueueItem, DownloadError> {
+        self.add_in_with_name_and_headers(
+            video,
+            preset_id,
+            overwrite,
+            folder,
+            rule_id,
+            password,
+            custom_name,
+            Vec::new(),
+        )
+    }
+
+    /// `add_in_with_name` keeping in-memory request headers (`Cookie`, `Referer`, …) for browser-detected HLS/DASH
+    /// streams so yt-dlp receives them without persisting secrets to SQLite.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "add_in_with_name choices plus in-memory browser stream headers"
+    )]
+    pub fn add_in_with_name_and_headers(
+        &self,
+        video: VideoInfo,
+        preset_id: &str,
+        overwrite: bool,
+        folder: Option<String>,
+        rule_id: Option<String>,
+        password: Option<Password>,
+        custom_name: Option<String>,
+        headers: Vec<SentHeader>,
+    ) -> Result<QueueItem, DownloadError> {
         let item = self.insert_video(
             video,
             preset_id,
@@ -667,6 +696,16 @@ impl DownloadQueue {
                 custom_name,
             },
         )?;
+        if !headers.is_empty() {
+            lock(&self.direct_runtime).insert(
+                item.id,
+                DirectRuntime {
+                    headers,
+                    opened: None,
+                    opened_total: None,
+                },
+            );
+        }
         self.schedule();
         Ok(item)
     }
@@ -2145,6 +2184,65 @@ impl DownloadQueue {
                 .clone()
                 .filter(|files| files.archives.iter().all(|archive| archive.exists())),
             password: item.password.clone(),
+            stream_headers: if item.direct.is_none()
+                && item
+                    .video
+                    .direct
+                    .as_ref()
+                    .is_some_and(|direct| direct.from_browser)
+            {
+                lock(&self.direct_runtime)
+                    .get(&item.id)
+                    .map(|entry| entry.headers.clone())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            },
+            stream_store_id: if item.direct.is_none() {
+                item.video
+                    .direct
+                    .as_ref()
+                    .and_then(|direct| direct.store_id.clone())
+            } else {
+                None
+            },
+            stream_referer: if item.direct.is_none()
+                && item
+                    .video
+                    .direct
+                    .as_ref()
+                    .is_some_and(|direct| direct.from_browser)
+            {
+                item.video
+                    .direct
+                    .as_ref()
+                    .and_then(|direct| direct.page.clone())
+            } else {
+                None
+            },
+            stream_title: if item.direct.is_none()
+                && item
+                    .video
+                    .direct
+                    .as_ref()
+                    .is_some_and(|direct| direct.from_browser)
+            {
+                let safe = crate::hosts::safe_name(&item.video.title);
+                (!safe.is_empty()).then_some(safe)
+            } else {
+                None
+            },
+            browser_cookies: if item.direct.is_none()
+                && item
+                    .video
+                    .direct
+                    .as_ref()
+                    .is_some_and(|direct| direct.from_browser)
+            {
+                lock(&self.browser_cookies).as_ref().and_then(Weak::upgrade)
+            } else {
+                None
+            },
         }
     }
 
@@ -2767,7 +2865,132 @@ pub fn video_for_direct(offer: &crate::browser::Offer, size: Option<u64>) -> Vid
             from_browser: true,
             page: offer.page.clone(),
             size_unknown: size.is_none(),
+            store_id: offer.store_id.clone(),
         }),
+    }
+}
+
+/// Converts a video stream detected by the browser extension into a `VideoInfo` (and optional `DirectFile` for
+/// progressive MP4/WebM/MKV streams; HLS and DASH leave `DirectFile` as `None` so `yt-dlp` muxes them).
+pub fn video_for_stream(stream: &BrowserStream) -> (VideoInfo, Option<DirectFile>) {
+    let site = {
+        let host = stream.site();
+        if host.is_empty() {
+            "direct".to_owned()
+        } else {
+            host
+        }
+    };
+    let raw_title = stream
+        .page_title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let trimmed = stream.name.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        })
+        .unwrap_or("Video");
+    let title = crate::hosts::safe_name(raw_title);
+    let video_id = match stream
+        .page_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(page) => {
+            let mut hasher = Sha256::new();
+            hasher.update(canonical_url(page).as_bytes());
+            hasher.update([0]);
+            hasher.update(canonical_url(&stream.url).as_bytes());
+            hasher
+                .finalize()
+                .iter()
+                .take(8)
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        }
+        None => direct_video_id(&stream.url, &title),
+    };
+    let best_height = stream
+        .resolution
+        .as_deref()
+        .and_then(|res| res.trim().trim_end_matches(['p', 'P']).parse::<u32>().ok())
+        .filter(|height| *height > 0);
+    let is_progressive = stream.kind == StreamKind::Progressive;
+    let direct_file = if is_progressive {
+        let file_name = progressive_stream_file_name(&title, &stream.name, &stream.mime);
+        Some(DirectFile {
+            download_url: stream.url.clone(),
+            file_name,
+            expected_size: stream.size,
+            browser: None,
+            store_id: stream.store_id.clone(),
+        })
+    } else {
+        None
+    };
+    let video = VideoInfo {
+        site: site.clone(),
+        site_name: site,
+        video_id,
+        url: stream.url.clone(),
+        title,
+        uploader: None,
+        account: None,
+        duration_seconds: None,
+        upload_date: None,
+        thumbnail_url: None,
+        best_height,
+        post: None,
+        files: is_progressive.then_some(crate::metadata::FileContents {
+            count: 1,
+            bytes: stream.size.unwrap_or(0),
+        }),
+        post_files: Vec::new(),
+        shared_files: Vec::new(),
+        playlist: None,
+        tags: Vec::new(),
+        pixiv: None,
+        fanbox: None,
+        links: Vec::new(),
+        trackers: Vec::new(),
+        direct: Some(DirectDetails {
+            from_browser: true,
+            page: stream.page_url.clone(),
+            size_unknown: stream.size.is_none(),
+            store_id: stream.store_id.clone(),
+        }),
+    };
+    (video, direct_file)
+}
+
+fn progressive_stream_file_name(title: &str, stream_name: &str, mime: &str) -> String {
+    let ext_from_name = stream_name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .filter(|ext| matches!(ext.as_str(), "mp4" | "m4v" | "webm" | "mkv" | "mov" | "ogv"));
+    let ext = ext_from_name.unwrap_or_else(|| {
+        let mime_base = mime.split(';').next().unwrap_or("").trim();
+        if mime_base.eq_ignore_ascii_case("video/webm") {
+            "webm".to_owned()
+        } else if mime_base.eq_ignore_ascii_case("video/x-matroska") {
+            "mkv".to_owned()
+        } else if mime_base.eq_ignore_ascii_case("video/quicktime") {
+            "mov".to_owned()
+        } else if mime_base.eq_ignore_ascii_case("video/ogg") {
+            "ogv".to_owned()
+        } else {
+            "mp4".to_owned()
+        }
+    });
+    let already_has_video_ext = title
+        .rsplit_once('.')
+        .is_some_and(|(_, existing)| existing.eq_ignore_ascii_case(&ext));
+    if already_has_video_ext {
+        title.to_owned()
+    } else {
+        format!("{title}.{ext}")
     }
 }
 

@@ -4072,6 +4072,7 @@ fn pasted_direct_file_adds_as_direct_download() {
         from_browser: false,
         page: None,
         size_unknown: false,
+        store_id: None,
     });
     let item = test.queue.add_post(direct_video).unwrap();
     wait_until("pasted direct file starts", || {

@@ -489,6 +489,11 @@ mod tests {
             unpack: None,
             unpack_only: None,
             password: None,
+            stream_headers: Vec::new(),
+            stream_store_id: None,
+            stream_referer: None,
+            stream_title: None,
+            browser_cookies: None,
         }
     }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { BADGE_COLORS, adoptedToast, downloadToast, magnetToast, sendLinkToast } from "../browser-extension/confirmations.js"
+import { BADGE_COLORS, adoptedToast, downloadToast, magnetToast, sendLinkToast, streamToast } from "../browser-extension/confirmations.js"
 
 describe("downloadToast", () => {
   it("reports taken downloads, browser-finished adoptions, and paused duplicates", () => {
@@ -155,5 +155,28 @@ describe("sendLinkToast", () => {
       detail: "page",
     })
     expect(Object.keys(BADGE_COLORS)).toEqual(["success", "info", "warning", "error"])
+  })
+})
+
+describe("streamToast", () => {
+  it("reports DRM unsupported, none detected, and delegates sent streams", () => {
+    expect(streamToast({ name: "Movie", drm: true, drmSystem: "Widevine" })).toEqual({
+      tone: "warning",
+      badge: "!",
+      title: "DRM protected (Widevine)",
+      detail: "Movie",
+    })
+    expect(streamToast({ noneDetected: true })).toEqual({
+      tone: "warning",
+      badge: "!",
+      title: "No video stream detected yet",
+      detail: "Start playing the video first, or use Send Page.",
+    })
+    expect(streamToast({ name: "Clip", ok: true, outcome: "pending" })).toEqual({
+      tone: "success",
+      badge: "✓",
+      title: "Sent to Pending",
+      detail: "Clip",
+    })
   })
 })

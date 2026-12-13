@@ -7,6 +7,7 @@ import {
   normalizeRestyleSettings,
   togglePausedSite,
 } from './restyle.js'
+import { STREAM_STORAGE_KEYS, normalizeStreamSettings } from './streams.js'
 
 const previewPresetStyle = document.createElement('style')
 const previewCustomStyle = document.createElement('style')
@@ -40,6 +41,9 @@ function showCssStatus(text) {
 function render(stored) {
   const settings = normalizeRestyleSettings(stored)
   currentPausedSites = settings.pausedSites
+
+  const detectBox = document.getElementById('detect-streams')
+  if (detectBox) detectBox.checked = normalizeStreamSettings(stored).detectStreams
 
   const enabledBox = document.getElementById('restyle-enabled')
   if (enabledBox) enabledBox.checked = settings.enabled
@@ -86,9 +90,13 @@ function render(stored) {
 }
 
 async function load() {
-  const stored = await browser.storage.local.get(RESTYLE_STORAGE_KEYS)
+  const stored = await browser.storage.local.get([...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS])
   render(stored)
 }
+
+document.getElementById('detect-streams')?.addEventListener('change', (event) => {
+  void browser.storage.local.set({ detectStreams: event.target.checked })
+})
 
 document.getElementById('restyle-enabled')?.addEventListener('change', (event) => {
   void browser.storage.local.set({ restyleEnabled: event.target.checked })
@@ -134,7 +142,7 @@ document.getElementById('pause-site-input')?.addEventListener('keydown', (event)
 
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return
-  if (RESTYLE_STORAGE_KEYS.some((key) => key in changes)) {
+  if ([...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS].some((key) => key in changes)) {
     void load()
   }
 })

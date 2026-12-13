@@ -58,6 +58,18 @@
       .hint {
         opacity: 0.75;
       }
+      .stream-row {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .stream-meta {
+        font-size: 11.5px;
+        opacity: 0.75;
+      }
+      .stream-drm {
+        color: light-dark(#b3261e, #ff6467);
+      }
       button {
         margin-top: 4px;
         padding: 5px 10px;
@@ -82,6 +94,13 @@
     <p id="update" hidden></p>
     <p><button id="send-page" type="button" hidden>Send This Page</button></p>
     <p id="send-result" class="hint" hidden></p>
+    <div id="streams-section" hidden>
+      <h2>Detected Videos</h2>
+      <p id="streams-suppressed" class="hint" hidden></p>
+      <p><button id="reveal-streams" type="button" hidden>Show Raw Streams</button></p>
+      <ul id="streams-list"></ul>
+      <p id="stream-result" class="hint" hidden></p>
+    </div>
     <h2>This Browser</h2>
     <form id="modes">
       <label><input type="radio" name="enabled" value="on" /> On</label>
@@ -91,6 +110,8 @@
     </form>
     <label class="toggle"><input id="confirm-in-page" type="checkbox" checked /> Show In-Page Confirmations</label>
     <small>Briefly confirms in the tab when Tsundoku takes a download, magnet, or sent link.</small>
+    <label class="toggle"><input id="detect-streams" type="checkbox" checked /> Detect Video Streams</label>
+    <small>Finds HLS, DASH, and video files on pages so you can send them to Pending.</small>
     <h2>Page Restyling</h2>
     <label class="toggle"><input id="restyle-enabled" type="checkbox" /> Restyle Downloaded Links &amp; Images</label>
     <small>Marks links and images already in Tsundoku's History, Pending, Downloads, or Torrents.</small>

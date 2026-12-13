@@ -1101,6 +1101,7 @@ fn try_read_direct_file(link: &str, skip_media: bool, cancel: &CancelToken) -> O
                 from_browser: false,
                 page: None,
                 size_unknown: false,
+                store_id: None,
             }),
         });
     }
@@ -1702,6 +1703,7 @@ mod tests {
                 from_browser: false,
                 page: None,
                 size_unknown: false,
+                store_id: None,
             })
         );
 

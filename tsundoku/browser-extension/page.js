@@ -655,6 +655,16 @@
     }
   })
 
+  // Report EME-encrypted media playback so detected streams in this frame are flagged as DRM-protected.
+  document.addEventListener(
+    'encrypted',
+    () => {
+      if (!enabled) return
+      void browser.runtime.sendMessage({ type: 'streamDrm', page: location.href }).catch(() => null)
+    },
+    true,
+  )
+
   browser.runtime.onMessage.addListener((message) => {
     if (message?.type !== 'tsundokuUrlStatus' || !message.statuses) return undefined
     for (const [url, incoming] of Object.entries(message.statuses)) {

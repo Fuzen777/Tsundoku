@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tsundoku_core::browser::{
-    Bridge, BridgeListener, BrowserStatus, HelperRegistration, Offer, SeenDownload,
+    Bridge, BridgeListener, BrowserStatus, BrowserStream, HelperRegistration, Offer, SeenDownload,
     SentLinkOutcome, ShippedExtension, TakeSink, UrlStatus, extension, host_name,
     resolve_url_statuses,
 };
@@ -126,6 +126,7 @@ fn torrent_stand_in(url: String, title: String, page: Option<String>) -> VideoIn
             from_browser: true,
             page,
             size_unknown: true,
+            store_id: None,
         }),
     }
 }
@@ -277,6 +278,14 @@ impl TakeSink for QueueTakeSink {
 
     fn send_browser_link(&self, url: &str) -> SentLinkOutcome {
         crate::background::send_from_extension(&self.app, url)
+    }
+
+    fn send_browser_stream(
+        &self,
+        stream: BrowserStream,
+        browser: Option<String>,
+    ) -> SentLinkOutcome {
+        crate::background::send_stream_from_extension(&self.app, stream, browser)
     }
 
     fn check_urls(&self, urls: &[String]) -> HashMap<String, UrlStatus> {

@@ -1479,6 +1479,11 @@ mod onedrive_live {
             unpack: None,
             unpack_only: None,
             password: None,
+            stream_headers: Vec::new(),
+            stream_store_id: None,
+            stream_referer: None,
+            stream_title: None,
+            browser_cookies: None,
         };
         let outcome = run(&job, &CancelToken::new(), &mut |_| {});
         println!("{outcome:?}");
@@ -1629,6 +1634,11 @@ mod host_live {
             unpack: None,
             unpack_only: None,
             password: password(),
+            stream_headers: Vec::new(),
+            stream_store_id: None,
+            stream_referer: None,
+            stream_title: None,
+            browser_cookies: None,
         };
         let outcome = run(&job, &CancelToken::new(), &mut |_| {});
         println!("{}", fs::read_to_string(&job.log_path).unwrap_or_default());

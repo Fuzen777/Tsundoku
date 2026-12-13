@@ -3438,3 +3438,214 @@ fn auto_prefetch_is_opt_in_forward_only_and_respects_pause_everything() {
         })
     });
 }
+
+#[test]
+fn browser_detected_streams_route_through_pending_rules_history_and_queue() {
+    use crate::browser::{BrowserStream, SentHeader, SentLinkOutcome, StreamKind};
+    use crate::downloads::{BrowserCookies, JobOutcome, JobSpec, QueueState, ToolRunner};
+    use crate::rules::{
+        ConditionJoin, FolderRule, MissingValues, RuleCondition, RuleField, RuleManager,
+        RuleOperator,
+    };
+
+    #[derive(Default)]
+    struct CapturingRunner {
+        jobs: Mutex<Vec<JobSpec>>,
+    }
+
+    impl JobRunner for CapturingRunner {
+        fn run(
+            &self,
+            job: &JobSpec,
+            _cancel: &CancelToken,
+            _on_progress: &mut dyn FnMut(DownloadProgress),
+        ) -> JobOutcome {
+            std::fs::create_dir_all(&job.folder).unwrap();
+            let file = job.folder.join("Awesome VOD Clip.mp4");
+            std::fs::write(&file, b"video").unwrap();
+            lock(&self.jobs).push(job.clone());
+            JobOutcome::Finished {
+                files: vec![file],
+                format: Some("1080p".to_owned()),
+                shared: Vec::new(),
+            }
+        }
+    }
+
+    struct StubCookies;
+    impl BrowserCookies for StubCookies {
+        fn cookies_for(&self, _url: &str, store_id: Option<&str>) -> Option<String> {
+            assert_eq!(store_id, Some("firefox-container-3"));
+            Some("session=stream_fresh".to_owned())
+        }
+    }
+
+    let capturer = Arc::new(CapturingRunner::default());
+    let test = Test::with_runner(
+        PauseRange { min: 0, max: 0 },
+        Arc::clone(&capturer) as Arc<dyn JobRunner>,
+    );
+    let folder = test._folder.path().join("VOD");
+    let rules = RuleManager::new(Arc::clone(&test.settings));
+    let mut list = rules.list();
+    list.push(FolderRule {
+        id: "vod-rule".to_owned(),
+        name: "VOD".to_owned(),
+        enabled: true,
+        manual: false,
+        join: ConditionJoin::All,
+        conditions: vec![RuleCondition {
+            field: RuleField::Page,
+            operator: RuleOperator::Contains,
+            value: "vod.example.org".to_owned(),
+            case_sensitive: false,
+            join: ConditionJoin::All,
+        }],
+        folder: folder.display().to_string(),
+        folder_overrides: Vec::new(),
+        file_name: String::new(),
+        missing_values: MissingValues::StandIn,
+        preset_id: None,
+        download_right_away: None,
+        take_browser: None,
+        unpack: None,
+        seed: None,
+    });
+    rules.save(list).unwrap();
+
+    // 1. HLS stream lands in Pending Ready with page metadata, no probe needed, deduplicates across tokens,
+    // and keeps headers/referer/store_id/title when started via DownloadQueue.
+    let hls_first = BrowserStream {
+        url: "https://cdn.example.com/hls/master.m3u8?token=one".to_owned(),
+        kind: StreamKind::Hls,
+        name: "master.m3u8".to_owned(),
+        mime: "application/vnd.apple.mpegurl".to_owned(),
+        size: None,
+        resolution: Some("1080p".to_owned()),
+        page_url: Some("https://vod.example.org/watch/99".to_owned()),
+        page_title: Some("Awesome VOD Clip".to_owned()),
+        store_id: Some("firefox-container-3".to_owned()),
+        headers: vec![SentHeader {
+            name: "Referer".to_owned(),
+            value: "https://vod.example.org/watch/99".to_owned(),
+        }],
+    };
+    assert_eq!(
+        test.links
+            .add_browser_stream(hls_first.clone(), Some("Zen".to_owned()))
+            .unwrap(),
+        SentLinkOutcome::Pending
+    );
+
+    let pending_list = test.links.list();
+    assert_eq!(pending_list.len(), 1);
+    let hls_entry = &pending_list[0];
+    assert_eq!(hls_entry.state, PendingState::Ready);
+    assert_eq!(
+        hls_entry.preview.as_ref().unwrap().video.title,
+        "Awesome VOD Clip"
+    );
+    assert_eq!(
+        test.queue
+            .destination(&hls_entry.preview.as_ref().unwrap().video, None, None)
+            .folder,
+        folder.display().to_string()
+    );
+
+    // Same page + stream path with rotated token deduplicates in Pending as AlreadyHere.
+    let hls_rotated = BrowserStream {
+        url: "https://cdn.example.com/hls/master.m3u8?token=two".to_owned(),
+        ..hls_first.clone()
+    };
+    assert_eq!(
+        test.links
+            .add_browser_stream(hls_rotated, Some("Zen".to_owned()))
+            .unwrap(),
+        SentLinkOutcome::AlreadyHere
+    );
+    assert_eq!(test.links.list().len(), 1);
+
+    let hls_id = hls_entry.id;
+    let video_snapshot = hls_entry.preview.as_ref().unwrap().video.clone();
+    test.links.start(&[hls_id], "best-video").unwrap();
+    wait_until("HLS finishes", || {
+        test.queue
+            .items()
+            .iter()
+            .any(|item| item.state == QueueState::Done)
+    });
+    let jobs = lock(&capturer.jobs);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(
+        jobs[0].stream_referer.as_deref(),
+        Some("https://vod.example.org/watch/99")
+    );
+    assert_eq!(
+        jobs[0].stream_store_id.as_deref(),
+        Some("firefox-container-3")
+    );
+    assert_eq!(jobs[0].stream_title.as_deref(), Some("Awesome VOD Clip"));
+    assert_eq!(jobs[0].stream_headers.len(), 1);
+
+    // Sending again after finish flags previous download from History!
+    assert!(
+        test.history
+            .last_download(&video_snapshot.site, &video_snapshot.video_id)
+            .unwrap()
+            .is_some()
+    );
+
+    // 2. Progressive MP4 stream uses direct_runner with headers + container cookies.
+    let server = crate::hosts::test_server::TestServer::start(move |request| {
+        if request.path.starts_with("/clip.mp4") {
+            let cookie = request.header("cookie").unwrap_or_default();
+            let referer = request.header("referer").unwrap_or_default();
+            if cookie == "session=stream_fresh" && referer == "https://vod.example.org/watch/100" {
+                crate::hosts::test_server::Reply::new(200, vec![b'x'; 1024])
+                    .with("content-type", "video/mp4")
+            } else {
+                crate::hosts::test_server::Reply::new(403, "403 Forbidden")
+            }
+        } else {
+            crate::hosts::test_server::Reply::new(404, "not found")
+        }
+    });
+
+    let direct_test = Test::with_runner(PauseRange { min: 0, max: 0 }, Arc::new(ToolRunner));
+    let cookies: Arc<dyn BrowserCookies> = Arc::new(StubCookies);
+    direct_test
+        .queue
+        .set_browser_cookies(Arc::downgrade(&cookies));
+
+    let progressive = BrowserStream {
+        url: server.url("/clip.mp4"),
+        kind: StreamKind::Progressive,
+        name: "clip.mp4".to_owned(),
+        mime: "video/mp4".to_owned(),
+        size: Some(1024),
+        resolution: None,
+        page_url: Some("https://vod.example.org/watch/100".to_owned()),
+        page_title: Some("Direct Progressive Video".to_owned()),
+        store_id: Some("firefox-container-3".to_owned()),
+        headers: vec![SentHeader {
+            name: "Referer".to_owned(),
+            value: "https://vod.example.org/watch/100".to_owned(),
+        }],
+    };
+    assert_eq!(
+        direct_test
+            .links
+            .add_browser_stream(progressive, Some("Zen".to_owned()))
+            .unwrap(),
+        SentLinkOutcome::Pending
+    );
+    let prog_id = direct_test.links.list()[0].id;
+    direct_test.links.start(&[prog_id], "best-video").unwrap();
+    wait_until("progressive browser stream finishes", || {
+        direct_test
+            .queue
+            .items()
+            .iter()
+            .any(|item| item.state == QueueState::Done)
+    });
+}

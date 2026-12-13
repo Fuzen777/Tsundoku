@@ -946,6 +946,7 @@ mod tests {
                 from_browser: false,
                 page: None,
                 size_unknown: false,
+                store_id: None,
             }),
             ..sample_video(
                 "example.com",

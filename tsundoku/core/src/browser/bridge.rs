@@ -28,7 +28,7 @@ use ts_rs::TS;
 
 use super::frames::{read_frame, write_frame};
 use super::look::{self, LeftReason, LookAnswer, ProbeBody, reason_in_words};
-use super::offer::{Offer, OfferVia, host_of};
+use super::offer::{BrowserStream, Offer, OfferVia, host_of};
 use super::picked_folder;
 use super::registration::HelperRegistration;
 use super::seen::{BrowserOutcome, SEEN_KEPT, SeenDownload, SeenList};
@@ -182,6 +182,13 @@ pub trait TakeSink: Send + Sync {
         page: Option<&str>,
     ) -> Option<TakeBrowserRule>;
     fn send_browser_link(&self, url: &str) -> SentLinkOutcome;
+    fn send_browser_stream(
+        &self,
+        _stream: BrowserStream,
+        _browser: Option<String>,
+    ) -> SentLinkOutcome {
+        SentLinkOutcome::Nothing
+    }
     fn check_urls(&self, _urls: &[String]) -> HashMap<String, super::UrlStatus> {
         HashMap::new()
     }
@@ -657,6 +664,23 @@ impl Bridge {
                     reply(&connection, id, json!({ "outcome": outcome }));
                 });
             }
+            "sendStream" => {
+                let Some(stream) = message
+                    .get("stream")
+                    .cloned()
+                    .and_then(|value| serde_json::from_value::<BrowserStream>(value).ok())
+                else {
+                    reply(connection, id, json!({ "error": "not a stream" }));
+                    return;
+                };
+                let bridge = Arc::clone(self);
+                let connection = Arc::clone(connection);
+                let browser_name = browser.clone();
+                thread::spawn(move || {
+                    let outcome = bridge.handle_send_stream(stream, browser_name);
+                    reply(&connection, id, json!({ "outcome": outcome }));
+                });
+            }
             "checkUrls" => {
                 let urls: Vec<String> = message
                     .get("urls")
@@ -1094,6 +1118,44 @@ impl Bridge {
             );
             let name = sent_link_name(trimmed);
             self.changed(Some(self.seen.sent_link(id, trimmed, name, now_ms())));
+        }
+        outcome
+    }
+
+    fn handle_send_stream(
+        &self,
+        stream: BrowserStream,
+        browser: Option<String>,
+    ) -> SentLinkOutcome {
+        let page_or_url = stream
+            .page_url
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| stream.url.clone());
+        let name = stream
+            .page_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if stream.name.trim().is_empty() {
+                    sent_link_name(&stream.url)
+                } else {
+                    stream.name.trim().to_owned()
+                }
+            });
+        let outcome = self.sink.send_browser_stream(stream, browser);
+        if matches!(
+            outcome,
+            SentLinkOutcome::Torrents | SentLinkOutcome::Pending
+        ) {
+            let id = format!(
+                "v{}-{}",
+                now_ms(),
+                self.next_question_id.fetch_add(1, Ordering::SeqCst)
+            );
+            self.changed(Some(self.seen.sent_link(id, &page_or_url, name, now_ms())));
         }
         outcome
     }
@@ -1579,6 +1641,7 @@ mod tests {
         depends_on_size: AtomicBool,
         magnet_rule: Mutex<Option<TakeBrowserRule>>,
         sent_links: Mutex<Vec<String>>,
+        sent_streams: Mutex<Vec<(BrowserStream, Option<String>)>>,
         send_outcome: Mutex<Option<SentLinkOutcome>>,
         url_statuses: Mutex<HashMap<String, super::super::UrlStatus>>,
         connected: AtomicUsize,
@@ -1656,6 +1719,17 @@ mod tests {
         }
         fn send_browser_link(&self, url: &str) -> SentLinkOutcome {
             self.sent_links.lock().unwrap().push(url.to_owned());
+            self.send_outcome
+                .lock()
+                .unwrap()
+                .unwrap_or(SentLinkOutcome::Pending)
+        }
+        fn send_browser_stream(
+            &self,
+            stream: BrowserStream,
+            browser: Option<String>,
+        ) -> SentLinkOutcome {
+            self.sent_streams.lock().unwrap().push((stream, browser));
             self.send_outcome
                 .lock()
                 .unwrap()
@@ -2368,5 +2442,46 @@ mod tests {
         // Drain eraseDownload & adopted responses cleanly.
         let _ = answer(&helper);
         let _ = answer(&helper);
+    }
+
+    #[test]
+    fn send_stream_routes_to_sink_and_records_seen_entry() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_bridge, heard, sink, helper) = connected_with(folder.path(), false, |_, _| false);
+        *sink.send_outcome.lock().unwrap() = Some(SentLinkOutcome::Pending);
+        send(&helper, json!({ "type": "helper", "browser": "Zen" }));
+
+        send(
+            &helper,
+            json!({
+                "id": "s1",
+                "type": "sendStream",
+                "stream": {
+                    "url": "https://cdn.example.com/hls/master.m3u8?token=abc",
+                    "kind": "hls",
+                    "name": "master.m3u8",
+                    "mime": "application/vnd.apple.mpegurl",
+                    "size": null,
+                    "resolution": "1080p",
+                    "pageUrl": "https://vod.example.org/watch/42",
+                    "pageTitle": "Example Episode 1",
+                    "storeId": "firefox-default",
+                    "headers": [{ "name": "Referer", "value": "https://vod.example.org/watch/42" }]
+                }
+            }),
+        );
+        let reply = answer(&helper);
+        assert_eq!(reply["replyTo"], "s1");
+        assert_eq!(reply["outcome"], "pending");
+
+        let sent = sink.sent_streams.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0.resolution.as_deref(), Some("1080p"));
+        assert_eq!(sent[0].1.as_deref(), Some("Zen"));
+
+        wait_for(|| !heard.seen.lock().unwrap().is_empty());
+        let seen = heard.seen.lock().unwrap();
+        assert_eq!(seen[0].name, "Example Episode 1");
+        assert_eq!(seen[0].verdict, SeenVerdict::Sent);
     }
 }

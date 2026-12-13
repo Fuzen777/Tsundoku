@@ -388,6 +388,22 @@ pub(crate) fn send_from_extension(
     }
 }
 
+/// Adds a video stream detected by the browser extension directly to Pending with captured headers and page metadata.
+pub(crate) fn send_stream_from_extension(
+    app: &AppHandle,
+    stream: tsundoku_core::browser::BrowserStream,
+    browser: Option<String>,
+) -> tsundoku_core::browser::SentLinkOutcome {
+    use tsundoku_core::browser::SentLinkOutcome;
+
+    let Some(pending) = app.try_state::<Arc<PendingLinks>>() else {
+        return SentLinkOutcome::Nothing;
+    };
+    pending
+        .add_browser_stream(stream, browser)
+        .unwrap_or(SentLinkOutcome::Nothing)
+}
+
 /// Announces that a browser download matched Downloaded Before and was sent to Pending, when not in front.
 pub(crate) fn browser_duplicate(app: &AppHandle, name: &str, _downloaded_at: i64) {
     tell(

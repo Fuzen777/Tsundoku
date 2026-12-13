@@ -5059,6 +5059,7 @@ mod tests {
             from_browser: true,
             page: Some("https://example.com/post/42".to_owned()),
             size_unknown: false,
+            store_id: None,
         });
 
         let starter = small_browser_downloads_rule();
@@ -5501,6 +5502,7 @@ mod tests {
             from_browser: true,
             page: Some("https://www.nexusmods.com/skyrim/mods/1".to_owned()),
             size_unknown: false,
+            store_id: None,
         });
         let leave = SkipRule {
             enabled: true,

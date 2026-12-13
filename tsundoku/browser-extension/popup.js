@@ -7,10 +7,12 @@ import {
   normalizeRestyleSettings,
   togglePausedSite,
 } from './restyle.js'
+import { STREAM_STORAGE_KEYS, formatStreamBadge, normalizeStreamSettings } from './streams.js'
 
 const SHOWN = 12
 let currentHost = ''
 let currentPausedSites = []
+let currentTabId = -1
 
 /** Whether version `left` is older than `right` ("0.1.0" and "0.2.0"). */
 function older(left, right) {
@@ -84,8 +86,12 @@ function show(state) {
   for (const input of document.querySelectorAll('input[name="enabled"]')) input.checked = input.value === value
   const confirmToggle = document.getElementById('confirm-in-page')
   if (confirmToggle) confirmToggle.checked = state.confirmInPage !== false
+  const detectToggle = document.getElementById('detect-streams')
+  if (detectToggle) detectToggle.checked = state.detectStreams !== false
 
+  if (typeof state.tabId === 'number') currentTabId = state.tabId
   if (typeof state.currentHost === 'string') currentHost = normalizeHost(state.currentHost)
+  showStreams(state)
   showRestyleControls({
     enabled: state.restyleEnabled === true,
     pausedSites: Array.isArray(state.restylePausedSites) ? state.restylePausedSites : currentPausedSites,
@@ -111,6 +117,10 @@ document.getElementById('confirm-in-page').addEventListener('change', (event) =>
   browser.storage.local.set({ confirmInPage: event.target.checked })
 })
 
+document.getElementById('detect-streams')?.addEventListener('change', (event) => {
+  browser.storage.local.set({ detectStreams: event.target.checked })
+})
+
 document.getElementById('send-page').addEventListener('click', async () => {
   const button = document.getElementById('send-page')
   const result = document.getElementById('send-result')
@@ -122,6 +132,86 @@ document.getElementById('send-page').addEventListener('click', async () => {
   result.hidden = false
   result.textContent = outcomeText(reply)
   button.disabled = false
+  const refreshed = await browser.runtime.sendMessage({ type: 'state' }).catch(() => null)
+  if (refreshed) show(refreshed)
+})
+
+function showStreams(state) {
+  const section = document.getElementById('streams-section')
+  const suppressedNote = document.getElementById('streams-suppressed')
+  const revealButton = document.getElementById('reveal-streams')
+  const list = document.getElementById('streams-list')
+  if (!section || !suppressedNote || !revealButton || !list) return
+
+  const streams = Array.isArray(state.streams) ? state.streams : []
+  const suppressed = state.streamsSuppressed === true
+  const suppressedCount = Number(state.streamsSuppressedCount) || 0
+  const shouldShowStreams =
+    state.detectStreams !== false && state.canSendPage === true && (suppressed || streams.length > 0)
+  section.hidden = !shouldShowStreams
+  if (!shouldShowStreams) {
+    list.replaceChildren()
+    return
+  }
+
+  if (suppressed) {
+    suppressedNote.hidden = false
+    suppressedNote.textContent = currentHost
+      ? `Quiet on ${currentHost} — use Send This Page.`
+      : 'Quiet on this site — use Send This Page.'
+    revealButton.hidden = suppressedCount === 0
+    revealButton.disabled = false
+    revealButton.textContent = suppressedCount > 0 ? `Show Raw Streams (${suppressedCount})` : 'Show Raw Streams'
+    list.replaceChildren()
+    return
+  }
+
+  suppressedNote.hidden = true
+  revealButton.hidden = true
+  list.replaceChildren()
+  const result = document.getElementById('stream-result')
+
+  for (const stream of streams) {
+    const item = document.createElement('li')
+    item.className = 'stream-row'
+
+    const title = document.createElement('span')
+    title.textContent = stream.name || 'Video Stream'
+
+    const meta = document.createElement('span')
+    meta.className = stream.drm ? 'stream-meta stream-drm' : 'stream-meta'
+    meta.textContent = formatStreamBadge(stream)
+
+    const actions = document.createElement('div')
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = stream.drm ? 'DRM Unsupported' : 'Try This Video'
+    button.disabled = Boolean(stream.drm) || !state.app
+    if (!stream.drm) {
+      button.addEventListener('click', async () => {
+        button.disabled = true
+        const reply = await browser.runtime
+          .sendMessage({ type: 'sendStream', tabId: currentTabId, streamId: stream.id })
+          .catch((error) => ({ ok: false, error: error?.message ?? 'Failed' }))
+        if (result) {
+          result.hidden = false
+          result.textContent = outcomeText(reply)
+        }
+        button.disabled = false
+        const refreshed = await browser.runtime.sendMessage({ type: 'state' }).catch(() => null)
+        if (refreshed) show(refreshed)
+      })
+    }
+    actions.append(button)
+    item.append(title, meta, actions)
+    list.append(item)
+  }
+}
+
+document.getElementById('reveal-streams')?.addEventListener('click', async () => {
+  const button = document.getElementById('reveal-streams')
+  if (button) button.disabled = true
+  await browser.runtime.sendMessage({ type: 'revealTabStreams', tabId: currentTabId }).catch(() => null)
   const refreshed = await browser.runtime.sendMessage({ type: 'state' }).catch(() => null)
   if (refreshed) show(refreshed)
 })
@@ -144,10 +234,13 @@ function showRestyleControls({ enabled, pausedSites }) {
   }
 }
 
-async function refreshRestyleFromStorage() {
-  const stored = await browser.storage.local.get(RESTYLE_STORAGE_KEYS).catch(() => ({}))
+async function refreshSettingsFromStorage() {
+  const stored = await browser.storage.local.get([...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS]).catch(() => ({}))
   const normalized = normalizeRestyleSettings(stored)
   showRestyleControls({ enabled: normalized.enabled, pausedSites: normalized.pausedSites })
+  const streamSettings = normalizeStreamSettings(stored)
+  const detectToggle = document.getElementById('detect-streams')
+  if (detectToggle) detectToggle.checked = streamSettings.detectStreams
 }
 
 document.getElementById('restyle-enabled')?.addEventListener('change', (event) => {
@@ -167,12 +260,12 @@ document.getElementById('restyle-options')?.addEventListener('click', () => {
 
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return
-  if (RESTYLE_STORAGE_KEYS.some((key) => key in changes)) {
-    void refreshRestyleFromStorage()
+  if ([...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS].some((key) => key in changes)) {
+    void refreshSettingsFromStorage()
   }
 })
 
-void refreshRestyleFromStorage()
+void refreshSettingsFromStorage()
 
 browser.runtime.sendMessage({ type: 'state' }).then(show, (error) => {
   document.getElementById('app').textContent = `The extension's background page doesn't answer: ${error.message}`

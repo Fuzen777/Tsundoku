@@ -2,6 +2,15 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.151 · 2026-12-13
+
+### Added
+
+- **Browser Extension Video Stream Detection — Try This Video (TSUN-060, extension `0.5.3`)**:
+  - Added an automatic video stream detector (`streams.js`, `handover.js`) monitoring HLS (`.m3u8`), DASH (`.mpd`), and progressive videos (`video/mp4`, `video/webm`, `video/x-matroska`, including HTTP `206` `Content-Range` ranges) while ignoring `< 512 KB` clips, `.ts`/`.m4s`/init chunks, subtitles, and ad domains, deduplicating HLS master and variant playlists regardless of arrival order, inspecting manifests for resolution/DRM (`SAMPLE-AES`/Widevine/FairPlay/PlayReady + `page.js` `encrypted` listener), and showing a per-tab toolbar badge count.
+  - Suppressed raw stream clutter on supported sites (`YouTube`, `Twitch`, `X`, `Instagram`, `Pixiv`, etc.) in favor of **Send This Page**, with an on-demand **Show Raw Streams** reveal button, plus an independent **Detect Video Streams** toggle in both `popup.html` and `options.html` and a **`blob:` `<video>`** right-click fallback on **Send Media to Tsundoku**.
+  - Added `BrowserStream` / `sendStream` native messaging, `PendingLinks::add_browser_stream`, `video_for_stream` (page host/title/ID identity for Folder Rules `Page`/`Site`/`Title`/`Link`/`Source: Browser` and History duplicate detection across rotating tokens), and `yt-dlp` / `direct_runner` playback header (`--add-header`), live container cookie (`BrowserCookies`), and clean tab-title `-o` forwarding with sensitive headers kept strictly in memory and redacted from logs.
+
 ## 0.2.150 · 2026-12-13
 
 ### Added

@@ -175,3 +175,37 @@ export function sendLinkToast({ name, ok, outcome, error }) {
     detail: itemName,
   }
 }
+
+/**
+ * Confirmation payload for video stream hand-offs (`Try This Video` / `Send Media to Tsundoku` on `blob:` `<video>`).
+ * @param {{
+ *   name?: string | null,
+ *   ok?: boolean,
+ *   outcome?: string | null,
+ *   error?: string | null,
+ *   drm?: boolean,
+ *   drmSystem?: string | null,
+ *   noneDetected?: boolean,
+ * }} input
+ * @returns {ConfirmationToast}
+ */
+export function streamToast({ name, ok, outcome, error, drm, drmSystem, noneDetected }) {
+  const itemName = name || 'Video'
+  if (drm) {
+    return {
+      tone: 'warning',
+      badge: '!',
+      title: drmSystem ? `DRM protected (${drmSystem})` : 'DRM protected — unsupported',
+      detail: itemName,
+    }
+  }
+  if (noneDetected) {
+    return {
+      tone: 'warning',
+      badge: '!',
+      title: 'No video stream detected yet',
+      detail: 'Start playing the video first, or use Send Page.',
+    }
+  }
+  return sendLinkToast({ name: itemName, ok: Boolean(ok), outcome, error })
+}
