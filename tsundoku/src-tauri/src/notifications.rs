@@ -118,7 +118,7 @@ mod com_shortcut {
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
     use windows::core::{BSTR, GUID, HSTRING, Interface};
 
-    /// `System.AppUserModel.ID` (`{9F4C2855-9F79-4B39-A1D0-E4D481F1564D}`, pid 5).
+    /// `System.AppUserModel.ID` (`{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}`, pid 5).
     pub(super) const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
         fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
         pid: 5,
@@ -276,6 +276,8 @@ mod tests {
             let path = std::env::temp_dir().join(unique);
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).unwrap();
+            let canonical = fs::canonicalize(&path).unwrap();
+            let path = PathBuf::from(clean_windows_path(&canonical));
             Self { path }
         }
     }
@@ -312,6 +314,13 @@ mod tests {
         }
     }
 
+    fn assert_same_windows_path(actual: &Path, expected: &Path) {
+        assert_eq!(
+            actual.to_string_lossy().to_ascii_lowercase(),
+            clean_windows_path(expected).to_ascii_lowercase(),
+        );
+    }
+
     #[test]
     fn repairs_broken_shortcut_matching_aumid_and_preserves_aumid() {
         let dir = TempDirGuard::new("repairs-broken");
@@ -328,11 +337,7 @@ mod tests {
         assert!(repaired);
 
         let (actual_target, actual_aumid) = read_target_and_aumid(&shortcut).unwrap();
-        assert!(
-            actual_target
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&clean_windows_path(&new_exe))
-        );
+        assert_same_windows_path(&actual_target, &new_exe);
         assert_eq!(actual_aumid.as_deref(), Some(id));
     }
 
@@ -350,11 +355,7 @@ mod tests {
         write_test_shortcut(&healthy, &existing_target, Some(id));
         assert!(!repair_broken_shortcut_at(&healthy, id, &replacement_exe).unwrap());
         let (target_after, _) = read_target_and_aumid(&healthy).unwrap();
-        assert!(
-            target_after
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&clean_windows_path(&existing_target))
-        );
+        assert_same_windows_path(&target_after, &existing_target);
 
         // Missing target but different AUMID -> untouched.
         let other = dir.path.join("Other.lnk");
@@ -362,10 +363,6 @@ mod tests {
         write_test_shortcut(&other, &missing_other, Some("com.example.other"));
         assert!(!repair_broken_shortcut_at(&other, id, &replacement_exe).unwrap());
         let (other_after, _) = read_target_and_aumid(&other).unwrap();
-        assert!(
-            other_after
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&clean_windows_path(&missing_other))
-        );
+        assert_same_windows_path(&other_after, &missing_other);
     }
 }

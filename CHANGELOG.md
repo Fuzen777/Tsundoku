@@ -2,6 +2,13 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.147 · 2026-12-13
+
+### Fixed
+
+- **Windows Notification Shortcut Test Failure on CI (8.3 Short Paths)**:
+  - Canonicalized the temporary test directory in `notifications::tests::TempDirGuard::new` (and stripped any `\\?\` prefix via `clean_windows_path`) so GitHub Actions release runners—whose `%TEMP%` uses an 8.3 short path like `RUNNER~1`—no longer fail shortcut target assertions against the long path returned by `IShellLinkW::GetPath`, and fixed the `PKEY_APP_USER_MODEL_ID` doc-comment GUID typo.
+
 ## 0.2.146 · 2026-12-13
 
 ### Added
