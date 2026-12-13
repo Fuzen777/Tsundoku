@@ -1,8 +1,10 @@
 import { FolderPen, FolderTree, Undo2 } from "lucide-react"
 import type { FolderRule } from "./bindings/FolderRule"
+import type { PackagesOverview } from "./bindings/PackagesOverview"
 import type { PendingLink } from "./bindings/PendingLink"
 import type { PresetsOverview } from "./bindings/PresetsOverview"
 import type { HeadingAction } from "./components/ArrangedList"
+import { packageMenuItems } from "./packages"
 import { ruleChoices } from "./ruleChoices"
 import { strings } from "./strings"
 
@@ -41,6 +43,9 @@ export interface PendingBatchSummary {
   hasCustomFolder: boolean
   sharedFolder: string | null
   withCustomFolderCount: number
+  hasPackage: boolean
+  sharedPackageId: number | null
+  withPackageCount: number
   presetValue: string
 }
 
@@ -85,6 +90,17 @@ export function summarizePendingBatch(
       ? nonNullFolders[0]
       : null
 
+  const packageIds = eligible.map((link) => link.packageId ?? null)
+  const nonNullPackageIds = packageIds.filter((id): id is number => id !== null)
+  const withPackageCount = nonNullPackageIds.length
+  const hasPackage = withPackageCount > 0
+  const sharedPackageId =
+    eligible.length > 0 &&
+    withPackageCount === eligible.length &&
+    nonNullPackageIds.every((id) => id === nonNullPackageIds[0])
+      ? nonNullPackageIds[0]
+      : null
+
   let presetValue = BATCH_DEFAULT_PRESET
   if (videos.length > 0) {
     const mapped = videos.map((link) => {
@@ -109,32 +125,41 @@ export function summarizePendingBatch(
     hasCustomFolder,
     sharedFolder,
     withCustomFolderCount,
+    hasPackage,
+    sharedPackageId,
+    withPackageCount,
     presetValue,
   }
 }
 
-/** Inputs for building Pending rule and folder right-click menu actions for one link or a group. */
+/** Inputs for building Pending rule, folder, and package right-click menu actions for one link or a group. */
 export interface PendingDestinationMenuOptions {
   links: readonly PendingLink[]
   scope: "item" | "group"
   rules: readonly FolderRule[] | undefined
   ruleLabel: (number: number) => string
+  packages?: PackagesOverview
   disabled?: boolean
   onChooseRule: (ids: number[], ruleId: string | null) => void
   onChooseFolder: (ids: number[], defaultPath: string | undefined) => void
   onResetFolder: (ids: number[]) => void
+  onSelectPackage?: (ids: number[], packageId: number | null) => void
+  onNewPackage?: (links: readonly PendingLink[]) => void
 }
 
-/** Builds right-click menu actions for applying or clearing rules and folders on eligible Pending links. */
+/** Builds right-click menu actions for applying or clearing rules, folders, and packages on eligible Pending links. */
 export function pendingDestinationMenuItems({
   links,
   scope,
   rules,
   ruleLabel,
+  packages,
   disabled = false,
   onChooseRule,
   onChooseFolder,
   onResetFolder,
+  onSelectPackage,
+  onNewPackage,
 }: PendingDestinationMenuOptions): HeadingAction[] {
   if (disabled) return []
   const summary = summarizePendingBatch(links, rules)
@@ -148,13 +173,31 @@ export function pendingDestinationMenuItems({
           matchingRules: strings.preview.matchingRules,
           chooseFolder: strings.preview.chooseFolder,
           usualFolder: strings.preview.usualFolder,
+          addPackage: strings.packages.addToPackage,
+          removePackage: strings.packages.removeFromPackage,
         }
       : {
           applyRule: strings.pending.batches.applyRule(ids.length),
           matchingRules: strings.pending.batches.matchingRules(summary.withPickedRuleCount),
           chooseFolder: strings.pending.batches.chooseFolder(ids.length),
           usualFolder: strings.pending.batches.usualFolder(summary.withCustomFolderCount),
+          addPackage: strings.packages.addGroupToPackage(ids.length),
+          removePackage: strings.packages.removeGroupFromPackage(summary.withPackageCount),
         }
+
+  const pkgActions: HeadingAction[] =
+    packages && onSelectPackage && onNewPackage
+      ? (packageMenuItems({
+          packages,
+          currentPackageId: summary.sharedPackageId,
+          hasAnyPackage: summary.hasPackage,
+          addLabel: labels.addPackage,
+          removeLabel: labels.removePackage,
+          onSelectPackage: (packageId) => onSelectPackage(ids, packageId),
+          onNewPackage: () => onNewPackage(summary.eligible),
+          onRemoveFromPackage: () => onSelectPackage(ids, null),
+        }) as HeadingAction[])
+      : []
 
   return [
     ...(ruleItems.length > 0 ? [{ label: labels.applyRule, icon: FolderTree, items: ruleItems }] : []),
@@ -169,5 +212,6 @@ export function pendingDestinationMenuItems({
     ...(summary.hasCustomFolder
       ? [{ label: labels.usualFolder, icon: Undo2, onSelect: () => onResetFolder(ids) }]
       : []),
+    ...pkgActions,
   ]
 }

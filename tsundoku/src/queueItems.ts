@@ -7,11 +7,15 @@ import {
   removeFinishedDownload,
   restoreClearedDownloads,
   setQueueFolder,
+  setQueuePackages,
 } from "./api"
 import type { DownloadProgress } from "./bindings/DownloadProgress"
+import type { PackagesOverview } from "./bindings/PackagesOverview"
 import type { QueueItem } from "./bindings/QueueItem"
+import type { ContextMenuItem } from "./components/ContextMenu"
 import { describeDownloadError, describeHistoryError, type ErrorDescription } from "./errors"
 import { formatBytes, formatDuration, formatSpeed } from "./format"
+import { packageMenuItems } from "./packages"
 import { strings } from "./strings"
 import { useOfferUndo } from "./undo"
 
@@ -26,6 +30,8 @@ export interface QueueLook {
   byStatus: boolean
   /** Opens the rename dialog for a download in Downloads. */
   onRename?: (item: QueueItem) => void
+  /** Opens the New Package dialog pre-filled for this download and assigns it once created. */
+  onNewPackage?: (item: QueueItem) => void
 }
 
 export const QueueLookContext = createContext<QueueLook>({ byStatus: false })
@@ -102,6 +108,51 @@ export async function moveToFolder(id: number, item: QueueItem, folder: string |
     return
   }
   await setQueueFolder(id, folder)
+}
+
+/** Assigns `packageId` (or removes when `null`) to `item`, confirming first if a paused download restarts. */
+export async function moveQueueItemToPackage(item: QueueItem, packageId: number | null): Promise<void> {
+  if (
+    item.state === "stopped" &&
+    !(await confirmWithUser({
+      title: strings.queue.changeFolderStoppedTitle,
+      message: strings.queue.changeFolderStoppedMessage,
+      confirmLabel: strings.queue.changeFolderConfirm,
+      cancelLabel: strings.dialogs.cancel,
+    }))
+  ) {
+    return
+  }
+  await setQueuePackages([item.id], packageId)
+}
+
+/** Builds right-click `Add to Package…` / `Remove from Package` actions for one download in Downloads. */
+export function queuePackageMenuItems(
+  item: QueueItem,
+  packages: PackagesOverview | undefined,
+  onNewPackage: ((item: QueueItem) => void) | undefined,
+  onRun: (action: () => Promise<void>) => void,
+): ContextMenuItem[] {
+  const canAssign = item.state === "waiting" || item.state === "stopped" || item.state === "failed"
+  if (canAssign) {
+    return packageMenuItems({
+      packages,
+      currentPackageId: item.packageId,
+      hasAnyPackage: item.packageId !== null,
+      onSelectPackage: (packageId) => onRun(() => moveQueueItemToPackage(item, packageId)),
+      onNewPackage: () => onNewPackage?.(item),
+      onRemoveFromPackage: () => onRun(() => moveQueueItemToPackage(item, null)),
+    })
+  }
+  if (item.state === "done" && item.packageId !== null) {
+    return [
+      {
+        label: strings.packages.removeFromPackage,
+        onSelect: () => onRun(() => setQueuePackages([item.id], null).then(() => undefined)),
+      },
+    ]
+  }
+  return []
 }
 
 /** What the item is doing: its state, or while it runs, the stage yt-dlp is at. */

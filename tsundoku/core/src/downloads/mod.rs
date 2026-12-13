@@ -47,6 +47,7 @@ use crate::debug_log::{self, Area};
 use crate::history::{History, HistoryError, NewDownload, PastDownload, SavedFile, canonical_url};
 use crate::listing::ListingKind;
 use crate::metadata::{DirectDetails, PreviewError, VideoInfo};
+use crate::packages::{Package, PackageEditSummary, PackageError, PackageStore};
 use crate::passwords::{KnownPasswords, Password};
 use crate::pixiv_account;
 use crate::post_names::{self, PostNameError};
@@ -171,6 +172,10 @@ pub struct QueueItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub previous_download: Option<PastDownload>,
+    /// Named package ID (`packages.id`), if assigned.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub package_id: Option<i64>,
 }
 
 /// What gave a download its folder (`QueueItem::folder_from`), as the rules decided when it was added.
@@ -184,6 +189,12 @@ pub enum FolderFrom {
     Preset,
     /// The download folder (Settings → Downloads).
     DownloadFolder,
+    /// A named download package (`packages`).
+    Package {
+        #[ts(type = "number")]
+        id: i64,
+        name: String,
+    },
 }
 
 /// How much of a log the Queue's log viewer shows: its end.
@@ -384,6 +395,11 @@ pub enum DownloadError {
     /// Renaming would overwrite an existing file or folder on disk.
     #[error("{path} already exists")]
     NameTaken { path: String },
+    #[error("{error}")]
+    Package {
+        #[from]
+        error: PackageError,
+    },
     #[error("unexpected error: {detail}")]
     Unexpected { detail: String },
 }
@@ -406,17 +422,43 @@ pub struct AdoptedDirect {
 
 /// What a new download is added with besides its video and preset: each `None` for a link added as the rules say.
 #[derive(Default)]
-struct AddChoices {
+pub struct QueueAddOptions {
     /// A folder picked for it instead of the one the rules give.
-    folder: Option<String>,
+    pub folder: Option<String>,
     /// The rule picked for it in Pending, by its ID, deciding what it sets before any other.
-    rule_id: Option<String>,
+    pub rule_id: Option<String>,
     /// The password that opened its link.
-    password: Option<Password>,
+    pub password: Option<Password>,
     /// What it was picked from.
-    source: Option<QueueSource>,
+    pub source: Option<QueueSource>,
     /// User-supplied custom name forwarded from Pending.
-    custom_name: Option<String>,
+    pub custom_name: Option<String>,
+    /// Named package ID (`packages.id`), overriding automatic rules' folder when no one-off `folder` is given.
+    pub package_id: Option<i64>,
+    /// In-memory browser stream headers (`Cookie`, `Referer`, …).
+    pub headers: Vec<SentHeader>,
+}
+
+/// IPC options for adding a single video or post to the queue.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueAddParams {
+    pub folder: Option<String>,
+    pub rule_id: Option<String>,
+    pub password: Option<String>,
+    pub package_id: Option<i64>,
+}
+
+impl From<QueueAddParams> for QueueAddOptions {
+    fn from(params: QueueAddParams) -> Self {
+        Self {
+            folder: params.folder,
+            rule_id: params.rule_id,
+            password: params.password.and_then(Password::new),
+            package_id: params.package_id,
+            ..Self::default()
+        }
+    }
 }
 
 /// Told about every change, to pass it on to the UI.
@@ -509,6 +551,7 @@ pub struct QueueServices {
 pub struct DownloadQueue {
     state: Mutex<QueueContents>,
     store: QueueStore,
+    packages: PackageStore,
     history: Arc<History>,
     tools: Arc<ToolManager>,
     presets: Arc<PresetManager>,
@@ -541,7 +584,11 @@ impl DownloadQueue {
             Arc::clone(&services.database),
             Arc::clone(&services.settings),
         ));
-        let store = QueueStore::new(services.database);
+        let store = QueueStore::new(Arc::clone(&services.database));
+        let packages = PackageStore::new(
+            Arc::clone(&services.database),
+            Arc::clone(&services.settings),
+        );
         let mut items = store.load()?;
         for item in items
             .iter_mut()
@@ -558,6 +605,7 @@ impl DownloadQueue {
                 cleared: Vec::new(),
             }),
             store,
+            packages,
             history: services.history,
             tools: services.tools,
             presets: services.presets,
@@ -684,18 +732,32 @@ impl DownloadQueue {
         custom_name: Option<String>,
         headers: Vec<SentHeader>,
     ) -> Result<QueueItem, DownloadError> {
-        let item = self.insert_video(
+        self.add_video_with(
             video,
             preset_id,
             overwrite,
-            AddChoices {
+            QueueAddOptions {
                 folder,
                 rule_id,
                 password,
                 source: None,
                 custom_name,
+                package_id: None,
+                headers,
             },
-        )?;
+        )
+    }
+
+    /// Adds a video with a preset and full `QueueAddOptions` (including `package_id` and browser `headers`).
+    pub fn add_video_with(
+        &self,
+        video: VideoInfo,
+        preset_id: &str,
+        overwrite: bool,
+        mut options: QueueAddOptions,
+    ) -> Result<QueueItem, DownloadError> {
+        let headers = std::mem::take(&mut options.headers);
+        let item = self.insert_video(video, preset_id, overwrite, options)?;
         if !headers.is_empty() {
             lock(&self.direct_runtime).insert(
                 item.id,
@@ -716,14 +778,16 @@ impl DownloadQueue {
         mut video: VideoInfo,
         preset_id: &str,
         overwrite: bool,
-        choices: AddChoices,
+        choices: QueueAddOptions,
     ) -> Result<QueueItem, DownloadError> {
-        let AddChoices {
+        let QueueAddOptions {
             folder: chosen,
             rule_id,
             password,
             source,
             custom_name,
+            package_id,
+            ..
         } = choices;
         let preset = self.presets.get(preset_id).ok_or(DownloadError::Preset {
             error: PresetError::NotFound,
@@ -738,12 +802,13 @@ impl DownloadQueue {
         if let Some(name) = &custom_name {
             video.title = name.clone();
         }
-        let chosen = self.chosen_folder(chosen);
-        let folder_chosen = chosen.is_some();
-        let (folder, folder_from) = match chosen {
-            Some(folder) => (folder, None),
-            None => self.folder_by_rules(&video, Some(&preset), rule_id.as_deref()),
-        };
+        let (folder, folder_chosen, folder_from, package_id) = self.resolve_destination(
+            chosen,
+            package_id,
+            &video,
+            Some(&preset),
+            rule_id.as_deref(),
+        )?;
         let file_name = None;
         let password = self.password_for(&video, password);
         let mut item = QueueItem {
@@ -772,6 +837,7 @@ impl DownloadQueue {
             archive_password: None,
             direct: None,
             previous_download: None,
+            package_id,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -808,16 +874,27 @@ impl DownloadQueue {
         password: Option<Password>,
         custom_name: Option<String>,
     ) -> Result<QueueItem, DownloadError> {
-        let item = self.insert_post(
+        self.add_post_with(
             video,
-            AddChoices {
+            QueueAddOptions {
                 folder,
                 rule_id,
                 password,
                 source: None,
                 custom_name,
+                package_id: None,
+                headers: Vec::new(),
             },
-        )?;
+        )
+    }
+
+    /// Adds a post of images or file host link using full `QueueAddOptions` (including `package_id`).
+    pub fn add_post_with(
+        &self,
+        video: VideoInfo,
+        options: QueueAddOptions,
+    ) -> Result<QueueItem, DownloadError> {
+        let item = self.insert_post(video, options)?;
         self.schedule();
         Ok(item)
     }
@@ -826,26 +903,52 @@ impl DownloadQueue {
     /// headers alongside chosen folder, rule, or custom name while dispatching to `direct_runner`.
     pub fn add_direct_in_with_name(
         &self,
-        mut video: VideoInfo,
+        video: VideoInfo,
         direct: DirectFile,
         headers: Vec<SentHeader>,
         folder: Option<String>,
         rule_id: Option<String>,
         custom_name: Option<String>,
     ) -> Result<QueueItem, DownloadError> {
+        self.add_direct_with(
+            video,
+            direct,
+            QueueAddOptions {
+                folder,
+                rule_id,
+                password: None,
+                source: None,
+                custom_name,
+                package_id: None,
+                headers,
+            },
+        )
+    }
+
+    /// Adds a direct HTTP download from Pending using full `QueueAddOptions` (including `package_id`).
+    pub fn add_direct_with(
+        &self,
+        mut video: VideoInfo,
+        direct: DirectFile,
+        choices: QueueAddOptions,
+    ) -> Result<QueueItem, DownloadError> {
         if self.contains(&video.site, &video.video_id) {
             return Err(DownloadError::AlreadyQueued);
         }
+        let QueueAddOptions {
+            folder: chosen,
+            rule_id,
+            custom_name,
+            package_id,
+            headers,
+            ..
+        } = choices;
         let original_title = custom_name.as_ref().map(|_| video.title.clone());
         if let Some(name) = &custom_name {
             video.title = name.clone();
         }
-        let chosen = self.chosen_folder(folder);
-        let folder_chosen = chosen.is_some();
-        let (folder, folder_from) = match chosen {
-            Some(folder) => (folder, None),
-            None => self.folder_by_rules(&video, None, rule_id.as_deref()),
-        };
+        let (folder, folder_chosen, folder_from, package_id) =
+            self.resolve_destination(chosen, package_id, &video, None, rule_id.as_deref())?;
         let file_name = self.rule_file_name(&video, rule_id.as_deref());
         let expected_size = direct.expected_size;
         let mut item = QueueItem {
@@ -874,6 +977,7 @@ impl DownloadQueue {
             archive_password: None,
             direct: Some(direct),
             previous_download: None,
+            package_id,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -902,6 +1006,16 @@ impl DownloadQueue {
         picks: Vec<QueuePick>,
         source: Option<QueueSource>,
     ) -> Result<usize, DownloadError> {
+        self.add_many_with(picks, source, None)
+    }
+
+    /// `add_many` optionally assigning all inserted downloads to `package_id`.
+    pub fn add_many_with(
+        &self,
+        picks: Vec<QueuePick>,
+        source: Option<QueueSource>,
+        package_id: Option<i64>,
+    ) -> Result<usize, DownloadError> {
         let mut added = 0;
         let mut first_error = None;
         for QueuePick {
@@ -911,10 +1025,11 @@ impl DownloadQueue {
             folder,
         } in picks
         {
-            let choices = AddChoices {
+            let choices = QueueAddOptions {
                 folder,
                 source: source.clone(),
-                ..AddChoices::default()
+                package_id,
+                ..QueueAddOptions::default()
             };
             let inserted = match preset_id {
                 Some(preset_id) => self.insert_video(video, &preset_id, overwrite, choices),
@@ -938,14 +1053,16 @@ impl DownloadQueue {
     fn insert_post(
         &self,
         mut video: VideoInfo,
-        choices: AddChoices,
+        choices: QueueAddOptions,
     ) -> Result<QueueItem, DownloadError> {
-        let AddChoices {
+        let QueueAddOptions {
             folder: chosen,
             rule_id,
             password,
             source,
             custom_name,
+            package_id,
+            ..
         } = choices;
         if video.post.is_none() && video.files.is_none() {
             return Err(DownloadError::WrongState);
@@ -969,12 +1086,8 @@ impl DownloadQueue {
         if let Some(name) = &custom_name {
             video.title = name.clone();
         }
-        let chosen = self.chosen_folder(chosen);
-        let folder_chosen = chosen.is_some();
-        let (folder, folder_from) = match chosen {
-            Some(folder) => (folder, None),
-            None => self.folder_by_rules(&video, None, rule_id.as_deref()),
-        };
+        let (folder, folder_chosen, folder_from, package_id) =
+            self.resolve_destination(chosen, package_id, &video, None, rule_id.as_deref())?;
         let file_name = self.rule_file_name(&video, rule_id.as_deref());
         let password = self.password_for(&video, password);
         let direct =
@@ -1019,6 +1132,7 @@ impl DownloadQueue {
             archive_password: None,
             direct,
             previous_download: None,
+            package_id,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1101,6 +1215,7 @@ impl DownloadQueue {
             archive_password: None,
             direct: Some(direct),
             previous_download: None,
+            package_id: None,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1172,6 +1287,7 @@ impl DownloadQueue {
             archive_password: None,
             direct: Some(direct),
             previous_download: Some(previous),
+            package_id: None,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1242,6 +1358,7 @@ impl DownloadQueue {
             archive_password: None,
             direct: Some(direct),
             previous_download: None,
+            package_id: None,
         };
 
         let options = self.options();
@@ -1482,6 +1599,7 @@ impl DownloadQueue {
 
     /// Saves a download in another folder, picked for it, or back in the one the rules give it (`None`). Only while it
     /// isn't running or done; its partial files, which sit in its folder, are deleted, so a stopped one starts over.
+    /// Picking a concrete folder detaches it from any package.
     pub fn set_folder(&self, id: i64, folder: Option<String>) -> Result<QueueItem, DownloadError> {
         let chosen = self.chosen_folder(folder);
         let item = {
@@ -1499,12 +1617,16 @@ impl DownloadQueue {
             }
             let folder_chosen = chosen.is_some();
             let (folder, folder_from) = match chosen {
-                Some(folder) => (folder, None),
+                Some(folder) => {
+                    item.package_id = None;
+                    (folder, None)
+                }
                 None => {
+                    item.package_id = None;
                     self.folder_by_rules(&item.video, item.preset.as_ref(), item.rule_id.as_deref())
                 }
             };
-            if folder != item.folder {
+            if !folder.eq_ignore_ascii_case(&item.folder) {
                 remove_folder(&temp_folder(item));
                 // It starts over there, archives and all.
                 item.unpack_files = None;
@@ -1518,6 +1640,278 @@ impl DownloadQueue {
         self.notify();
         self.schedule();
         Ok(item)
+    }
+
+    /// Assigns `package_id` (or removes from any package when `None`) for downloads in `ids`.
+    /// Rejects a single target in `Running` (or `Done` when assigning); skips ineligible items in multi-item batches.
+    pub fn set_packages(
+        &self,
+        ids: &[i64],
+        package_id: Option<i64>,
+    ) -> Result<usize, DownloadError> {
+        let package = match package_id {
+            Some(pkg_id) => {
+                let pkg = self.packages.get(pkg_id)?.ok_or(PackageError::NotFound)?;
+                self.packages.touch(pkg_id)?;
+                Some(pkg)
+            }
+            None => None,
+        };
+        let id_set: HashSet<i64> = ids.iter().copied().collect();
+        let single_target = ids.len() == 1;
+        let updated = {
+            let mut state = lock(&self.state);
+            if single_target
+                && let Some(only) = state.items.iter().find(|item| id_set.contains(&item.id))
+            {
+                let allowed = match package {
+                    Some(_) => matches!(
+                        only.state,
+                        QueueState::Waiting | QueueState::Stopped | QueueState::Failed
+                    ),
+                    None => only.state != QueueState::Running,
+                };
+                if !allowed {
+                    return Err(DownloadError::WrongState);
+                }
+            }
+            let mut count = 0;
+            let indices: Vec<usize> = state
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| id_set.contains(&item.id))
+                .map(|(index, _)| index)
+                .collect();
+            for index in indices {
+                let item = &mut state.items[index];
+                match (&package, item.state) {
+                    (Some(pkg), QueueState::Waiting | QueueState::Stopped | QueueState::Failed) => {
+                        if !item.folder.eq_ignore_ascii_case(&pkg.folder) {
+                            remove_folder(&temp_folder(item));
+                            item.unpack_files = None;
+                        }
+                        item.folder.clone_from(&pkg.folder);
+                        item.folder_chosen = false;
+                        item.folder_from = Some(FolderFrom::Package {
+                            id: pkg.id,
+                            name: pkg.name.clone(),
+                        });
+                        item.package_id = Some(pkg.id);
+                        self.store.set_folder(item)?;
+                        count += 1;
+                    }
+                    (None, QueueState::Waiting | QueueState::Stopped | QueueState::Failed) => {
+                        let (folder, folder_from) = self.folder_by_rules(
+                            &item.video,
+                            item.preset.as_ref(),
+                            item.rule_id.as_deref(),
+                        );
+                        if !item.folder.eq_ignore_ascii_case(&folder) {
+                            remove_folder(&temp_folder(item));
+                            item.unpack_files = None;
+                        }
+                        item.folder = folder;
+                        item.folder_chosen = false;
+                        item.folder_from = folder_from;
+                        item.package_id = None;
+                        self.store.set_folder(item)?;
+                        count += 1;
+                    }
+                    (None, QueueState::Done)
+                        if item.package_id.is_some()
+                            || matches!(item.folder_from, Some(FolderFrom::Package { .. })) =>
+                    {
+                        item.package_id = None;
+                        if matches!(item.folder_from, Some(FolderFrom::Package { .. })) {
+                            item.folder_from = None;
+                        }
+                        self.store.set_folder(item)?;
+                        count += 1;
+                    }
+                    _ => {}
+                }
+            }
+            count
+        };
+        if updated > 0 {
+            self.notify();
+            self.schedule();
+        }
+        Ok(updated)
+    }
+
+    /// Applies an edited `Package` across Downloads: updates Waiting/Stopped/Failed immediately, skips Running items
+    /// without interrupting them, and optionally moves `Done` items' files on disk + History paths.
+    pub fn apply_package_update(
+        &self,
+        pkg: &Package,
+        folder_changed: bool,
+        move_done_files: bool,
+        updated_pending: u32,
+    ) -> Result<PackageEditSummary, DownloadError> {
+        let mut updated_queue = 0_u32;
+        let mut skipped_running = 0_u32;
+        let mut done_targets: Vec<(i64, i64, String)> = Vec::new();
+        let mut changed = false;
+
+        {
+            let mut state = lock(&self.state);
+            for item in &mut state.items {
+                if item.package_id != Some(pkg.id) {
+                    continue;
+                }
+                match item.state {
+                    QueueState::Waiting | QueueState::Stopped | QueueState::Failed => {
+                        if folder_changed && !item.folder.eq_ignore_ascii_case(&pkg.folder) {
+                            remove_folder(&temp_folder(item));
+                            item.unpack_files = None;
+                        }
+                        item.folder.clone_from(&pkg.folder);
+                        item.folder_chosen = false;
+                        item.folder_from = Some(FolderFrom::Package {
+                            id: pkg.id,
+                            name: pkg.name.clone(),
+                        });
+                        self.store.set_folder(item)?;
+                        updated_queue += 1;
+                        changed = true;
+                    }
+                    QueueState::Running => {
+                        item.folder_from = Some(FolderFrom::Package {
+                            id: pkg.id,
+                            name: pkg.name.clone(),
+                        });
+                        self.store.set_folder(item)?;
+                        if folder_changed {
+                            skipped_running += 1;
+                        }
+                        changed = true;
+                    }
+                    QueueState::Done => {
+                        item.folder_from = Some(FolderFrom::Package {
+                            id: pkg.id,
+                            name: pkg.name.clone(),
+                        });
+                        self.store.set_folder(item)?;
+                        changed = true;
+                        if folder_changed
+                            && move_done_files
+                            && let Some(result) = &item.result
+                        {
+                            done_targets.push((item.id, result.download_id, item.folder.clone()));
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut moved_done = 0_u32;
+        let mut missing_done = 0_u32;
+        let mut failed_done = 0_u32;
+
+        if folder_changed && move_done_files && !done_targets.is_empty() {
+            let download_ids: Vec<i64> = done_targets
+                .iter()
+                .map(|(_, download_id, _)| *download_id)
+                .collect();
+            let base_folders: HashMap<i64, PathBuf> = done_targets
+                .iter()
+                .map(|(_, download_id, old_folder)| (*download_id, PathBuf::from(old_folder)))
+                .collect();
+            let (outcome, updated_paths) = self
+                .history
+                .move_download_files(&download_ids, Path::new(&pkg.folder), &base_folders)
+                .map_err(|error| DownloadError::Storage {
+                    detail: error.to_string(),
+                })?;
+            moved_done = outcome.moved;
+            missing_done = outcome.missing;
+            failed_done = outcome.failed.len() as u32;
+
+            let mut state = lock(&self.state);
+            for (item_id, download_id, _) in done_targets {
+                let Some(new_path) = updated_paths.get(&download_id) else {
+                    continue;
+                };
+                if let Some(item) = state.items.iter_mut().find(|item| item.id == item_id) {
+                    item.folder.clone_from(&pkg.folder);
+                    if let Some(result) = item.result.as_mut() {
+                        result.file_path.clone_from(new_path);
+                    }
+                    self.store.set_folder(item)?;
+                    self.store.update(item)?;
+                    updated_queue += 1;
+                    changed = true;
+                }
+            }
+        }
+
+        if changed {
+            self.notify();
+            if updated_queue > 0 {
+                self.schedule();
+            }
+        }
+
+        Ok(PackageEditSummary {
+            package: pkg.clone(),
+            updated_pending,
+            updated_queue,
+            skipped_running,
+            moved_done,
+            missing_done,
+            failed_done,
+        })
+    }
+
+    /// Detaches all queue items from `package_id` without deleting items or finished files on disk.
+    /// Waiting/Stopped/Failed items revert to rule/default routing; Running/Done items clear only package association.
+    pub fn dissolve_package(&self, package_id: i64) -> Result<usize, DownloadError> {
+        let mut detached = 0;
+        {
+            let mut state = lock(&self.state);
+            let indices: Vec<usize> = state
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.package_id == Some(package_id))
+                .map(|(index, _)| index)
+                .collect();
+            for index in indices {
+                let item = &mut state.items[index];
+                match item.state {
+                    QueueState::Waiting | QueueState::Stopped | QueueState::Failed => {
+                        let (folder, folder_from) = self.folder_by_rules(
+                            &item.video,
+                            item.preset.as_ref(),
+                            item.rule_id.as_deref(),
+                        );
+                        if !item.folder.eq_ignore_ascii_case(&folder) {
+                            remove_folder(&temp_folder(item));
+                            item.unpack_files = None;
+                        }
+                        item.folder = folder;
+                        item.folder_chosen = false;
+                        item.folder_from = folder_from;
+                        item.package_id = None;
+                    }
+                    QueueState::Running | QueueState::Done => {
+                        item.package_id = None;
+                        if matches!(item.folder_from, Some(FolderFrom::Package { .. })) {
+                            item.folder_from = None;
+                        }
+                    }
+                }
+                self.store.set_folder(item)?;
+                detached += 1;
+            }
+        }
+        if detached > 0 {
+            self.notify();
+            self.schedule();
+        }
+        Ok(detached)
     }
 
     /// Renames a download: updates its custom name immediately for Waiting/Stopped/Failed/Running items (applied on
@@ -1905,6 +2299,34 @@ impl DownloadQueue {
         )
     }
 
+    fn resolve_destination(
+        &self,
+        chosen: Option<String>,
+        package_id: Option<i64>,
+        video: &VideoInfo,
+        preset: Option<&Preset>,
+        picked: Option<&str>,
+    ) -> Result<(String, bool, Option<FolderFrom>, Option<i64>), DownloadError> {
+        if let Some(folder) = self.chosen_folder(chosen) {
+            return Ok((folder, true, None, None));
+        }
+        if let Some(pkg_id) = package_id {
+            let pkg = self.packages.get(pkg_id)?.ok_or(PackageError::NotFound)?;
+            let _ = self.packages.touch(pkg_id);
+            return Ok((
+                pkg.folder,
+                false,
+                Some(FolderFrom::Package {
+                    id: pkg.id,
+                    name: pkg.name,
+                }),
+                Some(pkg.id),
+            ));
+        }
+        let (folder, folder_from) = self.folder_by_rules(video, preset, picked);
+        Ok((folder, false, folder_from, None))
+    }
+
     /// The folder the rules give a download of `video` (`destination`), and what gave it, kept with the download: the
     /// rule by its ID, since its number changes when the rules are reordered.
     fn folder_by_rules(
@@ -1934,7 +2356,7 @@ impl DownloadQueue {
                 }),
             DestinationSource::Preset => Some(FolderFrom::Preset),
             DestinationSource::DownloadFolder => Some(FolderFrom::DownloadFolder),
-            DestinationSource::Chosen => None,
+            DestinationSource::Chosen | DestinationSource::Package { .. } => None,
         };
         (destination.folder, from)
     }

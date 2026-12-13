@@ -27,7 +27,7 @@ export type MenuPlace = { x: number; y: number }
 export interface Submenu {
   label: string
   icon?: LucideIcon
-  items: readonly MenuItem[]
+  items: readonly ContextMenuItem[]
 }
 
 /** An action of a right-click menu, or a submenu of them. */

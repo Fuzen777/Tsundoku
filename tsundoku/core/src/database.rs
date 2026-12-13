@@ -376,6 +376,19 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE watched_sources ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;",
     // 46: direct HTTP browser download metadata on Pending links (`DirectFile` JSON, no cookies or headers; TSUN-056).
     "ALTER TABLE pending_links ADD COLUMN direct TEXT;",
+    // 47: named JDownloader-style download packages and nullable foreign keys on pending_links and queue_items (TSUN-068).
+    "CREATE TABLE packages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        base_folder TEXT NOT NULL,
+        subfolder_by_name INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER NOT NULL
+    );
+    CREATE INDEX idx_packages_last_used_at ON packages (last_used_at DESC, id DESC);
+    ALTER TABLE pending_links ADD COLUMN package_id INTEGER REFERENCES packages (id) ON DELETE SET NULL;
+    ALTER TABLE queue_items ADD COLUMN package_id INTEGER REFERENCES packages (id) ON DELETE SET NULL;",
 ];
 
 pub struct Database {

@@ -14,6 +14,7 @@ mod file_types;
 mod history;
 mod libtorrent_release;
 mod notifications;
+mod packages;
 mod pause;
 mod pending;
 mod pixiv_messages;
@@ -49,6 +50,7 @@ use tsundoku_core::downloads::{DownloadQueue, QueueServices, ToolRunner};
 use tsundoku_core::file_preview::FilePreviewService;
 use tsundoku_core::file_types::FileTypeManager;
 use tsundoku_core::history::History;
+use tsundoku_core::packages::PackageStore;
 use tsundoku_core::passwords::KnownPasswords;
 use tsundoku_core::pending::{PendingLinks, PendingServices};
 use tsundoku_core::presets::PresetManager;
@@ -386,6 +388,10 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     // Click'n'Load buttons' links, while Settings → Adding Links takes them.
     app.manage(click_n_load::ClickNLoad::default());
     click_n_load::apply(app.handle(), settings.get().adding.click_n_load);
+    app.manage(Arc::new(PackageStore::new(
+        Arc::clone(&database),
+        Arc::clone(&settings),
+    )));
     app.manage(settings);
     Ok(tools)
 }
@@ -673,6 +679,13 @@ pub fn run() {
             downloads::remove_finished_download,
             downloads::restore_cleared_downloads,
             downloads::rename_queue_item,
+            packages::packages_overview,
+            packages::create_package,
+            packages::edit_package,
+            packages::dissolve_package,
+            packages::set_pending_packages,
+            packages::set_queue_packages,
+            packages::open_package_folder,
             downloads::open_download_log,
             downloads::download_log,
             report::download_details,

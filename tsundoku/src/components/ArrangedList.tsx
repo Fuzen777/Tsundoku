@@ -14,10 +14,10 @@ import { strings } from "../strings"
 import { showTooltipNow } from "../tooltips"
 import { useTwoStepConfirm } from "../twoStepConfirm"
 import { useContextMenu } from "../useContextMenu"
+import type { ContextMenuItem } from "./ContextMenu"
 import { ContextMenu } from "./ContextMenu"
 import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
-import type { MenuItem } from "./Menu"
 import { SegmentedControl, ToggleButton } from "./SegmentedControl"
 import { Collapsible } from "./Collapsible"
 import { PresentItem } from "./PresentItem"
@@ -137,9 +137,11 @@ interface GroupedListProps<Item> {
 
 /** How a list keeps the items from one source together. */
 export interface Bundling<Item> {
-  /** The source an item came from, or null for an item added on its own. */
+  /** The bundle key an item belongs to, or null for an item added on its own. */
   keyOf: (item: Item) => string | null
-  /** Draws a source's items in one part of the list: its heading, then `rows` unless it's folded. */
+  /** Optional predicate keeping a single-item bundle grouped under its own header (used by Packages). */
+  keepSingle?: (key: string) => boolean
+  /** Draws a bundle's items in one part of the list: its heading, then `rows` unless it's folded. */
   render: (bundle: ShownBundle<Item>) => ReactNode
 }
 
@@ -174,7 +176,7 @@ export interface HeadingDirectAction {
 export interface HeadingSubmenuAction {
   label: string
   icon: LucideIcon
-  items: readonly MenuItem[]
+  items: readonly ContextMenuItem[]
   inline?: false
   disabled?: boolean
 }
@@ -234,7 +236,7 @@ export function GroupedList<Item>({
   const rows = (items: readonly Item[], path: string) => {
     const sharedKeyOf = (item: Item) => {
       const key = bundles?.keyOf(item) ?? null
-      return key !== null && shared?.has(key) ? key : null
+      return key !== null && (shared?.has(key) || bundles?.keepSingle?.(key)) ? key : null
     }
     const entries: ListEntry<Item>[] = bundles && shared ? bundled(items, sharedKeyOf) : items.map((item) => ({ item }))
     const drawn: ReactNode[] = []

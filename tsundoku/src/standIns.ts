@@ -31,6 +31,9 @@ import type { HistoryVideo } from "./bindings/HistoryVideo"
 import type { LinkFileError } from "./bindings/LinkFileError"
 import type { LinkFileKind } from "./bindings/LinkFileKind"
 import type { LinkPreview } from "./bindings/LinkPreview"
+import type { Package } from "./bindings/Package"
+import type { PackageEditSummary } from "./bindings/PackageEditSummary"
+import type { PackagesOverview } from "./bindings/PackagesOverview"
 import type { ListArrangements } from "./bindings/ListArrangements"
 import type { PickerLayouts } from "./bindings/PickerLayouts"
 import type { ListedItem } from "./bindings/ListedItem"
@@ -184,6 +187,7 @@ function queueStandIn(id: number, state: QueueItem["state"], title: string, extr
     error: null,
     progress: null,
     hold: null,
+    packageId: null,
     ...extra,
   }
 }
@@ -623,6 +627,7 @@ function pendingStandIn(id: number, link: string, fields: Partial<PendingLink> =
     creator: null,
     creatorPicture: null,
     savedListing: null,
+    packageId: null,
     ...fields,
   }
 }
@@ -2656,6 +2661,68 @@ function standInPicture(index: number): string {
 }
 
 const standInPendingListeners = new Set<(links: PendingLink[]) => void>()
+const standInQueueListeners = new Set<(items: QueueItem[]) => void>()
+const standInPackageListeners = new Set<(overview: PackagesOverview) => void>()
+
+let nextStandInPackageId = 100
+let nextStandInQueueId = 200
+const standInPackagesList: Package[] = [
+  {
+    id: 1,
+    name: "Summer Anime 2026",
+    folder: String.raw`C:\Users\You\Downloads\Tsundoku\Summer Anime 2026`,
+    baseFolder: String.raw`C:\Users\You\Downloads\Tsundoku`,
+    subfolderByName: true,
+    createdAt: 1_793_800_000,
+    lastUsedAt: 1_793_850_000,
+  },
+  {
+    id: 2,
+    name: "Wallpaper Archive",
+    folder: String.raw`D:\Media\Wallpaper Archive`,
+    baseFolder: String.raw`D:\Media`,
+    subfolderByName: true,
+    createdAt: 1_793_700_000,
+    lastUsedAt: 1_793_820_000,
+  },
+]
+
+function normalizeStandInFolder(baseFolder: string, name: string, subfolderByName: boolean): { base: string; folder: string } {
+  const trimmedName = name.trim()
+  if (!trimmedName) throw { kind: "emptyName" }
+  const rawBase = baseFolder.trim() || standIns.defaultDownloadFolder
+  const base = rawBase.replace(/[\\/]+$/, "").endsWith(":") ? `${rawBase.replace(/[\\/]+$/, "")}\\` : rawBase.replace(/[\\/]+$/, "")
+  if (!base) throw { kind: "emptyFolder" }
+  if (!subfolderByName) return { base, folder: base }
+  const safe = trimmedName.replace(/[<>:"/\\|?*]/g, "_").replace(/^[. ]+|[. ]+$/g, "") || "Package"
+  const folder = base.endsWith("\\") ? `${base}${safe}` : `${base}\\${safe}`
+  return { base, folder }
+}
+
+export function standInPackagesOverview(): PackagesOverview {
+  const activeIds = new Set<number>()
+  for (const link of standIns.pendingLinks) {
+    if (link.packageId !== null) activeIds.add(link.packageId)
+  }
+  for (const item of standIns.queueItems) {
+    if (item.packageId !== null) activeIds.add(item.packageId)
+  }
+  const sorted = [...standInPackagesList].sort((a, b) => b.lastUsedAt - a.lastUsedAt || b.id - a.id)
+  return {
+    active: sorted.filter((pkg) => activeIds.has(pkg.id)),
+    inactive: sorted.filter((pkg) => !activeIds.has(pkg.id)),
+  }
+}
+
+function notifyStandInPackages() {
+  const overview = standInPackagesOverview()
+  for (const listener of standInPackageListeners) listener(overview)
+}
+
+function notifyStandInQueue() {
+  const snapshot = [...standIns.queueItems]
+  for (const listener of standInQueueListeners) listener(snapshot)
+}
 
 function notifyStandInPending() {
   const snapshot = [...standIns.pendingLinks]
@@ -2665,6 +2732,217 @@ function notifyStandInPending() {
 export function subscribeStandInPending(handler: (links: PendingLink[]) => void): () => void {
   standInPendingListeners.add(handler)
   return () => standInPendingListeners.delete(handler)
+}
+
+export function subscribeStandInQueue(handler: (items: QueueItem[]) => void): () => void {
+  standInQueueListeners.add(handler)
+  return () => standInQueueListeners.delete(handler)
+}
+
+export function subscribeStandInPackages(handler: (overview: PackagesOverview) => void): () => void {
+  standInPackageListeners.add(handler)
+  return () => standInPackageListeners.delete(handler)
+}
+
+export const standInPackageActions = {
+  overview: (): PackagesOverview => standInPackagesOverview(),
+  create(name: string, baseFolder: string, subfolderByName: boolean, resurrectId: number | null): Package {
+    const { base, folder } = normalizeStandInFolder(baseFolder, name, subfolderByName)
+    const now = Math.floor(Date.now() / 1000)
+    const overview = standInPackagesOverview()
+    const target =
+      (resurrectId !== null ? overview.inactive.find((pkg) => pkg.id === resurrectId) : null) ??
+      overview.inactive.find((pkg) => pkg.name.toLowerCase() === name.trim().toLowerCase()) ??
+      null
+    if (target) {
+      target.name = name.trim()
+      target.baseFolder = base
+      target.folder = folder
+      target.subfolderByName = subfolderByName
+      target.lastUsedAt = now
+      notifyStandInPackages()
+      return { ...target }
+    }
+    const created: Package = {
+      id: nextStandInPackageId++,
+      name: name.trim(),
+      baseFolder: base,
+      folder,
+      subfolderByName,
+      createdAt: now,
+      lastUsedAt: now,
+    }
+    standInPackagesList.unshift(created)
+    notifyStandInPackages()
+    return { ...created }
+  },
+  edit(id: number, name: string, baseFolder: string, subfolderByName: boolean, moveDoneFiles: boolean): PackageEditSummary {
+    const pkg = standInPackagesList.find((candidate) => candidate.id === id)
+    if (!pkg) throw { kind: "package", error: { kind: "notFound" } }
+    const { base, folder } = normalizeStandInFolder(baseFolder, name, subfolderByName)
+    const folderChanged = pkg.folder.toLowerCase() !== folder.toLowerCase()
+    pkg.name = name.trim()
+    pkg.baseFolder = base
+    pkg.folder = folder
+    pkg.subfolderByName = subfolderByName
+    pkg.lastUsedAt = Math.floor(Date.now() / 1000)
+
+    let updatedPending = 0
+    for (const link of standIns.pendingLinks) {
+      if (link.packageId === id) updatedPending += 1
+    }
+    let updatedQueue = 0
+    let skippedRunning = 0
+    let movedDone = 0
+    standIns.queueItems = standIns.queueItems.map((item) => {
+      if (item.packageId !== id) return item
+      const from: QueueItem["folderFrom"] = { kind: "package", id: pkg.id, name: pkg.name }
+      if (item.state === "running") {
+        if (folderChanged) skippedRunning += 1
+        return { ...item, folderFrom: from }
+      }
+      if (item.state === "done") {
+        if (!folderChanged || !moveDoneFiles || !item.result) {
+          return { ...item, folderFrom: from }
+        }
+        const fileName = item.result.filePath.split(/[\\/]/).at(-1) ?? "download.mkv"
+        movedDone += 1
+        updatedQueue += 1
+        return {
+          ...item,
+          folder: pkg.folder,
+          folderFrom: from,
+          result: { ...item.result, filePath: `${pkg.folder}\\${fileName}` },
+        }
+      }
+      updatedQueue += 1
+      return { ...item, folder: pkg.folder, folderChosen: false, folderFrom: from }
+    })
+    notifyStandInPending()
+    notifyStandInQueue()
+    notifyStandInPackages()
+    return {
+      package: { ...pkg },
+      updatedPending,
+      updatedQueue,
+      skippedRunning,
+      movedDone,
+      missingDone: 0,
+      failedDone: 0,
+    }
+  },
+  dissolve(id: number): void {
+    standIns.pendingLinks = standIns.pendingLinks.map((link) =>
+      link.packageId === id ? { ...link, packageId: null } : link,
+    )
+    standIns.queueItems = standIns.queueItems.map((item) => {
+      if (item.packageId !== id) return item
+      const folder = item.state === "done" || item.state === "running" ? item.folder : standIns.defaultDownloadFolder
+      const folderFrom = item.state === "done" || item.state === "running" ? null : { kind: "downloadFolder" as const }
+      return { ...item, packageId: null, folder, folderChosen: false, folderFrom }
+    })
+    notifyStandInPending()
+    notifyStandInQueue()
+    notifyStandInPackages()
+  },
+  setPendingPackages(ids: number[], packageId: number | null): number {
+    const idSet = new Set(ids)
+    const pkg = packageId === null ? null : standInPackagesList.find((candidate) => candidate.id === packageId) ?? null
+    if (packageId !== null && !pkg) throw { kind: "package", error: { kind: "notFound" } }
+    if (pkg) pkg.lastUsedAt = Math.floor(Date.now() / 1000)
+    let count = 0
+    standIns.pendingLinks = standIns.pendingLinks.map((link) => {
+      if (!idSet.has(link.id) || link.state === "needsPicking" || link.preview?.inQueue) return link
+      count += 1
+      return {
+        ...link,
+        packageId,
+        folder: packageId === null ? link.folder : null,
+      }
+    })
+    notifyStandInPending()
+    notifyStandInPackages()
+    return count
+  },
+  setQueuePackages(ids: number[], packageId: number | null): number {
+    const idSet = new Set(ids)
+    const pkg = packageId === null ? null : standInPackagesList.find((candidate) => candidate.id === packageId) ?? null
+    if (packageId !== null && !pkg) throw { kind: "package", error: { kind: "notFound" } }
+    if (pkg) pkg.lastUsedAt = Math.floor(Date.now() / 1000)
+    let count = 0
+    standIns.queueItems = standIns.queueItems.map((item) => {
+      if (!idSet.has(item.id) || item.state === "running") return item
+      if (pkg && item.state === "done") return item
+      count += 1
+      if (pkg) {
+        return {
+          ...item,
+          packageId: pkg.id,
+          folder: pkg.folder,
+          folderChosen: false,
+          folderFrom: { kind: "package", id: pkg.id, name: pkg.name },
+        }
+      }
+      return {
+        ...item,
+        packageId: null,
+        folder: item.state === "done" ? item.folder : standIns.defaultDownloadFolder,
+        folderChosen: false,
+        folderFrom: item.state === "done" ? null : { kind: "downloadFolder" },
+      }
+    })
+    notifyStandInQueue()
+    notifyStandInPackages()
+    return count
+  },
+  addToQueue(
+    video: VideoInfo,
+    presetId: string,
+    overwrite: boolean,
+    folder: string | null,
+    ruleId: string | null,
+    packageId: number | null,
+  ): QueueItem {
+    const pkg = packageId === null ? null : standInPackagesList.find((candidate) => candidate.id === packageId) ?? null
+    const preset = presetStandIns.find((candidate) => candidate.id === presetId) ?? presetStandIns[0]
+    const resolvedFolder = folder ?? pkg?.folder ?? standIns.destination(video, ruleId).folder
+    const item = queueStandIn(nextStandInQueueId++, "waiting", video.title, {
+      video,
+      preset,
+      overwrite,
+      ruleId,
+      folder: resolvedFolder,
+      folderChosen: Boolean(folder),
+      folderFrom: folder ? null : pkg ? { kind: "package", id: pkg.id, name: pkg.name } : { kind: "downloadFolder" },
+      packageId: folder ? null : pkg ? pkg.id : null,
+    })
+    standIns.queueItems = [...standIns.queueItems, item]
+    notifyStandInQueue()
+    notifyStandInPackages()
+    return item
+  },
+  addManyToQueue(picks: { video: VideoInfo; presetId: string | null; overwrite: boolean; folder?: string | null }[], source: QueueSource | null, packageId: number | null): number {
+    const pkg = packageId === null ? null : standInPackagesList.find((candidate) => candidate.id === packageId) ?? null
+    for (const pick of picks) {
+      const preset = pick.presetId ? (presetStandIns.find((c) => c.id === pick.presetId) ?? presetStandIns[0]) : null
+      const resolvedFolder = pick.folder ?? pkg?.folder ?? standIns.destination(pick.video).folder
+      standIns.queueItems = [
+        ...standIns.queueItems,
+        queueStandIn(nextStandInQueueId++, "waiting", pick.video.title, {
+          video: pick.video,
+          preset,
+          source,
+          folder: resolvedFolder,
+          folderChosen: Boolean(pick.folder),
+          folderFrom: pick.folder ? null : pkg ? { kind: "package", id: pkg.id, name: pkg.name } : { kind: "downloadFolder" },
+          packageId: pick.folder ? null : pkg ? pkg.id : null,
+        }),
+      ]
+    }
+    notifyStandInQueue()
+    notifyStandInPackages()
+    return picks.length
+  },
 }
 
 /** Browser-only helpers generating large datasets for virtualization testing (`?pending=N`, `?queue=N`, etc.). */

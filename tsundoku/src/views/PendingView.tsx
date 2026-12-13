@@ -28,6 +28,7 @@ import {
 import {
   cancelPendingPrefetch,
   confirmWithUser,
+  dissolvePackage,
   openWebPage,
   pickFolder,
   prefetchPendingLinks,
@@ -41,6 +42,7 @@ import {
   setPendingSharedFiles,
   setPendingFolder,
   setPendingFolders,
+  setPendingPackages,
   setPendingPreset,
   setPendingRule,
   setPendingRules,
@@ -63,6 +65,8 @@ import {
 } from "../arrange"
 import type { Destination } from "../bindings/Destination"
 import type { ListGroup } from "../bindings/ListGroup"
+import type { Package } from "../bindings/Package"
+import type { PackagesOverview } from "../bindings/PackagesOverview"
 import type { PendingLink } from "../bindings/PendingLink"
 import type { PreviewError } from "../bindings/PreviewError"
 import type { PresetsOverview } from "../bindings/PresetsOverview"
@@ -74,7 +78,7 @@ import { ListingPicture } from "../components/ListingPicker"
 import { useCopy, useCopyLink } from "../copyLink"
 import { useKeptPicker } from "../keptPickers"
 import { nounOf } from "../listingPicker"
-import { ArrangeControls, GroupedList, type HeadingAction } from "../components/ArrangedList"
+import { ArrangeControls, GroupedList, type Bundling, type HeadingAction } from "../components/ArrangedList"
 import { VirtualGroupedListBody } from "../components/VirtualGroupedList"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
@@ -83,6 +87,8 @@ import { DestinationLine, PickedRuleWarning } from "../components/DestinationLin
 import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
 import { FailureFixes } from "../components/FailureFixes"
+import { PackageDialog } from "../components/PackageDialog"
+import { PendingPackageGroup, PendingPackageHeader } from "../components/PackageGroup"
 import { PendingBatchPanel } from "../components/PendingBatchPanel"
 import { ImagesBadge } from "../components/ImagesBadge"
 import { PostFilesPicker } from "../components/PostFilesPicker"
@@ -111,6 +117,7 @@ import { videoGalleryInfo } from "../multiImagePreview"
 import { useHeldTicks } from "../heldTicks"
 import { describeSiteWait, useTimeLeft } from "../holds"
 import { useAppActions } from "../navigation"
+import { isPackageBundleKey, packageMap, pendingBundleKey, sharedBaseFolder } from "../packages"
 import { pendingDestinationMenuItems } from "../pendingBatch"
 import { pendingRenameTarget } from "../rename"
 import {
@@ -130,7 +137,9 @@ import {
   useFolderRules,
   useLeftOutFiles,
   useListArrangement,
+  usePackages,
   usePickerLayout,
+  useQueue,
   useRuleGroupOf,
   useRuleLabel,
   usePendingLinks,
@@ -193,9 +202,14 @@ export function PendingView() {
   const watching = adding.options?.watchClipboard ?? false
   const { data: presets } = usePresets()
   const { data: rules } = useFolderRules()
+  const { data: packagesOverview } = usePackages()
+  const { data: queueItems = [] } = useQueue()
+  const packagesById = useMemo(() => packageMap(packagesOverview), [packagesOverview])
   const ruleLabel = useRuleLabel()
   const [chosenPresetId, setChosenPresetId] = useState<string | null>(null)
   const [selection, setSelection] = useState<ReadonlySet<number>>(new Set())
+  const [creatingPackage, setCreatingPackage] = useState<{ ids: number[]; initialBaseFolder: string } | null>(null)
+  const [editingPackage, setEditingPackage] = useState<Package | null>(null)
   const [busy, setBusy] = useState(false)
   const removeLinks = useRemoveLinks()
   const copy = useCopy()
@@ -240,7 +254,9 @@ export function PendingView() {
     arrangement,
     pendingFacts,
     byStatus ? pendingStatusGroup : null,
-    group === "none" ? null : (link) => pendingGroup(link, group, destinationOf.get(link.id), ruleGroupOf, byStatus),
+    group === "none"
+      ? null
+      : (link) => pendingGroup(link, group, destinationOf.get(link.id), packagesById, ruleGroupOf, byStatus),
   )
   const attentionGroups: ItemGroup<PendingLink>[] =
     toPick.length > 0
@@ -281,6 +297,8 @@ export function PendingView() {
     sections,
     collapsed: folds.collapsed,
     keyOf: (link) => link.id,
+    bundleKeyOf: pendingBundleKey,
+    keepSingle: isPackageBundleKey,
     tiles: tiles !== null,
     tileSize: layout.size,
     galleryRatio: links.every((link) => link.preview?.video.post) ? 1 : 16 / 9,
@@ -356,6 +374,34 @@ export function PendingView() {
     })
   }
 
+  function openNewPackageDialog(targetLinks: readonly PendingLink[]) {
+    const folders = targetLinks.map((link) => {
+      if (link.folder) return link.folder
+      if (link.packageId !== null) return packagesById.get(link.packageId)?.folder ?? null
+      return destinationOf.get(link.id)?.folder ?? null
+    })
+    setCreatingPackage({
+      ids: targetLinks.map((link) => link.id),
+      initialBaseFolder: sharedBaseFolder(folders, presets?.defaultFolder ?? ""),
+    })
+  }
+
+  async function handleDissolvePackage(pkg: Package) {
+    const stoppedCount = queueItems.filter((item) => item.packageId === pkg.id && item.state === "stopped").length
+    if (
+      stoppedCount > 0 &&
+      !(await confirmWithUser({
+        title: strings.packages.dissolveConfirm.title(pkg.name),
+        message: strings.packages.dissolveConfirm.message(stoppedCount),
+        confirmLabel: strings.packages.dissolveConfirm.confirm,
+        cancelLabel: strings.dialogs.cancel,
+      }))
+    ) {
+      return
+    }
+    await run(() => dissolvePackage(pkg.id))
+  }
+
   /** A group heading's actions, on the links of its whole group each fits: its right-click menu, the obvious ones also
    * icons after it. */
   function groupActions(group: ItemGroup<PendingLink>, path: string): HeadingAction[] {
@@ -395,6 +441,7 @@ export function PendingView() {
       scope: "group",
       rules,
       ruleLabel,
+      packages: packagesOverview,
       disabled: busy,
       onChooseRule: (ids, ruleId) => void run(() => setPendingRules(ids, ruleId)),
       onChooseFolder: (ids, defaultPath) => {
@@ -408,6 +455,8 @@ export function PendingView() {
         })()
       },
       onResetFolder: (ids) => void run(() => setPendingFolders(ids, null)),
+      onSelectPackage: (ids, packageId) => void run(() => setPendingPackages(ids, packageId).then(() => undefined)),
+      onNewPackage: (targetLinks) => openNewPackageDialog(targetLinks),
     })
     const insertAt = batches.findIndex((batch) => batch.kind === "copyLinks" || batch.kind === "remove")
     return insertAt === -1
@@ -502,6 +551,7 @@ export function PendingView() {
       key={shownFor?.shown.opened}
       link={link}
       presets={presets}
+      packages={packagesOverview}
       allPresetId={followedPreset(link)}
       batchPresetId={presetId}
       rulePreset={rulePresetOf.get(link.id) ?? null}
@@ -512,6 +562,7 @@ export function PendingView() {
       onSelect={(on) => toggle(link.id, on)}
       onStart={() => void start([link])}
       onRename={() => setRenaming(link)}
+      onNewPackage={() => openNewPackageDialog([link])}
       busy={busy}
       filesOpen={shownFor ? undefined : openFiles.has(link.id)}
       onToggleFiles={shownFor ? undefined : () => toggleFiles(link.id)}
@@ -526,7 +577,9 @@ export function PendingView() {
       view={tiles!}
       size={layout.size}
       rows={tileRows}
+      packages={packagesOverview}
       onRename={setRenaming}
+      onNewPackage={(link) => openNewPackageDialog([link])}
       tileOf={(link) => ({
         byStatus,
         selected: selection.has(link.id),
@@ -537,6 +590,33 @@ export function PendingView() {
       })}
     />
   )
+
+  const pendingBundle: Bundling<PendingLink> = {
+    keyOf: pendingBundleKey,
+    keepSingle: isPackageBundleKey,
+    render: ({ items: bundleItems, folded, onFold, rows }) => {
+      const pkgId = bundleItems[0]?.packageId
+      const pkg = pkgId !== null && pkgId !== undefined ? packagesById.get(pkgId) : undefined
+      if (!pkg) return rows
+      return (
+        <PendingPackageGroup
+          pkg={pkg}
+          items={bundleItems}
+          folded={folded}
+          onFold={onFold}
+          selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
+          busy={busy}
+          canStart={Boolean(presetId)}
+          onStartItems={(these) => void start(these)}
+          onTryAgainItems={(ids) => void run(() => Promise.all(ids.map(readPendingLinkAgain)).then(() => undefined))}
+          onRemoveItems={(ids) => void run(() => removeLinks(ids))}
+          onEdit={(target) => setEditingPackage(target)}
+          onDissolve={(target) => void handleDissolvePackage(target)}
+          rows={rows}
+        />
+      )
+    },
+  }
 
   return (
     <Page
@@ -636,6 +716,29 @@ export function PendingView() {
                 folds={folds}
                 selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
                 groupActions={groupActions}
+                renderBundleHeader={({ items: bundleItems, folded, onFold }) => {
+                  const pkgId = bundleItems[0]?.packageId
+                  const pkg = pkgId !== null && pkgId !== undefined ? packagesById.get(pkgId) : undefined
+                  if (!pkg) return null
+                  return (
+                    <PendingPackageHeader
+                      pkg={pkg}
+                      items={bundleItems}
+                      folded={folded}
+                      onFold={onFold}
+                      selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
+                      busy={busy}
+                      canStart={Boolean(presetId)}
+                      onStartItems={(these) => void start(these)}
+                      onTryAgainItems={(ids) =>
+                        void run(() => Promise.all(ids.map(readPendingLinkAgain)).then(() => undefined))
+                      }
+                      onRemoveItems={(ids) => void run(() => removeLinks(ids))}
+                      onEdit={(target) => setEditingPackage(target)}
+                      onDissolve={(target) => void handleDissolvePackage(target)}
+                    />
+                  )
+                }}
                 renderItem={(link) => pendingRow(link)}
                 renderTiles={tiles ? renderTilesRun : undefined}
               />
@@ -652,6 +755,7 @@ export function PendingView() {
                       keyOf={(link) => link.id}
                       selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
                       groupActions={groupActions}
+                      bundles={pendingBundle}
                       renderItem={(link) => pendingRow(link)}
                       renderItems={tiles ? renderTilesRun : undefined}
                       folds={folds}
@@ -672,6 +776,7 @@ export function PendingView() {
             presets={presets}
             busy={busy}
             onClearSelection={() => setSelection(new Set())}
+            onNewPackage={(targetLinks) => openNewPackageDialog(targetLinks)}
           />
         ) : null}
       </DetailsDock>
@@ -686,6 +791,30 @@ export function PendingView() {
           onClose={() => setRenaming(null)}
         />
       )}
+      {creatingPackage && (
+        <PackageDialog
+          mode="create"
+          initialBaseFolder={creatingPackage.initialBaseFolder}
+          onCreated={async (created) => {
+            await setPendingPackages(creatingPackage.ids, created.id)
+          }}
+          onClose={() => setCreatingPackage(null)}
+        />
+      )}
+      {editingPackage && (
+        <PackageDialog
+          mode="edit"
+          pkg={editingPackage}
+          doneCount={
+            queueItems.filter((item) => item.packageId === editingPackage.id && item.state === "done").length
+          }
+          runningCount={
+            queueItems.filter((item) => item.packageId === editingPackage.id && item.state === "running").length
+          }
+          onSaved={() => {}}
+          onClose={() => setEditingPackage(null)}
+        />
+      )}
     </Page>
   )
 }
@@ -693,6 +822,7 @@ export function PendingView() {
 interface PendingRowProps {
   link: PendingLink
   presets: PresetsOverview | undefined
+  packages: PackagesOverview | undefined
   /** The preset a link follows until it gets its own: the one a rule picks, else the one picked for them all. */
   allPresetId: string | null
   /** The preset a rule picks for the link, and which rule. */
@@ -708,6 +838,7 @@ interface PendingRowProps {
   onSelect: (selected: boolean) => void
   onStart: () => void
   onRename: () => void
+  onNewPackage: () => void
   busy: boolean
   filesOpen?: boolean
   onToggleFiles?: () => void
@@ -724,6 +855,7 @@ type PendingOpening = "files" | "password" | null
 function PendingRow({
   link,
   presets,
+  packages,
   allPresetId,
   rulePreset,
   destination,
@@ -734,12 +866,14 @@ function PendingRow({
   onSelect,
   onStart,
   onRename,
+  onNewPackage,
   busy,
   filesOpen,
   onToggleFiles,
   opens = null,
   onHide,
 }: PendingRowProps) {
+  const linkPackage = link.packageId !== null ? (packageMap(packages).get(link.packageId) ?? null) : null
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
   const removeLinks = useRemoveLinks()
   const copyLink = useCopyLink()
@@ -831,7 +965,7 @@ function PendingRow({
           },
         ]
       : []),
-    ...singlePendingDestinationMenu(link, rules, ruleLabel, busy, act),
+    ...singlePendingDestinationMenu(link, rules, ruleLabel, packages, onNewPackage, busy, act),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },
     { label: strings.pending.remove, icon: Trash2, danger: true, onSelect: () => act(() => removeLinks([link.id])) },
@@ -921,14 +1055,23 @@ function PendingRow({
             presetId={presetId}
             chosenFolder={link.folder}
             onChoose={(folder) => act(() => setPendingFolder(link.id, folder))}
+            packageInfo={linkPackage}
+            packages={packages}
+            onChoosePackage={(pkgId) => act(() => setPendingPackages([link.id], pkgId).then(() => undefined))}
+            onNewPackage={onNewPackage}
             chosenRuleId={link.ruleId}
             onChooseRule={(ruleId) => act(() => setPendingRule(link.id, ruleId))}
             resolved={destinationResolved}
             provided={destination}
           />
         )}
-        {!video && link.state !== "needsPicking" && (link.folder || link.ruleId) && (
-          <UnreadDestination folder={link.folder} ruleId={link.ruleId} folderInHeading={folderInHeading} />
+        {!video && link.state !== "needsPicking" && (link.folder || link.ruleId || linkPackage) && (
+          <UnreadDestination
+            folder={link.folder}
+            packageInfo={linkPackage}
+            ruleId={link.ruleId}
+            folderInHeading={folderInHeading}
+          />
         )}
         {preview?.lastDownload && (
           <StatusMessage
@@ -1144,6 +1287,8 @@ function singlePendingDestinationMenu(
   link: PendingLink,
   rules: ReturnType<typeof useFolderRules>["data"],
   ruleLabel: (number: number) => string,
+  packages: PackagesOverview | undefined,
+  onNewPackage: () => void,
   busy: boolean,
   act: (action: () => Promise<void>) => void,
 ): ContextMenuItem[] {
@@ -1152,6 +1297,7 @@ function singlePendingDestinationMenu(
     scope: "item",
     rules,
     ruleLabel,
+    packages,
     disabled: busy,
     onChooseRule: (_, ruleId) => act(() => setPendingRule(link.id, ruleId)),
     onChooseFolder: (_, defaultPath) =>
@@ -1160,6 +1306,8 @@ function singlePendingDestinationMenu(
         if (folder) await setPendingFolder(link.id, folder)
       }),
     onResetFolder: () => act(() => setPendingFolder(link.id, null)),
+    onSelectPackage: (_, packageId) => act(() => setPendingPackages([link.id], packageId).then(() => undefined)),
+    onNewPackage: () => onNewPackage(),
   })
 }
 
@@ -1197,13 +1345,15 @@ interface PendingTilesProps {
   size: number
   /** The view's link whose row shows in the details panel. */
   rows: TileRows<PendingOpening>
+  packages: PackagesOverview | undefined
   onRename: (link: PendingLink) => void
+  onNewPackage: (link: PendingLink) => void
   tileOf: (link: PendingLink) => PendingTileFacts
 }
 
 /** Links as pictures (`ItemTiles`), each showing its row in the details panel when clicked. Gallery cuts them to
  * squares when they're all posts, else to 16:9. */
-function PendingTiles({ links, view, size, rows, onRename, tileOf }: PendingTilesProps) {
+function PendingTiles({ links, view, size, rows, packages, onRename, onNewPackage, tileOf }: PendingTilesProps) {
   const [error, setError] = useState<ErrorDescription | null>(null)
   const galleryRatio = links.every((link) => link.preview?.video.post) ? 1 : 16 / 9
   return (
@@ -1221,9 +1371,11 @@ function PendingTiles({ links, view, size, rows, onRename, tileOf }: PendingTile
             link={link}
             place={place}
             facts={tileOf(link)}
+            packages={packages}
             onShow={(opens) => rows.show(link.id, opens)}
             onHide={rows.hide}
             onRename={() => onRename(link)}
+            onNewPackage={() => onNewPackage(link)}
             onError={setError}
           />
         )}
@@ -1250,17 +1402,21 @@ function PendingTile({
   link,
   place,
   facts,
+  packages,
   onShow,
   onHide,
   onRename,
+  onNewPackage,
   onError,
 }: {
   link: PendingLink
   place: TilePlace
   facts: PendingTileFacts
+  packages: PackagesOverview | undefined
   onShow: (opens: PendingOpening) => void
   onHide: () => void
   onRename: () => void
+  onNewPackage: () => void
   onError: (error: ErrorDescription | null) => void
 }) {
   const removeLinks = useRemoveLinks()
@@ -1365,7 +1521,7 @@ function PendingTile({
           },
         ]
       : []),
-    ...singlePendingDestinationMenu(link, rules, ruleLabel, facts.busy, act),
+    ...singlePendingDestinationMenu(link, rules, ruleLabel, packages, onNewPackage, facts.busy, act),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },
     place.shown
@@ -1457,13 +1613,15 @@ function PendingPostFiles({
   )
 }
 
-/** Quietly shows a custom folder or picked rule assigned to an unread, failed, or password-locked link before it's read. */
+/** Quietly shows a custom folder, package, or picked rule assigned to an unread, failed, or password-locked link before it's read. */
 function UnreadDestination({
   folder,
+  packageInfo,
   ruleId,
   folderInHeading,
 }: {
   folder: string | null
+  packageInfo?: Package | null
   ruleId: string | null
   folderInHeading: boolean
 }) {
@@ -1471,8 +1629,10 @@ function UnreadDestination({
   const ruleLabel = useRuleLabel()
   const pickedNumber = (rules?.findIndex((rule) => rule.id === ruleId) ?? -1) + 1
   const pickedRule = ruleId && pickedNumber > 0 ? ruleLabel(pickedNumber) : null
-  const shownFolder = !folderInHeading ? folder : null
-  if (!shownFolder && !pickedRule) return null
+  const effectiveFolder = folder ?? packageInfo?.folder ?? null
+  const shownFolder = !folderInHeading ? effectiveFolder : null
+  if (!shownFolder && !pickedRule && (!packageInfo || folder !== null)) return null
+  const sources = strings.preview.destinationSources
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-xs text-fg-secondary">
       {shownFolder && (
@@ -1483,11 +1643,16 @@ function UnreadDestination({
           </span>
         </>
       )}
+      {packageInfo && folder === null && (
+        <span className="shrink-0 text-fg-muted" data-tooltip={shownFolder ? undefined : strings.preview.savesIn(packageInfo.folder)}>
+          {shownFolder ? strings.preview.destinationFrom(sources.package(packageInfo.name)) : sources.package(packageInfo.name)}
+        </span>
+      )}
       {pickedRule && (
         <span className="shrink-0 text-fg-muted" data-tooltip={strings.preview.pickedRuleHint(pickedRule)}>
-          {shownFolder
-            ? strings.preview.destinationFrom(strings.preview.destinationSources.pickedRule(pickedRule))
-            : strings.preview.destinationSources.pickedRule(pickedRule)}
+          {shownFolder || packageInfo
+            ? strings.preview.destinationFrom(sources.pickedRule(pickedRule))
+            : sources.pickedRule(pickedRule)}
         </span>
       )}
     </div>
@@ -1504,6 +1669,10 @@ function PendingDestination({
   chosenRuleId,
   folderInHeading,
   onChoose,
+  packageInfo = null,
+  packages,
+  onChoosePackage,
+  onNewPackage,
   onChooseRule,
   resolved = false,
   provided,
@@ -1514,6 +1683,10 @@ function PendingDestination({
   chosenRuleId: string | null
   folderInHeading: boolean
   onChoose: (folder: string | null) => void
+  packageInfo?: Package | null
+  packages?: PackagesOverview
+  onChoosePackage?: (packageId: number | null) => void
+  onNewPackage?: () => void
   onChooseRule: (ruleId: string | null) => void
   resolved?: boolean
   provided?: Destination
@@ -1526,13 +1699,17 @@ function PendingDestination({
     request.ruleId,
   )
   const destination = resolved ? provided : queried
-  return destination || chosenFolder ? (
+  return destination || chosenFolder || packageInfo ? (
     <>
       <DestinationLine
         destination={destination}
         chosenFolder={chosenFolder}
         folderShown={!folderInHeading}
         onChoose={onChoose}
+        packageInfo={packageInfo}
+        packages={packages}
+        onChoosePackage={onChoosePackage}
+        onNewPackage={onNewPackage}
         chosenRuleId={chosenRuleId}
         onChooseRule={onChooseRule}
       />
@@ -1692,11 +1869,17 @@ function pendingGroup(
   link: PendingLink,
   group: Exclude<ListGroup, "none">,
   destination: Destination | undefined,
+  packagesById: ReadonlyMap<number, Package>,
   ruleGroupOf: ((destination: Destination) => GroupPlace) | null,
   byStatus: boolean,
 ): GroupPlace {
   const video = link.preview?.video
-  const shown: Destination | undefined = link.folder ? { folder: link.folder, source: { kind: "chosen" } } : destination
+  const pkg = link.packageId !== null ? packagesById.get(link.packageId) : undefined
+  const shown: Destination | undefined = link.folder
+    ? { folder: link.folder, source: { kind: "chosen" } }
+    : pkg
+      ? { folder: pkg.folder, source: { kind: "package", id: pkg.id, name: pkg.name } }
+      : destination
   if (group === "destination" && shown) return folderGroup(shown.folder)
   if (group === "rule" && shown && ruleGroupOf) return ruleGroupOf(shown)
   if (group === "site" && video) return { key: `site:${video.site}`, label: video.siteName, rank: 0 }

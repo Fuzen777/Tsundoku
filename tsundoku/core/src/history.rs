@@ -1001,7 +1001,6 @@ impl History {
         video_rows: &[i64],
         target: &Path,
     ) -> Result<MovedFiles, HistoryError> {
-        // Each file: its download, its position among a post's or a share's files (none for a video's file), its path.
         let recorded: Vec<(i64, Option<i64>, String)> = {
             let connection = self.database.lock();
             let mut statement = connection.prepare(
@@ -1023,9 +1022,52 @@ impl History {
             }
             recorded
         };
+        let (outcome, _) = self.move_recorded_files(recorded, target, &HashMap::new())?;
+        Ok(outcome)
+    }
 
+    /// Moves into `target` every file belonging to the given history `download_ids` (used when moving a Package's
+    /// finished downloads), keeping paths relative to each item's known source folder in `base_folders` when possible.
+    /// Returns `(outcome, updated_primary_paths)` keyed by `download_id`.
+    pub fn move_download_files(
+        &self,
+        download_ids: &[i64],
+        target: &Path,
+        base_folders: &HashMap<i64, PathBuf>,
+    ) -> Result<(MovedFiles, HashMap<i64, String>), HistoryError> {
+        let recorded: Vec<(i64, Option<i64>, String)> = {
+            let connection = self.database.lock();
+            let mut statement = connection.prepare(
+                "SELECT d.id, f.position, f.file_path
+                FROM downloads d JOIN download_files f ON f.download = d.id
+                WHERE d.id = ?1
+                UNION ALL
+                SELECT d.id, NULL, d.file_path FROM downloads d
+                WHERE d.id = ?1 AND NOT EXISTS (SELECT 1 FROM download_files f WHERE f.download = d.id)",
+            )?;
+            let mut recorded = Vec::new();
+            for download_id in download_ids {
+                let rows = statement.query_map([download_id], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+                for row in rows {
+                    recorded.push(row?);
+                }
+            }
+            recorded
+        };
+        self.move_recorded_files(recorded, target, base_folders)
+    }
+
+    fn move_recorded_files(
+        &self,
+        recorded: Vec<(i64, Option<i64>, String)>,
+        target: &Path,
+        base_folders: &HashMap<i64, PathBuf>,
+    ) -> Result<(MovedFiles, HashMap<i64, String>), HistoryError> {
         let mut outcome = MovedFiles::default();
         let mut moves = Vec::new();
+        let mut moved_downloads = Vec::new();
         let mut downloads: Vec<i64> = recorded.iter().map(|(download, _, _)| *download).collect();
         downloads.dedup();
         for download in downloads {
@@ -1037,15 +1079,18 @@ impl History {
                 .iter()
                 .map(|(_, _, path)| PathBuf::from(path))
                 .collect();
-            let Some(from) = relocate::common_folder(&paths) else {
+            let Some(common) = relocate::common_folder(&paths) else {
                 continue;
             };
+            let base = base_folders.get(&download).map(PathBuf::as_path);
             for ((_, position, old), path) in files.into_iter().zip(&paths) {
                 if !path.exists() {
                     outcome.missing += 1;
                     continue;
                 }
-                let destination = relocate::destination_of(path, &from, target);
+                let destination = base
+                    .and_then(|from| relocate::moved_within(path, from, target))
+                    .unwrap_or_else(|| relocate::destination_of(path, &common, target));
                 if destination == *path {
                     continue;
                 }
@@ -1053,6 +1098,9 @@ impl History {
                     Ok(new) => {
                         outcome.moved += 1;
                         moves.push((download, *position, old.clone(), new.display().to_string()));
+                        if !moved_downloads.contains(&download) {
+                            moved_downloads.push(download);
+                        }
                     }
                     Err(error) => outcome.failed.push(FailedMove {
                         path: old.clone(),
@@ -1062,6 +1110,7 @@ impl History {
             }
         }
 
+        let mut updated_paths = HashMap::new();
         let mut connection = self.database.lock();
         let transaction = connection.transaction()?;
         for (download, position, old, new) in &moves {
@@ -1076,8 +1125,17 @@ impl History {
                 params![download, old, new],
             )?;
         }
+        for download in moved_downloads {
+            if let Ok(path) = transaction.query_row(
+                "SELECT file_path FROM downloads WHERE id = ?1",
+                [download],
+                |row| row.get::<_, String>(0),
+            ) {
+                updated_paths.insert(download, path);
+            }
+        }
         transaction.commit()?;
-        Ok(outcome)
+        Ok((outcome, updated_paths))
     }
 
     /// Records that a download's files moved from one folder to another by Tsundoku itself (a torrent's, moved once

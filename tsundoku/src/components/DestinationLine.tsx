@@ -1,12 +1,16 @@
-import { Folder, FolderPen, FolderTree, Undo2 } from "lucide-react"
+import { Folder, FolderPen, FolderTree, Package as PackageIcon, Undo2 } from "lucide-react"
 import { pickFolder } from "../api"
 import type { Destination } from "../bindings/Destination"
+import type { Package } from "../bindings/Package"
+import type { PackagesOverview } from "../bindings/PackagesOverview"
 import { useAppActions } from "../navigation"
+import { packageChoiceItems } from "../packages"
 import { useFolderRules, useRuleLabel } from "../queries"
 import { ruleChoices } from "../ruleChoices"
 import { strings } from "../strings"
 import { IconButton } from "./IconButton"
 import { Menu } from "./Menu"
+import { MenuButton } from "./MenuButton"
 import { StatusMessage } from "./StatusMessage"
 import { classes } from "./styles"
 
@@ -23,6 +27,11 @@ interface DestinationLineProps {
   onChooseRule?: (ruleId: string | null) => void
   /** Off when a heading above already shows the folder (Pending grouped by folder): only what picked it is left. */
   folderShown?: boolean
+  /** Named package assigned to this download, overriding rule/preset folders unless a one-off `chosenFolder` wins. */
+  packageInfo?: Package | null
+  packages?: PackagesOverview
+  onChoosePackage?: (packageId: number | null) => void
+  onNewPackage?: () => void
   /** Prioritize manual and torrent-targeting rules ahead of unrelated automatic rules in Apply a Rule…. */
   prioritizeTorrents?: boolean
   disabled?: boolean
@@ -44,6 +53,10 @@ export function DestinationLine({
   chosenRuleId = null,
   onChooseRule,
   folderShown = true,
+  packageInfo = null,
+  packages,
+  onChoosePackage,
+  onNewPackage,
   prioritizeTorrents = false,
   disabled = false,
   className,
@@ -53,7 +66,9 @@ export function DestinationLine({
   const { data: rules } = useFolderRules()
   const shown: Destination | undefined = chosenFolder
     ? { folder: chosenFolder, source: { kind: "chosen" } }
-    : destination
+    : packageInfo
+      ? { folder: packageInfo.folder, source: { kind: "package", id: packageInfo.id, name: packageInfo.name } }
+      : destination
   if (!shown) return <div className={className} />
   const { source } = shown
   const sources = strings.preview.destinationSources
@@ -103,6 +118,13 @@ export function DestinationLine({
         >
           {folderShown ? strings.preview.destinationFrom(from[0]) : from[0]}
         </button>
+      ) : source.kind === "package" ? (
+        <span
+          className="shrink-0 text-fg-muted"
+          data-tooltip={folderShown ? undefined : strings.preview.savesIn(shown.folder)}
+        >
+          {folderShown ? strings.preview.destinationFrom(sources.package(source.name)) : sources.package(source.name)}
+        </span>
       ) : (
         <span className="shrink-0 text-fg-muted">
           {folderShown ? strings.preview.destinationFrom(sources.chosen) : sources.chosen}
@@ -113,7 +135,7 @@ export function DestinationLine({
           {strings.preview.destinationFrom(sources.pickedRule(pickedRule))}
         </span>
       )}
-      {(onChoose || onChooseRule) && (
+      {(onChoose || onChooseRule || onChoosePackage) && (
         <span className="-my-1.5 flex shrink-0 items-center">
           {onChoose && (
             <>
@@ -129,6 +151,29 @@ export function DestinationLine({
                   icon={Undo2}
                   disabled={disabled}
                   onClick={() => onChoose(null)}
+                />
+              )}
+            </>
+          )}
+          {onChoosePackage && packages && (
+            <>
+              <MenuButton
+                label={strings.packages.addToPackage}
+                icon={PackageIcon}
+                items={packageChoiceItems({
+                  packages,
+                  currentPackageId: chosenFolder ? null : (packageInfo?.id ?? null),
+                  onSelectPackage: (id) => onChoosePackage(id),
+                  onNewPackage: () => onNewPackage?.(),
+                })}
+                disabled={disabled}
+              />
+              {packageInfo && !chosenFolder && (
+                <IconButton
+                  label={strings.packages.removeFromPackage}
+                  icon={Undo2}
+                  disabled={disabled}
+                  onClick={() => onChoosePackage(null)}
                 />
               )}
             </>

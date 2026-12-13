@@ -1,15 +1,24 @@
 import { useState } from "react"
-import { Folder, FolderPen, FolderTree, RefreshCw, Undo2, X } from "lucide-react"
-import { cancelPendingPrefetch, pickFolder, prefetchPendingLinks, setPendingFolders, setPendingPresets, setPendingRules } from "../api"
+import { Folder, FolderPen, FolderTree, Package as PackageIcon, RefreshCw, Undo2, X } from "lucide-react"
+import {
+  cancelPendingPrefetch,
+  pickFolder,
+  prefetchPendingLinks,
+  setPendingFolders,
+  setPendingPackages,
+  setPendingPresets,
+  setPendingRules,
+} from "../api"
 import type { PendingLink } from "../bindings/PendingLink"
 import type { PresetsOverview } from "../bindings/PresetsOverview"
 import { describeDownloadError, type ErrorDescription } from "../errors"
+import { packageChoiceItems, packageMap } from "../packages"
 import {
   BATCH_DEFAULT_PRESET,
   BATCH_MIXED_PRESET,
   summarizePendingBatch,
 } from "../pendingBatch"
-import { useFolderRules, useRuleLabel } from "../queries"
+import { useFolderRules, usePackages, useRuleLabel } from "../queries"
 import { ruleChoices } from "../ruleChoices"
 import { strings } from "../strings"
 import { Button } from "./Button"
@@ -24,14 +33,17 @@ interface PendingBatchPanelProps {
   presets: PresetsOverview | undefined
   busy: boolean
   onClearSelection: () => void
+  onNewPackage?: (links: readonly PendingLink[]) => void
 }
 
 /**
  * The details panel along the bottom of Pending (`DetailsDock`) when two or more links are ticked and no single
- * item is opened: applies rules, folders, and video presets atomically across all eligible selected links.
+ * item is opened: applies rules, folders, packages, and video presets atomically across all eligible selected links.
  */
-export function PendingBatchPanel({ selected, presets, busy, onClearSelection }: PendingBatchPanelProps) {
+export function PendingBatchPanel({ selected, presets, busy, onClearSelection, onNewPackage }: PendingBatchPanelProps) {
   const { data: rules } = useFolderRules()
+  const { data: packages } = usePackages()
+  const pkgById = packageMap(packages)
   const ruleLabel = useRuleLabel()
   const [actionBusy, setActionBusy] = useState(false)
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
@@ -65,6 +77,11 @@ export function PendingBatchPanel({ selected, presets, busy, onClearSelection }:
     void runBulk(() => setPendingFolders(eligibleIds, folder))
   }
 
+  const applyPackage = (packageId: number | null) => {
+    if (eligibleIds.length === 0) return
+    void runBulk(() => setPendingPackages(eligibleIds, packageId).then(() => undefined))
+  }
+
   const chooseFolder = async () => {
     const folder = await pickFolder(strings.pending.batch.chooseFolderTitle(eligibleIds.length))
     if (folder) applyFolder(folder)
@@ -83,6 +100,18 @@ export function PendingBatchPanel({ selected, presets, busy, onClearSelection }:
     : summary.withCustomFolderCount > 0
       ? strings.pending.batch.mixedFolders(summary.withCustomFolderCount, summary.eligible.length)
       : null
+  const sharedPkg = summary.sharedPackageId !== null ? pkgById.get(summary.sharedPackageId) : undefined
+  const packageNote = sharedPkg
+    ? strings.packages.selectedPackage(sharedPkg.name)
+    : summary.withPackageCount > 0
+      ? strings.packages.mixedSummary(summary.withPackageCount, summary.eligible.length)
+      : null
+  const packageChoices = packageChoiceItems({
+    packages,
+    currentPackageId: summary.sharedPackageId,
+    onSelectPackage: applyPackage,
+    onNewPackage: () => onNewPackage?.(summary.eligible),
+  })
 
   return (
     <Card className="flex flex-col gap-2 p-3">
@@ -101,10 +130,17 @@ export function PendingBatchPanel({ selected, presets, busy, onClearSelection }:
               )
             )}
           </div>
-          {summary.eligible.length > 0 && (ruleNote || folderNote) && (
+          {summary.eligible.length > 0 && (ruleNote || folderNote || packageNote) && (
             <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-fg-secondary">
               {ruleNote && <span className="shrink-0">{ruleNote}</span>}
-              {ruleNote && folderNote && <span className="text-fg-muted">·</span>}
+              {ruleNote && (folderNote || packageNote) && <span className="text-fg-muted">·</span>}
+              {packageNote && (
+                <span className="inline-flex min-w-0 items-center gap-1" data-tooltip={sharedPkg?.folder}>
+                  <PackageIcon size={12} className="shrink-0 text-fg-muted" aria-hidden />
+                  <span className="truncate">{packageNote}</span>
+                </span>
+              )}
+              {packageNote && folderNote && <span className="text-fg-muted">·</span>}
               {folderNote && (
                 <span
                   className="inline-flex min-w-0 items-center gap-1"
@@ -154,6 +190,26 @@ export function PendingBatchPanel({ selected, presets, busy, onClearSelection }:
                   />
                 )}
               </div>
+              {onNewPackage && (
+                <div className="flex items-center gap-0.5">
+                  <MenuButton
+                    label={strings.packages.addToPackage}
+                    icon={PackageIcon}
+                    variant="secondary"
+                    showLabel
+                    items={packageChoices}
+                    disabled={disabled}
+                  />
+                  {summary.hasPackage && (
+                    <IconButton
+                      label={strings.packages.removeFromPackage}
+                      icon={Undo2}
+                      disabled={disabled}
+                      onClick={() => applyPackage(null)}
+                    />
+                  )}
+                </div>
+              )}
               {summary.videos.length > 0 && (
                 <label
                   className="flex items-center gap-2 text-xs text-fg-secondary"

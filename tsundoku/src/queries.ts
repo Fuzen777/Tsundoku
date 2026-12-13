@@ -56,6 +56,7 @@ import {
   getTorrents,
   getTorrentDetails,
   getPresetsOverview,
+  getPackages,
   getReleaseNotes,
   getQueueItems,
   getRulePreset,
@@ -210,6 +211,10 @@ export function useStoreYtDlpChannel() {
 
 export function usePresets() {
   return useQuery({ queryKey: queryKeys.presets, queryFn: getPresetsOverview, staleTime: Infinity })
+}
+
+export function usePackages() {
+  return useQuery({ queryKey: queryKeys.packages, queryFn: getPackages, staleTime: Infinity })
 }
 
 /** Puts the presets, as an action returned them, in place. A preset's folder can change where a download goes. */

@@ -4,6 +4,7 @@ import {
   getBackgroundOptions,
   onCloseRequested,
   onDownloadProgress,
+  onPackagesChanged,
   onPendingChanged,
   onQueueChanged,
   onTorrentProgress,
@@ -74,6 +75,7 @@ export function trackQueue(queryClient: QueryClient): void {
     // A pending link or a watched item may now be downloaded already or queued.
     void queryClient.invalidateQueries({ queryKey: queryKeys.pending })
     void queryClient.invalidateQueries({ queryKey: queryKeys.watched })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.packages })
     // A download that finished is in the history now. Only then is the history read again, since an open History
     // reads every page it has shown.
     const done = new Set(items.filter((item) => item.state === "done").map((item) => item.id))
@@ -116,8 +118,12 @@ export function trackQueue(queryClient: QueryClient): void {
   })
   void onPendingChanged((links) => {
     queryClient.setQueryData(queryKeys.pending, links)
+    void queryClient.invalidateQueries({ queryKey: queryKeys.packages })
     // A link that left Pending takes what its picker had ticked with it.
     forgetPickersBut(links.map((link) => link.id))
+  })
+  void onPackagesChanged((overview) => {
+    queryClient.setQueryData(queryKeys.packages, overview)
   })
   let lastWatchedScheduled = false
   let viewingWatchedSourcesNow = false

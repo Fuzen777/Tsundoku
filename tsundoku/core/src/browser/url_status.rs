@@ -999,6 +999,7 @@ mod tests {
                 custom_name: None,
                 prefetch_state: None,
                 prefetch_error: None,
+                package_id: None,
             },
             // Unread X link in Pending: Queued.
             PendingLink {
@@ -1023,6 +1024,7 @@ mod tests {
                 custom_name: None,
                 prefetch_state: None,
                 prefetch_error: None,
+                package_id: None,
             },
         ];
 
@@ -1060,6 +1062,7 @@ mod tests {
                     store_id: None,
                 }),
                 previous_download: None,
+                package_id: None,
             },
             // Done queue item must NOT be marked Queued if not in History.
             QueueItem {
@@ -1088,6 +1091,7 @@ mod tests {
                 archive_password: None,
                 direct: None,
                 previous_download: None,
+                package_id: None,
             },
         ];
 

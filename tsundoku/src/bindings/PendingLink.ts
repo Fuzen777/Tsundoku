@@ -85,4 +85,8 @@ prefetchState?: PrefetchState,
 /**
  * Latest background profile pre-fetch failure, cleared once pre-fetch succeeds or is opened manually.
  */
-prefetchError?: PreviewError, };
+prefetchError?: PreviewError, 
+/**
+ * Named package this link belongs to, if any (`packages`).
+ */
+packageId: number | null, };

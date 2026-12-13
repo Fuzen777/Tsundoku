@@ -58,6 +58,7 @@ interface FlattenGroupedSectionsOptions<Item> {
   collapsed: ReadonlySet<string>
   keyOf: (item: Item) => RowKey
   bundleKeyOf?: (item: Item) => string | null
+  keepSingle?: (key: string) => boolean
   perBlock: number | null
 }
 
@@ -67,6 +68,7 @@ export function flattenGroupedSections<Item>({
   collapsed,
   keyOf,
   bundleKeyOf,
+  keepSingle,
   perBlock,
 }: FlattenGroupedSectionsOptions<Item>): VirtualGroupEntry<Item>[] {
   const entries: VirtualGroupEntry<Item>[] = []
@@ -107,7 +109,7 @@ export function flattenGroupedSections<Item>({
   const appendItems = (items: readonly Item[], scopeKey: string) => {
     const sharedKeyOf = (item: Item) => {
       const key = bundleKeyOf?.(item) ?? null
-      return key !== null && shared?.has(key) ? key : null
+      return key !== null && (shared?.has(key) || keepSingle?.(key)) ? key : null
     }
     const listEntries: ListEntry<Item>[] =
       bundleKeyOf && shared ? bundled(items, sharedKeyOf) : items.map((item) => ({ item }))
@@ -309,6 +311,7 @@ interface UseVirtualGroupedListOptions<Item> {
   collapsed: ReadonlySet<string>
   keyOf: (item: Item) => RowKey
   bundleKeyOf?: (item: Item) => string | null
+  keepSingle?: (key: string) => boolean
   tiles: boolean
   tileSize: number
   galleryRatio: number
@@ -329,6 +332,7 @@ export function useVirtualGroupedList<Item>({
   collapsed,
   keyOf,
   bundleKeyOf,
+  keepSingle,
   tiles,
   tileSize,
   galleryRatio,
@@ -347,8 +351,8 @@ export function useVirtualGroupedList<Item>({
   const perBlock = tiles ? tileColumns * LINES_PER_BLOCK : null
 
   const entries = useMemo(
-    () => (enabled ? flattenGroupedSections({ sections, collapsed, keyOf, bundleKeyOf, perBlock }) : []),
-    [enabled, sections, collapsed, keyOf, bundleKeyOf, perBlock],
+    () => (enabled ? flattenGroupedSections({ sections, collapsed, keyOf, bundleKeyOf, keepSingle, perBlock }) : []),
+    [enabled, sections, collapsed, keyOf, bundleKeyOf, keepSingle, perBlock],
   )
   const keys = useMemo(() => entries.map((entry) => entry.key), [entries])
   const tileWidth = innerWidth > 0 ? tileWidthIn(innerWidth, tileColumns) : TILE_WIDTHS[sizeStep(tileSize)]

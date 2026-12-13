@@ -42,13 +42,14 @@ import { videoGalleryInfo } from "../multiImagePreview"
 import { useAppActions } from "../navigation"
 import { pickSummary } from "../postFiles"
 import { cachedPreviewSource } from "../previewThumbnails"
-import { useDoubleClickPreviews } from "../queries"
+import { useDoubleClickPreviews, usePackages } from "../queries"
 import { justFinished, useDownloadProgress } from "../queueEvents"
 import {
   changeFolder,
   copyDownloadDetails,
   moveToFolder,
   onAControl,
+  queuePackageMenuItems,
   shownStage,
   sizeDetails,
   stageLabel,
@@ -117,6 +118,7 @@ export function QueueRow({
   const entersPassword = enteringPassword ?? localEntersPassword
   const setEntersPassword = onEnteringPasswordChange ?? setLocalEntersPassword
   const [sendingPassword, setSendingPassword] = useState(false)
+  const { data: packages } = usePackages()
   const { act, removeWithUndo, actOnFile } = useItemActions(item, setActionError)
   const opensFile = item.state === "done" && item.result !== null
   const look = useQueueLook()
@@ -417,9 +419,18 @@ export function QueueRow({
       {menu.at && (
         <ContextMenu
           label={strings.tiles.menu(item.video.title)}
-          items={tileActions(item)
-            .filter((action): action is Exclude<TileAction, "details"> => action !== "details")
-            .map(menuItem)}
+          items={(() => {
+            const base = tileActions(item)
+              .filter((action): action is Exclude<TileAction, "details"> => action !== "details")
+              .map(menuItem)
+            const pkgItems = queuePackageMenuItems(item, packages, look.onNewPackage, (action) => {
+              setActionError(null)
+              action().catch((caught: unknown) => setActionError(describeDownloadError(caught)))
+            })
+            if (pkgItems.length === 0) return base
+            const tailIndex = base.length - 1
+            return [...base.slice(0, tailIndex), ...pkgItems, ...base.slice(tailIndex)]
+          })()}
           at={menu.at}
           onClose={menu.close}
         />

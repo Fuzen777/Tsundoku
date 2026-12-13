@@ -350,6 +350,8 @@ export function ruleGroup(destination: Destination, rules: readonly FolderRule[]
       }
     case "chosen":
       return chosenFolderGroup(destination.folder)
+    case "package":
+      return packageGroup(source.id, source.name, destination.folder)
   }
 }
 
@@ -396,5 +398,15 @@ export function chosenFolderGroup(folder: string): GroupPlace {
     label: strings.lists.chosenFolderGroup(folder),
     rank: AFTER_RULES + 2,
     chapter: strings.lists.chosenFolderGroup(folderName(folder)),
+  }
+}
+
+/** The group of a named download package when grouped by Rule. */
+export function packageGroup(id: number, name: string, folder: string): GroupPlace {
+  return {
+    key: `package:${id}`,
+    label: strings.lists.packageGroup(name, folder),
+    rank: AFTER_RULES + 2,
+    chapter: name,
   }
 }

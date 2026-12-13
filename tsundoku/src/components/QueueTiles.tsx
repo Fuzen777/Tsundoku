@@ -47,12 +47,13 @@ import { describeHold } from "../holds"
 import { videoGalleryInfo } from "../multiImagePreview"
 import { useAppActions } from "../navigation"
 import { cachedPreviewSource } from "../previewThumbnails"
-import { useDoubleClickPreviews } from "../queries"
+import { useDoubleClickPreviews, usePackages } from "../queries"
 import { useDownloadProgress } from "../queueEvents"
 import {
   changeFolder,
   copyDownloadDetails,
   moveToFolder,
+  queuePackageMenuItems,
   shownStage,
   sizeDetails,
   stageLabel,
@@ -132,6 +133,7 @@ const STATE_ICONS: Record<QueueState, { icon: LucideIcon; className: string }> =
 }
 
 function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
+  const { data: packages } = usePackages()
   const progress = useDownloadProgress(item)
   const { act, removeWithUndo, actOnFile } = useItemActions(item, onError)
   const copyLink = useCopyLink()
@@ -280,7 +282,16 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
       }
       bottom={downloading && <ProgressBar value={progress?.fraction ?? undefined} label={stage} />}
       menuLabel={text.menu(video.title)}
-      menuItems={() => tileActions(item).map(menuItem)}
+      menuItems={() => {
+        const base = tileActions(item).map(menuItem)
+        const pkgItems = queuePackageMenuItems(item, packages, look.onNewPackage, (action) => {
+          onError(null)
+          action().catch((caught: unknown) => onError(describeDownloadError(caught)))
+        })
+        if (pkgItems.length === 0) return base
+        const tailIndex = base.length - 1
+        return [...base.slice(0, tailIndex), ...pkgItems, ...base.slice(tailIndex)]
+      }}
       onToggle={() => (shown ? onHide() : onShow(item.id, null))}
       onOpen={
         opensFile && item.result

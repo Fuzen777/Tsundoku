@@ -3649,3 +3649,135 @@ fn browser_detected_streams_route_through_pending_rules_history_and_queue() {
             .any(|item| item.state == QueueState::Done)
     });
 }
+
+#[test]
+fn package_assignment_precedence_detach_dissolve_and_start_in_pending() {
+    use crate::packages::PackageStore;
+    use crate::rules::{FolderRule, RuleCondition, RuleField, RuleOperator};
+
+    let test = Test::new();
+    let packages = PackageStore::new(Arc::clone(&test.database), Arc::clone(&test.settings));
+    let rule_folder = test._folder.path().join("RuleVideos");
+    test.settings
+        .update(|settings| {
+            settings.rules.list.push(FolderRule {
+                id: "rule-yt".to_owned(),
+                name: "YT Rule".to_owned(),
+                enabled: true,
+                manual: false,
+                conditions: vec![RuleCondition {
+                    field: RuleField::Site,
+                    operator: RuleOperator::Is,
+                    value: "YouTube".to_owned(),
+                    case_sensitive: false,
+                    join: crate::rules::ConditionJoin::All,
+                }],
+                join: crate::rules::ConditionJoin::All,
+                folder: rule_folder.display().to_string(),
+                folder_overrides: Vec::new(),
+                file_name: String::new(),
+                missing_values: crate::rules::MissingValues::LeaveOut,
+                preset_id: Some("best-audio".to_owned()),
+                download_right_away: None,
+                unpack: None,
+                seed: None,
+                take_browser: None,
+            });
+        })
+        .unwrap();
+
+    let pkg = packages
+        .create_or_resurrect(
+            "Batch Pack",
+            &test._folder.path().join("Packages").display().to_string(),
+            true,
+            None,
+        )
+        .unwrap();
+
+    let first_url = "https://youtube.com/watch?v=pack1";
+    let second_url = "https://youtube.com/watch?v=pack2";
+    let list_url = "https://youtube.com/@somechannel";
+    test.links
+        .add(&[first_url.to_owned(), second_url.to_owned()])
+        .unwrap();
+    let list_id = test.links.add_to_pick(list_url).unwrap();
+    wait_until("videos are read", || {
+        test.links
+            .list()
+            .iter()
+            .filter(|link| link.state == PendingState::Ready)
+            .count()
+            == 2
+    });
+
+    let all = test.links.list();
+    let first_id = all.iter().find(|link| link.link == first_url).unwrap().id;
+    let second_id = all.iter().find(|link| link.link == second_url).unwrap().id;
+
+    // Bulk assignment skips NeedsPicking and sets package_id on eligible entries.
+    let updated = test
+        .links
+        .set_packages(&[first_id, second_id, list_id], Some(pkg.id))
+        .unwrap();
+    assert_eq!(updated, 2);
+    assert_eq!(
+        test.links
+            .list()
+            .iter()
+            .find(|link| link.id == list_id)
+            .unwrap()
+            .package_id,
+        None
+    );
+
+    // One-off set_folder detaches from the package.
+    let custom_folder = test._folder.path().join("OneOff");
+    test.links
+        .set_folder(second_id, Some(custom_folder.display().to_string()))
+        .unwrap();
+    let second_link = test
+        .links
+        .list()
+        .into_iter()
+        .find(|link| link.id == second_id)
+        .unwrap();
+    assert_eq!(second_link.package_id, None);
+    assert_eq!(
+        second_link.folder.as_deref(),
+        Some(custom_folder.display().to_string().as_str())
+    );
+
+    // Starting the packaged link forwards package_id to DownloadQueue and keeps rule preset (best-audio).
+    test.links.start(&[first_id], "best-video").unwrap();
+    wait_until("started item reaches queue", || {
+        !test.queue.items().is_empty()
+    });
+    let queued = test.queue.items().into_iter().next().unwrap();
+    assert_eq!(queued.package_id, Some(pkg.id));
+    assert_eq!(queued.folder, pkg.folder);
+    assert_eq!(
+        queued.preset.as_ref().map(|p| p.id.as_str()),
+        Some("best-audio")
+    );
+    assert_eq!(
+        queued.folder_from,
+        Some(crate::downloads::FolderFrom::Package {
+            id: pkg.id,
+            name: pkg.name.clone(),
+        })
+    );
+
+    // Dissolve clears remaining pending links in the package without deleting them.
+    test.links.set_packages(&[second_id], Some(pkg.id)).unwrap();
+    assert_eq!(test.links.dissolve_package(pkg.id).unwrap(), 1);
+    assert_eq!(
+        test.links
+            .list()
+            .into_iter()
+            .find(|link| link.id == second_id)
+            .unwrap()
+            .package_id,
+        None
+    );
+}

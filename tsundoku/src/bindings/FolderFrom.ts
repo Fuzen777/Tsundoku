@@ -3,4 +3,4 @@
 /**
  * What gave a download its folder (`QueueItem::folder_from`), as the rules decided when it was added.
  */
-export type FolderFrom = { "kind": "rule", id: string, } | { "kind": "preset" } | { "kind": "downloadFolder" };
+export type FolderFrom = { "kind": "rule", id: string, } | { "kind": "preset" } | { "kind": "downloadFolder" } | { "kind": "package", id: number, name: string, };

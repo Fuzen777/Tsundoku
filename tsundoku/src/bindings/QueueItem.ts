@@ -74,4 +74,8 @@ hold: Hold | null,
 /**
  * The matching past download in History when a browser download was paused on Downloaded Before (`take_direct_duplicate`).
  */
-previousDownload?: PastDownload, };
+previousDownload?: PastDownload, 
+/**
+ * Named package ID (`packages.id`), if assigned.
+ */
+packageId: number | null, };

@@ -6,11 +6,12 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 use tsundoku_core::database::Database;
 use tsundoku_core::downloads::{
-    DownloadError, DownloadLog, DownloadProgress, DownloadProgressEvent, DownloadQueue, QueueItem,
-    QueueListener, QueuePick, QueueSource,
+    DownloadError, DownloadLog, DownloadProgress, DownloadProgressEvent, DownloadQueue,
+    QueueAddParams, QueueItem, QueueListener, QueuePick, QueueSource,
 };
 use tsundoku_core::history::HistoryError;
 use tsundoku_core::metadata::VideoInfo;
+use tsundoku_core::packages::PackageStore;
 use tsundoku_core::passwords::Password;
 use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::presets::{Preset, PresetError, PresetManager, PresetsOverview};
@@ -307,30 +308,38 @@ pub fn queue_items(queue: Queue<'_>) -> Vec<QueueItem> {
 
 #[tauri::command]
 pub fn add_to_queue(
+    app: AppHandle,
     queue: Queue<'_>,
+    packages: State<'_, Arc<PackageStore>>,
     video: VideoInfo,
     preset_id: String,
     overwrite: bool,
-    folder: Option<String>,
-    rule_id: Option<String>,
-    password: Option<String>,
+    options: QueueAddParams,
 ) -> Result<QueueItem, DownloadError> {
-    let password = password.and_then(Password::new);
-    queue.add_in(video, &preset_id, overwrite, folder, rule_id, password)
+    let package_id = options.package_id;
+    let item = queue.add_video_with(video, &preset_id, overwrite, options.into())?;
+    if package_id.is_some() {
+        crate::packages::emit_packages(&app, &packages);
+    }
+    Ok(item)
 }
 
 /// Adds a post of images, whose files all go into the site's folder in the posts folder, or a file host's link, with
 /// the rule picked for it, if any, and the password that opened it.
 #[tauri::command]
 pub fn add_post_to_queue(
+    app: AppHandle,
     queue: Queue<'_>,
+    packages: State<'_, Arc<PackageStore>>,
     video: VideoInfo,
-    folder: Option<String>,
-    rule_id: Option<String>,
-    password: Option<String>,
+    options: QueueAddParams,
 ) -> Result<QueueItem, DownloadError> {
-    let password = password.and_then(Password::new);
-    queue.add_post_in(video, folder, rule_id, password)
+    let package_id = options.package_id;
+    let item = queue.add_post_with(video, options.into())?;
+    if package_id.is_some() {
+        crate::packages::emit_packages(&app, &packages);
+    }
+    Ok(item)
 }
 
 /// Enter Password, for a download that waits for one: it starts with it.
@@ -394,11 +403,18 @@ pub fn set_queue_folder(
 /// added.
 #[tauri::command]
 pub fn add_many_to_queue(
+    app: AppHandle,
     queue: Queue<'_>,
+    packages: State<'_, Arc<PackageStore>>,
     picks: Vec<QueuePick>,
     source: Option<QueueSource>,
+    package_id: Option<i64>,
 ) -> Result<usize, DownloadError> {
-    queue.add_many(picks, source)
+    let added = queue.add_many_with(picks, source, package_id)?;
+    if package_id.is_some() {
+        crate::packages::emit_packages(&app, &packages);
+    }
+    Ok(added)
 }
 
 /// Where downloads go when no folder is chosen: a Tsundoku folder in Downloads.

@@ -3,11 +3,14 @@ import { useQueryClient } from "@tanstack/react-query"
 import { ListVideo } from "lucide-react"
 import {
   clearFinishedDownloads,
+  confirmWithUser,
+  dissolvePackage,
   queryKeys,
   renameQueueItem,
   restoreClearedDownloads,
   resumeAllDownloads,
   retryFailedDownloads,
+  setQueuePackages,
   stopAllDownloads,
 } from "../api"
 import {
@@ -19,6 +22,7 @@ import {
   LIST_GROUPS,
   LIST_SORTS,
   NO_GROUP,
+  packageGroup,
   sameFolder,
   unknownRuleGroup,
   type GroupPlace,
@@ -27,6 +31,8 @@ import {
 import type { Destination } from "../bindings/Destination"
 import type { FolderFrom } from "../bindings/FolderFrom"
 import type { ListGroup } from "../bindings/ListGroup"
+import type { Package } from "../bindings/Package"
+import type { PackageEditSummary } from "../bindings/PackageEditSummary"
 import type { QueueItem } from "../bindings/QueueItem"
 import type { QueueState } from "../bindings/QueueState"
 import { useChapters } from "../chapters"
@@ -36,6 +42,8 @@ import { VirtualGroupedListBody } from "../components/VirtualGroupedList"
 import { Button } from "../components/Button"
 import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
+import { PackageDialog } from "../components/PackageDialog"
+import { QueuePackageGroup, QueuePackageHeader } from "../components/PackageGroup"
 import { Page } from "../components/Page"
 import { PickerViewControls } from "../components/PickerViewControls"
 import { QueueRow, type RowOpening } from "../components/QueueRow"
@@ -45,19 +53,23 @@ import { RenameDialog } from "../components/RenameDialog"
 import { StatusMessage } from "../components/StatusMessage"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, type ErrorDescription } from "../errors"
+import { joinDetails } from "../format"
 import { useFoldedGroups } from "../foldedGroups"
+import { isPackageBundleKey, packageMap, queueBundleKey, sharedBaseFolder } from "../packages"
 import {
   useAppearanceOptions,
   useDownloadDestinations,
   useFolderFromGroupOf,
   useListArrangement,
+  usePackages,
   usePickerLayout,
+  usePresets,
   useQueue,
   useRuleGroupOf,
 } from "../queries"
 import { queueBatchActions } from "../queueBatches"
-import { QueueLookContext } from "../queueItems"
-import { sourceKey } from "../queueSources"
+import { moveQueueItemToPackage, QueueLookContext } from "../queueItems"
+import { stateCounts } from "../queueSources"
 import { queueRenameTarget } from "../rename"
 import { strings } from "../strings"
 import { useShownRow } from "../tileRows"
@@ -90,17 +102,24 @@ async function clearFinishedWithUndo(offerUndo: (offer: UndoOffer) => void): Pro
   }
 }
 
-/** The downloads picked together from a channel, playlist or account stay together under its heading. */
-const BY_SOURCE: Bundling<QueueItem> = {
-  keyOf: sourceKey,
-  render: ({ items, folded, onFold, rows }) =>
-    items[0].source && (
-      <QueueSourceGroup source={items[0].source} items={items} folded={folded} onFold={onFold} rows={rows} />
-    ),
-}
-
 /** The ways to add links an empty queue offers: by hand first. */
 const QUEUE_WAYS: readonly WayToAdd[] = ["paste", "drop", "watch", "shortcut", "bookmark", "sendButtons"]
+
+/** Formats what editing a package did to its finished or running items as a concise banner message. */
+function packageEditNotice(summary: PackageEditSummary): { tone: "neutral" | "warning"; message: string } | null {
+  const text = strings.packages.editResult
+  const parts = [
+    summary.movedDone > 0 && text.moved(summary.movedDone, summary.package.folder),
+    summary.missingDone > 0 && text.missing(summary.missingDone),
+    summary.failedDone > 0 && text.failed(summary.failedDone),
+    summary.skippedRunning > 0 && text.skippedRunning(summary.skippedRunning),
+  ].filter((part): part is string => Boolean(part))
+  if (parts.length === 0) return null
+  return {
+    tone: summary.failedDone > 0 || summary.missingDone > 0 ? "warning" : "neutral",
+    message: joinDetails(parts),
+  }
+}
 
 /**
  * The Downloads view (the queue, in the code): every download added and not cleared yet, grouped and sorted as its
@@ -113,12 +132,22 @@ const QUEUE_WAYS: readonly WayToAdd[] = ["paste", "drop", "watch", "shortcut", "
 export function QueueView() {
   const queryClient = useQueryClient()
   const { data: items = [] } = useQueue()
+  const { data: packagesOverview } = usePackages()
+  const { data: presets } = usePresets()
+  const packagesById = useMemo(() => packageMap(packagesOverview), [packagesOverview])
   const { data: appearance } = useAppearanceOptions()
   const virtualizeAbove = appearance?.virtualizeAbove ?? DEFAULT_VIRTUALIZE_ABOVE
   const virtualized = items.length > virtualizeAbove
   const [openLogs, toggleLog] = useToggledIds()
   const [enteringPasswords, , setEnteringPassword] = useToggledIds()
   const [renaming, setRenaming] = useState<QueueItem | null>(null)
+  const [creatingPackageFor, setCreatingPackageFor] = useState<QueueItem | null>(null)
+  const [editingPackage, setEditingPackage] = useState<{
+    pkg: Package
+    doneCount: number
+    runningCount: number
+  } | null>(null)
+  const [editNotice, setEditNotice] = useState<{ tone: "neutral" | "warning"; message: string } | null>(null)
   const [queueError, setQueueError] = useState<ErrorDescription | null>(null)
   const { arrangement, ready, change: changeArrangement, error: arrangeError } = useListArrangement("queue")
   const { group, byStatus } = arrangement
@@ -145,7 +174,10 @@ export function QueueView() {
   )
   const actions = WHOLE_QUEUE_ACTIONS.filter(({ states }) => items.some((item) => states.includes(item.state)))
   const grouped = group !== "none" || byStatus
-  const look = useMemo(() => ({ byStatus, onRename: setRenaming }), [byStatus, setRenaming])
+  const look = useMemo(
+    () => ({ byStatus, onRename: setRenaming, onNewPackage: setCreatingPackageFor }),
+    [byStatus, setRenaming, setCreatingPackageFor],
+  )
   const { layout, change: changeLayout } = usePickerLayout("queueSources")
   const tiles = layout.view === "list" ? null : layout.view
 
@@ -167,7 +199,8 @@ export function QueueView() {
     sections,
     collapsed: folds.collapsed,
     keyOf: (item) => item.id,
-    bundleKeyOf: sourceKey,
+    bundleKeyOf: queueBundleKey,
+    keepSingle: isPackageBundleKey,
     tiles: tiles !== null,
     tileSize: layout.size,
     galleryRatio: items.every((item) => item.video.post !== null) ? 1 : 16 / 9,
@@ -182,6 +215,62 @@ export function QueueView() {
   const actOnAll = (action: (offerUndo: (offer: UndoOffer) => void) => Promise<void>) => {
     setQueueError(null)
     action(offerUndo).catch((error: unknown) => setQueueError(describeDownloadError(error)))
+  }
+
+  function openPackageEditor(pkg: Package) {
+    const pkgItems = items.filter((item) => item.packageId === pkg.id)
+    const counts = stateCounts(pkgItems)
+    setEditingPackage({ pkg, doneCount: counts.done, runningCount: counts.running })
+  }
+
+  async function handleDissolvePackage(pkg: Package) {
+    const stoppedCount = items.filter((item) => item.packageId === pkg.id && item.state === "stopped").length
+    if (
+      stoppedCount > 0 &&
+      !(await confirmWithUser({
+        title: strings.packages.dissolveConfirm.title(pkg.name),
+        message: strings.packages.dissolveConfirm.message(stoppedCount),
+        confirmLabel: strings.packages.dissolveConfirm.confirm,
+        cancelLabel: strings.dialogs.cancel,
+      }))
+    ) {
+      return
+    }
+    setQueueError(null)
+    try {
+      await dissolvePackage(pkg.id)
+    } catch (error) {
+      setQueueError(describeDownloadError(error))
+    }
+  }
+
+  const bundles: Bundling<QueueItem> = {
+    keyOf: queueBundleKey,
+    keepSingle: isPackageBundleKey,
+    render: ({ items: bundleItems, folded, onFold, rows }) => {
+      const packageId = bundleItems[0]?.packageId
+      if (packageId !== null && packageId !== undefined) {
+        const pkg = packagesById.get(packageId)
+        if (pkg) {
+          return (
+            <QueuePackageGroup
+              pkg={pkg}
+              items={bundleItems}
+              folded={folded}
+              onFold={onFold}
+              onEdit={(target) => openPackageEditor(target)}
+              onDissolve={(target) => void handleDissolvePackage(target)}
+              rows={rows}
+            />
+          )
+        }
+      }
+      return (
+        bundleItems[0]?.source && (
+          <QueueSourceGroup source={bundleItems[0].source} items={bundleItems} folded={folded} onFold={onFold} rows={rows} />
+        )
+      )
+    },
   }
   const act = (action: () => Promise<unknown>) => {
     setQueueError(null)
@@ -214,6 +303,7 @@ export function QueueView() {
         <div className="flex flex-col gap-3">
           <div ref={bindHead} className="flex flex-col gap-3">
             {queueError && <StatusMessage tone="danger" {...queueError} />}
+            {editNotice && <StatusMessage tone={editNotice.tone} message={editNotice.message} />}
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <p className="text-fg-secondary">{strings.queue.count(items.length)}</p>
               <ArrangeControls
@@ -233,16 +323,32 @@ export function QueueView() {
                   entries={virtualEntries}
                   rows={virtualRows}
                   folds={folds}
-                  renderBundleHeader={({ items: bundleItems, folded, onFold }) =>
-                    bundleItems[0].source && (
-                      <QueueSourceHeader
-                        source={bundleItems[0].source}
-                        items={bundleItems}
-                        folded={folded}
-                        onFold={onFold}
-                      />
+                  renderBundleHeader={({ items: bundleItems, folded, onFold }) => {
+                    const packageId = bundleItems[0]?.packageId
+                    const pkg = packageId !== null && packageId !== undefined ? packagesById.get(packageId) : undefined
+                    if (pkg) {
+                      return (
+                        <QueuePackageHeader
+                          pkg={pkg}
+                          items={bundleItems}
+                          folded={folded}
+                          onFold={onFold}
+                          onEdit={(target) => openPackageEditor(target)}
+                          onDissolve={(target) => void handleDissolvePackage(target)}
+                        />
+                      )
+                    }
+                    return (
+                      bundleItems[0]?.source && (
+                        <QueueSourceHeader
+                          source={bundleItems[0].source}
+                          items={bundleItems}
+                          folded={folded}
+                          onFold={onFold}
+                        />
+                      )
                     )
-                  }
+                  }}
                   renderItem={(item) => (
                     <QueueRow
                       item={item}
@@ -282,7 +388,7 @@ export function QueueView() {
                   renderItems={
                     tiles ? (run) => <QueueTiles items={run} view={tiles} size={layout.size} rows={tileRows} /> : undefined
                   }
-                  bundles={BY_SOURCE}
+                  bundles={bundles}
                   groupActions={(groupItems) =>
                     queueBatchActions(groupItems.items, {
                       act,
@@ -322,6 +428,33 @@ export function QueueView() {
             ])
           }}
           onClose={() => setRenaming(null)}
+        />
+      )}
+      {creatingPackageFor && (
+        <PackageDialog
+          mode="create"
+          initialBaseFolder={sharedBaseFolder(
+            [creatingPackageFor.packageId === null ? creatingPackageFor.folder : null],
+            presets?.defaultFolder ?? "",
+          )}
+          onCreated={async (created) => {
+            if (creatingPackageFor.state === "stopped") {
+              await moveQueueItemToPackage(creatingPackageFor, created.id)
+            } else {
+              await setQueuePackages([creatingPackageFor.id], created.id)
+            }
+          }}
+          onClose={() => setCreatingPackageFor(null)}
+        />
+      )}
+      {editingPackage && (
+        <PackageDialog
+          mode="edit"
+          pkg={editingPackage.pkg}
+          doneCount={editingPackage.doneCount}
+          runningCount={editingPackage.runningCount}
+          onSaved={(summary) => setEditNotice(packageEditNotice(summary))}
+          onClose={() => setEditingPackage(null)}
         />
       )}
     </Page>
@@ -366,6 +499,10 @@ function queueGroup(
     case "site":
       return { key: item.video.site, label: item.video.siteName, rank: 0 }
     case "rule":
+      if (item.packageId !== null) {
+        const name = item.folderFrom?.kind === "package" ? item.folderFrom.name : strings.packages.selectedPackage("")
+        return packageGroup(item.packageId, name, item.folder)
+      }
       if (item.folderChosen) return chosenFolderGroup(item.folder)
       if (item.folderFrom) return folderFromGroupOf ? folderFromGroupOf(item.folderFrom, item.folder) : NO_GROUP
       if (!destination || !ruleGroupOf) return NO_GROUP

@@ -991,6 +991,7 @@ pub(super) fn item_in(state: QueueState) -> QueueItem {
         archive_password: None,
         direct: None,
         previous_download: None,
+        package_id: None,
     }
 }
 
@@ -4206,5 +4207,154 @@ fn job_for_routes_single_vs_multi_post_custom_name() {
         multi_job.folder,
         PathBuf::from(&multi_item.folder).join("AlbumFolder"),
         "multi-file post targets dedicated subfolder"
+    );
+}
+
+#[test]
+fn package_queue_lifecycle_relocation_and_dissolve() {
+    use crate::packages::PackageStore;
+
+    let test = Test::new();
+    let packages = PackageStore::new(Arc::clone(&test.database), Arc::clone(&test.settings));
+    let old_base = test.folder.path().join("PacksOld");
+    let new_base = test.folder.path().join("PacksNew");
+    let pkg = packages
+        .create_or_resurrect("Season Pack", &old_base.display().to_string(), true, None)
+        .unwrap();
+
+    // Limit concurrency so the second item stays Waiting while the first finishes.
+    test.settings
+        .update(|settings| settings.downloads.at_once = 1)
+        .unwrap();
+
+    let first = test
+        .queue
+        .add_video_with(
+            video("pkg-done"),
+            "best-video",
+            false,
+            QueueAddOptions {
+                package_id: Some(pkg.id),
+                ..QueueAddOptions::default()
+            },
+        )
+        .unwrap()
+        .id;
+    let second = test
+        .queue
+        .add_video_with(
+            video("pkg-wait"),
+            "best-video",
+            false,
+            QueueAddOptions {
+                package_id: Some(pkg.id),
+                ..QueueAddOptions::default()
+            },
+        )
+        .unwrap()
+        .id;
+
+    wait_until("first runs", || test.runner.started().contains(&first));
+    let pkg_dir = PathBuf::from(&pkg.folder);
+    fs::create_dir_all(&pkg_dir).unwrap();
+    let finished_file = pkg_dir.join("episode-1.mkv");
+    fs::write(&finished_file, b"video-bytes").unwrap();
+    test.runner.complete(
+        first,
+        JobOutcome::Finished {
+            files: vec![finished_file.clone()],
+            format: Some("mkv".to_owned()),
+            shared: Vec::new(),
+        },
+    );
+    wait_until("first is done", || {
+        test.state(first) == Some(QueueState::Done)
+    });
+    wait_until("second starts running", || {
+        test.state(second) == Some(QueueState::Running)
+    });
+
+    // Cannot assign/detach a single running item.
+    assert!(matches!(
+        test.queue.set_packages(&[second], None),
+        Err(DownloadError::WrongState)
+    ));
+
+    // Pause second so Waiting/Stopped moves cleanly when package destination changes.
+    test.queue.stop(second).unwrap();
+    wait_until("second stops", || {
+        test.state(second) == Some(QueueState::Stopped)
+    });
+
+    // Edit package destination with move_done_files = false: Done stays at old path, Stopped moves to new folder.
+    let (edited_keep, folder_changed) = packages
+        .update(pkg.id, "Season Pack", &new_base.display().to_string(), true)
+        .unwrap();
+    assert!(folder_changed);
+    let keep_summary = test
+        .queue
+        .apply_package_update(&edited_keep, folder_changed, false, 0)
+        .unwrap();
+    assert_eq!(keep_summary.moved_done, 0);
+    assert_eq!(keep_summary.updated_queue, 1);
+    assert!(finished_file.exists());
+    assert_eq!(test.item(first).folder, pkg.folder);
+    assert_eq!(test.item(second).folder, edited_keep.folder);
+
+    // Put second item aside first, re-point first back to old package or move to a third folder with move_done_files = true.
+    let third_base = test.folder.path().join("PacksFinal");
+    let (edited_move, folder_changed) = packages
+        .update(
+            pkg.id,
+            "Final Pack",
+            &third_base.display().to_string(),
+            true,
+        )
+        .unwrap();
+    assert!(folder_changed);
+    let move_summary = test
+        .queue
+        .apply_package_update(&edited_move, folder_changed, true, 0)
+        .unwrap();
+    assert_eq!(move_summary.moved_done, 1);
+    assert_eq!(move_summary.missing_done, 0);
+    assert_eq!(move_summary.failed_done, 0);
+
+    let moved_target = PathBuf::from(&edited_move.folder).join("episode-1.mkv");
+    assert!(!finished_file.exists(), "old file moved away");
+    assert!(
+        moved_target.exists(),
+        "new file exists in edited package folder"
+    );
+    let updated_done = test.item(first);
+    assert_eq!(updated_done.folder, edited_move.folder);
+    assert_eq!(
+        updated_done.result.as_ref().unwrap().file_path,
+        moved_target.display().to_string()
+    );
+    let dl_id = updated_done.result.as_ref().unwrap().download_id;
+    assert_eq!(
+        test.queue.history.file_path(dl_id, 0).unwrap(),
+        moved_target
+    );
+
+    // One-off set_folder detaches stopped item from package.
+    let manual = test.folder.path().join("ManualOneOff");
+    let detached = test
+        .queue
+        .set_folder(second, Some(manual.display().to_string()))
+        .unwrap();
+    assert_eq!(detached.package_id, None);
+    assert!(detached.folder_chosen);
+
+    // Re-attach second and dissolve package: reverts unstarted item, keeps done file on disk.
+    assert_eq!(test.queue.set_packages(&[second], Some(pkg.id)).unwrap(), 1);
+    assert_eq!(test.queue.dissolve_package(pkg.id).unwrap(), 2);
+    assert_eq!(test.item(second).package_id, None);
+    assert_ne!(test.item(second).folder, edited_move.folder);
+    assert_eq!(test.item(first).package_id, None);
+    assert!(
+        moved_target.exists(),
+        "dissolving never deletes downloaded files"
     );
 }

@@ -3,6 +3,7 @@ import type { DownloadError } from "./bindings/DownloadError"
 import type { FilePreviewError } from "./bindings/FilePreviewError"
 import type { HistoryError } from "./bindings/HistoryError"
 import type { LinkFileError } from "./bindings/LinkFileError"
+import type { PackageError } from "./bindings/PackageError"
 import type { PostNameError } from "./bindings/PostNameError"
 import type { PresetError } from "./bindings/PresetError"
 import type { PreviewError } from "./bindings/PreviewError"
@@ -204,6 +205,21 @@ export function describeHistoryError(error: unknown): ErrorDescription {
   }
 }
 
+export function describePackageError(error: unknown): ErrorDescription {
+  if (!isCoreError<PackageError>(error)) return unexpected(error)
+  const text = strings.packages.errors
+  switch (error.kind) {
+    case "emptyName":
+      return { message: text.emptyName }
+    case "emptyFolder":
+      return { message: text.emptyFolder }
+    case "notFound":
+      return { message: text.notFound }
+    case "storage":
+      return { message: text.storage, detail: error.detail }
+  }
+}
+
 export function describePresetError(error: unknown): ErrorDescription {
   if (!isCoreError<PresetError>(error)) return unexpected(error)
   const text = strings.presets.errors
@@ -307,6 +323,8 @@ export function describeDownloadError(error: unknown): ErrorDescription {
       return { message: text.invalidName(error.detail) }
     case "nameTaken":
       return { message: text.nameTaken(error.path), detail: error.path }
+    case "package":
+      return describePackageError(error.error)
     case "unexpected":
       return { message: strings.errors.unexpected, detail: error.detail }
   }

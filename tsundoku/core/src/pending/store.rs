@@ -26,7 +26,7 @@ impl PendingStore {
         let mut statement = connection
             .prepare(
                 "SELECT id, link, state, video, missing_js_runtime, error, preset, start_when_read, added_at, caught,
-                    folder, rule, password, creator, custom_name, direct
+                    folder, rule, password, creator, custom_name, direct, package_id
                 FROM pending_links ORDER BY id",
             )
             .map_err(storage_error)?;
@@ -49,6 +49,7 @@ impl PendingStore {
                     row.get::<_, Option<String>>(13)?,
                     row.get::<_, Option<String>>(14)?,
                     row.get::<_, Option<String>>(15)?,
+                    row.get::<_, Option<i64>>(16)?,
                 ))
             })
             .map_err(storage_error)?;
@@ -72,6 +73,7 @@ impl PendingStore {
                 creator,
                 custom_name,
                 direct,
+                package_id,
             ) = row.map_err(storage_error)?;
             let fetched = video
                 .and_then(|json| serde_json::from_str(&json).ok())
@@ -104,6 +106,7 @@ impl PendingStore {
                 creator: creator.and_then(|json| serde_json::from_str(&json).ok()),
                 custom_name,
                 direct: direct.and_then(|json| serde_json::from_str(&json).ok()),
+                package_id,
             });
         }
         // Links added before tracking parameters were dropped (0.2.102) lose them too (keep exact direct URLs intact).
@@ -150,7 +153,7 @@ impl PendingStore {
             .execute(
                 "UPDATE pending_links SET link = ?2, state = ?3, video = ?4, missing_js_runtime = ?5, error = ?6,
                     preset = ?7, start_when_read = ?8, folder = ?9, rule = ?10, password = ?11, creator = ?12,
-                    custom_name = ?13, direct = ?14
+                    custom_name = ?13, direct = ?14, package_id = ?15
                 WHERE id = ?1",
                 params![
                     entry.id,
@@ -167,6 +170,7 @@ impl PendingStore {
                     entry.creator.as_ref().map(to_json),
                     entry.custom_name,
                     entry.direct.as_ref().map(to_json),
+                    entry.package_id,
                 ],
             )
             .map_err(storage_error)?;
@@ -201,13 +205,53 @@ impl PendingStore {
         )
     }
 
-    /// Sets `folder` for every ID in `ids` in one transaction.
+    /// Sets `folder` for every ID in `ids` in one transaction. Picking a concrete folder detaches from any package.
     pub fn set_folders(&self, ids: &[i64], folder: Option<&str>) -> Result<(), DownloadError> {
-        self.update_column_all(
-            "UPDATE pending_links SET folder = ?2 WHERE id = ?1",
-            ids,
-            folder,
-        )
+        let sql = if folder.is_some() {
+            "UPDATE pending_links SET folder = ?2, package_id = NULL WHERE id = ?1"
+        } else {
+            "UPDATE pending_links SET folder = ?2 WHERE id = ?1"
+        };
+        self.update_column_all(sql, ids, folder)
+    }
+
+    /// Sets `package_id` for every ID in `ids` in one transaction; assigning a package clears any custom `folder`.
+    pub fn set_packages(&self, ids: &[i64], package_id: Option<i64>) -> Result<(), DownloadError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut connection = self.database.lock();
+        let transaction = connection.transaction().map_err(storage_error)?;
+        {
+            let sql = if package_id.is_some() {
+                "UPDATE pending_links SET package_id = ?2, folder = NULL WHERE id = ?1"
+            } else {
+                "UPDATE pending_links SET package_id = NULL WHERE id = ?1"
+            };
+            let mut statement = transaction.prepare(sql).map_err(storage_error)?;
+            for id in ids {
+                if let Some(package_id) = package_id {
+                    statement
+                        .execute(params![id, package_id])
+                        .map_err(storage_error)?;
+                } else {
+                    statement.execute(params![id]).map_err(storage_error)?;
+                }
+            }
+        }
+        transaction.commit().map_err(storage_error)
+    }
+
+    /// Detaches all pending links referencing `package_id` (used by Dissolve Package).
+    pub fn clear_package(&self, package_id: i64) -> Result<(), DownloadError> {
+        self.database
+            .lock()
+            .execute(
+                "UPDATE pending_links SET package_id = NULL WHERE package_id = ?1",
+                [package_id],
+            )
+            .map_err(storage_error)?;
+        Ok(())
     }
 
     /// Sets `preset` for every ID in `ids` in one transaction.
@@ -247,8 +291,8 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
         .query_row(
             "INSERT INTO pending_links
                 (id, link, state, video, missing_js_runtime, error, preset, start_when_read, added_at, caught, folder,
-                rule, password, creator, custom_name, direct)
-            VALUES (?10, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15, ?16) RETURNING id",
+                rule, password, creator, custom_name, direct, package_id)
+            VALUES (?10, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15, ?16, ?17) RETURNING id",
             params![
                 entry.link,
                 state_name(entry.state),
@@ -266,6 +310,7 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
                 entry.creator.as_ref().map(to_json),
                 entry.custom_name,
                 entry.direct.as_ref().map(to_json),
+                entry.package_id,
             ],
             |row| row.get(0),
         )

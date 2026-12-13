@@ -2,6 +2,17 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.152 · 2026-12-13
+
+### Added
+
+- **JDownloader-Style Named Download Packages (TSUN-068)**:
+  - Added persistent named download packages (`packages` SQLite table and nullable `package_id` FKs on `pending_links` and `queue_items` via migration #47) with an Active + Recent history lifecycle: packages stay active while referenced by Pending or Downloads, automatically archive into Recent Packages once empty without deleting downloaded files, and resurrect case-insensitively via a one-click **Reuse Destination** banner in **New Package** or via **Add to Package… → Recent Packages** (up to 8).
+  - Added `<Base Folder>\<Sanitized Name>` destination resolution controlled by **Create Subfolder Named After Package** (checked by default), taking folder precedence between Automatic Rules and one-off **Change Folder…** picks while still inheriting presets, file names, and archive unpacking from matching rules (and detaching from the package when a one-off custom folder is picked).
+  - Rendered collapsible **Package Header Cards** (`QueuePackageHeader` and `PendingPackageHeader`) across **Pending** and **Downloads** in List, Masonry, Gallery, animated, and virtualized views—even for 1-item packages and when **Group By = None**, taking bundling precedence over `QueueSourceGroup` in Downloads—with combined progress, batch controls, **Open Folder**, **Edit Package…**, and **Dissolve Package**.
+  - Added an explicit 3-choice **Move Finished Files?** prompt (**Back**, **Leave Files in Place**, **Move Finished Files**) in `PackageDialog` when changing the destination of a package with completed downloads, moving files safely via `History::move_download_files` and updating Queue and History paths without interrupting running downloads.
+  - Added package creation and assignment across **PendingBatchPanel**, `DestinationLine`, `PreviewCard`, `ListingPicker`, group headings, and item/tile context menus.
+
 ## 0.2.151 · 2026-12-13
 
 ### Added

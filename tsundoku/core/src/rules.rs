@@ -509,7 +509,7 @@ pub struct PickedMismatch {
     pub nothing_captured: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export)]
 pub enum DestinationSource {
@@ -521,6 +521,12 @@ pub enum DestinationSource {
     DownloadFolder,
     /// A folder picked for this one download, which the rules don't change.
     Chosen,
+    /// A named download package (`packages`), whose folder takes precedence over automatic rules.
+    Package {
+        #[ts(type = "number")]
+        id: i64,
+        name: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, thiserror::Error)]

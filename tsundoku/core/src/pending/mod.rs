@@ -36,6 +36,7 @@ use crate::history::History;
 use crate::listing::saved::{PendingListingSummary, PendingListings, merge_refresh};
 use crate::listing::{self, Listing, ListingKind};
 use crate::metadata::{self, Fetched, PreviewError, VideoInfo};
+use crate::packages::{PackageError, PackageStore};
 use crate::passwords::{self, Password};
 use crate::presets::{Preset, PresetError, PresetManager};
 use crate::preview::VideoPreview;
@@ -138,6 +139,10 @@ pub struct PendingLink {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prefetch_error: Option<PreviewError>,
+    /// Named package this link belongs to, if any (`packages`).
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub package_id: Option<i64>,
 }
 
 /// What adding links did.
@@ -278,6 +283,8 @@ struct Entry {
     custom_name: Option<String>,
     /// Direct HTTP browser download metadata kept across restarts (no cookies or request headers).
     direct: Option<DirectFile>,
+    /// Named package ID (`packages.id`), if assigned.
+    package_id: Option<i64>,
 }
 
 /// Where a link came from, which decides how it's read and whether it stays once read (`leaves_once_read`). Kept in
@@ -374,6 +381,7 @@ pub struct PendingLinks {
     wake: Condvar,
     store: PendingStore,
     listings: PendingListings,
+    packages: PackageStore,
     history: Arc<History>,
     queue: Arc<DownloadQueue>,
     presets: Arc<PresetManager>,
@@ -389,7 +397,8 @@ impl PendingLinks {
     pub fn open(services: PendingServices) -> Result<Arc<Self>, DownloadError> {
         let store = PendingStore::new(Arc::clone(&services.database));
         let entries = store.load()?;
-        let listings = PendingListings::new(services.database);
+        let listings = PendingListings::new(Arc::clone(&services.database));
+        let packages = PackageStore::new(services.database, Arc::clone(&services.settings));
         let picking: Vec<(i64, &str)> = entries
             .iter()
             .filter(|entry| entry.state == PendingState::NeedsPicking)
@@ -405,6 +414,7 @@ impl PendingLinks {
             wake: Condvar::new(),
             store,
             listings,
+            packages,
             history: services.history,
             queue: services.queue,
             presets: services.presets,
@@ -603,6 +613,7 @@ impl PendingLinks {
                     creator: None,
                     custom_name: None,
                     direct: Some(direct),
+                    package_id: None,
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -698,6 +709,7 @@ impl PendingLinks {
                     creator: None,
                     custom_name: None,
                     direct: direct_file,
+                    package_id: None,
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -768,6 +780,7 @@ impl PendingLinks {
                     creator: None,
                     custom_name: None,
                     direct: None,
+                    package_id: None,
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -1020,6 +1033,7 @@ impl PendingLinks {
                     creator: None,
                     custom_name: None,
                     direct: None,
+                    package_id: None,
                 });
             }
             self.store.insert_all(&mut new)?;
@@ -1304,18 +1318,99 @@ impl PendingLinks {
         Ok(())
     }
 
-    /// Picks one link's folder, or `None` for the one the rules give. One that isn't a full path is inside the download
-    /// folder.
+    /// Picks one link's folder, or `None` for the one the rules give. Picking a concrete folder detaches it from any
+    /// package.
     pub fn set_folder(&self, id: i64, folder: Option<String>) -> Result<(), DownloadError> {
         let folder = self.normalize_folder(folder);
         {
             let mut state = lock(&self.state);
             let entry = find(&mut state.entries, id)?;
             entry.folder = folder;
+            if entry.folder.is_some() {
+                entry.package_id = None;
+            }
             self.store.update(entry)?;
         }
         self.notify();
         Ok(())
+    }
+
+    /// Assigns `package_id` (or removes from any package when `None`) for every eligible link in `ids`.
+    /// Assigning a package clears custom `folder` while preserving `rule_id`. Skips `NeedsPicking` and queued links.
+    pub fn set_packages(
+        &self,
+        ids: &[i64],
+        package_id: Option<i64>,
+    ) -> Result<usize, DownloadError> {
+        if let Some(pkg_id) = package_id {
+            self.packages.get(pkg_id)?.ok_or(PackageError::NotFound)?;
+            self.packages.touch(pkg_id)?;
+        }
+        let id_set: HashSet<i64> = ids.iter().copied().collect();
+        let updated = {
+            let mut state = lock(&self.state);
+            let eligible_indices: Vec<usize> = state
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| {
+                    id_set.contains(&entry.id) && self.accepts_rule_or_folder(entry)
+                })
+                .map(|(index, _)| index)
+                .collect();
+            if eligible_indices.is_empty() {
+                return Ok(0);
+            }
+            let eligible_ids: Vec<i64> = eligible_indices
+                .iter()
+                .map(|&index| state.entries[index].id)
+                .collect();
+            self.store.set_packages(&eligible_ids, package_id)?;
+            for index in eligible_indices {
+                state.entries[index].package_id = package_id;
+                if package_id.is_some() {
+                    state.entries[index].folder = None;
+                }
+            }
+            eligible_ids.len()
+        };
+        self.notify();
+        Ok(updated)
+    }
+
+    /// Detaches all pending links from `package_id` (used by Dissolve Package).
+    pub fn dissolve_package(&self, package_id: i64) -> Result<usize, DownloadError> {
+        let detached = {
+            let mut state = lock(&self.state);
+            let mut count = 0;
+            for entry in &mut state.entries {
+                if entry.package_id == Some(package_id) {
+                    entry.package_id = None;
+                    count += 1;
+                }
+            }
+            if count > 0 {
+                self.store.clear_package(package_id)?;
+            }
+            count
+        };
+        if detached > 0 {
+            self.notify();
+        }
+        Ok(detached)
+    }
+
+    /// Notifies Pending listeners when a package is edited and returns how many pending links belong to it.
+    pub fn package_updated(&self, package_id: i64) -> u32 {
+        let count = lock(&self.state)
+            .entries
+            .iter()
+            .filter(|entry| entry.package_id == Some(package_id))
+            .count() as u32;
+        if count > 0 {
+            self.notify();
+        }
+        count
     }
 
     /// Picks the rule that decides, before any other, everything it sets for one link (its folder, preset and file
@@ -1391,6 +1486,9 @@ impl PendingLinks {
             self.store.set_folders(&eligible_ids, folder.as_deref())?;
             for index in eligible_indices {
                 state.entries[index].folder.clone_from(&folder);
+                if folder.is_some() {
+                    state.entries[index].package_id = None;
+                }
             }
             eligible_ids.len()
         };
@@ -1577,15 +1675,23 @@ impl PendingLinks {
         let rule_id = entry.rule_id.clone();
         let password = entry.password.clone();
         let custom_name = entry.custom_name.clone();
+        let package_id = entry.package_id;
+        let options = crate::downloads::QueueAddOptions {
+            folder,
+            rule_id,
+            password,
+            source: None,
+            custom_name,
+            package_id,
+            headers,
+        };
         let added = if let Some(direct) = entry.direct.clone() {
-            self.queue
-                .add_direct_in_with_name(video, direct, headers, folder, rule_id, custom_name)
+            self.queue.add_direct_with(video, direct, options)
         } else if video.post.is_some() || video.files.is_some() {
-            self.queue
-                .add_post_in_with_name(video, folder, rule_id, password, custom_name)
+            self.queue.add_post_with(video, options)
         } else {
             let preset = self
-                .start_preset(&video, chosen, rule_id.as_deref(), otherwise)
+                .start_preset(&video, chosen, options.rule_id.as_deref(), otherwise)
                 .ok_or(DownloadError::Preset {
                     error: PresetError::NotFound,
                 })?;
@@ -1595,16 +1701,8 @@ impl PendingLinks {
                 .ok()
                 .flatten()
                 .is_some_and(|last| last.preset == preset.name);
-            self.queue.add_in_with_name_and_headers(
-                video,
-                &preset.id,
-                overwrite,
-                folder,
-                rule_id,
-                password,
-                custom_name,
-                headers,
-            )
+            self.queue
+                .add_video_with(video, &preset.id, overwrite, options)
         };
         match added {
             Ok(item) => {
@@ -2304,6 +2402,7 @@ impl PendingLinks {
             custom_name,
             prefetch_state,
             prefetch_error,
+            package_id: entry.package_id,
         }
     }
 

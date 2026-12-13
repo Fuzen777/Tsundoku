@@ -11,7 +11,15 @@ import {
 } from "../errors"
 import { formatCalendarDate, formatContents, formatDuration, joinDetails } from "../format"
 import { defaultPick, listsPostFiles, postLeftOutMessage, withPicked } from "../postFiles"
-import { useDownloadDestination, useLeftOutFiles, useLeftOutSharedFiles, usePresets, useRulePreset } from "../queries"
+import { packageMap } from "../packages"
+import {
+  useDownloadDestination,
+  useLeftOutFiles,
+  useLeftOutSharedFiles,
+  usePackages,
+  usePresets,
+  useRulePreset,
+} from "../queries"
 import { defaultSharedPick, sharedLeftOutMessage, withSharedPicked } from "../sharedFiles"
 import { strings } from "../strings"
 import { useListingProgressDisplay } from "../listingProgress"
@@ -24,6 +32,7 @@ import { FailureFixes, InstallTool } from "./FailureFixes"
 import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
 import { ListingPicker } from "./ListingPicker"
+import { PackageDialog } from "./PackageDialog"
 import { PasswordForm } from "./PasswordForm"
 import { PostFilesPicker } from "./PostFilesPicker"
 import { PresetRuleLink } from "./PresetRuleLink"
@@ -223,6 +232,7 @@ interface DownloadControlsProps {
  * beside the folder, picks a rule for this download, a manual one too. */
 function DownloadControls({ preview, password, onAdded }: DownloadControlsProps) {
   const { data: presets } = usePresets()
+  const { data: packages } = usePackages()
   // A rule picked for this download, which decides what it sets before the matching rules.
   const [chosenRuleId, setChosenRuleId] = useState<string | null>(null)
   const { data: rulePreset, isPending: pickingPreset } = useRulePreset(preview.video, chosenRuleId)
@@ -233,8 +243,11 @@ function DownloadControls({ preview, password, onAdded }: DownloadControlsProps)
   const pickedByRule = rulePreset && rulePreset.presetId === presetId ? rulePreset.rule : null
   const ready = presetId !== null && !pickingPreset
   const { data: destination } = useDownloadDestination(preview.video, presetId, ready, chosenRuleId)
-  // A folder picked for this download instead of the one the rules give.
+  // A folder or package picked for this download instead of the one the rules give.
   const [chosenFolder, setChosenFolder] = useState<string | null>(null)
+  const [chosenPackageId, setChosenPackageId] = useState<number | null>(null)
+  const [creatingPackage, setCreatingPackage] = useState(false)
+  const selectedPackage = chosenPackageId !== null ? (packageMap(packages).get(chosenPackageId) ?? null) : null
 
   async function download() {
     const preset = presets?.presets.find((candidate) => candidate.id === presetId)
@@ -254,7 +267,7 @@ function DownloadControls({ preview, password, onAdded }: DownloadControlsProps)
     setAdding(true)
     setError(null)
     try {
-      await addToQueue(preview.video, preset.id, sameAsBefore, chosenFolder, chosenRuleId, password)
+      await addToQueue(preview.video, preset.id, sameAsBefore, chosenFolder, chosenRuleId, password, chosenFolder ? null : chosenPackageId)
       onAdded()
     } catch (caught) {
       setError(describeDownloadError(caught))
@@ -269,7 +282,17 @@ function DownloadControls({ preview, password, onAdded }: DownloadControlsProps)
         <DestinationLine
           destination={destination}
           chosenFolder={chosenFolder}
-          onChoose={setChosenFolder}
+          onChoose={(folder) => {
+            setChosenFolder(folder)
+            if (folder !== null) setChosenPackageId(null)
+          }}
+          packageInfo={selectedPackage}
+          packages={packages}
+          onChoosePackage={(pkgId) => {
+            setChosenPackageId(pkgId)
+            if (pkgId !== null) setChosenFolder(null)
+          }}
+          onNewPackage={() => setCreatingPackage(true)}
           chosenRuleId={chosenRuleId}
           onChooseRule={setChosenRuleId}
           disabled={adding}
@@ -294,6 +317,17 @@ function DownloadControls({ preview, password, onAdded }: DownloadControlsProps)
         </Button>
       </div>
       <PickedRuleWarning destination={destination} className="self-stretch" />
+      {creatingPackage && (
+        <PackageDialog
+          mode="create"
+          initialBaseFolder={chosenFolder ?? destination?.folder ?? presets?.defaultFolder ?? ""}
+          onCreated={(created) => {
+            setChosenPackageId(created.id)
+            setChosenFolder(null)
+          }}
+          onClose={() => setCreatingPackage(false)}
+        />
+      )}
     </div>
   )
 }
@@ -303,6 +337,8 @@ function DownloadControls({ preview, password, onAdded }: DownloadControlsProps)
  * files that aren't in the folder any more. */
 function PostDownloadControls({ preview, password, onAdded }: DownloadControlsProps) {
   const { video, lastDownload } = preview
+  const { data: presets } = usePresets()
+  const { data: packages } = usePackages()
   const files = video.postFiles ?? []
   const sharedFiles = video.sharedFiles ?? []
   // A post of one file has nothing to pick; a file host's link lists its files only when it holds several.
@@ -319,6 +355,9 @@ function PostDownloadControls({ preview, password, onAdded }: DownloadControlsPr
   const [chosenRuleId, setChosenRuleId] = useState<string | null>(null)
   const { data: destination } = useDownloadDestination(video, null, true, chosenRuleId)
   const [chosenFolder, setChosenFolder] = useState<string | null>(null)
+  const [chosenPackageId, setChosenPackageId] = useState<number | null>(null)
+  const [creatingPackage, setCreatingPackage] = useState(false)
+  const selectedPackage = chosenPackageId !== null ? (packageMap(packages).get(chosenPackageId) ?? null) : null
   // Until the history says which files were left out, the ticks may still change.
   const askingHistory =
     lastDownload !== null && ((picksFiles && leftOutQuery.isPending) || (picksSharedFiles && leftOutSharedQuery.isPending))
@@ -328,7 +367,7 @@ function PostDownloadControls({ preview, password, onAdded }: DownloadControlsPr
     setError(null)
     try {
       const picks = picksSharedFiles ? withSharedPicked(video, picked) : picksFiles ? withPicked(video, picked) : video
-      await addPostToQueue(picks, chosenFolder, chosenRuleId, password)
+      await addPostToQueue(picks, chosenFolder, chosenRuleId, password, chosenFolder ? null : chosenPackageId)
       onAdded()
     } catch (caught) {
       setError(describeDownloadError(caught))
@@ -371,7 +410,17 @@ function PostDownloadControls({ preview, password, onAdded }: DownloadControlsPr
           <DestinationLine
             destination={destination}
             chosenFolder={chosenFolder}
-            onChoose={setChosenFolder}
+            onChoose={(folder) => {
+              setChosenFolder(folder)
+              if (folder !== null) setChosenPackageId(null)
+            }}
+            packageInfo={selectedPackage}
+            packages={packages}
+            onChoosePackage={(pkgId) => {
+              setChosenPackageId(pkgId)
+              if (pkgId !== null) setChosenFolder(null)
+            }}
+            onNewPackage={() => setCreatingPackage(true)}
             chosenRuleId={chosenRuleId}
             onChooseRule={setChosenRuleId}
             disabled={adding}
@@ -387,6 +436,17 @@ function PostDownloadControls({ preview, password, onAdded }: DownloadControlsPr
           </Button>
         </div>
         <PickedRuleWarning destination={destination} className="self-stretch" />
+        {creatingPackage && (
+          <PackageDialog
+            mode="create"
+            initialBaseFolder={chosenFolder ?? destination?.folder ?? presets?.defaultFolder ?? ""}
+            onCreated={(created) => {
+              setChosenPackageId(created.id)
+              setChosenFolder(null)
+            }}
+            onClose={() => setCreatingPackage(false)}
+          />
+        )}
       </div>
     </div>
   )

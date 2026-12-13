@@ -33,6 +33,7 @@ function pendingLink(id: number, state: PendingState, fields: Partial<PendingLin
     creator: null,
     creatorPicture: null,
     savedListing: null,
+    packageId: null,
     ...fields,
   }
 }
@@ -235,11 +236,14 @@ describe("pendingDestinationMenuItems", () => {
     const applySubmenu = items[0]
     expect("items" in applySubmenu).toBe(true)
     if ("items" in applySubmenu) {
-      expect(applySubmenu.items.map((choice) => ({ label: choice.label, group: choice.group }))).toEqual([
+      expect(
+        applySubmenu.items.map((choice) => ({ label: choice.label, group: "group" in choice ? choice.group : undefined })),
+      ).toEqual([
         { label: "First", group: "Manual Rules" },
         { label: "Second", group: "Automatic Rules" },
       ])
-      applySubmenu.items[1].onSelect()
+      const second = applySubmenu.items[1]
+      if ("onSelect" in second) second.onSelect()
       expect(onChooseRule).toHaveBeenCalledWith([10], "rule-2")
     }
     if ("onSelect" in items[1]) items[1].onSelect()
@@ -332,7 +336,8 @@ describe("pendingDestinationMenuItems", () => {
     ])
     const applySubmenu = items[0]
     if ("items" in applySubmenu) {
-      applySubmenu.items[0].onSelect()
+      const first = applySubmenu.items[0]
+      if ("onSelect" in first) first.onSelect()
       expect(onChooseRule).toHaveBeenCalledWith([1, 2, 3], "rule-1")
     }
     if ("onSelect" in items[1]) items[1].onSelect()

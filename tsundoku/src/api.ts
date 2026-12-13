@@ -62,6 +62,9 @@ import type { MoreItems } from "./bindings/MoreItems"
 import type { MoreRead } from "./bindings/MoreRead"
 import type { MovedFiles } from "./bindings/MovedFiles"
 import type { PastDownload } from "./bindings/PastDownload"
+import type { Package } from "./bindings/Package"
+import type { PackageEditSummary } from "./bindings/PackageEditSummary"
+import type { PackagesOverview } from "./bindings/PackagesOverview"
 import type { PendingLink } from "./bindings/PendingLink"
 import type { PreparedPreview } from "./bindings/PreparedPreview"
 import type { PreviewDescriptor } from "./bindings/PreviewDescriptor"
@@ -115,8 +118,11 @@ import {
   manyQueueStandIns,
   manySupportedSitesStandIn,
   manyTorrentStandIns,
+  standInPackageActions,
   standIns,
+  subscribeStandInPackages,
   subscribeStandInPending,
+  subscribeStandInQueue,
 } from "./standIns"
 
 /*
@@ -147,6 +153,7 @@ export const queryKeys = {
   ruleSuggestions: ["rule-suggestions"],
   queue: ["queue"],
   pending: ["pending"],
+  packages: ["packages"],
   torrents: ["torrents"],
   torrentDetails: ["torrent-details"],
   watched: ["watched"],
@@ -196,6 +203,8 @@ const QUEUE_CHANGED_EVENT = "queue-changed"
 const DOWNLOAD_PROGRESS_EVENT = "download-progress"
 /** Sent by the core with every pending link when they change. */
 const PENDING_CHANGED_EVENT = "pending-changed"
+/** Sent with PackagesOverview whenever active or recent packages change. */
+const PACKAGES_CHANGED_EVENT = "packages-changed"
 /** Sent by the core with every torrent when they change. */
 const TORRENTS_CHANGED_EVENT = "torrents-changed"
 /** Sent by the core every second while torrents download. */
@@ -673,9 +682,15 @@ export function addToQueue(
   folder: string | null = null,
   ruleId: string | null = null,
   password: string | null = null,
+  packageId: number | null = null,
 ): Promise<QueueItem> {
-  if (!isTauri()) return outsideTauri()
-  return invoke<QueueItem>("add_to_queue", { video, presetId, overwrite, folder, ruleId, password })
+  if (!isTauri()) return Promise.resolve(standInPackageActions.addToQueue(video, presetId, overwrite, folder, ruleId, packageId))
+  return invoke<QueueItem>("add_to_queue", {
+    video,
+    presetId,
+    overwrite,
+    options: { folder, ruleId, password, packageId },
+  })
 }
 
 /** Adds a post of images, with the files its `postFiles` tick (all of them when it lists none), into the folder the
@@ -685,9 +700,13 @@ export function addPostToQueue(
   folder: string | null = null,
   ruleId: string | null = null,
   password: string | null = null,
+  packageId: number | null = null,
 ): Promise<QueueItem> {
-  if (!isTauri()) return outsideTauri()
-  return invoke<QueueItem>("add_post_to_queue", { video, folder, ruleId, password })
+  if (!isTauri()) return Promise.resolve(standInPackageActions.addToQueue(video, "best-video", false, folder, ruleId, packageId))
+  return invoke<QueueItem>("add_post_to_queue", {
+    video,
+    options: { folder, ruleId, password, packageId },
+  })
 }
 
 /** Saves a download that isn't running in a folder picked for it, or back in the usual one (`null`). A stopped one
@@ -719,9 +738,74 @@ export function getLeftOutSharedFiles(video: VideoInfo): Promise<number[] | null
 /** Adds the items picked from a channel, playlist or account (`source`, which the Queue shows them together under),
  * each as its own download, and answers how many were added. Rejects with a DownloadError once every other one is
  * in. */
-export function addManyToQueue(picks: QueuePick[], source: QueueSource | null): Promise<number> {
+export function addManyToQueue(
+  picks: QueuePick[],
+  source: QueueSource | null,
+  packageId: number | null = null,
+): Promise<number> {
+  if (!isTauri()) return Promise.resolve(standInPackageActions.addManyToQueue(picks, source, packageId))
+  return invoke<number>("add_many_to_queue", { picks, source, packageId })
+}
+
+/** Active packages (in Pending or Downloads) and inactive past packages, newest first. */
+export function getPackages(): Promise<PackagesOverview> {
+  if (!isTauri()) return Promise.resolve(standInPackageActions.overview())
+  return invoke<PackagesOverview>("packages_overview")
+}
+
+/** Creates a new named package or resurrects a matching inactive one. */
+export function createPackage(
+  name: string,
+  baseFolder: string,
+  subfolderByName: boolean,
+  resurrectId: number | null = null,
+): Promise<Package> {
+  if (!isTauri()) return Promise.resolve(standInPackageActions.create(name, baseFolder, subfolderByName, resurrectId))
+  return invoke<Package>("create_package", { name, baseFolder, subfolderByName, resurrectId })
+}
+
+/** Updates an existing package, optionally moving already-finished files on disk. */
+export function editPackage(
+  id: number,
+  name: string,
+  baseFolder: string,
+  subfolderByName: boolean,
+  moveDoneFiles: boolean,
+): Promise<PackageEditSummary> {
+  if (!isTauri()) return Promise.resolve(standInPackageActions.edit(id, name, baseFolder, subfolderByName, moveDoneFiles))
+  return invoke<PackageEditSummary>("edit_package", { id, name, baseFolder, subfolderByName, moveDoneFiles })
+}
+
+/** Detaches all items in Pending and Downloads from `id` without deleting items or downloaded files. */
+export async function dissolvePackage(id: number): Promise<void> {
+  if (!isTauri()) {
+    standInPackageActions.dissolve(id)
+    return
+  }
+  await invoke("dissolve_package", { id })
+}
+
+/** Assigns or removes a package on eligible pending links in `ids`. */
+export function setPendingPackages(ids: number[], packageId: number | null): Promise<number> {
+  if (!isTauri()) return Promise.resolve(standInPackageActions.setPendingPackages(ids, packageId))
+  return invoke<number>("set_pending_packages", { ids, packageId })
+}
+
+/** Assigns or removes a package on eligible queue items in `ids`. */
+export function setQueuePackages(ids: number[], packageId: number | null): Promise<number> {
+  if (!isTauri()) return Promise.resolve(standInPackageActions.setQueuePackages(ids, packageId))
+  return invoke<number>("set_queue_packages", { ids, packageId })
+}
+
+/** Opens the package's resolved folder in File Explorer (creating it if needed). */
+export async function openPackageFolder(id: number): Promise<void> {
   if (!isTauri()) return outsideTauri()
-  return invoke<number>("add_many_to_queue", { picks, source })
+  await invoke("open_package_folder", { id })
+}
+
+export function onPackagesChanged(handler: (overview: PackagesOverview) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(subscribeStandInPackages(handler))
+  return listen<PackagesOverview>(PACKAGES_CHANGED_EVENT, (event) => handler(event.payload))
 }
 
 /** The folder rules, in the order they're tried. */
@@ -997,7 +1081,7 @@ export function getDownloadDetails(id: number, shownError: ShownError): Promise<
 }
 
 export function onQueueChanged(handler: (items: QueueItem[]) => void): Promise<UnlistenFn> {
-  if (!isTauri()) return Promise.resolve(() => {})
+  if (!isTauri()) return Promise.resolve(subscribeStandInQueue(handler))
   return listen<QueueItem[]>(QUEUE_CHANGED_EVENT, (event) => handler(event.payload))
 }
 

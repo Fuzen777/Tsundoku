@@ -9,8 +9,10 @@ import {
   Link,
   Maximize2,
   Minimize2,
+  Package as PackageIcon,
   Play,
   RefreshCw,
+  Undo2,
   X,
 } from "lucide-react"
 import {
@@ -83,7 +85,8 @@ import {
 } from "../listingPicker"
 import { tabSelectAllState } from "../pickerTabs"
 import { useCopyLink } from "../copyLink"
-import { usePickerLayout, usePresets, useRulePresets } from "../queries"
+import { packageChoiceItems, packageMap } from "../packages"
+import { usePackages, usePickerLayout, usePresets, useRulePresets } from "../queries"
 import { scrollWithin } from "../scrollWithin"
 import { strings } from "../strings"
 import { useContextMenu } from "../useContextMenu"
@@ -97,6 +100,8 @@ import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
 import { ImagesBadge } from "./ImagesBadge"
 import { MediaTiles, TileLabel, type MediaTile } from "./MediaTiles"
+import { MenuButton } from "./MenuButton"
+import { PackageDialog } from "./PackageDialog"
 import { PickerToolbar } from "./PickerToolbar"
 import { ProgressBar } from "./ProgressBar"
 import { SegmentedControl } from "./SegmentedControl"
@@ -197,8 +202,12 @@ export function ListingPicker({
   const [stopping, setStopping] = useState(false)
   const [loadError, setLoadError] = useState<ErrorDescription | null>(null)
   const { data: presets } = usePresets()
+  const { data: packages } = usePackages()
   const rulePresets = useRulePresets(items.map((item) => item.video))
   const [chosenId, setChosenId] = useState<string | null>(null)
+  const [chosenPackageId, setChosenPackageId] = useState<number | null>(null)
+  const [creatingPackage, setCreatingPackage] = useState(false)
+  const selectedPackage = chosenPackageId !== null ? (packageMap(packages).get(chosenPackageId) ?? null) : null
   // What Download is queueing: all that's ticked (card then closes), a page (Download and Load More), or Skip All.
   const [adding, setAdding] = useState<"all" | "page" | "skip" | null>(null)
   const isAdding = adding !== null
@@ -417,7 +426,7 @@ export function ListingPicker({
     setAdding(thenLoadMore ? "page" : "all")
     setError(null)
     try {
-      await addManyToQueue(picks, sourceOf(shownListing))
+      await addManyToQueue(picks, sourceOf(shownListing), chosenPackageId)
     } catch (caught) {
       setError(describeDownloadError(caught))
       setAdding(null)
@@ -526,6 +535,14 @@ export function ListingPicker({
         <IconButton label={strings.preview.close} icon={X} onClick={onClose} />
       </div>
       {refreshing && <RefreshProgressBanner progress={refreshProgress} kind={shownListing.kind} />}
+      {creatingPackage && (
+        <PackageDialog
+          mode="create"
+          initialBaseFolder={presets?.defaultFolder ?? ""}
+          onCreated={(created) => setChosenPackageId(created.id)}
+          onClose={() => setCreatingPackage(false)}
+        />
+      )}
       {items.length === 0 ? (
         <p className="text-fg-secondary">{strings.picker.empty}</p>
       ) : (
@@ -634,6 +651,29 @@ export function ListingPicker({
                 >
                   {strings.watched.watch}
                 </Button>
+                <div className="flex items-center gap-0.5">
+                  <MenuButton
+                    label={selectedPackage ? strings.packages.selectedPackage(selectedPackage.name) : strings.packages.noneSelected}
+                    icon={PackageIcon}
+                    variant="secondary"
+                    showLabel
+                    disabled={isAdding || refreshing}
+                    items={packageChoiceItems({
+                      packages,
+                      currentPackageId: chosenPackageId,
+                      onSelectPackage: (id) => setChosenPackageId(id),
+                      onNewPackage: () => setCreatingPackage(true),
+                    })}
+                  />
+                  {selectedPackage && (
+                    <IconButton
+                      label={strings.packages.clearSelection}
+                      icon={Undo2}
+                      disabled={isAdding || refreshing}
+                      onClick={() => setChosenPackageId(null)}
+                    />
+                  )}
+                </div>
                 {hasVideos && (
                   <label
                     className="flex items-center gap-2 text-fg-secondary"
