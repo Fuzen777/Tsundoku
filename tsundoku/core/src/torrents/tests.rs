@@ -5057,3 +5057,167 @@ fn files_missing_can_be_restarted_and_isnt_moved() {
     test.torrents.restart(id).unwrap();
     assert_eq!(test.state_of(id), TorrentState::Downloading);
 }
+
+#[test]
+fn bulk_set_rules_and_folders_update_eligible_and_skip_ineligible() {
+    let test = Test::new();
+    let folder = test.download_here();
+    let target = test.folder.path().join("bulk_rule");
+    let custom = test.folder.path().join("bulk_custom");
+    test.settings
+        .update(|settings| {
+            settings.rules.list.push(FolderRule {
+                id: "torrent-rule".to_owned(),
+                name: "Torrents Target".to_owned(),
+                manual: true,
+                folder: target.display().to_string(),
+                ..the_folder_rule()
+            });
+        })
+        .unwrap();
+
+    // Unstarted ready torrent
+    let ready_id = test.ready(UBUNTU);
+    // Started stopped torrent with files on disk (relocates when folder/rule changes)
+    let stopped_id = test.ready(&hash(2));
+    test.torrents.start(stopped_id).unwrap();
+    test.torrents.stop(stopped_id).unwrap();
+    std::fs::create_dir_all(folder.join("Holiday")).unwrap();
+    std::fs::write(folder.join("Holiday").join("notes.txt"), b"notes").unwrap();
+    // Missing files torrent (ineligible for placement change)
+    test.dont_seed();
+    let (missing_id, _) = test.finished_holiday(&hash(3));
+    std::fs::remove_dir_all(folder.join("Holiday")).unwrap();
+    test.torrents.look_for_missing_files();
+    assert_eq!(test.state_of(missing_id), TorrentState::FilesMissing);
+    // Restore stopped torrent's file on disk for the relocation check
+    std::fs::create_dir_all(folder.join("Holiday")).unwrap();
+    std::fs::write(folder.join("Holiday").join("notes.txt"), b"notes").unwrap();
+    // Not a torrent file (ineligible for placement change)
+    test.torrents
+        .add_file("bad.torrent", b"not bencode")
+        .unwrap();
+    let bad_id = test
+        .torrents
+        .list()
+        .into_iter()
+        .find(|torrent| torrent.name.as_deref() == Some("bad.torrent"))
+        .unwrap()
+        .id;
+
+    let ids = [ready_id, ready_id, stopped_id, missing_id, bad_id, 999_999];
+    let rule_count = test
+        .torrents
+        .set_rules(&ids, Some("torrent-rule".to_owned()))
+        .unwrap();
+    assert_eq!(rule_count, 2, "only ready + stopped updated");
+    assert_eq!(
+        test.torrent(ready_id).rule_id.as_deref(),
+        Some("torrent-rule")
+    );
+    let moved_by_rule = test.wait_for_state(stopped_id, TorrentState::Stopped);
+    assert_eq!(moved_by_rule.rule_id.as_deref(), Some("torrent-rule"));
+    assert_eq!(
+        moved_by_rule.download_folder.as_deref(),
+        Some(target.display().to_string().as_str())
+    );
+    assert_eq!(test.torrent(missing_id).rule_id, None);
+    assert_eq!(test.torrent(bad_id).rule_id, None);
+
+    let folder_count = test
+        .torrents
+        .set_folders(&ids, Some(custom.display().to_string()))
+        .unwrap();
+    assert_eq!(folder_count, 2);
+    assert_eq!(
+        test.torrent(ready_id).folder.as_deref(),
+        Some(custom.display().to_string().as_str())
+    );
+    let moved_by_folder = test.wait_for_state(stopped_id, TorrentState::Stopped);
+    assert_eq!(
+        moved_by_folder.folder.as_deref(),
+        Some(custom.display().to_string().as_str())
+    );
+    assert_eq!(
+        moved_by_folder.download_folder.as_deref(),
+        Some(custom.display().to_string().as_str())
+    );
+    assert!(custom.join("Holiday").join("notes.txt").exists());
+}
+
+#[test]
+fn bulk_lifecycle_methods_transition_only_eligible_torrents() {
+    let test = Test::new();
+    let _folder = test.download_here();
+    let a = test.ready(&hash(10));
+    let b = test.ready(&hash(11));
+    let unpicked = test.ready(&hash(12));
+    test.torrents.set_shared_files(unpicked, &[]).unwrap();
+    // Waiting magnet read
+    test.engine.hold(&hash(13));
+    test.torrents.add_magnets(&[magnet(&hash(13))]).unwrap();
+    let reading = test
+        .torrents
+        .list()
+        .into_iter()
+        .find(|torrent| torrent.info_hash.as_deref() == Some(hash(13).as_str()))
+        .unwrap()
+        .id;
+
+    // start_many starts ready + marks reading start_when_read, skips unpicked
+    assert_eq!(
+        test.torrents
+            .start_many(&[a, b, unpicked, reading, a])
+            .unwrap(),
+        3
+    );
+    assert_eq!(test.state_of(a), TorrentState::Downloading);
+    assert_eq!(test.state_of(b), TorrentState::Downloading);
+    assert_eq!(test.state_of(unpicked), TorrentState::Ready);
+    assert!(test.torrent(reading).start_when_read);
+
+    // stop_many pauses both downloading torrents, skips others
+    assert_eq!(test.torrents.stop_many(&[a, b, unpicked]).unwrap(), 2);
+    assert_eq!(test.state_of(a), TorrentState::Stopped);
+    assert_eq!(test.state_of(b), TorrentState::Stopped);
+
+    // resume_many resumes stopped torrents only
+    assert_eq!(test.torrents.resume_many(&[a, b, unpicked]).unwrap(), 2);
+    assert_eq!(test.state_of(a), TorrentState::Downloading);
+    assert_eq!(test.state_of(b), TorrentState::Downloading);
+
+    // Seeding stop_seeding_many and resume_seeding_many
+    test.set_seeding(SeedUntil::Stopped, 100, 1);
+    let s1 = test.complete(&hash(20), Instant::now());
+    let s2 = test.complete(&hash(21), Instant::now());
+    assert_eq!(test.state_of(s1), TorrentState::Seeding);
+    assert_eq!(test.state_of(s2), TorrentState::Seeding);
+
+    assert_eq!(test.torrents.stop_seeding_many(&[s1, s2, a]).unwrap(), 2);
+    assert_eq!(test.state_of(s1), TorrentState::Finished);
+    assert_eq!(test.state_of(s2), TorrentState::Finished);
+    assert_eq!(test.torrents.resume_seeding_many(&[s1, s2, a]).unwrap(), 2);
+    assert_eq!(test.state_of(s1), TorrentState::Seeding);
+    assert_eq!(test.state_of(s2), TorrentState::Seeding);
+
+    // try_again_many retries failed magnets while skipping healthy ones
+    test.engine.answer(&hash(22), Err(no_peers()));
+    test.torrents.add_magnets(&[magnet(&hash(22))]).unwrap();
+    wait_until("failed read", || {
+        test.torrents.list().into_iter().any(|torrent| {
+            torrent.info_hash.as_deref() == Some(hash(22).as_str())
+                && torrent.state == TorrentState::NeedsAttention
+        })
+    });
+    let failed_id = test
+        .torrents
+        .list()
+        .into_iter()
+        .find(|torrent| torrent.info_hash.as_deref() == Some(hash(22).as_str()))
+        .unwrap()
+        .id;
+    test.engine.hold(&hash(22));
+    assert_eq!(test.torrents.try_again_many(&[failed_id, a]).unwrap(), 1);
+    assert_eq!(test.state_of(failed_id), TorrentState::GettingFileList);
+    test.engine.release(&hash(22));
+}

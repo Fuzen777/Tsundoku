@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react"
 import {
   CircleStop,
   ClipboardCopy,
@@ -15,6 +15,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Search,
   Trash2,
   type LucideIcon,
 } from "lucide-react"
@@ -25,14 +26,22 @@ import {
   removeTorrents,
   restoreRemovedTorrents,
   resumeSeeding,
+  resumeSeedingTorrents,
   resumeTorrent,
+  resumeTorrents,
   restartTorrent,
   setTorrentFolder,
+  setTorrentFolders,
   setTorrentRule,
+  setTorrentRules,
   startTorrent,
+  startTorrents,
   stopSeeding,
+  stopSeedingTorrents,
   stopTorrent,
+  stopTorrents,
   tryTorrentAgain,
+  tryTorrentsAgain,
 } from "../api"
 import type { Torrent } from "../bindings/Torrent"
 import type { TorrentLayout } from "../bindings/TorrentLayout"
@@ -40,17 +49,20 @@ import type { ButtonVariant } from "../components/Button"
 import { Card } from "../components/Card"
 import { ContextMenu } from "../components/ContextMenu"
 import { Button } from "../components/Button"
-import { chaptersOf, groupSortedNested, sortedBy } from "../arrange"
+import { chaptersOf, groupSortedNested, sortedBy, type ItemGroup } from "../arrange"
 import { useFilterChapters } from "../chapters"
-import { ArrangeControls, GroupedList } from "../components/ArrangedList"
+import { ArrangeControls, GroupedList, type HeadingAction } from "../components/ArrangedList"
 import { DetailsDock } from "../components/DetailsDock"
 import { DestinationLine, PickedRuleWarning } from "../components/DestinationLine"
 import { EmptyState } from "../components/EmptyState"
+import { TextInput } from "../components/Field"
 import { IconButton } from "../components/IconButton"
+import { MarqueeOverlay } from "../components/MarqueeOverlay"
 import { Menu, type MenuItem } from "../components/Menu"
 import { MenuButton } from "../components/MenuButton"
 import { Page } from "../components/Page"
 import { StatusMessage } from "../components/StatusMessage"
+import { TorrentBatchPanel } from "../components/TorrentBatchPanel"
 import { TorrentDetailsPanel } from "../components/TorrentDetailsPanel"
 import { TorrentFilesPicker } from "../components/TorrentFilesPicker"
 import {
@@ -73,11 +85,21 @@ import { classes } from "../components/styles"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, describeTorrentError, type ErrorDescription } from "../errors"
 import { formatDay, joinDetails } from "../format"
+import { useFoldedGroups } from "../foldedGroups"
 import { useNowEverySecond } from "../holds"
+import { useMarqueeSelection } from "../marqueeSelection"
 import { useAppActions } from "../navigation"
-import { useAddingOptions, useRuleGroupOf, useTorrentArrangement, useTorrents } from "../queries"
+import {
+  useAddingOptions,
+  useFolderRules,
+  useRuleGroupOf,
+  useRuleLabel,
+  useTorrentArrangement,
+  useTorrents,
+} from "../queries"
 import { useTorrentProgress, useTorrentsComputed } from "../queueEvents"
 import { onAControl } from "../queueItems"
+import { useDeleteKey } from "../shortcuts"
 import { strings } from "../strings"
 import {
   TORRENT_FILTERS,
@@ -100,11 +122,14 @@ import {
   torrentTitle,
   type TorrentFilter,
 } from "../torrents"
+import { matchesTorrentSearch, torrentBatchActions } from "../torrentBatch"
 import { useTorrentCopies } from "../torrentCopies"
 import { useTorrentMoves } from "../torrentMoves"
 import { TORRENT_GROUPS, TORRENT_SORTS, torrentGroup, torrentSortKey, torrentStatusGroup } from "../torrentList"
+import { confirmTargetForIds, useTwoStepConfirm } from "../twoStepConfirm"
 import { useOfferUndo } from "../undo"
 import { useContextMenu } from "../useContextMenu"
+import { useDebouncedValue } from "../useDebouncedValue"
 
 /** The ways to add a torrent the empty view offers: a magnet link pasted, or copied while the watcher is on. */
 const TORRENT_WAYS: readonly WayToAdd[] = ["paste", "watch"]
@@ -131,42 +156,56 @@ let keptFilter: TorrentFilter = "all"
 export function TorrentsView() {
   const { showRules } = useAppActions()
   const { data: torrents = [] } = useTorrents()
+  const { data: rules } = useFolderRules()
+  const ruleLabel = useRuleLabel()
+  const remove = useRemoveTorrents()
   const [filter, setFilter] = useState<TorrentFilter>(keptFilter)
   useEffect(() => {
     keptFilter = filter
   }, [filter])
+  const [search, setSearch] = useState("")
+  const debouncedSearch = useDebouncedValue(search, 150)
   const [detailsId, setDetailsId] = useState<number | null>(null)
   // The torrent whose files the picker shows.
   const [filesOf, setFilesOf] = useState<number | null>(null)
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [batchError, setBatchError] = useState<ErrorDescription | null>(null)
   const { data: addingOptions } = useAddingOptions()
   const { arrangement, ready, change: changeArrangement, error: arrangeError } = useTorrentArrangement()
   const { group, byStatus, sort, descending, layout } = arrangement
   const ruleGroupOf = useRuleGroupOf(group === "rule")
   const scrollRef = useRef<HTMLDivElement>(null)
-  const counted = useTorrentsComputed((progressOf) => JSON.stringify(filterCounts(torrents, progressOf)))
+  const searchedTorrents = useMemo(
+    () => torrents.filter((torrent) => matchesTorrentSearch(torrent, debouncedSearch)),
+    [torrents, debouncedSearch],
+  )
+  const counted = useTorrentsComputed((progressOf) => JSON.stringify(filterCounts(searchedTorrents, progressOf)))
   const counts = JSON.parse(counted) as Record<TorrentFilter, number>
-  // The torrents the filter shows, in the sort's order, worked out again as their progress comes: the view draws again
-  // only when that order changes.
+  // The torrents the filter and search show, in the sort's order, worked out again as their progress comes: the view
+  // draws again only when that order changes.
   const ordered = useTorrentsComputed((progressOf) =>
     sortedBy(
-      torrents.filter((torrent) => fitsFilter(torrent, progressOf(torrent), filter)),
+      searchedTorrents.filter((torrent) => fitsFilter(torrent, progressOf(torrent), filter)),
       descending,
       (torrent) => torrentSortKey(torrent, progressOf(torrent), sort),
     )
       .map((torrent) => torrent.id)
       .join(","),
   )
-  const byId = new Map(torrents.map((torrent) => [torrent.id, torrent]))
-  const shown = ordered
-    .split(",")
-    .filter(Boolean)
-    .flatMap((id) => byId.get(Number(id)) ?? [])
+  const shown = useMemo(() => {
+    const map = new Map(searchedTorrents.map((torrent) => [torrent.id, torrent]))
+    return ordered
+      .split(",")
+      .filter(Boolean)
+      .flatMap((id) => map.get(Number(id)) ?? [])
+  }, [searchedTorrents, ordered])
   const grouped = group !== "none" || byStatus
   const groups = groupSortedNested(
     shown,
     byStatus ? torrentStatusGroup : null,
     group === "none" ? null : (torrent) => torrentGroup(torrent, group, ruleGroupOf, byStatus),
   )
+  const folds = useFoldedGroups("torrents")
   const { markShown } = useFilterChapters({
     view: "torrents",
     filters: TORRENT_FILTERS.map((id) => ({ id, title: strings.torrents.filters[id], count: counts[id] })),
@@ -178,20 +217,187 @@ export function TorrentsView() {
     // The top-level groups: the sidebar holds two levels, the filters and these.
     groups: grouped ? chaptersOf(groups).map((chapter) => ({ ...chapter, subchapters: undefined })) : undefined,
   })
+
+  // Changing search or filter drops hidden torrents from the active selection so off-screen items aren't acted on.
+  const filterKey = `${filter}\0${debouncedSearch.trim().toLowerCase()}`
+  const [ticked, setTicked] = useState<{ filterKey: string; ids: ReadonlySet<number> }>({
+    filterKey,
+    ids: new Set(),
+  })
+  const selection = useMemo(() => {
+    const visible = new Set(shown.map((torrent) => torrent.id))
+    const kept = new Set<number>()
+    for (const id of ticked.ids) {
+      if (visible.has(id)) kept.add(id)
+    }
+    return kept
+  }, [ticked.ids, shown])
+  if (ticked.filterKey !== filterKey) {
+    setTicked({ filterKey, ids: selection })
+  }
+  const selected = shown.filter((torrent) => selection.has(torrent.id))
+  const selectedIds = selected.map((torrent) => torrent.id)
+  const allSelected = shown.length > 0 && selected.length === shown.length
+  const someSelected = selected.length > 0 && selected.length < shown.length
+  const selectAllRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = someSelected
+  }, [someSelected])
+
+  const setSelection = (update: (current: ReadonlySet<number>) => ReadonlySet<number>) =>
+    setTicked((current) => ({ filterKey, ids: update(current.filterKey === filterKey ? current.ids : new Set()) }))
+
+  const selectAllOf = (groupTorrents: readonly Torrent[], on: boolean) =>
+    setSelection((current) => {
+      const next = new Set(current)
+      for (const torrent of groupTorrents) {
+        if (on) next.add(torrent.id)
+        else next.delete(torrent.id)
+      }
+      return next
+    })
+
+  const orderedKeys = groups.flatMap((entry) => {
+    const collect = (node: ItemGroup<Torrent>, prefix: string): string[] => {
+      const path = `${prefix}/${node.key}`
+      if (grouped && folds.isFolded(path)) return []
+      return node.subgroups
+        ? node.subgroups.flatMap((sub) => collect(sub, path))
+        : node.items.map((torrent) => String(torrent.id))
+    }
+    return collect(entry, "")
+  })
+
+  const { bindContainer, bindOverlay, handleToggle } = useMarqueeSelection({
+    enabled: shown.length > 0,
+    scrollRef,
+    orderedKeys,
+    isSelected: (key) => selection.has(Number(key)),
+    onCommit: (keys, on) =>
+      setSelection((current) => {
+        const next = new Set(current)
+        for (const key of keys) {
+          const id = Number(key)
+          if (on) next.add(id)
+          else next.delete(id)
+        }
+        return next
+      }),
+  })
+
+  async function runBatch(action: () => Promise<unknown>) {
+    setBatchBusy(true)
+    setBatchError(null)
+    try {
+      await action()
+    } catch (caught) {
+      setBatchError(describeDownloadError(caught))
+    } finally {
+      setBatchBusy(false)
+    }
+  }
+
+  async function removeKeepingFiles(ids: number[]) {
+    if (ids.length === 0) return
+    await remove(ids)
+  }
+
+  async function removeWithFiles(targets: readonly Torrent[]) {
+    if (targets.length === 0) return
+    const started = targets.filter(hasStarted)
+    if (started.length === 0) return
+    const confirmed =
+      targets.length === 1
+        ? await confirmWithUser({
+            title: strings.torrents.removeWithFilesTitle,
+            message: strings.torrents.removeWithFilesMessage(
+              torrentTitle(targets[0]),
+              targets[0].downloadFolder ?? "",
+            ),
+            confirmLabel: strings.torrents.deleteFiles,
+            cancelLabel: strings.dialogs.cancel,
+          })
+        : await confirmWithUser({
+            title: strings.torrents.removeManyWithFilesTitle(targets.length),
+            message: strings.torrents.removeManyWithFilesMessage(targets.length, started.length),
+            confirmLabel: strings.torrents.deleteFiles,
+            cancelLabel: strings.dialogs.cancel,
+          })
+    if (confirmed) await removeTorrents(targets.map((torrent) => torrent.id), true)
+  }
+
+  const batchMenuFor = (batchTorrents: readonly Torrent[]): HeadingAction[] =>
+    torrentBatchActions({
+      torrents: batchTorrents,
+      rules,
+      ruleLabel,
+      disabled: batchBusy,
+      onStart: (ids) => void runBatch(() => startTorrents(ids)),
+      onPause: (ids) => void runBatch(() => stopTorrents(ids)),
+      onResume: (ids) => void runBatch(() => resumeTorrents(ids)),
+      onStopSeeding: (ids) => void runBatch(() => stopSeedingTorrents(ids)),
+      onResumeSeeding: (ids) => void runBatch(() => resumeSeedingTorrents(ids)),
+      onTryAgain: (ids) => void runBatch(() => tryTorrentsAgain(ids)),
+      onChooseRule: (ids, ruleId) => void runBatch(() => setTorrentRules(ids, ruleId)),
+      onChooseFolder: (ids, defaultPath) => {
+        void (async () => {
+          try {
+            const folder = await pickFolder(strings.torrents.batch.chooseFolderTitle(ids.length), defaultPath)
+            if (folder) await runBatch(() => setTorrentFolders(ids, folder))
+          } catch (caught) {
+            setBatchError(describeDownloadError(caught))
+          }
+        })()
+      },
+      onResetFolder: (ids) => void runBatch(() => setTorrentFolders(ids, null)),
+      onRemoveKeepingFiles: (ids) => void runBatch(() => removeKeepingFiles(ids)),
+      onRemoveWithFiles: (targets) => void runBatch(() => removeWithFiles(targets)),
+    })
+
+  const removeSelectedRef = useRef<HTMLButtonElement>(null)
+  const removeSelectedConfirm = useTwoStepConfirm({
+    targetKey: confirmTargetForIds(selectedIds),
+    enabled: selected.length > 0 && !batchBusy,
+    containerRef: removeSelectedRef,
+  })
+  const triggerRemoveSelected = () =>
+    removeSelectedConfirm.trigger(() => void runBatch(() => removeKeepingFiles(selectedIds)))
+  useDeleteKey(selected.length > 0 && !batchBusy ? triggerRemoveSelected : null)
+  const confirmRemoveSelectedLabel = strings.torrents.confirmRemove(selected.length)
+
   // Gone from the list, its details close, and so does its files picker.
   const detailed = torrents.find((torrent) => torrent.id === detailsId) ?? null
   const filesShown = torrents.find((torrent) => torrent.id === filesOf) ?? null
   const toggleDetails = (id: number) => setDetailsId((current) => (current === id ? null : id))
+  const hasSearchQuery = debouncedSearch.trim() !== ""
+
   return (
     <Page
       title={strings.nav.torrents}
       scrollRef={scrollRef}
       onScroll={markShown}
       actions={
-        <Button size="sm" variant="ghost" onClick={() => showRules("torrents")}>
-          <FolderTree size={14} aria-hidden />
-          {strings.torrents.torrentRules}
-        </Button>
+        <>
+          {selected.length > 0 && (
+            <Button
+              ref={removeSelectedRef}
+              size="sm"
+              variant={removeSelectedConfirm.armed ? "dangerTint" : "ghost"}
+              disabled={batchBusy}
+              data-tooltip={
+                removeSelectedConfirm.armed ? confirmRemoveSelectedLabel : strings.torrents.removeSelected
+              }
+              data-tooltip-keys={strings.shortcuts.delete}
+              onClick={triggerRemoveSelected}
+            >
+              {removeSelectedConfirm.armed ? confirmRemoveSelectedLabel : strings.torrents.removeSelected}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => showRules("torrents")}>
+            <FolderTree size={14} aria-hidden />
+            {strings.torrents.torrentRules}
+          </Button>
+        </>
       }
       top={
         filesShown && (
@@ -223,7 +429,37 @@ export function TorrentsView() {
       ) : (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <p className="text-fg-secondary">{strings.torrents.count(shown.length)}</p>
+            <label className="flex items-center gap-2 text-fg-secondary">
+              <input
+                ref={selectAllRef}
+                type="checkbox"
+                className="size-4 accent-accent"
+                aria-label={strings.torrents.selectAll}
+                data-tooltip={strings.torrents.selectAll}
+                checked={allSelected}
+                disabled={shown.length === 0}
+                onChange={(event) => selectAllOf(shown, event.target.checked)}
+              />
+              <span className="tabular-nums">
+                {strings.torrents.count(shown.length)}
+                {selected.length > 0 && strings.separator + strings.torrents.selectedCount(selected.length)}
+              </span>
+            </label>
+            <div className="relative min-w-48 flex-1 sm:max-w-xs">
+              <Search
+                size={14}
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-muted"
+              />
+              <TextInput
+                type="search"
+                aria-label={strings.torrents.searchPlaceholder}
+                placeholder={strings.torrents.searchPlaceholder}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                className="w-full pl-8"
+              />
+            </div>
             <ArrangeControls
               arrangement={arrangement}
               groups={TORRENT_GROUPS}
@@ -233,39 +469,70 @@ export function TorrentsView() {
             />
           </div>
           {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
+          {batchError && <StatusMessage tone="danger" {...batchError} />}
           {shown.length === 0 ? (
-            <p className="text-sm text-fg-muted">{strings.torrents.noneInFilter}</p>
+            <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
+              <p>{hasSearchQuery ? strings.torrents.noneInSearch : strings.torrents.noneInFilter}</p>
+              {hasSearchQuery && (
+                <Button size="sm" variant="ghost" onClick={() => setSearch("")}>
+                  {strings.torrents.clearSearch}
+                </Button>
+              )}
+            </div>
           ) : (
             // Padded so the ring of the row whose details show isn't cut off at the top. Compact's columns leave some out
             // where the list is narrow (a container query on it), and its header names them.
-            <div className="flex flex-col gap-1.5 pt-0.5 @container">
-              {layout === "compact" && <TorrentColumnsHeader />}
-              <GroupedList
-                view="torrents"
-                groups={groups}
-                grouped={grouped}
-                keyOf={(torrent) => torrent.id}
-                renderItem={(torrent) => (
-                  <TorrentRow
-                    torrent={torrent}
-                    layout={layout}
-                    detailsShown={torrent.id === detailsId}
-                    onToggleDetails={() => toggleDetails(torrent.id)}
-                    onShowFiles={() => setFilesOf(torrent.id)}
-                  />
-                )}
-              />
-            </div>
+            <>
+              <div ref={bindContainer} className="flex flex-col gap-1.5 pt-0.5 @container">
+                {layout === "compact" && <TorrentColumnsHeader />}
+                <GroupedList
+                  view="torrents"
+                  groups={groups}
+                  grouped={grouped}
+                  keyOf={(torrent) => torrent.id}
+                  folds={folds}
+                  selection={{ isSelected: (torrent) => selection.has(torrent.id), onSelect: selectAllOf }}
+                  groupActions={(groupItems) => batchMenuFor(groupItems.items)}
+                  renderItem={(torrent) => (
+                    <TorrentRow
+                      torrent={torrent}
+                      layout={layout}
+                      selected={selection.has(torrent.id)}
+                      selectedCount={selected.length}
+                      batchMenuItems={
+                        selection.has(torrent.id) && selected.length >= 2 ? batchMenuFor(selected) : null
+                      }
+                      detailsShown={torrent.id === detailsId}
+                      onSelect={(checked) => handleToggle(String(torrent.id), checked)}
+                      onToggleDetails={() => toggleDetails(torrent.id)}
+                      onShowFiles={() => setFilesOf(torrent.id)}
+                      onRemoveWithFiles={() => void removeWithFiles([torrent])}
+                    />
+                  )}
+                />
+              </div>
+              <MarqueeOverlay boxRef={bindOverlay} />
+            </>
           )}
         </div>
       )}
       <DetailsDock>
-        {detailed && (
+        {detailed ? (
           <TorrentDetailsPanel
             torrent={detailed}
             onShowFiles={() => setFilesOf(detailed.id)}
             onHide={() => setDetailsId(null)}
           />
+        ) : (
+          selected.length >= 2 && (
+            <TorrentBatchPanel
+              selected={selected}
+              busy={batchBusy}
+              onRemoveKeepingFiles={(ids) => runBatch(() => removeKeepingFiles(ids))}
+              onRemoveWithFiles={(targets) => runBatch(() => removeWithFiles(targets))}
+              onClearSelection={() => setSelection(() => new Set())}
+            />
+          )
         )}
       </DetailsDock>
     </Page>
@@ -276,12 +543,18 @@ interface TorrentRowProps {
   torrent: Torrent
   /** How it shows: Slots, Rings or Compact. */
   layout: TorrentLayout
+  selected: boolean
+  selectedCount: number
+  /** Multi-select menu when right-clicking any selected row while 2+ torrents are selected. */
+  batchMenuItems: readonly HeadingAction[] | null
   /** Whether the details panel shows it: its row is ringed. */
   detailsShown: boolean
+  onSelect: (selected: boolean) => void
   /** Shows its details in the panel, or hides them. */
   onToggleDetails: () => void
   /** Pick Files, or Show Files once it started: opens the files picker on it. */
   onShowFiles: () => void
+  onRemoveWithFiles: () => void
 }
 
 /** One of a torrent's actions: in its right-click menu, and on its row as an icon button, in More Actions, or in the
@@ -303,7 +576,18 @@ interface RowAction extends MenuItem {
  * how far it is as a pill and what needs saying under it. In each, its bar runs along the card's bottom edge
  * (`TorrentEdgeBar`): its pieces while it downloads, else how far it's checked or moved (not in Rings, whose ring says
  * it). */
-function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFiles }: TorrentRowProps) {
+function TorrentRow({
+  torrent,
+  layout,
+  selected,
+  selectedCount,
+  batchMenuItems,
+  detailsShown,
+  onSelect,
+  onToggleDetails,
+  onShowFiles,
+  onRemoveWithFiles,
+}: TorrentRowProps) {
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
   const copies = useTorrentCopies(torrent)
   const menu = useContextMenu()
@@ -323,15 +607,6 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
   const act = (action: () => Promise<unknown>) => {
     setActionError(null)
     action().catch((error: unknown) => setActionError(describeDownloadError(error)))
-  }
-  const removeWithFiles = async () => {
-    const confirmed = await confirmWithUser({
-      title: strings.torrents.removeWithFilesTitle,
-      message: strings.torrents.removeWithFilesMessage(title, torrent.downloadFolder ?? ""),
-      confirmLabel: strings.torrents.deleteFiles,
-      cancelLabel: strings.dialogs.cancel,
-    })
-    if (confirmed) await removeTorrents([torrent.id], true)
   }
   const restart = async () => {
     const confirmed = await confirmWithUser({
@@ -465,7 +740,7 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
             icon: Trash2,
             on: "more" as const,
             danger: true,
-            onSelect: () => act(removeWithFiles),
+            onSelect: onRemoveWithFiles,
           },
         ]
       : []),
@@ -511,6 +786,7 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
             onChoose={(folder) => act(() => setTorrentFolder(torrent.id, folder))}
             chosenRuleId={torrent.ruleId}
             onChooseRule={(ruleId) => act(() => setTorrentRule(torrent.id, ruleId))}
+            prioritizeTorrents
           />
           <PickedRuleWarning destination={destination} />
         </>
@@ -534,13 +810,15 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
   )
   const contextMenu = menu.at && (
     <ContextMenu
-      label={strings.tiles.menu(title)}
-      items={[
-        ...actions,
-        ...moves.menuItems,
-        ...(copies.length > 0 ? [{ label: strings.torrents.copy.label, icon: ClipboardCopy, items: copies }] : []),
-        ...removals,
-      ]}
+      label={batchMenuItems ? strings.torrents.batch.menu(selectedCount) : strings.tiles.menu(title)}
+      items={
+        batchMenuItems ?? [
+          ...actions,
+          ...moves.menuItems,
+          ...(copies.length > 0 ? [{ label: strings.torrents.copy.label, icon: ClipboardCopy, items: copies }] : []),
+          ...removals,
+        ]
+      }
       at={menu.at}
       onClose={menu.close}
     />
@@ -553,10 +831,24 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
     onKeyDown: menu.openFromKey,
   }
   const ringed = detailsShown && "ring-2 ring-accent"
+  const selectCheckbox = (
+    <input
+      type="checkbox"
+      className="size-4 shrink-0 accent-accent"
+      aria-label={strings.torrents.select(title)}
+      checked={selected}
+      onChange={(event) => onSelect(event.target.checked)}
+    />
+  )
 
   if (layout === "compact") {
     return (
-      <Card className={classes(TORRENT_COLUMNS, "relative py-1 pr-3 pl-4", ringed)} {...cardEvents}>
+      <Card
+        data-select-key={String(torrent.id)}
+        className={classes(TORRENT_COLUMNS, "relative py-1 pr-3 pl-4", ringed)}
+        {...cardEvents}
+      >
+        {selectCheckbox}
         <TorrentHealthDot torrent={torrent} progress={progress} />
         <TorrentKindIcon torrent={torrent} />
         {started ? <TorrentProgressPill torrent={torrent} progress={progress} /> : <span />}
@@ -564,17 +856,22 @@ function TorrentRow({ torrent, layout, detailsShown, onToggleDetails, onShowFile
         {started ? (
           <TorrentColumnCells torrent={torrent} progress={progress} />
         ) : (
-          <div className="col-[5/-2] min-w-0">{lead}</div>
+          <div className="col-[6/-2] min-w-0">{lead}</div>
         )}
         {buttons}
-        {hasMessages && <div className="col-[4/-1] flex flex-col gap-1.5 pb-2">{messages}</div>}
+        {hasMessages && <div className="col-[5/-1] flex flex-col gap-1.5 pb-2">{messages}</div>}
         <TorrentEdgeBar torrent={torrent} progress={progress} />
         {contextMenu}
       </Card>
     )
   }
   return (
-    <Card className={classes("relative flex items-start gap-3 p-3", ringed)} {...cardEvents}>
+    <Card
+      data-select-key={String(torrent.id)}
+      className={classes("relative flex items-start gap-3 p-3", ringed)}
+      {...cardEvents}
+    >
+      <div className="flex h-10 shrink-0 items-center">{selectCheckbox}</div>
       {layout === "rings" ? (
         <TorrentRing torrent={torrent} progress={progress} />
       ) : (

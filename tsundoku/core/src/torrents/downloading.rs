@@ -418,19 +418,55 @@ impl Torrents {
     /// starts once its turn comes and its drive has room. A torrent of several files needs one picked. It downloads into
     /// a folder apart until complete when Settings → Torrents says (`moving`), its files moving into that folder then.
     pub fn start(&self, id: i64) -> Result<(), DownloadError> {
+        self.start_one(id, true)
+    }
+
+    /// Starts every startable torrent in `ids`, skipping entries in another state or with nothing picked.
+    pub fn start_many(&self, ids: &[i64]) -> Result<usize, DownloadError> {
+        let mut updated = 0usize;
+        for id in super::unique_ids(ids) {
+            match self.start_one(id, false) {
+                Ok(()) => updated += 1,
+                Err(
+                    DownloadError::WrongState
+                    | DownloadError::NotFound
+                    | DownloadError::NothingPicked,
+                ) => {}
+                Err(error) => {
+                    if updated > 0 {
+                        self.schedule();
+                        self.notify();
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        if updated > 0 {
+            self.schedule();
+            self.notify();
+        }
+        Ok(updated)
+    }
+
+    fn start_one(&self, id: i64, finish: bool) -> Result<(), DownloadError> {
         {
             let mut state = lock(&self.state);
             let entry = find(&mut state.entries, id)?;
             // Pressed while its file list is read: it starts once read.
             if entry.state == TorrentState::GettingFileList {
+                if entry.start_when_read {
+                    return Err(DownloadError::WrongState);
+                }
                 entry.start_when_read = true;
                 self.store.update(entry)?;
                 debug_log::write(
                     Area::Torrents,
                     format_args!("#{id} {} to start once read", shown_name(entry)),
                 );
-                drop(state);
-                self.notify();
+                if finish {
+                    drop(state);
+                    self.notify();
+                }
                 return Ok(());
             }
             if entry.state != TorrentState::Ready {
@@ -459,8 +495,10 @@ impl Torrents {
             entry.problem = None;
             self.store.update(entry)?;
         }
-        self.schedule();
-        self.notify();
+        if finish {
+            self.schedule();
+            self.notify();
+        }
         Ok(())
     }
 
@@ -618,6 +656,41 @@ impl Torrents {
     /// frees its turn. Returns once its resume data is kept.
     pub fn stop(&self, id: i64) -> Result<(), DownloadError> {
         self.halt(id, Halt::Stop)
+    }
+
+    /// Stops every waiting or running torrent in `ids`, keeping resume data and notifying once at the end.
+    pub fn stop_many(&self, ids: &[i64]) -> Result<usize, DownloadError> {
+        let mut updated = 0usize;
+        let mut running_ids = Vec::new();
+        for id in super::unique_ids(ids) {
+            match self.halt_one(id, Halt::Stop, false) {
+                Ok(running) => {
+                    updated += 1;
+                    if running {
+                        running_ids.push(id);
+                    }
+                }
+                Err(DownloadError::WrongState | DownloadError::NotFound) => {}
+                Err(error) => {
+                    if !running_ids.is_empty() {
+                        self.keep_resume_data(&running_ids, false);
+                    }
+                    if updated > 0 {
+                        self.schedule();
+                        self.notify();
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        if !running_ids.is_empty() {
+            self.keep_resume_data(&running_ids, false);
+        }
+        if updated > 0 {
+            self.schedule();
+            self.notify();
+        }
+        Ok(updated)
     }
 
     /// Pauses or resumes the torrents downloading for Pause Everything (`pause`), saved at once. Paused, none starts
@@ -797,6 +870,16 @@ impl Torrents {
 
     /// Stop (`Halt::Stop`), or Pause Everything for one running (`Halt::BackInLine`).
     fn halt(&self, id: i64, halt: Halt) -> Result<(), DownloadError> {
+        let running = self.halt_one(id, halt, true)?;
+        if running {
+            self.keep_resume_data(&[id], false);
+        }
+        self.schedule();
+        self.notify();
+        Ok(())
+    }
+
+    fn halt_one(&self, id: i64, halt: Halt, _finish: bool) -> Result<bool, DownloadError> {
         let running = lock(&self.state)
             .entries
             .iter()
@@ -862,17 +945,39 @@ impl Torrents {
             );
             state.resume_kept.remove(&id);
         }
-        if running {
-            self.keep_resume_data(&[id], false);
-        }
-        self.schedule();
-        self.notify();
-        Ok(())
+        Ok(running)
     }
 
     /// Resume, for a torrent stopped: it goes back in line, and on from where it was, from what was kept when it
     /// stopped; its files are checked again only if they changed meanwhile.
     pub fn resume(&self, id: i64) -> Result<(), DownloadError> {
+        self.resume_one(id, true)
+    }
+
+    /// Resumes every stopped torrent in `ids`, skipping entries in another state and notifying once at the end.
+    pub fn resume_many(&self, ids: &[i64]) -> Result<usize, DownloadError> {
+        let mut updated = 0usize;
+        for id in super::unique_ids(ids) {
+            match self.resume_one(id, false) {
+                Ok(()) => updated += 1,
+                Err(DownloadError::WrongState | DownloadError::NotFound) => {}
+                Err(error) => {
+                    if updated > 0 {
+                        self.schedule();
+                        self.notify();
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        if updated > 0 {
+            self.schedule();
+            self.notify();
+        }
+        Ok(updated)
+    }
+
+    fn resume_one(&self, id: i64, finish: bool) -> Result<(), DownloadError> {
         {
             let mut state = lock(&self.state);
             let entry = find(&mut state.entries, id)?;
@@ -887,8 +992,10 @@ impl Torrents {
                 format_args!("#{id} {} resumed", shown_name(entry)),
             );
         }
-        self.schedule();
-        self.notify();
+        if finish {
+            self.schedule();
+            self.notify();
+        }
         Ok(())
     }
 

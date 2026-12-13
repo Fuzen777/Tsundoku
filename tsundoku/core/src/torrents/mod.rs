@@ -1134,6 +1134,37 @@ impl Torrents {
     /// they're back), for one some of whose download went (it goes back in line, its files checked), or for one whose
     /// files couldn't move into its folder (they move again).
     pub fn try_again(&self, id: i64) -> Result<(), DownloadError> {
+        self.try_again_one(id, true)
+    }
+
+    /// Retries every eligible failed/missing torrent in `ids`, skipping entries in another state and notifying once at the end.
+    pub fn try_again_many(&self, ids: &[i64]) -> Result<usize, DownloadError> {
+        let mut updated = 0usize;
+        for id in unique_ids(ids) {
+            match self.try_again_one(id, false) {
+                Ok(()) => updated += 1,
+                Err(DownloadError::WrongState | DownloadError::NotFound) => {}
+                Err(error) => {
+                    if updated > 0 {
+                        self.schedule();
+                        self.read_waiting();
+                        self.follow();
+                        self.notify();
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        if updated > 0 {
+            self.schedule();
+            self.read_waiting();
+            self.follow();
+            self.notify();
+        }
+        Ok(updated)
+    }
+
+    fn try_again_one(&self, id: i64, finish: bool) -> Result<(), DownloadError> {
         let (state, problem) = lock(&self.state)
             .entries
             .iter()
@@ -1147,7 +1178,7 @@ impl Torrents {
             .map(|entry| (entry.state, entry.problem.clone()))
             .unwrap_or((TorrentState::NeedsAttention, None));
         match problem {
-            Some(TorrentError::FilesMissing { .. }) => return self.seed(id, state),
+            Some(TorrentError::FilesMissing { .. }) => return self.seed_one(id, state, finish),
             Some(TorrentError::MoveFailed { .. }) => return self.move_again(id),
             _ => {}
         }
@@ -1181,12 +1212,14 @@ impl Torrents {
                 ),
             );
         }
-        if started {
-            self.schedule();
-        } else {
-            self.read_waiting();
+        if finish {
+            if started {
+                self.schedule();
+            } else {
+                self.read_waiting();
+            }
+            self.notify();
         }
-        self.notify();
         Ok(())
     }
 
@@ -1217,7 +1250,32 @@ impl Torrents {
     /// Picks a torrent's folder, or `None` for the one the rules give. One that isn't a full path is inside the
     /// download folder. Before it starts, only saved; once started, its files move there (`relocating`).
     pub fn set_folder(&self, id: i64, folder: Option<String>) -> Result<(), DownloadError> {
-        let folder = folder
+        let folder = self.normalize_folder(folder);
+        self.change_placement(id, |entry| entry.folder = folder)
+    }
+
+    /// Picks a folder across multiple torrents atomically, skipping missing or non-movable entries.
+    pub fn set_folders(&self, ids: &[i64], folder: Option<String>) -> Result<usize, DownloadError> {
+        let folder = self.normalize_folder(folder);
+        self.change_placements(ids, |entry| entry.folder.clone_from(&folder))
+    }
+
+    /// Picks the rule that decides first what it sets for a torrent, by its ID, or `None` for the rules as usual.
+    /// Before it starts, only saved; once started, its files move to the folder the rules then give it, unless a
+    /// folder was picked for it (`relocating`).
+    pub fn set_rule(&self, id: i64, rule_id: Option<String>) -> Result<(), DownloadError> {
+        let rule_id = normalize_rule_id(rule_id);
+        self.change_placement(id, |entry| entry.rule_id = rule_id)
+    }
+
+    /// Picks a rule across multiple torrents atomically, skipping missing or non-movable entries.
+    pub fn set_rules(&self, ids: &[i64], rule_id: Option<String>) -> Result<usize, DownloadError> {
+        let rule_id = normalize_rule_id(rule_id);
+        self.change_placements(ids, |entry| entry.rule_id.clone_from(&rule_id))
+    }
+
+    fn normalize_folder(&self, folder: Option<String>) -> Option<String> {
+        folder
             .map(|folder| folder.trim().to_owned())
             .filter(|folder| !folder.is_empty())
             .map(|folder| {
@@ -1228,18 +1286,7 @@ impl Torrents {
                     let downloads = self.settings.get().downloads.resolved_folder();
                     downloads.join(path).display().to_string()
                 }
-            });
-        self.change_placement(id, |entry| entry.folder = folder)
-    }
-
-    /// Picks the rule that decides first what it sets for a torrent, by its ID, or `None` for the rules as usual.
-    /// Before it starts, only saved; once started, its files move to the folder the rules then give it, unless a
-    /// folder was picked for it (`relocating`).
-    pub fn set_rule(&self, id: i64, rule_id: Option<String>) -> Result<(), DownloadError> {
-        let rule_id = rule_id
-            .map(|rule_id| rule_id.trim().to_owned())
-            .filter(|rule_id| !rule_id.is_empty());
-        self.change_placement(id, |entry| entry.rule_id = rule_id)
+            })
     }
 
     /// Adds magnet links, saved together in one go.
@@ -1842,6 +1889,17 @@ fn find(entries: &mut [Entry], id: i64) -> Result<&mut Entry, DownloadError> {
         .iter_mut()
         .find(|entry| entry.id == id)
         .ok_or(DownloadError::NotFound)
+}
+
+pub(super) fn unique_ids(ids: &[i64]) -> Vec<i64> {
+    let mut seen = HashSet::with_capacity(ids.len());
+    ids.iter().copied().filter(|id| seen.insert(*id)).collect()
+}
+
+fn normalize_rule_id(rule_id: Option<String>) -> Option<String> {
+    rule_id
+        .map(|rule_id| rule_id.trim().to_owned())
+        .filter(|rule_id| !rule_id.is_empty())
 }
 
 fn seconds_since_epoch() -> i64 {

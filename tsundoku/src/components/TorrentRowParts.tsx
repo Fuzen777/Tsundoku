@@ -453,7 +453,7 @@ function Chip({ tone, name, children }: { tone: TorrentTone | null; name: string
  * the card's bottom edge (`TorrentEdgeBar`).
  */
 export const TORRENT_COLUMNS =
-  "grid items-center gap-x-3 grid-cols-[8px_16px_40px_minmax(0,1fr)_88px_144px_80px_96px_72px_176px] @6xl:grid-cols-[8px_16px_40px_minmax(0,1fr)_88px_144px_80px_80px_96px_88px_72px_176px]"
+  "grid items-center gap-x-3 grid-cols-[16px_8px_16px_40px_minmax(0,1fr)_88px_144px_80px_96px_72px_176px] @6xl:grid-cols-[16px_8px_16px_40px_minmax(0,1fr)_88px_144px_80px_80px_96px_88px_72px_176px]"
 
 /** A column only shown where the list is wide enough. */
 const WIDE_ONLY = "hidden @6xl:block"
@@ -469,6 +469,7 @@ export function TorrentColumnsHeader() {
       )}
       aria-hidden
     >
+      <span />
       <span />
       <span />
       <span />

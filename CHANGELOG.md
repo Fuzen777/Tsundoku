@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.132 · 2026-12-13
+
+### Added
+
+- **Torrents Search, Multi-Select, Marquee, and Bulk Actions (TSUN-042)**: added a debounced **Search Torrents** bar matching torrent names, tracker names, destination/download folders, and inner file paths alongside sidebar status filters (automatically pruning hidden items from the active selection on search/filter changes), per-row checkboxes across Slots, Rings, and Compact layouts plus toolbar **Select All**, group heading checkboxes and batch actions, **Shift+click** range selection, and marquee drag-box selection (`useMarqueeSelection`), a **DetailsDock** bulk panel (`TorrentBatchPanel`) with `"Applies to X of Y selected"` mixed-eligibility handling, multi-select row right-click menus, `Delete` shortcut **Remove Selected** (kept files with Undo), and atomic Rust/Tauri bulk commands (`set_torrent_rules`, `set_torrent_folders`, `start_torrents`, `stop_torrents`, `resume_torrents`, `stop_seeding_torrents`, `resume_seeding_torrents`, `try_torrents_again`). Also prioritized **Manual Rules** and torrent-applicable **Torrent Rules** ahead of unrelated rules in **Torrents** **Apply a Rule…** menus.
+
 ## 0.2.131 · 2026-12-13
 
 ### Added

@@ -23,6 +23,8 @@ interface DestinationLineProps {
   onChooseRule?: (ruleId: string | null) => void
   /** Off when a heading above already shows the folder (Pending grouped by folder): only what picked it is left. */
   folderShown?: boolean
+  /** Prioritize manual and torrent-targeting rules ahead of unrelated automatic rules in Apply a Rule…. */
+  prioritizeTorrents?: boolean
   disabled?: boolean
   className?: string
 }
@@ -42,6 +44,7 @@ export function DestinationLine({
   chosenRuleId = null,
   onChooseRule,
   folderShown = true,
+  prioritizeTorrents = false,
   disabled = false,
   className,
 }: DestinationLineProps) {
@@ -135,7 +138,7 @@ export function DestinationLine({
               <Menu
                 label={strings.preview.applyRule}
                 icon={FolderTree}
-                items={ruleChoices(rules, ruleLabel, onChooseRule)}
+                items={ruleChoices(rules, ruleLabel, onChooseRule, { prioritizeTorrents })}
                 disabled={disabled}
               />
               {pickedRule && (

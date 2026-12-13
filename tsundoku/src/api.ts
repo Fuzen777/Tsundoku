@@ -1147,10 +1147,22 @@ export async function startTorrent(id: number): Promise<void> {
   await invoke("start_torrent", { id })
 }
 
+/** Starts every eligible torrent in `ids`, returning how many started. */
+export function startTorrents(ids: number[]): Promise<number> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<number>("start_torrents", { ids })
+}
+
 /** Stop, for a torrent downloading or waiting: what it downloaded is kept. Rejects with a DownloadError. */
 export async function stopTorrent(id: number): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("stop_torrent", { id })
+}
+
+/** Pauses every waiting or running torrent in `ids`, returning how many paused. */
+export function stopTorrents(ids: number[]): Promise<number> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<number>("stop_torrents", { ids })
 }
 
 /** Resume, for a torrent stopped. Rejects with a DownloadError. */
@@ -1159,16 +1171,34 @@ export async function resumeTorrent(id: number): Promise<void> {
   await invoke("resume_torrent", { id })
 }
 
+/** Resumes every paused torrent in `ids`, returning how many resumed. */
+export function resumeTorrents(ids: number[]): Promise<number> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<number>("resume_torrents", { ids })
+}
+
 /** Stop Seeding, for a torrent seeding: it's Finished, with Resume Seeding. Rejects with a DownloadError. */
 export async function stopSeeding(id: number): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("stop_seeding", { id })
 }
 
+/** Stops seeding across every seeding torrent in `ids`, returning how many stopped seeding. */
+export function stopSeedingTorrents(ids: number[]): Promise<number> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<number>("stop_seeding_torrents", { ids })
+}
+
 /** Resume Seeding, for a finished torrent whose files are in its folder. Rejects with a DownloadError. */
 export async function resumeSeeding(id: number): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("resume_seeding", { id })
+}
+
+/** Resumes seeding across every started finished torrent in `ids`, returning how many resumed seeding. */
+export function resumeSeedingTorrents(ids: number[]): Promise<number> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<number>("resume_seeding_torrents", { ids })
 }
 
 /** Undo for the last removal: its torrents go back as they were, unless they're here again by another way. */
@@ -1182,6 +1212,12 @@ export async function restoreRemovedTorrents(): Promise<void> {
 export async function tryTorrentAgain(id: number): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("try_torrent_again", { id })
+}
+
+/** Retries every eligible failed/missing torrent in `ids`, returning how many retried. */
+export function tryTorrentsAgain(ids: number[]): Promise<number> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<number>("try_torrents_again", { ids })
 }
 
 /** Picks which of a torrent's files its download takes, by their place in its list, from 0. Rejects with a
@@ -1198,11 +1234,23 @@ export async function setTorrentFolder(id: number, folder: string | null): Promi
   await invoke("set_torrent_folder", { id, folder })
 }
 
+/** Picks a folder across multiple torrents atomically, returning how many changed. */
+export function setTorrentFolders(ids: number[], folder: string | null): Promise<number> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<number>("set_torrent_folders", { ids, folder })
+}
+
 /** Picks the rule that decides first what it sets for a torrent, or null for the matching rules. Once it started, its
  * files move to the folder that gives it. Rejects with a DownloadError. */
 export async function setTorrentRule(id: number, ruleId: string | null): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("set_torrent_rule", { id, ruleId })
+}
+
+/** Picks a rule across multiple torrents atomically, returning how many changed. */
+export function setTorrentRules(ids: number[], ruleId: string | null): Promise<number> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<number>("set_torrent_rules", { ids, ruleId })
 }
 
 /** Restart, for a torrent started: what it downloaded is deleted and it downloads again from the start. Rejects with a

@@ -106,32 +106,83 @@ impl Torrents {
         id: i64,
         change: impl FnOnce(&mut Entry),
     ) -> Result<(), DownloadError> {
+        self.change_placement_one(id, change, true)
+    }
+
+    /// Changes placement (`folder` or `rule_id`) across multiple torrents in order, skipping missing or ineligible
+    /// entries (`WrongState`) and notifying/scheduling once at the end. Returns how many entries changed.
+    pub(super) fn change_placements(
+        &self,
+        ids: &[i64],
+        change: impl Fn(&mut Entry),
+    ) -> Result<usize, DownloadError> {
+        let mut updated = 0usize;
+        for id in super::unique_ids(ids) {
+            let eligible = {
+                let state = lock(&self.state);
+                if state.closed {
+                    return Err(DownloadError::WrongState);
+                }
+                let busy = is_relocation_busy(&state, id);
+                state
+                    .entries
+                    .iter()
+                    .find(|entry| entry.id == id)
+                    .is_some_and(|entry| can_change_placement(entry, busy))
+            };
+            if !eligible {
+                continue;
+            }
+            match self.change_placement_one(id, &change, false) {
+                Ok(()) => updated += 1,
+                Err(DownloadError::WrongState | DownloadError::NotFound) => {}
+                Err(error) => {
+                    if updated > 0 {
+                        self.schedule();
+                        self.notify();
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        if updated > 0 {
+            self.schedule();
+            self.notify();
+        }
+        Ok(updated)
+    }
+
+    fn change_placement_one(
+        &self,
+        id: i64,
+        change: impl FnOnce(&mut Entry),
+        finish: bool,
+    ) -> Result<(), DownloadError> {
         let (from, to, top, part, before, folder, rule_id) = {
             let mut state = lock(&self.state);
             if state.closed {
                 return Err(DownloadError::WrongState);
             }
-            let busy = state.restarting.contains(&id)
-                || state.moving.contains_key(&id)
-                || state.finishing.contains_key(&id)
-                || state.unpacking.contains(&id);
+            let busy = is_relocation_busy(&state, id);
             let index = state
                 .entries
                 .iter()
                 .position(|entry| entry.id == id)
                 .ok_or(DownloadError::NotFound)?;
             let entry = &state.entries[index];
+            if !can_change_placement(entry, busy) {
+                return Err(DownloadError::WrongState);
+            }
             let Some(from) = entry.download_folder.clone() else {
                 let entry = &mut state.entries[index];
                 change(entry);
                 self.store.update(entry)?;
                 drop(state);
-                self.notify();
+                if finish {
+                    self.notify();
+                }
                 return Ok(());
             };
-            if busy || !movable(entry) {
-                return Err(DownloadError::WrongState);
-            }
             let mut changed = entry.clone();
             change(&mut changed);
             let to = self.wanted_folder(&changed)?;
@@ -150,7 +201,9 @@ impl Torrents {
                 entry.move_to = Some(to);
                 self.store.update(entry)?;
                 drop(state);
-                self.notify();
+                if finish {
+                    self.notify();
+                }
                 return Ok(());
             }
             if path_key(Path::new(&from)) == path_key(Path::new(&to)) {
@@ -159,7 +212,9 @@ impl Torrents {
                 entry.rule_id = changed.rule_id;
                 self.store.update(entry)?;
                 drop(state);
-                self.notify();
+                if finish {
+                    self.notify();
+                }
                 return Ok(());
             }
             (
@@ -260,9 +315,11 @@ impl Torrents {
             lock(&self.state).in_engine.remove(&id);
         }
         self.spawn_move(id);
-        // A torrent downloading frees its turn.
-        self.schedule();
-        self.notify();
+        if finish {
+            // A torrent downloading frees its turn.
+            self.schedule();
+            self.notify();
+        }
         Ok(())
     }
 
@@ -370,6 +427,25 @@ impl Torrents {
             .iter()
             .find(|entry| entry.id == id)
             .and_then(moved_part)
+    }
+}
+
+fn is_relocation_busy(state: &super::Contents, id: i64) -> bool {
+    state.restarting.contains(&id)
+        || state.moving.contains_key(&id)
+        || state.finishing.contains_key(&id)
+        || state.unpacking.contains(&id)
+}
+
+/// Whether a torrent's folder or rule can currently be changed (before or after starting).
+pub(super) fn can_change_placement(entry: &Entry, busy: bool) -> bool {
+    if busy {
+        return false;
+    }
+    if entry.download_folder.is_none() {
+        !matches!(entry.problem, Some(TorrentError::NotATorrentFile { .. }))
+    } else {
+        movable(entry)
     }
 }
 

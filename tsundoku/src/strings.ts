@@ -378,6 +378,49 @@ export const strings = {
     noneInFilter: "No torrent fits this filter.",
     /** How many torrents the filter picked shows, before the toolbar's grouping and sorting. */
     count: (count: number) => `${count} ${count === 1 ? "torrent" : "torrents"}`,
+    searchPlaceholder: "Search Torrents",
+    noneInSearch: "No torrents match this search.",
+    clearSearch: "Clear Search",
+    selectAll: "Select All",
+    select: (title: string) => `Select ${title}`,
+    selectedCount: (count: number) => `${count.toLocaleString()} selected`,
+    removeSelected: "Remove Selected",
+    confirmRemove: (count: number) =>
+      `Click again to remove ${count.toLocaleString()} ${count === 1 ? "torrent" : "torrents"}`,
+    removeManyWithFilesTitle: (count: number) =>
+      `Delete Files for ${count.toLocaleString()} ${count === 1 ? "Torrent" : "Torrents"}?`,
+    removeManyWithFilesMessage: (count: number, started: number) =>
+      `${count.toLocaleString()} ${count === 1 ? "torrent leaves" : "torrents leave"} the list, and what the ${started.toLocaleString()} started ${started === 1 ? "torrent downloaded is" : "torrents downloaded are"} deleted. This can't be undone.`,
+    batches: {
+      start: (count: number) => `Start ${counted(count, "Torrent", "Torrents")}`,
+      pause: (count: number) => `Pause ${counted(count, "Torrent", "Torrents")}`,
+      resume: (count: number) => `Resume ${counted(count, "Torrent", "Torrents")}`,
+      stopSeeding: (count: number) => `Stop Seeding ${counted(count, "Torrent", "Torrents")}`,
+      resumeSeeding: (count: number) => `Resume Seeding ${counted(count, "Torrent", "Torrents")}`,
+      tryAgain: (count: number) => `Try ${counted(count, "Torrent", "Torrents")} Again`,
+      applyRule: (count: number) => `Apply a Rule to ${counted(count, "Torrent", "Torrents")}…`,
+      matchingRules: (count: number) => `Use the Matching Rules for ${counted(count, "Torrent", "Torrents")}`,
+      chooseFolder: (count: number) => `Change Folder for ${counted(count, "Torrent", "Torrents")}…`,
+      usualFolder: (count: number) => `Use the Usual Folder for ${counted(count, "Torrent", "Torrents")}`,
+      remove: (count: number) => `Remove ${counted(count, "Torrent", "Torrents")}`,
+      removeKeepingFiles: (count: number) => `Remove ${counted(count, "Torrent", "Torrents")} and Keep Files`,
+      removeWithFiles: (count: number) => `Remove ${counted(count, "Torrent", "Torrents")} and Delete Files`,
+    },
+    batch: {
+      selected: (count: number) => `${count.toLocaleString()} ${count === 1 ? "Torrent" : "Torrents"} Selected`,
+      appliesTo: (eligible: number, total: number) =>
+        `Applies to ${eligible.toLocaleString()} of ${total.toLocaleString()} selected`,
+      noneEligible: "Rules and folders don't apply to these torrents right now.",
+      chooseFolderTitle: (count: number) =>
+        `Choose Where ${count.toLocaleString()} ${count === 1 ? "Torrent Goes" : "Torrents Go"}`,
+      mixedRules: (withRule: number, eligible: number) =>
+        `${withRule.toLocaleString()} of ${eligible.toLocaleString()} with a picked rule`,
+      mixedFolders: (withFolder: number, eligible: number) =>
+        `${withFolder.toLocaleString()} of ${eligible.toLocaleString()} with a custom folder`,
+      menu: (count: number) => `Actions for ${counted(count, "Torrent", "Torrents")}`,
+      partialAction: (action: string, count: number) => `${action} (${count.toLocaleString()})`,
+      clearSelection: "Clear Selection",
+    },
     /** The groups of where torrents stand, grouped by Status (torrentList.ts). Downloading holds those waiting in line
      * and checking their files too, as the filter does. */
     statusGroups: {
@@ -1854,8 +1897,13 @@ export const strings = {
       browser: "No rule targets browser downloads yet.",
       manual: "No manual rules yet.",
     },
-    /** The two lists of rules: those that take the downloads they match, and those only applied by hand. */
-    sections: { automatic: "Automatic Rules", manual: "Manual Rules" },
+    /** The lists of rules: those that take the downloads they match, and those only applied by hand. */
+    sections: {
+      automatic: "Automatic Rules",
+      manual: "Manual Rules",
+      torrent: "Torrent Rules",
+      otherAutomatic: "Other Rules",
+    },
     manualIntro:
       "Manual rules never pick downloads by themselves: apply one to a link with Apply a Rule…, beside where it will be saved. It then decides what it sets for that link, whatever its conditions, and what its patterns capture fills {1}, {2} and so on.",
     addManualRule: "Add Manual Rule",
@@ -2403,7 +2451,7 @@ export const strings = {
         "Adds the links you copied, as Paste Link does, from anywhere but a text field: one shows its preview, several go to Pending.",
       typeLink: "Opens the field to type or edit a link, with its text selected.",
       views: (names: string[]) => `Open ${names.slice(0, -1).join(", ")} or ${names.at(-1)}, in the sidebar's order.`,
-      delete: "Removes the ticked links in Pending.",
+      delete: "Removes the ticked items in Pending or Torrents.",
       clipboardShortcut: "Adds the links you copied to Pending from any app (Adding Links).",
     },
     folder: "Download Folder",

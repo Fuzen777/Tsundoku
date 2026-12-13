@@ -147,6 +147,12 @@ pub fn start_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadE
     torrents.start(id)
 }
 
+/// Starts every eligible torrent in `ids`, skipping entries in another state.
+#[tauri::command]
+pub fn start_torrents(torrents: TorrentList<'_>, ids: Vec<i64>) -> Result<usize, DownloadError> {
+    torrents.start_many(&ids)
+}
+
 /// Stop, for a torrent downloading or waiting: what it downloaded is kept, with its resume data, which the engine is
 /// waited for off the window's thread.
 #[tauri::command]
@@ -155,10 +161,26 @@ pub async fn stop_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), Down
     off_the_window(move || torrents.stop(id)).await
 }
 
+/// Stops every waiting or running torrent in `ids`, off the window's thread.
+#[tauri::command]
+pub async fn stop_torrents(
+    torrents: TorrentList<'_>,
+    ids: Vec<i64>,
+) -> Result<usize, DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || torrents.stop_many(&ids)).await
+}
+
 /// Resume, for a torrent stopped.
 #[tauri::command]
 pub fn resume_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
     torrents.resume(id)
+}
+
+/// Resumes every stopped torrent in `ids`.
+#[tauri::command]
+pub fn resume_torrents(torrents: TorrentList<'_>, ids: Vec<i64>) -> Result<usize, DownloadError> {
+    torrents.resume_many(&ids)
 }
 
 /// Stop Seeding, for a torrent seeding: it's Finished, its resume data kept, which the engine is waited for off the
@@ -167,6 +189,16 @@ pub fn resume_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), Download
 pub async fn stop_seeding(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
     let torrents = Arc::clone(&torrents);
     off_the_window(move || torrents.stop_seeding(id)).await
+}
+
+/// Stops seeding across every seeding torrent in `ids`, off the window's thread.
+#[tauri::command]
+pub async fn stop_seeding_torrents(
+    torrents: TorrentList<'_>,
+    ids: Vec<i64>,
+) -> Result<usize, DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || torrents.stop_seeding_many(&ids)).await
 }
 
 /// Settings → Torrents: when seeding stops, the speed limits and the engine's network.
@@ -235,6 +267,15 @@ pub fn resume_seeding(torrents: TorrentList<'_>, id: i64) -> Result<(), Download
     torrents.resume_seeding(id)
 }
 
+/// Resumes seeding across every started finished torrent in `ids`.
+#[tauri::command]
+pub fn resume_seeding_torrents(
+    torrents: TorrentList<'_>,
+    ids: Vec<i64>,
+) -> Result<usize, DownloadError> {
+    torrents.resume_seeding_many(&ids)
+}
+
 /// Undo for the last removal.
 #[tauri::command]
 pub fn restore_removed_torrents(torrents: TorrentList<'_>) -> Result<(), DownloadError> {
@@ -245,6 +286,15 @@ pub fn restore_removed_torrents(torrents: TorrentList<'_>) -> Result<(), Downloa
 #[tauri::command]
 pub fn try_torrent_again(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
     torrents.try_again(id)
+}
+
+/// Retries every eligible failed/missing torrent in `ids`.
+#[tauri::command]
+pub fn try_torrents_again(
+    torrents: TorrentList<'_>,
+    ids: Vec<i64>,
+) -> Result<usize, DownloadError> {
+    torrents.try_again_many(&ids)
 }
 
 /// Picks which of a torrent's files its download takes, by their place in its list, from 0.
@@ -269,6 +319,17 @@ pub async fn set_torrent_folder(
     off_the_window(move || torrents.set_folder(id, folder)).await
 }
 
+/// Picks a folder across multiple torrents atomically, skipping non-movable entries.
+#[tauri::command]
+pub async fn set_torrent_folders(
+    torrents: TorrentList<'_>,
+    ids: Vec<i64>,
+    folder: Option<String>,
+) -> Result<usize, DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || torrents.set_folders(&ids, folder)).await
+}
+
 /// Picks the rule that decides first what it sets for a torrent, by its ID, or `None` for the rules as usual. Once
 /// started, its files move to the folder that gives it.
 #[tauri::command]
@@ -279,6 +340,17 @@ pub async fn set_torrent_rule(
 ) -> Result<(), DownloadError> {
     let torrents = Arc::clone(&torrents);
     off_the_window(move || torrents.set_rule(id, rule_id)).await
+}
+
+/// Picks a rule across multiple torrents atomically, skipping non-movable entries.
+#[tauri::command]
+pub async fn set_torrent_rules(
+    torrents: TorrentList<'_>,
+    ids: Vec<i64>,
+    rule_id: Option<String>,
+) -> Result<usize, DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || torrents.set_rules(&ids, rule_id)).await
 }
 
 /// Restart, for a torrent started: what it downloaded is deleted and it downloads again from the start. Returns once

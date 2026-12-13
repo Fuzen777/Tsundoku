@@ -36,7 +36,11 @@ export function useTorrentMoves(torrent: Torrent, act: TorrentAct): TorrentMoves
       if (folder) act(() => setTorrentFolder(torrent.id, folder))
     })
   }
-  const ruleItems = rules ? ruleChoices(rules, ruleLabel, (ruleId) => act(() => setTorrentRule(torrent.id, ruleId))) : null
+  const ruleItems = rules
+    ? ruleChoices(rules, ruleLabel, (ruleId) => act(() => setTorrentRule(torrent.id, ruleId)), {
+        prioritizeTorrents: true,
+      })
+    : null
   const usualFolder = torrent.folder ? () => act(() => setTorrentFolder(torrent.id, null)) : null
   const matchingRules = torrent.ruleId ? () => act(() => setTorrentRule(torrent.id, null)) : null
   const menuItems: ContextMenuItem[] = movable
