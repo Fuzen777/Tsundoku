@@ -30,6 +30,7 @@ pub mod moving;
 mod network;
 mod proxy;
 mod relocating;
+mod renaming;
 mod seeding;
 mod store;
 pub mod web_links;
@@ -169,6 +170,8 @@ pub struct Torrent {
     /// Its name: the torrent's own once read, else the one its magnet link gives, or the dropped file's. `None` when
     /// there's none yet.
     pub name: Option<String>,
+    /// User-supplied custom stem/folder name when renamed, persisted across restarts.
+    pub custom_name: Option<String>,
     pub state: TorrentState,
     /// Why it needs attention.
     pub problem: Option<TorrentError>,
@@ -332,6 +335,8 @@ struct Entry {
     link: Option<String>,
     /// Empty when there's none yet.
     name: String,
+    custom_name: Option<String>,
+    original_name: Option<String>,
     state: TorrentState,
     problem: Option<TorrentError>,
     /// Once read: every file, with its tick.
@@ -390,6 +395,8 @@ impl Entry {
             v2: None,
             link: None,
             name: String::new(),
+            custom_name: None,
+            original_name: None,
             state: TorrentState::GettingFileList,
             problem: None,
             files: None,
@@ -1634,6 +1641,7 @@ impl Torrents {
             link: entry.link,
             magnet_link,
             name: Some(entry.name).filter(|name| !name.is_empty()),
+            custom_name: entry.custom_name,
             state: entry.state,
             problem: entry.problem,
             reading_since,

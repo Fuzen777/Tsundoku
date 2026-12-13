@@ -482,6 +482,7 @@ mod tests {
             files_pause: None,
             picked_files: None,
             shared_file_name: None,
+            custom_name: None,
             caught_links: Vec::new(),
             window_offer: None,
             direct: None,

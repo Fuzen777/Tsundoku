@@ -52,6 +52,7 @@ pub mod preview_thumbnails;
 pub mod process;
 mod protected;
 pub mod relocate;
+pub mod rename;
 pub mod room;
 pub mod rules;
 pub mod settings;

@@ -22,6 +22,7 @@ use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::preview::{LinkPreview, MoreEvent, PreviewDeps, PreviewService};
 use tsundoku_core::preview_thumbnails::PreviewThumbnails;
 use tsundoku_core::relocate::MovedFiles;
+use tsundoku_core::settings::{Settings, SettingsStore};
 use tsundoku_core::site_icons::SiteIcons;
 use tsundoku_core::tools::ToolManager;
 use tsundoku_core::watched::{ItemKey, WatchedSources};
@@ -486,6 +487,45 @@ pub async fn move_history_files(
 ) -> Result<MovedFiles, HistoryError> {
     let history = Arc::clone(&history);
     blocking(move || history.move_files(&video_ids, &folder)).await
+}
+
+/// Renames a History entry's file or dedicated folder on disk and updates its title/paths, then syncs any finished row in Downloads.
+#[tauri::command]
+pub async fn rename_history_item(
+    history: State<'_, Arc<History>>,
+    queue: State<'_, Arc<DownloadQueue>>,
+    settings: State<'_, Arc<SettingsStore>>,
+    video_row: i64,
+    name: String,
+) -> Result<String, HistoryError> {
+    let history = Arc::clone(&history);
+    let queue = Arc::clone(&queue);
+    let roots = protected_roots(&settings.get());
+    blocking(move || {
+        let trimmed = name.trim().to_owned();
+        let (download_id, new_primary) = history.rename_video(video_row, &trimmed, &roots)?;
+        queue.sync_renamed(download_id, &trimmed, &new_primary);
+        Ok(new_primary)
+    })
+    .await
+}
+
+fn protected_roots(settings: &Settings) -> Vec<PathBuf> {
+    let download_root = settings.downloads.resolved_folder();
+    let mut roots = vec![download_root.clone()];
+    for rule in &settings.rules.list {
+        let folder = rule.folder.trim();
+        if folder.is_empty() || folder.contains('{') {
+            continue;
+        }
+        let path = PathBuf::from(folder);
+        roots.push(if path.is_absolute() {
+            path
+        } else {
+            download_root.join(path)
+        });
+    }
+    roots
 }
 
 /// How many folders hold the videos' files that are still there, to ask before opening many.

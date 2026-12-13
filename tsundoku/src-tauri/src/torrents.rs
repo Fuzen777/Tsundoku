@@ -371,3 +371,14 @@ pub async fn locate_torrent_files(
     let torrents = Arc::clone(&torrents);
     off_the_window(move || torrents.locate(id, &folder)).await
 }
+
+/// Renames a torrent's single file stem or multi-file folder across all eligible states, off the window's thread.
+#[tauri::command]
+pub async fn rename_torrent(
+    torrents: TorrentList<'_>,
+    id: i64,
+    name: String,
+) -> Result<(), DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || torrents.rename(id, &name)).await
+}

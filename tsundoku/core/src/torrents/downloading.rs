@@ -1640,6 +1640,12 @@ impl Torrents {
             trackers: entry.trackers.clone(),
             resume_data: entry.hash().and_then(|hash| self.store.resume_data(hash)),
             upload_only: false,
+            file_paths: entry
+                .files
+                .iter()
+                .flatten()
+                .map(|file| file.path.clone())
+                .collect(),
         })
     }
 

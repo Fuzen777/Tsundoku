@@ -22,6 +22,7 @@
 #include <libtorrent/create_torrent.hpp>
 #include <libtorrent/download_priority.hpp>
 #include <libtorrent/error_code.hpp>
+#include <libtorrent/file_storage.hpp>
 #include <libtorrent/ip_filter.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
@@ -57,6 +58,9 @@ constexpr auto DOWNLOAD_LOOKUP_EVERY = std::chrono::seconds(60);
 
 // How long removing a download with its files waits for them to be deleted.
 constexpr auto DELETE_WAIT = std::chrono::seconds(30);
+
+// How long renaming an active download's file waits for libtorrent's storage alert.
+constexpr auto RENAME_WAIT = std::chrono::seconds(30);
 
 // How long closing the session waits for what the downloads have in memory to be written to their files.
 constexpr auto FLUSH_WAIT = std::chrono::seconds(5);
@@ -223,6 +227,40 @@ struct Deletion {
     std::string error;
 };
 
+// A file rename queued with libtorrent until its storage alert returns.
+struct PendingRename {
+    lt::info_hash_t hashes;
+    lt::file_index_t index{};
+    bool done = false;
+    std::string error;
+};
+
+std::string normalized_slashes(std::string path) {
+    std::replace(path.begin(), path.end(), '\\', '/');
+    return path;
+}
+
+template <typename Strings>
+void apply_file_paths(lt::add_torrent_params& params, Strings const& file_paths) {
+    if (file_paths.empty() || !params.ti) return;
+    lt::file_storage const& files = params.ti->layout();
+    std::size_t place = 0;
+    for (lt::file_index_t index : files.file_range()) {
+        if (files.pad_file_at(index)) continue;
+        if (place < file_paths.size()) {
+            std::string const target = normalized_slashes(std::string(file_paths[place]));
+            if (!target.empty()) {
+                if (target == path_of(files, index)) {
+                    params.renamed_files.erase(index);
+                } else {
+                    params.renamed_files[index] = target;
+                }
+            }
+        }
+        ++place;
+    }
+}
+
 // Whether an address is outside the home network: not the loopback address, nor a private, link-local or shared
 // (carrier-grade NAT, VPNs such as Tailscale) range, IPv4 or IPv6.
 bool from_outside(lt::address const& address) {
@@ -318,6 +356,7 @@ void prepare_download(lt::add_torrent_params& params, DownloadParams const& want
         params.trackers.push_back(tracker);
         if (!params.tracker_tiers.empty()) params.tracker_tiers.push_back(0);
     }
+    apply_file_paths(params, wanted.file_paths);
 }
 
 // Why resume data no longer fits a download's files, else empty: a file wanted that it has some of is gone, shorter
@@ -352,7 +391,10 @@ std::string files_changed(lt::add_torrent_params const& params) {
         auto const place = static_cast<std::size_t>(static_cast<int>(index));
         bool const wanted = place < params.file_priorities.size() && params.file_priorities[place] != lt::dont_download;
         if (files.pad_file_at(index) || !wanted || reaches[place] == 0) continue;
-        std::string const path = path_of(files, index);
+        auto renamed = params.renamed_files.find(index);
+        std::string const path = (renamed != params.renamed_files.end() && !renamed->second.empty())
+                                     ? renamed->second
+                                     : path_of(files, index);
         std::error_code error;
         auto const size = std::filesystem::file_size(folder / std::filesystem::u8path(path), error);
         if (error) return path + ": " + error.message();
@@ -373,6 +415,7 @@ struct Session::State {
     std::uint64_t next_read = 1;
     std::map<std::int64_t, Download> downloads;
     std::vector<Deletion> deletions;
+    std::vector<PendingRename> renames;
     // The listening settings it runs with, and what it found of them.
     std::string listen_interfaces;
     bool port_forwarding = false;
@@ -509,6 +552,19 @@ struct Session::State {
                         deletion.error = undeleted->error.message();
                     }
                 }
+            } else if (auto* renamed = lt::alert_cast<lt::file_renamed_alert>(alert)) {
+                lt::info_hash_t const hashes = renamed->handle.info_hashes();
+                for (PendingRename& pending : renames) {
+                    if (pending.hashes == hashes && pending.index == renamed->index) pending.done = true;
+                }
+            } else if (auto* rename_failed = lt::alert_cast<lt::file_rename_failed_alert>(alert)) {
+                lt::info_hash_t const hashes = rename_failed->handle.info_hashes();
+                for (PendingRename& pending : renames) {
+                    if (pending.hashes == hashes && pending.index == rename_failed->index) {
+                        pending.done = true;
+                        pending.error = rename_failed->error.message();
+                    }
+                }
             }
         }
     }
@@ -552,6 +608,32 @@ struct Session::State {
             }
             lock.unlock();
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            lock.lock();
+        }
+    }
+
+    std::string wait_for_rename(std::unique_lock<std::mutex>& lock,
+                                lt::info_hash_t const& hashes,
+                                lt::file_index_t index) {
+        renames.push_back(PendingRename{hashes, index, false, std::string()});
+        auto const deadline = steady::now() + RENAME_WAIT;
+        while (true) {
+            take_alerts();
+            auto found = std::find_if(renames.begin(), renames.end(), [&](PendingRename const& pending) {
+                return pending.hashes == hashes && pending.index == index;
+            });
+            if (found == renames.end()) return "the rename was lost";
+            if (found->done) {
+                std::string const error = found->error;
+                renames.erase(found);
+                return error;
+            }
+            if (steady::now() >= deadline || !session) {
+                renames.erase(found);
+                return "renaming the file timed out";
+            }
+            lock.unlock();
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
             lock.lock();
         }
     }
@@ -780,7 +862,65 @@ rust::String Session::remove_download(std::int64_t key, bool delete_files) const
     }
 }
 
-rust::String Session::delete_download_files(rust::Slice<const std::uint8_t> metadata, rust::Str save_path) const {
+rust::String Session::rename_download_files(std::int64_t key, rust::Slice<const rust::String> file_paths) const {
+    struct RenameStep {
+        lt::file_index_t index;
+        std::string old_path;
+        std::string new_path;
+    };
+    try {
+        std::unique_lock<std::mutex> lock(state->mutex);
+        if (!state->session) return rust::String("the session has ended");
+        auto found = state->downloads.find(key);
+        if (found == state->downloads.end() || !found->second.handle.is_valid()) {
+            return rust::String("the torrent isn't active in the session");
+        }
+        lt::torrent_handle const handle = found->second.handle;
+        std::shared_ptr<const lt::torrent_info> info = handle.torrent_file();
+        if (!info) return rust::String("the torrent metadata isn't loaded yet");
+
+        lt::file_storage const& files = info->layout();
+        lt::renamed_files const current = handle.get_renamed_files();
+        std::vector<RenameStep> steps;
+        std::size_t place = 0;
+        for (lt::file_index_t index : files.file_range()) {
+            if (files.pad_file_at(index)) continue;
+            if (place < file_paths.size()) {
+                std::string const target = normalized_slashes(std::string(file_paths[place]));
+                std::string const existing = normalized_slashes(current.file_path(files, index));
+                if (!target.empty() && target != existing) {
+                    steps.push_back(RenameStep{index, existing, target});
+                }
+            }
+            ++place;
+        }
+        if (steps.empty()) return rust::String();
+
+        lt::info_hash_t const hashes = handle.info_hashes();
+        std::vector<RenameStep> completed;
+        for (RenameStep const& step : steps) {
+            handle.rename_file(step.index, step.new_path);
+            std::string const error = state->wait_for_rename(lock, hashes, step.index);
+            if (!error.empty()) {
+                for (auto it = completed.rbegin(); it != completed.rend(); ++it) {
+                    if (handle.is_valid()) {
+                        handle.rename_file(it->index, it->old_path);
+                        (void)state->wait_for_rename(lock, hashes, it->index);
+                    }
+                }
+                return rust::String(error);
+            }
+            completed.push_back(step);
+        }
+        return rust::String();
+    } catch (std::exception const& problem) {
+        return rust::String(problem.what());
+    }
+}
+
+rust::String Session::delete_download_files(rust::Slice<const std::uint8_t> metadata,
+                                            rust::Str save_path,
+                                            rust::Slice<const rust::String> file_paths) const {
     try {
         lt::error_code error;
         lt::add_torrent_params params = lt::load_torrent_buffer(span_of(metadata), error, lt::load_torrent_limits{});
@@ -793,6 +933,7 @@ rust::String Session::delete_download_files(rust::Slice<const std::uint8_t> meta
         params.flags |= lt::torrent_flags::default_dont_download;
         params.trackers.clear();
         params.tracker_tiers.clear();
+        apply_file_paths(params, file_paths);
 
         std::unique_lock<std::mutex> lock(state->mutex);
         if (!state->session) return rust::String("the session has ended");

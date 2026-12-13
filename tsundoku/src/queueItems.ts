@@ -24,6 +24,8 @@ import { useOfferUndo } from "./undo"
 export interface QueueLook {
   /** Grouped by status: each heading says where its downloads stand, so they don't say it again. */
   byStatus: boolean
+  /** Opens the rename dialog for a download in Downloads. */
+  onRename?: (item: QueueItem) => void
 }
 
 export const QueueLookContext = createContext<QueueLook>({ byStatus: false })

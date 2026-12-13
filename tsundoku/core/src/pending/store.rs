@@ -26,7 +26,7 @@ impl PendingStore {
         let mut statement = connection
             .prepare(
                 "SELECT id, link, state, video, missing_js_runtime, error, preset, start_when_read, added_at, caught,
-                    folder, rule, password, creator
+                    folder, rule, password, creator, custom_name
                 FROM pending_links ORDER BY id",
             )
             .map_err(storage_error)?;
@@ -47,6 +47,7 @@ impl PendingStore {
                     row.get::<_, Option<String>>(11)?,
                     row.get::<_, Option<String>>(12)?,
                     row.get::<_, Option<String>>(13)?,
+                    row.get::<_, Option<String>>(14)?,
                 ))
             })
             .map_err(storage_error)?;
@@ -68,6 +69,7 @@ impl PendingStore {
                 rule_id,
                 password,
                 creator,
+                custom_name,
             ) = row.map_err(storage_error)?;
             let fetched = video
                 .and_then(|json| serde_json::from_str(&json).ok())
@@ -98,6 +100,7 @@ impl PendingStore {
                 origin,
                 password: password.and_then(Password::new),
                 creator: creator.and_then(|json| serde_json::from_str(&json).ok()),
+                custom_name,
             });
         }
         // Links added before tracking parameters were dropped (0.2.102) lose them too.
@@ -140,7 +143,7 @@ impl PendingStore {
         connection
             .execute(
                 "UPDATE pending_links SET state = ?2, video = ?3, missing_js_runtime = ?4, error = ?5, preset = ?6,
-                    start_when_read = ?7, folder = ?8, rule = ?9, password = ?10, creator = ?11
+                    start_when_read = ?7, folder = ?8, rule = ?9, password = ?10, creator = ?11, custom_name = ?12
                 WHERE id = ?1",
                 params![
                     entry.id,
@@ -154,7 +157,19 @@ impl PendingStore {
                     entry.rule_id,
                     entry.password.as_ref().map(Password::reveal),
                     entry.creator.as_ref().map(to_json),
+                    entry.custom_name,
                 ],
+            )
+            .map_err(storage_error)?;
+        Ok(())
+    }
+
+    pub fn set_custom_name(&self, id: i64, custom_name: Option<&str>) -> Result<(), DownloadError> {
+        self.database
+            .lock()
+            .execute(
+                "UPDATE pending_links SET custom_name = ?2 WHERE id = ?1",
+                params![id, custom_name],
             )
             .map_err(storage_error)?;
         Ok(())
@@ -223,8 +238,8 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
         .query_row(
             "INSERT INTO pending_links
                 (id, link, state, video, missing_js_runtime, error, preset, start_when_read, added_at, caught, folder,
-                rule, password, creator)
-            VALUES (?10, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14) RETURNING id",
+                rule, password, creator, custom_name)
+            VALUES (?10, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15) RETURNING id",
             params![
                 entry.link,
                 state_name(entry.state),
@@ -240,6 +255,7 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
                 entry.rule_id,
                 entry.password.as_ref().map(Password::reveal),
                 entry.creator.as_ref().map(to_json),
+                entry.custom_name,
             ],
             |row| row.get(0),
         )

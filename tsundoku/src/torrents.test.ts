@@ -83,6 +83,7 @@ function torrent(fields: Partial<Torrent> = {}): Torrent {
     link: `magnet:?xt=urn:btih:${HASH}`,
     magnetLink: `magnet:?xt=urn:btih:${HASH}`,
     name: null,
+    customName: null,
     state: "gettingFileList",
     problem: null,
     readingSince: null,

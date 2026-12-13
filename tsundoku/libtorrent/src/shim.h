@@ -52,8 +52,13 @@ public:
     // Removes a download, deleting its files with `delete_files` and waiting until they are: why some couldn't be,
     // else empty.
     rust::String remove_download(std::int64_t key, bool delete_files) const;
+    // Renames one or more files of an active download in place (paths in the torrent's non-pad file order): why it
+    // couldn't be, else empty.
+    rust::String rename_download_files(std::int64_t key, rust::Slice<const rust::String> file_paths) const;
     // Deletes what a torrent downloaded into `save_path`, for one the session hasn't: why it couldn't, else empty.
-    rust::String delete_download_files(rust::Slice<const std::uint8_t> metadata, rust::Str save_path) const;
+    rust::String delete_download_files(rust::Slice<const std::uint8_t> metadata,
+                                       rust::Str save_path,
+                                       rust::Slice<const rust::String> file_paths) const;
     rust::Vec<DownloadStatus> download_statuses() const;
     FileProgress file_progress(std::int64_t key) const;
     // The peers a download is connected to now.

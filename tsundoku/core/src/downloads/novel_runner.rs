@@ -111,7 +111,14 @@ pub(super) fn run(
             media_type: media_type.to_owned(),
         })
     });
-    let name = format!("{}.epub", hosts::safe_name(&novel.title));
+    let name = format!(
+        "{}.epub",
+        job.custom_name
+            .as_deref()
+            .map(hosts::safe_name)
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| hosts::safe_name(&novel.title))
+    );
     let wanted = job.folder.join(&name);
     let path: PathBuf = if job.overwrite {
         wanted

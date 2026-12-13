@@ -259,6 +259,16 @@ pub fn set_pending_presets(
     pending.set_presets(&ids, preset_id).map(|_| ())
 }
 
+/// Renames a Pending link before it starts (`None` resets to its original title; `Some(name)` sets a custom stem/folder).
+#[tauri::command]
+pub fn rename_pending_link(
+    pending: Pending<'_>,
+    id: i64,
+    name: String,
+) -> Result<(), DownloadError> {
+    pending.rename(id, Some(name))
+}
+
 /// Starts links: those read join the queue, the others once they're read.
 #[tauri::command]
 pub fn start_pending_links(

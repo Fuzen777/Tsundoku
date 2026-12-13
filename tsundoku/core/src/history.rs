@@ -41,6 +41,15 @@ pub enum HistoryError {
     /// Windows couldn't open the file or its folder.
     #[error("couldn't open it: {detail}")]
     OpenFailed { detail: String },
+    /// A file or folder name is invalid on Windows.
+    #[error("{detail}")]
+    InvalidName { detail: String },
+    /// Renaming would overwrite an existing file or folder on disk.
+    #[error("{path} already exists")]
+    NameTaken { path: String },
+    /// Windows couldn't rename the file or folder.
+    #[error("couldn't rename {path}: {detail}")]
+    RenameFailed { path: String, detail: String },
 }
 
 impl From<rusqlite::Error> for HistoryError {
@@ -1111,6 +1120,259 @@ impl History {
         Ok(())
     }
 
+    /// Updates a video's title in History for the video associated with `download_id` (used when a finished torrent
+    /// is renamed while preserving its `site`, `video_id`, and `archive.txt`).
+    pub fn rename_video_title(
+        &self,
+        download_id: i64,
+        new_title: &str,
+    ) -> Result<(), HistoryError> {
+        self.database.lock().execute(
+            "UPDATE videos SET title = ?2 WHERE id = (SELECT video FROM downloads WHERE id = ?1)",
+            params![download_id, new_title],
+        )?;
+        Ok(())
+    }
+
+    /// Renames a finished video's latest download on disk (single file preserving its extension, or dedicated /
+    /// newly created subfolder for multi-file items) and updates `videos.title`, `downloads.file_path`, and
+    /// `download_files.file_path`. Returns `(download_id, new_primary_path)`.
+    pub fn rename_video(
+        &self,
+        video_row: i64,
+        new_name: &str,
+        protected_roots: &[PathBuf],
+    ) -> Result<(i64, String), HistoryError> {
+        let download_id: i64 = {
+            let connection = self.database.lock();
+            connection
+                .query_row(
+                    "SELECT id FROM downloads WHERE video = ?1 ORDER BY downloaded_at DESC, id DESC LIMIT 1",
+                    [video_row],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or(HistoryError::NotFound)?
+        };
+        let new_primary =
+            self.rename_download_with_context(download_id, new_name, None, protected_roots)?;
+        Ok((download_id, new_primary))
+    }
+
+    /// Renames a finished `download_id` on disk and in History (`known_destination` comes from `QueueItem::folder`
+    /// when invoked from Downloads so loose posts inside a rule folder cleanly create a new `<new_name>` subfolder).
+    pub fn rename_download(
+        &self,
+        download_id: i64,
+        new_name: &str,
+        known_destination: Option<&Path>,
+    ) -> Result<String, HistoryError> {
+        self.rename_download_with_context(download_id, new_name, known_destination, &[])
+    }
+
+    fn rename_download_with_context(
+        &self,
+        download_id: i64,
+        new_name: &str,
+        known_destination: Option<&Path>,
+        protected_roots: &[PathBuf],
+    ) -> Result<String, HistoryError> {
+        let valid = crate::rename::validate_name(new_name)
+            .map_err(|detail| HistoryError::InvalidName { detail })?;
+        struct RenameTarget {
+            video_row: i64,
+            video_title: String,
+            is_post: bool,
+            primary_path: String,
+            entries: Vec<(Option<u32>, PathBuf)>,
+        }
+        let target = {
+            let connection = self.database.lock();
+            let (video_row, video_title, is_post, primary_path): (i64, String, bool, String) =
+                connection
+                    .query_row(
+                        "SELECT v.id, v.title, v.post_images IS NOT NULL, d.file_path
+                         FROM downloads d JOIN videos v ON v.id = d.video WHERE d.id = ?1",
+                        [download_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    )
+                    .optional()?
+                    .ok_or(HistoryError::NotFound)?;
+            let mut stmt = connection.prepare(
+                "SELECT position, file_path FROM download_files WHERE download = ?1 ORDER BY position",
+            )?;
+            let mut entries: Vec<(Option<u32>, PathBuf)> = stmt
+                .query_map([download_id], |row| {
+                    Ok((
+                        Some(row.get::<_, u32>(0)?),
+                        PathBuf::from(row.get::<_, String>(1)?),
+                    ))
+                })?
+                .collect::<Result<_, _>>()?;
+            if entries.is_empty() {
+                entries.push((None, PathBuf::from(&primary_path)));
+            }
+            RenameTarget {
+                video_row,
+                video_title,
+                is_post,
+                primary_path,
+                entries,
+            }
+        };
+        let RenameTarget {
+            video_row,
+            video_title,
+            is_post,
+            primary_path,
+            entries,
+        } = target;
+
+        let all_paths: Vec<PathBuf> = entries.iter().map(|(_, path)| path.clone()).collect();
+        let existing_paths: Vec<PathBuf> = all_paths
+            .iter()
+            .filter(|path| path.exists())
+            .cloned()
+            .collect();
+        if existing_paths.is_empty() {
+            return Err(HistoryError::FileMissing { path: primary_path });
+        }
+
+        let updated_paths: Vec<PathBuf> = if all_paths.len() == 1 {
+            let renamed = crate::rename::rename_single_file(&all_paths[0], &valid, false)
+                .map_err(map_disk_rename_error)?;
+            vec![renamed]
+        } else {
+            let common = relocate::common_folder(&existing_paths).ok_or_else(|| {
+                HistoryError::RenameFailed {
+                    path: primary_path.clone(),
+                    detail: "files don't share a common folder".to_owned(),
+                }
+            })?;
+            let in_place_dir = self.dedicated_subfolder_for(&SubfolderCheck {
+                download_id,
+                video_title: &video_title,
+                is_post,
+                common: &common,
+                files: &existing_paths,
+                known_destination,
+                protected_roots,
+            });
+            match in_place_dir {
+                Some(dir) => crate::rename::rename_folder_in_place(&dir, &valid, &all_paths, false)
+                    .map_err(map_disk_rename_error)?,
+                None => {
+                    crate::rename::move_files_into_new_subfolder(&common, &valid, &all_paths, false)
+                        .map_err(map_disk_rename_error)?
+                }
+            }
+        };
+
+        let new_primary = updated_paths
+            .first()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| primary_path.clone());
+
+        let mut connection = self.database.lock();
+        let transaction = connection.transaction()?;
+        for ((pos, _), new_path) in entries.iter().zip(&updated_paths) {
+            if let Some(position) = pos {
+                transaction.execute(
+                    "UPDATE download_files SET file_path = ?3 WHERE download = ?1 AND position = ?2",
+                    params![download_id, position, new_path.display().to_string()],
+                )?;
+            }
+        }
+        transaction.execute(
+            "UPDATE downloads SET file_path = ?2 WHERE id = ?1",
+            params![download_id, new_primary],
+        )?;
+        transaction.execute(
+            "UPDATE videos SET title = ?2 WHERE id = ?1",
+            params![video_row, valid],
+        )?;
+        transaction.commit()?;
+        Ok(new_primary)
+    }
+
+    fn dedicated_subfolder_for(&self, check: &SubfolderCheck<'_>) -> Option<PathBuf> {
+        let SubfolderCheck {
+            download_id,
+            video_title,
+            is_post,
+            common,
+            files,
+            known_destination,
+            protected_roots,
+        } = *check;
+        let _parent = common.parent()?;
+        if protected_roots
+            .iter()
+            .any(|root| crate::rename::same_path_ci(common, root))
+        {
+            return None;
+        }
+        if let Some(dest) = known_destination {
+            if crate::rename::same_path_ci(common, dest) {
+                return None;
+            }
+            if let Some(rel) = relocate::moved_within(common, dest, Path::new("")) {
+                let first = rel.components().next()?;
+                let top_sub = dest.join(first.as_os_str());
+                if !self.other_history_files_inside(download_id, &top_sub)
+                    && crate::rename::no_foreign_entries_in_dir(&top_sub, files)
+                {
+                    return Some(top_sub);
+                }
+                return None;
+            }
+        }
+        if self.other_history_files_inside(download_id, common) {
+            return None;
+        }
+        if !crate::rename::no_foreign_entries_in_dir(common, files) {
+            return None;
+        }
+        if is_post
+            && !common
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(video_title))
+        {
+            return None;
+        }
+        Some(common.to_path_buf())
+    }
+
+    fn other_history_files_inside(&self, download_id: i64, dir: &Path) -> bool {
+        let raw = dir.to_string_lossy();
+        let slash = format!(
+            "{}/%",
+            escape_like(raw.trim_end_matches(['\\', '/'])).replace('\\', "/")
+        );
+        let backslash = format!(
+            "{}\\\\%",
+            escape_like(raw.trim_end_matches(['\\', '/'])).replace('/', "\\")
+        );
+        let connection = self.database.lock();
+        connection
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM downloads d
+                    WHERE d.id != ?1
+                      AND (lower(replace(d.file_path, '\\', '/')) LIKE lower(?2) ESCAPE '\\'
+                        OR lower(d.file_path) LIKE lower(?3) ESCAPE '\\')
+                    UNION ALL
+                    SELECT 1 FROM download_files df
+                    WHERE df.download != ?1
+                      AND (lower(replace(df.file_path, '\\', '/')) LIKE lower(?2) ESCAPE '\\'
+                        OR lower(df.file_path) LIKE lower(?3) ESCAPE '\\')
+                )",
+                params![download_id, slash, backslash],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap_or(true)
+    }
+
     /// Removes a video and its downloads from the history and from `archive.txt`, so it can be downloaded again.
     /// Its files stay where they are.
     pub fn forget(&self, video_row: i64) -> Result<(), HistoryError> {
@@ -1348,6 +1610,26 @@ impl History {
             site_ids: matched_site_ids,
             urls,
         })
+    }
+}
+
+struct SubfolderCheck<'a> {
+    download_id: i64,
+    video_title: &'a str,
+    is_post: bool,
+    common: &'a Path,
+    files: &'a [PathBuf],
+    known_destination: Option<&'a Path>,
+    protected_roots: &'a [PathBuf],
+}
+
+fn map_disk_rename_error(error: crate::rename::DiskRenameError) -> HistoryError {
+    match error {
+        crate::rename::DiskRenameError::Missing { path } => HistoryError::FileMissing { path },
+        crate::rename::DiskRenameError::NameTaken { path } => HistoryError::NameTaken { path },
+        crate::rename::DiskRenameError::Io { path, detail } => {
+            HistoryError::RenameFailed { path, detail }
+        }
     }
 }
 
@@ -3475,6 +3757,127 @@ mod tests {
                 .find_browser_duplicate("https://example.com/mods/999", "ModPack.zip", Some(4096))
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn renames_single_and_multi_file_history_items_and_preserves_archive() {
+        let test = TestHistory::new();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Downloads");
+        let dedicated = root.join("Album");
+        std::fs::create_dir_all(&dedicated).unwrap();
+
+        // Single video file: preserves extension, allows case-only rename, refuses collisions, preserves archive.txt.
+        let vid_path = root.join("clip.tar.gz");
+        std::fs::write(&vid_path, b"one").unwrap();
+        let collider = root.join("taken.tar.gz");
+        std::fs::write(&collider, b"two").unwrap();
+        let vid = video("youtube", "yt1", "Clip", "Creator", 10.0);
+        let mut vid_dl = download("Best", 100, 3);
+        vid_dl.file_path = vid_path.display().to_string();
+        let vid_row = test.history.record(&vid, &vid_dl).unwrap();
+        let vid_video_id = test
+            .history
+            .page(&HistoryQuery::default(), 0, 10)
+            .unwrap()
+            .videos
+            .into_iter()
+            .find(|v| v.video.video_id == "yt1")
+            .unwrap()
+            .id;
+
+        assert!(matches!(
+            test.history.rename_video(vid_video_id, "taken", &[]),
+            Err(HistoryError::NameTaken { .. })
+        ));
+        let (dl_id, new_primary) = test
+            .history
+            .rename_video(vid_video_id, "Renamed Clip", &[])
+            .unwrap();
+        assert_eq!(dl_id, vid_row);
+        let expected_clip = root.join("Renamed Clip.tar.gz");
+        assert!(expected_clip.exists());
+        assert!(!vid_path.exists());
+        assert_eq!(new_primary, expected_clip.display().to_string());
+        // Case-only rename works on Windows.
+        let (_, case_primary) = test
+            .history
+            .rename_video(vid_video_id, "renamed clip", &[])
+            .unwrap();
+        assert_eq!(
+            case_primary,
+            root.join("renamed clip.tar.gz").display().to_string()
+        );
+        // video_id & archive.txt preserved.
+        let archive = std::fs::read_to_string(&test.history.archive_path).unwrap();
+        assert!(archive.contains("youtube yt1"));
+
+        // Multi-file post in a protected root stays in root -> creates <New Name> subfolder instead of renaming root.
+        let loose_a = dedicated.join("01.jpg");
+        let loose_b = dedicated.join("02.jpg");
+        std::fs::write(&loose_a, b"a").unwrap();
+        std::fs::write(&loose_b, b"b").unwrap();
+        let mut post = video("instagram", "ig1", "MyPost", "Artist", 0.0);
+        post.post = Some(PostContents {
+            images: 2,
+            videos: 0,
+            others: 0,
+        });
+        let mut post_dl = download("", 200, 2);
+        post_dl.file_path = loose_a.display().to_string();
+        post_dl.files = vec![
+            SavedFile {
+                path: loose_a.display().to_string(),
+                size: Some(1),
+            },
+            SavedFile {
+                path: loose_b.display().to_string(),
+                size: Some(1),
+            },
+        ];
+        post_dl.kind = DownloadKind::Post;
+        let post_dl_id = test.history.record(&post, &post_dl).unwrap();
+        // Passing `dedicated` as protected_root forces creating `dedicated/Set One/` instead of renaming `dedicated`.
+        let moved_primary = test
+            .history
+            .rename_download_with_context(
+                post_dl_id,
+                "Set One",
+                None,
+                std::slice::from_ref(&dedicated),
+            )
+            .unwrap();
+        assert!(dedicated.exists(), "protected root is preserved");
+        assert!(dedicated.join("Set One").join("01.jpg").exists());
+        assert!(dedicated.join("Set One").join("02.jpg").exists());
+        assert_eq!(
+            moved_primary,
+            dedicated
+                .join("Set One")
+                .join("01.jpg")
+                .display()
+                .to_string()
+        );
+        // Renaming again now renames the dedicated `Set One` subfolder in place to `Set Two`.
+        let in_place_primary = test
+            .history
+            .rename_download_with_context(
+                post_dl_id,
+                "Set Two",
+                None,
+                std::slice::from_ref(&dedicated),
+            )
+            .unwrap();
+        assert!(!dedicated.join("Set One").exists());
+        assert!(dedicated.join("Set Two").join("01.jpg").exists());
+        assert_eq!(
+            in_place_primary,
+            dedicated
+                .join("Set Two")
+                .join("01.jpg")
+                .display()
+                .to_string()
         );
     }
 }

@@ -629,7 +629,7 @@ export function getPresetArguments(preset: Preset): Promise<string[]> {
 
 export function getQueueItems(): Promise<QueueItem[]> {
   // `?empty` shows an empty queue, with its ways to add links.
-  if (!isTauri()) return Promise.resolve(addressHas("empty") ? [] : standIns.queueItems)
+  if (!isTauri()) return Promise.resolve(addressHas("empty") ? [] : [...standIns.queueItems])
   return invoke<QueueItem[]>("queue_items")
 }
 
@@ -663,6 +663,12 @@ export function addPostToQueue(
 export function setQueueFolder(id: number, folder: string | null): Promise<QueueItem> {
   if (!isTauri()) return outsideTauri()
   return invoke<QueueItem>("set_queue_folder", { id, folder })
+}
+
+/** Renames a download's single file stem or multi-file folder across all states. Rejects with a DownloadError. */
+export function renameQueueItem(id: number, name: string): Promise<QueueItem> {
+  if (!isTauri()) return Promise.resolve(standIns.renameQueueItem(id, name))
+  return invoke<QueueItem>("rename_queue_item", { id, name })
 }
 
 /** The files of a post its downloads left out, by number, or null when they left none out (or there were none). */
@@ -921,7 +927,7 @@ export function onQueueChanged(handler: (items: QueueItem[]) => void): Promise<U
 /** Links waiting to be started, oldest first. */
 export function getPendingLinks(): Promise<PendingLink[]> {
   // `?empty` shows an empty Pending, with its ways to add links.
-  if (!isTauri()) return Promise.resolve(addressHas("empty") ? [] : standIns.pendingLinks)
+  if (!isTauri()) return Promise.resolve(addressHas("empty") ? [] : [...standIns.pendingLinks])
   return invoke<PendingLink[]>("pending_links")
 }
 
@@ -1074,6 +1080,15 @@ export async function setPendingPreset(id: number, presetId: string | null): Pro
   await invoke("set_pending_preset", { id, presetId })
 }
 
+/** Renames a pending link's file stem or folder before starting. Rejects with a DownloadError. */
+export async function renamePendingLink(id: number, name: string): Promise<void> {
+  if (!isTauri()) {
+    standIns.renamePendingLink(id, name)
+    return
+  }
+  await invoke("rename_pending_link", { id, name })
+}
+
 /** Picks one folder for every eligible pending link in `ids`, or `null` for the one the rules give. */
 export async function setPendingFolders(ids: number[], folder: string | null): Promise<void> {
   if (!isTauri()) return outsideTauri()
@@ -1104,7 +1119,7 @@ export async function startPendingLinks(ids: number[], presetId: string): Promis
 /** Every torrent, oldest first. */
 export function getTorrents(): Promise<Torrent[]> {
   // `?empty` shows an empty Torrents view too.
-  if (!isTauri()) return Promise.resolve(addressHas("empty") ? [] : standIns.torrents)
+  if (!isTauri()) return Promise.resolve(addressHas("empty") ? [] : [...standIns.torrents])
   return invoke<Torrent[]>("torrents")
 }
 
@@ -1267,6 +1282,15 @@ export async function restartTorrent(id: number): Promise<void> {
 export async function locateTorrentFiles(id: number, folder: string): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("locate_torrent_files", { id, folder })
+}
+
+/** Renames a torrent's single file stem or multi-file folder. Rejects with a DownloadError. */
+export async function renameTorrent(id: number, name: string): Promise<void> {
+  if (!isTauri()) {
+    standIns.renameTorrent(id, name)
+    return
+  }
+  await invoke("rename_torrent", { id, name })
 }
 
 /** How links get added besides pasting them: the clipboard watcher and Download Right Away. */
@@ -1904,6 +1928,12 @@ export function getDownloadLog(id: number): Promise<DownloadLog> {
 export function moveHistoryFiles(videoIds: number[], folder: string): Promise<MovedFiles> {
   if (!isTauri()) return outsideTauri()
   return invoke<MovedFiles>("move_history_files", { videoIds, folder })
+}
+
+/** Renames a History entry's file or dedicated folder on disk and updates its title/paths. Rejects with a HistoryError. */
+export function renameHistoryItem(videoRow: number, name: string): Promise<string> {
+  if (!isTauri()) return Promise.resolve(standIns.renameHistoryItem(videoRow, name))
+  return invoke<string>("rename_history_item", { videoRow, name })
 }
 
 /** How many folders hold the videos' files that are still there. */

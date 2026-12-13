@@ -437,6 +437,21 @@ pub fn restore_cleared_downloads(queue: Queue<'_>) -> Result<(), DownloadError> 
     queue.restore_cleared().map(|_| ())
 }
 
+/// Renames a download in Downloads (immediate for Done, queued on finish while Running, saved for Waiting/Stopped/Failed).
+#[tauri::command]
+pub async fn rename_queue_item(
+    queue: Queue<'_>,
+    id: i64,
+    name: String,
+) -> Result<QueueItem, DownloadError> {
+    let queue = Arc::clone(&queue);
+    tauri::async_runtime::spawn_blocking(move || queue.rename(id, &name))
+        .await
+        .map_err(|error| DownloadError::Unexpected {
+            detail: error.to_string(),
+        })?
+}
+
 /// How downloads run: how many at once, the speed limit, the cookies browser, and where posts go and how fast.
 #[tauri::command]
 pub fn download_options(queue: Queue<'_>) -> DownloadSettings {

@@ -140,6 +140,7 @@ impl TorrentEngine for Libtorrent {
                 trackers: &job.trackers,
                 resume_data: job.resume_data.as_deref(),
                 upload_only: job.upload_only,
+                file_paths: &job.file_paths,
             })
             .map_err(|detail| TorrentError::Download { detail })
     }
@@ -161,8 +162,14 @@ impl TorrentEngine for Libtorrent {
 
     fn delete_files(&self, job: &TorrentJob) -> Result<(), TorrentError> {
         self.session()?
-            .delete_files(&job.metadata, &job.folder)
+            .delete_files(&job.metadata, &job.folder, &job.file_paths)
             .map_err(|detail| TorrentError::FilesNotDeleted { detail })
+    }
+
+    fn rename_files(&self, id: i64, file_paths: &[String]) -> Result<(), TorrentError> {
+        self.session()?
+            .rename_files(id, file_paths)
+            .map_err(|detail| TorrentError::RenameFailed { detail })
     }
 
     fn statuses(&self) -> Vec<EngineStatus> {

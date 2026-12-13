@@ -10,6 +10,7 @@ import {
   Link,
   PanelBottomClose,
   PanelBottomOpen,
+  Pencil,
   Play,
   RotateCcw,
   Search,
@@ -29,6 +30,7 @@ import {
   openWebPage,
   pickFolder,
   queryKeys,
+  renameHistoryItem,
   showDownloadFileInFolder,
   showDownloadInFolder,
   showVideosInFolders,
@@ -55,11 +57,13 @@ import { TileLabel } from "../components/MediaTiles"
 import { Menu, type MenuItem } from "../components/Menu"
 import { Page } from "../components/Page"
 import { PickerViewControls } from "../components/PickerViewControls"
+import { RenameDialog } from "../components/RenameDialog"
 import { StatusMessage, type StatusTone } from "../components/StatusMessage"
 import { Thumbnail } from "../components/Thumbnail"
 import { CreatorThumbnail } from "../components/CreatorThumbnail"
 import { ListingPicture } from "../components/ListingPicker"
 import { historyCreatorPicture } from "../creatorPictures"
+import { historyRenameTarget } from "../rename"
 import { describeHistoryError, type ErrorDescription } from "../errors"
 import { groupPath } from "../arrange"
 import { useFoldedGroups } from "../foldedGroups"
@@ -132,6 +136,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
   const { data: watchedSources = [] } = useWatchedSources()
   const watchedLabels = sourceLabels(watchedSources)
   const [watchedSource, setWatchedSource] = useState<number | null>(target?.watchedSource ?? null)
+  const [renaming, setRenaming] = useState<HistoryVideo | null>(null)
   const [search, setSearch] = useState("")
   const [site, setSite] = useState<string | null>(null)
   const [preset, setPreset] = useState<string | null>(null)
@@ -422,6 +427,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
       downloadsOpen={openDownloads.has(video.id)}
       onToggleDownloads={toggleDownloads}
       onMoveFiles={moveFiles}
+      onRename={setRenaming}
       onHide={onHide}
     />
   )
@@ -458,6 +464,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                   onShow={() => tileRows.show(video.id, null)}
                   onHide={tileRows.hide}
                   onMoveFiles={moveFiles}
+                  onRename={setRenaming}
                   onError={setError}
                 />
               )}
@@ -677,6 +684,23 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
           <div key={tileRows.shown.opened}>{historyRow(shownVideo, tileRows.hide)}</div>
         )}
       </DetailsDock>
+      {renaming && (
+        <RenameDialog
+          key={renaming.id}
+          target={historyRenameTarget(renaming)!}
+          errorMode="history"
+          onRename={async (newName) => {
+            await renameHistoryItem(renaming.id, newName)
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: queryKeys.history }),
+              queryClient.invalidateQueries({ queryKey: queryKeys.videoDownloads }),
+              queryClient.invalidateQueries({ queryKey: queryKeys.downloadFiles }),
+              queryClient.invalidateQueries({ queryKey: queryKeys.queue }),
+            ])
+          }}
+          onClose={() => setRenaming(null)}
+        />
+      )}
     </Page>
   )
 }
@@ -713,6 +737,7 @@ interface HistoryTileProps {
   onShow: () => void
   onHide: () => void
   onMoveFiles: (videoIds: number[]) => Promise<void>
+  onRename: (video: HistoryVideo) => void
   onError: (error: ErrorDescription | null) => void
 }
 
@@ -727,6 +752,7 @@ function HistoryTile({
   onShow,
   onHide,
   onMoveFiles,
+  onRename,
   onError,
 }: HistoryTileProps) {
   const { showLink } = useAppActions()
@@ -763,6 +789,7 @@ function HistoryTile({
   ]
     .filter(Boolean)
     .join("\n")
+  const tileRename = historyRenameTarget(video)
   const menuItems = (): MenuItem[] => [
     ...(exists
       ? [
@@ -775,6 +802,15 @@ function HistoryTile({
     place.shown
       ? { label: strings.tiles.hideDetails, icon: PanelBottomClose, onSelect: onHide }
       : { label: strings.tiles.showDetails, icon: PanelBottomOpen, onSelect: onShow },
+    ...(tileRename
+      ? [
+          {
+            label: tileRename.kind === "file" ? strings.rename.renameFile : strings.rename.renameFolder,
+            icon: Pencil,
+            onSelect: () => onRename(video),
+          },
+        ]
+      : []),
     { label: text.downloadAgain, icon: RotateCcw, onSelect: () => showLink(video.url) },
     { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
     { label: text.forget, icon: Trash2, danger: true, onSelect: () => run(() => forgetOne(queryClient, video)) },
@@ -854,6 +890,7 @@ interface HistoryRowProps {
   onToggleDownloads: (videoId: number) => void
   /** Move Files…, for this video alone. */
   onMoveFiles: (videoIds: number[]) => Promise<void>
+  onRename: (video: HistoryVideo) => void
   /** Shown for a picture: hides the row again, with a button of its own. */
   onHide?: () => void
 }
@@ -885,6 +922,7 @@ const HistoryRow = memo(function HistoryRow({
   downloadsOpen,
   onToggleDownloads,
   onMoveFiles,
+  onRename,
   onHide,
 }: HistoryRowProps) {
   const { showLink } = useAppActions()
@@ -903,6 +941,8 @@ const HistoryRow = memo(function HistoryRow({
     action().catch((caught: unknown) => setError(describeHistoryError(caught)))
   }
   const forget = () => run(() => forgetOne(queryClient, video))
+  const renameTarget = historyRenameTarget(video)
+  const renameLabel = renameTarget?.kind === "file" ? strings.rename.renameFile : strings.rename.renameFolder
   const rowMenuItems = (): MenuItem[] => [
     ...(exists
       ? [
@@ -912,6 +952,7 @@ const HistoryRow = memo(function HistoryRow({
       : []),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => run(() => openWebPage(video.url)) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
+    ...(renameTarget ? [{ label: renameLabel, icon: Pencil, onSelect: () => onRename(video) }] : []),
     { label: text.downloadAgain, icon: RotateCcw, onSelect: () => showLink(video.url) },
     { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
     { label: text.forget, icon: Trash2, danger: true, onSelect: forget },
@@ -998,6 +1039,7 @@ const HistoryRow = memo(function HistoryRow({
         <Menu
           label={text.moreActions}
           items={[
+            ...(renameTarget ? [{ label: renameLabel, onSelect: () => onRename(video) }] : []),
             { label: text.downloadAgain, onSelect: () => showLink(video.url) },
             { label: text.moveFiles, onSelect: () => void onMoveFiles([video.id]) },
             { label: text.forget, onSelect: forget, danger: true },

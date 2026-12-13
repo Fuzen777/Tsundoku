@@ -58,6 +58,11 @@ pub trait TorrentEngine: Send + Sync {
     /// its files and anything the engine kept beside them, nothing else.
     fn delete_files(&self, job: &TorrentJob) -> Result<(), TorrentError>;
 
+    /// Renames files of a torrent active in the engine (paths in non-pad order).
+    fn rename_files(&self, _id: i64, _file_paths: &[String]) -> Result<(), TorrentError> {
+        Ok(())
+    }
+
     /// Every torrent the engine has, as it is now.
     fn statuses(&self) -> Vec<EngineStatus>;
 
@@ -153,6 +158,8 @@ pub struct TorrentJob {
     /// To seed only: it uploads and never downloads, so one whose files went missing meanwhile is checked and says so
     /// rather than download them again.
     pub upload_only: bool,
+    /// Custom relative paths in the torrent's non-pad file order; empty to use metadata defaults.
+    pub file_paths: Vec<String>,
 }
 
 /// A torrent the engine has, as it is now.
@@ -356,6 +363,12 @@ pub enum TorrentError {
     /// Moving its files would replace a file of the same name in the folder they go to: nothing moved.
     #[error("{path} is there already, so nothing moved")]
     NameTaken { path: String },
+    /// A file or folder name is invalid on Windows.
+    #[error("{detail}")]
+    InvalidName { detail: String },
+    /// Renaming the torrent's file or folder failed.
+    #[error("couldn't rename: {detail}")]
+    RenameFailed { detail: String },
     /// The folder picked for its files is inside its own folder, which moves.
     #[error("{folder} is inside its own folder")]
     InsideItself { folder: String },

@@ -194,6 +194,12 @@ export function describeHistoryError(error: unknown): ErrorDescription {
       return { message: text.archive, detail: error.detail }
     case "openFailed":
       return { message: text.openFailed, detail: error.detail }
+    case "invalidName":
+      return { message: text.invalidName(error.detail) }
+    case "nameTaken":
+      return { message: text.nameTaken(error.path), detail: error.path }
+    case "renameFailed":
+      return { message: text.renameFailed, detail: `${error.path}: ${error.detail}` }
   }
 }
 
@@ -294,6 +300,10 @@ export function describeDownloadError(error: unknown): ErrorDescription {
       return { message: text.directLinkExpired(error.site) }
     case "torrent":
       return describeTorrentError(error.error)
+    case "invalidName":
+      return { message: text.invalidName(error.detail) }
+    case "nameTaken":
+      return { message: text.nameTaken(error.path), detail: error.path }
     case "unexpected":
       return { message: strings.errors.unexpected, detail: error.detail }
   }
@@ -386,6 +396,10 @@ export function describeTorrentError(error: TorrentError): ErrorDescription {
       return { message: text.notLocated(error.folder), detail: error.detail }
     case "nameTaken":
       return { message: text.nameTaken(error.path) }
+    case "invalidName":
+      return { message: text.invalidName(error.detail) }
+    case "renameFailed":
+      return { message: text.renameFailed, detail: error.detail }
     case "insideItself":
       return { message: text.insideItself(error.folder) }
     case "moveFailed":

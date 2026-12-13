@@ -575,6 +575,7 @@ mod tests {
             link: None,
             magnet_link: None,
             name: Some(format!("Torrent {id}")),
+            custom_name: None,
             state,
             problem: None,
             reading_since: None,

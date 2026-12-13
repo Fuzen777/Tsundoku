@@ -43,7 +43,7 @@ use crate::browsers;
 use crate::cancel::CancelToken;
 use crate::database::Database;
 use crate::debug_log::{self, Area};
-use crate::history::{History, NewDownload, PastDownload, SavedFile, canonical_url};
+use crate::history::{History, HistoryError, NewDownload, PastDownload, SavedFile, canonical_url};
 use crate::listing::ListingKind;
 use crate::metadata::{DirectDetails, PreviewError, VideoInfo};
 use crate::passwords::{KnownPasswords, Password};
@@ -113,6 +113,13 @@ pub struct QueueItem {
     #[serde(skip)]
     #[ts(skip)]
     pub file_name: Option<String>,
+    /// User-supplied stem (single file) or folder name (multi-file), persisted so renames apply across restarts.
+    #[serde(default)]
+    pub custom_name: Option<String>,
+    /// Title originally read from the source before the user renamed this download.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub original_title: Option<String>,
     pub state: QueueState,
     /// Download Again with the same preset: replace the file made before.
     pub overwrite: bool,
@@ -370,6 +377,12 @@ pub enum DownloadError {
     /// A direct HTTP download link from the browser expired or refused resume (`direct_runner`).
     #[error("the download link from {site} expired")]
     DirectLinkExpired { site: String, page: String },
+    /// A file or folder name is invalid on Windows.
+    #[error("{detail}")]
+    InvalidName { detail: String },
+    /// Renaming would overwrite an existing file or folder on disk.
+    #[error("{path} already exists")]
+    NameTaken { path: String },
     #[error("unexpected error: {detail}")]
     Unexpected { detail: String },
 }
@@ -401,6 +414,8 @@ struct AddChoices {
     password: Option<Password>,
     /// What it was picked from.
     source: Option<QueueSource>,
+    /// User-supplied custom name forwarded from Pending.
+    custom_name: Option<String>,
 }
 
 /// Told about every change, to pass it on to the UI.
@@ -621,6 +636,24 @@ impl DownloadQueue {
         rule_id: Option<String>,
         password: Option<Password>,
     ) -> Result<QueueItem, DownloadError> {
+        self.add_in_with_name(video, preset_id, overwrite, folder, rule_id, password, None)
+    }
+
+    /// `add_in` forwarding an optional custom name chosen while Pending.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "add_in choices plus optional custom_name from Pending"
+    )]
+    pub fn add_in_with_name(
+        &self,
+        video: VideoInfo,
+        preset_id: &str,
+        overwrite: bool,
+        folder: Option<String>,
+        rule_id: Option<String>,
+        password: Option<Password>,
+        custom_name: Option<String>,
+    ) -> Result<QueueItem, DownloadError> {
         let item = self.insert_video(
             video,
             preset_id,
@@ -630,6 +663,7 @@ impl DownloadQueue {
                 rule_id,
                 password,
                 source: None,
+                custom_name,
             },
         )?;
         self.schedule();
@@ -639,7 +673,7 @@ impl DownloadQueue {
     /// Saves a video with a preset in the queue, waiting, for `add` or `add_many` to start.
     fn insert_video(
         &self,
-        video: VideoInfo,
+        mut video: VideoInfo,
         preset_id: &str,
         overwrite: bool,
         choices: AddChoices,
@@ -649,6 +683,7 @@ impl DownloadQueue {
             rule_id,
             password,
             source,
+            custom_name,
         } = choices;
         let preset = self.presets.get(preset_id).ok_or(DownloadError::Preset {
             error: PresetError::NotFound,
@@ -658,6 +693,10 @@ impl DownloadQueue {
             .map_err(|error| DownloadError::Preset { error })?;
         if self.contains(&video.site, &video.video_id) {
             return Err(DownloadError::AlreadyQueued);
+        }
+        let original_title = custom_name.as_ref().map(|_| video.title.clone());
+        if let Some(name) = &custom_name {
+            video.title = name.clone();
         }
         let chosen = self.chosen_folder(chosen);
         let folder_chosen = chosen.is_some();
@@ -675,6 +714,8 @@ impl DownloadQueue {
             folder_from,
             source,
             file_name,
+            custom_name,
+            original_title,
             password,
             video,
             preset: Some(preset),
@@ -715,6 +756,18 @@ impl DownloadQueue {
         rule_id: Option<String>,
         password: Option<Password>,
     ) -> Result<QueueItem, DownloadError> {
+        self.add_post_in_with_name(video, folder, rule_id, password, None)
+    }
+
+    /// `add_post_in` forwarding an optional custom name chosen while Pending.
+    pub fn add_post_in_with_name(
+        &self,
+        video: VideoInfo,
+        folder: Option<String>,
+        rule_id: Option<String>,
+        password: Option<Password>,
+        custom_name: Option<String>,
+    ) -> Result<QueueItem, DownloadError> {
         let item = self.insert_post(
             video,
             AddChoices {
@@ -722,6 +775,7 @@ impl DownloadQueue {
                 rule_id,
                 password,
                 source: None,
+                custom_name,
             },
         )?;
         self.schedule();
@@ -772,7 +826,7 @@ impl DownloadQueue {
     /// Saves a post or a file host's link in the queue, waiting, for `add_post` or `add_many` to start.
     fn insert_post(
         &self,
-        video: VideoInfo,
+        mut video: VideoInfo,
         choices: AddChoices,
     ) -> Result<QueueItem, DownloadError> {
         let AddChoices {
@@ -780,6 +834,7 @@ impl DownloadQueue {
             rule_id,
             password,
             source,
+            custom_name,
         } = choices;
         if video.post.is_none() && video.files.is_none() {
             return Err(DownloadError::WrongState);
@@ -798,6 +853,10 @@ impl DownloadQueue {
         }
         if self.contains(&video.site, &video.video_id) {
             return Err(DownloadError::AlreadyQueued);
+        }
+        let original_title = custom_name.as_ref().map(|_| video.title.clone());
+        if let Some(name) = &custom_name {
+            video.title = name.clone();
         }
         let chosen = self.chosen_folder(chosen);
         let folder_chosen = chosen.is_some();
@@ -831,6 +890,8 @@ impl DownloadQueue {
             folder_from,
             source,
             file_name,
+            custom_name,
+            original_title,
             password,
             video,
             preset: None,
@@ -911,6 +972,8 @@ impl DownloadQueue {
             folder_from,
             source: None,
             file_name,
+            custom_name: None,
+            original_title: None,
             password: None,
             video,
             preset: None,
@@ -980,6 +1043,8 @@ impl DownloadQueue {
             folder_from,
             source: None,
             file_name,
+            custom_name: None,
+            original_title: None,
             password: None,
             video,
             preset: None,
@@ -1048,6 +1113,8 @@ impl DownloadQueue {
             folder_from,
             source: None,
             file_name,
+            custom_name: None,
+            original_title: None,
             password: None,
             video,
             preset: None,
@@ -1340,6 +1407,105 @@ impl DownloadQueue {
         self.notify();
         self.schedule();
         Ok(item)
+    }
+
+    /// Renames a download: updates its custom name immediately for Waiting/Stopped/Failed/Running items (applied on
+    /// completion when Running), or renames files on disk and in History when Done.
+    pub fn rename(&self, id: i64, new_name: &str) -> Result<QueueItem, DownloadError> {
+        let valid = crate::rename::validate_name(new_name)
+            .map_err(|detail| DownloadError::InvalidName { detail })?;
+        let (done_id, known_folder) = {
+            let mut state = lock(&self.state);
+            let item = find(&mut state.items, id)?;
+            match item.state {
+                QueueState::Waiting
+                | QueueState::Stopped
+                | QueueState::Failed
+                | QueueState::Running => {
+                    if item.original_title.is_none() {
+                        item.original_title = Some(item.video.title.clone());
+                    }
+                    item.custom_name = Some(valid.clone());
+                    item.video.title = valid;
+                    self.store.update(item)?;
+                    let updated = item.clone();
+                    drop(state);
+                    self.notify();
+                    return Ok(updated);
+                }
+                QueueState::Done => {
+                    let result = item.result.as_ref().ok_or(DownloadError::NoFile)?;
+                    (result.download_id, PathBuf::from(&item.folder))
+                }
+            }
+        };
+        let new_primary = self
+            .history
+            .rename_download(done_id, &valid, Some(&known_folder))
+            .map_err(|error| match error {
+                HistoryError::InvalidName { detail } => DownloadError::InvalidName { detail },
+                HistoryError::NameTaken { path } => DownloadError::NameTaken { path },
+                HistoryError::NotFound => DownloadError::NotFound,
+                HistoryError::FileMissing { path } => DownloadError::Folder {
+                    path,
+                    detail: "download file is missing".to_owned(),
+                },
+                HistoryError::RenameFailed { path, detail } => {
+                    DownloadError::Folder { path, detail }
+                }
+                HistoryError::Database { detail }
+                | HistoryError::Archive { detail }
+                | HistoryError::OpenFailed { detail } => DownloadError::Storage { detail },
+                HistoryError::NewerVersion { .. } => DownloadError::Storage {
+                    detail: error.to_string(),
+                },
+            })?;
+        let updated = {
+            let mut state = lock(&self.state);
+            let item = find(&mut state.items, id)?;
+            if item.original_title.is_none() {
+                item.original_title = Some(item.video.title.clone());
+            }
+            item.custom_name = Some(valid.clone());
+            item.video.title = valid;
+            if let Some(result) = item.result.as_mut() {
+                result.file_path = new_primary;
+            }
+            self.store.update(item)?;
+            item.clone()
+        };
+        self.notify();
+        Ok(updated)
+    }
+
+    /// Synchronizes a finished queue item after its record was renamed from History.
+    pub fn sync_renamed(&self, download_id: i64, new_title: &str, new_file_path: &str) {
+        let mut changed = false;
+        {
+            let mut state = lock(&self.state);
+            for item in &mut state.items {
+                if item.state == QueueState::Done
+                    && item
+                        .result
+                        .as_ref()
+                        .is_some_and(|result| result.download_id == download_id)
+                {
+                    if item.original_title.is_none() {
+                        item.original_title = Some(item.video.title.clone());
+                    }
+                    item.custom_name = Some(new_title.to_owned());
+                    item.video.title = new_title.to_owned();
+                    if let Some(result) = item.result.as_mut() {
+                        result.file_path = new_file_path.to_owned();
+                    }
+                    let _ = self.store.update(item);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.notify();
+        }
     }
 
     /// A folder picked for a download, as a full path: one that isn't is inside the download folder. Blank means none.
@@ -1829,11 +1995,21 @@ impl DownloadQueue {
     fn job_for(&self, item: &QueueItem) -> JobSpec {
         let options = self.options();
         let pause = options.pause_for(&item.video.url);
+        let post_count = item.video.post.map(|contents| {
+            item.video
+                .post_file_count()
+                .unwrap_or(contents.images + contents.videos + contents.others)
+        });
+        let post_multi_folder = post_count.is_some_and(|count| count > 1);
+        let folder = match (post_multi_folder, item.custom_name.as_deref()) {
+            (true, Some(custom)) => PathBuf::from(&item.folder).join(custom),
+            _ => PathBuf::from(&item.folder),
+        };
         JobSpec {
             id: item.id,
             url: item.video.url.clone(),
             preset: item.preset.clone(),
-            folder: PathBuf::from(&item.folder),
+            folder,
             temp_folder: temp_folder(item),
             log_path: self.log_path(item.id),
             overwrite: item.overwrite,
@@ -1851,20 +2027,24 @@ impl DownloadQueue {
                     .post_file_count()
                     .unwrap_or(contents.images + contents.videos + contents.others),
                 range: item.video.picked_post_files(),
-                file_name: post_names::gallery_format(
-                    item.file_name.as_deref().unwrap_or(&options.post_file_name),
-                    &item.video,
-                ),
+                file_name: if !post_multi_folder && let Some(custom) = item.custom_name.as_deref() {
+                    post_names::literal_file_name(custom)
+                } else {
+                    post_names::gallery_format(
+                        item.file_name.as_deref().unwrap_or(&options.post_file_name),
+                        &item.video,
+                    )
+                },
             }),
             files: item.video.files,
             files_pause: pause,
             picked_files: item.video.picked_shared_files(),
-            shared_file_name: item
-                .video
-                .files
-                .is_some()
-                .then(|| item.file_name.clone())
-                .flatten(),
+            shared_file_name: if item.video.files.is_some() || item.direct.is_some() {
+                item.custom_name.clone().or_else(|| item.file_name.clone())
+            } else {
+                None
+            },
+            custom_name: item.custom_name.clone(),
             caught_links: item.caught_links.clone(),
             window_offer: None,
             direct: item.direct.as_ref().map(|file| {
@@ -2122,12 +2302,28 @@ impl DownloadQueue {
                 (
                     _,
                     JobOutcome::Finished {
-                        files,
+                        mut files,
                         format,
                         shared,
                     },
                 ) => {
-                    name_after_its_file(&mut item.video, &files);
+                    if item.custom_name.is_none() {
+                        name_after_its_file(&mut item.video, &files);
+                    }
+                    if item.custom_name != job.custom_name
+                        && let Some(new_name) = item.custom_name.as_deref()
+                    {
+                        match apply_queued_rename(Path::new(&item.folder), new_name, &files) {
+                            Ok(renamed) => files = renamed,
+                            Err(error) => debug_log::write(
+                                Area::Downloads,
+                                format_args!(
+                                    "#{} queued rename to {:?} failed: {:?}",
+                                    item.id, new_name, error
+                                ),
+                            ),
+                        }
+                    }
                     match self.record(item, &files, &shared, format) {
                         Ok(result) => {
                             item.state = QueueState::Done;
@@ -2413,6 +2609,31 @@ fn seconds_since_epoch() -> i64 {
 
 /// A file host's link read through the check window is named after the link until its file is known: once it's
 /// downloaded, it takes its file's name (`hosts::windowed`).
+fn apply_queued_rename(
+    known_destination: &Path,
+    new_name: &str,
+    files: &[PathBuf],
+) -> Result<Vec<PathBuf>, crate::rename::DiskRenameError> {
+    if files.len() == 1 {
+        let renamed = crate::rename::rename_single_file(&files[0], new_name, true)?;
+        return Ok(vec![renamed]);
+    }
+    if let Some(common) = crate::relocate::common_folder(files)
+        && !crate::rename::same_path_ci(&common, known_destination)
+        && let Some(rel) = crate::relocate::moved_within(&common, known_destination, Path::new(""))
+        && let Some(first) = rel.components().next()
+    {
+        let top_sub = known_destination.join(first.as_os_str());
+        if top_sub.is_dir() && crate::rename::no_foreign_entries_in_dir(&top_sub, files) {
+            return crate::rename::rename_folder_in_place(&top_sub, new_name, files, true);
+        }
+    }
+    let root = crate::relocate::common_folder(files)
+        .filter(|dir| crate::rename::same_path_ci(dir, known_destination))
+        .unwrap_or_else(|| known_destination.to_path_buf());
+    crate::rename::move_files_into_new_subfolder(&root, new_name, files, true)
+}
+
 fn name_after_its_file(video: &mut VideoInfo, files: &[PathBuf]) {
     if video.files.is_some()
         && video.title == video.video_id

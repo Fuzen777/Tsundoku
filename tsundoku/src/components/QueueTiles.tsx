@@ -17,6 +17,7 @@ import {
   PanelBottomClose,
   PanelBottomOpen,
   Pause,
+  Pencil,
   Play,
   RefreshCw,
   RotateCcw,
@@ -54,6 +55,7 @@ import {
   useItemActions,
   useQueueLook,
 } from "../queueItems"
+import { queueRenameTarget } from "../rename"
 import { tileActions, type TileAction } from "../queueSources"
 import { strings } from "../strings"
 import type { TileRows } from "../tileRows"
@@ -196,6 +198,14 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
         return shown
           ? { label: text.hideDetails, icon: PanelBottomClose, onSelect: onHide }
           : { label: text.showDetails, icon: PanelBottomOpen, onSelect: () => onShow(item.id, null) }
+      case "rename": {
+        const target = queueRenameTarget(item)
+        return {
+          label: target.kind === "file" ? strings.rename.renameFile : strings.rename.renameFolder,
+          icon: Pencil,
+          onSelect: () => look.onRename?.(item),
+        }
+      }
       case "downloadNext":
         return { label: queue.downloadNext, icon: ListStart, onSelect: () => act(downloadNext) }
       case "changeFolder":

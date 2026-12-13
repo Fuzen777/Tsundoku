@@ -89,6 +89,7 @@ export type TileAction =
   | "openLink"
   | "copyLink"
   | "details"
+  | "rename"
   | "downloadNext"
   | "changeFolder"
   | "usualFolder"
@@ -114,6 +115,7 @@ export function tileActions(item: QueueItem): TileAction[] {
     "openLink",
     "copyLink",
     "details",
+    "rename",
     state === "waiting" && "downloadNext",
     movable && "changeFolder",
     movable && item.folderChosen && "usualFolder",

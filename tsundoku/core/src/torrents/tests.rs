@@ -198,6 +198,11 @@ impl TorrentEngine for FakeEngine {
         Ok(())
     }
 
+    fn rename_files(&self, id: i64, file_paths: &[String]) -> Result<(), TorrentError> {
+        lock(&self.calls).push(format!("rename {id} {file_paths:?}"));
+        Ok(())
+    }
+
     fn statuses(&self) -> Vec<EngineStatus> {
         lock(&self.downloads).values().cloned().collect()
     }
@@ -5793,5 +5798,146 @@ fn pure_archive_bound_for_root_download_folder_unpacks_beside_and_cleans_up_afte
     assert_eq!(
         std::fs::read_to_string(root.join("hello.txt")).unwrap(),
         "world"
+    );
+}
+
+#[test]
+fn renames_torrents_before_start_in_engine_stopped_and_finished_with_history_sync() {
+    let test = Test::new();
+    let _ = test.download_here();
+
+    // 1. Before Start (multi-file): rewrites entry name + shared file folder and forwards custom paths on start.
+    let multi_id = test.ready_with(holiday(Some(&hash(70)), None));
+    test.torrents.rename(multi_id, "Vacation Renamed").unwrap();
+    let multi = test.torrent(multi_id);
+    assert_eq!(multi.name.as_deref(), Some("Vacation Renamed"));
+    assert_eq!(multi.custom_name.as_deref(), Some("Vacation Renamed"));
+    let multi_paths: Vec<String> = multi
+        .video
+        .as_ref()
+        .unwrap()
+        .shared_files
+        .iter()
+        .map(|f| f.path.clone())
+        .collect();
+    assert!(
+        multi_paths
+            .iter()
+            .all(|path| path.starts_with("Vacation Renamed/")),
+        "paths rewritten: {multi_paths:?}"
+    );
+    test.torrents.start(multi_id).unwrap();
+    let started_job = lock(&test.engine.started)
+        .iter()
+        .find(|j| j.id == multi_id)
+        .unwrap()
+        .clone();
+    assert_eq!(started_job.file_paths, multi_paths);
+
+    // 2. Active in engine: calls engine.rename_files + keep_resume_data.
+    test.torrents.rename(multi_id, "Active Live").unwrap();
+    assert!(
+        lock(&test.engine.calls)
+            .iter()
+            .any(|c| c.starts_with(&format!("rename {multi_id} ["))),
+        "engine.rename_files invoked"
+    );
+    assert_eq!(test.torrent(multi_id).name.as_deref(), Some("Active Live"));
+
+    // 3. Single-file finished torrent on disk: renames file on disk, preserves extension, updates History.
+    let single_contents = pure_zip_contents(&hash(71), "movie.mkv", "movie.mkv", 5);
+    let single_id = test.ready_with(single_contents);
+    test.torrents.start(single_id).unwrap();
+    let dl_dir = PathBuf::from(test.torrent(single_id).download_folder.unwrap());
+    std::fs::create_dir_all(&dl_dir).unwrap();
+    std::fs::write(dl_dir.join("movie.mkv"), b"12345").unwrap();
+    test.engine.set(single_id, |s| {
+        s.phase = EnginePhase::Complete;
+        s.done = 5;
+        s.wanted = 5;
+    });
+    test.torrents.tick(Instant::now());
+    test.recorded(single_id);
+    test.torrents.stop_seeding(single_id).unwrap();
+    assert_eq!(test.state_of(single_id), TorrentState::Finished);
+
+    // Collision check rejects existing filename.
+    std::fs::write(dl_dir.join("occupied.mkv"), b"x").unwrap();
+    assert!(matches!(
+        test.torrents.rename(single_id, "occupied"),
+        Err(DownloadError::NameTaken { .. })
+    ));
+
+    test.torrents.rename(single_id, "Feature Film").unwrap();
+    let expected_file = dl_dir.join("Feature Film.mkv");
+    assert!(!dl_dir.join("movie.mkv").exists());
+    assert!(expected_file.exists());
+    assert_eq!(
+        test.history_paths(),
+        [
+            expected_file.display().to_string(),
+            expected_file.display().to_string(),
+        ]
+    );
+    let page = test
+        .history
+        .page(&crate::history::HistoryQuery::default(), 0, 10)
+        .unwrap();
+    assert!(
+        page.videos.iter().any(|v| v.video.title == "Feature Film"),
+        "History video title synced"
+    );
+
+    // 4. Split pure-archive torrent: renames seeding archive and extracted destination folder & History.
+    let split = Test::new();
+    let _ = split.download_here();
+    let split_root = split.settings.get().downloads.resolved_folder();
+    let ext_dir = split.folder.path().join("ExtractedDest");
+    split.set_seeding(SeedUntil::Stopped, 100, 60);
+    let zip_size = write_zip_at(
+        &split_root.join("release.zip"),
+        &[("ep1.txt", b"1"), ("ep2.txt", b"2")],
+    );
+    let split_id = split.ready_with(pure_zip_contents(
+        &hash(72),
+        "Release",
+        "release.zip",
+        zip_size,
+    ));
+    split
+        .torrents
+        .set_folder(split_id, Some(ext_dir.display().to_string()))
+        .unwrap();
+    split.torrents.start(split_id).unwrap();
+    split.engine.set(split_id, |s| {
+        s.phase = EnginePhase::Complete;
+        s.done = zip_size;
+        s.wanted = zip_size;
+    });
+    split.torrents.tick(Instant::now());
+    split.recorded(split_id);
+    assert!(ext_dir.join("release").join("ep1.txt").exists());
+    split.torrents.rename(split_id, "Season Pack").unwrap();
+    assert!(ext_dir.join("Season Pack").join("ep1.txt").exists());
+    assert!(ext_dir.join("Season Pack").join("ep2.txt").exists());
+    assert_eq!(
+        split.history_paths(),
+        [
+            ext_dir
+                .join("Season Pack")
+                .join("ep1.txt")
+                .display()
+                .to_string(),
+            ext_dir
+                .join("Season Pack")
+                .join("ep1.txt")
+                .display()
+                .to_string(),
+            ext_dir
+                .join("Season Pack")
+                .join("ep2.txt")
+                .display()
+                .to_string(),
+        ]
     );
 }

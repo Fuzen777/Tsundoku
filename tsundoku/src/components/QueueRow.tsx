@@ -10,6 +10,7 @@ import {
   ListStart,
   PanelBottomClose,
   Pause,
+  Pencil,
   Play,
   RefreshCw,
   RotateCcw,
@@ -49,6 +50,7 @@ import {
   useItemActions,
   useQueueLook,
 } from "../queueItems"
+import { queueRenameTarget } from "../rename"
 import { strings } from "../strings"
 import { tileActions, type TileAction } from "../queueSources"
 import { useContextMenu } from "../useContextMenu"
@@ -149,6 +151,14 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
         }
       case "copyLink":
         return { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(item.video.url) }
+      case "rename": {
+        const target = queueRenameTarget(item)
+        return {
+          label: target.kind === "file" ? strings.rename.renameFile : strings.rename.renameFolder,
+          icon: Pencil,
+          onSelect: () => look.onRename?.(item),
+        }
+      }
       case "downloadNext":
         return { label: queue.downloadNext, icon: ListStart, onSelect: () => act(downloadNext) }
       case "changeFolder":

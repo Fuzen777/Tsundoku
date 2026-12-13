@@ -2746,3 +2746,53 @@ fn same_video_read_concurrently_from_different_sites_is_kept_once() {
     });
     assert_eq!(test.links.list().len(), 1);
 }
+
+#[test]
+fn pending_rename_validates_persists_and_forwards_to_queue() {
+    let test = Test::new();
+    let pick_link = "https://www.youtube.com/@pick_rename";
+    let pick_id = test.links.add_to_pick(pick_link).unwrap();
+
+    // NeedsPicking cannot be renamed directly.
+    assert!(matches!(
+        test.links.rename(pick_id, Some("Invalid".to_owned())),
+        Err(DownloadError::WrongState)
+    ));
+
+    test.add(&[FIRST]);
+    test.wait_until_read(FIRST);
+    let first_id = test.link(FIRST).unwrap().id;
+
+    // Validation rejects forbidden Windows characters.
+    assert!(matches!(
+        test.links.rename(first_id, Some("Bad:Name".to_owned())),
+        Err(DownloadError::InvalidName { .. })
+    ));
+
+    test.links
+        .rename(first_id, Some("Custom Pending Stem".to_owned()))
+        .unwrap();
+    let reopened = test.reopen();
+    let link = reopened
+        .list()
+        .into_iter()
+        .find(|l| l.id == first_id)
+        .unwrap();
+    assert_eq!(link.custom_name.as_deref(), Some("Custom Pending Stem"));
+    assert_eq!(
+        link.preview.as_ref().unwrap().video.title,
+        "Custom Pending Stem"
+    );
+
+    reopened.start(&[first_id], "best-video").unwrap();
+    let queued = test.queued("first").unwrap();
+    assert_eq!(queued.custom_name.as_deref(), Some("Custom Pending Stem"));
+    assert_eq!(queued.video.title, "Custom Pending Stem");
+    let job = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|i| i.id == queued.id)
+        .unwrap();
+    assert_eq!(job.custom_name.as_deref(), Some("Custom Pending Stem"));
+}

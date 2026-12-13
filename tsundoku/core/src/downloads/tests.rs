@@ -975,6 +975,8 @@ pub(super) fn item_in(state: QueueState) -> QueueItem {
         folder_from: None,
         source: None,
         file_name: None,
+        custom_name: None,
+        original_title: None,
         state,
         overwrite: false,
         added_at: 0,
@@ -4076,4 +4078,129 @@ fn pasted_direct_file_adds_as_direct_download() {
     test.runner
         .complete(item.id, test.finished_file("pack.zip"));
     wait_until("finishes", || test.state(item.id) == Some(QueueState::Done));
+}
+
+#[test]
+fn queue_rename_handles_waiting_stopped_running_and_done_states() {
+    let test = Test::new();
+    test.settings
+        .update(|settings| settings.downloads.at_once = 1)
+        .unwrap();
+    let first = test.add("first");
+    let second = test.add("second");
+    wait_until("first runs", || {
+        test.state(first) == Some(QueueState::Running)
+    });
+
+    // Rename Waiting item updates custom_name & video.title immediately and persists.
+    let updated_waiting = test.queue.rename(second, "Custom Second").unwrap();
+    assert_eq!(
+        updated_waiting.custom_name.as_deref(),
+        Some("Custom Second")
+    );
+    assert_eq!(updated_waiting.video.title, "Custom Second");
+
+    // Rename Running item queues disk rename until completion.
+    let updated_running = test.queue.rename(first, "Custom First").unwrap();
+    assert_eq!(updated_running.custom_name.as_deref(), Some("Custom First"));
+
+    // Finish first with an unrenamed file from yt-dlp: apply_queued_rename renames it cleanly.
+    let dl_folder = test.settings.get().downloads.resolved_folder();
+    let out_file = dl_folder.join("original-first.mkv");
+    std::fs::create_dir_all(&dl_folder).unwrap();
+    std::fs::write(&out_file, b"video-bytes").unwrap();
+    test.runner.complete(
+        first,
+        JobOutcome::Finished {
+            files: vec![out_file.clone()],
+            format: Some("mp4".to_owned()),
+            shared: Vec::new(),
+        },
+    );
+    wait_until("first finishes", || {
+        test.state(first) == Some(QueueState::Done)
+    });
+    let done_first = test.item(first);
+    let expected_first = dl_folder.join("Custom First.mkv");
+    assert!(!out_file.exists(), "old file renamed away");
+    assert!(expected_first.exists(), "queued rename applied on finish");
+    assert_eq!(
+        done_first.result.as_ref().unwrap().file_path,
+        expected_first.display().to_string()
+    );
+
+    // Waiting item starts with custom_name baked into JobSpec.
+    wait_until("second starts", || test.runner.started().contains(&second));
+    let second_job = test.runner.last_job(second);
+    assert_eq!(second_job.custom_name.as_deref(), Some("Custom Second"));
+
+    // Rename Done item immediately renames file on disk and updates History & Queue.
+    let done_renamed = test.queue.rename(first, "Renamed Done").unwrap();
+    let expected_done = dl_folder.join("Renamed Done.mkv");
+    assert!(!expected_first.exists());
+    assert!(expected_done.exists());
+    assert_eq!(done_renamed.video.title, "Renamed Done");
+    assert_eq!(
+        done_renamed.result.as_ref().unwrap().file_path,
+        expected_done.display().to_string()
+    );
+
+    // sync_renamed updates Done queue item title & path when invoked from History.
+    let dl_id = done_renamed.result.as_ref().unwrap().download_id;
+    test.queue
+        .sync_renamed(dl_id, "From History", r"D:\Nowhere\From History.mkv");
+    let synced = test.item(first);
+    assert_eq!(synced.video.title, "From History");
+    assert_eq!(
+        synced.result.as_ref().unwrap().file_path,
+        r"D:\Nowhere\From History.mkv"
+    );
+
+    test.queue.cancel(second).unwrap();
+}
+
+#[test]
+fn job_for_routes_single_vs_multi_post_custom_name() {
+    let test = Test::new();
+    let mut single_post = post("single-post");
+    single_post.post = Some(crate::metadata::PostContents {
+        images: 1,
+        videos: 0,
+        others: 0,
+    });
+    let mut multi_post = post("multi-post");
+    multi_post.post = Some(crate::metadata::PostContents {
+        images: 2,
+        videos: 0,
+        others: 0,
+    });
+
+    test.settings
+        .update(|settings| settings.downloads.at_once = 0)
+        .unwrap();
+    // Test paused queue so items stay Waiting while we inspect job_for.
+    test.queue.set_paused(true).unwrap();
+    let single_item = test
+        .queue
+        .add_post_in_with_name(single_post, None, None, None, Some("SingleImg".to_owned()))
+        .unwrap();
+    let multi_item = test
+        .queue
+        .add_post_in_with_name(multi_post, None, None, None, Some("AlbumFolder".to_owned()))
+        .unwrap();
+
+    let single_job = test.queue.job_for(&single_item);
+    assert_eq!(
+        single_job.folder,
+        PathBuf::from(&single_item.folder),
+        "single-file post stays in parent folder"
+    );
+    assert_eq!(single_job.post.unwrap().file_name, "SingleImg.{extension}");
+
+    let multi_job = test.queue.job_for(&multi_item);
+    assert_eq!(
+        multi_job.folder,
+        PathBuf::from(&multi_item.folder).join("AlbumFolder"),
+        "multi-file post targets dedicated subfolder"
+    );
 }

@@ -72,4 +72,8 @@ creatorPicture: string | null,
 /**
  * Summary of a listing already fetched and saved in `pending_listings`, if any.
  */
-savedListing: PendingListingSummary | null, };
+savedListing: PendingListingSummary | null, 
+/**
+ * Custom file stem or folder name chosen before starting.
+ */
+customName?: string, };

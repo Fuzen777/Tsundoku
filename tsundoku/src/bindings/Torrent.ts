@@ -39,7 +39,11 @@ magnetLink: string | null,
  * Its name: the torrent's own once read, else the one its magnet link gives, or the dropped file's. `None` when
  * there's none yet.
  */
-name: string | null, state: TorrentState, 
+name: string | null, 
+/**
+ * User-supplied custom stem/folder name when renamed, persisted across restarts.
+ */
+customName: string | null, state: TorrentState, 
 /**
  * Why it needs attention.
  */

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import {
   CircleStop,
   ClipboardCopy,
@@ -12,6 +13,7 @@ import {
   PanelBottomClose,
   PanelBottomOpen,
   Pause,
+  Pencil,
   Play,
   RefreshCw,
   RotateCcw,
@@ -23,7 +25,9 @@ import {
   confirmWithUser,
   locateTorrentFiles,
   pickFolder,
+  queryKeys,
   removeTorrents,
+  renameTorrent,
   restoreRemovedTorrents,
   resumeSeeding,
   resumeSeedingTorrents,
@@ -53,6 +57,8 @@ import { chaptersOf, groupSortedNested, sortedBy, type ItemGroup } from "../arra
 import { useFilterChapters } from "../chapters"
 import { ArrangeControls, GroupedList, type HeadingAction } from "../components/ArrangedList"
 import { DetailsDock } from "../components/DetailsDock"
+import { RenameDialog } from "../components/RenameDialog"
+import { torrentRenameTarget } from "../rename"
 import { DestinationLine, PickedRuleWarning } from "../components/DestinationLine"
 import { EmptyState } from "../components/EmptyState"
 import { TextInput } from "../components/Field"
@@ -154,8 +160,10 @@ let keptFilter: TorrentFilter = "all"
  * full page or as a card over the list (Settings → Adding Links' Pick in Full Page, as for a listing).
  */
 export function TorrentsView() {
+  const queryClient = useQueryClient()
   const { showRules } = useAppActions()
   const { data: torrents = [] } = useTorrents()
+  const [renaming, setRenaming] = useState<Torrent | null>(null)
   const { data: rules } = useFolderRules()
   const ruleLabel = useRuleLabel()
   const remove = useRemoveTorrents()
@@ -506,6 +514,7 @@ export function TorrentsView() {
                       onSelect={(checked) => handleToggle(String(torrent.id), checked)}
                       onToggleDetails={() => toggleDetails(torrent.id)}
                       onShowFiles={() => setFilesOf(torrent.id)}
+                      onRename={() => setRenaming(torrent)}
                       onRemoveWithFiles={() => void removeWithFiles([torrent])}
                     />
                   )}
@@ -535,6 +544,21 @@ export function TorrentsView() {
           )
         )}
       </DetailsDock>
+      {renaming && (
+        <RenameDialog
+          key={renaming.id}
+          target={torrentRenameTarget(renaming)!}
+          onRename={async (newName) => {
+            await renameTorrent(renaming.id, newName)
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: queryKeys.torrents }),
+              queryClient.invalidateQueries({ queryKey: queryKeys.torrentDetails }),
+              queryClient.invalidateQueries({ queryKey: queryKeys.history }),
+            ])
+          }}
+          onClose={() => setRenaming(null)}
+        />
+      )}
     </Page>
   )
 }
@@ -554,6 +578,7 @@ interface TorrentRowProps {
   onToggleDetails: () => void
   /** Pick Files, or Show Files once it started: opens the files picker on it. */
   onShowFiles: () => void
+  onRename: () => void
   onRemoveWithFiles: () => void
 }
 
@@ -586,6 +611,7 @@ function TorrentRow({
   onSelect,
   onToggleDetails,
   onShowFiles,
+  onRename,
   onRemoveWithFiles,
 }: TorrentRowProps) {
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
@@ -725,7 +751,18 @@ function TorrentRow({
       onSelect: onToggleDetails,
     },
   ]
+  const renameTarget = torrentRenameTarget(torrent)
   const removals: RowAction[] = [
+    ...(renameTarget
+      ? [
+          {
+            label: renameTarget.kind === "file" ? strings.rename.renameFile : strings.rename.renameFolder,
+            icon: Pencil,
+            on: "more" as const,
+            onSelect: onRename,
+          },
+        ]
+      : []),
     ...(canRestart(torrent)
       ? [{ label: strings.torrents.restart, icon: RotateCcw, on: "more" as const, onSelect: () => act(restart) }]
       : []),

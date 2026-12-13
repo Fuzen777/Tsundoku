@@ -62,6 +62,8 @@ pub struct JobSpec {
     /// A file host's link of one file named by a rule (`rules::file_name`): its name without the extension, which the
     /// file keeps.
     pub shared_file_name: Option<String>,
+    /// Custom file stem or folder name override chosen before or during download.
+    pub custom_name: Option<String>,
     /// What the check window gave a file host's files, by each file's ID (`windowed::caught_link`, `saved_link`), or a
     /// download address pasted: the files saved, or the addresses to try first.
     pub caught_links: Vec<String>,
@@ -342,6 +344,16 @@ pub(crate) fn arguments(job: &JobSpec, result_file: &Path) -> Result<Vec<String>
         ]);
     }
     args.extend(preset.to_args()?);
+    if let Some(custom_name) = &job.custom_name
+        && job.post.is_none()
+        && job.direct.is_none()
+        && job.files.is_none()
+    {
+        args.extend([
+            "-o".to_owned(),
+            format!("{}.%(ext)s", custom_name.replace('%', "%%")),
+        ]);
+    }
     // After "--", the link can't be taken for an option.
     args.extend(["--".to_owned(), job.url.clone()]);
     Ok(args)
@@ -453,6 +465,7 @@ mod tests {
             files_pause: None,
             picked_files: None,
             shared_file_name: None,
+            custom_name: None,
             caught_links: Vec::new(),
             window_offer: None,
             direct: None,

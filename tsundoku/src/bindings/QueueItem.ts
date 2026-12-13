@@ -41,7 +41,11 @@ folderFrom: FolderFrom | null,
  * The channel, playlist or account it was picked from (the picker's Download Selected, or a watched source's),
  * which the Queue shows its downloads together under. `None` for a link added on its own.
  */
-source: QueueSource | null, state: QueueState, 
+source: QueueSource | null, 
+/**
+ * User-supplied stem (single file) or folder name (multi-file), persisted so renames apply across restarts.
+ */
+customName: string | null, state: QueueState, 
 /**
  * Download Again with the same preset: replace the file made before.
  */

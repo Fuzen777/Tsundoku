@@ -168,6 +168,7 @@ function queueStandIn(id: number, state: QueueItem["state"], title: string, extr
             ? { kind: "downloadFolder" }
             : { kind: "rule", id: "catch-all" },
     source: null,
+    customName: null,
     state,
     overwrite: false,
     addedAt: 1_793_876_473 + id * 60,
@@ -522,6 +523,7 @@ function torrentStandIn(id: number, hash: string, fields: Partial<Torrent> = {})
     link: null,
     magnetLink: `magnet:?xt=urn:btih:${hash}`,
     name: null,
+    customName: null,
     state: "ready",
     problem: null,
     readingSince: null,
@@ -819,6 +821,59 @@ export const standIns = {
   historyPage: (query: HistoryQuery, offset: number, limit: number, count: number | null): HistoryPage => {
     const found = matchingHistory(query, count)
     return { videos: found.slice(offset, offset + limit), total: found.length }
+  },
+  renamePendingLink: (id: number, name: string): void => {
+    const index = standIns.pendingLinks.findIndex((item) => item.id === id)
+    if (index < 0) return
+    const current = standIns.pendingLinks[index]
+    standIns.pendingLinks[index] = {
+      ...current,
+      customName: name,
+      preview: current.preview
+        ? { ...current.preview, video: { ...current.preview.video, title: name } }
+        : null,
+    }
+  },
+  renameQueueItem: (id: number, name: string): QueueItem => {
+    const index = standIns.queueItems.findIndex((item) => item.id === id)
+    if (index < 0) throw { kind: "notFound" }
+    const current = standIns.queueItems[index]
+    const updated: QueueItem = {
+      ...current,
+      customName: name,
+      video: { ...current.video, title: name },
+      result: current.result
+        ? {
+            ...current.result,
+            filePath: renameStandInPath(current.result.filePath, name, (current.video.post?.images ?? 0) + (current.video.post?.videos ?? 0) + (current.video.post?.others ?? 0) > 1),
+          }
+        : null,
+    }
+    standIns.queueItems[index] = updated
+    return updated
+  },
+  renameHistoryItem: (videoRow: number, name: string): string => {
+    const index = historyStandIns.findIndex((item) => item.id === videoRow)
+    if (index < 0) throw { kind: "notFound" }
+    const current = historyStandIns[index]
+    const newPath = renameStandInPath(current.lastDownload.filePath, name, current.lastDownload.fileCount > 1)
+    historyStandIns[index] = {
+      ...current,
+      title: name,
+      lastDownload: { ...current.lastDownload, filePath: newPath },
+    }
+    return newPath
+  },
+  renameTorrent: (id: number, name: string): void => {
+    const index = standIns.torrents.findIndex((item) => item.id === id)
+    if (index < 0) throw { kind: "notFound" }
+    const current = standIns.torrents[index]
+    standIns.torrents[index] = {
+      ...current,
+      name,
+      customName: name,
+      video: current.video ? { ...current.video, title: name } : null,
+    }
   },
   historyIds: (query: HistoryQuery, count: number | null): number[] =>
     matchingHistory(query, count).map((video) => video.id),
@@ -1726,6 +1781,17 @@ export const standIns = {
     if (isOnX(link) && /\.com\/(?!i\/|home\b|explore\b|search\b)\w{1,15}\/?(media\/?)?$/.test(link)) return "account"
     return null
   },
+}
+
+/** Replaces leaf stem or folder name inside stand-in Windows paths. */
+function renameStandInPath(path: string, newName: string, multiFile: boolean): string {
+  const cut = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"))
+  const dir = cut >= 0 ? path.slice(0, cut + 1) : ""
+  const leaf = cut >= 0 ? path.slice(cut + 1) : path
+  if (multiFile) return `${dir}${newName}\\${leaf}`
+  const dot = leaf.lastIndexOf(".")
+  const ext = dot > 0 ? leaf.slice(dot) : ""
+  return `${dir}${newName}${ext}`
 }
 
 /** Whether a link is on X, whose accounts count their photos and videos rather than their posts. */

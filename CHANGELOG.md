@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.136 · 2026-12-13
+
+### Added
+
+- **Rename Files and Folders via Context & More Menus (TSUN-026)**: added **Rename File…** (for single-file items, preserving standard and compound `.tar.*` extensions in a non-editable badge) and **Rename Folder…** (for multi-file posts, shared folders, and multi-file torrents) to the right-click menu and `⋯` actions across **Pending**, **Downloads** (in both List rows and Masonry/Gallery tiles), **History**, and **Torrents**. Renaming in **Pending** sets the target filename/folder before downloading and carries into **Downloads**; renaming an active download queues the rename cleanly and applies it automatically when it finishes; renaming finished items or existing **History** entries renames files/folders safely on disk (checking Windows reserved names, collisions, case-only renames, and foreign-entry safety) and updates **History**; and renaming **Torrents** works before start, live inside `tsundoku-libtorrent` (`rename_file` with resume-data persistence and failure rollback), paused/finished on disk, and across split-seeding extracted archive folders.
+
 ## 0.2.135 · 2026-12-13
 
 ### Added

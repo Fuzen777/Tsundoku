@@ -20,7 +20,7 @@ use crate::downloads::DownloadError;
 const COLUMNS: &str = "id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at, \
     origin, trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id, start_when_read, \
     seeding_time, seed_past_target, move_to, moving_then, extracted_to, extracted_paths, archives_unpacked, \
-    cleanup_pending, archives_cleaned";
+    cleanup_pending, archives_cleaned, custom_name, original_name";
 
 pub(crate) struct TorrentStore {
     database: Arc<Database>,
@@ -73,7 +73,7 @@ impl TorrentStore {
                     downloaded = ?14, uploaded = ?15, queued_at = ?16, finished_at = ?17, history_id = ?18,
                     start_when_read = ?19, seeding_time = ?20, seed_past_target = ?21, move_to = ?22,
                     moving_then = ?23, extracted_to = ?24, extracted_paths = ?25, archives_unpacked = ?26,
-                    cleanup_pending = ?27, archives_cleaned = ?28
+                    cleanup_pending = ?27, archives_cleaned = ?28, custom_name = ?29, original_name = ?30
                 WHERE id = ?1",
                 params![
                     entry.id,
@@ -104,6 +104,8 @@ impl TorrentStore {
                     entry.archives_unpacked,
                     entry.cleanup_pending,
                     entry.archives_cleaned,
+                    entry.custom_name,
+                    entry.original_name,
                 ],
             )
             .map_err(storage_error)?;
@@ -216,6 +218,8 @@ fn entry_of(row: &Row<'_>) -> rusqlite::Result<Entry> {
         v2: row.get(2)?,
         link,
         name: row.get(4)?,
+        custom_name: row.get(31)?,
+        original_name: row.get(32)?,
         state,
         problem,
         files,
@@ -259,9 +263,9 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
                 (id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at, origin,
                 trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id,
                 start_when_read, seeding_time, seed_past_target, move_to, moving_then, extracted_to, extracted_paths,
-                archives_unpacked, cleanup_pending, archives_cleaned)
+                archives_unpacked, cleanup_pending, archives_cleaned, custom_name, original_name)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)
+                ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)
             RETURNING id",
             params![
                 (entry.id != 0).then_some(entry.id),
@@ -295,6 +299,8 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
                 entry.archives_unpacked,
                 entry.cleanup_pending,
                 entry.archives_cleaned,
+                entry.custom_name,
+                entry.original_name,
             ],
             |row| row.get(0),
         )

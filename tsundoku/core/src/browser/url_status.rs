@@ -743,6 +743,7 @@ mod tests {
             link: None,
             magnet_link: None,
             name: None,
+            custom_name: None,
             state,
             problem: None,
             reading_since: None,
@@ -994,6 +995,7 @@ mod tests {
                 creator: None,
                 creator_picture: None,
                 saved_listing: None,
+                custom_name: None,
             },
             // Unread X link in Pending: Queued.
             PendingLink {
@@ -1015,6 +1017,7 @@ mod tests {
                 creator: None,
                 creator_picture: None,
                 saved_listing: None,
+                custom_name: None,
             },
         ];
 
@@ -1030,6 +1033,8 @@ mod tests {
                 folder_from: Some(FolderFrom::DownloadFolder),
                 source: None,
                 file_name: None,
+                custom_name: None,
+                original_title: None,
                 state: QueueState::Running,
                 overwrite: false,
                 added_at: 1,
@@ -1062,6 +1067,8 @@ mod tests {
                 folder_from: Some(FolderFrom::DownloadFolder),
                 source: None,
                 file_name: None,
+                custom_name: None,
+                original_title: None,
                 state: QueueState::Done,
                 overwrite: false,
                 added_at: 2,

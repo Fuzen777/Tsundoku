@@ -385,6 +385,11 @@ pub fn gallery_format(template: &str, post: &VideoInfo) -> String {
     format
 }
 
+/// gallery-dl's `-f` format for a single-file post with a custom stem, keeping the file's extension.
+pub(crate) fn literal_file_name(stem: &str) -> String {
+    format!("{}.{{extension}}", literal(stem))
+}
+
 /// What a placeholder becomes in the format: the post's own value as text when the preview knows it, else the
 /// fields gallery-dl gives it under on the post's site, ending with a value that's always there.
 fn value(placeholder: PostNamePlaceholder, post: &VideoInfo) -> Option<String> {

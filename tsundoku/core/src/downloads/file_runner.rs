@@ -162,6 +162,8 @@ fn download(
         .shared_file_name
         .as_deref()
         .filter(|_| share.files.len() == 1);
+    let multi_folder = job.custom_name.as_deref().filter(|_| share.files.len() > 1);
+    let common_top = multi_folder.and_then(|_| common_share_top(&paths));
     let last_index = taken.indexes.last().copied();
     // A paced site's files wait a moment after the first one fetched (Fanbox's).
     let mut fetched_one = false;
@@ -172,6 +174,9 @@ fn download(
         let share_path = || paths[index].clone();
         let last = Some(index) == last_index;
         let mut file = listed.clone();
+        if let Some(folder_name) = multi_folder {
+            file.path = renamed_share_path(&file.path, common_top.as_deref(), folder_name);
+        }
         // A file read through the window has its size and name once its download answers.
         let size_known = file.size > 0 || !file.source.size_may_be_unknown();
         let page = CheckPage::for_file(&share, listed);
@@ -824,6 +829,36 @@ pub(super) fn destination_of(folder: &Path, path: &Path, name: Option<&str>) -> 
     }
 }
 
+fn common_share_top(paths: &[String]) -> Option<String> {
+    let mut top: Option<String> = None;
+    for path in paths {
+        let mut parts = path.split('/').filter(|part| !part.is_empty());
+        let first = parts.next()?;
+        parts.next()?;
+        match &top {
+            None => top = Some(first.to_owned()),
+            Some(known) if known.eq_ignore_ascii_case(first) => {}
+            Some(_) => return None,
+        }
+    }
+    top
+}
+
+fn renamed_share_path(path: &Path, common_top: Option<&str>, new_folder: &str) -> PathBuf {
+    if let Some(top) = common_top {
+        let mut components = path.components();
+        if let Some(first) = components.next()
+            && first
+                .as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(top)
+        {
+            return Path::new(new_folder).join(components.as_path());
+        }
+    }
+    Path::new(new_folder).join(path)
+}
+
 /// `path`, or the first of "Name (2).ext", "Name (3).ext"… that isn't taken.
 pub(crate) fn free_name(path: &Path) -> PathBuf {
     if !path.exists() {
@@ -1437,6 +1472,7 @@ mod onedrive_live {
             files_pause: None,
             picked_files: None,
             shared_file_name: None,
+            custom_name: None,
             caught_links: Vec::new(),
             window_offer: None,
             direct: None,
@@ -1586,6 +1622,7 @@ mod host_live {
             files_pause: None,
             picked_files,
             shared_file_name: None,
+            custom_name: None,
             caught_links: Vec::new(),
             window_offer: None,
             direct: None,

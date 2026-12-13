@@ -71,6 +71,7 @@ fn main() -> ExitCode {
         trackers: &[],
         resume_data: None,
         upload_only: false,
+        file_paths: &[],
     }) {
         eprintln!("It didn't start: {error}");
         return ExitCode::FAILURE;

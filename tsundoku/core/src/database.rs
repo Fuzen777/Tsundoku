@@ -366,6 +366,12 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE torrents ADD COLUMN archives_unpacked INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE torrents ADD COLUMN cleanup_pending INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE torrents ADD COLUMN archives_cleaned INTEGER NOT NULL DEFAULT 0;",
+    // 44: custom file/folder renames and original title/name tracking for Reset to Default (TSUN-026).
+    "ALTER TABLE pending_links ADD COLUMN custom_name TEXT;
+     ALTER TABLE queue_items ADD COLUMN custom_name TEXT;
+     ALTER TABLE queue_items ADD COLUMN original_title TEXT;
+     ALTER TABLE torrents ADD COLUMN custom_name TEXT;
+     ALTER TABLE torrents ADD COLUMN original_name TEXT;",
 ];
 
 pub struct Database {

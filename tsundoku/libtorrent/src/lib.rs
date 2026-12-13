@@ -103,6 +103,8 @@ mod ffi {
         resume_data: Vec<u8>,
         /// Uploads only, never downloads (libtorrent's upload mode).
         upload_only: bool,
+        /// Custom relative paths per non-pad file, empty to use metadata/resume defaults.
+        file_paths: Vec<String>,
     }
 
     struct TrackerState {
@@ -178,7 +180,13 @@ mod ffi {
         fn pause_download(self: &Session, key: i64);
         fn resume_download(self: &Session, key: i64);
         fn remove_download(self: &Session, key: i64, delete_files: bool) -> String;
-        fn delete_download_files(self: &Session, metadata: &[u8], save_path: &str) -> String;
+        fn rename_download_files(self: &Session, key: i64, file_paths: &[String]) -> String;
+        fn delete_download_files(
+            self: &Session,
+            metadata: &[u8],
+            save_path: &str,
+            file_paths: &[String],
+        ) -> String;
         fn download_statuses(self: &Session) -> Vec<DownloadStatus>;
         fn file_progress(self: &Session, key: i64) -> FileProgress;
         fn download_peers(self: &Session, key: i64) -> Vec<PeerState>;
@@ -384,6 +392,8 @@ pub struct Download<'a> {
     /// To seed: it uploads what it has and never downloads, so pieces found missing when its files are checked stay
     /// missing (`Status::done` below `wanted`) rather than being fetched.
     pub upload_only: bool,
+    /// Custom relative paths per non-pad file, empty to use the torrent's own names.
+    pub file_paths: &'a [String],
 }
 
 /// A download, as it is now.
@@ -633,6 +643,7 @@ impl Session {
             trackers: download.trackers.to_vec(),
             resume_data: download.resume_data.map(<[u8]>::to_vec).unwrap_or_default(),
             upload_only: download.upload_only,
+            file_paths: download.file_paths.to_vec(),
         });
         failure(error)
     }
@@ -652,13 +663,24 @@ impl Session {
         failure(self.session().remove_download(key, delete_files))
     }
 
+    /// Renames one or more files of an active download in place (paths in the torrent's non-pad file order).
+    pub fn rename_files(&self, key: i64, file_paths: &[String]) -> Result<(), String> {
+        failure(self.session().rename_download_files(key, file_paths))
+    }
+
     /// Deletes what a torrent the session doesn't have downloaded into `folder`: its files and what libtorrent kept
     /// beside them (the pieces of files not wanted).
-    pub fn delete_files(&self, metadata: &[u8], folder: &Path) -> Result<(), String> {
-        failure(
-            self.session()
-                .delete_download_files(metadata, &folder.to_string_lossy()),
-        )
+    pub fn delete_files(
+        &self,
+        metadata: &[u8],
+        folder: &Path,
+        file_paths: &[String],
+    ) -> Result<(), String> {
+        failure(self.session().delete_download_files(
+            metadata,
+            &folder.to_string_lossy(),
+            file_paths,
+        ))
     }
 
     /// Every download, as it is now.

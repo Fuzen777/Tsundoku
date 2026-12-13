@@ -1,7 +1,10 @@
 import { useMemo, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { ListVideo } from "lucide-react"
 import {
   clearFinishedDownloads,
+  queryKeys,
+  renameQueueItem,
   restoreClearedDownloads,
   resumeAllDownloads,
   retryFailedDownloads,
@@ -37,6 +40,7 @@ import { PickerViewControls } from "../components/PickerViewControls"
 import { QueueRow, type RowOpening } from "../components/QueueRow"
 import { QueueSourceGroup } from "../components/QueueSourceGroup"
 import { QueueTiles } from "../components/QueueTiles"
+import { RenameDialog } from "../components/RenameDialog"
 import { StatusMessage } from "../components/StatusMessage"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, type ErrorDescription } from "../errors"
@@ -52,6 +56,7 @@ import {
 import { queueBatchActions } from "../queueBatches"
 import { QueueLookContext } from "../queueItems"
 import { sourceKey } from "../queueSources"
+import { queueRenameTarget } from "../rename"
 import { strings } from "../strings"
 import { useShownRow } from "../tileRows"
 import { useOfferUndo, type UndoOffer } from "../undo"
@@ -102,7 +107,9 @@ const QUEUE_WAYS: readonly WayToAdd[] = ["paste", "drop", "watch", "shortcut", "
  * in its right-click menu.
  */
 export function QueueView() {
+  const queryClient = useQueryClient()
   const { data: items = [] } = useQueue()
+  const [renaming, setRenaming] = useState<QueueItem | null>(null)
   const [queueError, setQueueError] = useState<ErrorDescription | null>(null)
   const { arrangement, ready, change: changeArrangement, error: arrangeError } = useListArrangement("queue")
   const { group, byStatus } = arrangement
@@ -129,7 +136,7 @@ export function QueueView() {
   )
   const actions = WHOLE_QUEUE_ACTIONS.filter(({ states }) => items.some((item) => states.includes(item.state)))
   const grouped = group !== "none" || byStatus
-  const look = useMemo(() => ({ byStatus }), [byStatus])
+  const look = useMemo(() => ({ byStatus, onRename: setRenaming }), [byStatus, setRenaming])
   const { layout, change: changeLayout } = usePickerLayout("queueSources")
   const tiles = layout.view === "list" ? null : layout.view
 
@@ -227,6 +234,20 @@ export function QueueView() {
           </QueueLookContext>
         )}
       </DetailsDock>
+      {renaming && (
+        <RenameDialog
+          key={renaming.id}
+          target={queueRenameTarget(renaming)}
+          onRename={async (newName) => {
+            await renameQueueItem(renaming.id, newName)
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: queryKeys.queue }),
+              queryClient.invalidateQueries({ queryKey: queryKeys.history }),
+            ])
+          }}
+          onClose={() => setRenaming(null)}
+        />
+      )}
     </Page>
   )
 }

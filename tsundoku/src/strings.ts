@@ -42,6 +42,23 @@ export const strings = {
   dialogs: {
     cancel: "Cancel",
   },
+  rename: {
+    renameFile: "Rename File…",
+    renameFolder: "Rename Folder…",
+    fileTitle: "Rename File",
+    folderTitle: "Rename Folder",
+    fieldLabel: "New Name",
+    save: "Rename",
+    willApplyOnFinish: "File will be renamed automatically once this download finishes.",
+    validation: {
+      empty: "Enter a name.",
+      dots: "Name can't be '.' or '..'.",
+      trailingDot: "Windows doesn't allow a trailing '.' in a name.",
+      tooLong: (max: number) => `Name must be ${max} characters or fewer.`,
+      forbidden: 'Name can\'t contain <>:"/\\|?* or control characters.',
+      reserved: (name: string) => `${name} is a reserved Windows device name.`,
+    },
+  },
   /** The buttons that put a placeholder in a field (PlaceholderButtons.tsx). */
   placeholders: {
     insert: "Insert",
@@ -609,6 +626,8 @@ export const strings = {
       /** Locate Files… didn't find them in the folder picked; the first file missing is the detail. */
       notLocated: (folder: string) => `Its files aren't in ${folder}.`,
       nameTaken: (path: string) => `${path} is there already, so its files didn't move.`,
+      invalidName: (detail: string) => `Invalid name: ${detail}.`,
+      renameFailed: "Couldn't rename the torrent's files.",
       insideItself: (folder: string) => `${folder} is inside its own folder, so its files can't move there.`,
       /** Its files are complete, but couldn't all move into its folder; what failed is the detail. */
       moveFailed: (folder: string) =>
@@ -781,6 +800,8 @@ export const strings = {
       directLinkExpired: (site: string) =>
         `${site}'s download link expired before Tsundoku could start it. Open the page you got it from to start a fresh download.`,
       shortcutTaken: (keys: string) => `Another app already uses ${keys}. Pick another shortcut.`,
+      invalidName: (detail: string) => `Invalid name: ${detail}.`,
+      nameTaken: (path: string) => `${path} already exists.`,
       unpack: {
         needsPassword: (archive: string) =>
           `${archive} has a password. Enter it here: it's unpacked without downloading again.`,
@@ -929,6 +950,9 @@ export const strings = {
       fileMissing: "The file isn't where it was saved anymore.",
       archive: "Couldn't update yt-dlp's download archive.",
       openFailed: "Windows couldn't open it.",
+      invalidName: (detail: string) => `Invalid name: ${detail}.`,
+      nameTaken: (path: string) => `${path} already exists.`,
+      renameFailed: "Couldn't rename the file or folder on disk.",
     },
   },
   /** The Pending, Downloads and History views' items as pictures (Masonry and Gallery: `ItemTiles`). */

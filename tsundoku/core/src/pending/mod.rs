@@ -115,6 +115,10 @@ pub struct PendingLink {
     pub creator_picture: Option<String>,
     /// Summary of a listing already fetched and saved in `pending_listings`, if any.
     pub saved_listing: Option<PendingListingSummary>,
+    /// Custom file stem or folder name chosen before starting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub custom_name: Option<String>,
 }
 
 /// What adding links did.
@@ -246,6 +250,8 @@ struct Entry {
     /// The creator of the post it links to, as its last read noted them (`creator_pictures::noting`), also when the
     /// post couldn't be read: their picture shows while the post has none of its own.
     creator: Option<Creator>,
+    /// Custom file stem or folder name override chosen before starting.
+    custom_name: Option<String>,
 }
 
 /// Where a link came from, which decides how it's read and whether it stays once read (`leaves_once_read`). Kept in
@@ -503,6 +509,7 @@ impl PendingLinks {
                     origin: LinkOrigin::Added,
                     password: None,
                     creator: None,
+                    custom_name: None,
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -635,6 +642,7 @@ impl PendingLinks {
                     origin,
                     password: None,
                     creator: None,
+                    custom_name: None,
                 });
             }
             self.store.insert_all(&mut new)?;
@@ -1044,6 +1052,32 @@ impl PendingLinks {
         Ok(updated)
     }
 
+    /// Sets or clears (`None`) a custom file/folder name for a Pending link before it starts.
+    pub fn rename(&self, id: i64, name: Option<String>) -> Result<(), DownloadError> {
+        let valid = match name {
+            Some(raw) => Some(
+                crate::rename::validate_name(&raw)
+                    .map_err(|detail| DownloadError::InvalidName { detail })?,
+            ),
+            None => None,
+        };
+        {
+            let mut state = lock(&self.state);
+            let entry = state
+                .entries
+                .iter_mut()
+                .find(|entry| entry.id == id)
+                .ok_or(DownloadError::NotFound)?;
+            if entry.state == PendingState::NeedsPicking {
+                return Err(DownloadError::WrongState);
+            }
+            self.store.set_custom_name(id, valid.as_deref())?;
+            entry.custom_name = valid;
+        }
+        self.notify();
+        Ok(())
+    }
+
     fn normalize_folder(&self, folder: Option<String>) -> Option<String> {
         folder
             .map(|folder| folder.trim().to_owned())
@@ -1148,8 +1182,10 @@ impl PendingLinks {
         let folder = entry.folder.clone();
         let rule_id = entry.rule_id.clone();
         let password = entry.password.clone();
+        let custom_name = entry.custom_name.clone();
         let added = if video.post.is_some() || video.files.is_some() {
-            self.queue.add_post_in(video, folder, rule_id, password)
+            self.queue
+                .add_post_in_with_name(video, folder, rule_id, password, custom_name)
         } else {
             let preset = self
                 .start_preset(&video, chosen, rule_id.as_deref(), otherwise)
@@ -1162,8 +1198,15 @@ impl PendingLinks {
                 .ok()
                 .flatten()
                 .is_some_and(|last| last.preset == preset.name);
-            self.queue
-                .add_in(video, &preset.id, overwrite, folder, rule_id, password)
+            self.queue.add_in_with_name(
+                video,
+                &preset.id,
+                overwrite,
+                folder,
+                rule_id,
+                password,
+                custom_name,
+            )
         };
         match added {
             Ok(item) => {
@@ -1635,17 +1678,23 @@ impl PendingLinks {
         let hold = (entry.state == PendingState::Waiting)
             .then(|| self.queue.site_wait(&entry.link))
             .flatten();
-        let preview = entry.fetched.map(|fetched| VideoPreview {
-            last_download: self
-                .history
-                .last_download(&fetched.video.site, &fetched.video.video_id)
-                .ok()
-                .flatten(),
-            in_queue: self
-                .queue
-                .contains(&fetched.video.site, &fetched.video.video_id),
-            missing_js_runtime: fetched.missing_js_runtime,
-            video: fetched.video,
+        let custom_name = entry.custom_name;
+        let preview = entry.fetched.map(|mut fetched| {
+            if let Some(custom) = &custom_name {
+                fetched.video.title = custom.clone();
+            }
+            VideoPreview {
+                last_download: self
+                    .history
+                    .last_download(&fetched.video.site, &fetched.video.video_id)
+                    .ok()
+                    .flatten(),
+                in_queue: self
+                    .queue
+                    .contains(&fetched.video.site, &fetched.video.video_id),
+                missing_js_runtime: fetched.missing_js_runtime,
+                video: fetched.video,
+            }
         });
         let listing = (entry.state == PendingState::NeedsPicking)
             .then(|| listing_kind_of(&entry.link))
@@ -1672,6 +1721,7 @@ impl PendingLinks {
             creator: entry.creator,
             creator_picture,
             saved_listing,
+            custom_name,
         }
     }
 

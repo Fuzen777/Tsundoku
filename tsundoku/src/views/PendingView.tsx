@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import {
   CircleAlert,
   CircleSlash,
@@ -18,6 +19,7 @@ import {
   Lock,
   PanelBottomClose,
   PanelBottomOpen,
+  Pencil,
   RefreshCw,
   Trash2,
   type LucideIcon,
@@ -26,7 +28,9 @@ import {
   confirmWithUser,
   openWebPage,
   pickFolder,
+  queryKeys,
   readPendingLinkAgain,
+  renamePendingLink,
   unlockPendingLink,
   removePendingLinks,
   restoreRemovedPendingLinks,
@@ -88,6 +92,7 @@ import { Page } from "../components/Page"
 import { PickerViewControls } from "../components/PickerViewControls"
 import { PasswordForm } from "../components/PasswordForm"
 import { PresetRuleLink } from "../components/PresetRuleLink"
+import { RenameDialog } from "../components/RenameDialog"
 import { StatusMessage } from "../components/StatusMessage"
 import { classes } from "../components/styles"
 import { Thumbnail } from "../components/Thumbnail"
@@ -103,6 +108,7 @@ import { useHeldTicks } from "../heldTicks"
 import { describeSiteWait, useTimeLeft } from "../holds"
 import { useAppActions } from "../navigation"
 import { pendingDestinationMenuItems } from "../pendingBatch"
+import { pendingRenameTarget } from "../rename"
 import {
   checkingCounts,
   nothingPickedIn,
@@ -167,7 +173,9 @@ const BATCH_ICONS: Record<PendingBatchKind, LucideIcon> = {
  * whole group at once: Start, Try Again and Remove as icons after it, all its actions in its right-click menu.
  */
 export function PendingView() {
+  const queryClient = useQueryClient()
   const { data: allLinks = [] } = usePendingLinks()
+  const [renaming, setRenaming] = useState<PendingLink | null>(null)
   const links = shownPendingLinks(allLinks)
   const checking = checkingCounts(allLinks)
   // A long list, such as a bookmarks file's, shows a page at a time.
@@ -469,6 +477,7 @@ export function PendingView() {
       selected={selection.has(link.id)}
       onSelect={(on) => toggle(link.id, on)}
       onStart={() => void start([link])}
+      onRename={() => setRenaming(link)}
       busy={busy}
       opens={shownFor?.shown.opens}
       onHide={shownFor?.hide}
@@ -569,6 +578,7 @@ export function PendingView() {
                               view={tiles}
                               size={layout.size}
                               rows={tileRows}
+                              onRename={setRenaming}
                               tileOf={(link) => ({
                                 byStatus,
                                 selected: selection.has(link.id),
@@ -608,6 +618,17 @@ export function PendingView() {
           />
         ) : null}
       </DetailsDock>
+      {renaming && (
+        <RenameDialog
+          key={renaming.id}
+          target={pendingRenameTarget(renaming)!}
+          onRename={async (newName) => {
+            await renamePendingLink(renaming.id, newName)
+            await queryClient.invalidateQueries({ queryKey: queryKeys.pending })
+          }}
+          onClose={() => setRenaming(null)}
+        />
+      )}
     </Page>
   )
 }
@@ -626,6 +647,7 @@ interface PendingRowProps {
   selected: boolean
   onSelect: (selected: boolean) => void
   onStart: () => void
+  onRename: () => void
   busy: boolean
   /** Shown for a picture: what it opens with (its files, or its password field). */
   opens?: PendingOpening
@@ -647,6 +669,7 @@ function PendingRow({
   selected,
   onSelect,
   onStart,
+  onRename,
   busy,
   opens = null,
   onHide,
@@ -690,6 +713,7 @@ function PendingRow({
     !busy &&
     Boolean(presetId) &&
     !nothingPicked
+  const renameTarget = pendingRenameTarget(link)
   const rowMenuItems = (): ContextMenuItem[] => [
     ...(link.state === "needsPicking"
       ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link) }]
@@ -712,6 +736,15 @@ function PendingRow({
             label: showsFiles ? strings.postFiles.hideFiles : strings.postFiles.pickFiles,
             icon: ListChecks,
             onSelect: () => setShowsFiles((shown) => !shown),
+          },
+        ]
+      : []),
+    ...(renameTarget
+      ? [
+          {
+            label: renameTarget.kind === "file" ? strings.rename.renameFile : strings.rename.renameFolder,
+            icon: Pencil,
+            onSelect: onRename,
           },
         ]
       : []),
@@ -1026,12 +1059,13 @@ interface PendingTilesProps {
   size: number
   /** The view's link whose row shows in the details panel. */
   rows: TileRows<PendingOpening>
+  onRename: (link: PendingLink) => void
   tileOf: (link: PendingLink) => PendingTileFacts
 }
 
 /** Links as pictures (`ItemTiles`), each showing its row in the details panel when clicked. Gallery cuts them to
  * squares when they're all posts, else to 16:9. */
-function PendingTiles({ links, view, size, rows, tileOf }: PendingTilesProps) {
+function PendingTiles({ links, view, size, rows, onRename, tileOf }: PendingTilesProps) {
   const [error, setError] = useState<ErrorDescription | null>(null)
   const galleryRatio = links.every((link) => link.preview?.video.post) ? 1 : 16 / 9
   return (
@@ -1051,6 +1085,7 @@ function PendingTiles({ links, view, size, rows, tileOf }: PendingTilesProps) {
             facts={tileOf(link)}
             onShow={(opens) => rows.show(link.id, opens)}
             onHide={rows.hide}
+            onRename={() => onRename(link)}
             onError={setError}
           />
         )}
@@ -1079,6 +1114,7 @@ function PendingTile({
   facts,
   onShow,
   onHide,
+  onRename,
   onError,
 }: {
   link: PendingLink
@@ -1086,6 +1122,7 @@ function PendingTile({
   facts: PendingTileFacts
   onShow: (opens: PendingOpening) => void
   onHide: () => void
+  onRename: () => void
   onError: (error: ErrorDescription | null) => void
 }) {
   const removeLinks = useRemoveLinks()
@@ -1129,6 +1166,7 @@ function PendingTile({
     onError(null)
     action().catch((error: unknown) => onError(describeDownloadError(error)))
   }
+  const tileRename = pendingRenameTarget(link)
   const menuItems = (): ContextMenuItem[] => [
     ...(link.state === "needsPicking"
       ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link) }]
@@ -1149,6 +1187,15 @@ function PendingTile({
         ]
       : []),
     ...(picksFilesOf(link) ? [{ label: strings.postFiles.pickFiles, icon: ListChecks, onSelect: () => onShow("files") }] : []),
+    ...(tileRename
+      ? [
+          {
+            label: tileRename.kind === "file" ? strings.rename.renameFile : strings.rename.renameFolder,
+            icon: Pencil,
+            onSelect: onRename,
+          },
+        ]
+      : []),
     ...singlePendingDestinationMenu(link, rules, ruleLabel, facts.busy, act),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },

@@ -111,6 +111,7 @@ fn seeder_with(settings: &Settings, torrent: &[u8], parent: &Path) -> (Session, 
             trackers: &[],
             resume_data: None,
             upload_only: false,
+            file_paths: &[],
         })
         .expect("seeding starts");
     wait_for(
@@ -170,6 +171,7 @@ fn start_resuming(
             trackers: &[],
             resume_data,
             upload_only: false,
+            file_paths: &[],
         })
         .expect("the download starts");
 }
@@ -420,7 +422,7 @@ fn deletes_the_files_of_a_torrent_it_no_longer_has() {
     fs::write(target.path().join("Album").join("notes.txt"), "mine").unwrap();
 
     session
-        .delete_files(&torrent, target.path())
+        .delete_files(&torrent, target.path(), &[])
         .expect("its files are deleted");
     assert_eq!(files_under(target.path()), ["Album/notes.txt"]);
 }
@@ -672,6 +674,7 @@ fn start_seeding(
             trackers: &[],
             resume_data,
             upload_only: true,
+            file_paths: &[],
         })
         .expect("seeding starts");
 }
@@ -1177,6 +1180,7 @@ fn start_with_trackers(
             trackers,
             resume_data: None,
             upload_only: false,
+            file_paths: &[],
         })
         .expect("the download starts");
 }
@@ -1335,4 +1339,73 @@ fn a_proxy_set_while_it_downloads_ends_its_direct_connections() {
     wait_for("it goes on", Duration::from_secs(20), || {
         status(&downloading, 1).done > held
     });
+}
+
+#[test]
+fn renaming_active_torrent_files_moves_them_and_keeps_resume_data() {
+    let source = tempfile::tempdir().unwrap();
+    let album = folder_of(source.path(), "Album", &ALBUM);
+    let torrent = make_torrent(&album, Kind::V1, PIECE, false).unwrap();
+    let original_files = read_file(&torrent).unwrap().files;
+    let wanted = vec![true; original_files.len()];
+    let (_seeding, peer) = seeder(&torrent, source.path(), None);
+
+    let target = tempfile::tempdir().unwrap();
+    let downloading = local_session(None);
+    start_downloading(&downloading, 1, &torrent, target.path(), &wanted, peer);
+    wait_for("torrent finishes", Duration::from_secs(30), || {
+        status(&downloading, 1).phase == Phase::Complete
+    });
+
+    let renamed_paths: Vec<String> = original_files
+        .iter()
+        .map(|file| {
+            let suffix = file
+                .path
+                .split_once('/')
+                .map_or(file.path.as_str(), |(_, rest)| rest);
+            format!("Renamed Album/{suffix}")
+        })
+        .collect();
+    downloading
+        .rename_files(1, &renamed_paths)
+        .expect("live rename succeeds");
+    let mut expected = renamed_paths.clone();
+    expected.sort();
+    assert_eq!(files_under(target.path()), expected);
+
+    let resume = downloading.resume_data(&[1], false);
+    assert_eq!(resume.len(), 1);
+    let resume_bytes = &resume[0].1;
+    downloading.remove(1, false).expect("removed from session");
+
+    let resumed = local_session(None);
+    resumed
+        .start(&Download {
+            key: 2,
+            metadata: &torrent,
+            folder: target.path(),
+            wanted: &wanted,
+            trackers: &[],
+            resume_data: Some(resume_bytes),
+            upload_only: false,
+            file_paths: &renamed_paths,
+        })
+        .expect("resumes with renamed paths");
+    wait_for("resumed torrent completes", Duration::from_secs(20), || {
+        status(&resumed, 2).phase == Phase::Complete
+    });
+    assert!(
+        status(&resumed, 2).files_changed.is_none(),
+        "resume data matched renamed paths without recheck"
+    );
+    resumed.remove(2, false).expect("removed before delete");
+    resumed
+        .delete_files(&torrent, target.path(), &renamed_paths)
+        .expect("deletes renamed files");
+    assert!(
+        files_under(target.path()).is_empty(),
+        "renamed files removed: {:?}",
+        files_under(target.path())
+    );
 }
