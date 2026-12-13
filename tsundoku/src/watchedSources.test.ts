@@ -8,13 +8,18 @@ import {
   checkFoundItems,
   DEFAULT_WATCHED_ARRANGEMENT,
   isExpanded,
+  isSiteDisabled,
+  isSourceEffectivelyDisabled,
   latestDownloadsQuery,
   newCount,
   newItemStartsTicked,
+  siteKey,
   sortSources,
+  sourceDisableStatus,
   sourceLabels,
   sourceName,
   stripShape,
+  watchedSites,
 } from "./watchedSources"
 
 function item(id: string, dates: { uploadDate?: string; approximateDate?: string; firstSeenAt?: number } = {}): WatchedItem {
@@ -64,6 +69,7 @@ function source(id: number, facts: Partial<WatchedSource> = {}): WatchedSource {
     newItems: [],
     lockedItems: [],
     skippedItems: [],
+    disabled: false,
     ...facts,
   }
 }
@@ -326,5 +332,50 @@ describe("the latest downloads strip", () => {
   it("shows a post's picture square and a video's wide", () => {
     expect(stripShape({ post: { images: 3, videos: 0, others: 0 } })).toBe("square")
     expect(stripShape({ post: null })).toBe("wide")
+  })
+})
+
+describe("disabling sources and sites", () => {
+  const youtubeA = source(1, { name: "Artist A", siteName: "youtube.com", disabled: true, newItems: [item("a")], lastError: failed })
+  const youtubeB = source(2, { name: "Artist B", siteName: "youtube.com", disabled: false, newItems: [item("b")] })
+  const xC = source(3, { name: "Creator C", siteName: "x.com", disabled: false, lockedItems: [item("c")] })
+
+  it("places disabled sites and individually disabled sources at the bottom while keeping site toggles independent", () => {
+    const onlyAOff = arrangeSources([youtubeA, youtubeB, xC], { ...DEFAULT_WATCHED_ARRANGEMENT, group: "site" }, [])
+    expect(onlyAOff.groups.map((g) => g.key)).toEqual(["site:x.com", "site:youtube.com", "disabled"])
+    expect(ids(onlyAOff.groups[1].items)).toEqual([2])
+    expect(ids(onlyAOff.groups[2].items)).toEqual([1])
+
+    const ytOff = arrangeSources([youtubeA, youtubeB, xC], { ...DEFAULT_WATCHED_ARRANGEMENT, group: "site" }, ["youtube.com"])
+    expect(ytOff.groups.map((g) => g.key)).toEqual(["site:x.com", "disabled-site:youtube.com"])
+    expect(ids(ytOff.groups[1].items)).toEqual([1, 2])
+    expect(sourceDisableStatus(youtubeA, ["youtube.com"])).toBe("both")
+    expect(sourceDisableStatus(youtubeB, ["youtube.com"])).toBe("site")
+    expect(sourceDisableStatus(youtubeA, [])).toBe("source")
+    expect(sourceDisableStatus(xC, ["youtube.com"])).toBe("active")
+
+    const ungrouped = arrangeSources([youtubeA, youtubeB, xC], { ...DEFAULT_WATCHED_ARRANGEMENT, group: "none" }, ["youtube.com"])
+    expect(ungrouped.headings).toBe(true)
+    expect(ungrouped.groups.map((g) => [g.key, ids(g.items)])).toEqual([
+      ["others", [3]],
+      ["disabled", [1, 2]],
+    ])
+    expect(watchedSites([youtubeB, xC, youtubeA])).toEqual(["x.com", "youtube.com"])
+    expect(isSiteDisabled("YouTube.com", ["youtube.com"])).toBe(true)
+    expect(siteKey(" Pixiv.net ")).toBe("pixiv.net")
+  })
+
+  it("excludes disabled sources and sites from allNewItems, allLockedItems, newCount, checkFoundItems, and default expansion", () => {
+    expect(allNewItems([youtubeA, youtubeB], []).map((entry) => entry.video.videoId)).toEqual(["b"])
+    expect(allNewItems([youtubeA, youtubeB], ["youtube.com"])).toEqual([])
+    expect(allLockedItems([xC], ["x.com"])).toEqual([])
+    expect(newCount([youtubeA, youtubeB], [])).toBe(1)
+    expect(newCount([youtubeA, youtubeB], ["youtube.com"])).toBe(0)
+    expect(checkFoundItems([source(2, { siteName: "youtube.com" })], [youtubeB], ["youtube.com"])).toBe(false)
+    expect(isExpanded(youtubeB, new Map(), [])).toBe(true)
+    expect(isExpanded(youtubeA, new Map(), [])).toBe(false)
+    expect(isExpanded(youtubeB, new Map(), ["youtube.com"])).toBe(false)
+    expect(isExpanded(youtubeB, new Map([[2, true]]), ["youtube.com"])).toBe(true)
+    expect(isSourceEffectivelyDisabled(youtubeB, ["youtube.com"])).toBe(true)
   })
 })

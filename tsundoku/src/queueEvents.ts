@@ -19,6 +19,7 @@ import type { ListingProgress } from "./bindings/ListingProgress"
 import type { QueueItem } from "./bindings/QueueItem"
 import type { Torrent } from "./bindings/Torrent"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
+import type { WatchedSettings } from "./bindings/WatchedSettings"
 import type { WatchedShow } from "./bindings/WatchedShow"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import { forgetPickersBut } from "./keptPickers"
@@ -192,7 +193,8 @@ function showAllNewWhenFound(
     if (event.type !== "updated" || event.query.queryHash !== watchedHash) return
     const after = event.query.state.data as WatchedSource[] | undefined
     if (after === undefined || after === before) return
-    const found = before !== undefined && checkFoundItems(before, after)
+    const disabledSites = queryClient.getQueryData<WatchedSettings>(queryKeys.watchedOptions)?.disabledSites ?? []
+    const found = before !== undefined && checkFoundItems(before, after, disabledSites)
     before = after
     const shown = queryClient.getQueryData<ListArrangements>(queryKeys.listArrangements)?.watched.show
     if (!shouldSwitchToAllNew(found, shown, wasScheduled(), isViewingSources())) return

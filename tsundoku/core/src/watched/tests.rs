@@ -2304,7 +2304,7 @@ fn scheduled_check_respects_pause_and_clears_pause_when_toggled() {
         schedule: WatchedSchedule::Every { hours: 1 },
         ..WatchedSettings::default()
     };
-    test.sources.set_options(enabled).unwrap();
+    test.sources.set_options(enabled.clone()).unwrap();
     test.sources.set_schedule_paused(true).unwrap();
     assert!(test.settings.get().paused.watched);
     assert_eq!(test.sources.run_scheduled_due(), 0);
@@ -2313,12 +2313,12 @@ fn scheduled_check_respects_pause_and_clears_pause_when_toggled() {
     test.sources
         .set_options(WatchedSettings {
             schedule: WatchedSchedule::Off,
-            ..enabled
+            ..enabled.clone()
         })
         .unwrap();
     assert!(!test.settings.get().paused.watched);
 
-    test.sources.set_options(enabled).unwrap();
+    test.sources.set_options(enabled.clone()).unwrap();
     assert_eq!(test.sources.run_scheduled_due(), 1);
     let deadline = Instant::now() + Duration::from_secs(5);
     while test.source(id).checking {
@@ -2397,4 +2397,127 @@ fn scheduler_thread_runs_after_settle_and_stops_on_drop() {
             sources: 1
         }]
     );
+}
+
+#[test]
+fn disabling_sources_and_sites_independently_skips_batch_and_scheduled_checks() {
+    use crate::settings::{WatchedSchedule, WatchedSettings};
+
+    let test = Test::new();
+    let now = now_seconds();
+    let id_a = test.add(&["a1"], FirstItems::FromNow);
+    let id_b = test
+        .sources
+        .add(NewWatchedSource {
+            url: "https://example.org/b".to_owned(),
+            kind: ListingKind::Channel,
+            name: "Channel B".to_owned(),
+            custom_name: None,
+            site_name: "youtube.com".to_owned(),
+            thumbnail_url: None,
+            folder: None,
+            preset_id: None,
+            items: vec![ListedVideo {
+                video: video("b1"),
+                approximate_date: None,
+            }],
+            first: FirstItems::FromNow,
+        })
+        .unwrap();
+    let id_c = test
+        .sources
+        .add(NewWatchedSource {
+            url: "https://other.org/c".to_owned(),
+            kind: ListingKind::Channel,
+            name: "Channel C".to_owned(),
+            custom_name: None,
+            site_name: "vimeo.com".to_owned(),
+            thumbnail_url: None,
+            folder: None,
+            preset_id: None,
+            items: vec![ListedVideo {
+                video: video("c1"),
+                approximate_date: None,
+            }],
+            first: FirstItems::FromNow,
+        })
+        .unwrap();
+
+    for id in [id_a, id_b, id_c] {
+        test.sources
+            .store
+            .set_checked(id, now - 4 * 3600, None)
+            .unwrap();
+    }
+
+    assert!(matches!(
+        test.sources.set_disabled(999_999, true),
+        Err(WatchedError::NotFound)
+    ));
+
+    // Disable Channel A individually, then disable youtube.com (which covers A & B).
+    test.sources.set_disabled(id_a, true).unwrap();
+    assert!(test.source(id_a).disabled);
+    assert!(!test.source(id_b).disabled);
+
+    test.sources.set_site_disabled("youtube.com", true).unwrap();
+    assert_eq!(test.sources.options().disabled_sites, vec!["youtube.com"]);
+
+    // Batch check_many skips A and B (youtube.com), only checking C (vimeo.com).
+    test.reader.lists(&["new_c", "c1"]);
+    test.sources.check_many(&[id_a, id_b, id_c]).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while test.source(id_c).checking {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(test.source(id_c).new_items.len(), 1);
+    assert_eq!(test.source(id_a).new_items.len(), 0);
+    assert_eq!(test.source(id_b).new_items.len(), 0);
+
+    // Individual Check Now still works even on a disabled source/site.
+    test.reader.lists(&["new_a", "a1"]);
+    test.sources.check(id_a).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while test.source(id_a).checking {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(test.source(id_a).new_items.len(), 1);
+    // Disabled sources' items don't count in `new_count` or get skipped by `skip_new`.
+    assert_eq!(test.sources.new_count(), 1);
+    test.sources
+        .skip_new(&[ItemKey::of(&video("new_c"))])
+        .unwrap();
+    assert_eq!(test.source(id_c).new_items.len(), 0);
+    assert_eq!(test.source(id_a).new_items.len(), 1);
+
+    // Re-enabling youtube.com restores B while leaving A individually disabled.
+    test.sources
+        .set_site_disabled("youtube.com", false)
+        .unwrap();
+    assert!(test.source(id_a).disabled);
+    assert!(!test.source(id_b).disabled);
+    assert_eq!(test.sources.new_count(), 0);
+
+    // Scheduled checks only queue B (not A which stays individually disabled; C was just checked).
+    test.reader.lists(&["new_b", "b1"]);
+    test.sources
+        .set_options(WatchedSettings {
+            schedule: WatchedSchedule::Every { hours: 1 },
+            ..WatchedSettings::default()
+        })
+        .unwrap();
+    assert_eq!(test.sources.run_scheduled_due(), 1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while test.source(id_b).checking {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(test.source(id_b).new_items.len(), 1);
+    assert_eq!(test.sources.new_count(), 1);
+
+    // Turning A back on makes its new item count immediately without losing it.
+    test.sources.set_disabled(id_a, false).unwrap();
+    assert_eq!(test.sources.new_count(), 2);
 }

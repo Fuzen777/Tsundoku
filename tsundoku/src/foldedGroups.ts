@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useCallback, useState } from "react"
 
 /** The views with a grouped list (`components/ArrangedList.tsx`): each remembers the groups folded away in it. */
 export type GroupedView = "pending" | "queue" | "watched" | "history" | "torrents"
@@ -17,6 +17,8 @@ export interface FoldedGroups {
   collapsed: ReadonlySet<string>
   /** Folds or unfolds a heading, by its key. */
   toggle: (key: string) => void
+  /** Explicitly folds or unfolds a top-level group, by its `ItemGroup.key`. */
+  setFolded: (groupKey: string, folded: boolean) => void
   /** Whether a top-level group is folded, by its `ItemGroup.key`. */
   isFolded: (groupKey: string) => boolean
   /** Unfolds every group. */
@@ -26,21 +28,43 @@ export interface FoldedGroups {
 /** The groups folded away in a view, remembered while the app runs. */
 export function useFoldedGroups(view: GroupedView): FoldedGroups {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(collapsedByView[view])
-  const update = (change: (current: ReadonlySet<string>) => ReadonlySet<string>) =>
-    setCollapsed((current) => {
-      const next = change(current)
-      collapsedByView[view] = next
-      return next
-    })
-  return {
-    collapsed,
-    toggle: (key) =>
+  const update = useCallback(
+    (change: (current: ReadonlySet<string>) => ReadonlySet<string>) =>
+      setCollapsed((current) => {
+        const next = change(current)
+        collapsedByView[view] = next
+        return next
+      }),
+    [view],
+  )
+  const toggle = useCallback(
+    (key: string) =>
       update((current) => {
         const next = new Set(current)
         if (!next.delete(key)) next.add(key)
         return next
       }),
-    isFolded: (groupKey) => collapsed.has(`/${groupKey}`),
-    unfoldAll: () => update(() => new Set()),
+    [update],
+  )
+  const setFolded = useCallback(
+    (groupKey: string, folded: boolean) =>
+      update((current) => {
+        const key = `/${groupKey}`
+        if (current.has(key) === folded) return current
+        const next = new Set(current)
+        if (folded) next.add(key)
+        else next.delete(key)
+        return next
+      }),
+    [update],
+  )
+  const isFolded = useCallback((groupKey: string) => collapsed.has(`/${groupKey}`), [collapsed])
+  const unfoldAll = useCallback(() => update(() => new Set()), [update])
+  return {
+    collapsed,
+    toggle,
+    setFolded,
+    isFolded,
+    unfoldAll,
   }
 }

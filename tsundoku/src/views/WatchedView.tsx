@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -6,7 +7,9 @@ import {
   ChevronRight,
   ExternalLink,
   Eye,
+  EyeOff,
   FolderOpen,
+  Globe,
   History,
   Link,
   Pencil,
@@ -49,7 +52,7 @@ import { Collapsible } from "../components/Collapsible"
 import { ContextMenu } from "../components/ContextMenu"
 import { EmptyState } from "../components/EmptyState"
 import { FailureFixes } from "../components/FailureFixes"
-import { Field, SelectInput, TextInput } from "../components/Field"
+import { Field, SelectInput, TextInput, Checkbox } from "../components/Field"
 import { IconButton } from "../components/IconButton"
 import { ExpandToggle } from "../components/LinkButton"
 import { ListedItems } from "../components/ListingPicker"
@@ -95,6 +98,8 @@ import {
   usePaused,
   usePickerLayout,
   usePresets,
+  useSetWatchedSiteDisabled,
+  useSetWatchedSourceDisabled,
   useWatchedArrangement,
   useWatchedOptions,
   useWatchedSources,
@@ -109,11 +114,16 @@ import {
   allNewItems,
   arrangeSources,
   isExpanded,
+  isSiteDisabled,
+  isSourceEffectivelyDisabled,
   NEW_ITEMS_STARTS,
   newCount,
+  siteKey,
+  sourceDisableStatus,
   sourceName,
   stripShape,
   WATCHED_SORTS,
+  watchedSites,
   type SourcedItem,
 } from "../watchedSources"
 import { useWatchedPickedSet, useWatchedTabTicks, watchedMemory } from "../watchedTicks"
@@ -127,6 +137,8 @@ const GROUP_OPTIONS = (["none", "site"] as const satisfies readonly WatchedGroup
 }))
 
 const EMPTY_SEEN: ReadonlySet<string> = new Set()
+/** Tracks `disabled-site:*` group keys already auto-collapsed once in this session. */
+const autoFoldedDisabledSites = new Set<string>()
 
 /**
  * The watched channels, playlists and accounts: a card each, as many side by side as the width fits, grouped by site and
@@ -140,14 +152,33 @@ export function WatchedView() {
   const { layout: watchedLayout, change: changeWatchedLayout } = usePickerLayout("watched")
   const [expansion, setExpansion] = useState(watchedMemory.expansion)
   const folds = useFoldedGroups("watched")
+  const { setFolded } = folds
   const [error, setError] = useState<ErrorDescription | null>(null)
-  const { groups, headings } = arrangeSources(sources, arrangement)
-  const shown = groups.flatMap((group) => group.items)
   const { data: watchedOptions } = useWatchedOptions()
+  const disabledSites = watchedOptions?.disabledSites ?? []
+  const setSiteDisabled = useSetWatchedSiteDisabled()
+  const { groups, headings } = arrangeSources(sources, arrangement, disabledSites)
+  const shown = groups.flatMap((group) => group.items)
+  const enabledShown = shown.filter((source) => !isSourceEffectivelyDisabled(source, disabledSites))
+  const sites = watchedSites(sources)
   const { data: paused = NOTHING_PAUSED } = usePaused()
-  const waiting = allNewItems(sources).length
+  const waiting = allNewItems(sources, disabledSites).length
   const showingAll = arrangement.show === "allNew"
-  const scheduleStatus = useWatchedScheduleStatus(watchedOptions?.schedule, sources, paused.watched)
+  const scheduleStatus = useWatchedScheduleStatus(watchedOptions?.schedule, enabledShown, paused.watched)
+
+  const disabledSiteKeys = groups
+    .filter((group) => group.key.startsWith("disabled-site:"))
+    .map((group) => group.key)
+    .join("\0")
+  useEffect(() => {
+    if (!disabledSiteKeys) return
+    for (const key of disabledSiteKeys.split("\0")) {
+      if (key && !autoFoldedDisabledSites.has(key)) {
+        autoFoldedDisabledSites.add(key)
+        setFolded(key, true)
+      }
+    }
+  }, [disabledSiteKeys, setFolded])
 
   useEffect(() => {
     setViewingWatchedSources(!showingAll)
@@ -161,10 +192,10 @@ export function WatchedView() {
       return next
     })
   const toggle = (source: WatchedSource) =>
-    choose((current) => new Map(current).set(source.id, !isExpanded(source, current)))
+    choose((current) => new Map(current).set(source.id, !isExpanded(source, current, disabledSites)))
   // Expand All also unfolds the folded headings, so every card it opens shows; Collapse All folds the cards only.
   const anyFolded =
-    shown.some((source) => !isExpanded(source, expansion)) ||
+    shown.some((source) => !isExpanded(source, expansion, disabledSites)) ||
     (headings && groups.some((group) => folds.isFolded(group.key)))
   const setAll = (open: boolean) => {
     choose(() => new Map(shown.map((source) => [source.id, open])))
@@ -175,9 +206,23 @@ export function WatchedView() {
     setError(null)
     checkWatchedSources(ids).catch((caught: unknown) => setError(describeWatchedError(caught)))
   }
-  const allChecking = sources.every((source) => source.checking)
+  const toggleSite = (siteName: string, disabled: boolean) => {
+    setError(null)
+    if (disabled) {
+      const groupKey = `disabled-site:${siteKey(siteName)}`
+      autoFoldedDisabledSites.add(groupKey)
+      setFolded(groupKey, true)
+    }
+    setSiteDisabled(siteName, disabled).catch((caught: unknown) => setError(describeWatchedError(caught)))
+  }
+  const allChecking = enabledShown.length === 0 || enabledShown.every((source) => source.checking)
   const card = (source: WatchedSource) => (
-    <SourceCard source={source} expanded={isExpanded(source, expansion)} onToggle={() => toggle(source)} />
+    <SourceCard
+      source={source}
+      disabledSites={disabledSites}
+      expanded={isExpanded(source, expansion, disabledSites)}
+      onToggle={() => toggle(source)}
+    />
   )
 
   const actions = sources.length > 0 && (
@@ -194,8 +239,8 @@ export function WatchedView() {
         size="sm"
         variant="secondary"
         disabled={allChecking}
-        data-tooltip={text.checkAllHint}
-        onClick={() => check(shown.map((source) => source.id))}
+        data-tooltip={enabledShown.length === 0 ? text.checkAllDisabledHint : text.checkAllHint}
+        onClick={() => check(enabledShown.map((source) => source.id))}
       >
         {text.checkAll}
       </Button>
@@ -258,6 +303,14 @@ export function WatchedView() {
                   disabled={!ready}
                   onClick={() => void change({ descending: !arrangement.descending })}
                 />
+                {sites.length > 0 && (
+                  <WatchedSitesMenu
+                    sites={sites}
+                    sources={sources}
+                    disabledSites={disabledSites}
+                    onToggleSite={(siteName, disabled) => toggleSite(siteName, disabled)}
+                  />
+                )}
                 <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setAll(anyFolded)}>
                   {anyFolded ? text.expandAll : text.collapseAll}
                 </Button>
@@ -267,7 +320,7 @@ export function WatchedView() {
           {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
           {error && <StatusMessage tone="danger" {...error} />}
           {showingAll ? (
-            <AllNewItems sources={sources} />
+            <AllNewItems sources={sources} disabledSites={disabledSites} />
           ) : (
             <GroupedList
               view="watched"
@@ -275,16 +328,56 @@ export function WatchedView() {
               grouped={headings}
               folds={folds}
               keyOf={(source) => source.id}
-              headingExtra={(group) => <GroupNewCount sources={group.items} />}
-              groupActions={(group) => [
-                {
+              headingExtra={(group) => {
+                if (group.key === "disabled") return null
+                if (group.key.startsWith("disabled-site:")) {
+                  return (
+                    <span className="shrink-0 rounded bg-input px-1.5 py-0.5 text-[11px] font-medium text-fg-muted">
+                      {text.disabledBadge}
+                    </span>
+                  )
+                }
+                return <GroupNewCount sources={group.items} disabledSites={disabledSites} />
+              }}
+              groupActions={(group) => {
+                if (group.key === "disabled") return []
+                if (group.key.startsWith("disabled-site:")) {
+                  return [
+                    {
+                      label: text.enableSite(group.label),
+                      icon: Eye,
+                      inline: true,
+                      onSelect: () => toggleSite(group.label, false),
+                    },
+                  ]
+                }
+                const enabledIds = group.items
+                  .filter((source) => !isSourceEffectivelyDisabled(source, disabledSites))
+                  .map((source) => source.id)
+                const checkAction = {
                   label: text.checkGroup(group.label),
                   icon: RefreshCw,
-                  inline: true,
-                  disabled: group.items.every((source) => source.checking),
-                  onSelect: () => check(group.items.map((source) => source.id)),
-                },
-              ]}
+                  inline: true as const,
+                  disabled:
+                    enabledIds.length === 0 ||
+                    group.items
+                      .filter((source) => !isSourceEffectivelyDisabled(source, disabledSites))
+                      .every((source) => source.checking),
+                  onSelect: () => check(enabledIds),
+                }
+                if (group.key.startsWith("site:")) {
+                  return [
+                    checkAction,
+                    {
+                      label: text.disableSite(group.label),
+                      icon: EyeOff,
+                      inline: true,
+                      onSelect: () => toggleSite(group.label, true),
+                    },
+                  ]
+                }
+                return [checkAction]
+              }}
               renderItem={card}
               // As many columns as fit at 40 rem or more each, so every group's cards are as wide; an opened card grows
               // taller in its place, the cards beside it keeping their height.
@@ -306,15 +399,121 @@ export function WatchedView() {
 }
 
 /** After a group's name and count: how many new items wait in it. Check All Under it follows as its icon. */
-function GroupNewCount({ sources }: { sources: readonly WatchedSource[] }) {
-  const waiting = newCount(sources)
+function GroupNewCount({
+  sources,
+  disabledSites,
+}: {
+  sources: readonly WatchedSource[]
+  disabledSites: readonly string[]
+}) {
+  const waiting = newCount(sources, disabledSites)
   return (
     waiting > 0 && <span className="shrink-0 text-xs font-medium text-accent tabular-nums">{text.groupNew(waiting)}</span>
   )
 }
 
+interface WatchedSitesMenuProps {
+  sites: readonly string[]
+  sources: readonly WatchedSource[]
+  disabledSites: readonly string[]
+  onToggleSite: (siteName: string, disabled: boolean) => void
+}
+
+/** Toolbar checklist popover letting users toggle whole sites independently even when Group By is None. */
+function WatchedSitesMenu({ sites, sources, disabledSites, onToggleSite }: WatchedSitesMenuProps) {
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const [anchor, setAnchor] = useState<DOMRect | null>(null)
+  const offCount = sites.filter((site) => isSiteDisabled(site, disabledSites)).length
+  const countsBySite = new Map<string, number>()
+  for (const source of sources) {
+    const key = siteKey(source.siteName)
+    countsBySite.set(key, (countsBySite.get(key) ?? 0) + 1)
+  }
+
+  useEffect(() => {
+    if (!anchor) return
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
+      setAnchor(null)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setAnchor(null)
+        buttonRef.current?.focus()
+      }
+    }
+    const close = () => setAnchor(null)
+    document.addEventListener("mousedown", onPointerDown)
+    document.addEventListener("keydown", onKeyDown)
+    window.addEventListener("resize", close)
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown)
+      document.removeEventListener("keydown", onKeyDown)
+      window.removeEventListener("resize", close)
+    }
+  }, [anchor])
+
+  const left = anchor ? Math.max(8, Math.min(anchor.left, window.innerWidth - 232)) : 0
+  const top = anchor ? Math.min(anchor.bottom + 4, window.innerHeight - 16) : 0
+
+  return (
+    <>
+      <Button
+        ref={buttonRef}
+        size="sm"
+        variant="secondary"
+        aria-haspopup="menu"
+        aria-expanded={anchor !== null}
+        data-tooltip={text.sitesMenuHint}
+        onClick={() => setAnchor((was) => (was ? null : (buttonRef.current?.getBoundingClientRect() ?? null)))}
+      >
+        <Globe size={14} className="text-fg-secondary" aria-hidden />
+        {text.sitesMenu}
+        {offCount > 0 && (
+          <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium text-warning tabular-nums">
+            {text.sitesOff(offCount)}
+          </span>
+        )}
+        <ChevronDown size={14} className="text-fg-muted" aria-hidden />
+      </Button>
+      {anchor &&
+        createPortal(
+          <div
+            ref={panelRef}
+            role="menu"
+            aria-label={text.sitesMenu}
+            style={{ left, top }}
+            className="fixed z-50 flex max-h-[calc(100vh-16px)] min-w-52 flex-col gap-0.5 overflow-y-auto rounded-md border border-line-strong bg-bg p-1.5 shadow-lg"
+          >
+            {sites.map((site) => {
+              const siteOff = isSiteDisabled(site, disabledSites)
+              const count = countsBySite.get(siteKey(site)) ?? 0
+              return (
+                <div
+                  key={site}
+                  className="flex items-center justify-between gap-4 rounded px-2 py-1 hover:bg-input"
+                >
+                  <Checkbox
+                    label={site}
+                    checked={!siteOff}
+                    onChange={(enabled) => onToggleSite(site, !enabled)}
+                  />
+                  <span className="text-xs text-fg-muted tabular-nums">{count}</span>
+                </div>
+              )
+            })}
+          </div>,
+          document.body,
+        )}
+    </>
+  )
+}
+
 interface SourceCardProps {
   source: WatchedSource
+  disabledSites: readonly string[]
   expanded: boolean
   onToggle: () => void
 }
@@ -324,9 +523,10 @@ interface SourceCardProps {
  * shows where it saves, its new items and what was skipped before. A failed check's message and the editor show either
  * way.
  */
-function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
+function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardProps) {
   const { data: presets } = usePresets()
   const { showWatchedDownloads } = useAppActions()
+  const setSourceDisabled = useSetWatchedSourceDisabled()
   const copyLink = useCopyLink()
   const menu = useContextMenu()
   const [editing, setEditing] = useState<false | "edit" | "rename">(false)
@@ -336,6 +536,16 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
   const hasItems =
     source.newItems.length > 0 || source.lockedItems.length > 0 || source.skippedItems.length > 0
   const name = sourceName(source)
+  const disableStatus = sourceDisableStatus(source, disabledSites)
+  const effectivelyDisabled = disableStatus !== "active"
+  const disableBadge =
+    disableStatus === "both"
+      ? text.bothDisabledBadge
+      : disableStatus === "site"
+        ? text.siteDisabledBadge
+        : disableStatus === "source"
+          ? text.disabledBadge
+          : null
 
   const act = (action: () => Promise<unknown>) => {
     setError(null)
@@ -353,9 +563,15 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
   }
 
   const check = () => act(() => checkWatchedSource(source.id))
+  const toggleDisabledItem: MenuItem = {
+    label: source.disabled ? text.enable : text.disable,
+    icon: source.disabled ? Eye : EyeOff,
+    onSelect: () => act(() => setSourceDisabled(source.id, !source.disabled)),
+  }
   const moreItems: MenuItem[] = [
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(source.url)) },
     { label: text.rename, icon: Pencil, onSelect: () => setEditing("rename") },
+    toggleDisabledItem,
     { label: text.remove, icon: Trash2, danger: true, onSelect: () => act(remove) },
   ]
   const cardMenuItems = (): MenuItem[] => [
@@ -367,12 +583,13 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(source.url) },
     { label: text.edit, icon: Pencil, onSelect: () => setEditing("edit") },
     { label: text.rename, icon: Pencil, onSelect: () => setEditing("rename") },
+    toggleDisabledItem,
     { label: text.remove, icon: Trash2, danger: true, onSelect: () => act(remove) },
   ]
   const checkProgress = useWatchedProgress(source)
   const checkingDisplay = useListingProgressDisplay(checkProgress, source.kind, text.checking)
   return (
-    <Card className="flex flex-col gap-3 p-4">
+    <Card className={classes("flex flex-col gap-3 p-4", effectivelyDisabled && "opacity-75")}>
       <div className="flex items-start gap-3" onContextMenu={menu.onContextMenu} onKeyDown={menu.openFromKey}>
         <button
           type="button"
@@ -384,8 +601,15 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
           <Chevron size={16} className="mt-5 shrink-0 text-fg-secondary" aria-hidden />
           <SourcePicture listing={source} picture={source.picture} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate font-semibold" data-tooltip={name}>
-              {name}
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate font-semibold" data-tooltip={name}>
+                {name}
+              </span>
+              {disableBadge && (
+                <span className="shrink-0 rounded bg-input px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
+                  {disableBadge}
+                </span>
+              )}
             </span>
             <span className="truncate text-xs text-fg-secondary">
               {joinDetails([strings.picker.kinds[source.kind], source.siteName])}
@@ -836,10 +1060,16 @@ function SkippedItems({ source }: { source: WatchedSource }) {
 
 /** All New Items: every source's new items in one tabbed picker (plus a Requires Subscription tab in the same tab bar
  * when locked posts exist), each named with its source, taking what the view's height leaves it. */
-function AllNewItems({ sources }: { sources: readonly WatchedSource[] }) {
+function AllNewItems({
+  sources,
+  disabledSites,
+}: {
+  sources: readonly WatchedSource[]
+  disabledSites: readonly string[]
+}) {
   const { data: options } = useWatchedOptions()
-  const newItems = allNewItems(sources)
-  const lockedItems = allLockedItems(sources)
+  const newItems = allNewItems(sources, disabledSites)
+  const lockedItems = allLockedItems(sources, disabledSites)
   if (newItems.length === 0 && lockedItems.length === 0) {
     return <p className="text-fg-secondary">{text.allNewNone}</p>
   }

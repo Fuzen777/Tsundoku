@@ -40,36 +40,128 @@ export function sourceName(source: Pick<WatchedSource, "name" | "customName">): 
   return source.customName ?? source.name
 }
 
-/** Whether a source's last check failed: it sits under Needs Attention, above the rest, until a check works. */
-export function needsAttention(source: WatchedSource): boolean {
-  return source.lastError !== null
+/** Normalized site key used for grouping and independent site-level disabling. */
+export function siteKey(siteName: string): string {
+  return siteName.trim().toLowerCase()
+}
+
+/** Whether `siteName` is disabled at the site level. */
+export function isSiteDisabled(siteName: string, disabledSites: readonly string[] = []): boolean {
+  const key = siteKey(siteName)
+  return key !== "" && disabledSites.some((site) => siteKey(site) === key)
+}
+
+/** Whether a source is disabled either individually or by its site toggle. */
+export function isSourceEffectivelyDisabled(
+  source: Pick<WatchedSource, "disabled" | "siteName">,
+  disabledSites: readonly string[] = [],
+): boolean {
+  return source.disabled || isSiteDisabled(source.siteName, disabledSites)
+}
+
+export type DisableStatus = "active" | "source" | "site" | "both"
+
+/** Distinguishes active sources from source-disabled, site-disabled, or both-disabled sources. */
+export function sourceDisableStatus(
+  source: Pick<WatchedSource, "disabled" | "siteName">,
+  disabledSites: readonly string[] = [],
+): DisableStatus {
+  const siteOff = isSiteDisabled(source.siteName, disabledSites)
+  if (source.disabled && siteOff) return "both"
+  if (source.disabled) return "source"
+  if (siteOff) return "site"
+  return "active"
+}
+
+/** Unique watched site display names sorted naturally for the toolbar Sites checklist. */
+export function watchedSites(sources: readonly Pick<WatchedSource, "siteName">[]): string[] {
+  const byKey = new Map<string, string>()
+  for (const source of sources) {
+    const key = siteKey(source.siteName)
+    if (key && !byKey.has(key)) byKey.set(key, source.siteName)
+  }
+  return [...byKey.values()].sort(collator.compare)
+}
+
+/** Whether a source's last check failed: disabled sources keep errors on their card rather than Needs Attention. */
+export function needsAttention(source: WatchedSource, disabledSites: readonly string[] = []): boolean {
+  return !isSourceEffectivelyDisabled(source, disabledSites) && source.lastError !== null
 }
 
 /**
- * Sorts the sources, then groups them: Needs Attention first whatever the grouping, then a group per site (by its
- * name), or the rest together, under Other Sources while some need attention.
+ * Sorts the sources, then groups them: Needs Attention first for active failed checks, then active sites (or Sources /
+ * Other Sources when ungrouped), with disabled sites and individually disabled sources placed cleanly at the bottom.
  */
-export function arrangeSources(sources: readonly WatchedSource[], arrangement: WatchedArrangement): ArrangedSources {
+export function arrangeSources(
+  sources: readonly WatchedSource[],
+  arrangement: WatchedArrangement,
+  disabledSites: readonly string[] = [],
+): ArrangedSources {
   const sorted = sortSources(sources, arrangement.sort, arrangement.descending)
-  const failed = sorted.filter(needsAttention)
-  const rest = sorted.filter((source) => !needsAttention(source))
+  const failed = sorted.filter((source) => needsAttention(source, disabledSites))
+  const enabled = sorted.filter(
+    (source) => !isSourceEffectivelyDisabled(source, disabledSites) && source.lastError === null,
+  )
+  const disabledAll = sorted.filter((source) => isSourceEffectivelyDisabled(source, disabledSites))
   const groups: ItemGroup<WatchedSource>[] = []
   if (failed.length > 0) {
     groups.push({ key: "attention", label: strings.watched.needsAttention, rank: -1, items: failed })
   }
   if (arrangement.group === "site") {
     const bySite = new Map<string, ItemGroup<WatchedSource>>()
-    for (const source of rest) {
-      const key = `site:${source.siteName.toLowerCase()}`
+    for (const source of enabled) {
+      const key = `site:${siteKey(source.siteName)}`
       const group = bySite.get(key)
       if (group) group.items.push(source)
       else bySite.set(key, { key, label: source.siteName, rank: 0, items: [source] })
     }
     groups.push(...[...bySite.values()].sort((first, second) => collator.compare(first.label, second.label)))
-  } else if (rest.length > 0) {
-    groups.push({ key: "others", label: failed.length > 0 ? strings.watched.otherSources : "", rank: 0, items: rest })
+
+    const disabledSiteGroups = new Map<string, ItemGroup<WatchedSource>>()
+    const individuallyDisabled: WatchedSource[] = []
+    for (const source of disabledAll) {
+      if (isSiteDisabled(source.siteName, disabledSites)) {
+        const key = `disabled-site:${siteKey(source.siteName)}`
+        const group = disabledSiteGroups.get(key)
+        if (group) group.items.push(source)
+        else disabledSiteGroups.set(key, { key, label: source.siteName, rank: 1, items: [source] })
+      } else {
+        individuallyDisabled.push(source)
+      }
+    }
+    groups.push(...[...disabledSiteGroups.values()].sort((first, second) => collator.compare(first.label, second.label)))
+    if (individuallyDisabled.length > 0) {
+      groups.push({
+        key: "disabled",
+        label: strings.watched.disabledGroup,
+        rank: 2,
+        items: individuallyDisabled,
+      })
+    }
+  } else {
+    if (enabled.length > 0) {
+      groups.push({
+        key: "others",
+        label:
+          failed.length > 0
+            ? strings.watched.otherSources
+            : disabledAll.length > 0
+              ? strings.watched.activeSources
+              : "",
+        rank: 0,
+        items: enabled,
+      })
+    }
+    if (disabledAll.length > 0) {
+      groups.push({
+        key: "disabled",
+        label: strings.watched.disabledGroup,
+        rank: 2,
+        items: disabledAll,
+      })
+    }
   }
-  return { groups, headings: arrangement.group === "site" || failed.length > 0 }
+  return { groups, headings: arrangement.group === "site" || failed.length > 0 || disabledAll.length > 0 }
 }
 
 /**
@@ -138,16 +230,28 @@ export interface SourcedItem extends WatchedItem {
  * item two sources found shows once, as the first source watched has it, which is the one Download Selected queues it
  * from.
  */
-export function allNewItems(sources: readonly WatchedSource[]): SourcedItem[] {
-  return sourcedItems(sources, (source) => source.newItems)
+export function allNewItems(
+  sources: readonly WatchedSource[],
+  disabledSites: readonly string[] = [],
+): SourcedItem[] {
+  return sourcedItems(
+    sources.filter((source) => !isSourceEffectivelyDisabled(source, disabledSites)),
+    (source) => source.newItems,
+  )
 }
 
 /**
- * Every source's locked items (Requires Subscription) in one list, the latest posted first, each once from the first
- * source watched that holds it.
+ * Every enabled source's locked items (Requires Subscription) in one list, the latest posted first, each once from the
+ * first enabled source watched that holds it.
  */
-export function allLockedItems(sources: readonly WatchedSource[]): SourcedItem[] {
-  return sourcedItems(sources, (source) => source.lockedItems)
+export function allLockedItems(
+  sources: readonly WatchedSource[],
+  disabledSites: readonly string[] = [],
+): SourcedItem[] {
+  return sourcedItems(
+    sources.filter((source) => !isSourceEffectivelyDisabled(source, disabledSites)),
+    (source) => source.lockedItems,
+  )
 }
 
 function sourcedItems(
@@ -202,22 +306,38 @@ function postedDay({ video, approximateDate, firstSeenAt }: WatchedItem): string
  * Whether a check found something between two copies of the sources: a source in both has a new item it didn't have.
  * Only a check makes an item of a source new after it's added, so a source added since doesn't count.
  */
-export function checkFoundItems(before: readonly WatchedSource[], after: readonly WatchedSource[]): boolean {
+export function checkFoundItems(
+  before: readonly WatchedSource[],
+  after: readonly WatchedSource[],
+  disabledSites: readonly string[] = [],
+): boolean {
   const knownBefore = new Map(before.map((source) => [source.id, new Set(source.newItems.map(itemKey))]))
   return after.some((source) => {
+    if (isSourceEffectivelyDisabled(source, disabledSites)) return false
     const known = knownBefore.get(source.id)
     return known !== undefined && source.newItems.some((item) => !known.has(itemKey(item)))
   })
 }
 
-/** How many new items wait across these sources. */
-export function newCount(sources: readonly WatchedSource[]): number {
-  return sources.reduce((total, source) => total + source.newItems.length, 0)
+/** How many new items wait across active (non-disabled) sources. */
+export function newCount(
+  sources: readonly WatchedSource[],
+  disabledSites: readonly string[] = [],
+): number {
+  return sources.reduce(
+    (total, source) => total + (isSourceEffectivelyDisabled(source, disabledSites) ? 0 : source.newItems.length),
+    0,
+  )
 }
 
-/** Whether a source's card is open, unless it was opened or closed by hand: open while it has new items. */
-export function isExpanded(source: WatchedSource, chosen: ReadonlyMap<number, boolean>): boolean {
-  return chosen.get(source.id) ?? source.newItems.length > 0
+/** Whether a source's card is open, unless it was opened or closed by hand: active sources open while they have new
+ * items, while disabled sources start folded cleanly at the bottom. */
+export function isExpanded(
+  source: WatchedSource,
+  chosen: ReadonlyMap<number, boolean>,
+  disabledSites: readonly string[] = [],
+): boolean {
+  return chosen.get(source.id) ?? (!isSourceEffectivelyDisabled(source, disabledSites) && source.newItems.length > 0)
 }
 
 /** How many of a source's latest downloads its folded card reads: more than a row holds at the widest, so the strip

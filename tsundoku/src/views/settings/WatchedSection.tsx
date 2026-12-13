@@ -17,7 +17,7 @@ import {
   scheduleOptionValue,
   useWatchedScheduleStatus,
 } from "../../watchedSchedule"
-import { NEW_ITEMS_STARTS } from "../../watchedSources"
+import { isSourceEffectivelyDisabled, NEW_ITEMS_STARTS } from "../../watchedSources"
 
 const text = strings.settings
 const scheduleText = text.watchedSchedule
@@ -29,7 +29,9 @@ export function WatchedSection() {
   const { data: sources = [] } = useWatchedSources()
   const { data: paused = NOTHING_PAUSED } = usePaused()
   const schedule: WatchedSchedule = options?.schedule ?? { kind: "off" }
-  const scheduleStatus = useWatchedScheduleStatus(schedule, sources, paused.watched)
+  const disabledSites = options?.disabledSites ?? []
+  const eligibleSources = sources.filter((source) => !isSourceEffectivelyDisabled(source, disabledSites))
+  const scheduleStatus = useWatchedScheduleStatus(schedule, eligibleSources, paused.watched)
 
   return (
     <Section

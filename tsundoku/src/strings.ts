@@ -1512,6 +1512,21 @@ export const strings = {
     needsAttention: "Needs Attention",
     /** The heading over the other sources, while some need attention and the list isn't grouped. */
     otherSources: "Other Sources",
+    /** Header over active ungrouped sources when disabled sources sit below in `Disabled`. */
+    activeSources: "Sources",
+    /** Collapsible group at the bottom of Watched holding disabled sources (and sites when ungrouped). */
+    disabledGroup: "Disabled",
+    disable: "Disable",
+    enable: "Enable",
+    disableSite: (site: string) => `Disable ${site}`,
+    enableSite: (site: string) => `Enable ${site}`,
+    sitesMenu: "Sites",
+    sitesOff: (count: number) => `${count} off`,
+    sitesMenuHint: "Enable or disable whole sites independently of individual sources.",
+    disabledBadge: "Disabled",
+    siteDisabledBadge: "Site Disabled",
+    bothDisabledBadge: "Disabled · Site Off",
+    checkAllDisabledHint: "Every watched source is disabled.",
     groupNew: (count: number) => `${count} new`,
     downloadedCount: (count: number) => `${count} downloaded`,
     skippedCount: (count: number) => `${count} skipped`,

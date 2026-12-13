@@ -1720,6 +1720,21 @@ export async function checkWatchedSources(ids: number[]): Promise<void> {
   await invoke("check_watched_sources", { ids })
 }
 
+/** Enables or disables a single watched source, independently of its site's toggle. */
+export async function setWatchedSourceDisabled(id: number, disabled: boolean): Promise<void> {
+  if (!isTauri()) {
+    standIns.setWatchedSourceDisabled(id, disabled)
+    return
+  }
+  await invoke("set_watched_source_disabled", { id, disabled })
+}
+
+/** Enables or disables every watched source on `siteName` independently of per-source toggles. */
+export function setWatchedSiteDisabled(siteName: string, disabled: boolean): Promise<WatchedSettings> {
+  if (!isTauri()) return Promise.resolve(standIns.setWatchedSiteDisabled(siteName, disabled))
+  return invoke<WatchedSettings>("set_watched_site_disabled", { siteName, disabled })
+}
+
 /** Queues these items of a source and skips those of `skipped` that are new (the picker's other items shown). Resolves
  * to how many were queued. */
 export function downloadWatchedItems(id: number, items: ItemKey[], skipped: ItemKey[]): Promise<number> {

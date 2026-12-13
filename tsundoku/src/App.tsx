@@ -65,6 +65,7 @@ import {
   useTorrents,
   useSaveAppearanceOptions,
   useToolsNeedSetup,
+  useWatchedOptions,
   useWatchedSources,
 } from "./queries"
 import { useAppShortcuts, useWindowPaste } from "./shortcuts"
@@ -74,6 +75,7 @@ import { keptPicker } from "./keptPickers"
 import { useLibtorrentAnnouncement } from "./libtorrentRelease"
 import type { MultiImageRequest } from "./multiImagePreview"
 import { addedMessage, addedTogether, NOTHING_ADDED, unfinishedTorrentCount } from "./torrents"
+import { newCount } from "./watchedSources"
 import { DetailsDockContext } from "./tileRows"
 import { OfferToastContext, useToasts } from "./undo"
 import { type Drop, useLinkDrop, usePreview } from "./usePreview"
@@ -134,7 +136,8 @@ export function App() {
   const { data: pending = [] } = usePendingLinks()
   const { data: torrents = [] } = useTorrents()
   const { data: watched = [] } = useWatchedSources()
-  const newlyWatched = watched.reduce((count, source) => count + source.newItems.length, 0)
+  const { data: watchedOptions } = useWatchedOptions()
+  const newlyWatched = newCount(watched, watchedOptions?.disabledSites ?? [])
   const unfinished = queue.filter((item) => item.state !== "done").length
 
   const { data: appInfo } = useAppInfo()

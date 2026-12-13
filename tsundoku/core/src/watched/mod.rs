@@ -229,6 +229,8 @@ pub struct WatchedSource {
     pub locked_items: Vec<WatchedItem>,
     /// What was left out of a download, newest first: never new again, and still downloadable.
     pub skipped_items: Vec<WatchedItem>,
+    /// Disabled by the user: skipped by Check All, site bulk checks, scheduled checks, All New Items, and the tab badge.
+    pub disabled: bool,
 }
 
 /// An item of a watched source, with what the history and the queue say about it now.
@@ -497,6 +499,7 @@ impl WatchedSources {
             added_at: now,
             last_checked_at: Some(now),
             last_error: None,
+            disabled: false,
         };
         let download_folder = self.settings.get().downloads.resolved_folder();
         let picks: Vec<QueuePick> = items
@@ -681,13 +684,55 @@ impl WatchedSources {
                 if settings.watched.schedule.is_enabled() != options.schedule.is_enabled() {
                     settings.paused.watched = false;
                 }
-                settings.watched = options;
+                settings.watched = options.clone();
             })
             .map_err(|error| DownloadError::Storage {
                 detail: error.to_string(),
             })?;
         self.scheduler_wake.1.notify_all();
         Ok(options)
+    }
+
+    /// Enables or disables a single watched source, independently of its site's toggle.
+    pub fn set_disabled(&self, id: i64, disabled: bool) -> Result<(), WatchedError> {
+        self.store.set_disabled(id, disabled)?;
+        self.scheduler_wake.1.notify_all();
+        self.notify();
+        Ok(())
+    }
+
+    /// Enables or disables an entire site (`WatchedSettings::disabled_sites`) independently of per-source toggles.
+    pub fn set_site_disabled(
+        &self,
+        site_name: &str,
+        disabled: bool,
+    ) -> Result<WatchedSettings, DownloadError> {
+        let key = site_name.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return Ok(self.options());
+        }
+        let saved = self
+            .settings
+            .update(|settings| {
+                let mut next = settings.watched.clone();
+                if disabled {
+                    next.disabled_sites.push(key.clone());
+                } else {
+                    next.disabled_sites.retain(|each| each != &key);
+                }
+                settings.watched = next.checked();
+                settings.watched.clone()
+            })
+            .map_err(|error| DownloadError::Storage {
+                detail: error.to_string(),
+            })?;
+        self.scheduler_wake.1.notify_all();
+        self.notify();
+        Ok(saved)
+    }
+
+    fn is_effectively_disabled(&self, source: &StoredSource, watched: &WatchedSettings) -> bool {
+        source.disabled || watched.is_site_disabled(&source.site_name)
     }
 
     /// Pauses or resumes automatic scheduled checks for Pause Everything (`pause`).
@@ -713,9 +758,12 @@ impl WatchedSources {
         Ok(())
     }
 
-    /// Whether automatic scheduled checks can check `source` right now (future per-source disable filter hooks here).
+    /// Whether automatic scheduled checks can check `source` right now.
     fn is_source_eligible_for_schedule(&self, source: &StoredSource) -> bool {
-        self.queue.site_wait(&source.url).is_none() && !crate::pixiv_warning::holds(&source.url)
+        let watched = self.settings.get().watched;
+        !self.is_effectively_disabled(source, &watched)
+            && self.queue.site_wait(&source.url).is_none()
+            && !crate::pixiv_warning::holds(&source.url)
     }
 
     /// Queues any overdue eligible sources for background checking. Returns how many were queued.
@@ -862,10 +910,12 @@ impl WatchedSources {
     /// the checks on that site before them, and those on different sites side by side. A source removed meanwhile, or
     /// already waiting for its check, is left out.
     pub fn check_many(&self, ids: &[i64]) -> Result<(), WatchedError> {
+        let watched_settings = self.settings.get().watched;
         let watched: HashMap<i64, StoredSource> = self
             .store
             .sources()?
             .into_iter()
+            .filter(|source| !self.is_effectively_disabled(source, &watched_settings))
             .map(|source| (source.id, source))
             .collect();
         let mut asked = false;
@@ -946,6 +996,9 @@ impl WatchedSources {
         let sources = self.store.sources()?;
         let mut per_source = Vec::with_capacity(sources.len());
         for source in sources {
+            if self.is_effectively_disabled(&source, &settings.watched) {
+                continue;
+            }
             let items = self.store.items(source.id)?;
             let mut picks = Vec::new();
             let mut taken = Vec::new();
@@ -1000,6 +1053,9 @@ impl WatchedSources {
         let sources = self.store.sources()?;
         let mut per_source = Vec::with_capacity(sources.len());
         for source in sources {
+            if self.is_effectively_disabled(&source, &settings.watched) {
+                continue;
+            }
             let items = self.store.items(source.id)?;
             let mut picks = Vec::new();
             let mut taken = Vec::new();
@@ -1055,8 +1111,12 @@ impl WatchedSources {
     /// Skip Selected inside All New Items' Requires Subscription tab: moves these locked items to `Skipped` in every
     /// source that still holds them as locked.
     pub fn skip_locked_all(&self, keys: &[ItemKey]) -> Result<(), WatchedError> {
+        let watched = self.settings.get().watched;
         let keys: HashSet<&ItemKey> = keys.iter().collect();
         for source in self.store.sources()? {
+            if self.is_effectively_disabled(&source, &watched) {
+                continue;
+            }
             let items = self.store.items(source.id)?;
             let to_skip = locked_among(&items, &keys);
             if !to_skip.is_empty() {
@@ -1102,10 +1162,14 @@ impl WatchedSources {
         }
     }
 
-    /// All New Items' Skip All: these items (what it shows) become skipped in every source where they're still new.
+    /// All New Items' Skip All: these items (what it shows) become skipped in every enabled source where they're still new.
     pub fn skip_new(&self, keys: &[ItemKey]) -> Result<(), WatchedError> {
+        let watched = self.settings.get().watched;
         let keys: HashSet<&ItemKey> = keys.iter().collect();
         for source in self.store.sources()? {
+            if self.is_effectively_disabled(&source, &watched) {
+                continue;
+            }
             let items = self.store.items(source.id)?;
             self.store
                 .set_state(source.id, &new_among(&items, &keys), ItemState::Skipped)?;
@@ -1114,10 +1178,15 @@ impl WatchedSources {
         Ok(())
     }
 
-    /// How many new items wait across every source, for the sidebar's count.
+    /// How many new items wait across every enabled source, for the sidebar's count.
     pub fn new_count(&self) -> usize {
+        let watched = self.settings.get().watched;
         self.list().map_or(0, |sources| {
-            sources.iter().map(|source| source.new_items.len()).sum()
+            sources
+                .iter()
+                .filter(|source| !source.disabled && !watched.is_site_disabled(&source.site_name))
+                .map(|source| source.new_items.len())
+                .sum()
         })
     }
 
@@ -1481,6 +1550,7 @@ impl WatchedSources {
             new_items,
             locked_items,
             skipped_items,
+            disabled: source.disabled,
         }
     }
 

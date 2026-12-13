@@ -71,6 +71,7 @@ pub(super) struct StoredSource {
     pub added_at: i64,
     pub last_checked_at: Option<i64>,
     pub last_error: Option<PreviewError>,
+    pub disabled: bool,
 }
 
 impl StoredSource {
@@ -97,7 +98,7 @@ pub(super) struct WatchedStore {
     database: Arc<Database>,
 }
 
-const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack, custom_name";
+const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack, custom_name, disabled";
 
 impl WatchedStore {
     pub fn new(database: Arc<Database>) -> Self {
@@ -473,6 +474,21 @@ impl WatchedStore {
         transaction.commit().map_err(storage_error)
     }
 
+    /// Enables or disables a watched source (`watched_sources.disabled`).
+    pub fn set_disabled(&self, id: i64, disabled: bool) -> Result<(), WatchedError> {
+        let connection = self.database.lock();
+        let updated = connection
+            .execute(
+                "UPDATE watched_sources SET disabled = ?2 WHERE id = ?1",
+                params![id, i64::from(disabled)],
+            )
+            .map_err(storage_error)?;
+        if updated == 0 {
+            return Err(WatchedError::NotFound);
+        }
+        Ok(())
+    }
+
     /// Forgets a source and its items.
     pub fn delete_source(&self, source: i64) -> Result<(), WatchedError> {
         let connection = self.database.lock();
@@ -550,6 +566,7 @@ fn source_from_row(row: &Row<'_>) -> rusqlite::Result<StoredSource> {
             .as_deref()
             .and_then(unpacking_from_name),
         custom_name: row.get(14)?,
+        disabled: row.get::<_, i64>(15)? != 0,
     })
 }
 

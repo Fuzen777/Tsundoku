@@ -17,4 +17,9 @@ schedule: WatchedSchedule,
 /**
  * Whether scheduled runs show one summary notification when they find new items while the window isn't in front.
  */
-notifyNew: boolean, };
+notifyNew: boolean, 
+/**
+ * Sites whose watched sources are bulk-disabled (`site_name` normalized lowercase), independent of each
+ * source's own `disabled` flag.
+ */
+disabledSites: Array<string>, };

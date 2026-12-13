@@ -63,6 +63,8 @@ import {
   getWatchedOptions,
   getWatchedSources,
   getWatchedPictureChoices,
+  setWatchedSiteDisabled,
+  setWatchedSourceDisabled,
   getRuleRightAway,
   getRuleTakeBrowser,
   getRuleUnpacking,
@@ -973,6 +975,25 @@ export function useSaveWatchedOptions() {
     }
   }
   return { options, save, error }
+}
+
+/** Toggles an individual watched source's `disabled` flag. */
+export function useSetWatchedSourceDisabled() {
+  const queryClient = useQueryClient()
+  return async (id: number, disabled: boolean) => {
+    await setWatchedSourceDisabled(id, disabled)
+    await queryClient.invalidateQueries({ queryKey: queryKeys.watched })
+  }
+}
+
+/** Toggles a whole site in `WatchedSettings.disabledSites` independently of per-source flags. */
+export function useSetWatchedSiteDisabled() {
+  const queryClient = useQueryClient()
+  return async (siteName: string, disabled: boolean) => {
+    const saved = await setWatchedSiteDisabled(siteName, disabled)
+    queryClient.setQueryData(queryKeys.watchedOptions, saved)
+    await queryClient.invalidateQueries({ queryKey: queryKeys.watched })
+  }
 }
 
 /**

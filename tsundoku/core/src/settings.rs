@@ -735,7 +735,7 @@ impl WatchedSchedule {
 }
 
 /// What every watched source does unless it was given its own choice (Edit). Settings → Watched edits it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
 pub struct WatchedSettings {
@@ -745,6 +745,9 @@ pub struct WatchedSettings {
     pub schedule: WatchedSchedule,
     /// Whether scheduled runs show one summary notification when they find new items while the window isn't in front.
     pub notify_new: bool,
+    /// Sites whose watched sources are bulk-disabled (`site_name` normalized lowercase), independent of each
+    /// source's own `disabled` flag.
+    pub disabled_sites: Vec<String>,
 }
 
 impl Default for WatchedSettings {
@@ -753,15 +756,31 @@ impl Default for WatchedSettings {
             new_items_start: NewItemsStart::default(),
             schedule: WatchedSchedule::Off,
             notify_new: true,
+            disabled_sites: Vec::new(),
         }
     }
 }
 
 impl WatchedSettings {
-    /// Returns the settings with bounded schedule parameters.
+    /// Returns the settings with bounded schedule parameters and normalized `disabled_sites`.
     pub fn checked(mut self) -> Self {
         self.schedule = self.schedule.checked();
+        let mut normalized: Vec<String> = self
+            .disabled_sites
+            .into_iter()
+            .map(|site| site.trim().to_ascii_lowercase())
+            .filter(|site| !site.is_empty())
+            .collect();
+        normalized.sort();
+        normalized.dedup();
+        self.disabled_sites = normalized;
         self
+    }
+
+    /// Whether `site_name` is disabled at the site level (case-insensitive).
+    pub fn is_site_disabled(&self, site_name: &str) -> bool {
+        let key = site_name.trim().to_ascii_lowercase();
+        !key.is_empty() && self.disabled_sites.iter().any(|each| each == &key)
     }
 }
 
@@ -2178,6 +2197,20 @@ mod tests {
             "a choice from a newer version resets only Settings → Watched"
         );
         assert!(settings.background.keep_in_tray);
+
+        let normalized = WatchedSettings {
+            disabled_sites: vec![
+                "  Pixiv.net ".to_owned(),
+                "".to_owned(),
+                "pixiv.net".to_owned(),
+                "X.COM".to_owned(),
+            ],
+            ..WatchedSettings::default()
+        }
+        .checked();
+        assert_eq!(normalized.disabled_sites, vec!["pixiv.net", "x.com"]);
+        assert!(normalized.is_site_disabled("PIXIV.NET"));
+        assert!(!normalized.is_site_disabled("youtube.com"));
     }
 
     #[test]

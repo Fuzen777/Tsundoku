@@ -1042,7 +1042,22 @@ export const standIns = {
     newItemsStart: "unticked",
     schedule: { kind: "off" },
     notifyNew: true,
+    disabledSites: [] as string[],
   } satisfies WatchedSettings,
+  setWatchedSourceDisabled(id: number, disabled: boolean) {
+    if (disabled) standInDisabledSources.add(id)
+    else standInDisabledSources.delete(id)
+  },
+  setWatchedSiteDisabled(siteName: string, disabled: boolean): WatchedSettings {
+    const key = siteName.trim().toLowerCase()
+    const next = new Set(standIns.watchedOptions.disabledSites)
+    if (key) {
+      if (disabled) next.add(key)
+      else next.delete(key)
+    }
+    standIns.watchedOptions = { ...standIns.watchedOptions, disabledSites: [...next].sort() }
+    return standIns.watchedOptions
+  },
   debugLog: {
     mode: "advanced",
     firstDay: "2026-12-06",
@@ -2103,6 +2118,8 @@ function isOnX(link: string): boolean {
  * long list. */
 /** Watched sources on three sites: a channel with new and skipped videos, a quiet channel, a playlist being checked,
  * an Instagram account whose last check failed and an X account with new posts, one of them found by the account too. */
+const standInDisabledSources = new Set<number>()
+
 function watchedStandIns(): WatchedSource[] {
   const toItem = (item: ListedItem, index: number): WatchedItem => ({
     ...item,
@@ -2112,7 +2129,7 @@ function watchedStandIns(): WatchedSource[] {
   const channel = listingStandIn("channel")
   const account = listingStandIn("account")
   const now = Math.floor(Date.now() / 1000)
-  return [
+  const sources: WatchedSource[] = [
     {
       id: 1,
       url: channel.url,
@@ -2135,6 +2152,7 @@ function watchedStandIns(): WatchedSource[] {
       newItems: channel.items.slice(0, 3).map(toItem),
       lockedItems: [],
       skippedItems: channel.items.slice(5, 7).map(toItem),
+      disabled: false,
     },
     {
       id: 3,
@@ -2158,6 +2176,7 @@ function watchedStandIns(): WatchedSource[] {
       newItems: [],
       lockedItems: [],
       skippedItems: [],
+      disabled: false,
     },
     {
       id: 4,
@@ -2181,6 +2200,7 @@ function watchedStandIns(): WatchedSource[] {
       newItems: [],
       lockedItems: [],
       skippedItems: [],
+      disabled: false,
     },
     {
       id: 5,
@@ -2204,6 +2224,7 @@ function watchedStandIns(): WatchedSource[] {
       newItems: [...account.items.slice(0, 4), channel.items[1]].map(toItem),
       lockedItems: [],
       skippedItems: [],
+      disabled: false,
     },
     {
       id: 6,
@@ -2284,6 +2305,7 @@ function watchedStandIns(): WatchedSource[] {
         },
       ],
       skippedItems: [],
+      disabled: false,
     },
     {
       id: 2,
@@ -2307,8 +2329,10 @@ function watchedStandIns(): WatchedSource[] {
       newItems: [],
       lockedItems: [],
       skippedItems: [],
+      disabled: false,
     },
   ]
+  return sources.map((source) => (standInDisabledSources.has(source.id) ? { ...source, disabled: true } : source))
 }
 
 /** The stand-in's Load More or Load All in progress, which `cancelLoadingMore` stops. */

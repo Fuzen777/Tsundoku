@@ -75,4 +75,8 @@ lockedItems: Array<WatchedItem>,
 /**
  * What was left out of a download, newest first: never new again, and still downloadable.
  */
-skippedItems: Array<WatchedItem>, };
+skippedItems: Array<WatchedItem>, 
+/**
+ * Disabled by the user: skipped by Check All, site bulk checks, scheduled checks, All New Items, and the tab badge.
+ */
+disabled: boolean, };

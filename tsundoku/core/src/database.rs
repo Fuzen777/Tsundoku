@@ -372,6 +372,8 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE queue_items ADD COLUMN original_title TEXT;
      ALTER TABLE torrents ADD COLUMN custom_name TEXT;
      ALTER TABLE torrents ADD COLUMN original_name TEXT;",
+    // 45: per-source disable toggle for Watched sources (TSUN-010).
+    "ALTER TABLE watched_sources ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub struct Database {

@@ -2,6 +2,15 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.142 · 2026-12-13
+
+### Added
+
+- **Disable Individual Watched Sources & Whole Sites (TSUN-010)**:
+  - Added independent per-source **Disable** / **Enable** persistence (`watched_sources.disabled` via SQLite migration 45) alongside whole-site toggles (`WatchedSettings.disabled_sites`).
+  - Excluded effectively disabled sources and sites from **Check All**, site batch checks, scheduled checks (and schedule countdowns), **All New Items**, and the Watched tab badge, while keeping individual **Check Now**, per-source item picking, and **Unpack Archives** unaffected.
+  - Added a **Sites** checklist popover with an off-count badge on the Watched toolbar, **Disable `<Site>`** / **Enable `<Site>`** actions on site headings, **Disable** / **Enable** in card `⋯` and right-click menus, dimmed cards with **Disabled** / **Site Disabled** / **Disabled · Site Off** badges, and bottom **Disabled** / auto-collapsed disabled-site groups.
+
 ## 0.2.141 · 2026-12-13
 
 ### Added

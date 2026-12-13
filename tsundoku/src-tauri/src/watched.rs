@@ -191,6 +191,24 @@ pub fn check_watched_sources(watched: Watched<'_>, ids: Vec<i64>) -> Result<(), 
     watched.check_many(&ids)
 }
 
+#[tauri::command]
+pub fn set_watched_source_disabled(
+    watched: Watched<'_>,
+    id: i64,
+    disabled: bool,
+) -> Result<(), WatchedError> {
+    watched.set_disabled(id, disabled)
+}
+
+#[tauri::command]
+pub fn set_watched_site_disabled(
+    watched: Watched<'_>,
+    site_name: String,
+    disabled: bool,
+) -> Result<WatchedSettings, DownloadError> {
+    watched.set_site_disabled(&site_name, disabled)
+}
+
 /// Download Selected: the picked items are queued and the new ones of `skipped` (the picker's other items shown) are
 /// skipped; or Download on skipped items, with none skipped. How many were queued.
 #[tauri::command]
