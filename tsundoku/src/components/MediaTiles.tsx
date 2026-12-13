@@ -5,6 +5,7 @@ import { useContextMenu } from "../useContextMenu"
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu"
 import { classes, LIFTED_SHADOW, LIFTS_ON_HOVER } from "./styles"
 import { sitePictureUrl } from "../api"
+import { useImageSource } from "../previewThumbnails"
 
 /** What a tile says under its picture, as the post strip's marks do. */
 export interface TileMark {
@@ -18,6 +19,7 @@ export interface TileMark {
 export interface MediaTile {
   key: string
   thumbnailUrl: string | null
+  fallbackThumbnailUrl?: string | null
   /** Shown on the empty tile when there's no picture, or it doesn't load. */
   fallbackIcon: LucideIcon
   /** Its checkbox's name, for screen readers. */
@@ -147,12 +149,12 @@ interface TileProps {
 /** One picture, with its box at the top left, dimmed while unticked, and its mark under it. In Masonry, one without a
  * picture is square. */
 function Tile({ spec, ratio, labels, disabled }: TileProps) {
-  const [failed, setFailed] = useState(false)
   const [ownRatio, setOwnRatio] = useState<number | null>(null)
   const tile = useRef<HTMLLIElement>(null)
   const menu = useContextMenu(tile)
-  const { thumbnailUrl, fallbackIcon: FallbackIcon, picked, locked, mark, menuLabel, menuItems } = spec
-  const pictured = thumbnailUrl !== null && !failed
+  const { thumbnailUrl, fallbackThumbnailUrl = null, fallbackIcon: FallbackIcon, picked, locked, mark, menuLabel, menuItems } = spec
+  const { source, advance } = useImageSource(thumbnailUrl, fallbackThumbnailUrl)
+  const pictured = source !== null
   const shown = picked && !locked
   const inactive = disabled || locked
   return (
@@ -176,7 +178,8 @@ function Tile({ spec, ratio, labels, disabled }: TileProps) {
       >
         {pictured ? (
           <img
-            src={sitePictureUrl(thumbnailUrl)}
+            key={source}
+            src={sitePictureUrl(source)}
             alt=""
             loading="lazy"
             referrerPolicy="no-referrer"
@@ -185,7 +188,7 @@ function Tile({ spec, ratio, labels, disabled }: TileProps) {
               const shape = ownShape(event.currentTarget)
               if (shape !== null) setOwnRatio(shape)
             }}
-            onError={() => setFailed(true)}
+            onError={advance}
           />
         ) : (
           <span

@@ -1,6 +1,6 @@
-import { useState } from "react"
 import { classes } from "./styles"
 import { sitePictureUrl } from "../api"
+import { useImageSource } from "../previewThumbnails"
 
 interface ThumbnailProps {
   url: string | null
@@ -11,13 +11,10 @@ interface ThumbnailProps {
 
 /**
  * A video's thumbnail in a 16:9 tile: `url`, else `fallbackUrl`, else the empty tile when it has none or neither
- * loads. Its width comes from `className`. Give it `key={url}`, so a thumbnail that failed doesn't hide the next
- * video's.
+ * loads. Its width comes from `className`.
  */
 export function Thumbnail({ url, fallbackUrl = null, className }: ThumbnailProps) {
-  const sources = [url, fallbackUrl].filter((source): source is string => source !== null)
-  const [failures, setFailures] = useState(0)
-  const source = sources.at(failures)
+  const { source, advance } = useImageSource(url, fallbackUrl)
   return (
     <div className={classes("aspect-video shrink-0 overflow-hidden rounded-md bg-input", className)}>
       {source && (
@@ -28,7 +25,7 @@ export function Thumbnail({ url, fallbackUrl = null, className }: ThumbnailProps
           loading="lazy"
           referrerPolicy="no-referrer"
           className="size-full object-cover"
-          onError={() => setFailures((count) => count + 1)}
+          onError={advance}
         />
       )}
     </div>

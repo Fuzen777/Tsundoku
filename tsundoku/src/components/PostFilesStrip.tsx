@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef } from "react"
 import { Check, Film, Image as ImageIcon, Play } from "lucide-react"
 import type { PostFile } from "../bindings/PostFile"
 import { formatBytes } from "../format"
@@ -8,6 +8,7 @@ import { MediaTiles, TileLabel, type MediaTile } from "./MediaTiles"
 import { PickerViewControls } from "./PickerViewControls"
 import { classes } from "./styles"
 import { sitePictureUrl } from "../api"
+import { cachedPreviewSource, useImageSource } from "../previewThumbnails"
 
 const text = strings.postFiles
 
@@ -23,6 +24,8 @@ export interface PostFilesStripProps {
   /** Downloaded before: without `leftOut`, every file is marked Downloaded. */
   downloadedBefore: boolean
   disabled?: boolean
+  /** Cache loaded thumbnails on disk via `previewthumbnail` (for persisted Pending posts). */
+  cacheThumbnails?: boolean
   onChange: (picked: Set<number>) => void
 }
 
@@ -32,7 +35,15 @@ export interface PostFilesStripProps {
  * them, a box for all of them with how many are ticked, and the view's controls. For a post downloaded before, each
  * file says whether it was downloaded or not picked then.
  */
-export function PostFilesStrip({ files, picked, leftOut, downloadedBefore, disabled, onChange }: PostFilesStripProps) {
+export function PostFilesStrip({
+  files,
+  picked,
+  leftOut,
+  downloadedBefore,
+  disabled,
+  cacheThumbnails = false,
+  onChange,
+}: PostFilesStripProps) {
   const allBox = useRef<HTMLInputElement>(null)
   const { layout, change: changeLayout } = usePickerLayout("postFiles")
   const count = files.filter((file) => picked.has(file.number)).length
@@ -81,13 +92,18 @@ export function PostFilesStrip({ files, picked, leftOut, downloadedBefore, disab
               picked={picked.has(file.number)}
               mark={markOf(file.number)}
               disabled={disabled}
+              cacheThumbnails={cacheThumbnails}
               onToggle={(on) => toggle(file.number, on)}
             />
           ))}
         </ul>
       ) : (
         <MediaTiles
-          tiles={files.map((file) => fileTile(file, picked.has(file.number), markOf(file.number), (on) => toggle(file.number, on)))}
+          tiles={files.map((file) =>
+            fileTile(file, picked.has(file.number), markOf(file.number), cacheThumbnails, (on) =>
+              toggle(file.number, on),
+            ),
+          )}
           view={layout.view}
           size={layout.size}
           galleryRatio={1}
@@ -100,11 +116,21 @@ export function PostFilesStrip({ files, picked, leftOut, downloadedBefore, disab
 }
 
 /** A file as a picture: its number at the bottom left, a play mark on a video, and its mark under it. */
-function fileTile(file: PostFile, picked: boolean, mark: Mark | null, onToggle: (picked: boolean) => void): MediaTile {
+function fileTile(
+  file: PostFile,
+  picked: boolean,
+  mark: Mark | null,
+  cacheThumbnails: boolean,
+  onToggle: (picked: boolean) => void,
+): MediaTile {
   const name = text.file(file.number, file.video)
+  const { url, fallbackUrl } = cacheThumbnails
+    ? cachedPreviewSource(file.thumbnailUrl)
+    : { url: file.thumbnailUrl, fallbackUrl: null }
   return {
     key: String(file.number),
-    thumbnailUrl: file.thumbnailUrl,
+    thumbnailUrl: url,
+    fallbackThumbnailUrl: fallbackUrl,
     fallbackIcon: file.video ? Film : ImageIcon,
     label: name,
     hint: mark === "notPicked" ? text.notPickedHint : mark === "downloaded" ? text.downloadedHint : name,
@@ -131,13 +157,17 @@ interface PostFileRowProps {
   picked: boolean
   mark: Mark | null
   disabled?: boolean
+  cacheThumbnails?: boolean
   onToggle: (picked: boolean) => void
 }
 
 /** A file as a row: its box, a small square of its picture, "Image 3" (its file name as the hover text), its mark and
  * its size. */
-function PostFileRow({ file, picked, mark, disabled, onToggle }: PostFileRowProps) {
-  const [failed, setFailed] = useState(false)
+function PostFileRow({ file, picked, mark, disabled, cacheThumbnails = false, onToggle }: PostFileRowProps) {
+  const { url, fallbackUrl } = cacheThumbnails
+    ? cachedPreviewSource(file.thumbnailUrl)
+    : { url: file.thumbnailUrl, fallbackUrl: null }
+  const { source, advance } = useImageSource(url, fallbackUrl)
   const label = text.file(file.number, file.video)
   const FallbackIcon = file.video ? Film : ImageIcon
   return (
@@ -165,14 +195,15 @@ function PostFileRow({ file, picked, mark, disabled, onToggle }: PostFileRowProp
             mark === "notPicked" && "ring-2 ring-accent",
           )}
         >
-          {file.thumbnailUrl && !failed ? (
+          {source ? (
             <img
-              src={sitePictureUrl(file.thumbnailUrl)}
+              key={source}
+              src={sitePictureUrl(source)}
               alt=""
               loading="lazy"
               referrerPolicy="no-referrer"
               className="size-full object-cover"
-              onError={() => setFailed(true)}
+              onError={advance}
             />
           ) : (
             <FallbackIcon size={16} />

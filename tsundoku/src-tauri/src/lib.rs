@@ -49,6 +49,7 @@ use tsundoku_core::history::History;
 use tsundoku_core::pending::{PendingLinks, PendingServices};
 use tsundoku_core::presets::PresetManager;
 use tsundoku_core::preview::{PreviewService, ToolReader};
+use tsundoku_core::preview_thumbnails::{self, FfmpegPreviewMaker, PreviewThumbnails};
 use tsundoku_core::room::SystemDisks;
 use tsundoku_core::rules::RuleManager;
 use tsundoku_core::settings::SettingsStore;
@@ -196,6 +197,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     let pictures_folder = paths.pictures_folder();
     let torrents_folder = paths.torrents_folder();
     let creator_pictures_folder = paths.creator_pictures_folder();
+    let preview_thumbnails_folder = paths.preview_thumbnails_folder();
     let torrent_accounts_folder = paths.accounts_folder();
     // Sites' icons, for the `siteicon` protocol.
     let site_icons = Arc::new(SiteIcons::new(paths.site_icons_folder()));
@@ -232,6 +234,17 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     creator_pictures.prune_site_icons(site_icons);
     creator_pictures.start();
     app.manage(history::CreatorPicturesFolder(creator_pictures_folder));
+    // Preview thumbnails for Pending links and queued downloads, persisted on disk until removed.
+    let preview_thumbnails = PreviewThumbnails::new(
+        Arc::clone(&database),
+        preview_thumbnails_folder,
+        Arc::new(FfmpegPreviewMaker {
+            tools: Arc::clone(&tools),
+        }),
+    );
+    preview_thumbnails::start(Arc::clone(&preview_thumbnails));
+    preview_thumbnails.start();
+    app.manage(preview_thumbnails);
     // The taskbar's progress and the tray's tooltip, from the queue's changes.
     let queue_status = Arc::new(queue_status::QueueStatus::default());
     app.manage(Arc::clone(&queue_status));
@@ -456,6 +469,10 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("sitepicture", history::serve_site_picture)
         .register_asynchronous_uri_scheme_protocol("siteicon", history::serve_site_icon)
         .register_asynchronous_uri_scheme_protocol("creatorpicture", history::serve_creator_picture)
+        .register_asynchronous_uri_scheme_protocol(
+            "previewthumbnail",
+            history::serve_preview_thumbnail,
+        )
         .setup(|app| {
             // A publish request can race with the original process exiting.
             if std::env::args()

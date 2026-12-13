@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.128 · 2026-12-13
+
+### Added
+
+- **Disk-Cached Preview Thumbnails for Pending and Downloads (TSUN-022)**: added `preview-thumbnails\` on-disk caching (`preview_thumbnails`, scoped `previewthumbnail://` URI protocol with SSRF reference checks and live URL fallback, and `previewthumbnail: http://previewthumbnail.localhost` CSP) so primary Pending thumbnails and locked Fanbox covers save automatically once read, survive through **Downloads** across restarts without refetching or breaking on expired CDN links, and preserve original aspect ratios for Masonry tiles; extra multi-image `postFiles` thumbnails cache lazily the first time **Pick Files** is expanded, and unreferenced files prune automatically after removals/clears and on startup.
+
 ## 0.2.127 · 2026-12-13
 
 ### Added

@@ -20,6 +20,7 @@ use tsundoku_core::metadata::PreviewError;
 use tsundoku_core::passwords::Password;
 use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::preview::{LinkPreview, MoreEvent, PreviewDeps, PreviewService};
+use tsundoku_core::preview_thumbnails::PreviewThumbnails;
 use tsundoku_core::relocate::MovedFiles;
 use tsundoku_core::site_icons::SiteIcons;
 use tsundoku_core::tools::ToolManager;
@@ -626,6 +627,36 @@ pub fn serve_site_icon<R: Runtime>(
                 .body(icon.bytes),
             _ => Response::builder()
                 .status(StatusCode::NOT_FOUND)
+                .body(Vec::new()),
+        };
+        if let Ok(response) = response {
+            responder.respond(response);
+        }
+    });
+}
+
+/// Serves a cached preview thumbnail to the window, at `previewthumbnail://localhost/<url in base64url>`
+/// (`http://previewthumbnail.localhost/<base64url>` in WebView2), reading from `<data>\preview-thumbnails\` when kept
+/// or fetching and caching lazily for addresses currently referenced in Pending or Downloads.
+pub fn serve_preview_thumbnail<R: Runtime>(
+    context: UriSchemeContext<'_, R>,
+    request: Request<Vec<u8>>,
+    responder: UriSchemeResponder,
+) {
+    let previews = context
+        .app_handle()
+        .try_state::<Arc<PreviewThumbnails>>()
+        .map(|previews| Arc::clone(&previews));
+    let name = request.uri().path().trim_start_matches('/').to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let response = match previews.map(|previews| previews.get(&name)) {
+            Some(Ok(image)) => Response::builder()
+                .header(header::CONTENT_TYPE, image.content_type)
+                .header(header::CACHE_CONTROL, "max-age=86400")
+                .body(image.bytes),
+            _ => Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .header(header::CACHE_CONTROL, "no-store")
                 .body(Vec::new()),
         };
         if let Ok(response) = response {

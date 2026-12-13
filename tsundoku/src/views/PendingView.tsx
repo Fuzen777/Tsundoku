@@ -93,6 +93,7 @@ import { classes } from "../components/styles"
 import { Thumbnail } from "../components/Thumbnail"
 import { CreatorThumbnail } from "../components/CreatorThumbnail"
 import { pendingPicture } from "../creatorPictures"
+import { cachedPreviewSource } from "../previewThumbnails"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, describePreviewError, fixFor, needsPassword, type ErrorDescription } from "../errors"
 import { useFoldedGroups } from "../foldedGroups"
@@ -631,6 +632,7 @@ function PendingRow({
   const video = preview?.video ?? null
   // The post's own picture, else its creator's, as long as it can't be read or has none of its own.
   const picture = pendingPicture(link)
+  const thumbnail = picture?.kind === "thumbnail" ? cachedPreviewSource(picture.url) : null
   const presetId = link.presetId ?? allPresetId
   // Videos Start As's preset shows as Default, unless a rule picks the link's preset, which the rule's link says.
   const showsDefault = presetId !== null && presetId === batchPresetId && !rulePreset
@@ -722,7 +724,12 @@ function PendingRow({
         // Nothing of its own nor of its creator's: its site's icon.
         <SiteThumbnail page={video?.url ?? link.link} site={video?.siteName ?? hostOf(link.link)} className="w-24" />
       ) : (
-        <Thumbnail key={picture.url} url={picture.url} className="w-24" />
+        <Thumbnail
+          key={picture.url}
+          url={thumbnail?.url ?? picture.url}
+          fallbackUrl={thumbnail?.fallbackUrl}
+          className="w-24"
+        />
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="truncate font-medium" data-tooltip={listed ? link.link : (video?.title ?? link.link)}>
@@ -1058,6 +1065,7 @@ function PendingTile({
   const listed = useListed(link)
   const video = link.preview?.video ?? null
   const picture = pendingPicture(link)
+  const thumbnail = picture?.kind === "thumbnail" ? cachedPreviewSource(picture.url) : null
   const status = pendingStatus(link)
   const shownStatus = status === "notRead" ? (link.state === "reading" ? "reading" : "waiting") : status
   // Needs Attention is always a heading of its own.
@@ -1124,7 +1132,8 @@ function PendingTile({
       id={link.id}
       place={place}
       title={title}
-      thumbnailUrl={picture?.kind === "thumbnail" ? picture.url : null}
+      thumbnailUrl={thumbnail?.url ?? null}
+      fallbackThumbnailUrl={thumbnail?.fallbackUrl ?? null}
       // Once listed, its own small picture, as the picker's folded line shows it, rather than the whole of it; a
       // creator's, round, for a post without a picture of its own.
       picture={
@@ -1190,6 +1199,7 @@ function PendingPostFiles({
         picked={picked}
         leftOut={leftOut ?? null}
         downloadedBefore={downloadedBefore}
+        cacheThumbnails
         onChange={change}
       />
     </div>

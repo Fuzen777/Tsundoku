@@ -42,6 +42,7 @@ import { useCopyLink } from "../copyLink"
 import { describeDownloadError, type ErrorDescription } from "../errors"
 import { joinDetails } from "../format"
 import { describeHold } from "../holds"
+import { cachedPreviewSource } from "../previewThumbnails"
 import { useDownloadProgress } from "../queueEvents"
 import {
   changeFolder,
@@ -208,12 +209,14 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
     }
   }
 
+  const thumbnail = cachedPreviewSource(video.thumbnailUrl)
   return (
     <ItemTile
       id={item.id}
       place={place}
       title={video.title}
-      thumbnailUrl={video.thumbnailUrl}
+      thumbnailUrl={thumbnail.url}
+      fallbackThumbnailUrl={thumbnail.fallbackUrl}
       fallbackIcon={isPost ? Images : Film}
       siteIcon={<SiteIcon page={video.url} site={video.siteName} />}
       shape={isPost ? 4 / 5 : 16 / 9}

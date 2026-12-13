@@ -36,6 +36,7 @@ import { describeDownloadError, fixFor, type ErrorDescription } from "../errors"
 import { formatContents, joinDetails } from "../format"
 import { canTryNow, describeHold, holdEnd, useTimeLeft } from "../holds"
 import { pickSummary } from "../postFiles"
+import { cachedPreviewSource } from "../previewThumbnails"
 import { justFinished, useDownloadProgress } from "../queueEvents"
 import {
   changeFolder,
@@ -161,6 +162,8 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
     }
   }
 
+  const thumbnail = cachedPreviewSource(item.video.thumbnailUrl)
+
   return (
     <Card
       // A download that just finished flashes green as it's drawn, in Downloading or again under Done.
@@ -176,7 +179,12 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
       }}
     >
       {item.video.thumbnailUrl ? (
-        <Thumbnail key={item.video.thumbnailUrl} url={item.video.thumbnailUrl} className="w-24" />
+        <Thumbnail
+          key={item.video.thumbnailUrl}
+          url={thumbnail.url}
+          fallbackUrl={thumbnail.fallbackUrl}
+          className="w-24"
+        />
       ) : (
         <SiteThumbnail page={item.video.url} site={item.video.siteName} className="w-24" />
       )}

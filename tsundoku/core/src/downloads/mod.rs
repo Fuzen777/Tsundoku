@@ -693,6 +693,7 @@ impl DownloadQueue {
             previous_download: None,
         };
         item.id = self.store.insert(&item)?;
+        cache_preview(&item.video);
         log_added(&item);
         lock(&self.state).items.push(item.clone());
         Ok(item)
@@ -848,6 +849,7 @@ impl DownloadQueue {
             previous_download: None,
         };
         item.id = self.store.insert(&item)?;
+        cache_preview(&item.video);
         log_added(&item);
         lock(&self.state).items.push(item.clone());
         Ok(item)
@@ -927,6 +929,7 @@ impl DownloadQueue {
             previous_download: None,
         };
         item.id = self.store.insert(&item)?;
+        cache_preview(&item.video);
         log_added(&item);
         let runtime = DirectRuntime {
             headers: offer.headers,
@@ -995,6 +998,7 @@ impl DownloadQueue {
             previous_download: Some(previous),
         };
         item.id = self.store.insert(&item)?;
+        cache_preview(&item.video);
         log_added(&item);
         lock(&self.direct_runtime).insert(
             item.id,
@@ -1082,6 +1086,7 @@ impl DownloadQueue {
         item.state = QueueState::Done;
         item.result = Some(result);
         item.id = self.store.insert(&item)?;
+        cache_preview(&item.video);
         log_added(&item);
         log_finished(&item, None);
         lock(&self.state).items.push(item);
@@ -1516,6 +1521,7 @@ impl DownloadQueue {
                 left_out += 1;
                 continue;
             }
+            cache_preview(&item.video);
             let place = (index - left_out).min(state.items.len());
             state.items.insert(place, item);
             restored += 1;
@@ -2224,8 +2230,20 @@ impl DownloadQueue {
     }
 
     fn notify(&self) {
+        if let Some(previews) = crate::preview_thumbnails::previews() {
+            previews.prune_soon();
+        }
         let items = self.items();
         self.listener.changed(&items);
+    }
+}
+
+fn cache_preview(video: &VideoInfo) {
+    if let (Some(url), Some(previews)) = (
+        video.thumbnail_url.as_deref(),
+        crate::preview_thumbnails::previews(),
+    ) {
+        previews.cache_soon(url);
     }
 }
 

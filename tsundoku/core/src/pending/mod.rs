@@ -740,6 +740,22 @@ impl PendingLinks {
                 {
                     pictures.remember(creator);
                 }
+                if let Some(previews) = crate::preview_thumbnails::previews() {
+                    if let Some(url) = entry
+                        .fetched
+                        .as_ref()
+                        .and_then(|fetched| fetched.video.thumbnail_url.as_deref())
+                    {
+                        previews.cache_soon(url);
+                    }
+                    if let Some(url) = entry
+                        .creator
+                        .as_ref()
+                        .and_then(|creator| creator.cover_url.as_deref())
+                    {
+                        previews.cache_soon(url);
+                    }
+                }
                 let index = state.entries.partition_point(|other| other.id < entry.id);
                 state.entries.insert(index, entry);
                 restored += 1;
@@ -1405,6 +1421,7 @@ impl PendingLinks {
         let settings = self.settings.get();
         let mut announce = None;
         let mut announce_to_pick = None;
+        let mut preview_urls_to_cache: Vec<String> = Vec::new();
         {
             let mut state = lock(&self.state);
             state.reading.remove(&turn.id);
@@ -1467,8 +1484,18 @@ impl PendingLinks {
                 self.notify();
                 return;
             }
+            if let Some(url) = state.entries[index]
+                .creator
+                .as_ref()
+                .and_then(|c| c.cover_url.as_ref())
+            {
+                preview_urls_to_cache.push(url.clone());
+            }
             match outcome {
                 Ok(fetched) => {
+                    if let Some(url) = &fetched.video.thumbnail_url {
+                        preview_urls_to_cache.push(url.clone());
+                    }
                     let video = fetched.video.clone();
                     let entry = &mut state.entries[index];
                     entry.state = PendingState::Ready;
@@ -1548,6 +1575,11 @@ impl PendingLinks {
                     }
                     let _ = self.store.update(entry);
                 }
+            }
+        }
+        if let Some(previews) = crate::preview_thumbnails::previews() {
+            for url in &preview_urls_to_cache {
+                previews.cache_soon(url);
             }
         }
         self.notify();
@@ -1655,6 +1687,9 @@ impl PendingLinks {
         // A link gone may have been the last to refer to its creator's picture.
         if let Some(pictures) = crate::creator_pictures::pictures() {
             pictures.prune_soon();
+        }
+        if let Some(previews) = crate::preview_thumbnails::previews() {
+            previews.prune_soon();
         }
         let count = lock(&self.state).entries.len();
         if self.notices.send_now(change_gap(count)) {

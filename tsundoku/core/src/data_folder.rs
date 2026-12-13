@@ -157,6 +157,11 @@ impl DataPaths {
         self.root.join("creator-pictures")
     }
 
+    /// Preview thumbnails (`preview_thumbnails`), kept for Pending links and queued downloads until removed.
+    pub fn preview_thumbnails_folder(&self) -> PathBuf {
+        self.root.join("preview-thumbnails")
+    }
+
     /// The check window's browser profile (its cookies, such as a check passed, and its cache), kept apart from the
     /// app's own WebView.
     pub fn browser_folder(&self) -> PathBuf {

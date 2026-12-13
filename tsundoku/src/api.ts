@@ -1693,15 +1693,27 @@ export function getHistoryPage(query: HistoryQuery, offset: number, limit: numbe
   return invoke<HistoryPage>("history_page", { query, offset, limit })
 }
 
-/** Where the window reads a thumbnail kept in the data folder (`HistoryVideo.thumbnailFile`): the app's `thumbnail`
- * protocol. None in a browser, where the site's picture shows instead. */
+function toBase64Url(text: string): string {
+  const bytes = new TextEncoder().encode(text)
+  let binary = ""
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
+
 /** A site picture's address the window can show: Pixiv's (i.pximg.net), which Pixiv serves only to its own pages,
  * through the `sitepicture` protocol (`history::serve_site_picture`), named by its address in base64url; any other as
  * it is. */
 export function sitePictureUrl<T extends string | null | undefined>(url: T): T {
   if (!url || !isTauri() || !/^https:\/\/[is]\.pximg\.net\//.test(url)) return url
-  const name = btoa(url).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-  return convertFileSrc(name, "sitepicture") as T
+  return convertFileSrc(toBase64Url(url), "sitepicture") as T
+}
+
+/** Where the window reads a preview thumbnail cached on disk (`preview_thumbnails`), named by its HTTPS address in
+ * base64url through the `previewthumbnail` protocol (`history::serve_preview_thumbnail`). Falls back to
+ * `sitePictureUrl` outside Tauri or for non-HTTPS / oversized URLs. */
+export function previewThumbnailUrl<T extends string | null | undefined>(url: T): T {
+  if (!url || !isTauri() || !/^https:\/\//i.test(url) || url.length > 4096) return sitePictureUrl(url)
+  return convertFileSrc(toBase64Url(url), "previewthumbnail") as T
 }
 
 /** Where the window reads the icon of the site a page is on: the `siteicon` protocol (`history::serve_site_icon`),

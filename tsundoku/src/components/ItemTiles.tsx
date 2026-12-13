@@ -7,6 +7,7 @@ import { PresentItem } from "./PresentItem"
 import { classes, LIFTED_SHADOW, LIFTS_ON_HOVER } from "./styles"
 import { useContextMenu } from "../useContextMenu"
 import { sitePictureUrl } from "../api"
+import { useImageSource } from "../previewThumbnails"
 
 /*
   A list's items as pictures, in Masonry or Gallery, a click opening an item's full row in the details panel along the
@@ -70,6 +71,8 @@ interface ItemTileProps {
   place: TilePlace
   title: string
   thumbnailUrl: string | null
+  /** Shown if `thumbnailUrl` doesn't load (for instance a live URL behind an uncached preview). */
+  fallbackThumbnailUrl?: string | null
   /** Drawn in place of `thumbnailUrl`, centered on a content-sized tile: a small picture of its own, such as a
    * channel's round one. */
   picture?: ReactNode
@@ -115,6 +118,7 @@ export function ItemTile({
   place,
   title,
   thumbnailUrl,
+  fallbackThumbnailUrl = null,
   picture,
   fallbackIcon: FallbackIcon,
   siteIcon,
@@ -134,11 +138,11 @@ export function ItemTile({
   const { ratio, labels, shown } = place
   const tile = useRef<HTMLDivElement>(null)
   const menu = useContextMenu(tile)
-  const [failed, setFailed] = useState(false)
+  const { source, advance } = useImageSource(thumbnailUrl, fallbackThumbnailUrl)
   const [ownRatio, setOwnRatio] = useState<number | null>(() =>
     thumbnailUrl === null ? null : (knownShapes.get(thumbnailUrl) ?? null),
   )
-  const pictured = !picture && thumbnailUrl !== null && !failed
+  const pictured = !picture && source !== null
   const aspectRatio = tileAspectRatio({ pictured, galleryRatio: ratio, ownRatio, fallbackShape: shape })
   const inGallery = ratio !== null
 
@@ -181,7 +185,8 @@ export function ItemTile({
           </span>
         ) : pictured ? (
           <img
-            src={sitePictureUrl(thumbnailUrl)}
+            key={source}
+            src={sitePictureUrl(source)}
             alt=""
             loading="lazy"
             referrerPolicy="no-referrer"
@@ -191,7 +196,7 @@ export function ItemTile({
               setOwnRatio(loaded)
               if (loaded !== null && thumbnailUrl !== null) knownShapes.set(thumbnailUrl, loaded)
             }}
-            onError={() => setFailed(true)}
+            onError={advance}
           />
         ) : labels === "hidden" ? (
           <span className="flex size-full min-h-11 items-center justify-center px-2 py-3 text-fg-muted">
