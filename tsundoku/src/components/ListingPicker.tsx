@@ -30,6 +30,7 @@ import type { ListedItem } from "../bindings/ListedItem"
 import type { Listing } from "../bindings/Listing"
 import type { ListingMore } from "../bindings/ListingMore"
 import type { ListingPace } from "../bindings/ListingPace"
+import type { ListingProgress } from "../bindings/ListingProgress"
 import type { MoreRead } from "../bindings/MoreRead"
 import type { PickerLayout } from "../bindings/PickerLayout"
 import type { SavedTicks } from "../bindings/SavedTicks"
@@ -41,6 +42,7 @@ import {
   joinDetails,
 } from "../format"
 import { useTimeLeft } from "../holds"
+import { useListingProgressDisplay } from "../listingProgress"
 import {
   firstNewSince,
   discardedKeys,
@@ -90,6 +92,7 @@ import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
 import { MediaTiles, TileLabel, type MediaTile } from "./MediaTiles"
 import { PickerToolbar } from "./PickerToolbar"
+import { ProgressBar } from "./ProgressBar"
 import { SegmentedControl } from "./SegmentedControl"
 import { SiteIcon } from "./SiteIcon"
 import { StatusMessage } from "./StatusMessage"
@@ -181,6 +184,7 @@ export function ListingPicker({
   )
   const [loading, setLoading] = useState<Loading | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const [refreshProgress, setRefreshProgress] = useState<ListingProgress | null>(null)
   const [pause, setPause] = useState<ListingPause | null>(null)
   const [stopping, setStopping] = useState(false)
   const [loadError, setLoadError] = useState<ErrorDescription | null>(null)
@@ -337,9 +341,12 @@ export function ListingPicker({
   async function refresh() {
     if (pendingId === null || refreshing || loading !== null || isAdding) return
     setRefreshing(true)
+    setRefreshProgress(null)
     setLoadError(null)
     try {
-      const refreshed = await refreshPendingListing(pendingId, pendingLink || shownListing.url)
+      const refreshed = await refreshPendingListing(pendingId, pendingLink || shownListing.url, (progress) => {
+        if (open.current) setRefreshProgress(progress)
+      })
       if (!open.current) return
       setShownListing(refreshed.listing)
       setMore(refreshed.listing.more)
@@ -350,7 +357,10 @@ export function ListingPicker({
     } catch (caught) {
       if (open.current && !isCancelled(caught)) setLoadError(describePreviewError(caught))
     } finally {
-      if (open.current) setRefreshing(false)
+      if (open.current) {
+        setRefreshing(false)
+        setRefreshProgress(null)
+      }
     }
   }
 
@@ -488,6 +498,7 @@ export function ListingPicker({
         />
         <IconButton label={strings.preview.close} icon={X} onClick={onClose} />
       </div>
+      {refreshing && <RefreshProgressBanner progress={refreshProgress} kind={shownListing.kind} />}
       {items.length === 0 ? (
         <p className="text-fg-secondary">{strings.picker.empty}</p>
       ) : (
@@ -726,6 +737,16 @@ function FoldedPicker({ listing, details, picked, onExpand, onClose }: FoldedPic
       </button>
       <IconButton label={strings.picker.expand} icon={ChevronDown} aria-expanded={false} onClick={onExpand} />
       <IconButton label={strings.preview.close} icon={X} onClick={onClose} />
+    </div>
+  )
+}
+
+function RefreshProgressBanner({ progress, kind }: { progress: ListingProgress | null; kind: Listing["kind"] }) {
+  const display = useListingProgressDisplay(progress, kind, strings.picker.refreshing)
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-xs text-fg-secondary tabular-nums">{display.text}</p>
+      <ProgressBar value={display.fraction} label={display.text} />
     </div>
   )
 }

@@ -34,6 +34,8 @@ struct FakeReader {
     also_read: Mutex<Vec<String>>,
     /// Items returned as locked Fanbox posts (keyed by ID -> fee).
     locked: Mutex<HashMap<String, u32>>,
+    /// Progress updates to emit during each check.
+    progress: Mutex<Vec<ListingProgress>>,
 }
 
 impl FakeReader {
@@ -71,7 +73,20 @@ impl ListingReader for FakeReader {
         _cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
     ) -> Result<Listing, PreviewError> {
+        self.read_with_progress(url, _cancel, reached, &|_| {})
+    }
+
+    fn read_with_progress(
+        &self,
+        url: &str,
+        _cancel: &CancelToken,
+        reached: &dyn Fn(&Listing) -> bool,
+        on_progress: &(dyn Fn(ListingProgress) + Sync),
+    ) -> Result<Listing, PreviewError> {
         lock(&self.started).push(url.to_owned());
+        for progress in lock(&self.progress).clone() {
+            on_progress(progress);
+        }
         // A test that never releases fails on its own wait rather than hanging here.
         drop(
             self.released
@@ -154,11 +169,16 @@ impl QueueListener for NoQueueEvents {
 #[derive(Default)]
 struct CountingListener {
     changes: AtomicUsize,
+    progress_events: Mutex<Vec<WatchedProgressEvent>>,
 }
 
 impl WatchedListener for CountingListener {
     fn changed(&self, _sources: &[WatchedSource]) {
         self.changes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn progress(&self, event: &WatchedProgressEvent) {
+        lock(&self.progress_events).push(event.clone());
     }
 }
 
@@ -169,6 +189,7 @@ struct Test {
     queue: Arc<DownloadQueue>,
     runner: Arc<FailingRunner>,
     reader: Arc<FakeReader>,
+    listener: Arc<CountingListener>,
     sources: Arc<WatchedSources>,
 }
 
@@ -210,6 +231,7 @@ impl Test {
         })
         .unwrap();
         let reader = Arc::new(FakeReader::default());
+        let listener = Arc::new(CountingListener::default());
         let sources = WatchedSources::open(WatchedServices {
             database: Arc::clone(&database),
             history: Arc::clone(&history),
@@ -217,7 +239,7 @@ impl Test {
             presets,
             settings,
             reader: reader.clone() as Arc<dyn ListingReader>,
-            listener: Arc::new(CountingListener::default()),
+            listener: listener.clone() as Arc<dyn WatchedListener>,
             pictures_folder: folder.path().join("pictures"),
         });
         Self {
@@ -227,6 +249,7 @@ impl Test {
             queue,
             runner,
             reader,
+            listener,
             sources,
         }
     }
@@ -2100,4 +2123,50 @@ fn check_preserves_existing_picked_and_discarded_overrides() {
     assert_eq!(pick_of("brand_new"), None);
     // Previously locked item transitioned state -> New and cleared its Locked override.
     assert_eq!(pick_of("unlocks"), None);
+}
+
+#[test]
+fn streams_watched_check_progress_events_and_clears_at_end() {
+    let test = Test::new();
+    let id = test.add(&["a"], FirstItems::FromNow);
+    *lock(&test.reader.progress) = vec![
+        ListingProgress::ReadingProfile,
+        ListingProgress::ReadingPage {
+            page: 1,
+            total_pages: Some(2),
+            approximate: true,
+            items: None,
+            total_items: Some(50),
+        },
+    ];
+    test.reader.lists(&["b", "a"]);
+    lock(&test.listener.progress_events).clear();
+
+    test.check(id);
+
+    let events = lock(&test.listener.progress_events);
+    assert_eq!(
+        *events,
+        vec![
+            WatchedProgressEvent {
+                id,
+                progress: Some(ListingProgress::Connecting),
+            },
+            WatchedProgressEvent {
+                id,
+                progress: Some(ListingProgress::ReadingProfile),
+            },
+            WatchedProgressEvent {
+                id,
+                progress: Some(ListingProgress::ReadingPage {
+                    page: 1,
+                    total_pages: Some(2),
+                    approximate: true,
+                    items: None,
+                    total_items: Some(50),
+                }),
+            },
+            WatchedProgressEvent { id, progress: None },
+        ]
+    );
 }

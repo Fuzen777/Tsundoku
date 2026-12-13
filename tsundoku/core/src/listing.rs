@@ -21,10 +21,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use self::progress::{GalleryTracker, YtDlpTracker};
 use crate::cancel::CancelToken;
 use crate::gallery::{self, AccountInfo, GalleryTools};
 use crate::history::PastDownload;
 use crate::metadata::{self, FetchTools, Fetched, PreviewError, VideoInfo};
+use crate::site_limits;
 use crate::sites;
 
 /// How many items a channel or an account lists: its newest. A playlist is listed whole.
@@ -586,11 +588,22 @@ pub fn read(
     listing: &ListingLink,
     cancel: &CancelToken,
 ) -> Result<Listing, PreviewError> {
+    read_with_progress(videos, images, listing, cancel, &|_| {})
+}
+
+/// As `read`, emitting `ListingProgress` updates while reading.
+pub fn read_with_progress(
+    videos: &FetchTools,
+    images: &GalleryTools,
+    listing: &ListingLink,
+    cancel: &CancelToken,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
+) -> Result<Listing, PreviewError> {
     if fanbox::is_fanbox(&listing.link) {
-        return fanbox::read(&listing.link, NEWEST_COUNT, cancel);
+        return fanbox::read_with_progress(&listing.link, NEWEST_COUNT, cancel, on_progress);
     }
     if listing.reads_images() {
-        return read_account(images, listing, NEWEST_COUNT, cancel);
+        return read_account(images, listing, NEWEST_COUNT, cancel, on_progress);
     }
     let newest = NEWEST_COUNT.to_string();
     let mut extra = vec![
@@ -598,10 +611,25 @@ pub fn read(
         "--extractor-args",
         "youtubetab:approximate_date",
     ];
-    if listing.kind == ListingKind::Channel {
+    let (target_items, est_pages) = if listing.kind == ListingKind::Channel {
         extra.extend(["--playlist-end", newest.as_str()]);
-    }
-    let answer = metadata::run(videos, &listing.link, &extra, LISTING_TIMEOUT, cancel)?;
+        (Some(NEWEST_COUNT), Some(2))
+    } else {
+        (None, None)
+    };
+    let mut tracker = YtDlpTracker::new(target_items, est_pages);
+    let answer = metadata::run_watched(
+        videos,
+        &listing.link,
+        &extra,
+        LISTING_TIMEOUT,
+        cancel,
+        &mut |line| {
+            if let Some(progress) = tracker.feed(line) {
+                on_progress(progress);
+            }
+        },
+    )?;
     from_yt_dlp(&answer.json, Some(listing.kind), &listing.link)
 }
 
@@ -611,22 +639,39 @@ fn read_account(
     listing: &ListingLink,
     count: u32,
     cancel: &CancelToken,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
 ) -> Result<Listing, PreviewError> {
     if is_on_x(&listing.link) {
-        return read_x_account(images, &listing.link, count, cancel)
+        return read_x_account(images, &listing.link, count, cancel, on_progress)
             .map_err(|error| signed_out_failure(error, images.cookies.is_some()));
     }
     let range = format!("1-{count}");
     // Its debug lines say where it stopped, for Load More to start there (`gallery::last_cursor`).
     let extra = ["--post-range", range.as_str(), "--verbose"];
-    let read = gallery::run_logged(images, &listing.link, &extra, LISTING_TIMEOUT, cancel)
-        .and_then(|answer| {
-            let mut found = from_gallery_dl(&answer.json, &listing.link, count)?;
-            if let Some(more) = found.more.as_mut() {
-                more.cursor = gallery::last_cursor(&answer.log);
+    let mut tracker = GalleryTracker::new(
+        shown_site(&listing.link),
+        paging_of(&listing.link).page,
+        count,
+    );
+    let read = gallery::run_watched(
+        images,
+        &listing.link,
+        &extra,
+        LISTING_TIMEOUT,
+        cancel,
+        &mut |line| {
+            if let Some(progress) = tracker.feed(line) {
+                on_progress(progress);
             }
-            Ok(found)
-        });
+        },
+    )
+    .and_then(|answer| {
+        let mut found = from_gallery_dl(&answer.json, &listing.link, count)?;
+        if let Some(more) = found.more.as_mut() {
+            more.cursor = gallery::last_cursor(&answer.log);
+        }
+        Ok(found)
+    });
     read.map_err(|error| signed_out_failure(error, images.cookies.is_some()))
 }
 
@@ -638,6 +683,7 @@ fn read_x_account(
     link: &str,
     count: u32,
     cancel: &CancelToken,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
 ) -> Result<Listing, PreviewError> {
     let lists = x_media::GalleryReader {
         images,
@@ -645,7 +691,7 @@ fn read_x_account(
         cancel,
     };
     let mut reader = x_media::MediaReader::new(&lists, x_media::FROM_THE_START);
-    let step = reader.step(count, &|_| {})?;
+    let step = reader.step_with_progress(count, &|_| {}, on_progress)?;
     if step.posts.is_empty() && step.limited {
         return Err(listing_paused(link));
     }
@@ -692,17 +738,44 @@ pub fn read_for_check(
     cancel: &CancelToken,
     reached: &dyn Fn(&Listing) -> bool,
 ) -> Result<Listing, PreviewError> {
+    read_for_check_with_progress(videos, images, listing, cancel, reached, &|_| {})
+}
+
+/// As `read_for_check`, emitting `ListingProgress` updates while reading and pausing between steps.
+pub fn read_for_check_with_progress(
+    videos: &FetchTools,
+    images: &GalleryTools,
+    listing: &ListingLink,
+    cancel: &CancelToken,
+    reached: &dyn Fn(&Listing) -> bool,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
+) -> Result<Listing, PreviewError> {
     if fanbox::is_fanbox(&listing.link) {
-        return fanbox::read_for_check(&listing.link, cancel, reached);
+        return fanbox::read_for_check_with_progress(&listing.link, cancel, reached, on_progress);
     }
     if !listing.reads_images() {
-        return read(videos, images, listing, cancel);
+        return read_with_progress(videos, images, listing, cancel, on_progress);
     }
     let paging = paging_of(&listing.link);
+    let site = shown_site(&listing.link);
     read_in_steps(
         paging.check_first,
-        &mut |count| read_account(images, listing, count, cancel),
-        &mut || pause(paging.pause, cancel),
+        &mut |count| read_account(images, listing, count, cancel, on_progress),
+        &mut || {
+            if !paging.pause.is_zero() {
+                let secs = paging.pause.as_secs() as u32;
+                let until = site_limits::now_ms()
+                    + i64::try_from(paging.pause.as_millis()).unwrap_or(i64::MAX);
+                on_progress(ListingProgress::Waiting {
+                    site: Some(site.clone()),
+                    seconds: Some(secs),
+                    until: Some(until),
+                    fraction_num: Some(1),
+                    fraction_den: Some(2),
+                });
+            }
+            pause(paging.pause, cancel)
+        },
         reached,
     )
 }
@@ -726,12 +799,35 @@ fn read_in_steps(
 
 /// Reads a link that isn't known to be a listing with yt-dlp: a video, or a listing if yt-dlp answers with one (another
 /// site's playlist).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn read_any(
     tools: &FetchTools,
     link: &str,
     cancel: &CancelToken,
 ) -> Result<Found, PreviewError> {
-    let answer = metadata::run(tools, link, &[], metadata::FETCH_TIMEOUT, cancel)?;
+    read_any_with_progress(tools, link, cancel, &|_| {})
+}
+
+/// As `read_any`, emitting `ListingProgress` updates from yt-dlp stderr.
+pub fn read_any_with_progress(
+    tools: &FetchTools,
+    link: &str,
+    cancel: &CancelToken,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
+) -> Result<Found, PreviewError> {
+    let mut tracker = YtDlpTracker::new(None, None);
+    let answer = metadata::run_watched(
+        tools,
+        link,
+        &[],
+        metadata::FETCH_TIMEOUT,
+        cancel,
+        &mut |line| {
+            if let Some(progress) = tracker.feed(line) {
+                on_progress(progress);
+            }
+        },
+    )?;
     if metadata::is_listing(&answer.json) {
         return from_yt_dlp(&answer.json, None, link).map(Found::Listing);
     }
@@ -1715,9 +1811,12 @@ fn text(value: &Value, field: &str) -> Option<String> {
 }
 
 mod fanbox;
+pub mod progress;
 pub mod saved;
 pub mod skipped;
 mod x_media;
+
+pub use self::progress::ListingProgress;
 
 #[cfg(test)]
 mod tests;

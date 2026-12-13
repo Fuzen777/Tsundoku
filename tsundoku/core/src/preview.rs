@@ -21,7 +21,7 @@ use crate::history::{History, PastDownload};
 use crate::hosts::{self, Host};
 use crate::listing::saved::{self, PendingListings, SavedPendingListing, SavedTicks};
 use crate::listing::skipped::SkippedItems;
-use crate::listing::{self, Found, Listing, ListingMore, MoreItems, MoreRead};
+use crate::listing::{self, Found, Listing, ListingMore, ListingProgress, MoreItems, MoreRead};
 use crate::metadata::{
     self, DirectDetails, FetchTools, Fetched, FileContents, PreviewError, VideoInfo,
 };
@@ -162,6 +162,18 @@ impl PreviewService {
         password: Option<Password>,
         pending_id: Option<i64>,
     ) -> Result<LinkPreview, PreviewError> {
+        self.fetch_with_progress(deps, text, password, pending_id, &|_| {})
+    }
+
+    /// As `fetch`, streaming granular listing progress via `on_progress`.
+    pub fn fetch_with_progress(
+        &self,
+        deps: PreviewDeps<'_>,
+        text: &str,
+        password: Option<Password>,
+        pending_id: Option<i64>,
+        on_progress: &(dyn Fn(ListingProgress) + Sync),
+    ) -> Result<LinkPreview, PreviewError> {
         let PreviewDeps {
             tools,
             history,
@@ -192,7 +204,15 @@ impl PreviewService {
                     || queue.passwords().for_link(&link),
                     &cancel,
                     |password| {
-                        read_for_preview(tools, cookies_choice, &link, password, None, &cancel)
+                        read_for_preview(
+                            tools,
+                            cookies_choice,
+                            &link,
+                            password,
+                            None,
+                            &cancel,
+                            on_progress,
+                        )
                     },
                 )
                 .map(|(found, opened)| {
@@ -317,6 +337,17 @@ impl PreviewService {
         pending_id: i64,
         text: &str,
     ) -> Result<SavedPendingListing, PreviewError> {
+        self.refresh_pending_listing_with_progress(deps, pending_id, text, &|_| {})
+    }
+
+    /// As `refresh_pending_listing`, streaming granular listing progress via `on_progress`.
+    pub fn refresh_pending_listing_with_progress(
+        &self,
+        deps: PreviewDeps<'_>,
+        pending_id: i64,
+        text: &str,
+        on_progress: &(dyn Fn(ListingProgress) + Sync),
+    ) -> Result<SavedPendingListing, PreviewError> {
         let PreviewDeps {
             tools,
             history,
@@ -329,7 +360,15 @@ impl PreviewService {
             Some(_) => Err(PreviewError::too_many_requests(String::new())),
             None => {
                 let cookies_choice = queue.options().cookies_browser;
-                read_for_preview(tools, cookies_choice, &link, None, None, &cancel)
+                read_for_preview(
+                    tools,
+                    cookies_choice,
+                    &link,
+                    None,
+                    None,
+                    &cancel,
+                    on_progress,
+                )
             }
         };
         let _ = self.finish_fetch(&cancel);
@@ -613,6 +652,16 @@ impl crate::watched::ListingReader for ToolReader {
         cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
     ) -> Result<Listing, PreviewError> {
+        self.read_with_progress(url, cancel, reached, &|_| {})
+    }
+
+    fn read_with_progress(
+        &self,
+        url: &str,
+        cancel: &CancelToken,
+        reached: &dyn Fn(&Listing) -> bool,
+        on_progress: &(dyn Fn(ListingProgress) + Sync),
+    ) -> Result<Listing, PreviewError> {
         let cookies_choice = self.settings.get().downloads.cookies_browser;
         match read_for_preview(
             &self.tools,
@@ -621,6 +670,7 @@ impl crate::watched::ListingReader for ToolReader {
             None,
             Some(reached),
             cancel,
+            on_progress,
         )? {
             Found::Listing(listing) => Ok(listing),
             Found::One(_) => Err(listing::not_listable(url)),
@@ -789,6 +839,7 @@ fn read_for_preview(
     password: Option<&Password>,
     reached: Option<&dyn Fn(&Listing) -> bool>,
     cancel: &CancelToken,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
 ) -> Result<Found, PreviewError> {
     let followed = follow(link, cancel)?;
     let link = followed.link.as_str();
@@ -799,12 +850,20 @@ fn read_for_preview(
         read_host(link, password, cancel)
     };
     let found = if let Some(listing_link) = listing::listing_link(link) {
+        on_progress(ListingProgress::Connecting);
         let (videos, images) = (set.videos(true, None), set.images());
         match reached {
-            Some(reached) => {
-                listing::read_for_check(&videos, &images, &listing_link, cancel, reached)
+            Some(reached) => listing::read_for_check_with_progress(
+                &videos,
+                &images,
+                &listing_link,
+                cancel,
+                reached,
+                on_progress,
+            ),
+            None => {
+                listing::read_with_progress(&videos, &images, &listing_link, cancel, on_progress)
             }
-            None => listing::read(&videos, &images, &listing_link, cancel),
         }
         .map(Found::Listing)
     } else if let Some(read) = host_read {
@@ -819,7 +878,14 @@ fn read_for_preview(
             link,
             cancel,
             hosts::patreon::read_for_preview,
-            |link, cancel| listing::read_any(&set.videos(true, password), link, cancel),
+            |link, cancel| {
+                listing::read_any_with_progress(
+                    &set.videos(true, password),
+                    link,
+                    cancel,
+                    on_progress,
+                )
+            },
             |video| Found::One(from_gallery(video)),
             |found, links| match found {
                 Found::One(mut fetched) => {
@@ -834,7 +900,14 @@ fn read_for_preview(
         read_link(
             link,
             cancel,
-            |link, cancel| listing::read_any(&set.videos(true, password), link, cancel),
+            |link, cancel| {
+                listing::read_any_with_progress(
+                    &set.videos(true, password),
+                    link,
+                    cancel,
+                    on_progress,
+                )
+            },
             |link, cancel| {
                 gallery::fetch(&set.images(), link, cancel)
                     .map(|video| Found::One(from_gallery(video)))

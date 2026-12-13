@@ -704,6 +704,18 @@ pub(crate) fn run(
     timeout: Duration,
     cancel: &CancelToken,
 ) -> Result<Answer, PreviewError> {
+    run_watched(tools, link, extra, timeout, cancel, &mut |_| {})
+}
+
+/// As `run`, streaming each stderr line to `on_stderr` as yt-dlp writes it.
+pub(crate) fn run_watched(
+    tools: &FetchTools,
+    link: &str,
+    extra: &[&str],
+    timeout: Duration,
+    cancel: &CancelToken,
+    on_stderr: &mut dyn FnMut(&str),
+) -> Result<Answer, PreviewError> {
     let Some(yt_dlp) = tools.yt_dlp else {
         return Err(PreviewError::Tool {
             tool: ToolId::YtDlp,
@@ -712,27 +724,29 @@ pub(crate) fn run(
             },
         });
     };
-    let output = process::run_collecting_with_cancel(
+    let mut json = String::new();
+    let mut stderr = Vec::new();
+    let status = process::run(
         &command(tools, yt_dlp, Output::Whole, extra, link),
         cancel,
-        timeout,
+        Some(timeout),
+        |line| match line {
+            OutputLine::Stdout(text) => json.push_str(&text),
+            OutputLine::Stderr(text) => {
+                on_stderr(&text);
+                stderr.push(text);
+            }
+        },
     )
     .map_err(|error| run_failed(error, yt_dlp, timeout))?;
 
-    let stderr: Vec<&str> = output
-        .lines
-        .iter()
-        .filter_map(|line| match line {
-            OutputLine::Stderr(text) => Some(text.as_str()),
-            OutputLine::Stdout(_) => None,
-        })
-        .collect();
-    if !output.status.success() {
-        return Err(classify_failure(&stderr));
+    let stderr_refs: Vec<&str> = stderr.iter().map(String::as_str).collect();
+    if !status.success() {
+        return Err(classify_failure(&stderr_refs));
     }
     Ok(Answer {
-        json: output.stdout().collect(),
-        missing_js_runtime: stderr
+        json,
+        missing_js_runtime: stderr_refs
             .iter()
             .any(|line| line.contains(NO_JS_RUNTIME_WARNING)),
     })

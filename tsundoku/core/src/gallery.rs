@@ -217,6 +217,15 @@ pub(crate) fn waits_until(line: &str) -> Option<u32> {
     (hours < 24 && minutes < 60 && seconds < 60).then_some(hours * 3600 + minutes * 60 + seconds)
 }
 
+/// gallery-dl's line when it sleeps briefly between requests ("Sleeping 6.21 seconds (request)"), rounded up to whole
+/// seconds. `None` for any other line.
+pub(crate) fn sleep_seconds(line: &str) -> Option<u32> {
+    let (_, rest) = line.split_once("] Sleeping ")?;
+    let number = rest.split_once(" seconds")?.0.trim();
+    let secs: f64 = number.parse().ok()?;
+    (secs.is_finite() && secs > 0.0).then(|| secs.ceil() as u32)
+}
+
 /// The longest cursor taken from gallery-dl's log.
 const CURSOR_LENGTH: usize = 1024;
 
@@ -1051,6 +1060,26 @@ mod tests {
             "Waiting for 14 minutes until 01:12:17 (rate limit)",
         ] {
             assert_eq!(waits_until(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn reads_sleep_seconds_from_gallery_dl() {
+        assert_eq!(
+            sleep_seconds("[twitter][debug] Sleeping 6.21 seconds (request)"),
+            Some(7)
+        );
+        assert_eq!(
+            sleep_seconds("[instagram][info] Sleeping 8.0 seconds"),
+            Some(8)
+        );
+        for line in [
+            "[twitter][debug] Sleeping 0 seconds (request)",
+            "[twitter][debug] Sleeping -1 seconds",
+            "Sleeping 5 seconds",
+            "[twitter][info] Waiting for 14 minutes until 01:12:17 (rate limit)",
+        ] {
+            assert_eq!(sleep_seconds(line), None, "{line}");
         }
     }
 

@@ -13,11 +13,13 @@ use tsundoku_core::settings::{SettingsStore, WatchedSettings};
 use tsundoku_core::watched::picture::{self, PictureCrop};
 use tsundoku_core::watched::{
     ItemKey, NewItemsStart, NewWatchedSource, WatchedError, WatchedListener, WatchedPickerBucket,
-    WatchedSource, WatchedSources, WatchedTickChange,
+    WatchedProgressEvent, WatchedSource, WatchedSources, WatchedTickChange,
 };
 
 /// Sent with every watched source when they change.
 const WATCHED_CHANGED_EVENT: &str = "watched-changed";
+/// Sent with live listing progress while a watched source is checked.
+const WATCHED_PROGRESS_EVENT: &str = "watched-progress";
 
 type Watched<'a> = State<'a, Arc<WatchedSources>>;
 
@@ -29,6 +31,10 @@ pub struct EventListener {
 impl WatchedListener for EventListener {
     fn changed(&self, sources: &[WatchedSource]) {
         let _ = self.app.emit(WATCHED_CHANGED_EVENT, sources);
+    }
+
+    fn progress(&self, event: &WatchedProgressEvent) {
+        let _ = self.app.emit(WATCHED_PROGRESS_EVENT, event);
     }
 }
 

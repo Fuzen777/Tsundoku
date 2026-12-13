@@ -4,13 +4,14 @@ import type { ItemKey } from "./bindings/ItemKey"
 import type { LinkPreview } from "./bindings/LinkPreview"
 import type { Listing } from "./bindings/Listing"
 import type { ListingKind } from "./bindings/ListingKind"
+import type { ListingProgress } from "./bindings/ListingProgress"
 import type { SavedTicks } from "./bindings/SavedTicks"
 import { isCancelled, needsPassword } from "./errors"
 
 export type PreviewState =
   | { stage: "idle" }
   /** `listing` is what the link is when its address says so (a channel, playlist or account), for the waiting text. */
-  | { stage: "loading"; link: string; listing: ListingKind | null }
+  | { stage: "loading"; link: string; listing: ListingKind | null; progress: ListingProgress | null }
   /** `password` is the one typed that opened the link, which its download takes too. */
   | { stage: "ready"; preview: LinkPreview; password: string | null; savedTicks?: SavedTicks | null }
   /** For a link that needs a password: `unlocking` while a typed one is tried, and `tries` counts the wrong ones. */
@@ -27,7 +28,7 @@ export function usePreview() {
   const show = useCallback(async (link: string, password: string | null = null, pendingId: number | null = null) => {
     latestRequest.current += 1
     const request = latestRequest.current
-    setState({ stage: "loading", link, listing: null })
+    setState({ stage: "loading", link, listing: null, progress: null })
     listingKind(link)
       .then((listing) => {
         if (listing && request === latestRequest.current) {
@@ -38,7 +39,11 @@ export function usePreview() {
         // Only the waiting text would have said more.
       })
     try {
-      const preview = await fetchPreview(link, password, pendingId)
+      const preview = await fetchPreview(link, password, pendingId, (progress) => {
+        if (request === latestRequest.current) {
+          setState((current) => (current.stage === "loading" ? { ...current, progress } : current))
+        }
+      })
       if (request === latestRequest.current) setState({ stage: "ready", preview, password, savedTicks: null })
     } catch (error) {
       if (request !== latestRequest.current) return

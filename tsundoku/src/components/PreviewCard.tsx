@@ -14,6 +14,7 @@ import { defaultPick, listsPostFiles, postLeftOutMessage, withPicked } from "../
 import { useDownloadDestination, useLeftOutFiles, useLeftOutSharedFiles, usePresets, useRulePreset } from "../queries"
 import { defaultSharedPick, sharedLeftOutMessage, withSharedPicked } from "../sharedFiles"
 import { strings } from "../strings"
+import { useListingProgressDisplay } from "../listingProgress"
 import type { PreviewState } from "../usePreview"
 import { AlreadyDownloaded } from "./AlreadyDownloaded"
 import { Button } from "./Button"
@@ -26,6 +27,7 @@ import { ListingPicker } from "./ListingPicker"
 import { PasswordForm } from "./PasswordForm"
 import { PostFilesPicker } from "./PostFilesPicker"
 import { PresetRuleLink } from "./PresetRuleLink"
+import { ProgressBar } from "./ProgressBar"
 import { SharedFilesList } from "./SharedFilesList"
 import { StatusMessage } from "./StatusMessage"
 import { classes } from "./styles"
@@ -76,16 +78,7 @@ export function PreviewCard({
     // A picker's items scroll in their own column, so the card stays within 60% of the window; with notices above it
     // too (an update's What's New), it gives up room before the view does, its items first, then scrolling whole.
     <Card className={classes("flex flex-col gap-3 p-4", picking && "max-h-[60vh] min-h-0 overflow-y-auto")}>
-      {state.stage === "loading" && (
-        <div className="flex items-center gap-3">
-          <Loader2 size={16} className="shrink-0 animate-spin text-fg-secondary" />
-          <div className="min-w-0 flex-1">
-            <p>{state.listing ? strings.preview.listing[state.listing] : strings.preview.fetching}</p>
-            <p className="truncate text-xs text-fg-muted">{state.link}</p>
-          </div>
-          <IconButton label={strings.preview.cancel} icon={X} onClick={onClose} />
-        </div>
-      )}
+      {state.stage === "loading" && <LoadingPreview state={state} onClose={onClose} />}
       {state.stage === "failed" &&
         (needsPassword(state.error) ? (
           <div className="flex items-start gap-3">
@@ -141,6 +134,31 @@ export function PreviewCard({
           />
         ))}
     </Card>
+  )
+}
+
+function LoadingPreview({
+  state,
+  onClose,
+}: {
+  state: Extract<PreviewState, { stage: "loading" }>
+  onClose: () => void
+}) {
+  const fallback = state.listing ? strings.preview.listing[state.listing] : strings.preview.fetching
+  const display = useListingProgressDisplay(state.progress, state.listing, fallback)
+  const showsBar = state.listing !== null || state.progress !== null
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-3">
+        <Loader2 size={16} className="shrink-0 animate-spin text-fg-secondary" />
+        <div className="min-w-0 flex-1">
+          <p className="tabular-nums">{display.text}</p>
+          <p className="truncate text-xs text-fg-muted">{state.link}</p>
+        </div>
+        <IconButton label={strings.preview.cancel} icon={X} onClick={onClose} />
+      </div>
+      {showsBar && <ProgressBar value={display.fraction} label={display.text} />}
+    </div>
   )
 }
 

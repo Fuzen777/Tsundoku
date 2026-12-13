@@ -9,8 +9,8 @@
 use serde_json::Value;
 
 use super::{
-    Listing, ListingKind, ListingLink, ListingMore, MoreItems, MoreRead, NEW_COUNT_AT_MOST,
-    NEWEST_COUNT, name_items, newest_first,
+    Listing, ListingKind, ListingLink, ListingMore, ListingProgress, MoreItems, MoreRead,
+    NEW_COUNT_AT_MOST, NEWEST_COUNT, name_items, newest_first,
 };
 use crate::cancel::CancelToken;
 use crate::hosts::fanbox::{ask_all, listed_video};
@@ -97,11 +97,17 @@ pub(super) fn is_fanbox(link: &str) -> bool {
     list_of(link).is_some()
 }
 
-/// A list's newest `count` posts, a page at a time.
-pub(super) fn read(link: &str, count: u32, cancel: &CancelToken) -> Result<Listing, PreviewError> {
+/// A list's newest `count` posts, a page at a time, emitting `ListingProgress` as pages are requested.
+pub(super) fn read_with_progress(
+    link: &str,
+    count: u32,
+    cancel: &CancelToken,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
+) -> Result<Listing, PreviewError> {
     let list = list_of(link).ok_or_else(|| super::not_listable(link))?;
     let (title, picture, mut pages) = match &list {
         List::Creator(creator) => {
+            on_progress(ListingProgress::ReadingProfile);
             let bodies = ask_all(&[
                 format!("https://api.fanbox.cc/creator.get?creatorId={creator}"),
                 format!("https://api.fanbox.cc/post.paginateCreator?creatorId={creator}"),
@@ -126,7 +132,7 @@ pub(super) fn read(link: &str, count: u32, cancel: &CancelToken) -> Result<Listi
             Pages::Next(feed_first(&list)),
         ),
     };
-    let (videos, next) = read_pages(&mut pages, count, cancel)?;
+    let (videos, next) = read_pages(&mut pages, count, cancel, on_progress)?;
     let mut items = newest_first(videos);
     name_items(&mut items, &title);
     let read = super::count_of(items.len());
@@ -156,17 +162,18 @@ pub(super) fn read(link: &str, count: u32, cancel: &CancelToken) -> Result<Listi
 }
 
 /// A watched source's check: the newest page, then the newest `NEWEST_COUNT` when that page doesn't reach what the
-/// source saw before.
-pub(super) fn read_for_check(
+/// source saw before, reporting page progress.
+pub(super) fn read_for_check_with_progress(
     link: &str,
     cancel: &CancelToken,
     reached: &dyn Fn(&Listing) -> bool,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
 ) -> Result<Listing, PreviewError> {
-    let first = read(link, CHECK_FIRST, cancel)?;
+    let first = read_with_progress(link, CHECK_FIRST, cancel, on_progress)?;
     if first.more.is_none() || reached(&first) {
         return Ok(first);
     }
-    read(link, NEWEST_COUNT, cancel)
+    read_with_progress(link, NEWEST_COUNT, cancel, on_progress)
 }
 
 /// Load More (the next `NEXT`), Load New (until `count` new ones) and Load All (the rest), from where the listing
@@ -205,7 +212,7 @@ pub(super) fn read_more(
     let mut from = more.clone();
     let mut found = 0;
     loop {
-        let (videos, next) = read_pages(&mut pages, NEXT, cancel)?;
+        let (videos, next) = read_pages(&mut pages, NEXT, cancel, &|_| {})?;
         let mut items = newest_first(videos);
         name_items(&mut items, &from.title);
         let next = next.map(|cursor| ListingMore {
@@ -252,25 +259,73 @@ fn read_pages(
     pages: &mut Pages,
     count: u32,
     cancel: &CancelToken,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
+) -> Result<(Vec<VideoInfo>, Option<String>), PreviewError> {
+    read_pages_with(pages, count, cancel, on_progress, &mut |address| {
+        Ok(ask_all(std::slice::from_ref(&address.to_owned()))?
+            .pop()
+            .unwrap_or(Value::Null))
+    })
+}
+
+fn read_pages_with(
+    pages: &mut Pages,
+    count: u32,
+    cancel: &CancelToken,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
+    ask_one: &mut dyn FnMut(&str) -> Result<Value, PreviewError>,
 ) -> Result<(Vec<VideoInfo>, Option<String>), PreviewError> {
     let mut videos = Vec::new();
     match pages {
         Pages::Known(addresses) => {
             let take = (count.div_ceil(PAGE) as usize).min(addresses.len());
             let asked: Vec<String> = addresses.drain(..take).collect();
-            check(cancel)?;
-            for body in ask_all(&asked)? {
+            let total_pages = u32::try_from(take).ok();
+            let target = count.min(super::count_of(take).saturating_mul(PAGE));
+            for (index, address) in asked.iter().enumerate() {
+                check(cancel)?;
+                let page = super::count_of(index + 1);
+                on_progress(ListingProgress::ReadingPage {
+                    page,
+                    total_pages,
+                    approximate: false,
+                    items: Some(super::count_of(videos.len())),
+                    total_items: Some(target),
+                });
+                let body = ask_one(address)?;
                 videos.extend(posts_in(&body));
+                on_progress(ListingProgress::ReadingPage {
+                    page,
+                    total_pages,
+                    approximate: false,
+                    items: Some(super::count_of(videos.len()).min(target)),
+                    total_items: Some(target),
+                });
             }
             Ok((videos, addresses.first().cloned()))
         }
         Pages::Next(next) => {
+            let est_pages = count.div_ceil(PAGE).max(1);
+            let mut page: u32 = 1;
             while let Some(address) = next.take() {
                 check(cancel)?;
-                let body = ask_all(std::slice::from_ref(&address))?
-                    .pop()
-                    .unwrap_or(Value::Null);
+                let total_pages = Some(est_pages.max(page));
+                on_progress(ListingProgress::ReadingPage {
+                    page,
+                    total_pages,
+                    approximate: true,
+                    items: Some(super::count_of(videos.len())),
+                    total_items: Some(count),
+                });
+                let body = ask_one(&address)?;
                 videos.extend(posts_in(&body));
+                on_progress(ListingProgress::ReadingPage {
+                    page,
+                    total_pages,
+                    approximate: true,
+                    items: Some(super::count_of(videos.len()).min(count)),
+                    total_items: Some(count),
+                });
                 *next = body
                     .get("nextUrl")
                     .and_then(Value::as_str)
@@ -279,6 +334,7 @@ fn read_pages(
                 if super::count_of(videos.len()) >= count {
                     break;
                 }
+                page = page.saturating_add(1);
             }
             Ok((videos, next.clone()))
         }
@@ -393,6 +449,57 @@ mod tests {
                 &serde_json::json!({"pageUrls": ["https://api.fanbox.cc/post.listCreator?x", "https://example.com/"]})
             ),
             ["https://api.fanbox.cc/post.listCreator?x"]
+        );
+    }
+
+    #[test]
+    fn emits_granular_progress_across_fanbox_pages() {
+        let mut pages = Pages::Known(vec![
+            "https://api.fanbox.cc/p1".to_owned(),
+            "https://api.fanbox.cc/p2".to_owned(),
+        ]);
+        let seen = std::sync::Mutex::new(Vec::new());
+        let cancel = CancelToken::new();
+        let (videos, next) = read_pages_with(
+            &mut pages,
+            20,
+            &cancel,
+            &|progress| seen.lock().unwrap().push(progress),
+            &mut |_| {
+                Ok(serde_json::json!({
+                    "posts": [{
+                        "id": "2",
+                        "title": "Post",
+                        "creatorId": "someone",
+                        "feeRequired": 0,
+                        "isRestricted": false,
+                    }]
+                }))
+            },
+        )
+        .unwrap();
+        assert_eq!(videos.len(), 2);
+        assert!(next.is_none());
+        let seen = seen.into_inner().unwrap();
+        assert_eq!(
+            seen.first(),
+            Some(&ListingProgress::ReadingPage {
+                page: 1,
+                total_pages: Some(2),
+                approximate: false,
+                items: Some(0),
+                total_items: Some(20),
+            })
+        );
+        assert_eq!(
+            seen.last(),
+            Some(&ListingProgress::ReadingPage {
+                page: 2,
+                total_pages: Some(2),
+                approximate: false,
+                items: Some(2),
+                total_items: Some(20),
+            })
         );
     }
 }

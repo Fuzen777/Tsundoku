@@ -31,11 +31,13 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use super::{ListPlace, MediaPlaces};
+use super::progress::is_valid_cursor_line;
+use super::{ListPlace, ListingProgress, MediaPlaces};
 use crate::cancel::CancelToken;
 use crate::gallery::{self, AccountInfo, GalleryTools};
 use crate::local_time;
 use crate::metadata::{PreviewError, VideoInfo};
+use crate::site_limits;
 use crate::sync::lock;
 
 /// How long X counts a list's requests before starting over.
@@ -110,6 +112,13 @@ pub(super) struct ListAnswer {
     pub account: Option<AccountInfo>,
 }
 
+/// Progress signals observed while reading one X Media list.
+pub(super) enum ListProgressEvent {
+    Page,
+    Sleep(u32),
+    RateLimit(Option<i64>),
+}
+
 /// What reads a list: gallery-dl (`GalleryReader`), or a test's answers.
 pub(super) trait ListReader: Sync {
     /// The list's posts from `place`, at most `count`. A read that `waits` sits X's limit out rather than stopping at
@@ -122,6 +131,19 @@ pub(super) trait ListReader: Sync {
         waits: bool,
         on_wait: &(dyn Fn(Option<i64>) + Sync),
     ) -> Result<ListAnswer, PreviewError>;
+
+    /// Like `read`, additionally streaming per-page and wait events.
+    fn read_watching(
+        &self,
+        list: MediaList,
+        place: &ListPlace,
+        count: u32,
+        waits: bool,
+        on_wait: &(dyn Fn(Option<i64>) + Sync),
+        _on_event: &(dyn Fn(ListProgressEvent) + Sync),
+    ) -> Result<ListAnswer, PreviewError> {
+        self.read(list, place, count, waits, on_wait)
+    }
 }
 
 /// Reads an account's lists with gallery-dl.
@@ -140,6 +162,18 @@ impl ListReader for GalleryReader<'_> {
         count: u32,
         waits: bool,
         on_wait: &(dyn Fn(Option<i64>) + Sync),
+    ) -> Result<ListAnswer, PreviewError> {
+        self.read_watching(list, place, count, waits, on_wait, &|_| {})
+    }
+
+    fn read_watching(
+        &self,
+        list: MediaList,
+        place: &ListPlace,
+        count: u32,
+        waits: bool,
+        on_wait: &(dyn Fn(Option<i64>) + Sync),
+        on_event: &(dyn Fn(ListProgressEvent) + Sync),
     ) -> Result<ListAnswer, PreviewError> {
         let link = list.link(self.media_tab);
         let range = format!("{}-{}", place.skip + 1, place.skip.saturating_add(count));
@@ -165,21 +199,30 @@ impl ListReader for GalleryReader<'_> {
             &extra,
             timeout,
             self.cancel,
-            &mut |line| match gallery::waits_until(line) {
-                Some(time_of_day) => {
+            &mut |line| {
+                if let Some(time_of_day) = gallery::waits_until(line) {
                     waiting = true;
-                    on_wait(Some(local_time::next(time_of_day, WINDOW)));
+                    let until = local_time::next(time_of_day, WINDOW);
+                    on_wait(Some(until));
+                    on_event(ListProgressEvent::RateLimit(Some(until)));
+                } else if let Some(secs) = gallery::sleep_seconds(line) {
+                    waiting = true;
+                    on_event(ListProgressEvent::Sleep(secs));
+                } else {
+                    if waiting {
+                        waiting = false;
+                        on_wait(None);
+                        on_event(ListProgressEvent::RateLimit(None));
+                    }
+                    if is_valid_cursor_line(line) {
+                        on_event(ListProgressEvent::Page);
+                    }
                 }
-                // Its next line comes once it asks again.
-                None if waiting => {
-                    waiting = false;
-                    on_wait(None);
-                }
-                None => {}
             },
         );
         if waiting {
             on_wait(None);
+            on_event(ListProgressEvent::RateLimit(None));
         }
         let answer = answer?;
         let (found, limited) = gallery::parse_posts_before_limit(&answer.json, &link)?;
@@ -307,7 +350,16 @@ impl<'a> MediaReader<'a> {
         count: u32,
         on_pause: &(dyn Fn(Option<i64>) + Sync),
     ) -> Result<Step, PreviewError> {
-        self.read_lists(count, on_pause)?;
+        self.step_with_progress(count, on_pause, &|_| {})
+    }
+
+    pub(super) fn step_with_progress(
+        &mut self,
+        count: u32,
+        on_pause: &(dyn Fn(Option<i64>) + Sync),
+        on_progress: &(dyn Fn(ListingProgress) + Sync),
+    ) -> Result<Step, PreviewError> {
+        self.read_lists(count, on_pause, on_progress)?;
         let posts = self.hand_over();
         Ok(Step {
             posts,
@@ -336,6 +388,7 @@ impl<'a> MediaReader<'a> {
         &mut self,
         count: u32,
         on_pause: &(dyn Fn(Option<i64>) + Sync),
+        on_progress: &(dyn Fn(ListingProgress) + Sync),
     ) -> Result<(), PreviewError> {
         let reader = self.reader;
         let pauses = Pauses {
@@ -349,12 +402,28 @@ impl<'a> MediaReader<'a> {
                 .flatten()
                 .map(|place| (place, list.limited))
         });
+        let active_lists = u32::try_from(reads.iter().filter(|read| read.is_some()).count())
+            .unwrap_or(0)
+            .max(1);
+        let progress = MediaProgress::new(count, count.saturating_mul(active_lists), on_progress);
         let answers = thread::scope(|scope| {
             let running = MediaList::BOTH.map(|list| {
                 reads[list.index()].as_ref().map(|(place, waits)| {
                     let pauses = &pauses;
+                    let progress = &progress;
                     scope.spawn(move || {
-                        reader.read(list, place, count, *waits, &|until| pauses.set(list, until))
+                        let result = reader.read_watching(
+                            list,
+                            place,
+                            count,
+                            *waits,
+                            &|until| pauses.set(list, until),
+                            &|event| progress.on_event(list, event),
+                        );
+                        if let Ok(answer) = &result {
+                            progress.on_finished(list, answer.answered);
+                        }
+                        result
                     })
                 })
             });
@@ -446,6 +515,96 @@ impl Pauses<'_> {
         waits[list.index()] = until;
         // Told under the lock, so two lists' news arrive in the order they came.
         (self.on_pause)(waits.iter().flatten().copied().max());
+    }
+}
+
+/// Tracks combined Photos + Videos item progress and wait pauses across concurrent X list threads.
+struct MediaProgress<'a> {
+    per_list_cap: u32,
+    target_items: u32,
+    counts: Mutex<[u32; 2]>,
+    on_progress: &'a (dyn Fn(ListingProgress) + Sync),
+}
+
+impl<'a> MediaProgress<'a> {
+    fn new(
+        per_list_cap: u32,
+        target_items: u32,
+        on_progress: &'a (dyn Fn(ListingProgress) + Sync),
+    ) -> Self {
+        Self {
+            per_list_cap,
+            target_items,
+            counts: Mutex::new([0, 0]),
+            on_progress,
+        }
+    }
+
+    fn estimated_page_size(list: MediaList) -> u32 {
+        match list {
+            MediaList::Photos => 25,
+            MediaList::Videos => 20,
+        }
+    }
+
+    fn total_of(counts: &[u32; 2], target_items: u32) -> u32 {
+        counts[0].saturating_add(counts[1]).min(target_items)
+    }
+
+    fn emit_items(&self, total: u32) {
+        (self.on_progress)(ListingProgress::ReadingItems {
+            items: total,
+            total: (self.target_items > 0).then_some(self.target_items),
+        });
+    }
+
+    fn on_event(&self, list: MediaList, event: ListProgressEvent) {
+        match event {
+            ListProgressEvent::Page => {
+                let total = {
+                    let mut counts = lock(&self.counts);
+                    let idx = list.index();
+                    counts[idx] = counts[idx]
+                        .saturating_add(Self::estimated_page_size(list))
+                        .min(self.per_list_cap);
+                    Self::total_of(&counts, self.target_items)
+                };
+                self.emit_items(total);
+            }
+            ListProgressEvent::Sleep(secs) => {
+                let total = Self::total_of(&lock(&self.counts), self.target_items);
+                (self.on_progress)(ListingProgress::Waiting {
+                    site: Some("X".to_owned()),
+                    seconds: Some(secs),
+                    until: Some(site_limits::now_ms() + i64::from(secs) * 1000),
+                    fraction_num: Some(total),
+                    fraction_den: (self.target_items > 0).then_some(self.target_items),
+                });
+            }
+            ListProgressEvent::RateLimit(Some(until)) => {
+                let total = Self::total_of(&lock(&self.counts), self.target_items);
+                (self.on_progress)(ListingProgress::Waiting {
+                    site: Some("X".to_owned()),
+                    seconds: None,
+                    until: Some(until),
+                    fraction_num: Some(total),
+                    fraction_den: (self.target_items > 0).then_some(self.target_items),
+                });
+            }
+            ListProgressEvent::RateLimit(None) => {
+                let total = Self::total_of(&lock(&self.counts), self.target_items);
+                self.emit_items(total);
+            }
+        }
+    }
+
+    fn on_finished(&self, list: MediaList, answered: u32) {
+        let total = {
+            let mut counts = lock(&self.counts);
+            counts[list.index()] = answered.min(self.per_list_cap);
+            Self::total_of(&counts, self.target_items)
+        };
+        self.emit_items(total);
     }
 }
 
@@ -913,5 +1072,24 @@ mod tests {
             reader.step(50, &no_pause()),
             Err(PreviewError::Failed { .. })
         ));
+    }
+
+    #[test]
+    fn emits_progress_across_x_media_lists() {
+        let answers = Answers::of(
+            vec![answer(&[90, 80, 70], 3, true)],
+            vec![answer(&[85, 75], 2, true)],
+        );
+        let seen = Mutex::new(Vec::new());
+        let mut reader = MediaReader::new(&answers, FROM_THE_START);
+        let step = reader
+            .step_with_progress(10, &no_pause(), &|p| lock(&seen).push(p))
+            .unwrap();
+        assert_eq!(step.posts.len(), 5);
+        let seen = lock(&seen);
+        assert!(seen.contains(&ListingProgress::ReadingItems {
+            items: 5,
+            total: Some(20),
+        }));
     }
 }

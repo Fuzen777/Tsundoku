@@ -51,6 +51,7 @@ import type { ListArrangements } from "./bindings/ListArrangements"
 import type { PickerLayouts } from "./bindings/PickerLayouts"
 import type { ListingKind } from "./bindings/ListingKind"
 import type { ListingMore } from "./bindings/ListingMore"
+import type { ListingProgress } from "./bindings/ListingProgress"
 import type { MaximizeButtonState } from "./bindings/MaximizeButtonState"
 import type { MoreEvent } from "./bindings/MoreEvent"
 import type { MoreItems } from "./bindings/MoreItems"
@@ -63,6 +64,7 @@ import type { NewWatchedSource } from "./bindings/NewWatchedSource"
 import type { NewItemsStart } from "./bindings/NewItemsStart"
 import type { PictureCrop } from "./bindings/PictureCrop"
 import type { WatchedPickerBucket } from "./bindings/WatchedPickerBucket"
+import type { WatchedProgressEvent } from "./bindings/WatchedProgressEvent"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import type { WatchedSettings } from "./bindings/WatchedSettings"
 import type { WatchedTickChange } from "./bindings/WatchedTickChange"
@@ -177,6 +179,8 @@ const TORRENTS_CHANGED_EVENT = "torrents-changed"
 /** Sent by the core every second while torrents download. */
 const TORRENT_PROGRESS_EVENT = "torrent-progress"
 const WATCHED_CHANGED_EVENT = "watched-changed"
+/** Sent with live listing progress while checking a watched source. */
+const WATCHED_PROGRESS_EVENT = "watched-progress"
 /** Sent by the app with the options when how links get added changes, such as from the tray's Watch Clipboard. */
 const ADDING_OPTIONS_CHANGED_EVENT = "adding-options-changed"
 /** Sent by the app when the Click'n'Load receiver starts or stops listening, or can't. */
@@ -449,10 +453,13 @@ export function fetchPreview(
   link: string,
   password: string | null = null,
   pendingId: number | null = null,
+  onProgress: (progress: ListingProgress) => void = () => {},
 ): Promise<LinkPreview> {
   // `?folder=2000` gives a MEGA link that many files, to check how the list copes.
   if (!isTauri()) return standIns.fetchPreview(link, password, addressNumber("folder"))
-  return invoke<LinkPreview>("fetch_preview", { link, password, pendingId })
+  const channel = new Channel<ListingProgress>()
+  channel.onmessage = onProgress
+  return invoke<LinkPreview>("fetch_preview", { link, password, pendingId, onProgress: channel })
 }
 
 /** Opens a Pending link's saved listing from disk without hitting the network, or null if not saved yet. */
@@ -462,9 +469,15 @@ export function openPendingListing(id: number): Promise<SavedPendingListing | nu
 }
 
 /** Fetches the newest page of a Pending link's listing from the site and merges it on top of its saved listing. */
-export function refreshPendingListing(id: number, link: string): Promise<SavedPendingListing> {
+export function refreshPendingListing(
+  id: number,
+  link: string,
+  onProgress: (progress: ListingProgress) => void = () => {},
+): Promise<SavedPendingListing> {
   if (!isTauri()) return outsideTauri()
-  return invoke<SavedPendingListing>("refresh_pending_listing", { id, link })
+  const channel = new Channel<ListingProgress>()
+  channel.onmessage = onProgress
+  return invoke<SavedPendingListing>("refresh_pending_listing", { id, link, onProgress: channel })
 }
 
 /** Persists the listing most recently shown on the preview card under a newly assigned Pending link ID. */
@@ -1626,6 +1639,11 @@ export async function saveWatchedTicks(bucket: WatchedPickerBucket, changes: Wat
 export function onWatchedChanged(handler: (sources: WatchedSource[]) => void): Promise<UnlistenFn> {
   if (!isTauri()) return Promise.resolve(() => {})
   return listen<WatchedSource[]>(WATCHED_CHANGED_EVENT, (event) => handler(event.payload))
+}
+
+export function onWatchedProgress(handler: (event: WatchedProgressEvent) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<WatchedProgressEvent>(WATCHED_PROGRESS_EVENT, (event) => handler(event.payload))
 }
 
 export function onTorrentsChanged(handler: (torrents: Torrent[]) => void): Promise<UnlistenFn> {

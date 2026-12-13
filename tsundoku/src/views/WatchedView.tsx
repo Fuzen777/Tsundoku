@@ -55,6 +55,7 @@ import { Page } from "../components/Page"
 import { PickerToolbar } from "../components/PickerToolbar"
 import { PickerViewControls } from "../components/PickerViewControls"
 import { PresentItem } from "../components/PresentItem"
+import { ProgressBar } from "../components/ProgressBar"
 import { SegmentedControl } from "../components/SegmentedControl"
 import { SourcePicture } from "../components/SourcePicture"
 import { SourcePictureField } from "../components/SourcePictureField"
@@ -72,6 +73,7 @@ import {
 import { useFoldedGroups } from "../foldedGroups"
 import { formatDay, formatRoughAge, formatTimeAgo, joinDetails } from "../format"
 import { isKnown, isSelectable, itemKey, nounOf, ofType } from "../listingPicker"
+import { useListingProgressDisplay } from "../listingProgress"
 import {
   itemStartsUnreviewed,
   resolveActiveTab,
@@ -91,6 +93,7 @@ import {
   useWatchedOptions,
   useWatchedSources,
 } from "../queries"
+import { useWatchedProgress } from "../queueEvents"
 import { strings } from "../strings"
 import { useContextMenu } from "../useContextMenu"
 import { useTypeFilter } from "../useTypeFilter"
@@ -342,6 +345,8 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
     { label: text.rename, icon: Pencil, onSelect: () => setEditing("rename") },
     { label: text.remove, icon: Trash2, danger: true, onSelect: () => act(remove) },
   ]
+  const checkProgress = useWatchedProgress(source)
+  const checkingDisplay = useListingProgressDisplay(checkProgress, source.kind, text.checking)
   return (
     <Card className="flex flex-col gap-3 p-4">
       <div className="flex items-start gap-3" onContextMenu={menu.onContextMenu} onKeyDown={menu.openFromKey}>
@@ -361,7 +366,7 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
             <span className="truncate text-xs text-fg-secondary">
               {joinDetails([strings.picker.kinds[source.kind], source.siteName])}
             </span>
-            <SourceSummary source={source} />
+            <SourceSummary source={source} checkingLabel={checkingDisplay.text} />
             {expanded && (
               <span className="truncate text-xs text-fg-muted" data-tooltip={source.folder ?? undefined}>
                 {joinDetails([
@@ -392,6 +397,7 @@ function SourceCard({ source, expanded, onToggle }: SourceCardProps) {
           <Menu label={text.moreActions} items={moreItems} />
         </div>
       </div>
+      {source.checking && <ProgressBar value={checkingDisplay.fraction} label={checkingDisplay.text} />}
       {menu.at && (
         <ContextMenu label={strings.tiles.menu(name)} items={cardMenuItems()} at={menu.at} onClose={menu.close} />
       )}
@@ -478,7 +484,7 @@ function LatestDownload({ video, onOpen }: { video: HistoryVideo; onOpen: (downl
 }
 
 /** "Checked 2 hours ago · 3 new · 12 downloaded · 2 skipped · Last post 3 weeks ago", the new items in the accent. */
-function SourceSummary({ source }: { source: WatchedSource }) {
+function SourceSummary({ source, checkingLabel }: { source: WatchedSource; checkingLabel: string }) {
   const waiting = source.newItems.length
   const counts = joinDetails([
     source.downloadedCount > 0 && text.downloadedCount(source.downloadedCount),
@@ -489,7 +495,7 @@ function SourceSummary({ source }: { source: WatchedSource }) {
   return (
     <span className="text-xs text-fg-secondary tabular-nums">
       {source.checking ? (
-        text.checking
+        checkingLabel
       ) : (
         <>
           {source.lastCheckedAt === null ? text.neverChecked : text.checked(formatTimeAgo(source.lastCheckedAt))}

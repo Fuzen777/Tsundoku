@@ -9,11 +9,13 @@ import {
   onTorrentProgress,
   onTorrentsChanged,
   onWatchedChanged,
+  onWatchedProgress,
   queryKeys,
 } from "./api"
 import { downloadMoves, downloadsSpeed, torrentsSpeed, type Bandwidth } from "./bandwidth"
 import type { DownloadProgress } from "./bindings/DownloadProgress"
 import type { ListArrangements } from "./bindings/ListArrangements"
+import type { ListingProgress } from "./bindings/ListingProgress"
 import type { QueueItem } from "./bindings/QueueItem"
 import type { Torrent } from "./bindings/Torrent"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
@@ -36,6 +38,8 @@ import { checkFoundItems } from "./watchedSources"
 const progress = createLiveStore<number, DownloadProgress>()
 /** Each torrent downloading's progress, by its ID, every second. */
 const torrentProgress = createLiveStore<number, TorrentProgress>()
+/** Each watched source's live check progress while checking. */
+const watchedProgress = createLiveStore<number, ListingProgress>()
 
 /** How long a download that just finished counts as just finished: its row's flash, and a little more. */
 const JUST_FINISHED_MS = 1500
@@ -113,7 +117,16 @@ export function trackQueue(queryClient: QueryClient): void {
     // A link that left Pending takes what its picker had ticked with it.
     forgetPickersBut(links.map((link) => link.id))
   })
-  void onWatchedChanged((sources) => queryClient.setQueryData(queryKeys.watched, sources))
+  void onWatchedChanged((sources) => {
+    queryClient.setQueryData(queryKeys.watched, sources)
+    for (const source of sources) {
+      if (!source.checking) watchedProgress.delete(source.id)
+    }
+  })
+  void onWatchedProgress(({ id, progress: value }) => {
+    if (value) watchedProgress.set(id, value)
+    else watchedProgress.delete(id)
+  })
   showAllNewWhenFound(queryClient)
   void onDownloadProgress(({ id, progress: value }) => progress.set(id, value))
   void onCloseRequested(async () => {
@@ -166,6 +179,12 @@ function showAllNewWhenFound(queryClient: QueryClient): void {
 export function useDownloadProgress(item: QueueItem): DownloadProgress | null {
   const live = progress.useValue(item.id)
   return downloadMoves(item) ? (live ?? item.progress) : null
+}
+
+/** A watched source's live check progress while checking, else null. */
+export function useWatchedProgress(source: WatchedSource): ListingProgress | null {
+  const live = watchedProgress.useValue(source.id)
+  return source.checking ? (live ?? null) : null
 }
 
 /** How far these downloads have come together (`combinedFraction`), following the running ones' progress. */

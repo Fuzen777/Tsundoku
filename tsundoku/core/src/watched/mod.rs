@@ -41,7 +41,7 @@ use crate::database::Database;
 use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, DownloadQueue, QueuePick, QueueSource, SourceChoices};
 use crate::history::{History, PastDownload};
-use crate::listing::{self, Listing, ListingKind};
+use crate::listing::{self, Listing, ListingKind, ListingProgress};
 use crate::metadata::{PreviewError, VideoInfo};
 use crate::presets::PresetManager;
 use crate::rules::{self, RuleSubject, RuleUnpacking};
@@ -64,11 +64,34 @@ pub trait ListingReader: Send + Sync {
         cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
     ) -> Result<Listing, PreviewError>;
+
+    /// Like `read`, streaming `ListingProgress` updates while reading.
+    fn read_with_progress(
+        &self,
+        url: &str,
+        cancel: &CancelToken,
+        reached: &dyn Fn(&Listing) -> bool,
+        _on_progress: &(dyn Fn(ListingProgress) + Sync),
+    ) -> Result<Listing, PreviewError> {
+        self.read(url, cancel, reached)
+    }
+}
+
+/// Live progress update for a watched source check (`progress: None` clears it once done).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WatchedProgressEvent {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub progress: Option<ListingProgress>,
 }
 
 /// Told when the watched sources change, to pass them on to the UI.
 pub trait WatchedListener: Send + Sync {
     fn changed(&self, sources: &[WatchedSource]);
+
+    fn progress(&self, _event: &WatchedProgressEvent) {}
 }
 
 /// What the watched sources use.
@@ -947,6 +970,10 @@ impl WatchedSources {
             return;
         };
         debug_log::write(Area::Watched, format_args!("Checking {}", source.url));
+        self.listener.progress(&WatchedProgressEvent {
+            id,
+            progress: Some(ListingProgress::Connecting),
+        });
         let outcome = self.known_items(id).and_then(|known| {
             let is_known = |item: &listing::ListedItem| self.is_known(&known, item);
             // Where the check can stop: past what it knows, as `keep_new` takes it. A playlist is read whole.
@@ -961,7 +988,17 @@ impl WatchedSources {
                     site: Some(wait.site),
                     until: Some(wait.until),
                 }),
-                None => self.reader.read(&source.url, &CancelToken::new(), &reached),
+                None => self.reader.read_with_progress(
+                    &source.url,
+                    &CancelToken::new(),
+                    &reached,
+                    &|progress| {
+                        self.listener.progress(&WatchedProgressEvent {
+                            id,
+                            progress: Some(progress),
+                        });
+                    },
+                ),
             };
             match read {
                 Ok(found) => {
@@ -990,6 +1027,8 @@ impl WatchedSources {
                 ),
             ),
         }
+        self.listener
+            .progress(&WatchedProgressEvent { id, progress: None });
         let _ = self
             .store
             .set_checked(id, now_seconds(), outcome.err().as_ref());

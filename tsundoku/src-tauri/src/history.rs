@@ -15,7 +15,7 @@ use tsundoku_core::history::{
     HistoryQuery, HistorySize, PastDownload, folder_count,
 };
 use tsundoku_core::listing::saved::{SavedPendingListing, SavedTicks};
-use tsundoku_core::listing::{self, ListingKind, ListingMore, MoreRead};
+use tsundoku_core::listing::{self, ListingKind, ListingMore, ListingProgress, MoreRead};
 use tsundoku_core::metadata::PreviewError;
 use tsundoku_core::passwords::Password;
 use tsundoku_core::pending::PendingLinks;
@@ -36,6 +36,7 @@ pub async fn fetch_preview(
     link: String,
     password: Option<String>,
     pending_id: Option<i64>,
+    on_progress: Channel<ListingProgress>,
 ) -> Result<LinkPreview, PreviewError> {
     // yt-dlp takes seconds to answer: off the async runtime's threads, which must never block.
     let password = password.and_then(Password::new);
@@ -46,7 +47,7 @@ pub async fn fetch_preview(
         let queue = app.state::<Arc<DownloadQueue>>();
         let watched = app.state::<Arc<WatchedSources>>();
         let pending = app.state::<Arc<PendingLinks>>();
-        let mut preview = previews.fetch(
+        let mut preview = previews.fetch_with_progress(
             PreviewDeps {
                 tools: &tools,
                 history: &history,
@@ -55,6 +56,9 @@ pub async fn fetch_preview(
             &link,
             password,
             pending_id,
+            &|progress| {
+                let _ = on_progress.send(progress);
+            },
         )?;
         // A watched listing's Skipped Before starts unticked in its picker too.
         if let LinkPreview::Listing { listing, skipped } = &mut preview {
@@ -106,6 +110,7 @@ pub async fn refresh_pending_listing(
     app: AppHandle,
     id: i64,
     link: String,
+    on_progress: Channel<ListingProgress>,
 ) -> Result<SavedPendingListing, PreviewError> {
     tauri::async_runtime::spawn_blocking(move || {
         let tools = app.state::<Arc<ToolManager>>();
@@ -114,7 +119,7 @@ pub async fn refresh_pending_listing(
         let queue = app.state::<Arc<DownloadQueue>>();
         let watched = app.state::<Arc<WatchedSources>>();
         let pending = app.state::<Arc<PendingLinks>>();
-        let mut saved = previews.refresh_pending_listing(
+        let mut saved = previews.refresh_pending_listing_with_progress(
             PreviewDeps {
                 tools: &tools,
                 history: &history,
@@ -122,6 +127,9 @@ pub async fn refresh_pending_listing(
             },
             id,
             &link,
+            &|progress| {
+                let _ = on_progress.send(progress);
+            },
         )?;
         append_watched_skipped(&watched, &mut saved.skipped, &saved.listing.url);
         pending.listings_changed();

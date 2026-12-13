@@ -1469,6 +1469,46 @@ export const strings = {
       unknownPicture: "This picture isn't one of the source's anymore. Pick another one.",
     },
   },
+  /** Granular progress messages while reading channels, playlists, accounts, and watched sources. */
+  listingProgress: {
+    connecting: "Connecting to site…",
+    readingProfile: "Reading profile info…",
+    readingPage: ({
+      noun,
+      page,
+      totalPages,
+      approximate,
+      items,
+      totalItems,
+    }: {
+      noun: string
+      page: number
+      totalPages: number | null
+      approximate: boolean
+      items: number | null
+      totalItems: number | null
+    }) => {
+      const approx = approximate ? "~" : ""
+      if (items !== null && totalItems !== null && totalPages !== null) {
+        return `Listing ${noun} (${items} / ${totalItems}) · Page ${page} of ${approx}${totalPages}…`
+      }
+      if (items !== null && totalItems !== null) {
+        return `Listing ${noun} (${items} / ${totalItems})…`
+      }
+      if (totalPages !== null) {
+        return `Reading page ${page} of ${approx}${totalPages}…`
+      }
+      return `Reading page ${page}…`
+    },
+    readingItems: (noun: string, items: number, total: number | null) =>
+      total !== null ? `Listing ${noun} (${items} / ${total})…` : `Listed ${items} ${noun} so far…`,
+    waitingRateLimit: (site: string | null, timeLeft: string) =>
+      site ? `Waiting for ${site} (${timeLeft})…` : `Waiting (${timeLeft})…`,
+    waitingSeconds: (site: string | null, seconds: number) =>
+      site ? `Waiting ${seconds}s between ${site} pages…` : `Waiting ${seconds}s between pages…`,
+    waitingGeneric: (site: string | null) =>
+      site ? `Waiting for ${site}…` : "Waiting between pages…",
+  },
   /** The field that opens a link that needs a password, on the preview card, a pending link and a download. */
   password: {
     field: "Password",

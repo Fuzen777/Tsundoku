@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.129 · 2026-12-13
+
+### Added
+
+- **Granular Listing Progress Across Previews, Refresh, and Watched Checks (TSUN-032)**: added structured `ListingProgress` updates across Fanbox (`listing::fanbox`), X (`listing::x_media`), Instagram / Pixiv (`gallery-dl --verbose` `GalleryTracker`), and YouTube (`yt-dlp` `YtDlpTracker`) streamed over Tauri IPC `Channel`s on `fetch_preview` and `refresh_pending_listing` and via `watched-progress` into `liveStore` on **Watched** checks, showing live `tabular-nums` stage labels (connecting, reading profile info, page/item counts, and live wait/rate-limit countdowns) alongside a thin `ProgressBar` in **Preview Card**, **ListingPicker** Refresh, and **Watched** source cards.
+
 ## 0.2.128 · 2026-12-13
 
 ### Added
