@@ -19,6 +19,7 @@ mod picked_folder;
 mod pipe;
 mod registration;
 mod seen;
+mod url_status;
 
 pub use self::bridge::{
     Bridge, BridgeListener, BrowserConnection, BrowserStatus, SentLinkOutcome, ShippedExtension,
@@ -31,3 +32,7 @@ pub use self::offer::{Offer, OfferVia, SentHeader};
 pub use self::pipe::pipe_name;
 pub use self::registration::{EXTENSION_ID, HelperRegistration, host_name, inspect, register};
 pub use self::seen::{BrowserOutcome, SEEN_KEPT, SeenDownload, SeenList, SeenVerdict};
+pub use self::url_status::{
+    MAX_CHECK_URLS, UrlStatus, extract_site_id, magnet_hashes, normalize_canonical_url,
+    normalize_exact_url, resolve_url_statuses,
+};

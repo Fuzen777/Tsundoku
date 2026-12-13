@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.135 · 2026-12-13
+
+### Added
+
+- **Browser Extension Opt-In Restyling of Downloaded & Queued Links (TSUN-048)**: updated the shipped browser extension to `0.5.0` with opt-in **Page Restyling** (off by default, configured entirely within the extension's popup and new `options.html` options page). When turned on, `page.js` batches visible and dynamically added links, thumbnail images, standalone images, and `magnet:` URLs in debounced chunks over a non-launching native-messaging `checkUrls` RPC against Tsundoku's **History** (`downloaded`, taking precedence) and **Pending / Downloads / unfinished Torrents** (`queued`) by canonical URL, extracted `(site, video_id)`, thumbnail URL, or magnet info-hash (including hybrid torrents). Supports 3 visual presets (**Dimmed + Badge** default, **Outline + Badge**, **Badge Only**), CSP-safe Custom CSS via `CSSStyleSheet` (`[data-tsundoku-status="downloaded" | "queued"]`), non-destructive tooltips, live in-place updates when links are sent or taken from the page, per-site **Pause on This Site** exclusions, strict private-window exclusion, and zero background Tsundoku launches when closed.
+
 ## 0.2.134 · 2026-12-13
 
 ### Added

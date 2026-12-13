@@ -125,28 +125,27 @@
   )
 
   // In-page confirmation toast stack (top frame only, closed Shadow DOM, direct DOM nodes only).
-  if (window !== window.top) return
+  if (window === window.top) {
+    const MAX_TOASTS = 4
+    const TOAST_TTL_MS = 2600
+    const EXIT_MS = 160
+    const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 
-  const MAX_TOASTS = 4
-  const TOAST_TTL_MS = 2600
-  const EXIT_MS = 160
-  const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+    let host = null
+    let stack = null
+    const active = []
 
-  let host = null
-  let stack = null
-  const active = []
-
-  function ensureStack() {
-    if (stack && host?.isConnected) return stack
-    const parent = document.documentElement ?? document.body
-    if (!parent) return null
-    host = document.createElement('div')
-    host.setAttribute('data-tsundoku-toast-host', '1')
-    host.style.cssText =
-      'position:fixed;right:16px;bottom:16px;z-index:2147483647;pointer-events:none;margin:0;padding:0;border:0;background:transparent;'
-    const shadow = host.attachShadow({ mode: 'closed' })
-    const style = document.createElement('style')
-    style.textContent = `
+    const ensureStack = () => {
+      if (stack && host?.isConnected) return stack
+      const parent = document.documentElement ?? document.body
+      if (!parent) return null
+      host = document.createElement('div')
+      host.setAttribute('data-tsundoku-toast-host', '1')
+      host.style.cssText =
+        'position:fixed;right:16px;bottom:16px;z-index:2147483647;pointer-events:none;margin:0;padding:0;border:0;background:transparent;'
+      const shadow = host.attachShadow({ mode: 'closed' })
+      const style = document.createElement('style')
+      style.textContent = `
       :host {
         color-scheme: light dark;
         font: 13px/1.35 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
@@ -225,107 +224,451 @@
         white-space: nowrap;
       }
     `
-    stack = document.createElement('div')
-    stack.className = 'stack'
-    shadow.append(style, stack)
-    parent.append(host)
-    return stack
+      stack = document.createElement('div')
+      stack.className = 'stack'
+      shadow.append(style, stack)
+      parent.append(host)
+      return stack
+    }
+
+    const removeEntry = (entry) => {
+      if (entry.removed) return
+      entry.removed = true
+      if (entry.timer) clearTimeout(entry.timer)
+      const index = active.indexOf(entry)
+      if (index >= 0) active.splice(index, 1)
+      entry.pill.removeAttribute('data-visible')
+      const finish = () => {
+        entry.pill.remove()
+        if (active.length === 0 && host) {
+          host.remove()
+          host = null
+          stack = null
+        }
+      }
+      if (reducedMotion()) finish()
+      else setTimeout(finish, EXIT_MS)
+    }
+
+    const showToast = (toast) => {
+      const container = ensureStack()
+      if (!container || !toast?.title) return false
+      while (active.length >= MAX_TOASTS) removeEntry(active[0])
+
+      const pill = document.createElement('div')
+      pill.className = 'pill'
+      pill.setAttribute('role', 'status')
+      pill.setAttribute('aria-live', 'polite')
+      pill.setAttribute('data-tone', toast.tone || 'info')
+
+      const mark = document.createElement('span')
+      mark.className = 'mark'
+      mark.setAttribute('aria-hidden', 'true')
+      mark.textContent = toast.badge || (toast.tone === 'success' || toast.tone === 'info' ? '✓' : '!')
+
+      const body = document.createElement('div')
+      body.className = 'body'
+
+      const title = document.createElement('div')
+      title.className = 'title'
+      title.textContent = String(toast.title)
+
+      body.append(title)
+      if (toast.detail) {
+        const detail = document.createElement('div')
+        detail.className = 'detail'
+        detail.textContent = String(toast.detail)
+        body.append(detail)
+      }
+      pill.append(mark, body)
+
+      const entry = {
+        pill,
+        remaining: TOAST_TTL_MS,
+        startedAt: 0,
+        timer: null,
+        removed: false,
+      }
+
+      const startTimer = () => {
+        if (entry.removed) return
+        if (entry.timer) clearTimeout(entry.timer)
+        entry.startedAt = performance.now()
+        entry.timer = setTimeout(() => removeEntry(entry), Math.max(entry.remaining, 250))
+      }
+
+      const pauseTimer = () => {
+        if (entry.removed || !entry.timer) return
+        clearTimeout(entry.timer)
+        entry.timer = null
+        entry.remaining = Math.max(250, entry.remaining - (performance.now() - entry.startedAt))
+      }
+
+      pill.addEventListener('mouseenter', pauseTimer)
+      pill.addEventListener('focusin', pauseTimer)
+      pill.addEventListener('mouseleave', startTimer)
+      pill.addEventListener('focusout', startTimer)
+      pill.addEventListener('click', () => removeEntry(entry))
+
+      active.push(entry)
+      container.append(pill)
+      if (reducedMotion()) {
+        pill.setAttribute('data-visible', 'true')
+      } else {
+        requestAnimationFrame(() => {
+          if (!entry.removed) pill.setAttribute('data-visible', 'true')
+        })
+      }
+      startTimer()
+      return true
+    }
+
+    browser.runtime.onMessage.addListener((message) => {
+      if (message?.type !== 'tsundokuToast' || !message.toast) return undefined
+      return Promise.resolve({ shown: showToast(message.toast) })
+    })
   }
 
-  function removeEntry(entry) {
-    if (entry.removed) return
-    entry.removed = true
-    if (entry.timer) clearTimeout(entry.timer)
-    const index = active.indexOf(entry)
-    if (index >= 0) active.splice(index, 1)
-    entry.pill.removeAttribute('data-visible')
-    const finish = () => {
-      entry.pill.remove()
-      if (active.length === 0 && host) {
-        host.remove()
-        host = null
-        stack = null
+  // Opt-in page restyling for links and images already in Tsundoku (never runs when disabled or in private windows).
+  if (!/^https?:$/i.test(location.protocol)) return
+
+  const RESTYLE_KEYS = ['restyleEnabled', 'restylePreset', 'restyleCustomCss', 'restylePausedSites']
+  const STATUS_TITLES = { downloaded: 'Downloaded in Tsundoku', queued: 'In Tsundoku' }
+  const SCAN_DEBOUNCE_MS = 250
+  const CHECK_CHUNK_SIZE = 200
+
+  let restyleActive = false
+  let observer = null
+  let scanTimer = null
+  const pendingRoots = new Set()
+  /** @type {Map<string, 'downloaded' | 'queued' | null>} */
+  const statusCache = new Map()
+  /** @type {Map<string, Set<Element>>} */
+  const elementsByUrl = new Map()
+  const elementUrl = new WeakMap()
+  const originalTitles = new WeakMap()
+  const touchedElements = new Set()
+
+  let presetSheet = null
+  let customSheet = null
+  let presetStyleEl = null
+  let customStyleEl = null
+
+  function setSheetText(kind, cssText) {
+    const isPreset = kind === 'preset'
+    let sheet = isPreset ? presetSheet : customSheet
+    let styleEl = isPreset ? presetStyleEl : customStyleEl
+    const hasCss = typeof cssText === 'string' && cssText.trim().length > 0
+
+    if (!hasCss) {
+      if (sheet && Array.isArray(document.adoptedStyleSheets)) {
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet)
+      }
+      if (styleEl) styleEl.textContent = ''
+      return
+    }
+
+    if (typeof CSSStyleSheet !== 'undefined' && Array.isArray(document.adoptedStyleSheets)) {
+      try {
+        if (!sheet) {
+          sheet = new CSSStyleSheet()
+          if (isPreset) presetSheet = sheet
+          else customSheet = sheet
+        }
+        sheet.replaceSync(cssText)
+        if (!document.adoptedStyleSheets.includes(sheet)) {
+          document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+        }
+        if (styleEl) {
+          styleEl.remove()
+          if (isPreset) presetStyleEl = null
+          else customStyleEl = null
+        }
+        return
+      } catch {
+        // Fall through to <style> element if constructed stylesheets are unsupported here.
       }
     }
-    if (reducedMotion()) finish()
-    else setTimeout(finish, EXIT_MS)
+
+    const parent = document.head ?? document.documentElement
+    if (!parent) return
+    if (!styleEl || !styleEl.isConnected) {
+      styleEl = document.createElement('style')
+      styleEl.setAttribute('data-tsundoku-restyle', kind)
+      parent.append(styleEl)
+      if (isPreset) presetStyleEl = styleEl
+      else customStyleEl = styleEl
+    }
+    styleEl.textContent = cssText
   }
 
-  function showToast(toast) {
-    const container = ensureStack()
-    if (!container || !toast?.title) return false
-    while (active.length >= MAX_TOASTS) removeEntry(active[0])
+  function applyStylesheets(config) {
+    setSheetText('preset', config.presetCss || '')
+    setSheetText('custom', config.customCss || '')
+  }
 
-    const pill = document.createElement('div')
-    pill.className = 'pill'
-    pill.setAttribute('role', 'status')
-    pill.setAttribute('aria-live', 'polite')
-    pill.setAttribute('data-tone', toast.tone || 'info')
+  function removeStylesheets() {
+    setSheetText('preset', '')
+    setSheetText('custom', '')
+  }
 
-    const mark = document.createElement('span')
-    mark.className = 'mark'
-    mark.setAttribute('aria-hidden', 'true')
-    mark.textContent = toast.badge || (toast.tone === 'success' || toast.tone === 'info' ? '✓' : '!')
+  function mergeRestyleStatus(existing, incoming) {
+    if (existing === 'downloaded' || incoming === 'downloaded') return 'downloaded'
+    if (existing === 'queued' || incoming === 'queued') return 'queued'
+    return null
+  }
 
-    const body = document.createElement('div')
-    body.className = 'body'
-
-    const title = document.createElement('div')
-    title.className = 'title'
-    title.textContent = String(toast.title)
-
-    body.append(title)
-    if (toast.detail) {
-      const detail = document.createElement('div')
-      detail.className = 'detail'
-      detail.textContent = String(toast.detail)
-      body.append(detail)
+  function candidateUrlOf(element) {
+    if (!(element instanceof Element)) return null
+    if (element.matches('a[href], area[href]')) {
+      const raw = element.getAttribute('href')?.trim() ?? ''
+      if (!raw || raw.startsWith('#')) return null
+      const resolved = element.href?.trim() || raw
+      return /^(https?|magnet):/i.test(resolved) ? resolved : null
     }
-    pill.append(mark, body)
+    if (element.matches('img[src]')) {
+      if (element.closest('a[href], area[href]')) return null
+      const resolved = element.currentSrc?.trim() || element.getAttribute('src')?.trim() || element.src?.trim() || ''
+      return /^https?:/i.test(resolved) ? resolved : null
+    }
+    return null
+  }
 
-    const entry = {
-      pill,
-      remaining: TOAST_TTL_MS,
-      startedAt: 0,
-      timer: null,
-      removed: false,
+  function trackElement(element, url) {
+    const previousUrl = elementUrl.get(element)
+    if (previousUrl && previousUrl !== url) {
+      const prevSet = elementsByUrl.get(previousUrl)
+      if (prevSet) {
+        prevSet.delete(element)
+        if (prevSet.size === 0) elementsByUrl.delete(previousUrl)
+      }
+      clearElementStamp(element)
+    }
+    elementUrl.set(element, url)
+    let set = elementsByUrl.get(url)
+    if (!set) {
+      set = new Set()
+      elementsByUrl.set(url, set)
+    }
+    set.add(element)
+  }
+
+  function clearElementStamp(element) {
+    element.removeAttribute('data-tsundoku-status')
+    element.removeAttribute('data-tsundoku-kind')
+    element.removeAttribute('data-tsundoku-pos')
+    element.removeAttribute('data-tsundoku-inline-media')
+    const saved = originalTitles.get(element)
+    if (saved) {
+      if (saved.hasTitle) element.setAttribute('title', saved.value)
+      else element.removeAttribute('title')
+      originalTitles.delete(element)
+    }
+    touchedElements.delete(element)
+  }
+
+  function clearAllStamps() {
+    for (const element of Array.from(touchedElements)) {
+      clearElementStamp(element)
+    }
+    touchedElements.clear()
+  }
+
+  function applyStamp(element, status) {
+    if (!restyleActive || !element.isConnected) return
+    if (element.tagName === 'IMG' && element.closest('a[data-tsundoku-status], area[data-tsundoku-status]')) {
+      return
+    }
+    const current = element.getAttribute('data-tsundoku-status')
+    const merged = mergeRestyleStatus(current === 'downloaded' || current === 'queued' ? current : null, status)
+    if (!merged) return
+
+    const isAnchor = element.matches('a, area')
+    const isMedia = !isAnchor || Boolean(element.querySelector('img, picture, video'))
+    element.setAttribute('data-tsundoku-status', merged)
+    element.setAttribute('data-tsundoku-kind', isMedia ? 'media' : 'link')
+
+    if (isAnchor && isMedia) {
+      const computed = window.getComputedStyle(element)
+      if (computed.position === 'static') element.setAttribute('data-tsundoku-pos', '1')
+      else element.removeAttribute('data-tsundoku-pos')
+      if (computed.display === 'inline') element.setAttribute('data-tsundoku-inline-media', '1')
+      else element.removeAttribute('data-tsundoku-inline-media')
+      for (const nestedImg of element.querySelectorAll('img[data-tsundoku-status]')) {
+        clearElementStamp(nestedImg)
+      }
     }
 
-    const startTimer = () => {
-      if (entry.removed) return
-      if (entry.timer) clearTimeout(entry.timer)
-      entry.startedAt = performance.now()
-      entry.timer = setTimeout(() => removeEntry(entry), Math.max(entry.remaining, 250))
-    }
-
-    const pauseTimer = () => {
-      if (entry.removed || !entry.timer) return
-      clearTimeout(entry.timer)
-      entry.timer = null
-      entry.remaining = Math.max(250, entry.remaining - (performance.now() - entry.startedAt))
-    }
-
-    pill.addEventListener('mouseenter', pauseTimer)
-    pill.addEventListener('focusin', pauseTimer)
-    pill.addEventListener('mouseleave', startTimer)
-    pill.addEventListener('focusout', startTimer)
-    pill.addEventListener('click', () => removeEntry(entry))
-
-    active.push(entry)
-    container.append(pill)
-    if (reducedMotion()) {
-      pill.setAttribute('data-visible', 'true')
-    } else {
-      requestAnimationFrame(() => {
-        if (!entry.removed) pill.setAttribute('data-visible', 'true')
+    if (!originalTitles.has(element)) {
+      originalTitles.set(element, {
+        hasTitle: element.hasAttribute('title'),
+        value: element.getAttribute('title') ?? '',
       })
     }
-    startTimer()
-    return true
+    const base = originalTitles.get(element)
+    const label = STATUS_TITLES[merged]
+    if (base.hasTitle && base.value.trim()) {
+      element.setAttribute('title', `${base.value.trim()} — ${label}`)
+    } else {
+      element.setAttribute('title', label)
+    }
+    touchedElements.add(element)
   }
 
+  function collectElementsFromRoot(root) {
+    const collected = []
+    if (!(root instanceof Element || root instanceof Document)) return collected
+    if (root instanceof Element && root.matches('a[href], area[href], img[src]')) {
+      collected.push(root)
+    }
+    for (const node of root.querySelectorAll('a[href], area[href], img[src]')) {
+      collected.push(node)
+    }
+    return collected
+  }
+
+  async function scanRoots(roots) {
+    if (!restyleActive) return
+    const urlsToQuery = []
+    const queuedSet = new Set()
+
+    for (const root of roots) {
+      if (!root.isConnected) continue
+      for (const element of collectElementsFromRoot(root)) {
+        const url = candidateUrlOf(element)
+        if (!url) continue
+        trackElement(element, url)
+        if (statusCache.has(url)) {
+          const cached = statusCache.get(url)
+          if (cached) applyStamp(element, cached)
+        } else if (!queuedSet.has(url)) {
+          queuedSet.add(url)
+          urlsToQuery.push(url)
+        }
+      }
+    }
+
+    for (let index = 0; index < urlsToQuery.length; index += CHECK_CHUNK_SIZE) {
+      if (!restyleActive) return
+      const chunk = urlsToQuery.slice(index, index + CHECK_CHUNK_SIZE)
+      const reply = await browser.runtime.sendMessage({ type: 'checkUrls', urls: chunk }).catch(() => null)
+      if (!restyleActive) return
+      const statuses = reply?.statuses ?? {}
+      const offline = reply?.offline === true
+      for (const url of chunk) {
+        const nextStatus = statuses[url] === 'downloaded' || statuses[url] === 'queued' ? statuses[url] : null
+        if (nextStatus) {
+          const merged = mergeRestyleStatus(statusCache.get(url), nextStatus)
+          statusCache.set(url, merged)
+          const matches = elementsByUrl.get(url)
+          if (matches) {
+            for (const el of matches) applyStamp(el, merged)
+          }
+        } else if (!offline) {
+          statusCache.set(url, null)
+        }
+      }
+    }
+  }
+
+  function scheduleScan(root) {
+    if (!restyleActive || !root) return
+    pendingRoots.add(root)
+    if (scanTimer) clearTimeout(scanTimer)
+    scanTimer = setTimeout(() => {
+      scanTimer = null
+      const batch = Array.from(pendingRoots)
+      pendingRoots.clear()
+      void scanRoots(batch)
+    }, SCAN_DEBOUNCE_MS)
+  }
+
+  function startObserver() {
+    if (observer || !document.documentElement) return
+    observer = new MutationObserver((mutations) => {
+      if (!restyleActive) return
+      for (const mutation of mutations) {
+        if (mutation.type === 'attributes' && mutation.target instanceof Element) {
+          scheduleScan(mutation.target)
+        } else if (mutation.type === 'childList') {
+          for (const node of mutation.addedNodes) {
+            if (node instanceof Element) scheduleScan(node)
+          }
+        }
+      }
+    })
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['href', 'src'],
+    })
+  }
+
+  function stopObserver() {
+    if (scanTimer) {
+      clearTimeout(scanTimer)
+      scanTimer = null
+    }
+    pendingRoots.clear()
+    if (observer) {
+      observer.disconnect()
+      observer = null
+    }
+  }
+
+  async function syncRestyleConfig() {
+    const config = await browser.runtime
+      .sendMessage({ type: 'restyleConfig', host: location.hostname })
+      .catch(() => null)
+    if (!config || !config.active) {
+      restyleActive = false
+      stopObserver()
+      removeStylesheets()
+      clearAllStamps()
+      return
+    }
+    const wasActive = restyleActive
+    restyleActive = true
+    applyStylesheets(config)
+    startObserver()
+    if (!wasActive && document.documentElement) {
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => scheduleScan(document.documentElement), { once: true })
+      } else {
+        scheduleScan(document.documentElement)
+      }
+    }
+  }
+
+  browser.storage.local
+    .get(['restyleEnabled'])
+    .then((stored) => {
+      if (stored?.restyleEnabled === true) void syncRestyleConfig()
+    })
+    .catch(() => null)
+
+  browser.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return
+    if (RESTYLE_KEYS.some((key) => key in changes)) {
+      void syncRestyleConfig()
+    }
+  })
+
   browser.runtime.onMessage.addListener((message) => {
-    if (message?.type !== 'tsundokuToast' || !message.toast) return undefined
-    return Promise.resolve({ shown: showToast(message.toast) })
+    if (message?.type !== 'tsundokuUrlStatus' || !message.statuses) return undefined
+    for (const [url, incoming] of Object.entries(message.statuses)) {
+      if (incoming !== 'downloaded' && incoming !== 'queued') continue
+      const merged = mergeRestyleStatus(statusCache.get(url), incoming)
+      statusCache.set(url, merged)
+      if (!restyleActive) continue
+      const stripped = url.split('#')[0]
+      for (const [trackedUrl, elements] of elementsByUrl) {
+        if (trackedUrl === url || trackedUrl.split('#')[0] === stripped) {
+          for (const element of elements) applyStamp(element, merged)
+        }
+      }
+    }
+    return undefined
   })
 })()

@@ -91,6 +91,14 @@
     </form>
     <label class="toggle"><input id="confirm-in-page" type="checkbox" checked /> Show In-Page Confirmations</label>
     <small>Briefly confirms in the tab when Tsundoku takes a download, magnet, or sent link.</small>
+    <h2>Page Restyling</h2>
+    <label class="toggle"><input id="restyle-enabled" type="checkbox" /> Restyle Downloaded Links &amp; Images</label>
+    <small>Marks links and images already in Tsundoku's History, Pending, Downloads, or Torrents.</small>
+    <div id="restyle-site-row" hidden>
+      <label class="toggle"><input id="restyle-pause-site" type="checkbox" /> Pause on This Site</label>
+      <small id="restyle-site-host"></small>
+    </div>
+    <p><button id="restyle-options" type="button">Restyling Options…</button></p>
     <h2>Latest</h2>
     <ul id="latest"></ul>
     <script type="module" src="popup.js"></script>

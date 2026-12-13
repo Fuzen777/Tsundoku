@@ -1,0 +1,1162 @@
+//! Batch URL matching against Tsundoku's History, Pending links, Download Queue, and Torrents for browser extension
+//! page restyling (`downloaded` > `queued`). Never launches Tsundoku when closed.
+
+use std::collections::{HashMap, HashSet};
+
+use reqwest::Url;
+use serde::{Deserialize, Serialize};
+
+use crate::downloads::{DownloadQueue, QueueItem, QueueState};
+use crate::history::History;
+use crate::pending::{PendingLink, PendingLinks};
+use crate::sites;
+use crate::torrents::links::MagnetLink;
+use crate::torrents::{self, Torrent, TorrentState, Torrents};
+
+/// Maximum number of URLs evaluated in a single `checkUrls` call.
+pub const MAX_CHECK_URLS: usize = 500;
+
+/// Maximum distinct bare hosts per batch before falling back to a full History URL scan.
+const MAX_HOST_LIKE_CLAUSES: usize = 16;
+
+/// Generic script or route leaf names whose query string identifies the target resource, so `normalize_canonical_url`
+/// must never strip query strings on them.
+const QUERY_ROUTED_LEAVES: &[&str] = &[
+    "index.php",
+    "watch",
+    "watch.php",
+    "view.php",
+    "show.php",
+    "post.php",
+    "download.php",
+    "file.php",
+    "get.php",
+    "image.php",
+    "media.php",
+    "member_illust.php",
+    "search",
+    "results",
+    "feed",
+    "item",
+    "page",
+    "redirect",
+    "go",
+    "out",
+    "link",
+    "open",
+    "dl",
+    "download",
+    "view",
+    "show",
+    "post",
+    "posts",
+    "video",
+];
+
+/// Status of a URL in Tsundoku, with `Downloaded` taking precedence over `Queued`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UrlStatus {
+    Downloaded,
+    Queued,
+}
+
+#[derive(Debug, Clone)]
+struct Candidate {
+    raw: String,
+    hashes: Vec<String>,
+    site_id: Option<(String, String)>,
+    exact: Option<String>,
+    canonical: Option<String>,
+}
+
+/// Extracts lowercase v1/v2 hex info-hashes from a `magnet:?` URL.
+pub fn magnet_hashes(url: &str) -> Vec<String> {
+    let Some(magnet) = MagnetLink::parse(url) else {
+        return Vec::new();
+    };
+    magnet
+        .v1
+        .into_iter()
+        .chain(magnet.v2)
+        .map(|hash| hash.to_ascii_lowercase())
+        .collect()
+}
+
+/// Extracts `(site, video_id)` from well-known supported site URLs so links match History and Queue regardless of
+/// domain aliases (`x.com`/`twitter.com`, `youtu.be`/`youtube.com`), uploader slugs, or tracking parameters.
+pub fn extract_site_id(url: &str) -> Option<(String, String)> {
+    if let Some(id) = crate::patreon::post_id(url) {
+        return Some(("patreon".to_owned(), id));
+    }
+    if let Some(id) = crate::pixiv_novel::novel_id(url) {
+        return Some(("pixiv-novel".to_owned(), id));
+    }
+    if let Some(id) = crate::hosts::fanbox::post_id(url) {
+        return Some(("fanbox".to_owned(), id));
+    }
+    let parsed = Url::parse(url.trim()).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let segments: Vec<&str> = parsed
+        .path_segments()
+        .into_iter()
+        .flatten()
+        .filter(|segment| !segment.is_empty())
+        .collect();
+
+    if sites::on_domain(&host, "youtu.be") {
+        let id = segments.first().copied().filter(|id| is_youtube_id(id))?;
+        return Some(("youtube".to_owned(), id.to_owned()));
+    }
+    if sites::on_domain(&host, "youtube.com") || sites::on_domain(&host, "youtube-nocookie.com") {
+        let id = match segments.as_slice() {
+            ["watch"] => query_param(&parsed, "v").filter(|id| is_youtube_id(id)),
+            ["shorts" | "embed" | "live" | "v", id, ..] if is_youtube_id(id) => {
+                Some((*id).to_owned())
+            }
+            _ => None,
+        }?;
+        return Some(("youtube".to_owned(), id));
+    }
+    if sites::on_domain(&host, "x.com")
+        || sites::on_domain(&host, "twitter.com")
+        || sites::on_domain(&host, "fxtwitter.com")
+        || sites::on_domain(&host, "vxtwitter.com")
+        || sites::on_domain(&host, "fixupx.com")
+        || sites::on_domain(&host, "fixvx.com")
+    {
+        let id = match segments.as_slice() {
+            [_, "status" | "statuses", id, ..] | ["i", "web", "status", id, ..]
+                if is_digits(id) =>
+            {
+                Some((*id).to_owned())
+            }
+            _ => None,
+        }?;
+        return Some(("twitter".to_owned(), id));
+    }
+    if sites::on_domain(&host, "instagram.com") {
+        let code = match segments.as_slice() {
+            ["p" | "reel" | "reels" | "tv", code, ..]
+            | [_, "p" | "reel" | "reels" | "tv", code, ..]
+                if is_slug(code) =>
+            {
+                Some((*code).to_owned())
+            }
+            _ => None,
+        }?;
+        return Some(("instagram".to_owned(), code));
+    }
+    if sites::on_domain(&host, "pixiv.net") {
+        let segments = strip_two_letter_lang(&segments);
+        let id = match segments {
+            ["artworks", id, ..] if is_digits(id) => Some((*id).to_owned()),
+            ["member_illust.php"] => query_param(&parsed, "illust_id").filter(|id| is_digits(id)),
+            _ => None,
+        }?;
+        return Some(("pixiv".to_owned(), id));
+    }
+    if sites::on_domain(&host, "redd.it") {
+        let id = segments.first().copied().filter(|id| is_alnum(id))?;
+        return Some(("reddit".to_owned(), id.to_ascii_lowercase()));
+    }
+    if sites::on_domain(&host, "reddit.com") {
+        let id = match segments.as_slice() {
+            ["r" | "user" | "u", _, "comments", id, ..] | ["comments" | "gallery", id, ..]
+                if is_alnum(id) =>
+            {
+                Some(id.to_ascii_lowercase())
+            }
+            _ => None,
+        }?;
+        return Some(("reddit".to_owned(), id));
+    }
+    if sites::on_domain(&host, "danbooru.donmai.us")
+        || sites::on_domain(&host, "safebooru.donmai.us")
+    {
+        if let ["posts", id, ..] = segments.as_slice()
+            && is_digits(id)
+        {
+            return Some(("danbooru".to_owned(), (*id).to_owned()));
+        }
+        return None;
+    }
+    if sites::on_domain(&host, "gelbooru.com") {
+        return extract_booru_query_id(&parsed, &segments, "gelbooru");
+    }
+    if sites::on_domain(&host, "rule34.xxx") {
+        return extract_booru_query_id(&parsed, &segments, "rule34");
+    }
+    if sites::on_domain(&host, "safebooru.org") {
+        return extract_booru_query_id(&parsed, &segments, "safebooru");
+    }
+    if sites::on_domain(&host, "e621.net") || sites::on_domain(&host, "e926.net") {
+        if let ["posts", id, ..] = segments.as_slice()
+            && is_digits(id)
+        {
+            return Some(("e621".to_owned(), (*id).to_owned()));
+        }
+        return None;
+    }
+    if sites::on_domain(&host, "tiktok.com") {
+        if let [user, "video" | "photo", id, ..] = segments.as_slice()
+            && user.starts_with('@')
+            && is_digits(id)
+        {
+            return Some(("tiktok".to_owned(), (*id).to_owned()));
+        }
+        return None;
+    }
+    if sites::on_domain(&host, "vimeo.com") {
+        let id = match (host.as_str(), segments.as_slice()) {
+            ("player.vimeo.com", ["video", id, ..]) | (_, [id]) if is_digits(id) => {
+                Some((*id).to_owned())
+            }
+            _ => None,
+        }?;
+        return Some(("vimeo".to_owned(), id));
+    }
+    if sites::on_domain(&host, "bilibili.com") {
+        if let ["video", id, ..] = segments.as_slice()
+            && is_bilibili_id(id)
+        {
+            return Some(("bilibili".to_owned(), (*id).to_owned()));
+        }
+        return None;
+    }
+    if sites::on_domain(&host, "nicovideo.jp") {
+        if let ["watch", id, ..] = segments.as_slice()
+            && is_niconico_id(id)
+        {
+            return Some(("niconico".to_owned(), (*id).to_owned()));
+        }
+        return None;
+    }
+    if sites::on_domain(&host, "nico.ms") {
+        if let [id] = segments.as_slice()
+            && is_niconico_id(id)
+        {
+            return Some(("niconico".to_owned(), (*id).to_owned()));
+        }
+        return None;
+    }
+    if sites::on_domain(&host, "bsky.app") {
+        if let ["profile", _, "post", rkey, ..] = segments.as_slice()
+            && is_alnum(rkey)
+        {
+            return Some(("bluesky".to_owned(), (*rkey).to_owned()));
+        }
+        return None;
+    }
+    if sites::on_domain(&host, "wallhaven.cc") {
+        if let ["w", id, ..] = segments.as_slice()
+            && is_alnum(id)
+        {
+            return Some(("wallhaven".to_owned(), (*id).to_owned()));
+        }
+        return None;
+    }
+    if sites::on_domain(&host, "whvn.cc") {
+        if let [id] = segments.as_slice()
+            && is_alnum(id)
+        {
+            return Some(("wallhaven".to_owned(), (*id).to_owned()));
+        }
+        return None;
+    }
+    if sites::on_domain(&host, "tumblr.com") {
+        let id = match segments.as_slice() {
+            ["post", id, ..]
+                if host != "www.tumblr.com" && host != "tumblr.com" && is_digits(id) =>
+            {
+                Some((*id).to_owned())
+            }
+            [_, id] if is_digits(id) => Some((*id).to_owned()),
+            _ => None,
+        }?;
+        return Some(("tumblr".to_owned(), id));
+    }
+    None
+}
+
+/// Normalizes an HTTP(S) URL while preserving query parameters (scheme → `https`, strips `www.`/`m.`/`mobile.`,
+/// clears fragment, trims non-root trailing `/`).
+pub fn normalize_exact_url(url: &str) -> Option<String> {
+    let parsed = parse_normalized_http(url, false)?;
+    Some(parsed.to_string())
+}
+
+/// Normalizes an HTTP(S) URL while stripping query strings for signed CDN URLs/direct links, guarded against false
+/// positives on structured site URLs (`extract_site_id`) or query-routed endpoints (`index.php?id=...`).
+pub fn normalize_canonical_url(url: &str) -> Option<String> {
+    if extract_site_id(url).is_some() {
+        return None;
+    }
+    let original = Url::parse(url.trim()).ok()?;
+    if !matches!(original.scheme(), "http" | "https") {
+        return None;
+    }
+    let path = original.path();
+    if path.is_empty() || path == "/" {
+        return None;
+    }
+    if original.query().is_some()
+        && let Some(leaf) = path.rsplit('/').find(|segment| !segment.is_empty())
+        && QUERY_ROUTED_LEAVES
+            .iter()
+            .any(|candidate| leaf.eq_ignore_ascii_case(candidate))
+    {
+        return None;
+    }
+    let parsed = parse_normalized_http(url, true)?;
+    Some(parsed.to_string())
+}
+
+/// Evaluates `urls` (capped at [`MAX_CHECK_URLS`]) against Tsundoku's History, Pending links, Download Queue, and
+/// Torrents. Unmatched URLs are omitted. `Downloaded` always takes precedence over `Queued`.
+pub fn resolve_url_statuses(
+    urls: &[String],
+    history: &History,
+    pending: Option<&PendingLinks>,
+    queue: Option<&DownloadQueue>,
+    torrents: Option<&Torrents>,
+) -> HashMap<String, UrlStatus> {
+    let pending_list = pending.map(PendingLinks::list).unwrap_or_default();
+    let queue_list = queue.map(DownloadQueue::items).unwrap_or_default();
+    let torrents_list = torrents.map(Torrents::list).unwrap_or_default();
+    resolve_url_statuses_with_snapshots(urls, history, &pending_list, &queue_list, &torrents_list)
+}
+
+pub(crate) fn resolve_url_statuses_with_snapshots(
+    urls: &[String],
+    history: &History,
+    pending: &[PendingLink],
+    queue: &[QueueItem],
+    torrents: &[Torrent],
+) -> HashMap<String, UrlStatus> {
+    let mut seen_raw = HashSet::new();
+    let mut candidates = Vec::new();
+    let mut requested_site_ids = Vec::new();
+    let mut candidate_hashes = HashSet::new();
+    let mut candidate_hosts = HashSet::new();
+
+    for raw in urls {
+        if candidates.len() >= MAX_CHECK_URLS {
+            break;
+        }
+        if raw.trim().is_empty() || !seen_raw.insert(raw.as_str()) {
+            continue;
+        }
+        let hashes = magnet_hashes(raw);
+        let site_id = extract_site_id(raw);
+        let exact = normalize_exact_url(raw);
+        let canonical = normalize_canonical_url(raw);
+        for hash in &hashes {
+            candidate_hashes.insert(hash.clone());
+            requested_site_ids.push((torrents::SITE.to_owned(), hash.clone()));
+        }
+        if let Some(pair) = &site_id {
+            requested_site_ids.push(pair.clone());
+        }
+        if let Some(host) = bare_host(raw) {
+            candidate_hosts.insert(host);
+        }
+        if hashes.is_empty() && site_id.is_none() && exact.is_none() && canonical.is_none() {
+            continue;
+        }
+        candidates.push(Candidate {
+            raw: raw.clone(),
+            hashes,
+            site_id,
+            exact,
+            canonical,
+        });
+    }
+    if candidates.is_empty() {
+        return HashMap::new();
+    }
+
+    // Include hybrid sibling hashes so a magnet naming v1 still matches a finished v2 history record (and vice versa).
+    for torrent in torrents {
+        if let (Some(v1), Some(v2)) = (&torrent.v1_hash, &torrent.v2_hash) {
+            let v1 = v1.to_ascii_lowercase();
+            let v2 = v2.to_ascii_lowercase();
+            if candidate_hashes.contains(&v1) || candidate_hashes.contains(&v2) {
+                requested_site_ids.push((torrents::SITE.to_owned(), v1));
+                requested_site_ids.push((torrents::SITE.to_owned(), v2));
+            }
+        }
+    }
+
+    let bare_hosts: Vec<String> = candidate_hosts.into_iter().collect();
+    let full_url_scan = bare_hosts.len() > MAX_HOST_LIKE_CLAUSES;
+    let history_matches = history
+        .match_urls(&requested_site_ids, &bare_hosts, full_url_scan)
+        .unwrap_or_default();
+
+    let mut downloaded_site_ids = HashSet::new();
+    let mut downloaded_hashes = HashSet::new();
+    for (site, id) in history_matches.site_ids {
+        if site == torrents::SITE {
+            downloaded_hashes.insert(id.to_ascii_lowercase());
+        } else {
+            downloaded_site_ids.insert((site, id));
+        }
+    }
+    for torrent in torrents {
+        if let (Some(v1), Some(v2)) = (&torrent.v1_hash, &torrent.v2_hash) {
+            let v1 = v1.to_ascii_lowercase();
+            let v2 = v2.to_ascii_lowercase();
+            if downloaded_hashes.contains(&v1) || downloaded_hashes.contains(&v2) {
+                downloaded_hashes.insert(v1);
+                downloaded_hashes.insert(v2);
+            }
+        }
+    }
+
+    let mut downloaded_exact = HashSet::new();
+    let mut downloaded_canonical = HashSet::new();
+    for (url, thumbnail_url) in history_matches.urls {
+        index_http_or_site(
+            &url,
+            &mut downloaded_site_ids,
+            &mut downloaded_exact,
+            &mut downloaded_canonical,
+        );
+        if let Some(thumb) = thumbnail_url {
+            index_http_only(&thumb, &mut downloaded_exact, &mut downloaded_canonical);
+        }
+    }
+
+    let mut queued_site_ids = HashSet::new();
+    let mut queued_hashes = HashSet::new();
+    let mut queued_exact = HashSet::new();
+    let mut queued_canonical = HashSet::new();
+
+    for item in pending {
+        index_any_url(
+            &item.link,
+            &mut queued_hashes,
+            &mut queued_site_ids,
+            &mut queued_exact,
+            &mut queued_canonical,
+        );
+        if let Some(preview) = &item.preview {
+            let video = &preview.video;
+            if !video.site.is_empty() && !video.video_id.is_empty() {
+                queued_site_ids.insert((video.site.clone(), video.video_id.clone()));
+            }
+            index_http_or_site(
+                &video.url,
+                &mut queued_site_ids,
+                &mut queued_exact,
+                &mut queued_canonical,
+            );
+            if let Some(thumb) = &video.thumbnail_url {
+                index_http_only(thumb, &mut queued_exact, &mut queued_canonical);
+            }
+        }
+    }
+
+    for item in queue {
+        if item.state == QueueState::Done {
+            continue;
+        }
+        let video = &item.video;
+        if !video.site.is_empty() && !video.video_id.is_empty() {
+            if video.site == torrents::SITE {
+                queued_hashes.insert(video.video_id.to_ascii_lowercase());
+            } else {
+                queued_site_ids.insert((video.site.clone(), video.video_id.clone()));
+            }
+        }
+        index_http_or_site(
+            &video.url,
+            &mut queued_site_ids,
+            &mut queued_exact,
+            &mut queued_canonical,
+        );
+        if let Some(thumb) = &video.thumbnail_url {
+            index_http_only(thumb, &mut queued_exact, &mut queued_canonical);
+        }
+        if let Some(direct) = &item.direct {
+            index_http_only(
+                &direct.download_url,
+                &mut queued_exact,
+                &mut queued_canonical,
+            );
+        }
+    }
+
+    for torrent in torrents {
+        if matches!(
+            torrent.state,
+            TorrentState::Finished | TorrentState::Seeding | TorrentState::FilesMissing
+        ) {
+            continue;
+        }
+        for hash in torrent
+            .info_hash
+            .iter()
+            .chain(torrent.v1_hash.iter())
+            .chain(torrent.v2_hash.iter())
+        {
+            queued_hashes.insert(hash.to_ascii_lowercase());
+        }
+        if let Some(link) = &torrent.link {
+            for hash in magnet_hashes(link) {
+                queued_hashes.insert(hash);
+            }
+        }
+    }
+
+    let mut result = HashMap::new();
+    for candidate in candidates {
+        let is_downloaded = candidate
+            .hashes
+            .iter()
+            .any(|hash| downloaded_hashes.contains(hash))
+            || candidate
+                .site_id
+                .as_ref()
+                .is_some_and(|pair| downloaded_site_ids.contains(pair))
+            || candidate
+                .exact
+                .as_ref()
+                .is_some_and(|url| downloaded_exact.contains(url))
+            || candidate
+                .canonical
+                .as_ref()
+                .is_some_and(|url| downloaded_canonical.contains(url));
+        if is_downloaded {
+            result.insert(candidate.raw, UrlStatus::Downloaded);
+            continue;
+        }
+        let is_queued = candidate
+            .hashes
+            .iter()
+            .any(|hash| queued_hashes.contains(hash))
+            || candidate
+                .site_id
+                .as_ref()
+                .is_some_and(|pair| queued_site_ids.contains(pair))
+            || candidate
+                .exact
+                .as_ref()
+                .is_some_and(|url| queued_exact.contains(url))
+            || candidate
+                .canonical
+                .as_ref()
+                .is_some_and(|url| queued_canonical.contains(url));
+        if is_queued {
+            result.insert(candidate.raw, UrlStatus::Queued);
+        }
+    }
+    result
+}
+
+fn index_any_url(
+    url: &str,
+    hashes: &mut HashSet<String>,
+    site_ids: &mut HashSet<(String, String)>,
+    exact: &mut HashSet<String>,
+    canonical: &mut HashSet<String>,
+) {
+    for hash in magnet_hashes(url) {
+        hashes.insert(hash);
+    }
+    index_http_or_site(url, site_ids, exact, canonical);
+}
+
+fn index_http_or_site(
+    url: &str,
+    site_ids: &mut HashSet<(String, String)>,
+    exact: &mut HashSet<String>,
+    canonical: &mut HashSet<String>,
+) {
+    if let Some(pair) = extract_site_id(url) {
+        site_ids.insert(pair);
+    }
+    index_http_only(url, exact, canonical);
+}
+
+fn index_http_only(url: &str, exact: &mut HashSet<String>, canonical: &mut HashSet<String>) {
+    if let Some(norm) = normalize_exact_url(url) {
+        exact.insert(norm);
+    }
+    if let Some(canon) = normalize_canonical_url(url) {
+        canonical.insert(canon);
+    }
+}
+
+fn parse_normalized_http(url: &str, strip_query: bool) -> Option<Url> {
+    let mut parsed = Url::parse(url.trim()).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let _ = parsed.set_scheme("https");
+    let _ = parsed.set_port(None);
+    parsed.set_fragment(None);
+    if strip_query {
+        parsed.set_query(None);
+    }
+    if let Some(host) = parsed.host_str().map(strip_host_prefix) {
+        let _ = parsed.set_host(Some(&host));
+    }
+    let path = parsed.path().to_owned();
+    if path.len() > 1 && path.ends_with('/') {
+        let trimmed = path.trim_end_matches('/');
+        parsed.set_path(if trimmed.is_empty() { "/" } else { trimmed });
+    }
+    Some(parsed)
+}
+
+fn bare_host(url: &str) -> Option<String> {
+    let parsed = Url::parse(url.trim()).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    parsed.host_str().map(strip_host_prefix)
+}
+
+fn strip_host_prefix(host: &str) -> String {
+    let lower = host.to_ascii_lowercase();
+    for prefix in ["www.", "m.", "mobile."] {
+        if let Some(rest) = lower.strip_prefix(prefix)
+            && rest.contains('.')
+        {
+            return rest.to_owned();
+        }
+    }
+    lower
+}
+
+fn strip_two_letter_lang<'a>(segments: &'a [&'a str]) -> &'a [&'a str] {
+    match segments {
+        [lang, rest @ ..] if lang.len() == 2 && lang.bytes().all(|b| b.is_ascii_alphabetic()) => {
+            rest
+        }
+        _ => segments,
+    }
+}
+
+fn query_param(url: &Url, key: &str) -> Option<String> {
+    url.query_pairs()
+        .find(|(name, value)| name == key && !value.trim().is_empty())
+        .map(|(_, value)| value.trim().to_owned())
+}
+
+fn extract_booru_query_id(url: &Url, segments: &[&str], site: &str) -> Option<(String, String)> {
+    if segments != ["index.php"] {
+        return None;
+    }
+    if query_param(url, "page").as_deref() != Some("post")
+        || query_param(url, "s").as_deref() != Some("view")
+    {
+        return None;
+    }
+    let id = query_param(url, "id").filter(|id| is_digits(id))?;
+    Some((site.to_owned(), id))
+}
+
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn is_alnum(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn is_slug(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+fn is_youtube_id(text: &str) -> bool {
+    (6..=32).contains(&text.len()) && is_slug(text)
+}
+
+fn is_bilibili_id(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    (lower.starts_with("bv") && lower.len() > 2 && is_alnum(&lower[2..]))
+        || (lower.starts_with("av") && is_digits(&lower[2..]))
+}
+
+fn is_niconico_id(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    (lower.starts_with("sm") || lower.starts_with("nm") || lower.starts_with("so"))
+        && is_digits(&lower[2..])
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::database::Database;
+    use crate::downloads::{DirectFile, FolderFrom};
+    use crate::history::NewDownload;
+    use crate::metadata::{DirectDetails, FileContents, VideoInfo};
+    use crate::pending::PendingState;
+    use crate::presets::built_in_presets;
+    use crate::preview::VideoPreview;
+    use crate::rules::DownloadKind;
+
+    fn sample_video(site: &str, video_id: &str, url: &str) -> VideoInfo {
+        VideoInfo {
+            site: site.to_owned(),
+            site_name: site.to_owned(),
+            video_id: video_id.to_owned(),
+            url: url.to_owned(),
+            title: "Sample".to_owned(),
+            uploader: None,
+            account: None,
+            duration_seconds: None,
+            upload_date: None,
+            thumbnail_url: None,
+            best_height: None,
+            post: None,
+            files: None,
+            post_files: Vec::new(),
+            shared_files: Vec::new(),
+            playlist: None,
+            tags: Vec::new(),
+            pixiv: None,
+            fanbox: None,
+            links: Vec::new(),
+            trackers: Vec::new(),
+            direct: None,
+        }
+    }
+
+    fn sample_torrent(id: i64, state: TorrentState) -> Torrent {
+        Torrent {
+            id,
+            info_hash: None,
+            v1_hash: None,
+            v2_hash: None,
+            link: None,
+            magnet_link: None,
+            name: None,
+            state,
+            problem: None,
+            reading_since: None,
+            video: None,
+            destination: None,
+            folder: None,
+            rule_id: None,
+            download_folder: None,
+            trackers: Vec::new(),
+            progress: None,
+            hold: None,
+            added_at: 1,
+            finished_at: None,
+            last_download: None,
+            start_when_read: false,
+            unpacking: false,
+            unpack_problem: None,
+            files_changed: None,
+            move_to: None,
+            moved: None,
+            extracted_to: None,
+            archives_cleaned: false,
+            copied: false,
+        }
+    }
+
+    #[test]
+    fn extracts_site_ids_and_rejects_non_post_urls() {
+        assert_eq!(
+            extract_site_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s"),
+            Some(("youtube".to_owned(), "dQw4w9WgXcQ".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://youtu.be/dQw4w9WgXcQ?si=share"),
+            Some(("youtube".to_owned(), "dQw4w9WgXcQ".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://youtube.com/shorts/abcDEF12345"),
+            Some(("youtube".to_owned(), "abcDEF12345".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://twitter.com/user/status/123456789012345?s=20"),
+            Some(("twitter".to_owned(), "123456789012345".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://mobile.x.com/i/web/status/99887766/photo/1"),
+            Some(("twitter".to_owned(), "99887766".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://www.instagram.com/reel/DfH-Y3JugI4/?igsh=xyz"),
+            Some(("instagram".to_owned(), "DfH-Y3JugI4".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://www.pixiv.net/en/artworks/112233445"),
+            Some(("pixiv".to_owned(), "112233445".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://www.pixiv.net/novel/show.php?id=998877"),
+            Some(("pixiv-novel".to_owned(), "998877".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://creator.fanbox.cc/posts/7654321"),
+            Some(("fanbox".to_owned(), "7654321".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://www.patreon.com/posts/release-pack-44556677"),
+            Some(("patreon".to_owned(), "44556677".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://www.reddit.com/r/rust/comments/1a2B3c/title_here/"),
+            Some(("reddit".to_owned(), "1a2b3c".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://danbooru.donmai.us/posts/800001?q=tag"),
+            Some(("danbooru".to_owned(), "800001".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://gelbooru.com/index.php?page=post&s=view&id=900001"),
+            Some(("gelbooru".to_owned(), "900001".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://e621.net/posts/500001"),
+            Some(("e621".to_owned(), "500001".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://www.tiktok.com/@creator/video/7123456789012345678"),
+            Some(("tiktok".to_owned(), "7123456789012345678".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://www.bilibili.com/video/BV1xx411c7mD?p=1"),
+            Some(("bilibili".to_owned(), "BV1xx411c7mD".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://www.nicovideo.jp/watch/sm9"),
+            Some(("niconico".to_owned(), "sm9".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://bsky.app/profile/alice.bsky.social/post/3kabc123"),
+            Some(("bluesky".to_owned(), "3kabc123".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://wallhaven.cc/w/x8v9z1"),
+            Some(("wallhaven".to_owned(), "x8v9z1".to_owned()))
+        );
+        assert_eq!(
+            extract_site_id("https://artist.tumblr.com/post/123456789/slug"),
+            Some(("tumblr".to_owned(), "123456789".to_owned()))
+        );
+
+        // Non-post pages must return None.
+        assert_eq!(extract_site_id("https://www.youtube.com/"), None);
+        assert_eq!(extract_site_id("https://www.youtube.com/@channel"), None);
+        assert_eq!(extract_site_id("https://x.com/home"), None);
+        assert_eq!(
+            extract_site_id("https://gelbooru.com/index.php?page=post&s=list"),
+            None
+        );
+    }
+
+    #[test]
+    fn canonical_url_guards_prevent_query_false_positives() {
+        assert_eq!(
+            normalize_canonical_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            None
+        );
+        assert_eq!(
+            normalize_canonical_url("https://example.com/download.php?file=other.zip"),
+            None
+        );
+        assert_eq!(normalize_canonical_url("https://example.com/"), None);
+        assert_eq!(
+            normalize_canonical_url("http://cdn.example.com/files/pack.zip?token=one#frag"),
+            Some("https://cdn.example.com/files/pack.zip".to_owned())
+        );
+        assert_eq!(
+            normalize_canonical_url("https://cdn.example.com/files/pack.zip?token=two"),
+            Some("https://cdn.example.com/files/pack.zip".to_owned())
+        );
+    }
+
+    #[test]
+    fn resolves_downloaded_and_queued_urls_with_precedence() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let history = History::new(Arc::clone(&db), dir.path().join("archive.txt")).unwrap();
+
+        let mut yt = sample_video(
+            "youtube",
+            "dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        );
+        yt.thumbnail_url =
+            Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg?sqp=1".to_owned());
+        history
+            .record(
+                &yt,
+                &NewDownload {
+                    preset: "Best".to_owned(),
+                    file_path: dir.path().join("yt.mp4").display().to_string(),
+                    files: Vec::new(),
+                    file_size: Some(100),
+                    format: Some("1080p".to_owned()),
+                    downloaded_at: 10,
+                    kind: DownloadKind::Video,
+                    share_paths: Vec::new(),
+                },
+            )
+            .unwrap();
+
+        let hybrid_v1 = "e4f19cf636409b72571766c2ae89c98fc21a109d";
+        let hybrid_v2 = "9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d5e4f30211203f4e5d6c7b8a9";
+        let torrent_hist = sample_video(
+            torrents::SITE,
+            hybrid_v1,
+            &format!("magnet:?xt=urn:btih:{hybrid_v1}"),
+        );
+        history
+            .record(
+                &torrent_hist,
+                &NewDownload {
+                    preset: String::new(),
+                    file_path: dir.path().join("iso.bin").display().to_string(),
+                    files: Vec::new(),
+                    file_size: Some(500),
+                    format: None,
+                    downloaded_at: 20,
+                    kind: DownloadKind::File,
+                    share_paths: Vec::new(),
+                },
+            )
+            .unwrap();
+
+        // Direct CDN file in History with an old query token.
+        let direct_hist = VideoInfo {
+            files: Some(FileContents {
+                count: 1,
+                bytes: 10,
+            }),
+            direct: Some(DirectDetails {
+                from_browser: false,
+                page: None,
+                size_unknown: false,
+            }),
+            ..sample_video(
+                "example.com",
+                "abc123",
+                "https://cdn.example.com/release/archive.7z?token=old",
+            )
+        };
+        history
+            .record(
+                &direct_hist,
+                &NewDownload {
+                    preset: String::new(),
+                    file_path: dir.path().join("archive.7z").display().to_string(),
+                    files: Vec::new(),
+                    file_size: Some(10),
+                    format: None,
+                    downloaded_at: 30,
+                    kind: DownloadKind::File,
+                    share_paths: Vec::new(),
+                },
+            )
+            .unwrap();
+
+        let pending = vec![
+            // Same YouTube ID already in History: History must win as Downloaded.
+            PendingLink {
+                id: 1,
+                link: "https://youtu.be/dQw4w9WgXcQ".to_owned(),
+                state: PendingState::Ready,
+                preview: Some(VideoPreview {
+                    video: yt.clone(),
+                    last_download: None,
+                    in_queue: false,
+                    missing_js_runtime: false,
+                }),
+                error: None,
+                preset_id: None,
+                folder: None,
+                rule_id: None,
+                start_when_read: false,
+                added_at: 1,
+                caught: false,
+                from_file: false,
+                from_page: false,
+                hold: None,
+                listing: None,
+                creator: None,
+                creator_picture: None,
+                saved_listing: None,
+            },
+            // Unread X link in Pending: Queued.
+            PendingLink {
+                id: 2,
+                link: "https://x.com/someone/status/999000111".to_owned(),
+                state: PendingState::Waiting,
+                preview: None,
+                error: None,
+                preset_id: None,
+                folder: None,
+                rule_id: None,
+                start_when_read: false,
+                added_at: 2,
+                caught: false,
+                from_file: false,
+                from_page: false,
+                hold: None,
+                listing: None,
+                creator: None,
+                creator_picture: None,
+                saved_listing: None,
+            },
+        ];
+
+        let preset = built_in_presets().into_iter().next().unwrap();
+        let queue = vec![
+            QueueItem {
+                id: 1,
+                video: sample_video("pixiv", "778899", "https://www.pixiv.net/artworks/778899"),
+                preset: Some(preset.clone()),
+                folder: "out".to_owned(),
+                folder_chosen: false,
+                rule_id: None,
+                folder_from: Some(FolderFrom::DownloadFolder),
+                source: None,
+                file_name: None,
+                state: QueueState::Running,
+                overwrite: false,
+                added_at: 1,
+                result: None,
+                error: None,
+                progress: None,
+                hold: None,
+                recovery: Default::default(),
+                caught_links: Vec::new(),
+                unpack_files: None,
+                password: None,
+                archive_password: None,
+                direct: Some(DirectFile {
+                    download_url: "https://files.example.org/pack.zip?sig=one".to_owned(),
+                    file_name: "pack.zip".to_owned(),
+                    expected_size: None,
+                    browser: None,
+                    store_id: None,
+                }),
+                previous_download: None,
+            },
+            // Done queue item must NOT be marked Queued if not in History.
+            QueueItem {
+                id: 2,
+                video: sample_video("pixiv", "111222", "https://www.pixiv.net/artworks/111222"),
+                preset: Some(preset),
+                folder: "out".to_owned(),
+                folder_chosen: false,
+                rule_id: None,
+                folder_from: Some(FolderFrom::DownloadFolder),
+                source: None,
+                file_name: None,
+                state: QueueState::Done,
+                overwrite: false,
+                added_at: 2,
+                result: None,
+                error: None,
+                progress: None,
+                hold: None,
+                recovery: Default::default(),
+                caught_links: Vec::new(),
+                unpack_files: None,
+                password: None,
+                archive_password: None,
+                direct: None,
+                previous_download: None,
+            },
+        ];
+
+        let active_hash = "0f3cba1e5e2f7a3ed6b8a2f1b0f4c9d6e5a4b3c2";
+        let torrents = vec![
+            // Finished hybrid torrent matching History v1 hash (lets v2 magnet match too).
+            Torrent {
+                v1_hash: Some(hybrid_v1.to_owned()),
+                v2_hash: Some(hybrid_v2.to_owned()),
+                info_hash: Some(hybrid_v1.to_owned()),
+                ..sample_torrent(1, TorrentState::Seeding)
+            },
+            // Active downloading torrent.
+            Torrent {
+                v1_hash: Some(active_hash.to_owned()),
+                info_hash: Some(active_hash.to_owned()),
+                link: Some(format!("magnet:?xt=urn:btih:{active_hash}")),
+                ..sample_torrent(2, TorrentState::Downloading)
+            },
+        ];
+
+        let query = vec![
+            "https://youtu.be/dQw4w9WgXcQ".to_owned(),
+            "https://www.youtube.com/watch?v=OTHERVIDEO1".to_owned(),
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg?sqp=2".to_owned(),
+            "https://cdn.example.com/release/archive.7z?token=new".to_owned(),
+            "https://example.com/download.php?file=unmatched.zip".to_owned(),
+            "https://twitter.com/anyone/status/999000111".to_owned(),
+            "https://www.pixiv.net/en/artworks/778899".to_owned(),
+            "https://www.pixiv.net/en/artworks/111222".to_owned(),
+            "https://files.example.org/pack.zip?sig=two".to_owned(),
+            format!("magnet:?xt=urn:btmh:1220{hybrid_v2}"),
+            // Base32 form of `0f3cba1e5e2f7a3ed6b8a2f1b0f4c9d6e5a4b3c2`
+            "magnet:?xt=urn:btih:B46LUHS6F55D5VVYULY3B5GJ23S2JM6C".to_owned(),
+        ];
+
+        let statuses =
+            resolve_url_statuses_with_snapshots(&query, &history, &pending, &queue, &torrents);
+        assert_eq!(
+            statuses.get("https://youtu.be/dQw4w9WgXcQ"),
+            Some(&UrlStatus::Downloaded)
+        );
+        assert_eq!(
+            statuses.get("https://www.youtube.com/watch?v=OTHERVIDEO1"),
+            None
+        );
+        assert_eq!(
+            statuses.get("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg?sqp=2"),
+            Some(&UrlStatus::Downloaded)
+        );
+        assert_eq!(
+            statuses.get("https://cdn.example.com/release/archive.7z?token=new"),
+            Some(&UrlStatus::Downloaded)
+        );
+        assert_eq!(
+            statuses.get("https://example.com/download.php?file=unmatched.zip"),
+            None
+        );
+        assert_eq!(
+            statuses.get("https://twitter.com/anyone/status/999000111"),
+            Some(&UrlStatus::Queued)
+        );
+        assert_eq!(
+            statuses.get("https://www.pixiv.net/en/artworks/778899"),
+            Some(&UrlStatus::Queued)
+        );
+        assert_eq!(
+            statuses.get("https://www.pixiv.net/en/artworks/111222"),
+            None
+        );
+        assert_eq!(
+            statuses.get("https://files.example.org/pack.zip?sig=two"),
+            Some(&UrlStatus::Queued)
+        );
+        assert_eq!(
+            statuses.get(&format!("magnet:?xt=urn:btmh:1220{hybrid_v2}")),
+            Some(&UrlStatus::Downloaded)
+        );
+        assert_eq!(
+            statuses.get("magnet:?xt=urn:btih:B46LUHS6F55D5VVYULY3B5GJ23S2JM6C"),
+            Some(&UrlStatus::Queued)
+        );
+    }
+}

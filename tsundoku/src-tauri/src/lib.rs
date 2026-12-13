@@ -336,6 +336,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         browser_folder,
         Arc::clone(&settings),
         Arc::clone(&queue),
+        Arc::clone(&pending),
         Arc::clone(&torrents),
         Arc::clone(&history),
     );

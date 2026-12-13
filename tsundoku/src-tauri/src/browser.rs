@@ -2,19 +2,22 @@
 //! registers itself as the browser's helper and listens on its pipe; started by a browser as that helper, the exe only
 //! passes messages on (`helper_mode`), before anything of Tauri runs.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tsundoku_core::browser::{
     Bridge, BridgeListener, BrowserStatus, HelperRegistration, Offer, SeenDownload,
-    SentLinkOutcome, ShippedExtension, TakeSink, extension, host_name,
+    SentLinkOutcome, ShippedExtension, TakeSink, UrlStatus, extension, host_name,
+    resolve_url_statuses,
 };
 use tsundoku_core::downloads::{
     AdoptedDirect, BrowserCookies, DownloadQueue, TakenDirect, video_for_direct,
 };
 use tsundoku_core::history::{History, PastDownload};
 use tsundoku_core::metadata::{DirectDetails, VideoInfo};
+use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::rules::{self, RuleSubject, TakeBrowserRule};
 use tsundoku_core::settings::{BrowserSettings, SettingsStore};
 use tsundoku_core::torrents::{self, Torrents};
@@ -89,6 +92,7 @@ impl BridgeListener for EventListener {
 
 struct QueueTakeSink {
     queue: Weak<DownloadQueue>,
+    pending: Weak<PendingLinks>,
     torrents: Weak<Torrents>,
     history: Weak<History>,
     settings: Arc<SettingsStore>,
@@ -262,6 +266,22 @@ impl TakeSink for QueueTakeSink {
         crate::background::send_from_extension(&self.app, url)
     }
 
+    fn check_urls(&self, urls: &[String]) -> HashMap<String, UrlStatus> {
+        let Some(history) = self.history.upgrade() else {
+            return HashMap::new();
+        };
+        let pending = self.pending.upgrade();
+        let queue = self.queue.upgrade();
+        let torrents = self.torrents.upgrade();
+        resolve_url_statuses(
+            urls,
+            &history,
+            pending.as_deref(),
+            queue.as_deref(),
+            torrents.as_deref(),
+        )
+    }
+
     fn browser_connected(&self) {
         if let Some(queue) = self.queue.upgrade() {
             queue.browser_connected();
@@ -277,6 +297,7 @@ pub fn start(
     folder: PathBuf,
     settings: Arc<SettingsStore>,
     queue: Arc<DownloadQueue>,
+    pending: Arc<PendingLinks>,
     torrents: Arc<Torrents>,
     history: Arc<History>,
 ) {
@@ -294,6 +315,7 @@ pub fn start(
         Arc::new(EventListener { app: app.clone() }),
         Arc::new(QueueTakeSink {
             queue: Arc::downgrade(&queue),
+            pending: Arc::downgrade(&pending),
             torrents: Arc::downgrade(&torrents),
             history: Arc::downgrade(&history),
             settings: Arc::clone(&settings),

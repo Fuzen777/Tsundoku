@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Tsundoku",
-  "version": "0.4.0",
-  "description": "Shows Tsundoku the browser's downloads, torrents, and magnets, and hands them over when Take Browser Downloads is on in Tsundoku.",
+  "version": "0.5.0",
+  "description": "Shows Tsundoku the browser's downloads, torrents, and magnets, hands them over when Take Browser Downloads is on, and optionally restyles links already in Tsundoku.",
   "browser_specific_settings": {
     "gecko": {
       "id": "tsundoku@fuzen777",
@@ -40,5 +40,9 @@
     "default_title": "Tsundoku",
     "default_icon": "icon.svg",
     "default_popup": "popup.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
   }
 }

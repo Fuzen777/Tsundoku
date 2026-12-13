@@ -1255,6 +1255,107 @@ impl History {
             }
         })
     }
+
+    /// Queries the history in batch for downloaded `(site, video_id)` pairs and candidate page/thumbnail URLs
+    /// matching the given hosts (or every downloaded video when `full_url_scan` is set).
+    pub fn match_urls(
+        &self,
+        site_ids: &[(String, String)],
+        bare_hosts: &[String],
+        full_url_scan: bool,
+    ) -> Result<HistoryUrlMatches, HistoryError> {
+        use std::collections::BTreeMap;
+
+        let connection = self.database.lock();
+        let mut matched_site_ids = HashSet::new();
+        let mut by_site: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (site, video_id) in site_ids {
+            if !site.is_empty() && !video_id.is_empty() {
+                by_site
+                    .entry(site.as_str())
+                    .or_default()
+                    .push(video_id.as_str());
+            }
+        }
+        for (site, mut ids) in by_site {
+            ids.sort_unstable();
+            ids.dedup();
+            for chunk in ids.chunks(400) {
+                let placeholders: Vec<String> =
+                    (0..chunk.len()).map(|i| format!("?{}", i + 2)).collect();
+                let sql = format!(
+                    "SELECT v.video_id FROM videos v
+                    WHERE v.site = ?1 AND v.video_id IN ({})
+                      AND EXISTS (SELECT 1 FROM downloads d WHERE d.video = v.id)",
+                    placeholders.join(", ")
+                );
+                let mut params_vec: Vec<Value> = Vec::with_capacity(chunk.len() + 1);
+                params_vec.push(Value::Text(site.to_owned()));
+                for id in chunk {
+                    params_vec.push(Value::Text((*id).to_owned()));
+                }
+                let mut statement = connection.prepare(&sql)?;
+                let rows = statement
+                    .query_map(params_from_iter(&params_vec), |row| row.get::<_, String>(0))?;
+                for row in rows {
+                    matched_site_ids.insert((site.to_owned(), row?));
+                }
+            }
+        }
+
+        let mut urls = Vec::new();
+        if full_url_scan {
+            let mut statement = connection.prepare(
+                "SELECT v.url, v.thumbnail_url FROM videos v
+                WHERE EXISTS (SELECT 1 FROM downloads d WHERE d.video = v.id)",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })?;
+            for row in rows {
+                urls.push(row?);
+            }
+        } else if !bare_hosts.is_empty() {
+            let mut conditions = Vec::new();
+            let mut values = Vec::new();
+            for host in bare_hosts {
+                if host.is_empty() {
+                    continue;
+                }
+                values.push(Value::Text(format!("%{}%", escape_like(host))));
+                let index = values.len();
+                conditions.push(format!(
+                    "(v.url LIKE ?{index} ESCAPE '\\' OR v.thumbnail_url LIKE ?{index} ESCAPE '\\')"
+                ));
+            }
+            if !conditions.is_empty() {
+                let sql = format!(
+                    "SELECT v.url, v.thumbnail_url FROM videos v
+                    WHERE ({}) AND EXISTS (SELECT 1 FROM downloads d WHERE d.video = v.id)",
+                    conditions.join(" OR ")
+                );
+                let mut statement = connection.prepare(&sql)?;
+                let rows = statement.query_map(params_from_iter(&values), |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })?;
+                for row in rows {
+                    urls.push(row?);
+                }
+            }
+        }
+
+        Ok(HistoryUrlMatches {
+            site_ids: matched_site_ids,
+            urls,
+        })
+    }
+}
+
+/// Matched History records returned by [`History::match_urls`].
+#[derive(Debug, Default)]
+pub struct HistoryUrlMatches {
+    pub site_ids: HashSet<(String, String)>,
+    pub urls: Vec<(String, Option<String>)>,
 }
 
 fn video_from_row(row: &Row) -> rusqlite::Result<VideoInfo> {

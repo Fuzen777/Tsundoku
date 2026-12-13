@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tsundoku — Page Restyling Options</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font: 13.5px/1.45 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+      }
+      body {
+        margin: 0;
+        padding: 28px 24px 48px;
+        background: light-dark(#f5f5f7, #19191c);
+        color: light-dark(#1b1b1f, #f2f2f4);
+      }
+      main {
+        max-width: 680px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      header h1 {
+        margin: 0 0 4px;
+        font-size: 20px;
+        font-weight: 600;
+      }
+      header p {
+        margin: 0;
+        opacity: 0.72;
+      }
+      section {
+        background: light-dark(#ffffff, #242428);
+        border: 1px solid light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
+        border-radius: 10px;
+        padding: 16px 18px;
+      }
+      h2 {
+        margin: 0 0 10px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0 0 8px;
+      }
+      label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      small {
+        display: block;
+        margin: 4px 0 0 24px;
+        opacity: 0.72;
+      }
+      .presets {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      .preset-option {
+        display: block;
+      }
+      .preview-card {
+        margin-top: 12px;
+        padding: 12px;
+        border-radius: 8px;
+        border: 1px solid light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.1));
+        background: light-dark(#fafafa, #1d1d21);
+      }
+      .preview-label {
+        font-size: 11.5px;
+        font-weight: 600;
+        opacity: 0.65;
+        margin-bottom: 10px;
+      }
+      .preview-media-row {
+        display: flex;
+        gap: 12px;
+        margin-bottom: 12px;
+      }
+      .preview-thumb {
+        width: 148px;
+        height: 84px;
+        border-radius: 6px;
+        overflow: hidden;
+        text-decoration: none;
+        display: inline-block;
+        background: light-dark(#e3e5ea, #2f3138);
+      }
+      .preview-thumb img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .preview-links-row {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .preview-links-row a {
+        width: fit-content;
+        color: light-dark(#0e639c, #6eb7ff);
+        text-decoration: underline;
+      }
+      textarea {
+        width: 100%;
+        min-height: 140px;
+        padding: 10px 12px;
+        box-sizing: border-box;
+        border-radius: 6px;
+        border: 1px solid light-dark(rgba(0, 0, 0, 0.18), rgba(255, 255, 255, 0.18));
+        background: light-dark(#fafafa, #18181b);
+        color: inherit;
+        font: 12.5px/1.45 Consolas, 'Cascadia Mono', monospace;
+        resize: vertical;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      input[type='text'] {
+        flex: 1;
+        padding: 6px 10px;
+        border-radius: 6px;
+        border: 1px solid light-dark(rgba(0, 0, 0, 0.18), rgba(255, 255, 255, 0.18));
+        background: light-dark(#fafafa, #18181b);
+        color: inherit;
+        font: inherit;
+      }
+      button {
+        padding: 6px 12px;
+        font: inherit;
+        font-weight: 500;
+        border-radius: 6px;
+        border: 1px solid light-dark(rgba(0, 0, 0, 0.2), rgba(255, 255, 255, 0.2));
+        background: light-dark(#f0f0f3, #303036);
+        color: inherit;
+        cursor: pointer;
+      }
+      button.primary {
+        background: #165e83;
+        border-color: #165e83;
+        color: #ffffff;
+      }
+      ul {
+        margin: 10px 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 6px 0;
+        border-top: 1px solid light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.08));
+      }
+      .hint {
+        opacity: 0.72;
+        font-size: 12.5px;
+      }
+      code {
+        font-family: Consolas, 'Cascadia Mono', monospace;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Page Restyling Options</h1>
+        <p>Configure how Tsundoku highlights links and images that are already downloaded or queued.</p>
+      </header>
+
+      <section>
+        <h2>Page Restyling</h2>
+        <label>
+          <input id="restyle-enabled" type="checkbox" />
+          Restyle Downloaded Links &amp; Images
+        </label>
+        <small>
+          Off by default. When enabled, pages are checked while Tsundoku is running. Private windows are never scanned,
+          and browsing never launches Tsundoku when closed.
+        </small>
+      </section>
+
+      <section>
+        <h2>Style Preset</h2>
+        <form id="preset-form" class="presets">
+          <div class="preset-option">
+            <label><input type="radio" name="preset" value="dimmed-badge" /> Dimmed + Badge</label>
+            <small>Dims downloaded and queued thumbnails and links (recovers on hover) and adds a corner badge.</small>
+          </div>
+          <div class="preset-option">
+            <label><input type="radio" name="preset" value="outline-badge" /> Outline + Badge</label>
+            <small>Keeps thumbnail brightness intact with a colored outline and badge.</small>
+          </div>
+          <div class="preset-option">
+            <label><input type="radio" name="preset" value="badge-only" /> Badge Only</label>
+            <small>Adds only a minimal corner or inline status badge.</small>
+          </div>
+        </form>
+
+        <div class="preview-card">
+          <div class="preview-label">Preview</div>
+          <div class="preview-media-row">
+            <a
+              class="preview-thumb"
+              href="#preview-downloaded"
+              data-tsundoku-status="downloaded"
+              data-tsundoku-kind="media"
+              data-tsundoku-pos="1"
+              title="Downloaded in Tsundoku"
+            >
+              <img id="preview-downloaded-img" alt="Downloaded sample thumbnail" />
+            </a>
+            <a
+              class="preview-thumb"
+              href="#preview-queued"
+              data-tsundoku-status="queued"
+              data-tsundoku-kind="media"
+              data-tsundoku-pos="1"
+              title="In Tsundoku"
+            >
+              <img id="preview-queued-img" alt="Queued sample thumbnail" />
+            </a>
+          </div>
+          <div class="preview-links-row">
+            <a
+              href="#preview-link-downloaded"
+              data-tsundoku-status="downloaded"
+              data-tsundoku-kind="link"
+              title="Downloaded in Tsundoku"
+            >
+              Sample Downloaded Video Link
+            </a>
+            <a
+              href="#preview-link-queued"
+              data-tsundoku-status="queued"
+              data-tsundoku-kind="link"
+              title="In Tsundoku"
+            >
+              Sample Queued Post Link
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Custom CSS</h2>
+        <p class="hint">
+          Optional rules appended after the preset. Target <code>[data-tsundoku-status="downloaded"]</code> or
+          <code>[data-tsundoku-status="queued"]</code>.
+        </p>
+        <textarea
+          id="custom-css"
+          placeholder='/* Example:&#10;a[data-tsundoku-status="downloaded"] { opacity: 0.35 !important; }&#10;[data-tsundoku-status="queued"] { outline: 2px dashed #165e83 !important; }&#10;*/'
+        ></textarea>
+        <div class="row">
+          <button id="save-css" class="primary" type="button">Save Custom CSS</button>
+          <button id="reset-css" type="button">Reset</button>
+          <span id="css-status" class="hint" hidden></span>
+        </div>
+      </section>
+
+      <section>
+        <h2>Paused Sites</h2>
+        <p class="hint">Sites paused here will not be scanned or restyled even when Page Restyling is on.</p>
+        <div class="row">
+          <input id="pause-site-input" type="text" placeholder="example.com" />
+          <button id="add-paused-site" type="button">Pause Site</button>
+        </div>
+        <ul id="paused-sites-list"></ul>
+      </section>
+    </main>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

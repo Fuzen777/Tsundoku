@@ -11,7 +11,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 /// The extension's files, as the browser reads them.
-const FILES: [(&str, &str); 8] = [
+const FILES: [(&str, &str); 11] = [
     (
         "manifest.json",
         include_str!("../../../browser-extension/manifest.json"),
@@ -29,6 +29,14 @@ const FILES: [(&str, &str); 8] = [
         include_str!("../../../browser-extension/handover.js"),
     ),
     (
+        "options.html",
+        include_str!("../../../browser-extension/options.html"),
+    ),
+    (
+        "options.js",
+        include_str!("../../../browser-extension/options.js"),
+    ),
+    (
         "page.js",
         include_str!("../../../browser-extension/page.js"),
     ),
@@ -39,6 +47,10 @@ const FILES: [(&str, &str); 8] = [
     (
         "popup.js",
         include_str!("../../../browser-extension/popup.js"),
+    ),
+    (
+        "restyle.js",
+        include_str!("../../../browser-extension/restyle.js"),
     ),
     (
         "icon.svg",
@@ -136,7 +148,7 @@ mod tests {
             .map(|name| name.unwrap().into_owned())
             .collect();
         names.sort_unstable();
-        assert_eq!(version(), "0.4.0");
+        assert_eq!(version(), "0.5.0");
         assert_eq!(
             names,
             [
@@ -145,13 +157,21 @@ mod tests {
                 "handover.js",
                 "icon.svg",
                 "manifest.json",
+                "options.html",
+                "options.js",
                 "page.js",
                 "popup.html",
-                "popup.js"
+                "popup.js",
+                "restyle.js"
             ]
         );
         assert!(read_back(&packed, "handover.js").contains(HOST_LINE));
-        assert!(!read_back(&packed, "page.js").contains("innerHTML"));
+        for script in ["page.js", "popup.js", "options.js", "restyle.js"] {
+            assert!(
+                !read_back(&packed, script).contains("innerHTML"),
+                "{script}"
+            );
+        }
 
         let test_copy = pack("io.github.fuzen777.tsundoku.browsertest").unwrap();
         let handover = read_back(&test_copy, "handover.js");

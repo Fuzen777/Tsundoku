@@ -1,6 +1,16 @@
-// The popup: whether Tsundoku answers, On/Off for this browser, Take / Rules / Look status, Send This Page, and latest verdicts.
+// The popup: whether Tsundoku answers, On/Off for this browser, Take / Rules / Look status, Send This Page, Page Restyling, and latest verdicts.
+
+import {
+  RESTYLE_STORAGE_KEYS,
+  isHostPaused,
+  normalizeHost,
+  normalizeRestyleSettings,
+  togglePausedSite,
+} from './restyle.js'
 
 const SHOWN = 12
+let currentHost = ''
+let currentPausedSites = []
 
 /** Whether version `left` is older than `right` ("0.1.0" and "0.2.0"). */
 function older(left, right) {
@@ -75,6 +85,12 @@ function show(state) {
   const confirmToggle = document.getElementById('confirm-in-page')
   if (confirmToggle) confirmToggle.checked = state.confirmInPage !== false
 
+  if (typeof state.currentHost === 'string') currentHost = normalizeHost(state.currentHost)
+  showRestyleControls({
+    enabled: state.restyleEnabled === true,
+    pausedSites: Array.isArray(state.restylePausedSites) ? state.restylePausedSites : currentPausedSites,
+  })
+
   const latest = document.getElementById('latest')
   latest.replaceChildren()
   const lines = state.records.map(sentence).filter(Boolean).slice(-SHOWN).reverse()
@@ -109,6 +125,54 @@ document.getElementById('send-page').addEventListener('click', async () => {
   const refreshed = await browser.runtime.sendMessage({ type: 'state' }).catch(() => null)
   if (refreshed) show(refreshed)
 })
+
+function showRestyleControls({ enabled, pausedSites }) {
+  currentPausedSites = Array.isArray(pausedSites) ? pausedSites : []
+  const restyleToggle = document.getElementById('restyle-enabled')
+  if (restyleToggle) restyleToggle.checked = enabled === true
+  const siteRow = document.getElementById('restyle-site-row')
+  const pauseToggle = document.getElementById('restyle-pause-site')
+  const hostLabel = document.getElementById('restyle-site-host')
+  if (siteRow && pauseToggle && hostLabel) {
+    if (currentHost) {
+      siteRow.hidden = false
+      hostLabel.textContent = currentHost
+      pauseToggle.checked = isHostPaused(currentHost, currentPausedSites)
+    } else {
+      siteRow.hidden = true
+    }
+  }
+}
+
+async function refreshRestyleFromStorage() {
+  const stored = await browser.storage.local.get(RESTYLE_STORAGE_KEYS).catch(() => ({}))
+  const normalized = normalizeRestyleSettings(stored)
+  showRestyleControls({ enabled: normalized.enabled, pausedSites: normalized.pausedSites })
+}
+
+document.getElementById('restyle-enabled')?.addEventListener('change', (event) => {
+  void browser.storage.local.set({ restyleEnabled: event.target.checked })
+})
+
+document.getElementById('restyle-pause-site')?.addEventListener('change', (event) => {
+  if (!currentHost) return
+  const next = togglePausedSite(currentPausedSites, currentHost, event.target.checked)
+  currentPausedSites = next
+  void browser.storage.local.set({ restylePausedSites: next })
+})
+
+document.getElementById('restyle-options')?.addEventListener('click', () => {
+  void browser.runtime.openOptionsPage().catch(() => null)
+})
+
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return
+  if (RESTYLE_STORAGE_KEYS.some((key) => key in changes)) {
+    void refreshRestyleFromStorage()
+  }
+})
+
+void refreshRestyleFromStorage()
 
 browser.runtime.sendMessage({ type: 'state' }).then(show, (error) => {
   document.getElementById('app').textContent = `The extension's background page doesn't answer: ${error.message}`

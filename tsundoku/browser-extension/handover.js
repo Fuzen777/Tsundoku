@@ -9,6 +9,15 @@
 // manual Save As folders, POST forms, and private windows.
 
 import { BADGE_COLORS, downloadToast, magnetToast, sendLinkToast } from './confirmations.js'
+import {
+  CHECK_CHUNK_SIZE,
+  RESTYLE_STORAGE_KEYS,
+  buildPresetCss,
+  isHostPaused,
+  normalizeHost,
+  normalizeRestyleSettings,
+  shouldScanUrl,
+} from './restyle.js'
 
 /** The helper's name: the app's identifier (Tsundoku writes the one of the copy that packs this file in its place). */
 export const HOST = 'io.github.fuzen777.tsundoku'
@@ -56,6 +65,10 @@ let port = null
 /** Tsundoku's greeting: its version, the shipped extension version, and whether Take is enabled. */
 let app = null
 let appError = null
+/** Whether the active native connection was opened only as a non-launching probe (`checkUrls`). */
+let portNoLaunch = false
+let lastNoLaunchMissAt = 0
+const NO_APP_COOLDOWN_MS = 10_000
 /** The greeting under way with the helper just started. */
 let greeting = null
 let nextId = 1
@@ -293,6 +306,18 @@ async function resolveToastTab(preferredTabId, preferActive = false) {
   return null
 }
 
+async function broadcastUrlStatuses(preferredTabId, statuses, afterClose) {
+  if (!statuses || Object.keys(statuses).length === 0) return
+  const preferActive = afterClose ? Boolean(await afterClose) : false
+  const tab = await resolveToastTab(preferredTabId, preferActive)
+  if (!tab || typeof tab.id !== 'number') return
+  try {
+    await browser.tabs.sendMessage(tab.id, { type: 'tsundokuUrlStatus', statuses })
+  } catch {
+    // Restricted or unloaded page.
+  }
+}
+
 async function notifyConfirmation(preferredTabId, toast, options = {}) {
   if (!toast || !(await shouldConfirmInPage())) return
   const preferActive = options.afterClose ? Boolean(await options.afterClose) : false
@@ -313,7 +338,7 @@ async function sendLink(address, page) {
   if (!/^(https?|magnet):/i.test(address)) {
     return { ok: false, error: "This page can't be sent to Tsundoku." }
   }
-  const reply = await ask('sendLink', { url: address, page: page ?? null }, 10_000)
+      const reply = await ask('sendLink', { url: address, page: page ?? null }, 10_000)
   const outcome = reply?.outcome ?? null
   if (outcome === 'torrents' || outcome === 'pending') {
     const name = /^magnet:/i.test(address) ? magnetDisplayName(address) : lastPart(address)
@@ -328,6 +353,17 @@ async function sendLink(address, page) {
     ok: Boolean(reply && !reply.error),
     outcome,
     error,
+  }
+}
+
+async function pushSentUrlRestyle(tabId, address, reply) {
+  if (!reply?.ok || !address) return
+  if (reply.outcome === 'torrents' || reply.outcome === 'pending') {
+    await broadcastUrlStatuses(tabId, { [address]: 'queued' })
+  } else if (reply.outcome === 'alreadyHere') {
+    const checked = await checkUrlsQuietly([address])
+    const status = checked.statuses[address] ?? 'queued'
+    await broadcastUrlStatuses(tabId, { [address]: status })
   }
 }
 
@@ -369,9 +405,10 @@ browser.contextMenus?.onClicked.addListener((info, tab) => {
         : info.pageUrl || tab?.url
   if (!target || !/^(https?|magnet):/i.test(target)) return
   const name = /^magnet:/i.test(target) ? magnetDisplayName(target) : lastPart(target)
-  void sendLink(target, info.pageUrl || tab?.url || null).then((reply) =>
-    notifyConfirmation(tab?.id ?? -1, sendLinkToast({ name, ...reply })),
-  )
+  void sendLink(target, info.pageUrl || tab?.url || null).then((reply) => {
+    void pushSentUrlRestyle(tab?.id ?? -1, target, reply)
+    return notifyConfirmation(tab?.id ?? -1, sendLinkToast({ name, ...reply }))
+  })
 })
 
 function trim(map, most) {
@@ -380,16 +417,18 @@ function trim(map, most) {
 
 // Tsundoku ------------------------------------------------------------------------------------------------------------
 
-function connect() {
+function connect({ launch = true } = {}) {
   if (port) return port
   const opened = browser.runtime.connectNative(HOST)
   port = opened
+  portNoLaunch = !launch
   opened.onMessage.addListener((message) => fromApp(opened, message))
   opened.onDisconnect.addListener(() => {
     const error = opened.error?.message ?? null
     if (port === opened) {
       port = null
       app = null
+      portNoLaunch = false
     }
     if (error) appError = error
     for (const [id, entry] of waiting) {
@@ -398,28 +437,35 @@ function connect() {
       entry.answer(null)
     }
   })
-  greeting = greet(opened)
+  greeting = greet(opened, { noLaunch: !launch })
   return opened
 }
 
 /** Says hello on the connection just opened, and only on it: a connection that failed is never opened again for it. */
-async function greet(opened) {
+async function greet(opened, { noLaunch = false } = {}) {
   const payload = {
     extension: browser.runtime.getManifest().version,
     browser: await browser.runtime.getBrowserInfo(),
     enabled: await isEnabled(),
     starts: await starts,
+    ...(noLaunch ? { noLaunch: true } : {}),
   }
   const answer = await askOn(opened, 'hello', payload, 15_000)
   if (answer && !answer.error) {
     app = answer
     appError = null
+    portNoLaunch = false
+    lastNoLaunchMissAt = 0
     take = answer.take === true
     hold = typeof answer.hold === 'boolean' ? answer.hold : take
     void browser.storage.local.set({ lastTake: take, lastHold: hold }).catch(() => null)
   } else if (answer?.error === 'noApp') {
-    appError = "Tsundoku isn't running and couldn't be started"
-  } else {
+    if (noLaunch) {
+      lastNoLaunchMissAt = Date.now()
+    } else {
+      appError = "Tsundoku isn't running and couldn't be started"
+    }
+  } else if (!noLaunch) {
     appError ??= "Tsundoku didn't answer"
   }
 }
@@ -427,8 +473,12 @@ async function greet(opened) {
 /** Tsundoku's greeting, starting the helper when it isn't running. Null when Tsundoku can't be reached. */
 async function reach() {
   if (app) return app
+  lastNoLaunchMissAt = 0
+  if (port && portNoLaunch) {
+    await greeting
+  }
   try {
-    connect()
+    connect({ launch: true })
   } catch (error) {
     appError = String(error?.message ?? error)
     return null
@@ -439,15 +489,42 @@ async function reach() {
 
 /** Asks Tsundoku something, starting the helper when it isn't running. Null when it's gone, can't be reached or didn't
  * answer in time. */
-function ask(type, payload = {}, ms = 10_000) {
+async function ask(type, payload = {}, ms = 10_000) {
+  lastNoLaunchMissAt = 0
+  if (port && !app && portNoLaunch) {
+    await greeting
+  }
   let opened
   try {
-    opened = connect()
+    opened = connect({ launch: true })
   } catch (error) {
     appError = String(error?.message ?? error)
     return Promise.resolve(null)
   }
   return askOn(opened, type, payload, ms)
+}
+
+/** Queries URL statuses over native messaging without ever launching Tsundoku when closed. */
+async function checkUrlsQuietly(urls) {
+  const filtered = urls.filter(shouldScanUrl).slice(0, CHECK_CHUNK_SIZE)
+  if (filtered.length === 0) return { statuses: {}, offline: false }
+  if (!port && Date.now() - lastNoLaunchMissAt < NO_APP_COOLDOWN_MS) {
+    return { statuses: {}, offline: true }
+  }
+  let opened
+  try {
+    opened = connect({ launch: false })
+  } catch {
+    lastNoLaunchMissAt = Date.now()
+    return { statuses: {}, offline: true }
+  }
+  const reply = await askOn(opened, 'checkUrls', { urls: filtered }, 5_000)
+  if (!reply || reply.error) {
+    if (reply?.error === 'noApp' || !reply) lastNoLaunchMissAt = Date.now()
+    return { statuses: {}, offline: true }
+  }
+  lastNoLaunchMissAt = 0
+  return { statuses: reply.statuses ?? {}, offline: false }
 }
 
 /** Asks on one connection. Null once it's closed or when no answer came in time. */
@@ -708,6 +785,14 @@ async function settleTake(offer, holdMs, cancelBrowsers, confirmContext = {}) {
       afterClose: confirmContext.afterClose,
     })
   }
+  if (cancelled || (browserFinished && verdict?.take === true && verdict?.match === true)) {
+    const status = duplicate ? 'downloaded' : 'queued'
+    const updates = {}
+    for (const candidateUrl of [offer.url, offer.firstUrl, offer.page]) {
+      if (shouldScanUrl(candidateUrl)) updates[candidateUrl] = status
+    }
+    void broadcastUrlStatuses(confirmContext.tabId ?? -1, updates, confirmContext.afterClose)
+  }
   return cancelled
 }
 
@@ -848,6 +933,9 @@ async function handleMagnet(magnetUrl, page, skipDuplicate = false, confirmConte
     void notifyConfirmation(confirmContext.tabId ?? -1, toast, {
       afterClose: confirmContext.afterClose,
     })
+  }
+  if (handled && shouldScanUrl(magnetUrl)) {
+    void broadcastUrlStatuses(confirmContext.tabId ?? -1, { [magnetUrl]: 'queued' }, confirmContext.afterClose)
   }
   return handled
 }
@@ -1063,8 +1151,32 @@ browser.runtime.onMessage.addListener((message, sender) => {
       if (!tab || tab.incognito || !/^https?:/i.test(tab.url ?? '')) {
         return { ok: false, error: "This page can't be sent to Tsundoku." }
       }
-      return sendLink(tab.url, tab.url)
+      const reply = await sendLink(tab.url, tab.url)
+      void pushSentUrlRestyle(tab.id ?? -1, tab.url, reply)
+      return reply
     })()
+  }
+  if (message?.type === 'restyleConfig') {
+    return (async () => {
+      const stored = await browser.storage.local.get(RESTYLE_STORAGE_KEYS)
+      const settings = normalizeRestyleSettings(stored)
+      const host = normalizeHost(message.host)
+      const paused = isHostPaused(host, settings.pausedSites)
+      return {
+        active: settings.enabled && !paused,
+        enabled: settings.enabled,
+        paused,
+        preset: settings.preset,
+        presetCss: buildPresetCss(settings.preset),
+        customCss: settings.customCss,
+      }
+    })()
+  }
+  if (message?.type === 'checkUrls') {
+    if (sender?.tab?.incognito) {
+      return Promise.resolve({ statuses: {}, offline: false })
+    }
+    return checkUrlsQuietly(Array.isArray(message.urls) ? message.urls : [])
   }
   if (message?.type !== 'state') return undefined
   return (async () => {
@@ -1073,14 +1185,20 @@ browser.runtime.onMessage.addListener((message, sender) => {
     const taking = await currentTake()
     const holding = await currentHold()
     const confirming = await shouldConfirmInPage()
+    const restyleStored = await browser.storage.local.get(RESTYLE_STORAGE_KEYS)
+    const restyleSettings = normalizeRestyleSettings(restyleStored)
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true }).catch(() => [])
     const canSendPage = Boolean(tab && !tab.incognito && /^https?:/i.test(tab.url ?? ''))
+    const currentHost = tab && !tab.incognito && /^https?:/i.test(tab.url ?? '') ? normalizeHost(tab.url) : ''
     return {
       enabled: on,
       take: taking,
       hold: holding,
       confirmInPage: confirming,
       canSendPage,
+      currentHost,
+      restyleEnabled: restyleSettings.enabled,
+      restylePausedSites: restyleSettings.pausedSites,
       app: reached,
       appError,
       version: browser.runtime.getManifest().version,

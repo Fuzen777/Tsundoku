@@ -44,19 +44,58 @@ pub fn run(identifier: &str, exe: &Path, start_args: &str) -> i32 {
             }
         }
     });
-    let Some(pipe) = reach_app(&pipe_name(identifier), exe, start_args) else {
-        answer_no_app(&from_browser);
-        return 0;
+    let name = pipe_name(identifier);
+    let mut first_message: Option<Vec<u8>> = None;
+    let pipe = match Pipe::connect(&name) {
+        Ok(pipe) => pipe,
+        Err(ConnectError::NoApp) => {
+            let Ok(first) = from_browser.recv() else {
+                return 0;
+            };
+            if !should_launch_for_first_message(&first) {
+                let mut output = io::stdout().lock();
+                let _ = reply_no_app_message(&mut output, &first);
+                drop(output);
+                answer_no_app(&from_browser);
+                return 0;
+            }
+            first_message = Some(first);
+            let Some(pipe) = reach_app(&name, exe, start_args) else {
+                if let Some(first) = first_message.as_deref() {
+                    let mut output = io::stdout().lock();
+                    let _ = reply_no_app_message(&mut output, first);
+                }
+                answer_no_app(&from_browser);
+                return 0;
+            };
+            pipe
+        }
+        Err(ConnectError::Other(_)) => {
+            let Some(pipe) = reach_app(&name, exe, start_args) else {
+                answer_no_app(&from_browser);
+                return 0;
+            };
+            pipe
+        }
     };
     let pipe = std::sync::Arc::new(pipe);
     // The helper's own word first: which browser started it, which the extension can't tell.
     let introduction = json!({ "type": "helper", "browser": browser_name() });
     if write_frame(&mut &*pipe, introduction.to_string().as_bytes()).is_err() {
+        if let Some(first) = first_message.as_deref() {
+            let mut output = io::stdout().lock();
+            let _ = reply_no_app_message(&mut output, first);
+        }
         answer_no_app(&from_browser);
         return 0;
     }
     let to_app = std::sync::Arc::clone(&pipe);
     thread::spawn(move || {
+        if let Some(message) = first_message
+            && write_frame(&mut &*to_app, &message).is_err()
+        {
+            std::process::exit(0);
+        }
         for message in from_browser {
             if write_frame(&mut &*to_app, &message).is_err() {
                 break;
@@ -72,6 +111,18 @@ pub fn run(identifier: &str, exe: &Path, start_args: &str) -> i32 {
         }
     }
     0
+}
+
+/// Whether the helper should start Tsundoku in the background when no pipe is listening for `message`:
+/// quiet page-restyling probes (`noLaunch: true` or `checkUrls`) never launch Tsundoku on their own.
+fn should_launch_for_first_message(message: &[u8]) -> bool {
+    let Ok(parsed) = serde_json::from_slice::<Value>(message) else {
+        return true;
+    };
+    if parsed.get("noLaunch").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    parsed.get("type").and_then(Value::as_str) != Some("checkUrls")
 }
 
 /// The app's pipe, starting the app when nothing listens and waiting a few seconds for it.
@@ -96,18 +147,23 @@ fn reach_app(name: &str, exe: &Path, start_args: &str) -> Option<Pipe> {
     }
 }
 
+/// Replies `{ "replyTo": id, "error": "noApp" }` for a single message if it carried an `"id"`.
+fn reply_no_app_message(output: &mut impl io::Write, message: &[u8]) -> bool {
+    let Some(id) = serde_json::from_slice::<Value>(message)
+        .ok()
+        .and_then(|parsed| parsed.get("id").cloned())
+    else {
+        return true;
+    };
+    let answer = json!({ "replyTo": id, "error": "noApp" });
+    write_frame(output, answer.to_string().as_bytes()).is_ok()
+}
+
 /// Answers each question the browser asked so far with "noApp", so the extension knows at once.
 fn answer_no_app(from_browser: &Receiver<Vec<u8>>) {
     let mut output = io::stdout().lock();
     while let Ok(message) = from_browser.try_recv() {
-        let Some(id) = serde_json::from_slice::<Value>(&message)
-            .ok()
-            .and_then(|message| message.get("id").cloned())
-        else {
-            continue;
-        };
-        let answer = json!({ "replyTo": id, "error": "noApp" });
-        if write_frame(&mut output, answer.to_string().as_bytes()).is_err() {
+        if !reply_no_app_message(&mut output, &message) {
             return;
         }
     }
@@ -243,5 +299,22 @@ mod tests {
         assert_eq!(browser_named("FIREFOX.EXE"), "Firefox");
         assert_eq!(browser_named("librewolf.exe"), "LibreWolf");
         assert_eq!(browser_named("someother.exe"), "Someother");
+    }
+
+    #[test]
+    fn skips_launching_for_quiet_restyling_messages() {
+        assert!(!should_launch_for_first_message(
+            br#"{"id":"e1","type":"hello","noLaunch":true}"#
+        ));
+        assert!(!should_launch_for_first_message(
+            br#"{"id":"e2","type":"checkUrls","urls":["https://example.com"]}"#
+        ));
+        assert!(should_launch_for_first_message(
+            br#"{"id":"e3","type":"hello","enabled":true}"#
+        ));
+        assert!(should_launch_for_first_message(
+            br#"{"id":"e4","type":"offer"}"#
+        ));
+        assert!(should_launch_for_first_message(b"not-json"));
     }
 }

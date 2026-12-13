@@ -182,6 +182,9 @@ pub trait TakeSink: Send + Sync {
         page: Option<&str>,
     ) -> Option<TakeBrowserRule>;
     fn send_browser_link(&self, url: &str) -> SentLinkOutcome;
+    fn check_urls(&self, _urls: &[String]) -> HashMap<String, super::UrlStatus> {
+        HashMap::new()
+    }
     fn browser_connected(&self);
 }
 
@@ -588,6 +591,25 @@ impl Bridge {
                 thread::spawn(move || {
                     let outcome = bridge.handle_send_link(&url);
                     reply(&connection, id, json!({ "outcome": outcome }));
+                });
+            }
+            "checkUrls" => {
+                let urls: Vec<String> = message
+                    .get("urls")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(|item| item.as_str().map(str::to_owned))
+                            .take(super::MAX_CHECK_URLS)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let bridge = Arc::clone(self);
+                let connection = Arc::clone(connection);
+                thread::spawn(move || {
+                    let statuses = bridge.sink.check_urls(&urls);
+                    reply(&connection, id, json!({ "statuses": statuses }));
                 });
             }
             _ => {
@@ -1403,6 +1425,7 @@ mod tests {
         magnet_rule: Mutex<Option<TakeBrowserRule>>,
         sent_links: Mutex<Vec<String>>,
         send_outcome: Mutex<Option<SentLinkOutcome>>,
+        url_statuses: Mutex<HashMap<String, super::super::UrlStatus>>,
         connected: AtomicUsize,
     }
 
@@ -1479,6 +1502,12 @@ mod tests {
                 .lock()
                 .unwrap()
                 .unwrap_or(SentLinkOutcome::Pending)
+        }
+        fn check_urls(&self, urls: &[String]) -> HashMap<String, super::super::UrlStatus> {
+            let map = self.url_statuses.lock().unwrap();
+            urls.iter()
+                .filter_map(|url| map.get(url).map(|status| (url.clone(), *status)))
+                .collect()
         }
         fn browser_connected(&self) {
             self.connected.fetch_add(1, Ordering::SeqCst);
@@ -1956,6 +1985,43 @@ mod tests {
                 reason: LeftReason::Bypassed
             }
         ));
+        // 6. checkUrls returns matching URL statuses from the sink.
+        sink.url_statuses.lock().unwrap().insert(
+            "https://example.com/done.zip".to_owned(),
+            super::super::UrlStatus::Downloaded,
+        );
+        sink.url_statuses.lock().unwrap().insert(
+            "https://example.com/queued.zip".to_owned(),
+            super::super::UrlStatus::Queued,
+        );
+        send(
+            &helper,
+            json!({
+                "id": "c1",
+                "type": "checkUrls",
+                "urls": [
+                    "https://example.com/done.zip",
+                    "https://example.com/queued.zip",
+                    "https://example.com/other.zip"
+                ]
+            }),
+        );
+        let checked = answer(&helper);
+        assert_eq!(checked["replyTo"], "c1");
+        assert_eq!(
+            checked["statuses"]["https://example.com/done.zip"],
+            "downloaded"
+        );
+        assert_eq!(
+            checked["statuses"]["https://example.com/queued.zip"],
+            "queued"
+        );
+        assert!(
+            checked["statuses"]
+                .get("https://example.com/other.zip")
+                .is_none()
+        );
+
         bridge.clear_seen();
         assert!(bridge.seen().is_empty());
         assert_eq!(heard.cleared.load(Ordering::SeqCst), 1);
