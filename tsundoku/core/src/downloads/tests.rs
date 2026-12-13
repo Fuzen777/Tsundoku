@@ -2384,6 +2384,7 @@ fn a_rule_picks_the_folder() {
                     join: crate::rules::ConditionJoin::All,
                 }],
                 folder: by_uploader.join("{uploader}").display().to_string(),
+                folder_overrides: Vec::new(),
                 file_name: String::new(),
                 missing_values: crate::rules::MissingValues::StandIn,
                 preset_id: None,

@@ -7,6 +7,10 @@ import type { PickedMismatch } from "./PickedMismatch";
  */
 export type Destination = { folder: string, source: DestinationSource, 
 /**
+ * When a rule's conditional `folder_overrides` branch decided the folder, which 1-based branch won (`1` = first).
+ */
+folderOverride?: number, 
+/**
  * When the rule picked for the download is a manual one its conditions don't match, which still applies: the UI
  * warns of it (Fuzen's answer to `manual-rule-not-matching` on Open Decisions).
  */

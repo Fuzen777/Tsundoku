@@ -231,6 +231,8 @@ export function describeRuleError(error: unknown): ErrorDescription {
   switch (error.kind) {
     case "emptyFolder":
       return { message: text.emptyFolder(error.rule) }
+    case "emptyOverrideFolder":
+      return { message: text.emptyOverrideFolder(error.rule) }
     case "noAction":
       return { message: text.noAction(error.rule) }
     case "circularPreset":

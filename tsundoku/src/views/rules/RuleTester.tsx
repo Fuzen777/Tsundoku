@@ -13,6 +13,7 @@ import { joinDetails } from "../../format"
 import { useAppActions } from "../../navigation"
 import {
   useDownloadDestination,
+  useFolderRules,
   usePresets,
   useRuleLabel,
   useRulePreset,
@@ -108,6 +109,7 @@ interface TrialOutcomeProps {
 function TrialOutcome({ video, ruleId, onChooseRule, onRevealRule }: TrialOutcomeProps) {
   const { navigate } = useAppActions()
   const { data: presets } = usePresets()
+  const { data: rules } = useFolderRules()
   const hasPreset = !video.post && !video.files
   const { data: rulePreset, isPending: pickingPreset } = useRulePreset(video, ruleId)
   const presetId = hasPreset ? (rulePreset?.presetId ?? presets?.defaultId ?? null) : null
@@ -118,6 +120,16 @@ function TrialOutcome({ video, ruleId, onChooseRule, onRevealRule }: TrialOutcom
   const { data: unpacking } = useRuleUnpacking(video, presetId, ready, ruleId)
   const ruleLabel = useRuleLabel()
   const presetName = presets?.presets.find((preset) => preset.id === presetId)?.name
+  const matchedRuleHasOverrides =
+    destination?.source.kind === "rule" && (rules?.[destination.source.number - 1]?.folderOverrides?.length ?? 0) > 0
+  const branchNote =
+    destination?.source.kind === "rule"
+      ? destination.folderOverride !== undefined
+        ? text.conditionalBranch(destination.folderOverride)
+        : matchedRuleHasOverrides
+          ? text.baseSaveIn
+          : null
+      : null
   const ruleLink = (rule: number) => (
     <button
       type="button"
@@ -142,12 +154,15 @@ function TrialOutcome({ video, ruleId, onChooseRule, onRevealRule }: TrialOutcom
       </div>
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 text-xs">
         <Row label={text.savesIn}>
-          <DestinationLine
-            destination={destination}
-            chosenRuleId={ruleId}
-            onChooseRule={onChooseRule}
-            className="min-h-4"
-          />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <DestinationLine
+              destination={destination}
+              chosenRuleId={ruleId}
+              onChooseRule={onChooseRule}
+              className="min-h-4"
+            />
+            {branchNote && <span className="shrink-0 text-fg-muted">· {branchNote}</span>}
+          </div>
         </Row>
         <Row label={text.startsAs}>
           {hasPreset ? (

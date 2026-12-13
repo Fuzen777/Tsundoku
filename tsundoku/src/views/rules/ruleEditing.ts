@@ -39,11 +39,11 @@ export function sameRule(first: FolderRule | null, second: FolderRule | null): b
 /** Why a save was refused, when it's only because the rule isn't finished yet: a condition still empty
  * (`emptyValue`), or nothing it does yet (`noAction`), as a rule just added. Saving as it's edited says so in the
  * editor's save status only; other mistakes (a pattern that isn't valid, a size that isn't a number) show in full. */
-export type UnfinishedReason = "emptyValue" | "noAction"
+export type UnfinishedReason = "emptyValue" | "emptyOverrideFolder" | "noAction"
 
 export function unfinishedReason(error: unknown): UnfinishedReason | null {
   const kind = typeof error === "object" && error !== null && "kind" in error ? error.kind : null
-  return kind === "emptyValue" || kind === "noAction" ? kind : null
+  return kind === "emptyValue" || kind === "emptyOverrideFolder" || kind === "noAction" ? kind : null
 }
 
 /** Whether a save was refused only because the rule isn't finished yet (`unfinishedReason`). */
@@ -60,6 +60,7 @@ export function tabOfRuleError(error: unknown): RuleEditorTab | null {
   const kind = typeof error === "object" && error !== null && "kind" in error ? error.kind : null
   switch (kind) {
     case "emptyFolder":
+    case "emptyOverrideFolder":
     case "emptyValue":
     case "fileName":
     case "invalidPattern":

@@ -749,7 +749,13 @@ export function resetFileTypes(): Promise<FileType[]> {
 /** Replaces every folder rule, and resolves to them as saved. Rejects with a RuleError for a rule without a folder
  * or with an empty condition. */
 export function saveFolderRules(rules: FolderRule[]): Promise<FolderRule[]> {
-  if (!isTauri()) return outsideTauri()
+  if (!isTauri()) {
+    try {
+      return Promise.resolve(standIns.saveFolderRules(rules))
+    } catch (caught) {
+      return Promise.reject(caught)
+    }
+  }
   return invoke<FolderRule[]>("save_folder_rules", { rules })
 }
 

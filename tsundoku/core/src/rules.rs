@@ -41,9 +41,20 @@ const SITE_PLACEHOLDER: &str = "site";
 /// The most characters a placeholder fills in, so a long title doesn't make a path longer than Windows takes.
 const LONGEST_PLACEHOLDER: usize = 80;
 
-/// When every condition matches a download, it goes in `folder`, starts with `preset_id`, downloads right away or not
-/// and has its archives unpacked as `unpack` says, each when set. A rule sets at least one; the catch-all only its
-/// folder.
+/// A conditional `Save In` destination branch on a `FolderRule`, evaluated bottom-up (last matching branch wins).
+/// Relative paths resolve inside the rule's base `folder` (or the download folder when base `folder` is empty);
+/// absolute paths override the base folder completely.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FolderOverride {
+    pub conditions: Vec<RuleCondition>,
+    pub folder: String,
+}
+
+/// When every condition matches a download, it goes in `folder` (unless a conditional `folder_overrides` branch
+/// matches), starts with `preset_id`, downloads right away or not and has its archives unpacked as `unpack` says,
+/// each when set. A rule sets at least one; the catch-all only its folder (and optional overrides).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -75,6 +86,10 @@ pub struct FolderRule {
     /// become the download's, and a folder that isn't a full path is inside the download folder. Empty rather than
     /// missing, so a version from before 0.1.35 still reads the rule.
     pub folder: String,
+    /// Conditional destination overrides evaluated bottom-up after the rule itself matches (last matching condition
+    /// wins); empty falls back to `folder` above. Missing in rules saved before 0.2.146 and omitted while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folder_overrides: Vec<FolderOverride>,
     /// How the files of matching posts, and a matching file host's link of one file, are named, as Settings → Posts
     /// of Images names posts' (`post_names`, with `{account}`, `{date}`, `{post}`, `{number}` and `{site}`), plus `{1}`
     /// to `{9}` from the rule's pattern; empty to leave it to the rules before it, then Settings or the file's own
@@ -397,6 +412,10 @@ pub struct TakeBrowserRule {
 pub struct Destination {
     pub folder: String,
     pub source: DestinationSource,
+    /// When a rule's conditional `folder_overrides` branch decided the folder, which 1-based branch won (`1` = first).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder_override: Option<u32>,
     /// When the rule picked for the download is a manual one its conditions don't match, which still applies: the UI
     /// warns of it (Fuzen's answer to `manual-rule-not-matching` on Open Decisions).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -436,6 +455,9 @@ pub enum RuleError {
     /// The catch-all without a folder. Rules are numbered from 1.
     #[error("rule {rule} has no folder")]
     EmptyFolder { rule: u32 },
+    /// A conditional Save In branch without a folder. Rules are numbered from 1.
+    #[error("a conditional folder of rule {rule} is empty")]
+    EmptyOverrideFolder { rule: u32 },
     /// A rule that picks neither a folder, a file name, a preset, whether to download right away, how to unpack nor
     /// whether torrents seed.
     #[error("rule {rule} does nothing")]
@@ -552,6 +574,7 @@ pub fn catch_all_rule() -> FolderRule {
         manual: false,
         conditions: Vec::new(),
         folder: format!("{{{SITE_PLACEHOLDER}}}"),
+        folder_overrides: Vec::new(),
         file_name: String::new(),
         missing_values: MissingValues::StandIn,
         preset_id: None,
@@ -588,6 +611,7 @@ pub fn small_browser_downloads_rule() -> FolderRule {
             },
         ],
         folder: String::new(),
+        folder_overrides: Vec::new(),
         file_name: String::new(),
         missing_values: MissingValues::StandIn,
         preset_id: None,
@@ -617,6 +641,7 @@ pub fn posts_folder_rule(folder: &str) -> FolderRule {
             .join(format!("{{{SITE_PLACEHOLDER}}}"))
             .display()
             .to_string(),
+        folder_overrides: Vec::new(),
         file_name: String::new(),
         missing_values: MissingValues::StandIn,
         preset_id: None,
@@ -783,7 +808,13 @@ pub fn names(rules: &[FolderRule], field: RuleField, video: &VideoInfo) -> bool 
     };
     rules
         .iter()
-        .flat_map(|rule| &rule.conditions)
+        .flat_map(|rule| {
+            rule.conditions.iter().chain(
+                rule.folder_overrides
+                    .iter()
+                    .flat_map(|branch| branch.conditions.iter()),
+            )
+        })
         .any(|condition| {
             condition.field == field
                 && matches!(
@@ -851,13 +882,134 @@ pub fn tracker_site(tracker: &str) -> Option<&str> {
     (!host.is_empty()).then_some(host)
 }
 
+fn conditions_match(
+    conditions: &[RuleCondition],
+    subject: &RuleSubject<'_>,
+    extra_links: &[&str],
+) -> bool {
+    let mut group_matched = true;
+    for (index, condition) in conditions.iter().enumerate() {
+        let starts_group = index == 0 || condition.join == ConditionJoin::All;
+        if starts_group {
+            if !group_matched {
+                return false;
+            }
+            group_matched = false;
+        }
+        group_matched = group_matched || condition.matches_with(subject, extra_links);
+    }
+    group_matched
+}
+
+fn conditions_captured(
+    conditions: &[RuleCondition],
+    subject: &RuleSubject<'_>,
+) -> Option<Vec<Option<String>>> {
+    conditions
+        .iter()
+        .filter_map(|condition| condition.captured(subject))
+        .find(|captured| captured.len() > 1)
+}
+
+fn conditions_matched_tag(
+    conditions: &[RuleCondition],
+    subject: &RuleSubject<'_>,
+) -> Option<Option<String>> {
+    let mut looking = conditions
+        .iter()
+        .filter(|condition| {
+            condition.field == RuleField::Tags
+                && matches!(
+                    condition.operator,
+                    RuleOperator::Is | RuleOperator::Contains | RuleOperator::Matches
+                )
+        })
+        .peekable();
+    looking.peek()?;
+    Some(looking.find_map(|condition| condition.found_tag(subject)))
+}
+
+fn has_preset_dependent_condition(conditions: &[RuleCondition]) -> bool {
+    conditions.iter().any(|condition| {
+        matches!(
+            condition.field,
+            RuleField::Kind | RuleField::Preset | RuleField::Size
+        )
+    })
+}
+
+fn split_legacy_kinds(old: Vec<RuleCondition>) -> Vec<RuleCondition> {
+    let mut conditions = Vec::with_capacity(old.len());
+    for (index, condition) in old.iter().enumerate() {
+        if condition.field != RuleField::Kind || !condition.takes_list() {
+            conditions.push(condition.clone());
+            continue;
+        }
+        let mut kinds: Vec<&str> = Vec::new();
+        let mut sources: Vec<&str> = Vec::new();
+        for value in condition.listed_values() {
+            match value.to_ascii_lowercase().as_str() {
+                "video" => kinds.push(file_types::VIDEOS),
+                "post" => sources.push(DownloadSource::Post.as_str()),
+                "file" => sources.push(DownloadSource::FileHost.as_str()),
+                "torrent" => sources.push(DownloadSource::Torrent.as_str()),
+                _ => kinds.push(value),
+            }
+        }
+        let with = |field: RuleField, values: &[&str], join: ConditionJoin| RuleCondition {
+            field,
+            value: values.join("\n"),
+            join,
+            ..condition.clone()
+        };
+        if sources.is_empty() {
+            conditions.push(with(RuleField::Kind, &kinds, condition.join));
+            continue;
+        }
+        if kinds.is_empty() {
+            conditions.push(with(RuleField::Source, &sources, condition.join));
+            continue;
+        }
+        let looks_for_none = matches!(
+            condition.operator,
+            RuleOperator::IsNot | RuleOperator::DoesNotContain
+        );
+        let alone_in_group = (index == 0 || condition.join == ConditionJoin::All)
+            && old
+                .get(index + 1)
+                .is_none_or(|next| next.join == ConditionJoin::All);
+        conditions.push(with(RuleField::Kind, &kinds, condition.join));
+        if !looks_for_none {
+            conditions.push(with(RuleField::Source, &sources, ConditionJoin::Any));
+        } else if alone_in_group {
+            conditions.push(with(RuleField::Source, &sources, ConditionJoin::All));
+        }
+    }
+    conditions
+}
+
+impl FolderOverride {
+    /// Whether this branch's conditions match `subject`. A branch without any conditions never matches.
+    pub fn matches(&self, subject: &RuleSubject<'_>) -> bool {
+        !self.conditions.is_empty() && conditions_match(&self.conditions, subject, &[])
+    }
+
+    fn captured(&self, subject: &RuleSubject<'_>) -> Option<Vec<Option<String>>> {
+        conditions_captured(&self.conditions, subject)
+    }
+
+    fn matched_tag(&self, subject: &RuleSubject<'_>) -> Option<Option<String>> {
+        conditions_matched_tag(&self.conditions, subject)
+    }
+}
+
 impl FolderRule {
     /// Whether it's the catch-all, which comes after a preset's own folder.
     pub fn is_catch_all(&self) -> bool {
         self.id == CATCH_ALL_RULE_ID
     }
 
-    /// Whether it takes the downloads it matches by itself: when it's on and isn't applied only by hand.
+    /// Whether takes the downloads it matches by itself: when it's on and isn't applied only by hand.
     fn applies_by_itself(&self) -> bool {
         self.enabled && !self.manual
     }
@@ -869,18 +1021,7 @@ impl FolderRule {
     }
 
     fn matches_with(&self, subject: &RuleSubject<'_>, extra_links: &[&str]) -> bool {
-        let mut group_matched = true;
-        for (index, condition) in self.conditions.iter().enumerate() {
-            let starts_group = index == 0 || condition.join == ConditionJoin::All;
-            if starts_group {
-                if !group_matched {
-                    return false;
-                }
-                group_matched = false;
-            }
-            group_matched = group_matched || condition.matches_with(subject, extra_links);
-        }
-        group_matched
+        conditions_match(&self.conditions, subject, extra_links)
     }
 
     /// The rule with 0.1.89's rule-wide OR moved onto each condition after the first, as it reads since.
@@ -894,71 +1035,19 @@ impl FolderRule {
         self
     }
 
-    /// The rule with its Kind conditions from before 0.2.95, whose values were video, audio, post, file or torrent, read
-    /// as they are since: video and audio are the Videos and Audio file types, while post, file and torrent are where a
-    /// download comes from, a Source condition's post, fileHost and torrent. A condition holding both turns into a Kind
-    /// and a Source condition in its place: joined by OR when it looks for any of them (Is, Contains), since OR binds
-    /// first; joined by AND when it looks for none (Is Not, Doesn't Contain), which only keeps its meaning when nothing
-    /// else is ORed with it, so in an OR group it keeps only its Kind part. A rule read since is left as it is.
+    /// The rule with its Kind conditions from before 0.2.95 rewritten into Kind and Source conditions.
     pub fn with_kinds_split(mut self) -> Self {
-        let old = std::mem::take(&mut self.conditions);
-        let mut conditions = Vec::with_capacity(old.len());
-        for (index, condition) in old.iter().enumerate() {
-            if condition.field != RuleField::Kind || !condition.takes_list() {
-                conditions.push(condition.clone());
-                continue;
-            }
-            let mut kinds: Vec<&str> = Vec::new();
-            let mut sources: Vec<&str> = Vec::new();
-            for value in condition.listed_values() {
-                match value.to_ascii_lowercase().as_str() {
-                    "video" => kinds.push(file_types::VIDEOS),
-                    "post" => sources.push(DownloadSource::Post.as_str()),
-                    "file" => sources.push(DownloadSource::FileHost.as_str()),
-                    "torrent" => sources.push(DownloadSource::Torrent.as_str()),
-                    _ => kinds.push(value),
-                }
-            }
-            let with = |field: RuleField, values: &[&str], join: ConditionJoin| RuleCondition {
-                field,
-                value: values.join("\n"),
-                join,
-                ..condition.clone()
-            };
-            if sources.is_empty() {
-                conditions.push(with(RuleField::Kind, &kinds, condition.join));
-                continue;
-            }
-            if kinds.is_empty() {
-                conditions.push(with(RuleField::Source, &sources, condition.join));
-                continue;
-            }
-            let looks_for_none = matches!(
-                condition.operator,
-                RuleOperator::IsNot | RuleOperator::DoesNotContain
-            );
-            let alone_in_group = (index == 0 || condition.join == ConditionJoin::All)
-                && old
-                    .get(index + 1)
-                    .is_none_or(|next| next.join == ConditionJoin::All);
-            conditions.push(with(RuleField::Kind, &kinds, condition.join));
-            if !looks_for_none {
-                conditions.push(with(RuleField::Source, &sources, ConditionJoin::Any));
-            } else if alone_in_group {
-                conditions.push(with(RuleField::Source, &sources, ConditionJoin::All));
-            }
+        self.conditions = split_legacy_kinds(std::mem::take(&mut self.conditions));
+        for branch in &mut self.folder_overrides {
+            branch.conditions = split_legacy_kinds(std::mem::take(&mut branch.conditions));
         }
-        self.conditions = conditions;
         self
     }
 
     /// What `{1}` to `{9}` become in its folder: the groups of its first pattern that captures any, whole match
     /// first. `None` when it has no such pattern, or when that pattern didn't match (one Or left out).
     fn captured(&self, subject: &RuleSubject<'_>) -> Option<Vec<Option<String>>> {
-        self.conditions
-            .iter()
-            .filter_map(|condition| condition.captured(subject))
-            .find(|captured| captured.len() > 1)
+        conditions_captured(&self.conditions, subject)
     }
 
     /// `captured`, for the rule picked for a download, which its pattern may not match: `{1}` to `{9}` then take
@@ -978,45 +1067,90 @@ impl FolderRule {
     }
 
     /// What `{tag}` becomes in its folder and file name: the tag found by the first of its Tags conditions that looks
-    /// for tags (Is, Contains, Matches) and found one (`RuleCondition::found_tag`). `None` when it has no such
-    /// condition, so `{tag}` stays as it is, as `{1}` does in a rule without a pattern; `Some(None)` when none found one.
+    /// for tags (Is, Contains, Matches) and found one (`RuleCondition::found_tag`).
     fn matched_tag(&self, subject: &RuleSubject<'_>) -> Option<Option<String>> {
-        let mut looking = self
-            .conditions
+        conditions_matched_tag(&self.conditions, subject)
+    }
+
+    /// Resolves the folder this rule chooses for `subject` (returning `(path, Some(branch_number))` when a conditional
+    /// override matched bottom-up, `(base_path, None)` when only base `folder` is set, or `None` if neither applies).
+    fn resolved_folder(
+        &self,
+        subject: &RuleSubject<'_>,
+        picked: bool,
+        download_folder: &Path,
+        today: &str,
+    ) -> Option<(PathBuf, Option<u32>)> {
+        let has_base = !self.folder.trim().is_empty();
+        let has_matching_override = self
+            .folder_overrides
             .iter()
-            .filter(|condition| {
-                condition.field == RuleField::Tags
-                    && matches!(
-                        condition.operator,
-                        RuleOperator::Is | RuleOperator::Contains | RuleOperator::Matches
-                    )
-            })
-            .peekable();
-        looking.peek()?;
-        Some(looking.find_map(|condition| condition.found_tag(subject)))
-    }
-
-    /// Whether it picks where matching downloads go.
-    pub fn picks_folder(&self) -> bool {
-        !self.folder.trim().is_empty()
-    }
-
-    /// Whether it may pick the preset: not when it checks the kind (video or audio), the preset or the size (a video's
-    /// is estimated for its preset), which all depend on the preset it would pick.
-    pub fn can_pick_preset(&self) -> bool {
-        !self.conditions.iter().any(|condition| {
-            matches!(
-                condition.field,
-                RuleField::Kind | RuleField::Preset | RuleField::Size
+            .any(|branch| !branch.folder.trim().is_empty() && branch.matches(subject));
+        if !has_base && !has_matching_override {
+            return None;
+        }
+        let rule_captured = if picked {
+            self.captured_when_picked(subject)
+        } else {
+            self.captured(subject)
+        };
+        let rule_tag = self.matched_tag(subject);
+        let base_path = if has_base {
+            let fill_in = FillIn {
+                captured: rule_captured.clone(),
+                tag: rule_tag.clone(),
+                today,
+                missing: self.missing_values,
+            };
+            inside_download_folder(
+                fill_placeholders(self.folder.trim(), subject, &fill_in),
+                download_folder,
             )
-        })
+        } else {
+            download_folder.to_path_buf()
+        };
+        if let Some((index, branch)) = self
+            .folder_overrides
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, branch)| !branch.folder.trim().is_empty() && branch.matches(subject))
+        {
+            let fill_in = FillIn {
+                captured: branch.captured(subject).or(rule_captured),
+                tag: branch.matched_tag(subject).or(rule_tag),
+                today,
+                missing: self.missing_values,
+            };
+            let resolved = inside_download_folder(
+                fill_placeholders(branch.folder.trim(), subject, &fill_in),
+                &base_path,
+            );
+            return Some((resolved, Some(rule_number(index))));
+        }
+        has_base.then_some((base_path, None))
+    }
+
+    /// Whether it picks where matching downloads go (either base `folder` or at least one conditional override).
+    pub fn picks_folder(&self) -> bool {
+        !self.folder.trim().is_empty() || !self.folder_overrides.is_empty()
+    }
+
+    /// Whether it may pick the preset: not when its conditions or conditional Save In branches check the kind, the
+    /// preset or the size (a video's is estimated for its preset), which all depend on the preset it would pick.
+    pub fn can_pick_preset(&self) -> bool {
+        !has_preset_dependent_condition(&self.conditions)
+            && !self
+                .folder_overrides
+                .iter()
+                .any(|branch| has_preset_dependent_condition(&branch.conditions))
     }
 
     /// Checks the rule can be saved: it does something (the catch-all picks a folder), doesn't pick the preset while
     /// checking it, every condition has a value, every pattern is valid, and every size is a number and a unit.
     /// `number` counts from 1.
     fn validate(&self, number: u32) -> Result<(), RuleError> {
-        if self.is_catch_all() && !self.picks_folder() {
+        if self.is_catch_all() && self.folder.trim().is_empty() {
             return Err(RuleError::EmptyFolder { rule: number });
         }
         if !self.picks_folder()
@@ -1040,24 +1174,34 @@ impl FolderRule {
         if self.preset_id.is_some() && !self.can_pick_preset() {
             return Err(RuleError::CircularPreset { rule: number });
         }
-        if self.conditions.iter().any(RuleCondition::is_empty) {
-            return Err(RuleError::EmptyValue { rule: number });
+        for branch in &self.folder_overrides {
+            if branch.folder.trim().is_empty() {
+                return Err(RuleError::EmptyOverrideFolder { rule: number });
+            }
+            if branch.conditions.is_empty() {
+                return Err(RuleError::EmptyValue { rule: number });
+            }
         }
-        if let Some(error) = self
-            .conditions
-            .iter()
-            .filter(|condition| condition.is_pattern())
-            .find_map(|condition| condition.pattern().err())
-        {
-            return Err(RuleError::InvalidPattern {
-                rule: number,
-                detail: pattern_problem(&error),
-            });
-        }
-        if self.conditions.iter().any(|condition| {
-            condition.field == RuleField::Size && size_limit(&condition.value).is_none()
-        }) {
-            return Err(RuleError::InvalidSize { rule: number });
+        let all_conditions = self.conditions.iter().chain(
+            self.folder_overrides
+                .iter()
+                .flat_map(|branch| branch.conditions.iter()),
+        );
+        for condition in all_conditions {
+            if condition.is_empty() {
+                return Err(RuleError::EmptyValue { rule: number });
+            }
+            if condition.is_pattern()
+                && let Err(error) = condition.pattern()
+            {
+                return Err(RuleError::InvalidPattern {
+                    rule: number,
+                    detail: pattern_problem(&error),
+                });
+            }
+            if condition.field == RuleField::Size && size_limit(&condition.value).is_none() {
+                return Err(RuleError::InvalidSize { rule: number });
+            }
         }
         Ok(())
     }
@@ -1321,56 +1465,47 @@ fn destination_on(
     today: &str,
 ) -> Destination {
     let picked_folder = || {
-        picked_rule(rules, picked)
-            .filter(|(_, rule)| rule.picks_folder())
-            .map(|(index, rule)| {
-                (
-                    rule_folder(
-                        rule,
-                        rule.captured_when_picked(subject),
-                        subject,
-                        download_folder,
-                        today,
-                    ),
-                    DestinationSource::Rule {
-                        number: rule_number(index),
-                    },
-                )
-            })
+        let (index, rule) = picked_rule(rules, picked)?;
+        let (folder, folder_override) =
+            rule.resolved_folder(subject, true, download_folder, today)?;
+        Some((
+            folder,
+            DestinationSource::Rule {
+                number: rule_number(index),
+            },
+            folder_override,
+        ))
     };
     let rule_folder_of = |catch_all: bool| {
         rules
             .iter()
             .enumerate()
             .rev()
-            .find(|(_, rule)| {
+            .filter(|(_, rule)| {
                 rule.applies_by_itself()
                     && rule.is_catch_all() == catch_all
                     && rule.picks_folder()
                     && rule.matches(subject)
             })
-            .map(|(index, rule)| {
-                (
-                    rule_folder(
-                        rule,
-                        rule.captured(subject),
-                        subject,
-                        download_folder,
-                        today,
-                    ),
+            .find_map(|(index, rule)| {
+                let (folder, folder_override) =
+                    rule.resolved_folder(subject, false, download_folder, today)?;
+                Some((
+                    folder,
                     DestinationSource::Rule {
                         number: rule_number(index),
                     },
-                )
+                    folder_override,
+                ))
             })
     };
     let preset_folder = || {
         subject
             .preset
             .and_then(Preset::own_folder)
-            .map(|folder| (PathBuf::from(folder), DestinationSource::Preset))
+            .map(|folder| (PathBuf::from(folder), DestinationSource::Preset, None))
     };
-    let (folder, source) = picked_folder()
+    let (folder, source, folder_override) = picked_folder()
         .or_else(|| rule_folder_of(false))
         .or_else(preset_folder)
         .or_else(|| rule_folder_of(true))
@@ -1378,11 +1513,13 @@ fn destination_on(
             (
                 download_folder.to_path_buf(),
                 DestinationSource::DownloadFolder,
+                None,
             )
         });
     Destination {
         folder: folder.display().to_string(),
         source,
+        folder_override,
         picked_mismatch: picked_mismatch(rules, subject, picked),
     }
 }
@@ -1625,27 +1762,6 @@ pub fn file_name(
         }
     }
     Some(name)
-}
-
-/// A rule's folder for one download added on `today`, with what its pattern `captured`: its placeholders filled in,
-/// inside the download folder unless it's a full path.
-fn rule_folder(
-    rule: &FolderRule,
-    captured: Option<Vec<Option<String>>>,
-    subject: &RuleSubject<'_>,
-    download_folder: &Path,
-    today: &str,
-) -> PathBuf {
-    let fill_in = FillIn {
-        captured,
-        tag: rule.matched_tag(subject),
-        today,
-        missing: rule.missing_values,
-    };
-    inside_download_folder(
-        fill_placeholders(rule.folder.trim(), subject, &fill_in),
-        download_folder,
-    )
 }
 
 /// A folder with the rules' placeholders filled in for one download added today, inside the download folder unless it's
@@ -1978,6 +2094,12 @@ impl RuleManager {
                 .filter(|id| !id.is_empty());
             for condition in &mut rule.conditions {
                 condition.value = condition.tidied_value();
+            }
+            for branch in &mut rule.folder_overrides {
+                branch.folder = branch.folder.trim().to_owned();
+                for condition in &mut branch.conditions {
+                    condition.value = condition.tidied_value();
+                }
             }
             rule.validate(rule_number(index))?;
         }
@@ -2428,6 +2550,7 @@ mod tests {
             manual: false,
             conditions,
             folder: folder.to_owned(),
+            folder_overrides: Vec::new(),
             file_name: String::new(),
             missing_values: MissingValues::StandIn,
             preset_id: None,
@@ -2644,6 +2767,7 @@ mod tests {
             Destination {
                 folder: r"D:\YouTube".to_owned(),
                 source: DestinationSource::Rule { number: 2 },
+                folder_override: None,
                 picked_mismatch: None,
             }
         );
@@ -2829,6 +2953,7 @@ mod tests {
         let by_rule = |folder: &str, number| Destination {
             folder: folder.to_owned(),
             source: DestinationSource::Rule { number },
+            folder_override: None,
             picked_mismatch: None,
         };
         assert_eq!(folder(None), by_rule(r"D:\X", 3));
@@ -2933,6 +3058,7 @@ mod tests {
             Destination {
                 folder: r"D:\Voice\RJ01234567".to_owned(),
                 source: DestinationSource::Rule { number: 2 },
+                folder_override: None,
                 picked_mismatch: None,
             },
             "applied by hand, its pattern fills {{1}}"
@@ -3219,6 +3345,7 @@ mod tests {
             Destination {
                 folder: DOWNLOADS.to_owned(),
                 source: DestinationSource::DownloadFolder,
+                folder_override: None,
                 picked_mismatch: None,
             }
         );
@@ -3228,6 +3355,7 @@ mod tests {
             Destination {
                 folder: r"D:\Videos".to_owned(),
                 source: DestinationSource::Preset,
+                folder_override: None,
                 picked_mismatch: None,
             }
         );
@@ -3632,6 +3760,7 @@ mod tests {
             Destination {
                 folder: r"D:\Tsundoku\YouTube".to_owned(),
                 source: DestinationSource::Rule { number: 1 },
+                folder_override: None,
                 picked_mismatch: None,
             },
             "a video no rule takes"
@@ -3675,6 +3804,7 @@ mod tests {
             Destination {
                 folder: r"D:\Music".to_owned(),
                 source: DestinationSource::Rule { number: 2 },
+                folder_override: None,
                 picked_mismatch: None,
             }
         );
@@ -4761,6 +4891,222 @@ mod tests {
                 rule: 1,
                 name: None,
             })
+        );
+    }
+
+    #[test]
+    fn conditional_save_in_overrides_precedence_paths_and_captures() {
+        let mut artist_rule = rule(
+            vec![
+                condition(RuleField::Site, RuleOperator::Is, "X"),
+                RuleCondition {
+                    field: RuleField::Source,
+                    operator: RuleOperator::Is,
+                    value: "torrent".to_owned(),
+                    case_sensitive: false,
+                    join: ConditionJoin::Any,
+                },
+            ],
+            r"D:\Collections\{uploader}",
+        );
+        artist_rule.folder_overrides = vec![
+            FolderOverride {
+                conditions: vec![condition(RuleField::Kind, RuleOperator::Is, "images")],
+                folder: "Images".to_owned(),
+            },
+            FolderOverride {
+                conditions: vec![condition(RuleField::Kind, RuleOperator::Is, "archives")],
+                folder: r"E:\Archives".to_owned(),
+            },
+        ];
+
+        let mut rules = vec![catch_all_rule(), artist_rule];
+
+        // Relative override resolves inside base `Save In` (D:\Collections\NASA\Images).
+        let post = tweet();
+        assert_eq!(
+            folder_of(&rules, &post, None),
+            Destination {
+                folder: r"D:\Collections\NASA\Images".to_owned(),
+                source: DestinationSource::Rule { number: 2 },
+                folder_override: Some(1),
+                picked_mismatch: None,
+            }
+        );
+
+        // Second matching override overrides base completely when absolute, AND bottom-up last match wins even if
+        // another condition also matches earlier!
+        let mut multi_torrent = torrent(&["https://tracker.ubuntu.com/announce"]);
+        multi_torrent.title = "Ubuntu Pack.zip".to_owned();
+        assert_eq!(
+            folder_of(&rules, &multi_torrent, None),
+            Destination {
+                folder: r"E:\Archives".to_owned(),
+                source: DestinationSource::Rule { number: 2 },
+                folder_override: Some(2),
+                picked_mismatch: None,
+            }
+        );
+
+        // When no override matches, base `Save In` (Else) applies with folder_override = None.
+        let mut other_torrent = torrent(&[]);
+        other_torrent.uploader = Some("Linux".to_owned());
+        assert_eq!(
+            folder_of(&rules, &other_torrent, None),
+            Destination {
+                folder: r"D:\Collections\Linux".to_owned(),
+                source: DestinationSource::Rule { number: 2 },
+                folder_override: None,
+                picked_mismatch: None,
+            }
+        );
+
+        // Catch-all and manual rules support conditional Save In overrides too, including branch regex captures.
+        rules[0].folder_overrides = vec![FolderOverride {
+            conditions: vec![condition(
+                RuleField::Title,
+                RuleOperator::Matches,
+                r"^(Me) ",
+            )],
+            folder: r"Custom\{1}".to_owned(),
+        }];
+        let mut manual_rule = rule(
+            vec![condition(RuleField::Title, RuleOperator::Matches, r"(zoo)")],
+            r"D:\Manual\{1}",
+        );
+        manual_rule.id = "rule-manual".to_owned();
+        manual_rule.manual = true;
+        manual_rule.folder_overrides = vec![FolderOverride {
+            conditions: vec![condition(RuleField::Site, RuleOperator::Is, "YouTube")],
+            folder: r"YT\{1}".to_owned(),
+        }];
+        rules.push(manual_rule);
+
+        let yt = video();
+        assert_eq!(
+            destination(&rules, &subject_of(&yt, None), None, Path::new(DOWNLOADS)),
+            Destination {
+                folder: r"D:\Tsundoku\YouTube\Custom\Me".to_owned(),
+                source: DestinationSource::Rule { number: 1 },
+                folder_override: Some(1),
+                picked_mismatch: None,
+            }
+        );
+        // Manual rule applied by hand inherits main rule `{1}` capture when branch has no regex capture.
+        assert_eq!(
+            destination(
+                &rules,
+                &subject_of(&yt, None),
+                Some("rule-manual"),
+                Path::new(DOWNLOADS)
+            ),
+            Destination {
+                folder: r"D:\Manual\zoo\YT\zoo".to_owned(),
+                source: DestinationSource::Rule { number: 3 },
+                folder_override: Some(1),
+                picked_mismatch: None,
+            }
+        );
+
+        // Rule with empty base Save In falls through to earlier rules when no branch matches, and uses DownloadFolder
+        // as base when a relative override DOES match.
+        let no_base = vec![
+            catch_all_rule(),
+            rule(
+                vec![condition(RuleField::Site, RuleOperator::Is, "YouTube")],
+                r"D:\FallbackYT",
+            ),
+            FolderRule {
+                folder_overrides: vec![FolderOverride {
+                    conditions: vec![condition(
+                        RuleField::Title,
+                        RuleOperator::Contains,
+                        "Special",
+                    )],
+                    folder: "Special".to_owned(),
+                }],
+                ..rule(
+                    vec![condition(RuleField::Site, RuleOperator::Is, "YouTube")],
+                    "",
+                )
+            },
+        ];
+        assert_eq!(
+            folder_of(&no_base, &yt, None),
+            Destination {
+                folder: r"D:\FallbackYT".to_owned(),
+                source: DestinationSource::Rule { number: 2 },
+                folder_override: None,
+                picked_mismatch: None,
+            }
+        );
+        let mut special = video();
+        special.title = "Special video".to_owned();
+        assert_eq!(
+            folder_of(&no_base, &special, None),
+            Destination {
+                folder: r"D:\Tsundoku\Special".to_owned(),
+                source: DestinationSource::Rule { number: 3 },
+                folder_override: Some(1),
+                picked_mismatch: None,
+            }
+        );
+    }
+
+    #[test]
+    fn conditional_save_in_validation_and_backward_compatible_json() {
+        // Legacy JSON without folderOverrides deserializes cleanly and serializes without folderOverrides.
+        let legacy: FolderRule = serde_json::from_str(
+            r#"{ "id": "rule-1", "enabled": true, "conditions": [], "folder": "Mine" }"#,
+        )
+        .unwrap();
+        assert!(legacy.folder_overrides.is_empty());
+        assert!(
+            !serde_json::to_string(&legacy)
+                .unwrap()
+                .contains("folderOverrides")
+        );
+
+        // CircularPreset guards preset_id when any override inspects Kind/Preset/Size.
+        let mut circular = preset_rule(
+            vec![condition(RuleField::Site, RuleOperator::Is, "YouTube")],
+            "best-video",
+        );
+        circular.folder_overrides.push(FolderOverride {
+            conditions: vec![condition(RuleField::Kind, RuleOperator::Is, "videos")],
+            folder: "Videos".to_owned(),
+        });
+        assert!(!circular.can_pick_preset());
+        assert_eq!(
+            circular.validate(2),
+            Err(RuleError::CircularPreset { rule: 2 })
+        );
+
+        // EmptyOverrideFolder and EmptyValue validate properly.
+        let mut empty_branch_folder = rule(
+            vec![condition(RuleField::Site, RuleOperator::Is, "YouTube")],
+            "",
+        );
+        empty_branch_folder.folder_overrides.push(FolderOverride {
+            conditions: vec![condition(RuleField::Kind, RuleOperator::Is, "videos")],
+            folder: "   ".to_owned(),
+        });
+        assert_eq!(
+            empty_branch_folder.validate(2),
+            Err(RuleError::EmptyOverrideFolder { rule: 2 })
+        );
+
+        let mut empty_branch_cond = rule(
+            vec![condition(RuleField::Site, RuleOperator::Is, "YouTube")],
+            "",
+        );
+        empty_branch_cond.folder_overrides.push(FolderOverride {
+            conditions: Vec::new(),
+            folder: "Videos".to_owned(),
+        });
+        assert_eq!(
+            empty_branch_cond.validate(2),
+            Err(RuleError::EmptyValue { rule: 2 })
         );
     }
 }

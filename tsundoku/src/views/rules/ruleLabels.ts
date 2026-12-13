@@ -2,6 +2,7 @@ import { describeUnpacking } from "../../archives"
 import type { DownloadKind } from "../../bindings/DownloadKind"
 import type { DownloadSource } from "../../bindings/DownloadSource"
 import type { FileType } from "../../bindings/FileType"
+import type { FolderOverride } from "../../bindings/FolderOverride"
 import type { FolderRule } from "../../bindings/FolderRule"
 import type { Preset } from "../../bindings/Preset"
 import type { RuleCondition } from "../../bindings/RuleCondition"
@@ -270,7 +271,15 @@ export function ruleLabel(rules: readonly FolderRule[] | undefined, number: numb
 /** A copy of a rule to be saved as a new one: the same conditions and actions, with no ID, so the core gives it its
  * own. */
 export function copyOfRule(rule: FolderRule): FolderRule {
-  return { ...rule, id: "", conditions: rule.conditions.map((condition) => ({ ...condition })) }
+  return {
+    ...rule,
+    id: "",
+    conditions: rule.conditions.map((condition) => ({ ...condition })),
+    folderOverrides: rule.folderOverrides?.map((branch) => ({
+      ...branch,
+      conditions: branch.conditions.map((condition) => ({ ...condition })),
+    })),
+  }
 }
 
 /** The rules with the one at `from` moved to just before the one at `before` (the list's length for the end), or
@@ -283,10 +292,15 @@ export function movedRule(rules: readonly FolderRule[], from: number, before: nu
   return list
 }
 
-/** Whether a rule with these conditions may pick the preset: not when it checks the kind, the preset or the size (a
- * video's is estimated for its preset), which all depend on it (`FolderRule::can_pick_preset` in the core). */
-export function canPickPreset(conditions: readonly RuleCondition[]): boolean {
-  return !conditions.some(({ field }) => field === "kind" || field === "preset" || field === "size")
+/** Whether a rule with these conditions and conditional Save In overrides may pick the preset: not when any of them
+ * checks the kind, the preset or the size (`FolderRule::can_pick_preset` in the core). */
+export function canPickPreset(
+  conditions: readonly RuleCondition[],
+  overrides: readonly FolderOverride[] = [],
+): boolean {
+  const checksPresetDependent = (list: readonly RuleCondition[]) =>
+    list.some(({ field }) => field === "kind" || field === "preset" || field === "size")
+  return !checksPresetDependent(conditions) && !overrides.some((branch) => checksPresetDependent(branch.conditions))
 }
 
 /** What a rule does besides picking a folder, as short phrases: how it names files, whether it leaves out placeholders
@@ -296,7 +310,7 @@ export function describeActions(rule: FolderRule, presets: readonly Preset[]): s
   const actions = text.actions
   const phrases: string[] = []
   if (rule.fileName.trim()) phrases.push(actions.namesFiles(rule.fileName.trim()))
-  if (rule.missingValues === "leaveOut" && (rule.folder.trim() || rule.fileName.trim())) {
+  if (rule.missingValues === "leaveOut" && (rule.folder.trim() || (rule.folderOverrides?.length ?? 0) > 0 || rule.fileName.trim())) {
     phrases.push(actions.leavesOut)
   }
   if (rule.presetId !== null) {
@@ -416,4 +430,33 @@ export function kindLabel(id: string, fileTypes: readonly FileType[]): string {
 export function shownFolder(folder: string, downloadFolder: string): string {
   if (!downloadFolder || /^([a-z]:[\\/]|[\\/]{2})/i.test(folder)) return folder
   return `${downloadFolder.replace(/[\\/]+$/, "")}\\${folder.replace(/^[\\/]+/, "")}`
+}
+
+/** A conditional override's destination path: absolute as-is, or resolved relative to the rule's base Save In folder
+ * (or the download folder when base Save In is empty). */
+export function shownOverrideFolder(overrideFolder: string, baseFolder: string, downloadFolder: string): string {
+  const trimmed = overrideFolder.trim()
+  if (/^([a-z]:[\\/]|[\\/]{2})/i.test(trimmed)) return trimmed
+  const resolvedBase = baseFolder.trim() ? shownFolder(baseFolder.trim(), downloadFolder) : downloadFolder
+  if (!resolvedBase) return trimmed
+  if (!trimmed) return resolvedBase
+  return `${resolvedBase.replace(/[\\/]+$/, "")}\\${trimmed.replace(/^[\\/]+/, "")}`
+}
+
+/** One conditional override's readable condition and resolved destination for a RuleRow summary. */
+export function describeOverrideSummary(
+  override: FolderOverride,
+  baseFolder: string,
+  downloadFolder: string,
+  presets: readonly Preset[],
+  fileTypes: readonly FileType[] = DEFAULT_FILE_TYPES,
+): { condition: string; folder: string } {
+  const condition =
+    override.conditions.length > 0
+      ? joinedConditions(override.conditions, presets, fileTypes)
+      : text.sentence.every
+  return {
+    condition,
+    folder: shownOverrideFolder(override.folder, baseFolder, downloadFolder),
+  }
 }

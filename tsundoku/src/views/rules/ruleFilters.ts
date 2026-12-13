@@ -25,10 +25,14 @@ export function matchesRuleFilter(rule: FolderRule, filter: RuleFilter): boolean
       return true
     case "manual":
       return rule.manual
-    case "torrents":
+    case "torrents": {
+      const allConditions = [
+        ...rule.conditions,
+        ...(rule.folderOverrides ?? []).flatMap((branch) => branch.conditions),
+      ]
       return (
         rule.seed !== undefined ||
-        rule.conditions.some((condition) => {
+        allConditions.some((condition) => {
           if (condition.field === "tracker") return true
           if (
             condition.field === "source" &&
@@ -42,10 +46,15 @@ export function matchesRuleFilter(rule: FolderRule, filter: RuleFilter): boolean
           return false
         })
       )
-    case "browser":
+    }
+    case "browser": {
+      const allConditions = [
+        ...rule.conditions,
+        ...(rule.folderOverrides ?? []).flatMap((branch) => branch.conditions),
+      ]
       return (
         rule.takeBrowser !== undefined ||
-        rule.conditions.some((condition) => {
+        allConditions.some((condition) => {
           if (condition.field === "page") return true
           if (
             condition.field === "source" &&
@@ -56,6 +65,7 @@ export function matchesRuleFilter(rule: FolderRule, filter: RuleFilter): boolean
           return false
         })
       )
+    }
   }
 }
 
@@ -65,13 +75,19 @@ export function matchesRuleSearch(rule: FolderRule, query: string, context: Rule
   if (!needle) return true
   const presets = context.presets ?? []
   const fileTypes = context.fileTypes ?? DEFAULT_FILE_TYPES
-  const candidates: string[] = [rule.name, rule.folder, rule.fileName]
+  const candidates: string[] = [
+    rule.name,
+    rule.folder,
+    rule.fileName,
+    ...(rule.folderOverrides ?? []).map((branch) => branch.folder),
+  ]
   if (context.number !== undefined) candidates.push(strings.rules.number(context.number))
   if (rule.presetId !== null) {
     const presetName = presets.find((preset) => preset.id === rule.presetId)?.name
     if (presetName) candidates.push(presetName)
   }
-  for (const condition of rule.conditions) {
+  const allConditions = [...rule.conditions, ...(rule.folderOverrides ?? []).flatMap((branch) => branch.conditions)]
+  for (const condition of allConditions) {
     candidates.push(condition.value)
     if (condition.field === "preset") {
       for (const id of tagList(condition.value)) {

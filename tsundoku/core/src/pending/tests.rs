@@ -829,6 +829,7 @@ fn no_actions() -> rules::FolderRule {
         manual: false,
         conditions: Vec::new(),
         folder: String::new(),
+        folder_overrides: Vec::new(),
         file_name: String::new(),
         missing_values: rules::MissingValues::StandIn,
         preset_id: None,

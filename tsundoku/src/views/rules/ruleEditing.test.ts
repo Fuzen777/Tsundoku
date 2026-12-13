@@ -46,10 +46,12 @@ describe("saving a rule as it's edited", () => {
 
   it("waits without a word while a rule isn't finished, and tells of other refusals", () => {
     expect(isUnfinishedRule({ kind: "emptyValue", rule: 2 })).toBe(true)
+    expect(isUnfinishedRule({ kind: "emptyOverrideFolder", rule: 2 })).toBe(true)
     expect(isUnfinishedRule({ kind: "noAction", rule: 2 })).toBe(true)
     expect(isUnfinishedRule({ kind: "invalidPattern", rule: 2, detail: "unclosed group" })).toBe(false)
     expect(isUnfinishedRule("broken")).toBe(false)
     expect(unfinishedReason({ kind: "noAction", rule: 2 })).toBe("noAction")
+    expect(unfinishedReason({ kind: "emptyOverrideFolder", rule: 2 })).toBe("emptyOverrideFolder")
     expect(unfinishedReason({ kind: "invalidSize", rule: 2 })).toBeNull()
   })
 
@@ -76,6 +78,7 @@ describe("saving a rule as it's edited", () => {
 
   it("finds the tab of the field a refusal is about", () => {
     expect(tabOfRuleError({ kind: "emptyValue", rule: 2 })).toBe("basic")
+    expect(tabOfRuleError({ kind: "emptyOverrideFolder", rule: 2 })).toBe("basic")
     expect(tabOfRuleError({ kind: "invalidPattern", rule: 2, detail: "" })).toBe("basic")
     expect(tabOfRuleError({ kind: "fileName", rule: 2, error: { kind: "empty" } })).toBe("basic")
     expect(tabOfRuleError({ kind: "circularPreset", rule: 2 })).toBe("advanced")

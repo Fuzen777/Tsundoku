@@ -60,6 +60,7 @@ import {
   describeActions,
   describeConditions,
   describeManualConditions,
+  describeOverrideSummary,
   movedRule,
   newRule,
   ruleLabel,
@@ -424,6 +425,7 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
         number={numberOf(index)}
         presets={presets}
         fileTypes={fileTypes}
+        downloadFolder={downloadFolder}
         folder={rule.folder ? shownFolder(rule.folder, downloadFolder) : null}
         disabled={busy}
         canMoveUp={!isFiltered && index > listStart(index)}
@@ -695,6 +697,7 @@ interface RuleRowProps {
   number: number
   presets: readonly Preset[]
   fileTypes: readonly FileType[]
+  downloadFolder: string
   /** The rule's folder as it will be used, if it picks one. */
   folder: string | null
   /** While another rule is edited or the list is saving. */
@@ -725,6 +728,7 @@ function RuleRow({
   number,
   presets,
   fileTypes,
+  downloadFolder,
   folder,
   disabled,
   canMoveUp,
@@ -748,6 +752,9 @@ function RuleRow({
       ? describeManualConditions(rule.conditions, presets, fileTypes)
       : describeConditions(rule.conditions, presets, fileTypes)
   const actions = describeActions(rule, presets)
+  const overrideSummaries = (rule.folderOverrides ?? []).map((override) =>
+    describeOverrideSummary(override, rule.folder, downloadFolder, presets, fileTypes),
+  )
   const toggleItem: MenuItem = { label: rule.enabled ? text.turnOff : text.turnOn, onSelect: onToggle }
   const deleteItem: MenuItem = { label: text.delete, onSelect: onDelete, danger: true }
   const menuItems: MenuItem[] = isCatchAll
@@ -810,6 +817,14 @@ function RuleRow({
               {folder}
             </p>
           )}
+          {overrideSummaries.map((summary, index) => {
+            const line = text.conditionalBranchSummary(summary.condition, summary.folder)
+            return (
+              <p key={index} className="truncate text-xs text-fg-secondary" data-tooltip={line}>
+                {line}
+              </p>
+            )
+          })}
           {actions.length > 0 && <p className="text-xs text-fg-secondary">{joinDetails(actions)}</p>}
         </div>
         {isCatchAll && (

@@ -1238,24 +1238,149 @@ export const standIns = {
       downloadRightAway: null,
       unpack: "archiveFolder",
     },
-  ] satisfies FolderRule[],
-  /** The first rule's folder for the video's site, as a new install has it, or the folder of the rule picked for it. */
+  ] as FolderRule[],
+  saveFolderRules(rules: FolderRule[]): FolderRule[] {
+    let nextId =
+      rules
+        .map((rule) => /^rule-(\d+)$/.exec(rule.id)?.[1])
+        .filter(Boolean)
+        .reduce((max, digits) => Math.max(max, Number(digits)), 10) + 1
+    const saved = rules.map((rule, index): FolderRule => {
+      const number = index + 1
+      const overrides = (rule.folderOverrides ?? []).map((branch) => ({
+        ...branch,
+        folder: branch.folder.trim(),
+      }))
+      if (rule.id === "catch-all" && !rule.folder.trim()) throw { kind: "emptyFolder", rule: number }
+      for (const branch of overrides) {
+        if (!branch.folder) throw { kind: "emptyOverrideFolder", rule: number }
+        if (branch.conditions.length === 0) throw { kind: "emptyValue", rule: number }
+      }
+      for (const condition of [...rule.conditions, ...overrides.flatMap((b) => b.conditions)]) {
+        if (!condition.value.trim()) throw { kind: "emptyValue", rule: number }
+      }
+      if (
+        rule.presetId &&
+        [...rule.conditions, ...overrides.flatMap((b) => b.conditions)].some(
+          (c) => c.field === "kind" || c.field === "preset" || c.field === "size",
+        )
+      ) {
+        throw { kind: "circularPreset", rule: number }
+      }
+      return {
+        ...rule,
+        id: rule.id || `rule-${nextId++}`,
+        name: rule.name.trim(),
+        folder: rule.folder.trim(),
+        fileName: rule.fileName.trim(),
+        folderOverrides: overrides.length > 0 ? overrides : undefined,
+      }
+    })
+    standIns.folderRules = saved
+    return saved
+  },
+  /** The matching or picked rule's folder (including conditional Save In overrides), or the catch-all's folder. */
   destination(video: VideoInfo, ruleId: string | null = null): Destination {
-    const picked = standIns.folderRules.findIndex((rule) => rule.id === ruleId && rule.folder !== "")
-    if (picked >= 0) {
-      const folder = standIns.folderRules[picked].folder
+    const expand = (template: string) =>
+      template
         .replace("{site}", video.siteName)
         .replace("{account}", "natgeo")
+        .replace("{uploader}", video.uploader ?? "Unknown")
         .replace("{1}", /RJ\d+/i.exec(video.title)?.[0] ?? "Unknown")
+    const matchesCondition = (condition: FolderRule["conditions"][number]) => {
+      const needle = condition.value.trim().toLowerCase()
+      if (!needle) return false
+      if (condition.field === "source") {
+        const src = video.direct?.fromBrowser
+          ? "browser"
+          : video.site === "torrent"
+            ? "torrent"
+            : video.files
+              ? "filehost"
+              : video.post
+                ? "post"
+                : "media"
+        return condition.operator === "is" ? needle === src : needle !== src
+      }
+      if (condition.field === "kind") {
+        const kind = video.post ? "images" : "videos"
+        return condition.operator === "is" ? needle === kind : needle !== kind
+      }
+      if (condition.field === "site") {
+        const site = `${video.site}\n${video.siteName}`.toLowerCase()
+        return condition.operator === "is"
+          ? needle === video.site.toLowerCase() || needle === video.siteName.toLowerCase()
+          : site.includes(needle)
+      }
+      if (condition.field === "title") {
+        const title = video.title.toLowerCase()
+        return condition.operator === "contains" ? title.includes(needle) : title === needle
+      }
+      return false
+    }
+    const matchesAll = (conditions: FolderRule["conditions"]) => {
+      let group = true
+      for (let i = 0; i < conditions.length; i++) {
+        if (i === 0 || conditions[i].join === "all") {
+          if (!group) return false
+          group = false
+        }
+        group = group || matchesCondition(conditions[i])
+      }
+      return group
+    }
+    const resolveForRule = (rule: FolderRule) => {
+      const baseRaw = expand(rule.folder.trim())
+      const base = baseRaw
+        ? /^([a-z]:[\\/]|[\\/]{2})/i.test(baseRaw)
+          ? baseRaw
+          : `${standIns.defaultDownloadFolder}\\${baseRaw}`
+        : standIns.defaultDownloadFolder
+      const overrides = rule.folderOverrides ?? []
+      for (let i = overrides.length - 1; i >= 0; i--) {
+        const branch = overrides[i]
+        if (branch.folder.trim() && branch.conditions.length > 0 && matchesAll(branch.conditions)) {
+          const branchRaw = expand(branch.folder.trim())
+          const folder = /^([a-z]:[\\/]|[\\/]{2})/i.test(branchRaw) ? branchRaw : `${base}\\${branchRaw}`
+          return { folder, folderOverride: i + 1 }
+        }
+      }
+      if (!rule.folder.trim()) return null
+      return { folder: base, folderOverride: undefined }
+    }
+    const picked = standIns.folderRules.findIndex((rule) => rule.id === ruleId)
+    if (picked >= 0) {
       const rule = standIns.folderRules[picked]
-      // As the stand-in manual rule has it: its pattern finds an RJ code in the title.
-      const pickedMismatch =
-        rule.manual && !/RJ\d+/i.test(video.title) ? { rule: picked + 1, nothingCaptured: true } : undefined
-      return { folder, source: { kind: "rule", number: picked + 1 }, pickedMismatch }
+      const resolved = resolveForRule(rule)
+      if (resolved) {
+        const pickedMismatch =
+          rule.manual && !/RJ\d+/i.test(video.title) ? { rule: picked + 1, nothingCaptured: true } : undefined
+        return {
+          folder: resolved.folder,
+          source: { kind: "rule", number: picked + 1 },
+          folderOverride: resolved.folderOverride,
+          pickedMismatch,
+        }
+      }
+    }
+    for (let i = standIns.folderRules.length - 1; i >= 1; i--) {
+      const rule = standIns.folderRules[i]
+      if (!rule.enabled || rule.manual || !matchesAll(rule.conditions)) continue
+      const resolved = resolveForRule(rule)
+      if (resolved) {
+        return { folder: resolved.folder, source: { kind: "rule", number: i + 1 }, folderOverride: resolved.folderOverride }
+      }
+    }
+    const catchAll = standIns.folderRules[0]
+    if (catchAll?.enabled) {
+      const resolved = resolveForRule(catchAll)
+      if (resolved) {
+        return { folder: resolved.folder, source: { kind: "rule", number: 1 }, folderOverride: resolved.folderOverride }
+      }
     }
     return {
       folder: ["C:", "Users", "You", "Downloads", "Tsundoku", video.siteName].join("\\"),
-      source: { kind: "rule", number: 1 },
+      source: { kind: "downloadFolder" },
     }
   },
   /** Rule 3's preset for a title with "zoo" in it, as the stand-in rules have it. */

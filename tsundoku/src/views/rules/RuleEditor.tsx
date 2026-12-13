@@ -1,8 +1,9 @@
 import { useRef, useState } from "react"
-import { CaseSensitive, Check, CircleAlert, Loader2, Plus, Trash2, TriangleAlert, X } from "lucide-react"
+import { ArrowDown, ArrowUp, CaseSensitive, Check, CircleAlert, Loader2, Plus, Trash2, TriangleAlert, X } from "lucide-react"
 import { pickFolder } from "../../api"
 import { UNPACKING_CHOICES } from "../../archives"
 import type { ConditionJoin } from "../../bindings/ConditionJoin"
+import type { FolderOverride } from "../../bindings/FolderOverride"
 import type { FolderRule } from "../../bindings/FolderRule"
 import type { MissingValues } from "../../bindings/MissingValues"
 import type { Preset } from "../../bindings/Preset"
@@ -138,9 +139,22 @@ export function RuleEditor({
   // The rule's own placeholders, after Settings' ones in its file name: `{1}`, `{2}`… and `{tag}`.
   const capturedPlaceholders = placeholders.filter((placeholder) => /^\d$/.test(placeholder) || placeholder === "tag")
   const [tab, setTab] = useState<RuleEditorTab>(lastTab)
+  const overrides = draft.folderOverrides ?? []
   const update = (changes: Partial<FolderRule>) => onChange({ ...draft, ...changes })
   const setCondition = (index: number, condition: RuleCondition) =>
     update({ conditions: draft.conditions.map((existing, at) => (at === index ? condition : existing)) })
+  const setOverrides = (next: FolderOverride[]) =>
+    update({ folderOverrides: next.length > 0 ? next : undefined })
+  const setOverride = (index: number, branch: FolderOverride) =>
+    setOverrides(overrides.map((existing, at) => (at === index ? branch : existing)))
+  const moveOverride = (from: number, by: -1 | 1) => {
+    const to = from + by
+    if (to < 0 || to >= overrides.length) return
+    const next = [...overrides]
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    setOverrides(next)
+  }
 
   async function chooseFolder() {
     const folder = await pickFolder(text.chooseFolderTitle)
@@ -242,6 +256,48 @@ export function RuleEditor({
               />
             </div>
           </Field>
+          <div className="flex flex-col gap-2">
+            {overrides.length > 0 && (
+              <>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-sm font-medium">{text.conditionalFolders}</span>
+                  <span className="text-xs text-fg-muted">{text.conditionalFoldersHint}</span>
+                </div>
+                <div className="flex flex-col gap-2">
+                  {overrides.map((branch, index) => (
+                    <ConditionalFolderCard
+                      key={index}
+                      index={index}
+                      total={overrides.length}
+                      branch={branch}
+                      ruleConditions={draft.conditions}
+                      defaultPresetId={defaultPresetId}
+                      suggestionsFor={suggestionsFor}
+                      onChange={(changed) => setOverride(index, changed)}
+                      onMove={(by) => moveOverride(index, by)}
+                      onRemove={() => setOverrides(overrides.filter((_, at) => at !== index))}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
+            <div>
+              <Button
+                size="sm"
+                variant="ghost"
+                tabIndex={-1}
+                onClick={() =>
+                  setOverrides([
+                    ...overrides,
+                    { conditions: [newCondition("kind", defaultPresetId)], folder: "" },
+                  ])
+                }
+              >
+                <Plus size={14} />
+                {text.addConditionalFolder}
+              </Button>
+            </div>
+          </div>
           {!isCatchAll && (
             <Field label={text.fileName} htmlFor="rule-file-name">
               <PostNameInput
@@ -333,7 +389,7 @@ interface RuleActionsProps {
  * seed once complete (not for a folder another app takes files from). A rule that checks
  * the kind or the preset can't pick the preset, so Start As is off for it, or says why it can't stay. */
 function RuleActions({ draft, presets, onChange }: RuleActionsProps) {
-  const presetAllowed = canPickPreset(draft.conditions)
+  const presetAllowed = canPickPreset(draft.conditions, draft.folderOverrides)
   const presetMissing = draft.presetId !== null && !presets.some((preset) => preset.id === draft.presetId)
   const rightAway: RightAwayChoice = draft.downloadRightAway === null ? "unset" : draft.downloadRightAway ? "on" : "off"
   return (
@@ -411,15 +467,132 @@ interface ConditionRowProps {
   onRemove: () => void
 }
 
-/** The folder's placeholders, then `{tag}` when a condition looks for tags, and `{1}`, `{2}`… for the groups the rule's
- * pattern captures, each with its hover text. */
-function folderPlaceholders(conditions: readonly RuleCondition[]): {
+function ConditionalFolderCard({
+  index,
+  total,
+  branch,
+  ruleConditions,
+  defaultPresetId,
+  suggestionsFor,
+  onChange,
+  onMove,
+  onRemove,
+}: {
+  index: number
+  total: number
+  branch: FolderOverride
+  ruleConditions: readonly RuleCondition[]
+  defaultPresetId: string
+  suggestionsFor: (condition: RuleCondition) => readonly TagChoice[]
+  onChange: (branch: FolderOverride) => void
+  onMove: (by: -1 | 1) => void
+  onRemove: () => void
+}) {
+  const folderInput = useRef<HTMLInputElement>(null)
+  const { placeholders, hints } = folderPlaceholders(branch.conditions, ruleConditions)
+  const chooseBranchFolder = async () => {
+    const folder = await pickFolder(text.chooseFolderTitle)
+    if (folder) onChange({ ...branch, folder })
+  }
+  const setCondition = (at: number, changed: RuleCondition) =>
+    onChange({
+      ...branch,
+      conditions: branch.conditions.map((existing, pos) => (pos === at ? changed : existing)),
+    })
+
+  return (
+    <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface/60 p-3">
+      <div className="flex items-center gap-2">
+        <span className="flex-1 text-xs font-medium text-fg-secondary">{text.conditionalFolderWhen(index + 1)}</span>
+        <IconButton
+          label={text.conditionalFolderMoveUp}
+          icon={ArrowUp}
+          disabled={index === 0}
+          onClick={() => onMove(-1)}
+        />
+        <IconButton
+          label={text.conditionalFolderMoveDown}
+          icon={ArrowDown}
+          disabled={index === total - 1}
+          onClick={() => onMove(1)}
+        />
+        <IconButton label={text.conditionalFolderRemove} icon={Trash2} onClick={onRemove} />
+      </div>
+      <div className="flex flex-col gap-2">
+        {branch.conditions.map((condition, condIndex) => (
+          <ConditionRow
+            key={condIndex}
+            condition={condition}
+            first={condIndex === 0}
+            suggestions={suggestionsFor(condition)}
+            defaultPresetId={defaultPresetId}
+            onChange={(changed) => setCondition(condIndex, changed)}
+            onRemove={() =>
+              onChange({
+                ...branch,
+                conditions: branch.conditions.filter((_, pos) => pos !== condIndex),
+              })
+            }
+          />
+        ))}
+        <div>
+          <Button
+            size="sm"
+            variant="ghost"
+            tabIndex={-1}
+            onClick={() =>
+              onChange({
+                ...branch,
+                conditions: [...branch.conditions, newCondition("kind", defaultPresetId)],
+              })
+            }
+          >
+            <Plus size={14} />
+            {text.addCondition}
+          </Button>
+        </div>
+      </div>
+      <div className="flex flex-col gap-2">
+        <div className="flex gap-2">
+          <TextInput
+            ref={folderInput}
+            aria-label={`${text.conditionalFolderWhen(index + 1)} ${text.conditionalFolderSaveIn}`}
+            className="flex-1 font-mono"
+            placeholder={text.conditionalFolderPlaceholder}
+            value={branch.folder}
+            onChange={(event) => onChange({ ...branch, folder: event.target.value })}
+          />
+          <Button tabIndex={-1} onClick={() => void chooseBranchFolder()}>
+            {text.chooseFolder}
+          </Button>
+        </div>
+        <PlaceholderButtons
+          input={folderInput}
+          value={branch.folder}
+          placeholders={placeholders}
+          hints={hints}
+          sites={SITE_PLACEHOLDERS}
+          onChange={(folder) => onChange({ ...branch, folder })}
+        />
+      </div>
+    </div>
+  )
+}
+
+/** The folder's placeholders, then `{tag}` when a condition looks for tags, and `{1}`, `{2}`… for the groups
+ * captured by `conditions` (or `fallbackConditions` when a conditional Save In branch inherits the rule's captures). */
+function folderPlaceholders(
+  conditions: readonly RuleCondition[],
+  fallbackConditions: readonly RuleCondition[] = [],
+): {
   placeholders: string[]
   hints: Record<string, string>
 } {
-  const groups = Array.from({ length: capturedGroups(conditions) }, (_, index) => String(index + 1))
+  const groupCount = capturedGroups(conditions) || capturedGroups(fallbackConditions)
+  const groups = Array.from({ length: groupCount }, (_, index) => String(index + 1))
+  const hasTags = looksForTags(conditions) || looksForTags(fallbackConditions)
   return {
-    placeholders: [...FOLDER_PLACEHOLDERS, ...(looksForTags(conditions) ? ["tag"] : []), ...groups],
+    placeholders: [...FOLDER_PLACEHOLDERS, ...(hasTags ? ["tag"] : []), ...groups],
     hints: {
       ...text.placeholderHints,
       ...Object.fromEntries(groups.map((group) => [group, text.capturedHint(group)])),

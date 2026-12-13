@@ -1459,6 +1459,17 @@ export const strings = {
     firstItemsHint:
       "Latest and Everything Listed leave out what was downloaded before or is in Downloads. What's listed now never shows as new: Check Now lists only what's posted later.",
     saveIn: "Save In",
+    conditionalFolders: "Conditional Save In Overrides",
+    addConditionalFolder: "Add Conditional Folder",
+    conditionalFoldersHint:
+      "Last matching condition wins. Relative paths save inside Save In above; full paths override it.",
+    conditionalFolderWhen: (index: number) => `Condition ${index}`,
+    conditionalFolderSaveIn: "Save In",
+    conditionalFolderPlaceholder: "Subfolder or Full Path",
+    conditionalFolderMoveUp: "Move Condition Up",
+    conditionalFolderMoveDown: "Move Condition Down",
+    conditionalFolderRemove: "Remove Conditional Folder",
+    conditionalBranchSummary: (condition: string, folder: string) => `${condition} → ${folder}`,
     saveInHint: "Beats every rule. {site}, {uploader} and the other placeholders work. Empty lets the rules decide.",
     rulesDecide: "The Rules Decide",
     chooseFolder: "Choose Folder…",
@@ -1966,6 +1977,7 @@ export const strings = {
       saveIn: (downloadFolder: string) => [
         "Placeholders such as {site} become the download's own: click one to put it where the cursor is, and hover over it to see what it becomes.",
         `A folder that isn't a full path goes inside the download folder, ${downloadFolder}. Leave it empty to let a rule above pick the folder.`,
+        "Add conditional Save In overrides below it to route sub-cases of a rule to different folders (last matching condition wins; relative folders resolve inside Save In above, or the download folder when it's empty).",
       ],
       fileName: [
         "How the files of matching posts are named, as in Settings → Posts of Images, and a matching shared file (from MEGA, Google Drive or another file host) when it's a single file. Videos and audio keep their preset's name.",
@@ -2049,6 +2061,8 @@ export const strings = {
       startsAs: "Starts As",
       copiedLinks: "Copied Links",
       byRule: (rule: string) => rule,
+      baseSaveIn: "Base Save In",
+      conditionalBranch: (index: number) => `Condition ${index}`,
       defaultPreset: "The default preset",
       noPreset: "No preset: a post or shared files are kept as they are.",
       rightAway: "Download right away",
@@ -2096,6 +2110,7 @@ export const strings = {
       saved: "Saved.",
       unfinished: {
         emptyValue: "Not saved yet: a condition is empty.",
+        emptyOverrideFolder: "Not saved yet: a conditional folder is empty.",
         noAction: "Not saved yet: pick what the rule does.",
       },
       refused: "Not saved.",
@@ -2126,6 +2141,17 @@ export const strings = {
     operator: "Comparison",
     value: "Value",
     saveIn: "Save In",
+    conditionalFolders: "Conditional Save In Overrides",
+    addConditionalFolder: "Add Conditional Folder",
+    conditionalFoldersHint:
+      "Last matching condition wins. Relative paths save inside Save In above; full paths override it.",
+    conditionalFolderWhen: (index: number) => `Condition ${index}`,
+    conditionalFolderSaveIn: "Save In",
+    conditionalFolderPlaceholder: "Subfolder or Full Path",
+    conditionalFolderMoveUp: "Move Condition Up",
+    conditionalFolderMoveDown: "Move Condition Down",
+    conditionalFolderRemove: "Remove Conditional Folder",
+    conditionalBranchSummary: (condition: string, folder: string) => `${condition} → ${folder}`,
     placeholderHints: {
       site: "The download's site, such as Instagram or YouTube.",
       uploader: "The uploader's name, such as National Geographic, or Unknown when there's none.",
@@ -2311,6 +2337,8 @@ export const strings = {
     deleteMessage: (rule: string) => `Delete ${rule}? Downloads added already keep their folder.`,
     errors: {
       emptyFolder: (rule: number) => `Rule ${rule} needs a folder.`,
+      emptyOverrideFolder: (rule: number) =>
+        `A conditional folder of rule ${rule} is empty. Fill it in or remove it.`,
       noAction: (rule: number) =>
         `Rule ${rule} doesn't do anything yet. Pick a folder, a file name, a preset to start with, Download Right Away or how to unpack archives.`,
       circularPreset: (rule: number) =>

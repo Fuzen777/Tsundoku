@@ -3,8 +3,10 @@ import type { RuleCondition } from "../../bindings/RuleCondition"
 import {
   canPickPreset,
   capturedGroups,
+  copyOfRule,
   describeConditions,
   describeManualConditions,
+  describeOverrideSummary,
   fieldSuggestions,
   withRemovedTypes,
   looksForTags,
@@ -13,6 +15,7 @@ import {
   newRule,
   operatorsFor,
   shownFolder,
+  shownOverrideFolder,
   sizeParts,
   sizeValue,
   takesTagList,
@@ -197,6 +200,44 @@ describe("Size conditions", () => {
 
   it("keep a rule checking the size from picking the preset", () => {
     expect(canPickPreset([size("over", "1 GB")])).toBe(false)
+    expect(canPickPreset([], [{ conditions: [size("over", "1 GB")], folder: "Large" }])).toBe(false)
+  })
+
+  it("resolves conditional Save In paths relative to base Save In and summarizes branches", () => {
+    expect(shownOverrideFolder("Images", String.raw`D:\Artists\natgeo`, String.raw`C:\Downloads`)).toBe(
+      String.raw`D:\Artists\natgeo\Images`,
+    )
+    expect(shownOverrideFolder("Images", "", String.raw`C:\Downloads`)).toBe(String.raw`C:\Downloads\Images`)
+    expect(shownOverrideFolder(String.raw`E:\Absolute`, String.raw`D:\Artists`, String.raw`C:\Downloads`)).toBe(
+      String.raw`E:\Absolute`,
+    )
+    expect(
+      describeOverrideSummary(
+        { conditions: [{ field: "kind", operator: "is", value: "images", caseSensitive: false, join: "all" }], folder: "Images" },
+        String.raw`D:\Artists\natgeo`,
+        String.raw`C:\Downloads`,
+        [],
+      ),
+    ).toEqual({
+      condition: "it's Images",
+      folder: String.raw`D:\Artists\natgeo\Images`,
+    })
+    const cloned = copyOfRule({
+      id: "rule-1",
+      name: "Test",
+      enabled: true,
+      manual: false,
+      conditions: [],
+      folder: "Base",
+      folderOverrides: [{ conditions: [size("over", "1 GB")], folder: "Big" }],
+      fileName: "",
+      missingValues: "standIn",
+      presetId: null,
+      downloadRightAway: null,
+      unpack: null,
+    })
+    cloned.folderOverrides![0].folder = "Changed"
+    expect(cloned.id).toBe("")
   })
 })
 

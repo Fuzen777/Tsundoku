@@ -2,6 +2,15 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.146 · 2026-12-13
+
+### Added
+
+- **Conditional Save In Overrides on Folder Rules (TSUN-055)**:
+  - Added optional `folder_overrides` branches (`FolderOverride`) to `FolderRule` on Automatic, Manual, and Catch-All rules (`rules::FolderRule`), evaluated bottom-up so the last matching condition wins before falling back to the rule's base **Save In** folder (`Else`), with backward-compatible serialization (`Destination.folder_override` and `RuleError.emptyOverrideFolder`).
+  - Relative branch paths resolve inside the rule's base **Save In** folder (or the Download Folder when base **Save In** is empty), while full paths override the base completely; branches support `{placeholder}` expansion, `{tag}` and `{1}`–`{9}` capture groups (falling back to parent rule captures/tags), and enforce the circular `Start As` preset guard when checking `Kind`, `Preset`, or `Size`.
+  - Updated `RuleEditor` with collapsed-until-used **Conditional Save In Overrides** cards (up/down/remove, condition builder, **Choose Folder…**, and placeholder buttons), rendered `<condition> → <folder>` branch summaries on `RulesView` rows, included overrides in rule search/filter matching, and showed `· Condition N` / `· Base Save In` beside **Saves In** in **Test a Link**.
+
 ## 0.2.145 · 2026-12-13
 
 ### Changed

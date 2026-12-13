@@ -157,4 +157,25 @@ describe("countRulesByFilter", () => {
       manual: 0,
     })
   })
+
+  it("includes conditional Save In overrides in torrent/browser filters and search", () => {
+    const withOverrides = rule({
+      conditions: [condition("site", "is", "Pixiv")],
+      folder: String.raw`D:\Artists\{uploader}`,
+      folderOverrides: [
+        {
+          conditions: [condition("source", "is", "torrent")],
+          folder: "TorrentArchive",
+        },
+        {
+          conditions: [condition("page", "contains", "fanbox.cc")],
+          folder: String.raw`E:\FanboxMirror`,
+        },
+      ],
+    })
+    expect(matchesRuleFilter(withOverrides, "torrents")).toBe(true)
+    expect(matchesRuleFilter(withOverrides, "browser")).toBe(true)
+    expect(matchesRuleSearch(withOverrides, "TorrentArchive")).toBe(true)
+    expect(matchesRuleSearch(withOverrides, "fanbox.cc")).toBe(true)
+  })
 })
