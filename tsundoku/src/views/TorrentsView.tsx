@@ -70,7 +70,6 @@ import { TextInput } from "../components/Field"
 import { IconButton } from "../components/IconButton"
 import { MarqueeOverlay } from "../components/MarqueeOverlay"
 import { Menu, type MenuItem } from "../components/Menu"
-import { MenuButton } from "../components/MenuButton"
 import { Page } from "../components/Page"
 import { StatusMessage } from "../components/StatusMessage"
 import { TorrentBatchPanel } from "../components/TorrentBatchPanel"
@@ -157,8 +156,8 @@ const LAYOUTS: readonly { value: TorrentLayout; label: string; hint: string }[] 
 ]
 
 const TORRENT_ROW_ESTIMATES: Record<TorrentLayout, number> = {
-  slots: 118,
-  rings: 110,
+  slots: 100,
+  rings: 96,
   compact: 46,
 }
 
@@ -637,8 +636,6 @@ interface RowAction extends MenuItem {
   icon: LucideIcon
   on: "button" | "more" | "menu"
   variant?: ButtonVariant
-  /** For a button that shows or hides something: whether it's shown. */
-  expanded?: boolean
 }
 
 /** A torrent's row: its name, what it holds or how its file list is read; before it starts, where it goes, with Pick
@@ -822,8 +819,7 @@ function TorrentRow({
     {
       label: detailsShown ? strings.tiles.hideDetails : strings.torrents.showDetails,
       icon: detailsShown ? PanelBottomClose : PanelBottomOpen,
-      on: "button",
-      expanded: detailsShown,
+      on: "more",
       onSelect: onToggleDetails,
     },
   ]
@@ -862,7 +858,7 @@ function TorrentRow({
       : []),
   ]
 
-  const lead = reading ? (
+  const readingLead = reading ? (
     <p className="flex min-w-0 items-center gap-1.5 text-xs text-fg-secondary tabular-nums">
       {torrent.readingSince !== null && <Loader2 size={12} className="shrink-0 animate-spin" />}
       <span className="truncate">
@@ -872,9 +868,9 @@ function TorrentRow({
         ])}
       </span>
     </p>
-  ) : (
-    !started && contents && <p className="truncate text-xs text-fg-secondary tabular-nums">{contents}</p>
-  )
+  ) : null
+  const compactLead =
+    readingLead ?? (!started && contents && <p className="truncate text-xs text-fg-secondary tabular-nums">{contents}</p>)
   const warnsDownloaded = Boolean(torrent.lastDownload) && !started
   const placing = Boolean(video) && torrent.state === "ready"
   const problem = torrent.state === "needsAttention" ? torrent.problem : null
@@ -915,11 +911,15 @@ function TorrentRow({
       {actionError && <StatusMessage tone="danger" {...actionError} />}
     </>
   )
-  const moreActions = removals.filter((action) => action.on === "more")
+  const moreActions: MenuItem[] = [
+    ...actions.filter((action) => action.on === "more"),
+    ...removals.filter((action) => action.on === "more" && !action.danger),
+    ...copies.map((item) => ({ ...item, group: strings.torrents.copy.label })),
+    ...removals.filter((action) => action.on === "more" && action.danger),
+  ]
   const buttons = (
-    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+    <div className="flex shrink-0 flex-nowrap items-center justify-end gap-1">
       <RowButtons actions={actions} />
-      {copies.length > 0 && <MenuButton label={strings.torrents.copy.label} icon={ClipboardCopy} items={copies} />}
       <RowButtons actions={removals} />
       {moreActions.length > 0 && <Menu label={strings.torrents.moreActions} items={moreActions} />}
     </div>
@@ -995,7 +995,7 @@ function TorrentRow({
         {started ? (
           <TorrentColumnCells torrent={torrent} progress={progress} />
         ) : (
-          <div className="col-[6/-2] min-w-0">{lead}</div>
+          <div className="col-[6/-2] min-w-0">{compactLead}</div>
         )}
         {buttons}
         {hasMessages && <div className="col-[5/-1] flex flex-col gap-1.5 pb-2">{messages}</div>}
@@ -1017,7 +1017,12 @@ function TorrentRow({
         <TorrentTile torrent={torrent} progress={progress} />
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <TorrentNameLine torrent={torrent} title={title} details={layout === "rings" ? "all" : "tracker"} />
+        <TorrentNameLine
+          torrent={torrent}
+          title={title}
+          details={layout === "rings" ? "all" : "tracker"}
+          unstarted={!started && !reading}
+        />
         {started ? (
           layout === "rings" ? (
             <TorrentChips torrent={torrent} progress={progress} />
@@ -1025,7 +1030,7 @@ function TorrentRow({
             <TorrentStatSlots torrent={torrent} progress={progress} />
           )
         ) : (
-          lead
+          readingLead
         )}
         {messages}
       </div>
@@ -1046,7 +1051,6 @@ function RowButtons({ actions }: { actions: readonly RowAction[] }) {
         label={action.label}
         icon={action.icon}
         variant={action.variant}
-        aria-expanded={action.expanded}
         onClick={action.onSelect}
       />
     ))

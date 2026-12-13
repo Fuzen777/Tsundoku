@@ -289,6 +289,8 @@ function MenuPanel({ label, items, anchor, focusFirst, onClose, onBack, onPointe
               >
                 {item.group}
               </p>
+            ) : !opens && item.group === undefined && previousGroup !== undefined ? (
+              <div key={`divider-${index}`} role="separator" className="my-1 border-t border-line" />
             ) : null
           const isArmed = !opens && armedIndex === index
           const shownLabel = isArmed && !opens && item.confirmLabel ? item.confirmLabel : itemLabel

@@ -18,7 +18,7 @@ import { formatBytes, formatContents, formatDuration, formatSpeed, joinDetails }
 import { describeHold } from "./holds"
 import type { FileType } from "./bindings/FileType"
 import { contentType } from "./fileTypes"
-import { folderCount, sharedPickSummary, typeTotals, type CountedFile, type TypeTotal } from "./sharedFiles"
+import { folderCount, pickedBytes, sharedPickSummary, sharedPickedOf, typeTotals, type CountedFile, type TypeTotal } from "./sharedFiles"
 import { formatTorrentLimitField, parseTorrentSpeedLimit } from "./speedLimits"
 import { strings } from "./strings"
 
@@ -42,6 +42,44 @@ export function torrentContents(torrent: Torrent): string | null {
   const video = torrent.video
   if (!video) return null
   return sharedPickSummary(video) ?? formatContents(video)
+}
+
+/** File count and size shown inline on Row 1 (`TorrentNameLine`) for Slots & Rings rows. */
+export interface TorrentNameContents {
+  files: string | null
+  size: string | null
+}
+
+/** Formats file count and (for unstarted torrents) picked/total size for `TorrentNameLine`. */
+export function torrentNameContents(
+  torrent: Torrent,
+  details: "all" | "tracker",
+  unstarted: boolean,
+): TorrentNameContents {
+  const video = torrent.video
+  if (!video || !video.files || video.files.count <= 0) return { files: null, size: null }
+  if (!unstarted) {
+    return {
+      files: details === "all" ? strings.torrents.fileCount(video.files.count) : null,
+      size: null,
+    }
+  }
+  const shared = video.sharedFiles ?? []
+  const picked = shared.length > 0 ? sharedPickedOf(shared) : null
+  const partial = picked !== null && picked.size < shared.length
+  const files = partial
+    ? strings.torrents.pickedFileCount(picked.size, shared.length)
+    : details === "all" || video.files.count > 1
+      ? strings.torrents.fileCount(video.files.count)
+      : null
+  const bytes = partial ? pickedBytes(shared, picked) : video.files.bytes
+  const size =
+    partial || bytes > 0
+      ? formatBytes(bytes)
+      : files === null
+        ? strings.preview.fileContents(1, null)
+        : null
+  return { files, size }
 }
 
 /** Whether a torrent has several files to pick from, before it starts: its ticks stay once it has. */

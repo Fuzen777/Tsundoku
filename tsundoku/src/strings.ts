@@ -659,6 +659,9 @@ export const strings = {
     },
     /** Rings, after its name: how many files it holds. */
     fileCount: (count: number) => `${count.toLocaleString()} ${count === 1 ? "file" : "files"}`,
+    /** Unstarted multi-file torrent with some files left out: how many are picked. */
+    pickedFileCount: (picked: number, total: number) =>
+      `${picked.toLocaleString()} of ${total.toLocaleString()} files`,
     /** A downloading torrent's bar, drawn from its pieces: its hover text. */
     pieces: "Its pieces: downloaded, missing, and in red those no peer connected has",
     /** Rings, as a chip: the time left. */

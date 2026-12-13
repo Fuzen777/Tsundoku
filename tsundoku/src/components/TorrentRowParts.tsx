@@ -22,6 +22,7 @@ import {
   torrentFraction,
   torrentIdle,
   torrentKind,
+  torrentNameContents,
   torrentRuns,
   torrentRing,
   torrentSlots,
@@ -293,48 +294,61 @@ export function TorrentRing({ torrent, progress }: TorrentPartProps) {
   )
 }
 
-/** A torrent's name, then in 12 px muted text what it holds, how many files and its first tracker with the site's
- * icon (Rings). */
+/** A torrent's name, then in 12 px muted text what it holds, its file count and (before it starts) size, and its
+ * first tracker with the site's icon. */
 export function TorrentNameLine({
   torrent,
   title,
   details = "all",
+  unstarted = false,
 }: {
   torrent: Torrent
   title: string
   /** After the name: what it holds, its file count and its tracker (Rings), or only its tracker (Slots, 0.2.94). */
   details?: "all" | "tracker"
+  /** Read-but-unstarted Slots/Rings rows fold file count + size into this line to keep the card at two rows. */
+  unstarted?: boolean
 }) {
   const held = useTorrentKind(torrent)
   const kind = details === "all" ? held : null
-  const count = details === "all" ? (torrent.video?.files?.count ?? null) : null
+  const nameContents = torrentNameContents(torrent, details, unstarted)
   const tracker = torrent.trackers[0]?.name ?? null
   const Icon = kind?.Icon ?? null
+  const parts: ReactNode[] = []
+  if (Icon && kind) {
+    parts.push(
+      <span key="kind" className="inline-flex items-center gap-1.5">
+        <Icon size={12} aria-hidden />
+        <span>{kind.name}</span>
+      </span>,
+    )
+  }
+  if (nameContents.files) parts.push(<span key="files">{nameContents.files}</span>)
+  if (nameContents.size) parts.push(<span key="size">{nameContents.size}</span>)
+  if (tracker) {
+    parts.push(
+      <span key="tracker" className="inline-flex min-w-0 items-center gap-1.5">
+        <TrackerIcon tracker={tracker} />
+        <span className="max-w-48 truncate">{tracker}</span>
+      </span>,
+    )
+  }
   return (
     <div className="flex min-w-0 items-baseline gap-3">
       <p className="truncate font-medium" data-tooltip={title}>
         {title}
       </p>
-      {(kind || tracker) && (
-        <p className="flex shrink-0 items-center gap-1.5 self-center text-xs text-fg-muted">
-          {Icon && kind && (
-            <>
-              <Icon size={12} aria-hidden />
-              <span>{kind.name}</span>
-            </>
-          )}
-          {count !== null && (
-            <>
-              <span aria-hidden>{strings.separator.trim()}</span>
-              <span>{strings.torrents.fileCount(count)}</span>
-            </>
-          )}
-          {tracker && (
-            <>
-              {kind && <span aria-hidden>{strings.separator.trim()}</span>}
-              <TrackerIcon tracker={tracker} />
-              <span className="max-w-48 truncate">{tracker}</span>
-            </>
+      {parts.length > 0 && (
+        <p className="flex shrink-0 items-center gap-1.5 self-center text-xs text-fg-muted tabular-nums">
+          {parts.flatMap((part, index) =>
+            index === 0
+              ? [part]
+              : [
+                  <span key={`sep-${index}`} aria-hidden>
+                    {strings.separator.trim()}
+                  </span>,
+                  part,
+                ],
           )}
         </p>
       )}
@@ -449,11 +463,11 @@ function Chip({ tone, name, children }: { tone: TorrentTone | null; name: string
 /**
  * Compact's columns, shared by the header and every row: the dot, what it holds, how far it is (a pill), the name, the
  * stage, the size, the download speed, the upload speed, the seeds and peers, the ratio, the time left and the
- * buttons. Where the list is under 72 rem wide (a container query on it), Up and Ratio are left out. Its bar runs along
- * the card's bottom edge (`TorrentEdgeBar`).
+ * buttons (212 px for up to 6 single-row icon buttons). Where the list is under 72 rem wide (a container query on it),
+ * Up and Ratio are left out. Its bar runs along the card's bottom edge (`TorrentEdgeBar`).
  */
 export const TORRENT_COLUMNS =
-  "grid items-center gap-x-3 grid-cols-[16px_8px_16px_40px_minmax(0,1fr)_88px_144px_80px_96px_72px_176px] @6xl:grid-cols-[16px_8px_16px_40px_minmax(0,1fr)_88px_144px_80px_80px_96px_88px_72px_176px]"
+  "grid items-center gap-x-3 grid-cols-[16px_8px_16px_40px_minmax(0,1fr)_88px_144px_80px_96px_72px_212px] @6xl:grid-cols-[16px_8px_16px_40px_minmax(0,1fr)_88px_144px_80px_80px_96px_88px_72px_212px]"
 
 /** A column only shown where the list is wide enough. */
 const WIDE_ONLY = "hidden @6xl:block"

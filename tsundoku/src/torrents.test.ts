@@ -50,6 +50,7 @@ import {
   shownTorrentFolder,
   torrentFolderMissing,
   torrentContents,
+  torrentNameContents,
   torrentFilePath,
   torrentFolder,
   torrentFraction,
@@ -191,6 +192,46 @@ describe("torrentContents", () => {
     expect(picksFiles(torrent({ video: read([5]) }))).toBe(false)
     expect(picksFiles(torrent())).toBe(false)
     expect(picksFiles(started("stopped"))).toBe(false)
+  })
+})
+
+describe("torrentNameContents", () => {
+  it("formats unstarted file counts and sizes inline for Slots and Rings, while leaving started Rows without size", () => {
+    expect(torrentNameContents(torrent(), "tracker", true)).toEqual({ files: null, size: null })
+    expect(torrentNameContents(started("downloading"), "tracker", false)).toEqual({ files: null, size: null })
+    expect(
+      torrentNameContents(
+        { ...started("downloading"), video: read([300 * MB, 200 * MB, 100 * MB]) },
+        "all",
+        false,
+      ),
+    ).toEqual({ files: strings.torrents.fileCount(3), size: null })
+
+    const oneFile = read([420 * MB])
+    expect(torrentNameContents(torrent({ state: "ready", video: oneFile }), "tracker", true)).toEqual({
+      files: null,
+      size: "420.0 MB",
+    })
+    expect(torrentNameContents(torrent({ state: "ready", video: oneFile }), "all", true)).toEqual({
+      files: strings.torrents.fileCount(1),
+      size: "420.0 MB",
+    })
+
+    const multiAll = read([300 * MB, 200 * MB, 100 * MB])
+    expect(torrentNameContents(torrent({ state: "ready", video: multiAll }), "tracker", true)).toEqual({
+      files: strings.torrents.fileCount(3),
+      size: "600.0 MB",
+    })
+
+    const multiPartial = read([300 * MB, 200 * MB, 100 * MB], [1])
+    expect(torrentNameContents(torrent({ state: "ready", video: multiPartial }), "tracker", true)).toEqual({
+      files: strings.torrents.pickedFileCount(2, 3),
+      size: "400.0 MB",
+    })
+    expect(torrentNameContents(torrent({ state: "ready", video: multiPartial }), "all", true)).toEqual({
+      files: strings.torrents.pickedFileCount(2, 3),
+      size: "400.0 MB",
+    })
   })
 })
 

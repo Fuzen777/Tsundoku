@@ -2,6 +2,14 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.140 · 2026-12-13
+
+### Changed
+
+- **Compact Unstarted Torrent Rows & Single-Row Action Buttons (TSUN-065)**:
+  - Merged read-but-unstarted torrent file counts and sizes (`3 files · 1.2 GB`, `2 of 3 files · 800 MB`, or `420 MB`) into Row 1 (`TorrentNameLine`) in **Slots** and **Rings** layouts, removing the extra standalone contents line so ready torrent cards sit cleanly on two rows (`TorrentNameLine` + folder/rule line).
+  - Kept torrent row action buttons strictly on a single non-wrapping line across **Slots**, **Rings**, and **Compact** (widening Compact's trailing action column from `176 px` to `212 px`) by keeping **Resume Seeding** inline and moving **Show Details** and **Copy** (grouped under a **Copy** heading and hairline divider above destructive actions) into the **More Actions** (`⋯`) menu while keeping **Copy** as a submenu in the right-click context menu.
+
 ## 0.2.139 · 2026-12-13
 
 ### Added
