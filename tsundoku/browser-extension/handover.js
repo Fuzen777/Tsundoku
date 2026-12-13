@@ -8,6 +8,8 @@
 // with the browser, and Tsundoku adopts finished files (moving by Rules, unpacking, recording in History) except
 // manual Save As folders, POST forms, and private windows.
 
+import { BADGE_COLORS, downloadToast, magnetToast, sendLinkToast } from './confirmations.js'
+
 /** The helper's name: the app's identifier (Tsundoku writes the one of the copy that packs this file in its place). */
 export const HOST = 'io.github.fuzen777.tsundoku'
 /** How long a direct download's headers are held for Tsundoku's answer in Take mode. */
@@ -48,6 +50,8 @@ const DOWNLOAD_TYPES = new Set([
 let enabled = null
 let take = null
 let hold = null
+let confirmInPage = null
+let badgeTimer = null
 let port = null
 /** Tsundoku's greeting: its version, the shipped extension version, and whether Take is enabled. */
 let app = null
@@ -135,6 +139,14 @@ async function currentHold() {
   return hold
 }
 
+async function shouldConfirmInPage() {
+  if (confirmInPage === null) {
+    const stored = await browser.storage.local.get('confirmInPage')
+    confirmInPage ??= stored.confirmInPage !== false
+  }
+  return confirmInPage
+}
+
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.enabled && typeof changes.enabled.newValue === 'boolean') {
     enabled = changes.enabled.newValue
@@ -145,6 +157,9 @@ browser.storage.onChanged.addListener((changes, area) => {
   }
   if (area === 'local' && changes.lastHold && typeof changes.lastHold.newValue === 'boolean') {
     hold = changes.lastHold.newValue
+  }
+  if (area === 'local' && changes.confirmInPage && typeof changes.confirmInPage.newValue === 'boolean') {
+    confirmInPage = changes.confirmInPage.newValue
   }
 })
 
@@ -243,6 +258,56 @@ async function notifyBypassed({ url, name, page, mime, size }) {
   }
 }
 
+function flashBadge(toast) {
+  if (!browser.action?.setBadgeText) return
+  if (badgeTimer) clearTimeout(badgeTimer)
+  void browser.action.setBadgeBackgroundColor?.({ color: BADGE_COLORS[toast.tone] ?? BADGE_COLORS.info }).catch(() => null)
+  void browser.action.setBadgeTextColor?.({ color: '#ffffff' }).catch(() => null)
+  void browser.action.setBadgeText({ text: toast.badge }).catch(() => null)
+  badgeTimer = setTimeout(() => {
+    badgeTimer = null
+    void browser.action.setBadgeText({ text: '' }).catch(() => null)
+  }, 2200)
+}
+
+async function resolveToastTab(preferredTabId, preferActive = false) {
+  if (!preferActive && typeof preferredTabId === 'number' && preferredTabId >= 0) {
+    try {
+      const tab = await browser.tabs.get(preferredTabId)
+      if (tab && !tab.incognito && /^https?:/i.test(tab.url ?? '')) return tab
+    } catch {
+      // Tab closed or unavailable; fall back to the active tab.
+    }
+  }
+  for (const query of [
+    { active: true, currentWindow: true },
+    { active: true, lastFocusedWindow: true },
+  ]) {
+    try {
+      const [tab] = await browser.tabs.query(query)
+      if (tab && !tab.incognito && /^https?:/i.test(tab.url ?? '')) return tab
+    } catch {
+      // Query unavailable in this window state.
+    }
+  }
+  return null
+}
+
+async function notifyConfirmation(preferredTabId, toast, options = {}) {
+  if (!toast || !(await shouldConfirmInPage())) return
+  const preferActive = options.afterClose ? Boolean(await options.afterClose) : false
+  const tab = await resolveToastTab(preferredTabId, preferActive)
+  if (tab && typeof tab.id === 'number') {
+    try {
+      const reply = await browser.tabs.sendMessage(tab.id, { type: 'tsundokuToast', toast }, { frameId: 0 })
+      if (reply?.shown === true) return
+    } catch {
+      // Restricted page (about:, store, WebExtension) or unloaded page: fall back to toolbar badge.
+    }
+  }
+  flashBadge(toast)
+}
+
 /** Answers Tsundoku with a link sent from context menu or popup. */
 async function sendLink(address, page) {
   if (!/^(https?|magnet):/i.test(address)) {
@@ -254,10 +319,15 @@ async function sendLink(address, page) {
     const name = /^magnet:/i.test(address) ? magnetDisplayName(address) : lastPart(address)
     record('sent', { name, outcome })
   }
+  const rawError = reply?.error ?? null
+  const error =
+    rawError === 'noApp'
+      ? "Tsundoku isn't running"
+      : rawError ?? (reply ? null : "Tsundoku didn't answer.")
   return {
     ok: Boolean(reply && !reply.error),
     outcome,
-    error: reply?.error ?? (reply ? null : "Tsundoku didn't answer."),
+    error,
   }
 }
 
@@ -298,7 +368,10 @@ browser.contextMenus?.onClicked.addListener((info, tab) => {
         ? info.srcUrl
         : info.pageUrl || tab?.url
   if (!target || !/^(https?|magnet):/i.test(target)) return
-  void sendLink(target, info.pageUrl || tab?.url || null)
+  const name = /^magnet:/i.test(target) ? magnetDisplayName(target) : lastPart(target)
+  void sendLink(target, info.pageUrl || tab?.url || null).then((reply) =>
+    notifyConfirmation(tab?.id ?? -1, sendLinkToast({ name, ...reply })),
+  )
 })
 
 function trim(map, most) {
@@ -581,7 +654,7 @@ async function settleLook(offer) {
 }
 
 /** Offers a download in Take mode, holding up to `holdMs`, and cancels the browser's copy only if Tsundoku matched. */
-async function settleTake(offer, holdMs, cancelBrowsers) {
+async function settleTake(offer, holdMs, cancelBrowsers, confirmContext = {}) {
   const started = performance.now()
   const verdict = await ask('offer', { offer, mode: 'take' }, holdMs)
   const ms = Math.round(performance.now() - started)
@@ -598,11 +671,13 @@ async function settleTake(offer, holdMs, cancelBrowsers) {
     : verdict?.error === 'noApp'
       ? "Tsundoku isn't running"
       : 'no answer in time'
+  const duplicate = verdict?.duplicate === true
+  const browserFinished = outcome.browserFinished === true
   record('decision', {
     name: offer.name,
     answered,
     taken: cancelled,
-    duplicate: verdict?.duplicate === true,
+    duplicate,
     match: answered ? verdict.match === true : null,
     reason,
     ms,
@@ -614,26 +689,46 @@ async function settleTake(offer, holdMs, cancelBrowsers) {
     answered,
     ms,
     holdMs,
-    browserFinished: outcome.browserFinished === true,
+    browserFinished,
     path: outcome.path ?? null,
     bytes: outcome.bytes ?? null,
     downloadId: outcome.downloadId ?? null,
   })
+  const toast = downloadToast({
+    name: offer.name,
+    answered,
+    taken: cancelled,
+    duplicate,
+    browserFinished,
+    verdict,
+    reason,
+  })
+  if (toast) {
+    void notifyConfirmation(confirmContext.tabId ?? -1, toast, {
+      afterClose: confirmContext.afterClose,
+    })
+  }
   return cancelled
 }
 
 /** A tab opened only for a download stays empty once the download is cancelled: close it as the browser would. */
 function closeIfLeftBlank(details) {
-  if (details.type !== 'main_frame' || details.tabId < 0) return
-  setTimeout(async () => {
-    try {
-      const tab = await browser.tabs.get(details.tabId)
-      if (tab.url !== 'about:blank') return
-      await browser.tabs.remove(tab.id)
-    } catch {
-      // The tab is gone already.
-    }
-  }, 400)
+  if (details.type !== 'main_frame' || details.tabId < 0) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    setTimeout(async () => {
+      let closed = false
+      try {
+        const tab = await browser.tabs.get(details.tabId)
+        if (tab.url === 'about:blank') {
+          await browser.tabs.remove(tab.id)
+          closed = true
+        }
+      } catch {
+        // The tab is gone already.
+      }
+      resolve(closed)
+    }, 400)
+  })
 }
 
 /**
@@ -687,9 +782,21 @@ async function handleHeaders(details, offer) {
     void settleLook(offer)
     return {}
   }
-  const cancelled = await settleTake(offer, holdFor(offer), async () => ({ cancelled: true }))
-  if (!cancelled) return {}
-  closeIfLeftBlank(details)
+  let finishClose = () => {}
+  const afterClose = new Promise((resolve) => {
+    finishClose = resolve
+  })
+  const cancelled = await settleTake(
+    offer,
+    holdFor(offer),
+    async () => ({ cancelled: true }),
+    { tabId: details.tabId, afterClose },
+  )
+  if (!cancelled) {
+    finishClose(false)
+    return {}
+  }
+  void closeIfLeftBlank(details).then(finishClose)
   return { cancel: true }
 }
 
@@ -710,8 +817,9 @@ function magnetDisplayName(magnetUrl) {
   return 'Magnet Link'
 }
 
-async function handleMagnet(magnetUrl, page, skipDuplicate = false) {
+async function handleMagnet(magnetUrl, page, skipDuplicate = false, confirmContext = {}) {
   if (!(await isEnabled()) || !(await currentHold())) return false
+  const name = magnetDisplayName(magnetUrl)
   const started = performance.now()
   const reply = await ask(
     'magnet',
@@ -719,10 +827,11 @@ async function handleMagnet(magnetUrl, page, skipDuplicate = false) {
     HOLD_MS,
   )
   const ms = Math.round(performance.now() - started)
+  const answered = reply !== null && !reply.error
   const handled = reply?.handled === true
   record('decision', {
-    name: magnetDisplayName(magnetUrl),
-    answered: reply !== null && !reply.error,
+    name,
+    answered,
     taken: handled,
     duplicate: false,
     match: handled,
@@ -734,13 +843,29 @@ async function handleMagnet(magnetUrl, page, skipDuplicate = false) {
     ms,
     late: ms > HOLD_MS,
   })
+  const toast = magnetToast({ name, answered, handled, reply })
+  if (toast) {
+    void notifyConfirmation(confirmContext.tabId ?? -1, toast, {
+      afterClose: confirmContext.afterClose,
+    })
+  }
   return handled
 }
 
 async function handleMagnetRedirect(details, magnetUrl, skipDuplicate = false) {
-  const handled = await handleMagnet(magnetUrl, details.originUrl ?? null, skipDuplicate)
-  if (!handled) return {}
-  closeIfLeftBlank(details)
+  let finishClose = () => {}
+  const afterClose = new Promise((resolve) => {
+    finishClose = resolve
+  })
+  const handled = await handleMagnet(magnetUrl, details.originUrl ?? null, skipDuplicate, {
+    tabId: details.tabId,
+    afterClose,
+  })
+  if (!handled) {
+    finishClose(false)
+    return {}
+  }
+  void closeIfLeftBlank(details).then(finishClose)
   return { cancel: true }
 }
 
@@ -881,7 +1006,7 @@ async function created(item) {
   offerByDownloadId.set(item.id, offer.id)
   trim(offerByDownloadId, KEPT_REQUESTS)
   if (await currentHold()) {
-    await settleTake(offer, ANSWER_MS, () => cancelBrowserDownload(item.id))
+    await settleTake(offer, ANSWER_MS, () => cancelBrowserDownload(item.id), { tabId: -1 })
   } else {
     await settleLook(offer)
   }
@@ -928,9 +1053,9 @@ browser.runtime.onMessage.addListener((message, sender) => {
     return undefined
   }
   if (message?.type === 'magnet' && typeof message.url === 'string') {
-    return handleMagnet(message.url, message.page ?? null, message.skipDuplicate === true).then(
-      (handled) => ({ handled }),
-    )
+    return handleMagnet(message.url, message.page ?? null, message.skipDuplicate === true, {
+      tabId: sender?.tab?.id ?? -1,
+    }).then((handled) => ({ handled }))
   }
   if (message?.type === 'sendPage') {
     return (async () => {
@@ -947,12 +1072,14 @@ browser.runtime.onMessage.addListener((message, sender) => {
     const reached = await reach()
     const taking = await currentTake()
     const holding = await currentHold()
+    const confirming = await shouldConfirmInPage()
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true }).catch(() => [])
     const canSendPage = Boolean(tab && !tab.incognito && /^https?:/i.test(tab.url ?? ''))
     return {
       enabled: on,
       take: taking,
       hold: holding,
+      confirmInPage: confirming,
       canSendPage,
       app: reached,
       appError,

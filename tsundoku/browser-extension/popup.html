@@ -32,6 +32,9 @@
         margin: 2px 0;
         font-weight: 500;
       }
+      label.toggle {
+        margin-top: 8px;
+      }
       small {
         display: block;
         margin-left: 22px;
@@ -86,6 +89,8 @@
       <label><input type="radio" name="enabled" value="off" /> Off</label>
       <small>Pause in this browser. Tsundoku isn't told about downloads.</small>
     </form>
+    <label class="toggle"><input id="confirm-in-page" type="checkbox" checked /> Show In-Page Confirmations</label>
+    <small>Briefly confirms in the tab when Tsundoku takes a download, magnet, or sent link.</small>
     <h2>Latest</h2>
     <ul id="latest"></ul>
     <script type="module" src="popup.js"></script>

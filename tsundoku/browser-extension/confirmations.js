@@ -1,0 +1,154 @@
+// Pure confirmation payload builders for in-page toasts and toolbar badge fallbacks.
+
+/** @typedef {'success' | 'info' | 'warning' | 'error'} ToastTone */
+
+/**
+ * @typedef {object} ConfirmationToast
+ * @property {ToastTone} tone
+ * @property {string} badge
+ * @property {string} title
+ * @property {string} detail
+ */
+
+export const BADGE_COLORS = {
+  success: '#0f7b0f',
+  info: '#165e83',
+  warning: '#9a5b00',
+  error: '#b3261e',
+}
+
+/**
+ * Confirmation payload for Take-mode download offers; null stays silent (Leave rules, non-matching Rules mode).
+ * @param {{
+ *   name?: string | null,
+ *   answered: boolean,
+ *   taken: boolean,
+ *   duplicate?: boolean,
+ *   browserFinished?: boolean,
+ *   verdict?: { take?: boolean, match?: boolean, error?: string } | null,
+ *   reason?: string | null,
+ * }} input
+ * @returns {ConfirmationToast | null}
+ */
+export function downloadToast({ name, answered, taken, duplicate, browserFinished, verdict, reason }) {
+  const itemName = name || 'Download'
+  if (taken && duplicate) {
+    return {
+      tone: 'warning',
+      badge: '!',
+      title: 'Already downloaded — paused in Downloads',
+      detail: itemName,
+    }
+  }
+  if (taken || (!taken && browserFinished && verdict?.take === true && verdict?.match === true)) {
+    return {
+      tone: 'success',
+      badge: '✓',
+      title: 'Taken by Tsundoku',
+      detail: itemName,
+    }
+  }
+  if (!answered) {
+    const noApp = verdict?.error === 'noApp'
+    return {
+      tone: 'error',
+      badge: '!',
+      title: noApp ? "Tsundoku isn't running" : 'Left to the browser',
+      detail: noApp ? 'Left to the browser' : reason || 'No answer in time',
+    }
+  }
+  if (verdict?.take !== true) return null
+  if (verdict?.match === false || !taken) {
+    return {
+      tone: 'warning',
+      badge: '!',
+      title: 'Left to the browser',
+      detail: reason ? `${itemName} (${reason})` : itemName,
+    }
+  }
+  return null
+}
+
+/**
+ * Confirmation payload for intercepted magnet clicks/redirects.
+ * @param {{
+ *   name?: string | null,
+ *   answered: boolean,
+ *   handled: boolean,
+ *   reply?: { error?: string } | null,
+ * }} input
+ * @returns {ConfirmationToast | null}
+ */
+export function magnetToast({ name, answered, handled, reply }) {
+  const itemName = name || 'Magnet Link'
+  if (handled) {
+    return {
+      tone: 'success',
+      badge: '✓',
+      title: 'Sent to Torrents',
+      detail: itemName,
+    }
+  }
+  if (!answered) {
+    const noApp = reply?.error === 'noApp'
+    return {
+      tone: 'error',
+      badge: '!',
+      title: noApp ? "Tsundoku isn't running" : 'Left to the browser',
+      detail: noApp ? 'Left to the browser' : itemName,
+    }
+  }
+  return null
+}
+
+/**
+ * Confirmation payload for context menu Send Link / Send Media / Send Page actions.
+ * @param {{
+ *   name?: string | null,
+ *   ok: boolean,
+ *   outcome?: string | null,
+ *   error?: string | null,
+ * }} input
+ * @returns {ConfirmationToast}
+ */
+export function sendLinkToast({ name, ok, outcome, error }) {
+  const itemName = name || 'Link'
+  if (!ok) {
+    return {
+      tone: 'error',
+      badge: '!',
+      title: error === 'noApp' ? "Tsundoku isn't running" : error || "Tsundoku didn't answer",
+      detail: itemName,
+    }
+  }
+  if (outcome === 'torrents') {
+    return {
+      tone: 'success',
+      badge: '✓',
+      title: 'Sent to Torrents',
+      detail: itemName,
+    }
+  }
+  if (outcome === 'pending') {
+    return {
+      tone: 'success',
+      badge: '✓',
+      title: 'Sent to Pending',
+      detail: itemName,
+    }
+  }
+  if (outcome === 'alreadyHere') {
+    return {
+      tone: 'info',
+      badge: '✓',
+      title: 'Already in Tsundoku',
+      detail: itemName,
+    }
+  }
+  return {
+    tone: 'warning',
+    badge: '!',
+    title: 'Nothing to download',
+    detail: itemName,
+  }
+}

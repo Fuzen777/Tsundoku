@@ -1,0 +1,134 @@
+import { describe, expect, it } from "vitest"
+import { BADGE_COLORS, downloadToast, magnetToast, sendLinkToast } from "../browser-extension/confirmations.js"
+
+describe("downloadToast", () => {
+  it("reports taken downloads, browser-finished adoptions, and paused duplicates", () => {
+    expect(
+      downloadToast({ name: "video.mp4", answered: true, taken: true, duplicate: false, verdict: { take: true, match: true } }),
+    ).toEqual({
+      tone: "success",
+      badge: "✓",
+      title: "Taken by Tsundoku",
+      detail: "video.mp4",
+    })
+
+    expect(
+      downloadToast({
+        name: "fast.zip",
+        answered: true,
+        taken: false,
+        browserFinished: true,
+        verdict: { take: true, match: true },
+      }),
+    ).toEqual({
+      tone: "success",
+      badge: "✓",
+      title: "Taken by Tsundoku",
+      detail: "fast.zip",
+    })
+
+    expect(
+      downloadToast({ name: "repeat.mkv", answered: true, taken: true, duplicate: true, verdict: { take: true, match: true } }),
+    ).toEqual({
+      tone: "warning",
+      badge: "!",
+      title: "Already downloaded — paused in Downloads",
+      detail: "repeat.mkv",
+    })
+  })
+
+  it("reports failures and fallback mismatches while staying silent on Leave or Look answers", () => {
+    expect(
+      downloadToast({ name: "a.zip", answered: false, taken: false, verdict: { error: "noApp" } }),
+    ).toEqual({
+      tone: "error",
+      badge: "!",
+      title: "Tsundoku isn't running",
+      detail: "Left to the browser",
+    })
+
+    expect(
+      downloadToast({ name: "a.zip", answered: false, taken: false, reason: "no answer in time" }),
+    ).toEqual({
+      tone: "error",
+      badge: "!",
+      title: "Left to the browser",
+      detail: "no answer in time",
+    })
+
+    expect(
+      downloadToast({
+        name: "page.zip",
+        answered: true,
+        taken: false,
+        verdict: { take: true, match: false },
+        reason: "HTML page",
+      }),
+    ).toEqual({
+      tone: "warning",
+      badge: "!",
+      title: "Left to the browser",
+      detail: "page.zip (HTML page)",
+    })
+
+    expect(
+      downloadToast({ name: "small.zip", answered: true, taken: false, verdict: { take: false, match: false } }),
+    ).toBeNull()
+  })
+})
+
+describe("magnetToast", () => {
+  it("reports Sent to Torrents, unreachable app, and silent declines", () => {
+    expect(magnetToast({ name: "Release Pack", answered: true, handled: true })).toEqual({
+      tone: "success",
+      badge: "✓",
+      title: "Sent to Torrents",
+      detail: "Release Pack",
+    })
+
+    expect(magnetToast({ name: "Release Pack", answered: false, handled: false, reply: { error: "noApp" } })).toEqual({
+      tone: "error",
+      badge: "!",
+      title: "Tsundoku isn't running",
+      detail: "Left to the browser",
+    })
+
+    expect(magnetToast({ name: "Release Pack", answered: true, handled: false })).toBeNull()
+  })
+})
+
+describe("sendLinkToast", () => {
+  it("covers Torrents, Pending, Already in Tsundoku, Nothing to download, and errors", () => {
+    expect(sendLinkToast({ name: "arch.torrent", ok: true, outcome: "torrents" })).toEqual({
+      tone: "success",
+      badge: "✓",
+      title: "Sent to Torrents",
+      detail: "arch.torrent",
+    })
+    expect(sendLinkToast({ name: "watch", ok: true, outcome: "pending" })).toEqual({
+      tone: "success",
+      badge: "✓",
+      title: "Sent to Pending",
+      detail: "watch",
+    })
+    expect(sendLinkToast({ name: "watch", ok: true, outcome: "alreadyHere" })).toEqual({
+      tone: "info",
+      badge: "✓",
+      title: "Already in Tsundoku",
+      detail: "watch",
+    })
+    expect(sendLinkToast({ name: "page", ok: true, outcome: "none" })).toEqual({
+      tone: "warning",
+      badge: "!",
+      title: "Nothing to download",
+      detail: "page",
+    })
+    expect(sendLinkToast({ name: "page", ok: false, error: "noApp" })).toEqual({
+      tone: "error",
+      badge: "!",
+      title: "Tsundoku isn't running",
+      detail: "page",
+    })
+    expect(Object.keys(BADGE_COLORS)).toEqual(["success", "info", "warning", "error"])
+  })
+})

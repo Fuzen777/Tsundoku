@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.127 · 2026-12-13
+
+### Added
+
+- **Browser Extension: In-Page Confirmation Toasts (TSUN-041)**: updated the bundled browser extension (`0.4.0`) to show a compact, non-intrusive bottom-right toast pill in the active tab (inside a closed Shadow DOM built without `innerHTML`, respecting `prefers-color-scheme` and `prefers-reduced-motion`, stacking up to 4 pills for 2.6s with hover pause and click-to-dismiss) whenever Tsundoku takes a download, pauses an already-downloaded duplicate, routes a `magnet:` click/redirect to Torrents, completes a right-click **Send Link / Media / Page to Tsundoku** action (`Sent to Pending`, `Sent to Torrents`, `Already in Tsundoku`, `Nothing to download`), or fails/falls back (`Tsundoku isn't running`, `Left to the browser`). Falls back to a brief toolbar icon badge flash (`✓` / `!`) on restricted pages (`about:`, store pages), closes empty download tabs before confirming on the remaining active tab, stays silent for Look mode and `Alt+click` bypasses, and adds a **Show In-Page Confirmations** toggle (on by default) in the extension popup.
+
 ## 0.2.126 · 2026-12-13
 
 ### Improved

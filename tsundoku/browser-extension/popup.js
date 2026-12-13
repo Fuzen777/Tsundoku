@@ -72,6 +72,8 @@ function show(state) {
 
   const value = state.enabled ? 'on' : 'off'
   for (const input of document.querySelectorAll('input[name="enabled"]')) input.checked = input.value === value
+  const confirmToggle = document.getElementById('confirm-in-page')
+  if (confirmToggle) confirmToggle.checked = state.confirmInPage !== false
 
   const latest = document.getElementById('latest')
   latest.replaceChildren()
@@ -87,6 +89,10 @@ document.getElementById('modes').addEventListener('change', (event) => {
   if (event.target.name === 'enabled') {
     browser.storage.local.set({ enabled: event.target.value === 'on' })
   }
+})
+
+document.getElementById('confirm-in-page').addEventListener('change', (event) => {
+  browser.storage.local.set({ confirmInPage: event.target.checked })
 })
 
 document.getElementById('send-page').addEventListener('click', async () => {
