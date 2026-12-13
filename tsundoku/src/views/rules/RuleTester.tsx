@@ -197,7 +197,11 @@ function TrialOutcome({ video, ruleId, onChooseRule, onRevealRule }: TrialOutcom
         <Row label={text.browserDownloads}>
           {takeBrowser ? (
             <span className="flex items-center gap-1.5 text-fg-secondary">
-              {takeBrowser.takeBrowser ? text.takeInBrowser : text.leaveInBrowser}
+              {takeBrowser.takeBrowser === "take"
+                ? text.takeInBrowser
+                : takeBrowser.takeBrowser === "adopt"
+                  ? text.adoptInBrowser
+                  : text.leaveInBrowser}
               {ruleLink(takeBrowser.rule)}
             </span>
           ) : (

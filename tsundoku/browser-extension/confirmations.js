@@ -25,7 +25,7 @@ export const BADGE_COLORS = {
  *   taken: boolean,
  *   duplicate?: boolean,
  *   browserFinished?: boolean,
- *   verdict?: { take?: boolean, match?: boolean, error?: string } | null,
+ *   verdict?: { take?: boolean, match?: boolean, adopt?: boolean, error?: string } | null,
  *   reason?: string | null,
  * }} input
  * @returns {ConfirmationToast | null}
@@ -67,6 +67,29 @@ export function downloadToast({ name, answered, taken, duplicate, browserFinishe
     }
   }
   return null
+}
+
+/**
+ * Confirmation payload for a finished browser download adopted (or caught as a duplicate) by Tsundoku.
+ * @param {{ name?: string | null, duplicate?: boolean }} input
+ * @returns {ConfirmationToast}
+ */
+export function adoptedToast({ name, duplicate }) {
+  const itemName = name || 'Download'
+  if (duplicate) {
+    return {
+      tone: 'warning',
+      badge: '!',
+      title: 'Already downloaded — sent to Pending',
+      detail: itemName,
+    }
+  }
+  return {
+    tone: 'success',
+    badge: '✓',
+    title: 'Adopted by Tsundoku',
+    detail: itemName,
+  }
 }
 
 /**

@@ -518,6 +518,7 @@ impl Settings {
             .into_iter()
             .map(FolderRule::with_kinds_split)
             .collect();
+        crate::rules::migrate_small_browser_starter(&mut settings.rules.list);
         settings.file_types = FileTypeList::read(std::mem::take(&mut settings.file_types.0));
         // Pixiv's pace as every paced site started before Pixiv could be read takes Pixiv's own, once: a copy that
         // ran this version or a later one keeps what's saved.
@@ -2801,5 +2802,55 @@ mod tests {
         )
         .unwrap();
         assert!(store_in(&folder).get().browser.take);
+    }
+
+    #[test]
+    fn migrates_untouched_disabled_small_browser_starter_to_adopt() {
+        let folder = tempfile::tempdir().unwrap();
+        let legacy_starter = r#"{
+            "id": "browser-small-files",
+            "name": "Small Browser Downloads",
+            "enabled": false,
+            "conditions": [
+                { "field": "source", "operator": "is", "value": "browser" },
+                { "field": "size", "operator": "under", "value": "5 MB" }
+            ],
+            "folder": "",
+            "fileName": "",
+            "takeBrowser": false
+        }"#;
+        fs::write(
+            folder.path().join("settings.json"),
+            format!(
+                r#"{{ "lastRunVersion": "0.2.148", "rules": {{ "lastWins": true, "list": [
+                    {{ "id": "catch-all", "enabled": true, "conditions": [], "folder": "{{site}}" }},
+                    {legacy_starter}
+                ] }} }}"#
+            ),
+        )
+        .unwrap();
+        let migrated = store_in(&folder).get();
+        assert_eq!(
+            migrated.rules.list[1].take_browser,
+            Some(crate::rules::TakeBrowserAction::Adopt)
+        );
+
+        let enabled_legacy =
+            legacy_starter.replacen(r#""enabled": false"#, r#""enabled": true"#, 1);
+        fs::write(
+            folder.path().join("settings.json"),
+            format!(
+                r#"{{ "lastRunVersion": "0.2.148", "rules": {{ "lastWins": true, "list": [
+                    {{ "id": "catch-all", "enabled": true, "conditions": [], "folder": "{{site}}" }},
+                    {enabled_legacy}
+                ] }} }}"#
+            ),
+        )
+        .unwrap();
+        let kept = store_in(&folder).get();
+        assert_eq!(
+            kept.rules.list[1].take_browser,
+            Some(crate::rules::TakeBrowserAction::Leave)
+        );
     }
 }

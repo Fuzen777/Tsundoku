@@ -72,14 +72,16 @@ describe("matchesRuleFilter", () => {
   })
 
   it("matches browser rules by takeBrowser action, page condition, or positive browser source", () => {
-    const byTake = rule({ takeBrowser: true })
-    const byLeave = rule({ takeBrowser: false })
+    const byTake = rule({ takeBrowser: "take" })
+    const byAdopt = rule({ takeBrowser: "adopt" })
+    const byLeave = rule({ takeBrowser: "leave" })
     const byPage = rule({ conditions: [condition("page", "contains", "example.com")] })
     const bySource = rule({ conditions: [condition("source", "is", "browser")] })
     const byNegatedSource = rule({ conditions: [condition("source", "isNot", "browser")] })
     const unrelated = rule({ conditions: [condition("site", "is", "Instagram")] })
 
     expect(matchesRuleFilter(byTake, "browser")).toBe(true)
+    expect(matchesRuleFilter(byAdopt, "browser")).toBe(true)
     expect(matchesRuleFilter(byLeave, "browser")).toBe(true)
     expect(matchesRuleFilter(byPage, "browser")).toBe(true)
     expect(matchesRuleFilter(bySource, "browser")).toBe(true)
@@ -133,7 +135,7 @@ describe("countRulesByFilter", () => {
     const rules = [
       rule({ id: "catch-all", folder: "{site}" }),
       rule({ id: "r2", name: "Linux ISOs", conditions: [condition("tracker", "contains", "ubuntu")], seed: true }),
-      rule({ id: "r3", name: "Small Browser", conditions: [condition("source", "is", "browser")], takeBrowser: false }),
+      rule({ id: "r3", name: "Small Browser", conditions: [condition("source", "is", "browser")], takeBrowser: "adopt" }),
       rule({ id: "r4", name: "Voice Works", manual: true, conditions: [condition("title", "matches", "(RJ\\d+)")] }),
       rule({ id: "r5", name: "Manual Torrents", manual: true, conditions: [condition("source", "is", "torrent")] }),
     ]

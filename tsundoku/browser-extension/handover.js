@@ -8,7 +8,7 @@
 // with the browser, and Tsundoku adopts finished files (moving by Rules, unpacking, recording in History) except
 // manual Save As folders, POST forms, and private windows.
 
-import { BADGE_COLORS, downloadToast, magnetToast, sendLinkToast } from './confirmations.js'
+import { BADGE_COLORS, adoptedToast, downloadToast, magnetToast, sendLinkToast } from './confirmations.js'
 import {
   CHECK_CHUNK_SIZE,
   RESTYLE_STORAGE_KEYS,
@@ -90,6 +90,10 @@ const recentBypassed = new Map()
 let clickModifiers = []
 /** Active browser downloads mapped to their offer IDs (`downloadId -> offerId`). */
 const offerByDownloadId = new Map()
+/** Confirmation contexts remembered per offer so delayed `adopted` messages target the originating tab. */
+const offerContext = new Map()
+/** Offers whose `settleTake` already toasted (avoid double toasts if `adopted` also arrives). */
+const notifiedOffers = new Set()
 /** The sites a download was offered from: the only ones Tsundoku is given cookies for. */
 let offeredHosts = []
 const offeredHostSet = new Set()
@@ -580,6 +584,22 @@ function fromApp(opened, message) {
     browser.downloads.erase({ id: message.downloadId }).catch(() => null)
     return
   }
+  if (message.type === 'adopted' && typeof message.offerId === 'string') {
+    const ctx = offerContext.get(message.offerId)
+    offerContext.delete(message.offerId)
+    const alreadyNotified = notifiedOffers.delete(message.offerId)
+    const duplicate = message.duplicate === true
+    if (!alreadyNotified) {
+      const toast = adoptedToast({ name: message.name, duplicate })
+      void notifyConfirmation(ctx?.tabId ?? -1, toast, { afterClose: ctx?.afterClose })
+    }
+    const updates = {}
+    for (const candidateUrl of [message.url, message.firstUrl, message.page]) {
+      if (shouldScanUrl(candidateUrl)) updates[candidateUrl] = 'downloaded'
+    }
+    void broadcastUrlStatuses(ctx?.tabId ?? -1, updates, ctx?.afterClose)
+    return
+  }
   if (message.type === 'getCookies') void answerCookies(opened, message)
 }
 
@@ -732,6 +752,11 @@ async function settleLook(offer) {
 
 /** Offers a download in Take mode, holding up to `holdMs`, and cancels the browser's copy only if Tsundoku matched. */
 async function settleTake(offer, holdMs, cancelBrowsers, confirmContext = {}) {
+  offerContext.set(offer.id, {
+    tabId: confirmContext.tabId ?? -1,
+    afterClose: confirmContext.afterClose,
+  })
+  trim(offerContext, KEPT_REQUESTS)
   const started = performance.now()
   const verdict = await ask('offer', { offer, mode: 'take' }, holdMs)
   const ms = Math.round(performance.now() - started)
@@ -781,6 +806,11 @@ async function settleTake(offer, holdMs, cancelBrowsers, confirmContext = {}) {
     reason,
   })
   if (toast) {
+    notifiedOffers.add(offer.id)
+    if (notifiedOffers.size > KEPT_REQUESTS) {
+      const oldest = notifiedOffers.values().next().value
+      if (oldest !== undefined) notifiedOffers.delete(oldest)
+    }
     void notifyConfirmation(confirmContext.tabId ?? -1, toast, {
       afterClose: confirmContext.afterClose,
     })

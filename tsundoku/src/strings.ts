@@ -1995,7 +1995,7 @@ export const strings = {
       downloadRightAway:
         "Whether matching links you copy, or that the clipboard shortcut or your browser send, start downloading once they're read. Leave as Is follows Settings.",
       takeBrowserDownloads:
-        "Whether matching downloads started in the browser are taken into Tsundoku or left to the browser. Overrides Settings → Browser in both directions. Leave as Is follows Settings.",
+        "Whether matching downloads started in the browser are taken immediately into Tsundoku, downloaded in the browser and adopted once finished (with no probe delay), or left to the browser. Overrides Settings → Browser. Leave as Is follows Settings.",
       manual: [
         "Manual rules never take a download by themselves. Apply one to a link with Apply a Rule…, the rules button beside where it will be saved, on its card, in Pending or in Test a Link: it then decides the folder, file name, preset and unpacking it sets for that link, before every other rule and whatever its conditions.",
         "Their conditions are there for their patterns: what a Matches pattern captures in parentheses fills {1}, {2} and so on in the folder and the file name. On a link the pattern doesn't match, those have no value, as When a Placeholder Has No Value says.",
@@ -2070,6 +2070,7 @@ export const strings = {
       asSettingsSay: "As Settings → Adding Links says",
       browserDownloads: "Browser Downloads",
       takeInBrowser: "Take into Tsundoku",
+      adoptInBrowser: "Adopt once finished",
       leaveInBrowser: "Leave to browser",
       asBrowserSettingsSay: "As Settings → Browser says",
       archives: "Archives",
@@ -2204,8 +2205,9 @@ export const strings = {
     seedTorrentsHint:
       "For a folder another app takes files from, such as Hydrus's import folder: the torrent ends once its files are there, rather than seed files about to go. Seed follows Settings → Torrents.",
     takeBrowserDownloads: "Take Browser Downloads",
-    takeBrowserChoices: { take: "Take", leave: "Leave to Browser" },
-    takeBrowserHint: "Overrides Settings → Browser → Take Browser Downloads in both directions.",
+    takeBrowserChoices: { take: "Take", adopt: "Adopt", leave: "Leave" },
+    takeBrowserHint:
+      "Overrides Settings → Browser: Adopt lets the browser download with zero probe, then moves and records the finished file.",
     /** What a rule does besides picking a folder, under its folder in the list. */
     actions: {
       namesFiles: (name: string) => `Names files “${name}”`,
@@ -2217,6 +2219,7 @@ export const strings = {
       seeds: "Seeds torrents",
       doesntSeed: "Doesn't seed torrents",
       takeBrowser: "Takes browser downloads",
+      adoptBrowser: "Adopts browser downloads once finished",
       leaveBrowser: "Leaves browser downloads to the browser",
     },
     fields: {

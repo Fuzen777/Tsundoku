@@ -318,7 +318,15 @@ export function describeActions(rule: FolderRule, presets: readonly Preset[]): s
     phrases.push(preset ? actions.startsAs(preset.name) : actions.presetDeleted)
   }
   if (rule.downloadRightAway !== null) phrases.push(rule.downloadRightAway ? actions.rightAway : actions.notRightAway)
-  if (rule.takeBrowser !== undefined) phrases.push(rule.takeBrowser ? actions.takeBrowser : actions.leaveBrowser)
+  if (rule.takeBrowser !== undefined) {
+    phrases.push(
+      rule.takeBrowser === "take"
+        ? actions.takeBrowser
+        : rule.takeBrowser === "adopt"
+          ? actions.adoptBrowser
+          : actions.leaveBrowser,
+    )
+  }
   if (rule.unpack !== null) phrases.push(describeUnpacking(rule.unpack))
   if (rule.seed !== undefined) phrases.push(rule.seed ? actions.seeds : actions.doesntSeed)
   return phrases

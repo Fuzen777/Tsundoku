@@ -39,9 +39,12 @@ describe("describeActions", () => {
     expect(describeActions({ ...newRule(), seed: undefined }, [audioMp3])).toEqual([])
   })
 
-  it("says whether browser downloads are taken or left, nothing when unset", () => {
-    expect(describeActions({ ...newRule(), takeBrowser: true }, [audioMp3])).toEqual(["Takes browser downloads"])
-    expect(describeActions({ ...newRule(), takeBrowser: false }, [audioMp3])).toEqual([
+  it("says whether browser downloads are taken, adopted, or left, nothing when unset", () => {
+    expect(describeActions({ ...newRule(), takeBrowser: "take" }, [audioMp3])).toEqual(["Takes browser downloads"])
+    expect(describeActions({ ...newRule(), takeBrowser: "adopt" }, [audioMp3])).toEqual([
+      "Adopts browser downloads once finished",
+    ])
+    expect(describeActions({ ...newRule(), takeBrowser: "leave" }, [audioMp3])).toEqual([
       "Leaves browser downloads to the browser",
     ])
     expect(describeActions({ ...newRule(), takeBrowser: undefined }, [audioMp3])).toEqual([])

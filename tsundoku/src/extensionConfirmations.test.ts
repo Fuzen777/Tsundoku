@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { BADGE_COLORS, downloadToast, magnetToast, sendLinkToast } from "../browser-extension/confirmations.js"
+import { BADGE_COLORS, adoptedToast, downloadToast, magnetToast, sendLinkToast } from "../browser-extension/confirmations.js"
 
 describe("downloadToast", () => {
   it("reports taken downloads, browser-finished adoptions, and paused duplicates", () => {
@@ -74,6 +74,31 @@ describe("downloadToast", () => {
     expect(
       downloadToast({ name: "small.zip", answered: true, taken: false, verdict: { take: false, match: false } }),
     ).toBeNull()
+    expect(
+      downloadToast({
+        name: "small.zip",
+        answered: true,
+        taken: false,
+        verdict: { take: false, match: false, adopt: true },
+      }),
+    ).toBeNull()
+  })
+})
+
+describe("adoptedToast", () => {
+  it("reports Adopted by Tsundoku and post-finish duplicates", () => {
+    expect(adoptedToast({ name: "archive.zip", duplicate: false })).toEqual({
+      tone: "success",
+      badge: "✓",
+      title: "Adopted by Tsundoku",
+      detail: "archive.zip",
+    })
+    expect(adoptedToast({ name: "archive.zip", duplicate: true })).toEqual({
+      tone: "warning",
+      badge: "!",
+      title: "Already downloaded — sent to Pending",
+      detail: "archive.zip",
+    })
   })
 })
 

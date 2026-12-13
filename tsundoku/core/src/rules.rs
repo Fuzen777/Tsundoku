@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use regex::{Regex, RegexBuilder};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
 use crate::file_types::{self, FileType, FileTypeList};
@@ -119,12 +119,87 @@ pub struct FolderRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub seed: Option<bool>,
-    /// Whether matching browser downloads are taken into Tsundoku (`Some(true)`), left to the browser (`Some(false)`),
-    /// or follow Settings → Browser → Take Browser Downloads (`None`). Only automatic rules set this. Missing in rules
-    /// saved before 0.2.112, and left out of the JSON while `None`.
+    /// Whether matching browser downloads are taken into Tsundoku (`Take`), downloaded in the browser with zero probe
+    /// and adopted once complete (`Adopt`), left to the browser (`Leave`), or follow Settings → Browser (`None`). Only
+    /// automatic rules set this. Missing in rules saved before 0.2.112, upgraded from `bool` in 0.2.149.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub take_browser: Option<bool>,
+    pub take_browser: Option<TakeBrowserAction>,
+}
+
+/// How an automatic rule handles matching browser downloads (`FolderRule.take_browser`). Deserializes both
+/// `true`/`false` from pre-0.2.149 settings and `"take"` / `"adopt"` / `"leave"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum TakeBrowserAction {
+    Take,
+    Adopt,
+    Leave,
+}
+
+impl TakeBrowserAction {
+    /// Whether Tsundoku actively cancels and takes the stream during offer probing.
+    pub fn takes_actively(self) -> bool {
+        matches!(self, Self::Take)
+    }
+
+    /// Whether the browser downloads uninterrupted (zero probe) and Tsundoku adopts the file once finished.
+    pub fn adopts(self) -> bool {
+        matches!(self, Self::Adopt)
+    }
+
+    /// Whether Tsundoku should adopt a finished browser download (both `Take` fallback and `Adopt`).
+    pub fn allows_adopt(self) -> bool {
+        matches!(self, Self::Take | Self::Adopt)
+    }
+
+    /// Whether matching browser downloads stay completely with the browser.
+    pub fn leaves(self) -> bool {
+        matches!(self, Self::Leave)
+    }
+}
+
+impl<'de> Deserialize<'de> for TakeBrowserAction {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct TakeBrowserVisitor;
+
+        impl serde::de::Visitor<'_> for TakeBrowserVisitor {
+            type Value = TakeBrowserAction;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a boolean or \"take\", \"adopt\", or \"leave\"")
+            }
+
+            fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(if value {
+                    TakeBrowserAction::Take
+                } else {
+                    TakeBrowserAction::Leave
+                })
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                match value.to_ascii_lowercase().as_str() {
+                    "take" => Ok(TakeBrowserAction::Take),
+                    "adopt" => Ok(TakeBrowserAction::Adopt),
+                    "leave" => Ok(TakeBrowserAction::Leave),
+                    _ => Err(E::unknown_variant(value, &["take", "adopt", "leave"])),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(TakeBrowserVisitor)
+    }
 }
 
 /// What a rule says of the archives a matching download brings, over Settings → Archives, or a watched source of its
@@ -397,7 +472,7 @@ pub struct SeedingRule {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct TakeBrowserRule {
-    pub take_browser: bool,
+    pub take_browser: TakeBrowserAction,
     /// The rule, numbered from 1 as the Rules view lists them.
     pub rule: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -586,8 +661,8 @@ pub fn catch_all_rule() -> FolderRule {
     }
 }
 
-/// The disabled starter rule added for browser hand-over (`SMALL_BROWSER_RULE_ID`): leaves browser files under 5 MB
-/// to the browser when turned on. Editable and removable like any other rule.
+/// The disabled starter rule added for browser hand-over (`SMALL_BROWSER_RULE_ID`): adopts browser files under 5 MB
+/// once finished when turned on. Editable and removable like any other rule.
 pub fn small_browser_downloads_rule() -> FolderRule {
     FolderRule {
         id: SMALL_BROWSER_RULE_ID.to_owned(),
@@ -618,8 +693,32 @@ pub fn small_browser_downloads_rule() -> FolderRule {
         download_right_away: None,
         unpack: None,
         seed: None,
-        take_browser: Some(false),
+        take_browser: Some(TakeBrowserAction::Adopt),
         join: ConditionJoin::All,
+    }
+}
+
+/// Upgrades an untouched, still-disabled legacy copy of `SMALL_BROWSER_RULE_ID` from `Leave` (`false`) to `Adopt`
+/// when reading settings from before 0.2.149; enabled or customized copies stay untouched.
+pub fn migrate_small_browser_starter(rules: &mut [FolderRule]) {
+    let starter = small_browser_downloads_rule();
+    for rule in rules {
+        let untouched = rule.id == SMALL_BROWSER_RULE_ID
+            && !rule.enabled
+            && !rule.manual
+            && rule.take_browser == Some(TakeBrowserAction::Leave)
+            && rule.conditions == starter.conditions
+            && (rule.name.is_empty() || rule.name == starter.name)
+            && rule.folder.is_empty()
+            && rule.folder_overrides.is_empty()
+            && rule.file_name.is_empty()
+            && rule.preset_id.is_none()
+            && rule.download_right_away.is_none()
+            && rule.unpack.is_none()
+            && rule.seed.is_none();
+        if untouched {
+            rule.take_browser = Some(TakeBrowserAction::Adopt);
+        }
     }
 }
 
@@ -1670,12 +1769,15 @@ pub fn take_browser_rule_with_links(
     })
 }
 
-/// Whether any enabled automatic rule explicitly asks to Take browser downloads (`Some(true)`), so connected
-/// extensions hold headers for rules even when Settings → Browser → Take Browser Downloads is off.
+/// Whether any enabled automatic rule explicitly asks to Take or Adopt browser downloads, so connected
+/// extensions hold headers and report `browserFinished` even when Settings → Browser → Take Browser Downloads is off.
 pub fn has_take_browser_rules(rules: &[FolderRule]) -> bool {
-    rules
-        .iter()
-        .any(|rule| rule.applies_by_itself() && rule.take_browser == Some(true))
+    rules.iter().any(|rule| {
+        rule.applies_by_itself()
+            && rule
+                .take_browser
+                .is_some_and(TakeBrowserAction::allows_adopt)
+    })
 }
 
 /// Whether any enabled automatic rule setting `take_browser` inspects `Size`.
@@ -4778,7 +4880,7 @@ mod tests {
 
         let starter = small_browser_downloads_rule();
         assert!(!starter.enabled);
-        assert_eq!(starter.take_browser, Some(false));
+        assert_eq!(starter.take_browser, Some(TakeBrowserAction::Adopt));
         assert!(starter.validate(2).is_ok());
 
         let mut active_starter = starter.clone();
@@ -4788,7 +4890,7 @@ mod tests {
             active_starter,
             FolderRule {
                 id: "rule-take".to_owned(),
-                take_browser: Some(true),
+                take_browser: Some(TakeBrowserAction::Take),
                 ..rule(
                     vec![condition(RuleField::Page, RuleOperator::Contains, "/post/")],
                     "",
@@ -4803,19 +4905,19 @@ mod tests {
         assert_eq!(
             take_browser_rule(&rules, &subject),
             Some(TakeBrowserRule {
-                take_browser: true,
+                take_browser: TakeBrowserAction::Take,
                 rule: 3,
                 name: None,
             })
         );
 
-        // When Page doesn't match, active starter rule leaves < 5 MB to browser.
+        // When Page doesn't match, active starter rule adopts < 5 MB once finished.
         let mut other = dl.clone();
         other.direct.as_mut().unwrap().page = Some("https://example.com/other".to_owned());
         assert_eq!(
             take_browser_rule(&rules, &subject_of(&other, None)),
             Some(TakeBrowserRule {
-                take_browser: false,
+                take_browser: TakeBrowserAction::Adopt,
                 rule: 2,
                 name: Some("Small Browser Downloads".to_owned()),
             })
@@ -4834,7 +4936,7 @@ mod tests {
         // Link extra_links matches the CDN file URL even when video.url holds the referring page.
         let link_rule = vec![FolderRule {
             id: "rule-link".to_owned(),
-            take_browser: Some(false),
+            take_browser: Some(TakeBrowserAction::Leave),
             ..rule(
                 vec![condition(
                     RuleField::Link,
@@ -4851,7 +4953,7 @@ mod tests {
                 &["https://cdn.example.com/pack.zip?token=x"],
             ),
             Some(TakeBrowserRule {
-                take_browser: false,
+                take_browser: TakeBrowserAction::Leave,
                 rule: 1,
                 name: None,
             })
@@ -4860,7 +4962,7 @@ mod tests {
         // Negative Link operator fails when ANY candidate link (primary or extra) matches the exclusion.
         let neg_link_rule = vec![FolderRule {
             id: "rule-neg-link".to_owned(),
-            take_browser: Some(false),
+            take_browser: Some(TakeBrowserAction::Leave),
             ..rule(
                 vec![condition(
                     RuleField::Link,
@@ -4887,11 +4989,46 @@ mod tests {
                 &["https://mirror.example.org/archive.zip"],
             ),
             Some(TakeBrowserRule {
-                take_browser: false,
+                take_browser: TakeBrowserAction::Leave,
                 rule: 1,
                 name: None,
             })
         );
+    }
+
+    #[test]
+    fn take_browser_action_deserializes_booleans_and_strings_and_migrates_starter() {
+        let bool_true: FolderRule = serde_json::from_str(
+            r#"{ "id": "r1", "enabled": true, "conditions": [], "folder": "", "takeBrowser": true }"#,
+        )
+        .unwrap();
+        let bool_false: FolderRule = serde_json::from_str(
+            r#"{ "id": "r2", "enabled": true, "conditions": [], "folder": "", "takeBrowser": false }"#,
+        )
+        .unwrap();
+        let str_adopt: FolderRule = serde_json::from_str(
+            r#"{ "id": "r3", "enabled": true, "conditions": [], "folder": "", "takeBrowser": "adopt" }"#,
+        )
+        .unwrap();
+        assert_eq!(bool_true.take_browser, Some(TakeBrowserAction::Take));
+        assert_eq!(bool_false.take_browser, Some(TakeBrowserAction::Leave));
+        assert_eq!(str_adopt.take_browser, Some(TakeBrowserAction::Adopt));
+        assert!(has_take_browser_rules(&[bool_true]));
+        assert!(!has_take_browser_rules(&[bool_false]));
+        assert!(has_take_browser_rules(&[str_adopt]));
+
+        let mut untouched = small_browser_downloads_rule();
+        untouched.take_browser = Some(TakeBrowserAction::Leave);
+        let mut enabled_copy = untouched.clone();
+        enabled_copy.enabled = true;
+        let mut modified_copy = untouched.clone();
+        modified_copy.folder = "Custom".to_owned();
+
+        let mut rules = vec![untouched, enabled_copy, modified_copy];
+        migrate_small_browser_starter(&mut rules);
+        assert_eq!(rules[0].take_browser, Some(TakeBrowserAction::Adopt));
+        assert_eq!(rules[1].take_browser, Some(TakeBrowserAction::Leave));
+        assert_eq!(rules[2].take_browser, Some(TakeBrowserAction::Leave));
     }
 
     #[test]

@@ -3,6 +3,7 @@ import type { FolderOverride } from "./FolderOverride";
 import type { MissingValues } from "./MissingValues";
 import type { RuleCondition } from "./RuleCondition";
 import type { RuleUnpacking } from "./RuleUnpacking";
+import type { TakeBrowserAction } from "./TakeBrowserAction";
 
 /**
  * When every condition matches a download, it goes in `folder` (unless a conditional `folder_overrides` branch
@@ -82,8 +83,8 @@ unpack: RuleUnpacking | null,
  */
 seed?: boolean, 
 /**
- * Whether matching browser downloads are taken into Tsundoku (`Some(true)`), left to the browser (`Some(false)`),
- * or follow Settings → Browser → Take Browser Downloads (`None`). Only automatic rules set this. Missing in rules
- * saved before 0.2.112, and left out of the JSON while `None`.
+ * Whether matching browser downloads are taken into Tsundoku (`Take`), downloaded in the browser with zero probe
+ * and adopted once complete (`Adopt`), left to the browser (`Leave`), or follow Settings → Browser (`None`). Only
+ * automatic rules set this. Missing in rules saved before 0.2.112, upgraded from `bool` in 0.2.149.
  */
-takeBrowser?: boolean, };
+takeBrowser?: TakeBrowserAction, };

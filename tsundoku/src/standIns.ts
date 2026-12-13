@@ -1223,7 +1223,7 @@ export const standIns = {
       presetId: null,
       downloadRightAway: null,
       unpack: null,
-      takeBrowser: false,
+      takeBrowser: "adopt",
     },
     {
       id: "rule-5",
@@ -1401,7 +1401,7 @@ export const standIns = {
   },
   ruleTakeBrowser(video: VideoInfo): TakeBrowserRule | null {
     if (video.direct?.fromBrowser && (video.files?.bytes ?? 0) < 5 * (1 << 20)) {
-      return { takeBrowser: false, rule: 2, name: "Small Browser Downloads" }
+      return { takeBrowser: "adopt", rule: 7, name: "Small Browser Downloads" }
     }
     return null
   },

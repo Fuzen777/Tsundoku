@@ -10,6 +10,7 @@ import type { Preset } from "../../bindings/Preset"
 import type { RuleCondition } from "../../bindings/RuleCondition"
 import type { RuleField } from "../../bindings/RuleField"
 import type { RuleOperator } from "../../bindings/RuleOperator"
+import type { TakeBrowserAction } from "../../bindings/TakeBrowserAction"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
 import { Field, SelectInput, TextInput } from "../../components/Field"
@@ -69,11 +70,14 @@ const SEED_CHOICES: readonly { value: RightAwayChoice; label: string }[] = [
   { value: "off", label: text.dontSeed },
 ]
 
-/** A rule's Take Browser Downloads: unset follows Settings → Browser; on/off override in both directions. */
-const TAKE_BROWSER_CHOICES: readonly { value: RightAwayChoice; label: string }[] = [
+/** A rule's Take Browser Downloads: unset follows Settings → Browser; take, adopt once finished, or leave. */
+type TakeBrowserChoice = "unset" | TakeBrowserAction
+
+const TAKE_BROWSER_CHOICES: readonly { value: TakeBrowserChoice; label: string }[] = [
   { value: "unset", label: text.leaveAsIs },
-  { value: "on", label: text.takeBrowserChoices.take },
-  { value: "off", label: text.takeBrowserChoices.leave },
+  { value: "take", label: text.takeBrowserChoices.take },
+  { value: "adopt", label: text.takeBrowserChoices.adopt },
+  { value: "leave", label: text.takeBrowserChoices.leave },
 ]
 
 /** The tab last picked, kept while the app runs so the next rule opened shows it too. */
@@ -430,8 +434,8 @@ function RuleActions({ draft, presets, onChange }: RuleActionsProps) {
             <SegmentedControl
               label={text.takeBrowserDownloads}
               options={TAKE_BROWSER_CHOICES}
-              value={draft.takeBrowser === undefined ? "unset" : draft.takeBrowser ? "on" : "off"}
-              onChange={(choice) => onChange({ takeBrowser: choice === "unset" ? undefined : choice === "on" })}
+              value={draft.takeBrowser ?? "unset"}
+              onChange={(choice) => onChange({ takeBrowser: choice === "unset" ? undefined : choice })}
             />
           </Field>
         </>

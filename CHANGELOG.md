@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.149 · 2026-12-13
+
+### Added
+
+- **Adopt Mode for Take Browser Downloads Rules (TSUN-067)**:
+  - Upgraded Automatic rules' **Take Browser Downloads** action from boolean to `TakeBrowserAction` (`Leave as Is` | `Take` | `Adopt` | `Leave`) with backward-compatible boolean/string deserialization and 4-way editor toggle in `RuleEditor`, `RuleRow`, `RuleTester`, and `ruleFilters`.
+  - Defaulted the disabled **Small Browser Downloads** starter rule (`browser-small-files`, `Source is Browser AND Size is under 5 MB`) to **Adopt** for new installs and migrated untouched disabled legacy starter copies automatically (`migrate_small_browser_starter`).
+  - Added a zero-probe **Adopt** path in `browser::bridge` that catches local History duplicates upfront (`< 1 ms`, zero HTTP probe) into **Pending → Downloaded Before**, otherwise skips probing and lets the browser download uninterrupted (falling back to size-probe `Adopt` switching when `Size` is checked and missing from `Content-Length`), then adopts finished files regardless of the global Take toggle.
+  - Bumped the shipped browser extension to `0.5.2`, sending `adopted` messages over native messaging so `handover.js` updates Page Restyling statuses (`downloaded`) and shows an `"Adopted by Tsundoku"` in-page confirmation toast (`confirmations.js`, deduplicated against race-time cancellations).
+
 ## 0.2.148 · 2026-12-13
 
 ### Added
