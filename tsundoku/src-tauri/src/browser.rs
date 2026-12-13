@@ -234,11 +234,24 @@ impl TakeSink for QueueTakeSink {
             preset: None,
             file_types,
         };
+        if !is_torrent
+            && rules::leaves_to_browser(&settings.rules.leave_browser, &subject, &extra_links)
+        {
+            return Some(TakeBrowserRule {
+                take_browser: tsundoku_core::rules::TakeBrowserAction::Leave,
+                rule: 0,
+                name: Some("Leave to Browser".to_owned()),
+            });
+        }
         rules::take_browser_rule_with_links(rules, &subject, &extra_links)
     }
 
     fn take_browser_depends_on_size(&self) -> bool {
-        rules::take_browser_depends_on_size(&self.settings.get().rules.list)
+        let settings = self.settings.get();
+        rules::take_browser_depends_on_size_with_skip(
+            &settings.rules.list,
+            &settings.rules.leave_browser,
+        )
     }
 
     fn take_browser_rule_for_magnet(

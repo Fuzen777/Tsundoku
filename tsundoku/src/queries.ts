@@ -66,8 +66,10 @@ import {
   setWatchedSiteDisabled,
   setWatchedSourceDisabled,
   getRuleRightAway,
+  getRuleSkipClipboard,
   getRuleTakeBrowser,
   getRuleUnpacking,
+  getSkipRules,
   getToolDownloads,
   getToolsNeedSetup,
   getToolsOverview,
@@ -377,6 +379,20 @@ export function useRuleTakeBrowser(video: VideoInfo | null, presetId: string | n
     queryKey: [...queryKeys.ruleTakeBrowser, video?.site, video?.videoId, presetId],
     queryFn: () => (video ? getRuleTakeBrowser(video, presetId) : null),
     enabled: enabled && video !== null,
+  })
+}
+
+/** Built-in Skip from Clipboard and Leave to Browser rules. */
+export function useSkipRules() {
+  return useQuery({ queryKey: queryKeys.skipRules, queryFn: getSkipRules, staleTime: Infinity })
+}
+
+/** Whether the built-in Skip from Clipboard rule ignores a link when Watch Clipboard picks it up. */
+export function useRuleSkipClipboard(link: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.ruleSkipClipboard, link],
+    queryFn: () => (link ? getRuleSkipClipboard(link) : false),
+    enabled: enabled && Boolean(link),
   })
 }
 

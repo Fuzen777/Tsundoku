@@ -83,6 +83,7 @@ import type { QueueSource } from "./bindings/QueueSource"
 import type { RightAwayRule } from "./bindings/RightAwayRule"
 import type { RulePreset } from "./bindings/RulePreset"
 import type { RulePresetQuery } from "./bindings/RulePresetQuery"
+import type { SkipRules } from "./bindings/SkipRules"
 import type { SavedPendingListing } from "./bindings/SavedPendingListing"
 import type { SavedTicks } from "./bindings/SavedTicks"
 import type { RuleSuggestions } from "./bindings/RuleSuggestions"
@@ -140,7 +141,9 @@ export const queryKeys = {
   rulePreset: ["rule-preset"],
   ruleRightAway: ["rule-right-away"],
   ruleTakeBrowser: ["rule-take-browser"],
+  ruleSkipClipboard: ["rule-skip-clipboard"],
   ruleUnpacking: ["rule-unpacking"],
+  skipRules: ["skip-rules"],
   ruleSuggestions: ["rule-suggestions"],
   queue: ["queue"],
   pending: ["pending"],
@@ -757,6 +760,31 @@ export function saveFolderRules(rules: FolderRule[]): Promise<FolderRule[]> {
     }
   }
   return invoke<FolderRule[]>("save_folder_rules", { rules })
+}
+
+/** Built-in Skip from Clipboard and Leave to Browser rules. */
+export function getSkipRules(): Promise<SkipRules> {
+  if (!isTauri()) return Promise.resolve(standIns.getSkipRules())
+  return invoke<SkipRules>("skip_rules")
+}
+
+/** Saves the built-in Skip from Clipboard and Leave to Browser rules. Rejects with a RuleError when a condition is
+ * empty, a regex pattern is invalid, or a size can't be read. */
+export function saveSkipRules(skipRules: SkipRules): Promise<SkipRules> {
+  if (!isTauri()) {
+    try {
+      return Promise.resolve(standIns.saveSkipRules(skipRules))
+    } catch (caught) {
+      return Promise.reject(caught)
+    }
+  }
+  return invoke<SkipRules>("save_skip_rules", { skipRules })
+}
+
+/** Whether the built-in Skip from Clipboard rule ignores this link when copied automatically. */
+export function getRuleSkipClipboard(link: string): Promise<boolean> {
+  if (!isTauri()) return Promise.resolve(standIns.ruleSkipClipboard(link))
+  return invoke<boolean>("rule_skip_clipboard", { link })
 }
 
 /** Where a download would go and what decided it: with a preset for a video, none for a post. */

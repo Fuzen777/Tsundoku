@@ -19,8 +19,13 @@ const text = strings.rules
  * (`rules::CATCH_ALL_RULE_ID` in the core). */
 export const CATCH_ALL_RULE_ID = "catch-all"
 
-/** The elements of the Rules view's two lists of rules, which the sidebar can scroll to. */
-export const RULES_SECTION_IDS = { automatic: "rules-automatic", manual: "rules-manual" } as const
+/** The elements of the Rules view's sections, which the sidebar can scroll to. */
+export const RULES_SECTION_IDS = {
+  automatic: "rules-automatic",
+  manual: "rules-manual",
+  skipClipboard: "rules-skip-clipboard",
+  leaveBrowser: "rules-leave-browser",
+} as const
 
 /** What a rule's folder can hold, filled in with the download's own (`rules::placeholder_value` in the core). Besides
  * these, `{1}` to `{9}` take what the rule's pattern captured (`capturedGroups`). */
@@ -59,6 +64,12 @@ export const RULE_FIELDS: readonly RuleField[] = [
   "source",
   "preset",
 ]
+
+/** Fields supported by the built-in Skip from Clipboard rule (evaluated synchronously on raw links with zero probe). */
+export const CLIPBOARD_SKIP_FIELDS: readonly RuleField[] = ["site", "link", "tracker"]
+
+/** Fields supported by the built-in Leave to Browser rule (evaluated when a direct browser download arrives). */
+export const BROWSER_LEAVE_FIELDS: readonly RuleField[] = ["site", "link", "page", "title", "kind", "source", "size"]
 /** What the history keeps a download as, for its Kind filter. */
 export const DOWNLOAD_KINDS: readonly DownloadKind[] = ["video", "audio", "post", "file", "torrent"]
 /** Where a download comes from, a Source condition's values (`DownloadSource`). */

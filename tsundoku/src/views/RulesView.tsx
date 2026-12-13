@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { ArrowDown, ArrowUp, Copy, FolderTree, GripVertical, Pencil, Plus, Search } from "lucide-react"
-import { confirmWithUser, queryKeys, saveFolderRules } from "../api"
+import { confirmWithUser, queryKeys, saveFolderRules, saveSkipRules } from "../api"
 import { useChapters, type Chapter } from "../chapters"
 import type { FileType } from "../bindings/FileType"
 import type { FolderRule } from "../bindings/FolderRule"
 import type { Preset } from "../bindings/Preset"
+import type { RuleField } from "../bindings/RuleField"
+import type { SkipRule } from "../bindings/SkipRule"
+import type { SkipRules } from "../bindings/SkipRules"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
 import { EmptyState } from "../components/EmptyState"
@@ -29,17 +32,21 @@ import {
   useFileTypes,
   useFolderRules,
   usePresets,
+  useSkipRules,
 } from "../queries"
 import { scrollWithin } from "../scrollWithin"
 import { strings } from "../strings"
 import { useOpenDownloadFolder } from "../useOpenDownloadFolder"
 import { RuleEditor } from "./rules/RuleEditor"
 import { RuleTester } from "./rules/RuleTester"
+import { SkipRuleCard, SkipRuleEditor } from "./rules/SkipRuleEditor"
 import {
   RULE_FILTERS,
   countRulesByFilter,
   matchesRuleFilter,
   matchesRuleSearch,
+  matchesSkipRuleFilter,
+  matchesSkipRuleSearch,
   type RuleFilter,
 } from "./rules/ruleFilters"
 import {
@@ -54,7 +61,9 @@ import {
   type RuleSaveResult,
 } from "./rules/ruleEditing"
 import {
+  BROWSER_LEAVE_FIELDS,
   CATCH_ALL_RULE_ID,
+  CLIPBOARD_SKIP_FIELDS,
   RULES_SECTION_IDS,
   copyOfRule,
   describeActions,
@@ -68,6 +77,24 @@ import {
 } from "./rules/ruleLabels"
 
 const text = strings.rules
+
+type SkipRuleKey = keyof SkipRules
+
+interface EditingSkip {
+  which: SkipRuleKey
+  draft: SkipRule
+  opened: SkipRule
+  key: number
+}
+
+const DEFAULT_SKIP_RULES: SkipRules = {
+  skipClipboard: { enabled: true, conditions: [] },
+  leaveBrowser: { enabled: true, conditions: [] },
+}
+
+function sameSkipRule(first: SkipRule, second: SkipRule): boolean {
+  return JSON.stringify(first) === JSON.stringify(second)
+}
 
 /** The type a dragged rule carries, so the window's drop of links ignores it (it takes text, links and files). */
 const RULE_DRAG_TYPE = "application/x-tsundoku-rule"
@@ -95,6 +122,7 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
   const queryClient = useQueryClient()
   const { navigate } = useAppActions()
   const { data: rules } = useFolderRules()
+  const { data: skipRules } = useSkipRules()
   const { data: presetsOverview } = usePresets()
   const { data: options } = useDownloadOptions()
   const { data: defaultFolder } = useDefaultDownloadFolder()
@@ -126,7 +154,16 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
   const latest = useRef<Editing | null>(null)
   const autosave = useRef<Autosave>({ sent: null, refused: false, queue: Promise.resolve() })
   const nextKey = useRef(0)
-  const revealTarget = useRef<number | null>(null)
+  const revealTarget = useRef<string | null>(null)
+  const [editingSkip, setEditingSkip] = useState<EditingSkip | null>(null)
+  const [skipFinishing, setSkipFinishing] = useState(false)
+  const [skipEditError, setSkipEditError] = useState<ErrorDescription | null>(null)
+  const [skipTouched, setSkipTouched] = useState(false)
+  const [skipWaiting, setSkipWaiting] = useState(false)
+  const [skipAutosaving, setSkipAutosaving] = useState(false)
+  const [skipSaveResult, setSkipSaveResult] = useState<RuleSaveResult>({ kind: "none" })
+  const latestSkip = useRef<EditingSkip | null>(null)
+  const skipAutosave = useRef<Autosave>({ sent: null, refused: false, queue: Promise.resolve() })
   // While a rule is dragged: its place, and where it would go (before the rule at `before`, or at the end).
   const [dragged, setDragged] = useState<number | null>(null)
   const [dropBefore, setDropBefore] = useState<number | null>(null)
@@ -138,7 +175,14 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
     setSearch("")
   }
   const presets = presetsOverview?.presets ?? []
-  const chapterList = rulesChapters(rules, { filter, search: trimmedSearch, presets, fileTypes, editing })
+  const chapterList = rulesChapters(rules, skipRules ?? DEFAULT_SKIP_RULES, {
+    filter,
+    search: trimmedSearch,
+    presets,
+    fileTypes,
+    editing,
+    editingSkip,
+  })
   const { scrollRef, markShown } = useChapters({ view: "rules", chapters: chapterList })
 
   /** Takes a list the core saved: the view, the preview card and Pending (which say which rule decides) follow it. */
@@ -148,9 +192,55 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
       refreshDestinations(queryClient)
       void queryClient.invalidateQueries({ queryKey: queryKeys.rulePreset })
       void queryClient.invalidateQueries({ queryKey: queryKeys.ruleRightAway })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ruleTakeBrowser })
       void queryClient.invalidateQueries({ queryKey: queryKeys.ruleUnpacking })
     },
     [queryClient],
+  )
+
+  const applySavedSkip = useCallback(
+    (saved: SkipRules) => {
+      queryClient.setQueryData(queryKeys.skipRules, saved)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ruleSkipClipboard })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.ruleTakeBrowser })
+    },
+    [queryClient],
+  )
+
+  const inSkipLine = useCallback((save: () => Promise<boolean>) => {
+    const done = skipAutosave.current.queue.then(save)
+    skipAutosave.current.queue = done.catch(() => undefined)
+    return done
+  }, [])
+
+  const saveEditedSkip = useCallback(
+    () =>
+      inSkipLine(async () => {
+        const current = latestSkip.current
+        if (!current) return true
+        setSkipWaiting(false)
+        const draft = JSON.stringify(current.draft)
+        if (draft === skipAutosave.current.sent) return !skipAutosave.current.refused
+        skipAutosave.current.sent = draft
+        const before = queryClient.getQueryData<SkipRules>(queryKeys.skipRules) ?? DEFAULT_SKIP_RULES
+        setSkipAutosaving(true)
+        try {
+          const saved = await saveSkipRules({ ...before, [current.which]: current.draft })
+          applySavedSkip(saved)
+          skipAutosave.current.refused = false
+          setSkipEditError(null)
+          setSkipSaveResult({ kind: "saved" })
+          return true
+        } catch (caught) {
+          skipAutosave.current.refused = true
+          setSkipEditError(isUnfinishedRule(caught) ? null : describeRuleError(caught))
+          setSkipSaveResult({ kind: "refused", error: caught })
+          return false
+        } finally {
+          setSkipAutosaving(false)
+        }
+      }),
+    [applySavedSkip, inSkipLine, queryClient],
   )
 
   /** Puts a save in line after those already there, answering whether it worked. */
@@ -222,19 +312,38 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
     [saveEdited],
   )
 
-  // Scroll a rule tested in RuleTester into view once clearing the filter reveals it.
   useEffect(() => {
-    const ruleNumber = revealTarget.current
-    if (ruleNumber === null) return
-    const row = document.getElementById(`rule-${ruleNumber}`)
+    latestSkip.current = editingSkip
+  }, [editingSkip])
+
+  useEffect(() => {
+    if (!editingSkip || JSON.stringify(editingSkip.draft) === skipAutosave.current.sent) return
+    const timer = window.setTimeout(() => void saveEditedSkip(), AUTOSAVE_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [editingSkip, saveEditedSkip])
+
+  useEffect(
+    () => () => {
+      const current = latestSkip.current
+      if (current && JSON.stringify(current.draft) !== skipAutosave.current.sent) void saveEditedSkip()
+    },
+    [saveEditedSkip],
+  )
+
+  // Scroll a rule or built-in section tested in RuleTester into view once clearing the filter reveals it.
+  useEffect(() => {
+    const targetId = revealTarget.current
+    if (targetId === null) return
+    const row = document.getElementById(targetId)
     if (!row) return
     revealTarget.current = null
     scrollWithin(row, "center", "smooth")
-  }, [isFiltered, rules])
+  }, [isFiltered, rules, skipRules])
 
   if (!rules) return <Page title={strings.nav.rules} scrollRef={scrollRef} onScroll={markShown} />
+  const activeSkipRules = skipRules ?? DEFAULT_SKIP_RULES
   const downloadFolder = options?.folder ?? defaultFolder ?? ""
-  const busy = saving || editing !== null
+  const busy = saving || editing !== null || editingSkip !== null
   // The core keeps the catch-all first, so rules below it are the ones that move, and the manual rules last.
   const firstMovable = rules[0]?.id === CATCH_ALL_RULE_ID ? 1 : 0
   const firstManual = rules.findIndex((rule) => rule.manual)
@@ -257,6 +366,87 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
     } finally {
       setSaving(false)
     }
+  }
+
+  async function storeSkip(next: SkipRules): Promise<boolean> {
+    setError(null)
+    setSaving(true)
+    try {
+      applySavedSkip(await saveSkipRules(next))
+      return true
+    } catch (caught) {
+      setError(describeRuleError(caught))
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function startEditingSkip(which: SkipRuleKey) {
+    const current = activeSkipRules[which]
+    setError(null)
+    setSkipEditError(null)
+    setSkipTouched(false)
+    setSkipWaiting(false)
+    setSkipSaveResult({ kind: "none" })
+    skipAutosave.current = { ...skipAutosave.current, sent: JSON.stringify(current), refused: false }
+    setEditingSkip({ which, draft: current, opened: current, key: nextKey.current++ })
+  }
+
+  function toggleSkip(which: SkipRuleKey) {
+    const current = activeSkipRules[which]
+    void storeSkip({ ...activeSkipRules, [which]: { ...current, enabled: !current.enabled } })
+  }
+
+  async function closeEditingSkip() {
+    if (!latestSkip.current || skipFinishing) return
+    setSkipFinishing(true)
+    const saved = await saveEditedSkip()
+    setSkipFinishing(false)
+    const current = latestSkip.current
+    if (!current) return
+    if (!saved && skipTouched) {
+      const confirmed = await confirmWithUser({
+        title: text.closeUnsaved.title,
+        message: text.closeUnsaved.message,
+        confirmLabel: text.closeUnsaved.confirm,
+        cancelLabel: text.closeUnsaved.cancel,
+      })
+      if (!confirmed || latestSkip.current?.key !== current.key) return
+    }
+    skipAutosave.current.sent = JSON.stringify(current.draft)
+    latestSkip.current = null
+    setSkipEditError(null)
+    setEditingSkip(null)
+  }
+
+  async function undoEditingSkip() {
+    setSkipFinishing(true)
+    await inSkipLine(async () => {
+      const current = latestSkip.current
+      if (!current) return true
+      setSkipWaiting(false)
+      skipAutosave.current.sent = JSON.stringify(current.draft)
+      const before = queryClient.getQueryData<SkipRules>(queryKeys.skipRules) ?? DEFAULT_SKIP_RULES
+      setSkipAutosaving(true)
+      try {
+        applySavedSkip(await saveSkipRules({ ...before, [current.which]: current.opened }))
+      } catch (caught) {
+        setSkipEditError(describeRuleError(caught))
+        setSkipSaveResult({ kind: "refused", error: caught })
+        return false
+      } finally {
+        setSkipAutosaving(false)
+      }
+      skipAutosave.current.refused = false
+      setSkipEditError(null)
+      setSkipSaveResult({ kind: "saved" })
+      const opened = current.opened
+      skipAutosave.current.sent = JSON.stringify(opened)
+      setEditingSkip((edited) => (edited && edited.key === current.key ? { ...edited, draft: opened } : edited))
+      return true
+    })
+    setSkipFinishing(false)
   }
 
   function startEditing(index: number, rule: FolderRule, isNew: boolean) {
@@ -481,7 +671,78 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
   const filterCounts = countRulesByFilter(rules, trimmedSearch, { presets, fileTypes })
   const showAutomaticSection = !isFiltered || automaticRows.length > 0
   const showManualSection = !isFiltered || manualRows.length > 0 || (filter === "manual" && !trimmedSearch)
-  const showNoMatches = isFiltered && !showAutomaticSection && !showManualSection
+  const showSkipClipboardSection =
+    editingSkip?.which === "skipClipboard" ||
+    (matchesSkipRuleFilter(filter, "clipboard") &&
+      matchesSkipRuleSearch(
+        activeSkipRules.skipClipboard,
+        text.skipRules.skipClipboard.title,
+        text.skipRules.skipClipboard.description,
+        trimmedSearch,
+        fileTypes,
+      ))
+  const showLeaveBrowserSection =
+    editingSkip?.which === "leaveBrowser" ||
+    (matchesSkipRuleFilter(filter, "browser") &&
+      matchesSkipRuleSearch(
+        activeSkipRules.leaveBrowser,
+        text.skipRules.leaveBrowser.title,
+        text.skipRules.leaveBrowser.description,
+        trimmedSearch,
+        fileTypes,
+      ))
+  const showNoMatches =
+    isFiltered &&
+    !showAutomaticSection &&
+    !showManualSection &&
+    !showSkipClipboardSection &&
+    !showLeaveBrowserSection
+
+  const skipSection = (which: SkipRuleKey, sectionId: string, fields: readonly RuleField[]) => {
+    const copy = text.skipRules[which]
+    const rule = activeSkipRules[which]
+    const currentEdit = editingSkip?.which === which ? editingSkip : null
+    return (
+      <div id={sectionId} data-chapter={sectionId} className="mt-3 scroll-mt-4">
+        <Section title={copy.title}>
+          {currentEdit ? (
+            <SkipRuleEditor
+              key={currentEdit.key}
+              title={copy.title}
+              description={copy.description}
+              draft={currentEdit.draft}
+              fields={fields}
+              defaultPresetId={presetsOverview?.defaultId ?? ""}
+              presets={presets}
+              saving={skipFinishing}
+              error={skipEditError}
+              status={ruleSaveStatus({ touched: skipTouched, busy: skipWaiting || skipAutosaving, result: skipSaveResult })}
+              canUndo={!sameSkipRule(currentEdit.draft, currentEdit.opened)}
+              onChange={(draft) => {
+                setSkipTouched(true)
+                setSkipWaiting(JSON.stringify(draft) !== skipAutosave.current.sent)
+                setEditingSkip((edited) => (edited && edited.key === currentEdit.key ? { ...edited, draft } : edited))
+              }}
+              onUndo={() => void undoEditingSkip()}
+              onClose={() => void closeEditingSkip()}
+            />
+          ) : (
+            <SkipRuleCard
+              title={copy.title}
+              description={copy.description}
+              inactiveNote={copy.inactive}
+              rule={rule}
+              presets={presets}
+              fileTypes={fileTypes}
+              disabled={busy}
+              onEdit={() => startEditingSkip(which)}
+              onToggle={() => toggleSkip(which)}
+            />
+          )}
+        </Section>
+      </div>
+    )
+  }
 
   return (
     <Page
@@ -509,7 +770,11 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
         <p className="max-w-3xl text-fg-secondary">{text.intro}</p>
         <RuleTester
           onRevealRule={(ruleNumber) => {
-            revealTarget.current = ruleNumber
+            revealTarget.current = `rule-${ruleNumber}`
+            clearFilter()
+          }}
+          onRevealSection={(sectionId) => {
+            revealTarget.current = sectionId
             clearFilter()
           }}
         />
@@ -612,6 +877,8 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
                 </Section>
               </div>
             )}
+            {showSkipClipboardSection && skipSection("skipClipboard", RULES_SECTION_IDS.skipClipboard, CLIPBOARD_SKIP_FIELDS)}
+            {showLeaveBrowserSection && skipSection("leaveBrowser", RULES_SECTION_IDS.leaveBrowser, BROWSER_LEAVE_FIELDS)}
           </>
         )}
         {downloadFolder && (
@@ -638,21 +905,25 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
 /** The view's rendered rule sections as the sidebar lists them, each with its visible count. */
 function rulesChapters(
   rules: readonly FolderRule[] | undefined,
+  skipRules: SkipRules,
   filtering: {
     filter: RuleFilter
     search: string
     presets: readonly Preset[]
     fileTypes: readonly FileType[]
     editing: Editing | null
+    editingSkip: EditingSkip | null
   },
 ): Chapter[] {
   if (!rules) {
     return [
       { id: RULES_SECTION_IDS.automatic, title: text.sections.automatic, count: undefined },
       { id: RULES_SECTION_IDS.manual, title: text.sections.manual, count: undefined },
+      { id: RULES_SECTION_IDS.skipClipboard, title: text.sections.skipClipboard, count: undefined },
+      { id: RULES_SECTION_IDS.leaveBrowser, title: text.sections.leaveBrowser, count: undefined },
     ]
   }
-  const { filter, search, presets, fileTypes, editing } = filtering
+  const { filter, search, presets, fileTypes, editing, editingSkip } = filtering
   const isFiltered = filter !== "all" || search !== ""
   let automatic = 0
   let manual = 0
@@ -672,6 +943,32 @@ function rulesChapters(
   if (!isFiltered || manual > 0 || (filter === "manual" && !search)) {
     chapters.push({ id: RULES_SECTION_IDS.manual, title: text.sections.manual, count: manual })
   }
+  if (
+    editingSkip?.which === "skipClipboard" ||
+    (matchesSkipRuleFilter(filter, "clipboard") &&
+      matchesSkipRuleSearch(
+        skipRules.skipClipboard,
+        text.skipRules.skipClipboard.title,
+        text.skipRules.skipClipboard.description,
+        search,
+        fileTypes,
+      ))
+  ) {
+    chapters.push({ id: RULES_SECTION_IDS.skipClipboard, title: text.sections.skipClipboard, count: undefined })
+  }
+  if (
+    editingSkip?.which === "leaveBrowser" ||
+    (matchesSkipRuleFilter(filter, "browser") &&
+      matchesSkipRuleSearch(
+        skipRules.leaveBrowser,
+        text.skipRules.leaveBrowser.title,
+        text.skipRules.leaveBrowser.description,
+        search,
+        fileTypes,
+      ))
+  ) {
+    chapters.push({ id: RULES_SECTION_IDS.leaveBrowser, title: text.sections.leaveBrowser, count: undefined })
+  }
   return chapters
 }
 
@@ -689,6 +986,8 @@ function helpTopics(downloadFolder: string): HelpTopic[] {
     { title: text.takeBrowserDownloads, paragraphs: [help.takeBrowserDownloads] },
     { title: text.unpackArchives, paragraphs: help.unpackArchives },
     { title: text.sections.manual, paragraphs: help.manual },
+    { title: text.sections.skipClipboard, paragraphs: [help.skipClipboard] },
+    { title: text.sections.leaveBrowser, paragraphs: [help.leaveBrowser] },
   ]
 }
 

@@ -18,11 +18,13 @@ import {
   useRuleLabel,
   useRulePreset,
   useRuleRightAway,
+  useRuleSkipClipboard,
   useRuleTakeBrowser,
   useRuleUnpacking,
 } from "../../queries"
 import { strings } from "../../strings"
 import { scrollWithin } from "../../scrollWithin"
+import { RULES_SECTION_IDS } from "./ruleLabels"
 
 const text = strings.rules.tester
 
@@ -30,7 +32,7 @@ type Trial =
   | { stage: "idle" }
   | { stage: "reading" }
   | { stage: "failed"; error: ErrorDescription }
-  | { stage: "ready"; preview: LinkPreview }
+  | { stage: "ready"; link: string; preview: LinkPreview }
 
 /**
  * Test a Link, at the top of Rules: reads a link as the preview card does, then shows where its download would go,
@@ -39,7 +41,13 @@ type Trial =
  * one too, and stays picked for the next link tested. Nothing is downloaded, and the answers follow the rules as
  * they're edited.
  */
-export function RuleTester({ onRevealRule }: { onRevealRule?: (ruleNumber: number) => void }) {
+export function RuleTester({
+  onRevealRule,
+  onRevealSection,
+}: {
+  onRevealRule?: (ruleNumber: number) => void
+  onRevealSection?: (sectionId: string) => void
+}) {
   const [link, setLink] = useState("")
   const [trial, setTrial] = useState<Trial>({ stage: "idle" })
   // A rule applied by hand to the link tested, as Pending and the preview card can.
@@ -49,12 +57,13 @@ export function RuleTester({ onRevealRule }: { onRevealRule?: (ruleNumber: numbe
 
   async function test(event: FormEvent) {
     event.preventDefault()
-    if (!link.trim()) return
+    const tested = link.trim()
+    if (!tested) return
     const number = ++latestTest.current
     setTrial({ stage: "reading" })
     try {
-      const preview = await fetchPreview(link.trim())
-      if (number === latestTest.current) setTrial({ stage: "ready", preview })
+      const preview = await fetchPreview(tested)
+      if (number === latestTest.current) setTrial({ stage: "ready", link: tested, preview })
     } catch (error) {
       if (number === latestTest.current) setTrial({ stage: "failed", error: describePreviewError(error) })
     }
@@ -86,10 +95,12 @@ export function RuleTester({ onRevealRule }: { onRevealRule?: (ruleNumber: numbe
           <StatusMessage tone="neutral" message={text.listing} />
         ) : (
           <TrialOutcome
+            link={trial.link}
             video={trial.preview.video}
             ruleId={ruleId}
             onChooseRule={setRuleId}
             onRevealRule={onRevealRule}
+            onRevealSection={onRevealSection}
           />
         ))}
     </Card>
@@ -97,16 +108,18 @@ export function RuleTester({ onRevealRule }: { onRevealRule?: (ruleNumber: numbe
 }
 
 interface TrialOutcomeProps {
+  link: string
   video: VideoInfo
   /** The rule applied to it by hand, if any. */
   ruleId: string | null
   onChooseRule: (ruleId: string | null) => void
   onRevealRule?: (ruleNumber: number) => void
+  onRevealSection?: (sectionId: string) => void
 }
 
 /** What the rules decide for a read video: its folder, its preset, Download Right Away and unpacking, each with its
  * rule, the one applied by hand first (Download Right Away is decided before one can be). */
-function TrialOutcome({ video, ruleId, onChooseRule, onRevealRule }: TrialOutcomeProps) {
+function TrialOutcome({ link, video, ruleId, onChooseRule, onRevealRule, onRevealSection }: TrialOutcomeProps) {
   const { navigate } = useAppActions()
   const { data: presets } = usePresets()
   const { data: rules } = useFolderRules()
@@ -115,6 +128,7 @@ function TrialOutcome({ video, ruleId, onChooseRule, onRevealRule }: TrialOutcom
   const presetId = hasPreset ? (rulePreset?.presetId ?? presets?.defaultId ?? null) : null
   const ready = !hasPreset || (presetId !== null && !pickingPreset)
   const { data: destination } = useDownloadDestination(video, presetId, ready, ruleId)
+  const { data: skippedClipboard } = useRuleSkipClipboard(link, true)
   const { data: rightAway } = useRuleRightAway(video, presetId, ready)
   const { data: takeBrowser } = useRuleTakeBrowser(video, presetId, ready)
   const { data: unpacking } = useRuleUnpacking(video, presetId, ready, ruleId)
@@ -141,6 +155,19 @@ function TrialOutcome({ video, ruleId, onChooseRule, onRevealRule }: TrialOutcom
       }}
     >
       {strings.preview.destinationFrom(text.byRule(ruleLabel(rule)))}
+    </button>
+  )
+  const sectionLink = (sectionId: string, label: string) => (
+    <button
+      type="button"
+      className="rounded-sm text-fg-muted transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+      onClick={() => {
+        const section = document.getElementById(sectionId)
+        if (section) scrollWithin(section, "center", "smooth")
+        else onRevealSection?.(sectionId)
+      }}
+    >
+      {strings.preview.destinationFrom(label)}
     </button>
   )
 
@@ -185,7 +212,12 @@ function TrialOutcome({ video, ruleId, onChooseRule, onRevealRule }: TrialOutcom
           )}
         </Row>
         <Row label={text.copiedLinks}>
-          {rightAway ? (
+          {skippedClipboard ? (
+            <span className="flex items-center gap-1.5 text-fg-secondary">
+              {text.skippedClipboard}
+              {sectionLink(RULES_SECTION_IDS.skipClipboard, text.skipClipboardRule)}
+            </span>
+          ) : rightAway ? (
             <span className="flex items-center gap-1.5 text-fg-secondary">
               {rightAway.downloadRightAway ? text.rightAway : text.waitInPending}
               {ruleLink(rightAway.rule)}
@@ -202,7 +234,9 @@ function TrialOutcome({ video, ruleId, onChooseRule, onRevealRule }: TrialOutcom
                 : takeBrowser.takeBrowser === "adopt"
                   ? text.adoptInBrowser
                   : text.leaveInBrowser}
-              {ruleLink(takeBrowser.rule)}
+              {takeBrowser.rule === 0
+                ? sectionLink(RULES_SECTION_IDS.leaveBrowser, text.leaveBrowserRule)
+                : ruleLink(takeBrowser.rule)}
             </span>
           ) : (
             <span className="text-fg-secondary">{text.asBrowserSettingsSay}</span>

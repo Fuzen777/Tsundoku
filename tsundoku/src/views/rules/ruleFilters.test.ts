@@ -3,7 +3,14 @@ import type { FileType } from "../../bindings/FileType"
 import type { FolderRule } from "../../bindings/FolderRule"
 import type { Preset } from "../../bindings/Preset"
 import type { RuleCondition } from "../../bindings/RuleCondition"
-import { countRulesByFilter, matchesRuleFilter, matchesRuleSearch } from "./ruleFilters"
+import type { SkipRule } from "../../bindings/SkipRule"
+import {
+  countRulesByFilter,
+  matchesRuleFilter,
+  matchesRuleSearch,
+  matchesSkipRuleFilter,
+  matchesSkipRuleSearch,
+} from "./ruleFilters"
 
 function rule(fields: Partial<FolderRule> = {}): FolderRule {
   return {
@@ -179,5 +186,32 @@ describe("countRulesByFilter", () => {
     expect(matchesRuleFilter(withOverrides, "browser")).toBe(true)
     expect(matchesRuleSearch(withOverrides, "TorrentArchive")).toBe(true)
     expect(matchesRuleSearch(withOverrides, "fanbox.cc")).toBe(true)
+  })
+
+  it("filters and searches built-in skip rules", () => {
+    const skipClipboard: SkipRule = {
+      enabled: true,
+      conditions: [condition("site", "contains", "steam")],
+    }
+    const leaveBrowser: SkipRule = {
+      enabled: true,
+      conditions: [condition("page", "contains", "nexusmods")],
+    }
+    expect(matchesSkipRuleFilter("all", "clipboard")).toBe(true)
+    expect(matchesSkipRuleFilter("all", "browser")).toBe(true)
+    expect(matchesSkipRuleFilter("browser", "clipboard")).toBe(false)
+    expect(matchesSkipRuleFilter("browser", "browser")).toBe(true)
+    expect(matchesSkipRuleFilter("torrents", "browser")).toBe(false)
+    expect(matchesSkipRuleFilter("manual", "clipboard")).toBe(false)
+
+    expect(
+      matchesSkipRuleSearch(skipClipboard, "Skip from Clipboard", "Ignores matching links", "steam", FILE_TYPES),
+    ).toBe(true)
+    expect(
+      matchesSkipRuleSearch(leaveBrowser, "Leave to Browser", "Keeps matching downloads", "nexusmods", FILE_TYPES),
+    ).toBe(true)
+    expect(
+      matchesSkipRuleSearch(skipClipboard, "Skip from Clipboard", "Ignores matching links", "youtube", FILE_TYPES),
+    ).toBe(false)
   })
 })

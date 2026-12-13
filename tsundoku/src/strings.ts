@@ -2006,6 +2006,10 @@ export const strings = {
         "Smart puts an archive's one file or folder beside it as it is, and several in a folder named after the archive. In Place puts everything beside the archive as it is, with no folder made for it. Folder puts everything in a folder named after the archive, even a single file.",
         "The passwords, and what becomes of the archive once unpacked, are Settings'. A watched source's own Unpack Archives, in its Edit, beats every rule for its downloads.",
       ],
+      skipClipboard:
+        "Links matching Skip from Clipboard are ignored when Watch Clipboard reads copied text automatically. Manual Paste, the clipboard shortcut and browser Send still add them. Without conditions, it matches nothing.",
+      leaveBrowser:
+        "Browser downloads matching Leave to Browser always stay in the browser, even when Settings → Browser or another rule would take or adopt them. Never affects .torrent files, magnet links or browser Send. Without conditions, it matches nothing.",
     },
     addRule: "Add Rule",
     searchPlaceholder: "Search Rules",
@@ -2038,8 +2042,28 @@ export const strings = {
     sections: {
       automatic: "Automatic Rules",
       manual: "Manual Rules",
+      skipClipboard: "Skip from Clipboard",
+      leaveBrowser: "Leave to Browser",
       torrent: "Torrent Rules",
       otherAutomatic: "Other Rules",
+    },
+    skipRules: {
+      builtIn: "Built-In",
+      builtInHint: "Built-in rules stay in their own section and can't be deleted or moved.",
+      matchAnyHint: "Additional conditions default to OR (match any listed condition).",
+      noConditionsSaveHint: "No conditions — leave empty to match nothing, or add one.",
+      skipClipboard: {
+        title: "Skip from Clipboard",
+        description:
+          "Links matching these conditions are ignored by automatic clipboard watching. Manual Paste, the clipboard shortcut and browser Send still add them.",
+        inactive: "No conditions set — nothing is skipped from the clipboard.",
+      },
+      leaveBrowser: {
+        title: "Leave to Browser",
+        description:
+          "Browser file downloads matching these conditions stay in the browser, overriding global Take settings and other rules. Doesn't affect .torrent files, magnet links or Send.",
+        inactive: "No conditions set — nothing is forced to stay in the browser.",
+      },
     },
     manualIntro:
       "Manual rules never pick downloads by themselves: apply one to a link with Apply a Rule…, beside where it will be saved. It then decides what it sets for that link, whatever its conditions, and what its patterns capture fills {1}, {2} and so on.",
@@ -2060,6 +2084,8 @@ export const strings = {
       savesIn: "Saves In",
       startsAs: "Starts As",
       copiedLinks: "Copied Links",
+      skippedClipboard: "Skipped from clipboard",
+      skipClipboardRule: "Skip from Clipboard",
       byRule: (rule: string) => rule,
       baseSaveIn: "Base Save In",
       conditionalBranch: (index: number) => `Condition ${index}`,
@@ -2072,6 +2098,7 @@ export const strings = {
       takeInBrowser: "Take into Tsundoku",
       adoptInBrowser: "Adopt once finished",
       leaveInBrowser: "Leave to browser",
+      leaveBrowserRule: "Leave to Browser",
       asBrowserSettingsSay: "As Settings → Browser says",
       archives: "Archives",
       leftPacked: "Left as they are",
@@ -2346,9 +2373,14 @@ export const strings = {
         `Rule ${rule} doesn't do anything yet. Pick a folder, a file name, a preset to start with, Download Right Away or how to unpack archives.`,
       circularPreset: (rule: number) =>
         `Rule ${rule} checks the kind, the preset or the size, so it can't pick the preset too. Remove that condition, or set Start As to Leave as Is.`,
-      emptyValue: (rule: number) => `A condition of rule ${rule} is empty. Fill it in or remove it.`,
-      invalidPattern: (rule: number) => `A pattern in rule ${rule} isn't a valid regular expression.`,
-      invalidSize: (rule: number) => `A size in rule ${rule} isn't a number. Type one such as 30 or 1.5.`,
+      emptyValue: (rule: number) =>
+        rule === 0 ? "A condition is empty. Fill it in or remove it." : `A condition of rule ${rule} is empty. Fill it in or remove it.`,
+      invalidPattern: (rule: number) =>
+        rule === 0 ? "A pattern isn't a valid regular expression." : `A pattern in rule ${rule} isn't a valid regular expression.`,
+      invalidSize: (rule: number) =>
+        rule === 0
+          ? "A size isn't a number. Type one such as 30 or 1.5."
+          : `A size in rule ${rule} isn't a number. Type one such as 30 or 1.5.`,
       fileName: (rule: number, problem: string) => `Rule ${rule}'s file name can't be used: ${problem}`,
       storage: "Couldn't save the rules.",
     },
@@ -3037,7 +3069,13 @@ export const strings = {
         pickedFolder: "Saved to a chosen folder instead of the browser's default download folder.",
         notTorrent: "The file wasn't a valid .torrent.",
         rule: (rule: number, name: string | null) =>
-          name ? `Left to the browser by ${name} (Rule ${rule}).` : `Left to the browser by Rule ${rule}.`,
+          rule === 0
+            ? name
+              ? `Left to the browser by ${name}.`
+              : "Left to the browser by Leave to Browser."
+            : name
+              ? `Left to the browser by ${name} (Rule ${rule}).`
+              : `Left to the browser by Rule ${rule}.`,
         bypassed: "You held Alt while clicking to leave it to the browser.",
       },
     },

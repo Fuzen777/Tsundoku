@@ -347,7 +347,7 @@ function tabOption(value: RuleEditorTab, label: string, marked: boolean) {
 
 /** How saving the rule goes, in 12 px: muted while there's nothing to report or it went well (with a green check once
  * saved), in the warning color while the rule isn't finished, in red when it's refused for another reason. */
-function SaveStatus({ status }: { status: RuleSaveStatus }) {
+export function SaveStatus({ status }: { status: RuleSaveStatus }) {
   const words = text.saveStatus
   const shown =
     status.kind === "saving"
@@ -467,6 +467,8 @@ interface ConditionRowProps {
   /** The values its field offers (`fieldSuggestions`); for a kind, a source or a preset, the only ones it takes. */
   suggestions: readonly TagChoice[]
   defaultPresetId: string
+  /** Optional subset of rule fields this condition offers; defaults to `RULE_FIELDS`. */
+  fields?: readonly RuleField[]
   onChange: (condition: RuleCondition) => void
   onRemove: () => void
 }
@@ -607,7 +609,15 @@ function folderPlaceholders(
 /** What to check, how to compare it, and what to compare it to: a list of values as tags, with those its field offers
  * (a kind or a preset only from those), or for Matches one pattern, or a size. Picking another field starts the
  * condition over. */
-function ConditionRow({ condition, first, suggestions, defaultPresetId, onChange, onRemove }: ConditionRowProps) {
+export function ConditionRow({
+  condition,
+  first,
+  suggestions,
+  defaultPresetId,
+  fields = RULE_FIELDS,
+  onChange,
+  onRemove,
+}: ConditionRowProps) {
   const { field, operator, value } = condition
   const setValue = (changed: string) => onChange({ ...condition, value: changed })
 
@@ -630,7 +640,7 @@ function ConditionRow({ condition, first, suggestions, defaultPresetId, onChange
           onChange({ ...newCondition(event.target.value as RuleField, defaultPresetId), join: condition.join })
         }
       >
-        {RULE_FIELDS.map((option) => (
+        {fields.map((option) => (
           <option key={option} value={option}>
             {text.fields[option]}
           </option>

@@ -49,7 +49,8 @@ pub fn watch_clipboard(
         let mut watcher = Watcher::default();
         while let Some(pending) = links.upgrade() {
             let on = pending.watching();
-            if let Some(copied) = watcher.look(&mut clipboard, on) {
+            if let Some(mut copied) = watcher.look(&mut clipboard, on) {
+                filter_skipped_clipboard(&mut copied, &pending.skip_clipboard_rule());
                 // A link that can't be saved now isn't worth an error nobody asked for; the next copy tries again.
                 if !copied.links.is_empty() {
                     let _ = pending.catch(&copied.links);
@@ -67,6 +68,26 @@ pub fn watch_clipboard(
             thread::sleep(LOOK_EVERY);
         }
     });
+}
+
+/// Drops any links matched by the built-in `Skip from Clipboard` rule, logging skipped links cleanly.
+fn filter_skipped_clipboard(copied: &mut FoundLinks, skip_rule: &crate::rules::SkipRule) {
+    if !skip_rule.is_active() {
+        return;
+    }
+    let keep = |link: &String| {
+        let skipped = crate::rules::should_skip_clipboard(skip_rule, link);
+        if skipped {
+            debug_log::write(
+                Area::Adding,
+                format_args!("{link} copied, left out: matched Skip from Clipboard"),
+            );
+        }
+        !skipped
+    };
+    copied.links.retain(keep);
+    copied.magnets.retain(keep);
+    copied.torrent_files.retain(keep);
 }
 
 /// Fetches copied web links to .torrent files: those that are torrents join the torrents, the others the pending links
@@ -406,5 +427,52 @@ mod tests {
         );
         clipboard.copy(Some(POST));
         assert_eq!(watcher.look(&mut clipboard, true), Some(web_links(&[POST])));
+    }
+
+    #[test]
+    fn skip_clipboard_rule_filters_matching_links_only() {
+        use crate::rules::{ConditionJoin, RuleCondition, RuleField, RuleOperator, SkipRule};
+
+        let mut copied = copied_links(&format!(
+            "https://store.steampowered.com/app/10/ https://releases.ubuntu.com/24.04/test.torrent {VIDEO} magnet:?xt=urn:btih:e4f19cf636409b72571766c2ae89c98fc21a109d&tr=https://bad.tracker/announce"
+        ));
+        let skip = SkipRule {
+            enabled: true,
+            conditions: vec![
+                RuleCondition {
+                    field: RuleField::Site,
+                    operator: RuleOperator::Contains,
+                    value: "steam".to_owned(),
+                    case_sensitive: false,
+                    join: ConditionJoin::All,
+                },
+                RuleCondition {
+                    field: RuleField::Tracker,
+                    operator: RuleOperator::Contains,
+                    value: "bad.tracker".to_owned(),
+                    case_sensitive: false,
+                    join: ConditionJoin::Any,
+                },
+            ],
+        };
+        filter_skipped_clipboard(&mut copied, &skip);
+        assert_eq!(copied.links, [VIDEO]);
+        assert_eq!(
+            copied.torrent_files,
+            ["https://releases.ubuntu.com/24.04/test.torrent"]
+        );
+        assert!(copied.magnets.is_empty());
+
+        // Disabled skip rule leaves all links untouched.
+        let mut copied_all =
+            copied_links(&format!("https://store.steampowered.com/app/10/ {VIDEO}"));
+        filter_skipped_clipboard(
+            &mut copied_all,
+            &SkipRule {
+                enabled: false,
+                ..skip
+            },
+        );
+        assert_eq!(copied_all.links.len(), 2);
     }
 }

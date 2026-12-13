@@ -360,10 +360,19 @@ pub(crate) fn reason_in_words(reason: &LeftReason) -> String {
         LeftReason::Form { method } => format!("a {method} request"),
         LeftReason::PickedFolder => "you picked a folder for this download".to_owned(),
         LeftReason::NotTorrent => "not a valid torrent".to_owned(),
-        LeftReason::Rule { rule, name } => match name.as_deref().filter(|n| !n.trim().is_empty()) {
-            Some(name) => format!("rule #{rule} ({name})"),
-            None => format!("rule #{rule}"),
-        },
+        LeftReason::Rule { rule, name } => {
+            if *rule == 0 {
+                return name
+                    .as_deref()
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or("Leave to Browser")
+                    .to_owned();
+            }
+            match name.as_deref().filter(|n| !n.trim().is_empty()) {
+                Some(name) => format!("rule #{rule} ({name})"),
+                None => format!("rule #{rule}"),
+            }
+        }
         LeftReason::Bypassed => "you held Alt+click to leave it to the browser".to_owned(),
     }
 }

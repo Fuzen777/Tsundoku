@@ -519,6 +519,10 @@ impl Settings {
             .map(FolderRule::with_kinds_split)
             .collect();
         crate::rules::migrate_small_browser_starter(&mut settings.rules.list);
+        settings.rules.skip_clipboard =
+            std::mem::take(&mut settings.rules.skip_clipboard).with_kinds_split();
+        settings.rules.leave_browser =
+            std::mem::take(&mut settings.rules.leave_browser).with_kinds_split();
         settings.file_types = FileTypeList::read(std::mem::take(&mut settings.file_types.0));
         // Pixiv's pace as every paced site started before Pixiv could be read takes Pixiv's own, once: a copy that
         // ran this version or a later one keeps what's saved.
@@ -2852,5 +2856,7 @@ mod tests {
             kept.rules.list[1].take_browser,
             Some(crate::rules::TakeBrowserAction::Leave)
         );
+        assert_eq!(kept.rules.skip_clipboard, crate::rules::SkipRule::default());
+        assert_eq!(kept.rules.leave_browser, crate::rules::SkipRule::default());
     }
 }

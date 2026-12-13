@@ -17,7 +17,8 @@ use tsundoku_core::presets::{Preset, PresetError, PresetManager, PresetsOverview
 use tsundoku_core::rules::suggestions::{self, RuleSuggestions};
 use tsundoku_core::rules::{
     self, Destination, DestinationQuery, FolderRule, RightAwayRule, RuleError, RuleManager,
-    RulePreset, RulePresetQuery, RuleSubject, TakeBrowserRule, UnpackingRule,
+    RulePreset, RulePresetQuery, RuleSubject, SkipRules, TakeBrowserAction, TakeBrowserRule,
+    UnpackingRule,
 };
 use tsundoku_core::settings::{DownloadSettings, ListArrangements, PickerLayouts, SettingsStore};
 
@@ -139,6 +140,32 @@ pub fn save_folder_rules(
     saved
 }
 
+/// The two built-in condition-only skip rules (`Skip from Clipboard` and `Leave to Browser`).
+#[tauri::command]
+pub fn skip_rules(manager: Rules<'_>) -> SkipRules {
+    manager.skip_rules()
+}
+
+/// Saves both built-in condition-only skip rules and refreshes the browser hand-over hold flags.
+#[tauri::command]
+pub fn save_skip_rules(
+    browser: State<'_, crate::browser::Browser>,
+    manager: Rules<'_>,
+    rules: SkipRules,
+) -> Result<SkipRules, RuleError> {
+    let saved = manager.save_skip_rules(rules);
+    if saved.is_ok() {
+        browser.rules_changed();
+    }
+    saved
+}
+
+/// Whether `Skip from Clipboard` matches `link`, for Rules' Test a Link.
+#[tauri::command]
+pub fn rule_skip_clipboard(manager: Rules<'_>, link: String) -> bool {
+    rules::should_skip_clipboard(&manager.skip_rules().skip_clipboard, &link)
+}
+
 /// Where a download would go and what decided it, for the preview card and Pending: with a preset for a video, none
 /// for a post, and the rule picked for it, if any.
 #[tauri::command]
@@ -232,6 +259,15 @@ pub fn rule_take_browser(
         preset: preset.as_ref(),
         file_types: &file_types,
     };
+    if video.site != tsundoku_core::torrents::SITE
+        && rules::leaves_to_browser(&manager.skip_rules().leave_browser, &subject, &[])
+    {
+        return Some(TakeBrowserRule {
+            take_browser: TakeBrowserAction::Leave,
+            rule: 0,
+            name: Some("Leave to Browser".to_owned()),
+        });
+    }
     rules::take_browser_rule(&manager.list(), &subject)
 }
 

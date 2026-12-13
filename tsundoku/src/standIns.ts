@@ -47,9 +47,12 @@ import type { PresetsOverview } from "./bindings/PresetsOverview"
 import type { QueueItem } from "./bindings/QueueItem"
 import type { QueueSource } from "./bindings/QueueSource"
 import type { RightAwayRule } from "./bindings/RightAwayRule"
+import type { RuleCondition } from "./bindings/RuleCondition"
 import type { RulePreset } from "./bindings/RulePreset"
 import type { RuleSuggestions } from "./bindings/RuleSuggestions"
 import type { SharedFile } from "./bindings/SharedFile"
+import type { SkipRule } from "./bindings/SkipRule"
+import type { SkipRules } from "./bindings/SkipRules"
 import type { SupportedSites } from "./bindings/SupportedSites"
 import type { TakeBrowserRule } from "./bindings/TakeBrowserRule"
 import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
@@ -1239,6 +1242,10 @@ export const standIns = {
       unpack: "archiveFolder",
     },
   ] as FolderRule[],
+  skipRules: {
+    skipClipboard: { enabled: true, conditions: [] },
+    leaveBrowser: { enabled: true, conditions: [] },
+  } as SkipRules,
   saveFolderRules(rules: FolderRule[]): FolderRule[] {
     let nextId =
       rules
@@ -1279,6 +1286,62 @@ export const standIns = {
     standIns.folderRules = saved
     return saved
   },
+  getSkipRules(): SkipRules {
+    return standIns.skipRules
+  },
+  saveSkipRules(next: SkipRules): SkipRules {
+    const validateRule = (rule: SkipRule): SkipRule => {
+      for (const condition of rule.conditions) {
+        const trimmed = condition.value.trim()
+        if (!trimmed) throw { kind: "emptyValue", rule: 0 }
+        if (condition.operator === "matches" || condition.operator === "doesNotMatch") {
+          for (const part of trimmed.split("\n")) {
+            try {
+              new RegExp(part, condition.caseSensitive ? "" : "i")
+            } catch (error) {
+              throw { kind: "invalidPattern", rule: 0, detail: String(error) }
+            }
+          }
+        }
+        if (condition.field === "size" && parseStandInSize(trimmed) === null) {
+          throw { kind: "invalidSize", rule: 0 }
+        }
+      }
+      return {
+        ...rule,
+        conditions: rule.conditions.map((condition) => ({ ...condition, value: condition.value.trim() })),
+      }
+    }
+    const saved: SkipRules = {
+      skipClipboard: validateRule(next.skipClipboard),
+      leaveBrowser: validateRule(next.leaveBrowser),
+    }
+    standIns.skipRules = saved
+    return saved
+  },
+  ruleSkipClipboard(link: string): boolean {
+    const rule = standIns.skipRules.skipClipboard
+    if (!rule.enabled || rule.conditions.length === 0) return false
+    let host = ""
+    try {
+      host = new URL(link).hostname.replace(/^www\./i, "")
+    } catch {
+      // Malformed URL falls back to previewStandIn's default site below.
+    }
+    const syntheticVideo: VideoInfo = {
+      ...previewStandIn.video,
+      site: host || previewStandIn.video.site,
+      siteName: host || previewStandIn.video.siteName,
+      url: link,
+      title: "",
+      uploader: null,
+      post: null,
+      files: null,
+      trackers: link.startsWith("magnet:") ? [link] : [],
+      direct: undefined,
+    }
+    return matchesStandInConditions(rule.conditions, syntheticVideo, [link])
+  },
   /** The matching or picked rule's folder (including conditional Save In overrides), or the catch-all's folder. */
   destination(video: VideoInfo, ruleId: string | null = null): Destination {
     const expand = (template: string) =>
@@ -1287,48 +1350,7 @@ export const standIns = {
         .replace("{account}", "natgeo")
         .replace("{uploader}", video.uploader ?? "Unknown")
         .replace("{1}", /RJ\d+/i.exec(video.title)?.[0] ?? "Unknown")
-    const matchesCondition = (condition: FolderRule["conditions"][number]) => {
-      const needle = condition.value.trim().toLowerCase()
-      if (!needle) return false
-      if (condition.field === "source") {
-        const src = video.direct?.fromBrowser
-          ? "browser"
-          : video.site === "torrent"
-            ? "torrent"
-            : video.files
-              ? "filehost"
-              : video.post
-                ? "post"
-                : "media"
-        return condition.operator === "is" ? needle === src : needle !== src
-      }
-      if (condition.field === "kind") {
-        const kind = video.post ? "images" : "videos"
-        return condition.operator === "is" ? needle === kind : needle !== kind
-      }
-      if (condition.field === "site") {
-        const site = `${video.site}\n${video.siteName}`.toLowerCase()
-        return condition.operator === "is"
-          ? needle === video.site.toLowerCase() || needle === video.siteName.toLowerCase()
-          : site.includes(needle)
-      }
-      if (condition.field === "title") {
-        const title = video.title.toLowerCase()
-        return condition.operator === "contains" ? title.includes(needle) : title === needle
-      }
-      return false
-    }
-    const matchesAll = (conditions: FolderRule["conditions"]) => {
-      let group = true
-      for (let i = 0; i < conditions.length; i++) {
-        if (i === 0 || conditions[i].join === "all") {
-          if (!group) return false
-          group = false
-        }
-        group = group || matchesCondition(conditions[i])
-      }
-      return group
-    }
+    const matchesAll = (conditions: FolderRule["conditions"]) => matchesStandInConditions(conditions, video)
     const resolveForRule = (rule: FolderRule) => {
       const baseRaw = expand(rule.folder.trim())
       const base = baseRaw
@@ -1400,6 +1422,15 @@ export const standIns = {
     return video.title.toLowerCase().includes("zoo") ? { downloadRightAway: true, rule: 4 } : null
   },
   ruleTakeBrowser(video: VideoInfo): TakeBrowserRule | null {
+    const leave = standIns.skipRules.leaveBrowser
+    if (
+      video.site !== "torrent" &&
+      leave.enabled &&
+      leave.conditions.length > 0 &&
+      matchesStandInConditions(leave.conditions, video)
+    ) {
+      return { takeBrowser: "leave", rule: 0, name: "Leave to Browser" }
+    }
     if (video.direct?.fromBrowser && (video.files?.bytes ?? 0) < 5 * (1 << 20)) {
       return { takeBrowser: "adopt", rule: 7, name: "Small Browser Downloads" }
     }
@@ -2813,4 +2844,102 @@ export function manySupportedSitesStandIn(extraCount: number): SupportedSites {
     ...standIns.supportedSites,
     sites: [...standIns.supportedSites.sites, ...extra],
   }
+}
+
+function parseStandInSize(raw: string): number | null {
+  const match = /^\s*(\d+(?:\.\d+)?)\s*(k|kb|kib|m|mb|mib|g|gb|gib)?\s*$/i.exec(raw)
+  if (!match) return null
+  const amount = Number(match[1])
+  if (!Number.isFinite(amount)) return null
+  const unit = (match[2] ?? "").toLowerCase()
+  const multiplier = unit.startsWith("g")
+    ? 1 << 30
+    : unit.startsWith("m")
+      ? 1 << 20
+      : unit.startsWith("k")
+        ? 1 << 10
+        : 1
+  return amount * multiplier
+}
+
+function matchesStandInCondition(
+  condition: RuleCondition,
+  video: VideoInfo,
+  extraLinks: readonly string[] = [],
+): boolean {
+  const values = condition.value
+    .split("\n")
+    .map((part) => part.trim())
+    .filter(Boolean)
+  if (values.length === 0) return false
+  if (condition.field === "size") {
+    const limit = parseStandInSize(condition.value)
+    const bytes = video.files?.bytes ?? 0
+    if (limit === null) return false
+    return condition.operator === "over" ? bytes > limit : bytes < limit
+  }
+  const source = video.direct?.fromBrowser
+    ? "browser"
+    : video.site === "torrent"
+      ? "torrent"
+      : video.files
+        ? "filehost"
+        : video.post
+          ? "post"
+          : "media"
+  const kind = video.post ? "images" : video.files ? "files" : "videos"
+  const subjects: string[] =
+    condition.field === "site"
+      ? [video.site, video.siteName]
+      : condition.field === "title"
+        ? [video.title]
+        : condition.field === "link"
+          ? [video.url, ...extraLinks]
+          : condition.field === "page"
+            ? video.direct?.page
+              ? [video.direct.page]
+              : []
+            : condition.field === "tracker"
+              ? (video.trackers ?? [])
+              : condition.field === "source"
+                ? [source]
+                : condition.field === "kind"
+                  ? [kind]
+                  : []
+  const matchesOne = (needle: string) => {
+    const fold = (text: string) => (condition.caseSensitive ? text : text.toLowerCase())
+    if (condition.operator === "matches" || condition.operator === "doesNotMatch") {
+      try {
+        const pattern = new RegExp(needle, condition.caseSensitive ? "" : "i")
+        return subjects.some((item) => pattern.test(item))
+      } catch {
+        return false
+      }
+    }
+    const target = fold(needle)
+    if (condition.operator === "is" || condition.operator === "isNot") {
+      return subjects.some((item) => fold(item) === target)
+    }
+    return subjects.some((item) => fold(item).includes(target))
+  }
+  const positive = values.some(matchesOne)
+  const negated =
+    condition.operator === "isNot" || condition.operator === "doesNotContain" || condition.operator === "doesNotMatch"
+  return negated ? !positive : positive
+}
+
+function matchesStandInConditions(
+  conditions: readonly RuleCondition[],
+  video: VideoInfo,
+  extraLinks: readonly string[] = [],
+): boolean {
+  let group = true
+  for (let i = 0; i < conditions.length; i++) {
+    if (i === 0 || conditions[i].join === "all") {
+      if (!group) return false
+      group = false
+    }
+    group = group || matchesStandInCondition(conditions[i], video, extraLinks)
+  }
+  return group
 }

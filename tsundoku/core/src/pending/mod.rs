@@ -847,6 +847,11 @@ impl PendingLinks {
         settings.adding.watch_clipboard && !settings.paused.clipboard
     }
 
+    /// Built-in `Skip from Clipboard` rule evaluated against copies caught by automatic clipboard watching.
+    pub(crate) fn skip_clipboard_rule(&self) -> crate::rules::SkipRule {
+        self.settings.get().rules.skip_clipboard
+    }
+
     /// Pauses or resumes the clipboard watcher for Pause Everything (`pause`), saved at once; Watch Clipboard stays as
     /// it is. What's copied while it's paused is never caught.
     pub fn set_clipboard_paused(&self, paused: bool) -> Result<(), DownloadError> {

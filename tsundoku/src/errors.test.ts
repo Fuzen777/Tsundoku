@@ -3,6 +3,7 @@ import {
   describeDownloadError,
   describeHistoryError,
   describePreviewError,
+  describeRuleError,
   describeToolError,
   describeTorrentError,
   fixFor,
@@ -195,5 +196,23 @@ describe("directLinkExpired", () => {
     expect(describeDownloadError(error).message).toBe(strings.queue.errors.directLinkExpired("example.com"))
     expect(fixFor(error)).toBe("openSourcePage")
     expect(fixFor({ kind: "directLinkExpired", site: "example.com", page: "not-a-url" })).toBeNull()
+  })
+})
+
+describe("describeRuleError and skip-rule strings", () => {
+  it("omits rule 0 from validation and browser left-reason strings for built-in rules", () => {
+    expect(describeRuleError({ kind: "emptyValue", rule: 0 }).message).toBe(
+      "A condition is empty. Fill it in or remove it.",
+    )
+    expect(describeRuleError({ kind: "invalidPattern", rule: 0, detail: "unclosed" }).message).toBe(
+      "A pattern isn't a valid regular expression.",
+    )
+    expect(describeRuleError({ kind: "invalidSize", rule: 0 }).message).toBe(
+      "A size isn't a number. Type one such as 30 or 1.5.",
+    )
+    expect(strings.settings.browser.reasons.rule(0, "Leave to Browser")).toBe(
+      "Left to the browser by Leave to Browser.",
+    )
+    expect(strings.settings.browser.reasons.rule(0, null)).toBe("Left to the browser by Leave to Browser.")
   })
 })

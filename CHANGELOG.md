@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.150 · 2026-12-13
+
+### Added
+
+- **Built-In Skip from Clipboard & Leave to Browser Rules (TSUN-059)**:
+  - Added two undeletable, unmovable, conditions-only built-in rules (`SkipRules`: `skipClipboard` and `leaveBrowser`) stored in `settings.json`, starting inactive (`enabled: true`, `conditions: []` matching nothing) and preserving conditions when turned Off/On.
+  - **Skip from Clipboard**: filters matching URLs and magnet links synchronously during automatic `Watch Clipboard` polling using zero network probes (`Site`, `Link`, and `Tracker` fields), logging skipped links to `Area::Adding` while keeping manual Paste, the clipboard shortcut, and browser Send unaffected.
+  - **Leave to Browser**: acts as a hard override ahead of global Take settings and Automatic rules in `QueueTakeSink` (`Site`, `Link`, `Page`, `Title`, `Kind`, `Source`, and `Size` fields), leaving matching direct browser file downloads in the browser cleanly (`Leave to Browser` reason in **Seen in the Browser**) while never affecting `.torrent` files, `magnet:` interception, or manual browser Send.
+  - Added **Skip from Clipboard** and **Leave to Browser** sections below Manual Rules in **Rules** (with `Built-In` badges, sidebar chapters, filter/search integration, restricted field dropdowns, `OR`-defaulted conditions after the first, debounced autosave/Undo/Close) and **Test a Link** reporting (`Skipped from clipboard · Skip from Clipboard` and `Leave to browser · Leave to Browser`).
+
 ## 0.2.149 · 2026-12-13
 
 ### Added

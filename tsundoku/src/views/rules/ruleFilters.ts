@@ -2,6 +2,7 @@ import type { DownloadSource } from "../../bindings/DownloadSource"
 import type { FileType } from "../../bindings/FileType"
 import type { FolderRule } from "../../bindings/FolderRule"
 import type { Preset } from "../../bindings/Preset"
+import type { SkipRule } from "../../bindings/SkipRule"
 import { DEFAULT_FILE_TYPES } from "../../fileTypes"
 import { strings } from "../../strings"
 import { DOWNLOAD_SOURCES, kindLabel, tagList } from "./ruleLabels"
@@ -121,6 +122,48 @@ export function countRulesByFilter(
     }
   })
   return counts
+}
+
+/** Built-in skip rule target section. */
+export type SkipRuleTarget = "clipboard" | "browser"
+
+/** Whether a built-in skip rule belongs under the selected quick filter chip. */
+export function matchesSkipRuleFilter(filter: RuleFilter, target: SkipRuleTarget): boolean {
+  switch (filter) {
+    case "all":
+      return true
+    case "browser":
+      return target === "browser"
+    case "torrents":
+    case "manual":
+      return false
+  }
+}
+
+/** Whether a built-in skip rule matches the active search text across its title, description and condition values. */
+export function matchesSkipRuleSearch(
+  rule: SkipRule,
+  title: string,
+  description: string,
+  query: string,
+  fileTypes: readonly FileType[] = DEFAULT_FILE_TYPES,
+): boolean {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return true
+  const candidates: string[] = [title, description]
+  for (const condition of rule.conditions) {
+    candidates.push(condition.value)
+    if (condition.field === "kind") {
+      for (const id of tagList(condition.value)) {
+        candidates.push(kindLabel(id, fileTypes))
+      }
+    } else if (condition.field === "source") {
+      for (const value of tagList(condition.value)) {
+        if (isDownloadSource(value)) candidates.push(strings.rules.sources[value])
+      }
+    }
+  }
+  return candidates.some((candidate) => candidate.toLowerCase().includes(needle))
 }
 
 function isDownloadSource(value: string): value is DownloadSource {

@@ -578,6 +578,40 @@ pub struct RulesSettings {
     /// Missing (`false`) in settings saved before 0.2.112, even though `Default` starts `true` for new installs.
     #[serde(default = "missing_starter_flag")]
     pub browser_starter_added: bool,
+    /// Built-in condition-only rule that keeps matching copied links out of automatic clipboard watching.
+    #[serde(default)]
+    pub skip_clipboard: SkipRule,
+    /// Built-in condition-only hard override rule that keeps matching browser downloads with the browser.
+    #[serde(default)]
+    pub leave_browser: SkipRule,
+}
+
+/// Built-in conditions-only skip rule (`Skip from Clipboard` or `Leave to Browser`).
+/// Empty `conditions` means inactive (matches nothing).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct SkipRule {
+    pub enabled: bool,
+    pub conditions: Vec<RuleCondition>,
+}
+
+impl Default for SkipRule {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            conditions: Vec::new(),
+        }
+    }
+}
+
+/// Pair of built-in condition-only skip rules exposed together for the Rules view and storage.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct SkipRules {
+    pub skip_clipboard: SkipRule,
+    pub leave_browser: SkipRule,
 }
 
 fn missing_starter_flag() -> bool {
@@ -590,6 +624,8 @@ impl Default for RulesSettings {
             list: vec![catch_all_rule(), small_browser_downloads_rule()],
             last_wins: true,
             browser_starter_added: true,
+            skip_clipboard: SkipRule::default(),
+            leave_browser: SkipRule::default(),
         }
     }
 }
@@ -1286,23 +1322,56 @@ impl FolderRule {
                 .iter()
                 .flat_map(|branch| branch.conditions.iter()),
         );
-        for condition in all_conditions {
-            if condition.is_empty() {
-                return Err(RuleError::EmptyValue { rule: number });
-            }
-            if condition.is_pattern()
-                && let Err(error) = condition.pattern()
-            {
-                return Err(RuleError::InvalidPattern {
-                    rule: number,
-                    detail: pattern_problem(&error),
-                });
-            }
-            if condition.field == RuleField::Size && size_limit(&condition.value).is_none() {
-                return Err(RuleError::InvalidSize { rule: number });
-            }
+        validate_conditions(all_conditions, number)
+    }
+}
+
+fn validate_conditions<'a>(
+    conditions: impl IntoIterator<Item = &'a RuleCondition>,
+    rule: u32,
+) -> Result<(), RuleError> {
+    for condition in conditions {
+        if condition.is_empty() {
+            return Err(RuleError::EmptyValue { rule });
         }
-        Ok(())
+        if condition.is_pattern()
+            && let Err(error) = condition.pattern()
+        {
+            return Err(RuleError::InvalidPattern {
+                rule,
+                detail: pattern_problem(&error),
+            });
+        }
+        if condition.field == RuleField::Size && size_limit(&condition.value).is_none() {
+            return Err(RuleError::InvalidSize { rule });
+        }
+    }
+    Ok(())
+}
+
+impl SkipRule {
+    /// Whether this built-in rule can match anything: must be enabled and hold at least one condition.
+    pub fn is_active(&self) -> bool {
+        self.enabled && !self.conditions.is_empty()
+    }
+
+    /// Whether this skip rule is active and matches `subject` (`extra_links` checked on `Link` conditions).
+    pub fn matches(&self, subject: &RuleSubject<'_>, extra_links: &[&str]) -> bool {
+        self.is_active() && conditions_match(&self.conditions, subject, extra_links)
+    }
+
+    /// Migrates pre-0.2.95 legacy Kind values cleanly on load.
+    pub fn with_kinds_split(mut self) -> Self {
+        self.conditions = split_legacy_kinds(std::mem::take(&mut self.conditions));
+        self
+    }
+
+    /// Trims and validates conditions (empty `conditions` is allowed because an empty skip rule is simply inactive).
+    pub fn tidy_and_validate(&mut self) -> Result<(), RuleError> {
+        for condition in &mut self.conditions {
+            condition.value = condition.tidied_value();
+        }
+        validate_conditions(&self.conditions, 0)
     }
 }
 
@@ -1792,6 +1861,100 @@ pub fn take_browser_depends_on_size(rules: &[FolderRule]) -> bool {
     })
 }
 
+/// Same as `take_browser_depends_on_size`, also accounting for the built-in `Leave to Browser` skip rule.
+pub fn take_browser_depends_on_size_with_skip(
+    rules: &[FolderRule],
+    leave_browser: &SkipRule,
+) -> bool {
+    take_browser_depends_on_size(rules)
+        || (leave_browser.is_active()
+            && leave_browser
+                .conditions
+                .iter()
+                .any(|condition| condition.field == RuleField::Size))
+}
+
+/// Evaluates whether the built-in `Skip from Clipboard` rule matches `link` from URL/magnet fields alone (no probe).
+pub fn should_skip_clipboard(rule: &SkipRule, link: &str) -> bool {
+    if !rule.is_active() {
+        return false;
+    }
+    let video = if let Some(magnet) = crate::torrents::links::MagnetLink::parse(link) {
+        VideoInfo {
+            site: crate::torrents::SITE.to_owned(),
+            site_name: crate::torrents::SITE_NAME.to_owned(),
+            video_id: String::new(),
+            url: link.to_owned(),
+            title: magnet.name.unwrap_or_default(),
+            uploader: None,
+            account: None,
+            duration_seconds: None,
+            upload_date: None,
+            thumbnail_url: None,
+            best_height: None,
+            post: None,
+            files: None,
+            post_files: Vec::new(),
+            shared_files: Vec::new(),
+            playlist: None,
+            tags: Vec::new(),
+            pixiv: None,
+            fanbox: None,
+            links: Vec::new(),
+            trackers: magnet.trackers,
+            direct: None,
+        }
+    } else {
+        let host = sites::host(link)
+            .map(|h| h.strip_prefix("www.").unwrap_or(&h).to_owned())
+            .unwrap_or_default();
+        let file_host = Host::of(link);
+        let site_info = sites::site_of(link);
+        let site = sites::sign_in_site(link)
+            .map(|s| s.extractor.to_owned())
+            .or_else(|| file_host.map(|h| h.site().to_owned()))
+            .or_else(|| site_info.as_ref().map(|s| s.key.clone()))
+            .unwrap_or_else(|| host.clone());
+        let site_name = if host.is_empty() { site.clone() } else { host };
+        let files = file_host.map(|_| crate::metadata::FileContents { count: 1, bytes: 0 });
+        VideoInfo {
+            site,
+            site_name,
+            video_id: String::new(),
+            url: link.to_owned(),
+            title: String::new(),
+            uploader: None,
+            account: None,
+            duration_seconds: None,
+            upload_date: None,
+            thumbnail_url: None,
+            best_height: None,
+            post: None,
+            files,
+            post_files: Vec::new(),
+            shared_files: Vec::new(),
+            playlist: None,
+            tags: Vec::new(),
+            pixiv: None,
+            fanbox: None,
+            links: Vec::new(),
+            trackers: Vec::new(),
+            direct: None,
+        }
+    };
+    let subject = RuleSubject {
+        video: &video,
+        preset: None,
+        file_types: file_types::defaults(),
+    };
+    rule.matches(&subject, &[link])
+}
+
+/// Evaluates whether the built-in hard-override `Leave to Browser` rule matches a browser download offer.
+pub fn leaves_to_browser(rule: &SkipRule, subject: &RuleSubject<'_>, extra_links: &[&str]) -> bool {
+    rule.matches(subject, extra_links)
+}
+
 /// A rule's number, from 1, as the Rules view lists them.
 fn rule_number(index: usize) -> u32 {
     u32::try_from(index + 1).unwrap_or(u32::MAX)
@@ -2221,6 +2384,26 @@ impl RuleManager {
             settings.rules.last_wins = true;
         })?;
         Ok(rules)
+    }
+
+    /// Reads the two built-in condition-only skip rules (`Skip from Clipboard` and `Leave to Browser`).
+    pub fn skip_rules(&self) -> SkipRules {
+        let rules = self.settings.get().rules;
+        SkipRules {
+            skip_clipboard: rules.skip_clipboard,
+            leave_browser: rules.leave_browser,
+        }
+    }
+
+    /// Validates, tidies, and persists both built-in skip rules into `settings.json`.
+    pub fn save_skip_rules(&self, mut skip: SkipRules) -> Result<SkipRules, RuleError> {
+        skip.skip_clipboard.tidy_and_validate()?;
+        skip.leave_browser.tidy_and_validate()?;
+        self.settings.update(|settings| {
+            settings.rules.skip_clipboard = skip.skip_clipboard.clone();
+            settings.rules.leave_browser = skip.leave_browser.clone();
+        })?;
+        Ok(skip)
     }
 }
 
@@ -5245,5 +5428,125 @@ mod tests {
             empty_branch_cond.validate(2),
             Err(RuleError::EmptyValue { rule: 2 })
         );
+    }
+
+    #[test]
+    fn skip_rules_clipboard_and_leave_browser_matching_and_validation() {
+        // Empty rules are inactive even when enabled.
+        let empty = SkipRule::default();
+        assert!(!empty.is_active());
+        assert!(!should_skip_clipboard(
+            &empty,
+            "https://store.steampowered.com/app/123/"
+        ));
+
+        let steam = SkipRule {
+            enabled: true,
+            conditions: vec![
+                condition(RuleField::Site, RuleOperator::Contains, "steam"),
+                RuleCondition {
+                    field: RuleField::Tracker,
+                    operator: RuleOperator::Contains,
+                    value: "tracker.example.org".to_owned(),
+                    case_sensitive: false,
+                    join: ConditionJoin::Any,
+                },
+            ],
+        };
+        assert!(should_skip_clipboard(
+            &steam,
+            "https://store.steampowered.com/app/123/"
+        ));
+        assert!(should_skip_clipboard(
+            &steam,
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=https://tracker.example.org/announce"
+        ));
+        assert!(!should_skip_clipboard(
+            &steam,
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        ));
+
+        // Disabled preserves conditions but matches nothing.
+        let disabled = SkipRule {
+            enabled: false,
+            ..steam.clone()
+        };
+        assert!(!disabled.is_active());
+        assert!(!should_skip_clipboard(
+            &disabled,
+            "https://store.steampowered.com/app/123/"
+        ));
+
+        // Sign-in sites & file hosts also resolve on `Site` without network requests.
+        let sites_skip = SkipRule {
+            enabled: true,
+            conditions: vec![condition(RuleField::Site, RuleOperator::Is, "X\nMEGA")],
+        };
+        assert!(should_skip_clipboard(&sites_skip, "https://x.com/NASA"));
+        assert!(should_skip_clipboard(
+            &sites_skip,
+            "https://mega.nz/file/abc#key"
+        ));
+
+        // Leave to Browser matches browser offer Page / Size / Link / Kind / Source.
+        let mut nexus = mega_file();
+        nexus.site = "cf-files.cdn.net".to_owned();
+        nexus.site_name = "cf-files.cdn.net".to_owned();
+        nexus.url = "https://www.nexusmods.com/skyrim/mods/1".to_owned();
+        nexus.files = Some(FileContents {
+            count: 1,
+            bytes: 2 * (1 << 20),
+        });
+        nexus.direct = Some(crate::metadata::DirectDetails {
+            from_browser: true,
+            page: Some("https://www.nexusmods.com/skyrim/mods/1".to_owned()),
+            size_unknown: false,
+        });
+        let leave = SkipRule {
+            enabled: true,
+            conditions: vec![condition(
+                RuleField::Page,
+                RuleOperator::Contains,
+                "nexusmods",
+            )],
+        };
+        assert!(leaves_to_browser(&leave, &subject_of(&nexus, None), &[]));
+
+        let leave_size = SkipRule {
+            enabled: true,
+            conditions: vec![condition(RuleField::Size, RuleOperator::Under, "5 MB")],
+        };
+        assert!(take_browser_depends_on_size_with_skip(&[], &leave_size));
+
+        // Manager save_skip_rules validates & persists.
+        let folder = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::open(folder.path().join("settings.json")).unwrap());
+        let manager = RuleManager::new(store);
+        assert_eq!(manager.skip_rules(), SkipRules::default());
+        let saved = manager
+            .save_skip_rules(SkipRules {
+                skip_clipboard: steam.clone(),
+                leave_browser: leave.clone(),
+            })
+            .unwrap();
+        assert_eq!(saved.skip_clipboard, steam);
+        assert_eq!(manager.skip_rules().leave_browser, leave);
+
+        // Invalid regex pattern rejected with rule = 0.
+        let bad = SkipRules {
+            skip_clipboard: SkipRule {
+                enabled: true,
+                conditions: vec![condition(
+                    RuleField::Link,
+                    RuleOperator::Matches,
+                    "(unclosed",
+                )],
+            },
+            leave_browser: SkipRule::default(),
+        };
+        assert!(matches!(
+            manager.save_skip_rules(bad),
+            Err(RuleError::InvalidPattern { rule: 0, .. })
+        ));
     }
 }
