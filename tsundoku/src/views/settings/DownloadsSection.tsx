@@ -85,12 +85,14 @@ export function DownloadsSection() {
         >
           <div className="flex gap-2">
             <TextInput readOnly className="flex-1" value={shownFolder} data-tooltip={shownFolder} />
-            <Button disabled={!options} onClick={() => void chooseFolder()}>
+            <Button tabIndex={-1} disabled={!options} onClick={() => void chooseFolder()}>
               {text.chooseFolder}
             </Button>
-            <Button onClick={() => void openFolder.open()}>{text.openDownloadFolder}</Button>
+            <Button tabIndex={-1} onClick={() => void openFolder.open()}>
+              {text.openDownloadFolder}
+            </Button>
             {folder && (
-              <Button variant="ghost" onClick={() => void saveFolder(null)}>
+              <Button variant="ghost" tabIndex={-1} onClick={() => void saveFolder(null)}>
                 {text.useDefaultFolder}
               </Button>
             )}
@@ -191,6 +193,7 @@ export function PostsSection() {
               shownName.trim() !== DEFAULT_POST_FILE_NAME && (
                 <Button
                   variant="ghost"
+                  tabIndex={-1}
                   disabled={!options}
                   // Keeps the field from saving what's in it first, as leaving it would.
                   onMouseDown={(event) => event.preventDefault()}

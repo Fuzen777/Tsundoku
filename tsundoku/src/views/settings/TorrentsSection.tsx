@@ -531,12 +531,13 @@ function UnfinishedGroup({ options, save }: { options: TorrentOptions | undefine
       <Field label={text.unfinishedFolder} hint={text.unfinishedFolderHint}>
         <div className="flex gap-2">
           <TextInput readOnly className="flex-1" value={shown} data-tooltip={shown} disabled={!settings.on} />
-          <Button disabled={!options || !settings.on} onClick={() => void chooseFolder()}>
+          <Button tabIndex={-1} disabled={!options || !settings.on} onClick={() => void chooseFolder()}>
             {text.chooseFolder}
           </Button>
           {settings.folder && (
             <Button
               variant="ghost"
+              tabIndex={-1}
               disabled={!settings.on}
               onClick={() => void save({ unfinished: { ...settings, folder: null } })}
             >
@@ -578,11 +579,11 @@ function FolderGroup({ options, save }: { options: TorrentOptions | undefined; s
       <Field label={text.fromFolderFolder} hint={text.fromFolderFolderHint}>
         <div className="flex gap-2">
           <TextInput readOnly className="flex-1" value={shown} data-tooltip={shown} />
-          <Button disabled={!options} onClick={() => void chooseFolder()}>
+          <Button tabIndex={-1} disabled={!options} onClick={() => void chooseFolder()}>
             {text.chooseFolder}
           </Button>
           {settings.folder && (
-            <Button variant="ghost" onClick={() => void save({ folder: { ...settings, folder: null } })}>
+            <Button variant="ghost" tabIndex={-1} onClick={() => void save({ folder: { ...settings, folder: null } })}>
               {text.useDefaultFolder}
             </Button>
           )}

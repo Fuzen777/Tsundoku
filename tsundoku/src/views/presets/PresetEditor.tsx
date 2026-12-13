@@ -236,9 +236,11 @@ export function PresetEditor({
             value={draft.folder ?? defaultFolder}
             data-tooltip={draft.folder ?? defaultFolder}
           />
-          <Button onClick={() => void chooseFolder()}>{fields.chooseFolder}</Button>
+          <Button tabIndex={-1} onClick={() => void chooseFolder()}>
+            {fields.chooseFolder}
+          </Button>
           {draft.folder && (
-            <Button variant="ghost" onClick={() => update({ folder: null })}>
+            <Button variant="ghost" tabIndex={-1} onClick={() => update({ folder: null })}>
               {fields.useDefaultFolder}
             </Button>
           )}

@@ -56,6 +56,7 @@ export function PlaceholderButtons<Placeholder extends string>({
           aria-label={strings.placeholders.siteFilter}
           data-tooltip={strings.placeholders.siteFilter}
           className="h-7 w-auto text-xs"
+          tabIndex={-1}
           value={site}
           onChange={(event) => setSite(event.target.value)}
         >
@@ -72,6 +73,7 @@ export function PlaceholderButtons<Placeholder extends string>({
           key={placeholder}
           size="sm"
           className="font-mono"
+          tabIndex={-1}
           data-tooltip={hints[placeholder]}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => insert(placeholder)}

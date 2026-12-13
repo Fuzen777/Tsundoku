@@ -208,6 +208,7 @@ export function RuleEditor({
                   <Button
                     size="sm"
                     variant="ghost"
+                    tabIndex={-1}
                     onClick={() => update({ conditions: [...draft.conditions, newCondition("site", defaultPresetId)] })}
                   >
                     <Plus size={14} />
@@ -227,7 +228,9 @@ export function RuleEditor({
                   value={draft.folder}
                   onChange={(event) => update({ folder: event.target.value })}
                 />
-                <Button onClick={() => void chooseFolder()}>{text.chooseFolder}</Button>
+                <Button tabIndex={-1} onClick={() => void chooseFolder()}>
+                  {text.chooseFolder}
+                </Button>
               </div>
               <PlaceholderButtons
                 input={folderInput}
@@ -312,7 +315,7 @@ function SaveStatus({ status }: { status: RuleSaveStatus }) {
 function JoinButton({ join, onToggle }: { join: ConditionJoin; onToggle: () => void }) {
   return (
     <Tooltip label={text.joinHint[join]}>
-      <Button size="sm" aria-label={text.joinHint[join]} className="w-full justify-center" onClick={onToggle}>
+      <Button size="sm" tabIndex={-1} aria-label={text.joinHint[join]} className="w-full justify-center" onClick={onToggle}>
         {text.join[join]}
       </Button>
     </Tooltip>
@@ -499,11 +502,12 @@ function ConditionRow({ condition, first, suggestions, defaultPresetId, onChange
           icon={CaseSensitive}
           variant={mindsCase(condition) ? "secondary" : "ghost"}
           className={mindsCase(condition) ? "text-accent" : undefined}
+          tabIndex={-1}
           aria-pressed={mindsCase(condition)}
           onClick={() => onChange({ ...condition, caseSensitive: !condition.caseSensitive })}
         />
       )}
-      <IconButton label={text.removeCondition} icon={Trash2} onClick={onRemove} />
+      <IconButton label={text.removeCondition} icon={Trash2} tabIndex={-1} onClick={onRemove} />
     </div>
   )
 }

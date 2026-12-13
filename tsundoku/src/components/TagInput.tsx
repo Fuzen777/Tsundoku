@@ -150,6 +150,7 @@ export function TagInput({
             <span className="truncate whitespace-pre">{shownAs(value)}</span>
             <button
               type="button"
+              tabIndex={-1}
               aria-label={removeLabel(shownAs(value))}
               data-tooltip={removeLabel(shownAs(value))}
               disabled={disabled}

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.117 · 2026-12-13
+
+### Changed
+
+- **Skip Editor Buttons When Tabbing Between Fields (TSUN-037)**: excluded inline editor helper buttons (`{placeholder}` buttons and their site filter, `TagInput` chip `×` buttons, `Choose Folder…` / `Open Folder` / `Use Default` buttons beside inputs, and rule condition row `AND`/`OR`, `Match Case`, `Remove Condition`, and `Add Condition` buttons) from keyboard `Tab` order (`tabIndex={-1}`) so `Tab` and `Shift+Tab` move directly between form fields while keeping those buttons clickable.
+
 ## 0.2.116 · 2026-12-13
 
 ### Added

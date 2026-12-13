@@ -578,7 +578,7 @@ function SourceEditor({
             disabled={saving}
             onChange={(event) => setFolder(event.target.value)}
           />
-          <Button disabled={saving} onClick={() => void chooseFolder()}>
+          <Button tabIndex={-1} disabled={saving} onClick={() => void chooseFolder()}>
             {text.chooseFolder}
           </Button>
         </div>
