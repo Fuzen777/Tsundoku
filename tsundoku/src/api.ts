@@ -53,6 +53,8 @@ import type { ListingKind } from "./bindings/ListingKind"
 import type { ListingMore } from "./bindings/ListingMore"
 import type { ListingProgress } from "./bindings/ListingProgress"
 import type { MaximizeButtonState } from "./bindings/MaximizeButtonState"
+import type { NotificationTarget } from "./bindings/NotificationTarget"
+import type { NotificationToast } from "./bindings/NotificationToast"
 import type { MoreEvent } from "./bindings/MoreEvent"
 import type { MoreItems } from "./bindings/MoreItems"
 import type { MoreRead } from "./bindings/MoreRead"
@@ -2110,4 +2112,49 @@ export async function dismissWhatsNew(): Promise<void> {
 export function getLibtorrentRelease(): Promise<LibtorrentNotice | null> {
   if (!isTauri()) return Promise.resolve(addressHas("libtorrent") ? standIns.libtorrentRelease : null)
   return invoke<LibtorrentNotice | null>("libtorrent_release")
+}
+
+/** Current custom stacking notifications for the `"toast-overlay"` window (`?window=toasts`). */
+export function getToastNotifications(): Promise<NotificationToast[]> {
+  if (!isTauri()) return Promise.resolve(standIns.toastNotifications)
+  return invoke<NotificationToast[]>("get_toast_notifications")
+}
+
+/** Dismisses a custom stacking toast card without focusing Tsundoku. */
+export function dismissToastNotification(id: number): Promise<void> {
+  if (!isTauri()) return Promise.resolve()
+  return invoke<void>("dismiss_toast_notification", { id })
+}
+
+/** Dismisses a custom toast card, brings Tsundoku's main window forward, and opens its target view. */
+export function openToastNotification(id: number, target: NotificationTarget): Promise<void> {
+  if (!isTauri()) return Promise.resolve()
+  return invoke<void>("open_toast_notification", { id, target })
+}
+
+/** Updates the `"toast-overlay"` window height to fit its rendered cards. */
+export function resizeToastOverlay(height: number): Promise<void> {
+  if (!isTauri()) return Promise.resolve()
+  return invoke<void>("resize_toast_overlay", { height })
+}
+
+/** Hides the `"toast-overlay"` window once all exit animations complete and no active cards remain. */
+export function hideToastOverlay(): Promise<void> {
+  if (!isTauri()) return Promise.resolve()
+  return invoke<void>("hide_toast_overlay")
+}
+
+export function onToastNotificationsChanged(handler: (toasts: NotificationToast[]) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<NotificationToast[]>("toast-notifications-changed", (event) => handler(event.payload))
+}
+
+export function onAppearanceChanged(handler: (options: AppearanceSettings) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<AppearanceSettings>("appearance-changed", (event) => handler(event.payload))
+}
+
+export function onNavigateView(handler: (target: NotificationTarget) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<NotificationTarget>("navigate-to-view", (event) => handler(event.payload))
 }

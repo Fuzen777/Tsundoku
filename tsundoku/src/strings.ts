@@ -2391,6 +2391,9 @@ export const strings = {
     notifyFinished: "Notify When Downloads Finish",
     notifyFinishedHint:
       "While Tsundoku's window isn't in front: once every download started has ended, with how many finished and how many failed.",
+    customNotifications: "Use Custom Stacking Notifications",
+    customNotificationsHint:
+      "Show Tsundoku's own stacking toast cards above the taskbar instead of Windows notifications, so bursts stack and group together without stealing focus. Stays hidden over full-screen apps.",
     /** Settings → Watched: what every watched source does unless it has its own choice (Edit). */
     watched: "Watched",
     newItemsStartHint: "For what checks find on every watched source. A source can pick its own under Edit.",
@@ -2966,6 +2969,18 @@ export const strings = {
       newerVersion: (version: string) =>
         `This backup was made by Tsundoku ${version}, which is newer than this one. Update Tsundoku, then restore it.`,
       storage: "Couldn't restore the backup, so nothing was changed.",
+    },
+  },
+  /** Custom stacking notification overlay window (`ToastOverlay.tsx`). */
+  notifications: {
+    region: "Notifications",
+    dismiss: "Dismiss Notification",
+    openIn: (view: string) => `Open in ${view}`,
+    targets: {
+      pending: "Pending",
+      queue: "Downloads",
+      torrents: "Torrents",
+      watched: "Watched",
     },
   },
 } as const

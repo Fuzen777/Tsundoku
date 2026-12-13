@@ -34,7 +34,7 @@ pub(crate) use self::file_runner::free_name;
 pub use self::holds::{Hold, Recovery};
 use self::holds::{PasswordTries, asked_to_slow_down, watch_holds};
 use self::room_check::Reserved;
-pub use self::run::{Notice, QueueRun, RunEvent, RunSummary, TaskbarProgress, notices};
+pub use self::run::{Notice, NoticeKind, QueueRun, RunEvent, RunSummary, TaskbarProgress, notices};
 pub use self::runner::{JobOutcome, JobRunner, JobSpec, PostJob, ToolRunner};
 use self::store::QueueStore;
 pub use self::unpacking::{DownloadedFiles, OpenedWith, UnpackJob};

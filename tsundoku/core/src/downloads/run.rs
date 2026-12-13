@@ -408,9 +408,18 @@ pub enum RunEvent {
     Ended { finished: usize, failed: usize },
 }
 
+/// Which kind of queue notice `notices` emitted, for custom stacking notification tone/grouping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeKind {
+    Failed,
+    NeedsCheck,
+    Finished { failed: usize },
+}
+
 /// A Windows notification's title and text. The UI's texts are in strings.ts; these show outside it, in the same voice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
+    pub kind: NoticeKind,
     pub title: String,
     pub body: String,
 }
@@ -458,18 +467,22 @@ pub fn notices(events: &[RunEvent], failures: bool, finished: bool) -> Vec<Notic
 fn failure_notice(titles: &[&str]) -> Notice {
     match titles {
         [title] => Notice {
+            kind: NoticeKind::Failed,
             title: "Couldn't Download".to_owned(),
             body: (*title).to_owned(),
         },
         [first, second] => Notice {
+            kind: NoticeKind::Failed,
             title: "Couldn't Download 2 Links".to_owned(),
             body: format!("{first} and {second}"),
         },
         [first, second, rest @ ..] => Notice {
+            kind: NoticeKind::Failed,
             title: format!("Couldn't Download {} Links", titles.len()),
             body: format!("{first}, {second} and {} more", rest.len()),
         },
         [] => Notice {
+            kind: NoticeKind::Failed,
             title: "Couldn't Download".to_owned(),
             body: String::new(),
         },
@@ -480,12 +493,14 @@ fn failure_notice(titles: &[&str]) -> Notice {
 fn check_notice(checks: &[(&str, &str)]) -> Notice {
     match checks {
         [(title, site)] => Notice {
+            kind: NoticeKind::NeedsCheck,
             title: "A Download Needs You".to_owned(),
             body: format!(
                 "{site} wants to check you're a person before {title}. It waits in Downloads until you open the check."
             ),
         },
         [(first, _), rest @ ..] => Notice {
+            kind: NoticeKind::NeedsCheck,
             title: format!("{} Downloads Need You", checks.len()),
             body: format!(
                 "{first} and {} more wait in Downloads until you open their checks.",
@@ -493,6 +508,7 @@ fn check_notice(checks: &[(&str, &str)]) -> Notice {
             ),
         },
         [] => Notice {
+            kind: NoticeKind::NeedsCheck,
             title: "A Download Needs You".to_owned(),
             body: String::new(),
         },
@@ -510,6 +526,7 @@ fn ended_notice(finished: usize, failed: usize) -> Notice {
         _ => format!("{finished} of {total} downloads finished · {failed} failed"),
     };
     Notice {
+        kind: NoticeKind::Finished { failed },
         title: "Downloads Finished".to_owned(),
         body,
     }
@@ -940,6 +957,7 @@ mod tests {
     #[test]
     fn failures_that_come_together_are_one_notice() {
         let notice = |title: &str, body: &str| Notice {
+            kind: NoticeKind::Failed,
             title: title.to_owned(),
             body: body.to_owned(),
         };

@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::settings::{AppearanceSettings, SettingsStore, Theme, WindowBackdrop};
 #[cfg(windows)]
@@ -124,6 +124,14 @@ pub fn save_appearance_options(
             detail: error.to_string(),
         })?;
         backdrop.apply(&window, options.backdrop);
+    }
+    if let Some(overlay) = app.get_webview_window(crate::toast_overlay::OVERLAY_LABEL) {
+        let _ = apply_theme(&overlay, options.theme);
+        let _ = app.emit_to(
+            crate::toast_overlay::OVERLAY_LABEL,
+            "appearance-changed",
+            &options,
+        );
     }
     Ok(options)
 }

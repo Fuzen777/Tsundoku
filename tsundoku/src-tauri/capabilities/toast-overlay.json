@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "toast-overlay",
+  "description": "What the custom stacking notification overlay window may call.",
+  "windows": [
+    "toast-overlay"
+  ],
+  "permissions": [
+    "core:default"
+  ]
+}

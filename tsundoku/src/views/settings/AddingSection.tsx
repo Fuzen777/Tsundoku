@@ -123,6 +123,15 @@ export function AddingSection() {
           />
           <p className="pl-6 text-xs text-fg-muted">{text.notifyFinishedHint}</p>
         </div>
+        <div className="flex flex-col gap-1">
+          <Checkbox
+            label={text.customNotifications}
+            checked={options?.customNotifications ?? false}
+            disabled={!options}
+            onChange={(checked) => void save({ customNotifications: checked })}
+          />
+          <p className="pl-6 text-xs text-fg-muted">{text.customNotificationsHint}</p>
+        </div>
         {error && <StatusMessage tone="danger" {...error} />}
       </Card>
     </Section>

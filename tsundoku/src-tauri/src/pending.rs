@@ -287,6 +287,9 @@ pub fn save_adding_options(
     let previous = pending.options().clipboard_shortcut;
     background::change_clipboard_shortcut(&app, previous, options.clipboard_shortcut)?;
     let saved = pending.set_options(options)?;
+    if !saved.custom_notifications {
+        crate::toast_overlay::clear_and_destroy(&app);
+    }
     // Listens or stops as the setting says, and listens again after the port was taken (Settings' Try Again).
     click_n_load::apply(&app, saved.click_n_load);
     Ok(saved)

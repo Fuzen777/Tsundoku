@@ -21,7 +21,7 @@ use tauri_plugin_notification::NotificationExt;
 use tsundoku_core::data_folder;
 use tsundoku_core::debug_log::{self, Area};
 use tsundoku_core::downloads::{
-    DownloadError, DownloadQueue, QueueItem, RunEvent, WholeQueueAction, notices,
+    DownloadError, DownloadQueue, NoticeKind, QueueItem, RunEvent, WholeQueueAction, notices,
 };
 use tsundoku_core::found_links::{self, FoundLinks};
 use tsundoku_core::listing::ListingKind;
@@ -29,6 +29,9 @@ use tsundoku_core::pause::Paused;
 use tsundoku_core::pending::{self, PendingLink, PendingLinks};
 use tsundoku_core::presets::PresetManager;
 use tsundoku_core::settings::{BackgroundSettings, ClipboardShortcut, SettingsStore};
+use tsundoku_core::toast_stack::{
+    NotificationInput, NotificationKind, NotificationTarget, NotificationTone,
+};
 use tsundoku_core::torrents::handlers::{self, Opened};
 use tsundoku_core::torrents::{AddedTorrents, Torrents};
 
@@ -389,8 +392,13 @@ pub(crate) fn send_from_extension(
 pub(crate) fn browser_duplicate(app: &AppHandle, name: &str, _downloaded_at: i64) {
     tell(
         app,
-        "Already Downloaded",
-        &format!("{name} was downloaded before — paused in Downloads."),
+        NotificationInput::info(
+            NotificationKind::AlreadyDownloaded,
+            NotificationTarget::Queue,
+            "Already Downloaded",
+            format!("{name} was downloaded before — paused in Downloads."),
+        )
+        .with_tone(NotificationTone::Warning),
     );
 }
 
@@ -627,7 +635,16 @@ fn start_all_pending(app: &AppHandle) {
     if let Ok(count) = app.state::<Arc<PendingLinks>>().start_all(&default_id)
         && count > 0
     {
-        announce(app, text::STARTED, &text::links_started(count));
+        announce(
+            app,
+            NotificationInput::info(
+                NotificationKind::StartedPending,
+                NotificationTarget::Queue,
+                text::STARTED,
+                text::links_started(count),
+            )
+            .with_count(u32::try_from(count).unwrap_or(u32::MAX)),
+        );
     }
 }
 
@@ -792,12 +809,25 @@ fn add_found(app: &AppHandle, found: FoundLinks, from_browser: bool) {
         } else {
             text::torrents_added(added.added, from_browser)
         };
-        announce(app, text::ADDED_TO_TORRENTS, &body);
+        announce(
+            app,
+            NotificationInput::info(
+                NotificationKind::AddedToTorrents,
+                NotificationTarget::Torrents,
+                text::ADDED_TO_TORRENTS,
+                body,
+            )
+            .with_count(added.added),
+        );
     } else if added.already_here > 0 {
         announce(
             app,
-            text::NOTHING_TO_ADD,
-            text::already_in_torrents(from_browser),
+            NotificationInput::info(
+                NotificationKind::NothingToAdd,
+                NotificationTarget::Torrents,
+                text::NOTHING_TO_ADD,
+                text::already_in_torrents(from_browser),
+            ),
         );
     }
     if links.is_empty() && had_torrents {
@@ -826,7 +856,15 @@ fn add_sent(app: &AppHandle, links: &[String], from_browser: bool) {
         } else {
             text::NO_LINKS
         };
-        announce(app, text::NOTHING_TO_ADD, why);
+        announce(
+            app,
+            NotificationInput::info(
+                NotificationKind::NothingToAdd,
+                NotificationTarget::Pending,
+                text::NOTHING_TO_ADD,
+                why,
+            ),
+        );
         return;
     }
     let pending = app.state::<Arc<PendingLinks>>();
@@ -834,13 +872,22 @@ fn add_sent(app: &AppHandle, links: &[String], from_browser: bool) {
     match pending.add_sent(links) {
         Ok(added) if added.added > 0 => announce(
             app,
-            text::ADDED_TO_PENDING,
-            &text::links_added(added.added, from_browser, right_away),
+            NotificationInput::info(
+                NotificationKind::AddedToPending,
+                NotificationTarget::Pending,
+                text::ADDED_TO_PENDING,
+                text::links_added(added.added, from_browser, right_away),
+            )
+            .with_count(added.added),
         ),
         Ok(_) => announce(
             app,
-            text::NOTHING_TO_ADD,
-            text::already_pending(from_browser),
+            NotificationInput::info(
+                NotificationKind::NothingToAdd,
+                NotificationTarget::Pending,
+                text::NOTHING_TO_ADD,
+                text::already_pending(from_browser),
+            ),
         ),
         // Saving failed; the Pending view shows nothing new, and pasting there tells why.
         Err(_) => {}
@@ -853,29 +900,60 @@ pub fn page_sent(app: &AppHandle, site: &str, added: u32) {
     if added > 0 {
         announce(
             app,
-            &text::page_sent(site, added),
-            text::page_links_read(added),
+            NotificationInput::info(
+                NotificationKind::AddedToPending,
+                NotificationTarget::Pending,
+                text::page_sent(site, added),
+                text::page_links_read(added),
+            )
+            .with_count(added),
         );
     } else {
-        announce(app, text::NOTHING_TO_ADD, &text::page_links_pending(site));
+        announce(
+            app,
+            NotificationInput::info(
+                NotificationKind::NothingToAdd,
+                NotificationTarget::Pending,
+                text::NOTHING_TO_ADD,
+                text::page_links_pending(site),
+            ),
+        );
     }
 }
 
 /// A link copied in another app was read and stays: the user hears of it unless the window is in front, where the
 /// Pending view shows it.
 pub fn copied_link_read(app: &AppHandle, title: &str, started: bool) {
-    let heading = if started {
-        text::DOWNLOADING
+    let input = if started {
+        NotificationInput::info(
+            NotificationKind::Downloading,
+            NotificationTarget::Queue,
+            text::DOWNLOADING,
+            title,
+        )
     } else {
-        text::ADDED_TO_PENDING
+        NotificationInput::info(
+            NotificationKind::AddedToPending,
+            NotificationTarget::Pending,
+            text::ADDED_TO_PENDING,
+            title,
+        )
     };
-    announce(app, heading, title);
+    announce(app, input);
 }
 
 /// A magnet link copied in another app had its file list read: the user hears of it unless the window is in front,
 /// where the Torrents view shows it.
 pub fn copied_magnet_read(app: &AppHandle, name: &str) {
-    announce(app, text::ADDED_TO_TORRENTS, name);
+    announce(
+        app,
+        NotificationInput::info(
+            NotificationKind::AddedToTorrents,
+            NotificationTarget::Torrents,
+            text::ADDED_TO_TORRENTS,
+            name,
+        ),
+    );
 }
 
 /// A link copied in another app lists several items and waits in Pending to be picked from: the user hears of it
@@ -883,8 +961,12 @@ pub fn copied_magnet_read(app: &AppHandle, name: &str) {
 pub fn copied_link_to_pick(app: &AppHandle, link: &str, listing: Option<ListingKind>) {
     announce(
         app,
-        text::ADDED_TO_PENDING,
-        &text::to_pick_from(listing, link),
+        NotificationInput::info(
+            NotificationKind::AddedToPending,
+            NotificationTarget::Pending,
+            text::ADDED_TO_PENDING,
+            text::to_pick_from(listing, link),
+        ),
     );
 }
 
@@ -892,7 +974,16 @@ pub fn copied_link_to_pick(app: &AppHandle, link: &str, listing: Option<ListingK
 /// the window isn't in front, where its notice shows it.
 pub fn pixiv_warned(app: &AppHandle) {
     if app.state::<Arc<PendingLinks>>().options().notify_failures {
-        tell(app, text::PIXIV_WARNED, text::PIXIV_WARNED_BODY);
+        tell(
+            app,
+            NotificationInput::info(
+                NotificationKind::PixivWarning,
+                NotificationTarget::Queue,
+                text::PIXIV_WARNED,
+                text::PIXIV_WARNED_BODY,
+            )
+            .with_tone(NotificationTone::Warning),
+        );
     }
 }
 
@@ -905,25 +996,43 @@ pub fn watched_found(app: &AppHandle, new_items: usize, sources: usize) {
     if app.state::<Arc<SettingsStore>>().get().watched.notify_new {
         tell(
             app,
-            text::WATCHED,
-            &text::watched_new_items(new_items, sources),
+            NotificationInput::info(
+                NotificationKind::WatchedFound,
+                NotificationTarget::Watched,
+                text::WATCHED,
+                text::watched_new_items(new_items, sources),
+            )
+            .with_count(u32::try_from(new_items).unwrap_or(u32::MAX)),
         );
     }
 }
 
-/// A Windows notification about links added, when Settings → Adding Links has them on and the window isn't in front.
-fn announce(app: &AppHandle, title: &str, body: &str) {
+/// A notification about links added, when Settings → Adding Links has them on and the window isn't in front.
+fn announce(app: &AppHandle, input: NotificationInput) {
     if app.state::<Arc<PendingLinks>>().options().notify {
-        tell(app, title, body);
+        tell(app, input);
     }
 }
 
-/// A Windows notification, unless the window is in front.
-fn tell(app: &AppHandle, title: &str, body: &str) {
+/// A notification (custom stacking overlay if enabled, else Windows toast), unless the main window is in front.
+fn tell(app: &AppHandle, input: NotificationInput) {
     if window_in_front(app) {
         return;
     }
-    let _ = app.notification().builder().title(title).body(body).show();
+    if app
+        .state::<Arc<PendingLinks>>()
+        .options()
+        .custom_notifications
+    {
+        crate::toast_overlay::push(app, input);
+    } else {
+        let _ = app
+            .notification()
+            .builder()
+            .title(&input.title)
+            .body(&input.body)
+            .show();
+    }
 }
 
 /// How long the queue's run events are gathered before they're told, so failures that come together make one
@@ -964,7 +1073,23 @@ pub fn queue_events(app: &AppHandle, events: Vec<RunEvent>) {
         );
         let options = app.state::<Arc<PendingLinks>>().options();
         for notice in notices(&events, options.notify_failures, options.notify_finished) {
-            tell(&app, &notice.title, &notice.body);
+            let (kind, tone) = match notice.kind {
+                NoticeKind::Failed => (NotificationKind::DownloadFailed, NotificationTone::Error),
+                NoticeKind::NeedsCheck => {
+                    (NotificationKind::DownloadCheck, NotificationTone::Warning)
+                }
+                NoticeKind::Finished { failed: 0 } => {
+                    (NotificationKind::RunFinished, NotificationTone::Success)
+                }
+                NoticeKind::Finished { .. } => {
+                    (NotificationKind::RunFinished, NotificationTone::Warning)
+                }
+            };
+            tell(
+                &app,
+                NotificationInput::info(kind, NotificationTarget::Queue, notice.title, notice.body)
+                    .with_tone(tone),
+            );
         }
     });
 }

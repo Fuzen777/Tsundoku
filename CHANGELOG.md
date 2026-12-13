@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.134 · 2026-12-13
+
+### Added
+
+- **Custom Stacking Notifications (Opt-In, TSUN-040)**: added **Settings → Adding Links → Use Custom Stacking Notifications** (off by default) to route background notifications through a non-focus-stealing, always-on-top, transparent Tauri overlay window (`"toast-overlay"`, `WS_EX_NOACTIVATE`) anchored bottom-right above the taskbar instead of Windows toasts. Uses a bounded pure-Rust `ToastStack` (up to **5 visible cards**, evicting the oldest) that coalesces identical-kind bursts within 1 second in-place with an `×N` badge, pauses auto-dismiss (~4s) on hover, follows Tsundoku's Light/Dark theme, Accent color, and `prefers-reduced-motion`, suppresses automatically over full-screen apps via Windows `SHQueryUserNotificationState`, navigates directly to **Pending**, **Downloads**, **Torrents**, or **Watched** on click, and dismisses via `×` or right-click without focusing Tsundoku.
+
 ## 0.2.133 · 2026-12-13
 
 ### Added

@@ -42,4 +42,9 @@ clickNLoad: boolean,
  * A channel's, playlist's or account's picker opens over the whole window (View in Full Page) when it's opened in
  * Pending, since picking is what comes next. On unless turned off, and in settings saved before it existed.
  */
-pickInFullPage: boolean, };
+pickInFullPage: boolean, 
+/**
+ * Show Tsundoku's own stacking toast overlay window above the taskbar instead of Windows notifications (`TSUN-040`).
+ * Off by default.
+ */
+customNotifications: boolean, };

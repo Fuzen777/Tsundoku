@@ -1516,6 +1516,7 @@ fn saved_options_are_announced_and_kept() {
             notify_finished: true,
             click_n_load: false,
             pick_in_full_page: true,
+            custom_notifications: false,
         },
         "everything starts off but notifications and full-page pickers"
     );

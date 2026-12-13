@@ -21,6 +21,7 @@ mod report;
 mod shell;
 mod start_failure;
 mod title_bar;
+mod toast_overlay;
 mod tools;
 mod torrent_engine;
 mod torrents;
@@ -443,8 +444,14 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+                .with_denylist(&[toast_overlay::OVERLAY_LABEL])
                 .build(),
         )
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                toast_overlay::clear_and_destroy(window.app_handle());
+            }
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         // Updates from the GitHub releases' latest.json, signed with the key whose public half is in tauri.conf.json.
@@ -490,6 +497,7 @@ pub fn run() {
 
             let tool_manager =
                 open_data(app).unwrap_or_else(|error| start_failure::fail(&error.to_string()));
+            app.manage(toast_overlay::ToastOverlayState::default());
             app.manage(check_window::CheckWindow::default());
             check_window::open_from_environment(app.handle());
             whats_new::note_start(
@@ -734,6 +742,11 @@ pub fn run() {
             title_bar::place_maximize_button,
             downloads::download_options,
             downloads::save_download_options,
+            toast_overlay::get_toast_notifications,
+            toast_overlay::dismiss_toast_notification,
+            toast_overlay::open_toast_notification,
+            toast_overlay::resize_toast_overlay,
+            toast_overlay::hide_toast_overlay,
         ])
         .build(context)
         .expect("error while building tauri application")

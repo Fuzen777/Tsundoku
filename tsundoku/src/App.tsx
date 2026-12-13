@@ -12,6 +12,7 @@ import {
   linksInCopy,
   linksInText,
   listingKind,
+  onNavigateView,
   onTorrentsOpened,
   pendingLinkPicked,
   showMainWindow,
@@ -309,8 +310,12 @@ export function App() {
   useEffect(() => {
     void takeOpenedTorrents().then((added) => added && showOpened(added))
     const listening = onTorrentsOpened(showOpened)
-    return () => void listening.then((unlisten) => unlisten())
-  }, [showOpened])
+    const navigating = onNavigateView((target) => setView(target))
+    return () => {
+      void listening.then((unlisten) => unlisten())
+      void navigating.then((unlisten) => unlisten())
+    }
+  }, [showOpened, setView])
   // Magnet links go to the torrents, which read their file lists at once, and web links to .torrent files are fetched
   // first: those that are torrents join them, and the others go on as the web links they are. One toast says what
   // was added, with what `before` added (a drop's .torrent files). Answers the web links left, in order.

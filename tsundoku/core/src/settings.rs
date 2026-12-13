@@ -644,6 +644,9 @@ pub struct AddingSettings {
     /// A channel's, playlist's or account's picker opens over the whole window (View in Full Page) when it's opened in
     /// Pending, since picking is what comes next. On unless turned off, and in settings saved before it existed.
     pub pick_in_full_page: bool,
+    /// Show Tsundoku's own stacking toast overlay window above the taskbar instead of Windows notifications (`TSUN-040`).
+    /// Off by default.
+    pub custom_notifications: bool,
 }
 
 impl Default for AddingSettings {
@@ -657,6 +660,7 @@ impl Default for AddingSettings {
             notify_finished: true,
             click_n_load: false,
             pick_in_full_page: true,
+            custom_notifications: false,
         }
     }
 }
@@ -2364,6 +2368,7 @@ mod tests {
                 notify_finished: true,
                 click_n_load: false,
                 pick_in_full_page: true,
+                custom_notifications: false,
             },
             "Click'n'Load stays off in settings saved before it, and pickers open in full page"
         );
