@@ -102,6 +102,8 @@ export function ArrangeControls<Group extends GroupName, Sort extends string>({
 interface GroupedListProps<Item> {
   /** Which view's list it is: each remembers the groups folded away in it. */
   view: GroupedView
+  /** Separate presence-tracking key when a view renders multiple `GroupedList`s (e.g. Needs Attention and Other Links). */
+  listKey?: string
   groups: readonly ItemGroup<Item>[]
   /** Whether to show the groups' headings: off when the list isn't grouped. */
   grouped: boolean
@@ -174,6 +176,7 @@ export interface GroupSelection<Item> {
  */
 export function GroupedList<Item>({
   view,
+  listKey,
   groups,
   grouped,
   keyOf,
@@ -188,7 +191,7 @@ export function GroupedList<Item>({
   const ownFolds = useFoldedGroups(view)
   const { collapsed, toggle } = folds ?? ownFolds
   // A new item fades in, one that left collapses away (presence.ts).
-  const listKeys = useListKeys(view, groups.flatMap((group) => group.items).map(keyOf))
+  const listKeys = useListKeys(listKey ?? view, groups.flatMap((group) => group.items).map(keyOf))
   const row = (item: Item) => (
     <PresentItem key={keyOf(item)} itemKey={keyOf(item)}>
       {renderItem(item)}

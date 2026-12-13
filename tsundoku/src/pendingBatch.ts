@@ -1,0 +1,100 @@
+import type { FolderRule } from "./bindings/FolderRule"
+import type { PendingLink } from "./bindings/PendingLink"
+import type { PresetsOverview } from "./bindings/PresetsOverview"
+
+/** Select value when every eligible video follows matching rules or Videos Start As. */
+export const BATCH_DEFAULT_PRESET = ""
+/** Select value when eligible videos hold different presets. */
+export const BATCH_MIXED_PRESET = "__mixed__"
+
+/** Whether a selected pending link accepts a bulk rule or folder change. */
+export function acceptsBatchRuleOrFolder(link: PendingLink): boolean {
+  return link.state !== "needsPicking" && !link.preview?.inQueue
+}
+
+/** Whether a selected pending link accepts a bulk video preset change. */
+export function acceptsBatchPreset(link: PendingLink): boolean {
+  return (
+    link.state !== "needsPicking" &&
+    link.preview !== null &&
+    !link.preview.inQueue &&
+    !link.preview.video.post &&
+    !link.preview.video.files
+  )
+}
+
+/** Aggregated state of the currently selected pending links for the batch details panel. */
+export interface PendingBatchSummary {
+  total: number
+  eligible: PendingLink[]
+  videos: PendingLink[]
+  hasPickedRule: boolean
+  sharedRuleId: string | null
+  withPickedRuleCount: number
+  hasCustomFolder: boolean
+  sharedFolder: string | null
+  withCustomFolderCount: number
+  presetValue: string
+}
+
+/** Summarizes rule, folder, and preset eligibility and current assignments across `selected`. */
+export function summarizePendingBatch(
+  selected: readonly PendingLink[],
+  rules?: readonly FolderRule[],
+  presets?: PresetsOverview,
+): PendingBatchSummary {
+  const eligible = selected.filter(acceptsBatchRuleOrFolder)
+  const videos = selected.filter(acceptsBatchPreset)
+  const knownRuleIds = rules ? new Set(rules.map((rule) => rule.id)) : null
+  const knownPresetIds = presets ? new Set(presets.presets.map((preset) => preset.id)) : null
+
+  const activeRuleIds = eligible.map((link) => {
+    const id = link.ruleId
+    if (!id) return null
+    return knownRuleIds === null || knownRuleIds.has(id) ? id : null
+  })
+  const nonNullRules = activeRuleIds.filter((id): id is string => id !== null)
+  const withPickedRuleCount = nonNullRules.length
+  const hasPickedRule = withPickedRuleCount > 0
+  const sharedRuleId =
+    eligible.length > 0 &&
+    withPickedRuleCount === eligible.length &&
+    nonNullRules.every((id) => id === nonNullRules[0])
+      ? nonNullRules[0]
+      : null
+
+  const folders = eligible.map((link) => link.folder ?? null)
+  const nonNullFolders = folders.filter((folder): folder is string => folder !== null)
+  const withCustomFolderCount = nonNullFolders.length
+  const hasCustomFolder = withCustomFolderCount > 0
+  const sharedFolder =
+    eligible.length > 0 &&
+    withCustomFolderCount === eligible.length &&
+    nonNullFolders.every((folder) => folder === nonNullFolders[0])
+      ? nonNullFolders[0]
+      : null
+
+  let presetValue = BATCH_DEFAULT_PRESET
+  if (videos.length > 0) {
+    const mapped = videos.map((link) => {
+      const id = link.presetId
+      if (!id) return BATCH_DEFAULT_PRESET
+      if (knownPresetIds !== null && !knownPresetIds.has(id)) return BATCH_DEFAULT_PRESET
+      return id
+    })
+    presetValue = mapped.every((value) => value === mapped[0]) ? mapped[0] : BATCH_MIXED_PRESET
+  }
+
+  return {
+    total: selected.length,
+    eligible,
+    videos,
+    hasPickedRule,
+    sharedRuleId,
+    withPickedRuleCount,
+    hasCustomFolder,
+    sharedFolder,
+    withCustomFolderCount,
+    presetValue,
+  }
+}

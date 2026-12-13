@@ -167,6 +167,55 @@ impl PendingStore {
             .map_err(storage_error)?;
         Ok(())
     }
+
+    /// Sets `rule` for every ID in `ids` in one transaction.
+    pub fn set_rules(&self, ids: &[i64], rule_id: Option<&str>) -> Result<(), DownloadError> {
+        self.update_column_all(
+            "UPDATE pending_links SET rule = ?2 WHERE id = ?1",
+            ids,
+            rule_id,
+        )
+    }
+
+    /// Sets `folder` for every ID in `ids` in one transaction.
+    pub fn set_folders(&self, ids: &[i64], folder: Option<&str>) -> Result<(), DownloadError> {
+        self.update_column_all(
+            "UPDATE pending_links SET folder = ?2 WHERE id = ?1",
+            ids,
+            folder,
+        )
+    }
+
+    /// Sets `preset` for every ID in `ids` in one transaction.
+    pub fn set_presets(&self, ids: &[i64], preset_id: Option<&str>) -> Result<(), DownloadError> {
+        self.update_column_all(
+            "UPDATE pending_links SET preset = ?2 WHERE id = ?1",
+            ids,
+            preset_id,
+        )
+    }
+
+    fn update_column_all(
+        &self,
+        sql: &str,
+        ids: &[i64],
+        value: Option<&str>,
+    ) -> Result<(), DownloadError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut connection = self.database.lock();
+        let transaction = connection.transaction().map_err(storage_error)?;
+        {
+            let mut statement = transaction.prepare(sql).map_err(storage_error)?;
+            for id in ids {
+                statement
+                    .execute(params![id, value])
+                    .map_err(storage_error)?;
+            }
+        }
+        transaction.commit().map_err(storage_error)
+    }
 }
 
 fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadError> {

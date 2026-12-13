@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.114 · 2026-12-13
+
+### Added
+
+- **Pending Batch Details Panel & Bulk Rule, Folder, and Preset Actions (TSUN-005)**: ticking two or more links in **Pending** across **List**, **Masonry**, or **Gallery** without a single item opened now brings up a batch details panel at the bottom with atomic **Apply a Rule…** (**Use the Matching Rules**), **Change Folder…** (**Use the Usual Folder**), a **Preset** selector for selected videos (**Default**, **Mixed**, or any preset), and **Clear Selection**, skipping **Needs Attention** and **In Downloads** links while applying rules and folders to unread, password-locked, and failed links too. Opening a single tile still shows that item's own details, and closing it returns to the batch panel.
+
+### Fixed
+
+- **Pending Layout Switch with Needs Attention**: switching **Pending** between **List**, **Masonry**, and **Gallery** while **Needs Attention** holds links no longer drops or mis-animates those entries.
+
 ## 0.2.113 · 2026-12-13
 
 ### Added

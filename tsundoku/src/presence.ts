@@ -94,7 +94,9 @@ export function useEnterAndLeave(element: RefObject<HTMLElement | null>, key: nu
 /** Once React's change is done: the elements whose keys are no longer listed, in lists still in the page, go back to
  * collapse away. From the last, so each goes back before one that came after it. */
 function showLeaving() {
-  const left = leaving.filter(({ parent, key, list }) => parent?.isConnected && !list.listed.has(key))
+  const left = leaving.filter(
+    ({ element, parent, key, list }) => !element.isConnected && parent?.isConnected && !list.listed.has(key),
+  )
   leaving = []
   if (left.length > AT_MOST_LEAVING) return
   for (const { element, parent, previous, next } of left.reverse()) {

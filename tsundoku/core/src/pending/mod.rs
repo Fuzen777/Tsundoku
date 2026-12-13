@@ -875,6 +875,7 @@ impl PendingLinks {
 
     /// Picks the preset for one link, or `None` for the one picked for them all.
     pub fn set_preset(&self, id: i64, preset_id: Option<String>) -> Result<(), DownloadError> {
+        let preset_id = normalize_id(preset_id);
         {
             let mut state = lock(&self.state);
             let entry = find(&mut state.entries, id)?;
@@ -888,18 +889,7 @@ impl PendingLinks {
     /// Picks one link's folder, or `None` for the one the rules give. One that isn't a full path is inside the download
     /// folder.
     pub fn set_folder(&self, id: i64, folder: Option<String>) -> Result<(), DownloadError> {
-        let folder = folder
-            .map(|folder| folder.trim().to_owned())
-            .filter(|folder| !folder.is_empty())
-            .map(|folder| {
-                let path = std::path::Path::new(&folder);
-                if path.is_absolute() {
-                    folder
-                } else {
-                    let downloads = self.settings.get().downloads.resolved_folder();
-                    downloads.join(path).display().to_string()
-                }
-            });
+        let folder = self.normalize_folder(folder);
         {
             let mut state = lock(&self.state);
             let entry = find(&mut state.entries, id)?;
@@ -913,9 +903,7 @@ impl PendingLinks {
     /// Picks the rule that decides, before any other, everything it sets for one link (its folder, preset and file
     /// name), by its ID, or `None` for the rules as usual.
     pub fn set_rule(&self, id: i64, rule_id: Option<String>) -> Result<(), DownloadError> {
-        let rule_id = rule_id
-            .map(|rule_id| rule_id.trim().to_owned())
-            .filter(|rule_id| !rule_id.is_empty());
+        let rule_id = normalize_id(rule_id);
         {
             let mut state = lock(&self.state);
             let entry = find(&mut state.entries, id)?;
@@ -924,6 +912,146 @@ impl PendingLinks {
         }
         self.notify();
         Ok(())
+    }
+
+    /// Picks the rule for every eligible link in `ids` atomically, emitting a single change notice.
+    /// Skips `NeedsPicking`, queued, and missing links; returns how many links were updated.
+    pub fn set_rules(&self, ids: &[i64], rule_id: Option<String>) -> Result<usize, DownloadError> {
+        let rule_id = normalize_id(rule_id);
+        let id_set: HashSet<i64> = ids.iter().copied().collect();
+        let updated = {
+            let mut state = lock(&self.state);
+            let eligible_indices: Vec<usize> = state
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| {
+                    id_set.contains(&entry.id) && self.accepts_rule_or_folder(entry)
+                })
+                .map(|(index, _)| index)
+                .collect();
+            if eligible_indices.is_empty() {
+                return Ok(0);
+            }
+            let eligible_ids: Vec<i64> = eligible_indices
+                .iter()
+                .map(|&index| state.entries[index].id)
+                .collect();
+            self.store.set_rules(&eligible_ids, rule_id.as_deref())?;
+            for index in eligible_indices {
+                state.entries[index].rule_id.clone_from(&rule_id);
+            }
+            eligible_ids.len()
+        };
+        self.notify();
+        Ok(updated)
+    }
+
+    /// Picks the folder for every eligible link in `ids` atomically, emitting a single change notice.
+    /// Skips `NeedsPicking`, queued, and missing links; returns how many links were updated.
+    pub fn set_folders(&self, ids: &[i64], folder: Option<String>) -> Result<usize, DownloadError> {
+        let folder = self.normalize_folder(folder);
+        let id_set: HashSet<i64> = ids.iter().copied().collect();
+        let updated = {
+            let mut state = lock(&self.state);
+            let eligible_indices: Vec<usize> = state
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| {
+                    id_set.contains(&entry.id) && self.accepts_rule_or_folder(entry)
+                })
+                .map(|(index, _)| index)
+                .collect();
+            if eligible_indices.is_empty() {
+                return Ok(0);
+            }
+            let eligible_ids: Vec<i64> = eligible_indices
+                .iter()
+                .map(|&index| state.entries[index].id)
+                .collect();
+            self.store.set_folders(&eligible_ids, folder.as_deref())?;
+            for index in eligible_indices {
+                state.entries[index].folder.clone_from(&folder);
+            }
+            eligible_ids.len()
+        };
+        self.notify();
+        Ok(updated)
+    }
+
+    /// Picks the preset for every eligible video link in `ids` atomically, emitting a single change notice.
+    /// Skips posts, shared-file links, unread/failed/password/NeedsPicking, queued, and missing links;
+    /// returns how many links were updated.
+    pub fn set_presets(
+        &self,
+        ids: &[i64],
+        preset_id: Option<String>,
+    ) -> Result<usize, DownloadError> {
+        let preset_id = normalize_id(preset_id);
+        let id_set: HashSet<i64> = ids.iter().copied().collect();
+        let updated = {
+            let mut state = lock(&self.state);
+            let eligible_indices: Vec<usize> = state
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| id_set.contains(&entry.id) && self.accepts_preset(entry))
+                .map(|(index, _)| index)
+                .collect();
+            if eligible_indices.is_empty() {
+                return Ok(0);
+            }
+            let eligible_ids: Vec<i64> = eligible_indices
+                .iter()
+                .map(|&index| state.entries[index].id)
+                .collect();
+            self.store
+                .set_presets(&eligible_ids, preset_id.as_deref())?;
+            for index in eligible_indices {
+                state.entries[index].preset_id.clone_from(&preset_id);
+            }
+            eligible_ids.len()
+        };
+        self.notify();
+        Ok(updated)
+    }
+
+    fn normalize_folder(&self, folder: Option<String>) -> Option<String> {
+        folder
+            .map(|folder| folder.trim().to_owned())
+            .filter(|folder| !folder.is_empty())
+            .map(|folder| {
+                let path = std::path::Path::new(&folder);
+                if path.is_absolute() {
+                    folder
+                } else {
+                    let downloads = self.settings.get().downloads.resolved_folder();
+                    downloads.join(path).display().to_string()
+                }
+            })
+    }
+
+    fn is_in_queue(&self, entry: &Entry) -> bool {
+        entry.fetched.as_ref().is_some_and(|fetched| {
+            self.queue
+                .contains(&fetched.video.site, &fetched.video.video_id)
+        })
+    }
+
+    fn accepts_rule_or_folder(&self, entry: &Entry) -> bool {
+        entry.state != PendingState::NeedsPicking && !self.is_in_queue(entry)
+    }
+
+    fn accepts_preset(&self, entry: &Entry) -> bool {
+        entry.state != PendingState::NeedsPicking
+            && entry.fetched.as_ref().is_some_and(|fetched| {
+                fetched.video.post.is_none()
+                    && fetched.video.files.is_none()
+                    && !self
+                        .queue
+                        .contains(&fetched.video.site, &fetched.video.video_id)
+            })
     }
 
     /// Starts links. One that was read joins the download queue now, with its own preset, else the one a rule picks,
@@ -1603,6 +1731,12 @@ fn listing_here_already(entries: &[Entry], id: i64, link: &str) -> bool {
 
 fn same_video(first: &VideoInfo, second: &VideoInfo) -> bool {
     first.site == second.site && first.video_id == second.video_id
+}
+
+fn normalize_id(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 fn find(entries: &mut [Entry], id: i64) -> Result<&mut Entry, DownloadError> {

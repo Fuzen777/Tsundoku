@@ -229,6 +229,36 @@ pub fn set_pending_preset(
     pending.set_preset(id, preset_id)
 }
 
+/// Picks one folder for every eligible link in `ids`, or `None` for the one the rules give.
+#[tauri::command]
+pub fn set_pending_folders(
+    pending: Pending<'_>,
+    ids: Vec<i64>,
+    folder: Option<String>,
+) -> Result<(), DownloadError> {
+    pending.set_folders(&ids, folder).map(|_| ())
+}
+
+/// Picks one rule for every eligible link in `ids`, or `None` for the matching rules.
+#[tauri::command]
+pub fn set_pending_rules(
+    pending: Pending<'_>,
+    ids: Vec<i64>,
+    rule_id: Option<String>,
+) -> Result<(), DownloadError> {
+    pending.set_rules(&ids, rule_id).map(|_| ())
+}
+
+/// Picks one preset for every eligible video link in `ids`, or `None` for the one picked for them all.
+#[tauri::command]
+pub fn set_pending_presets(
+    pending: Pending<'_>,
+    ids: Vec<i64>,
+    preset_id: Option<String>,
+) -> Result<(), DownloadError> {
+    pending.set_presets(&ids, preset_id).map(|_| ())
+}
+
 /// Starts links: those read join the queue, the others once they're read.
 #[tauri::command]
 pub fn start_pending_links(

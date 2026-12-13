@@ -2206,6 +2206,337 @@ fn saved_listings_survive_remove_undo_and_clean_up_when_picked_or_orphaned() {
     assert_eq!(listings.load(id2).unwrap(), None);
 }
 
+#[test]
+fn set_rules_updates_eligible_links_persists_and_skips_ineligible() {
+    let test = Test::new();
+    let failed_link = "https://www.youtube.com/watch?v=failed";
+    let locked_link = "https://mega.nz/#P!locked1";
+    let in_queue_link = "https://www.youtube.com/watch?v=queued";
+    let held_link = "https://www.youtube.com/watch?v=held";
+    let pick_link = "https://www.youtube.com/@channel";
+
+    test.reader.answer(
+        failed_link,
+        Err(PreviewError::Unavailable {
+            detail: "gone".to_owned(),
+        }),
+    );
+    test.reader.lock_with(locked_link, "secret");
+    test.queue
+        .add_in(
+            video_at(in_queue_link),
+            "best-video",
+            false,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+    test.add(&[FIRST, failed_link, locked_link, in_queue_link]);
+    test.wait_until_read(FIRST);
+    test.wait_until_read(failed_link);
+    test.wait_until_locked(locked_link, 1, false);
+    test.wait_until_read(in_queue_link);
+
+    test.reader.hold(held_link);
+    test.add(&[held_link]);
+    wait_until("held link is reading", || {
+        test.state(held_link) == Some(PendingState::Reading)
+    });
+    let pick_id = test.links.add_to_pick(pick_link).unwrap();
+
+    let first_id = test.link(FIRST).unwrap().id;
+    let failed_id = test.link(failed_link).unwrap().id;
+    let locked_id = test.link(locked_link).unwrap().id;
+    let in_queue_id = test.link(in_queue_link).unwrap().id;
+    let held_id = test.link(held_link).unwrap().id;
+
+    test.links
+        .set_folder(first_id, Some(r"D:\Custom".to_owned()))
+        .unwrap();
+
+    let updated = test
+        .links
+        .set_rules(
+            &[
+                first_id,
+                failed_id,
+                locked_id,
+                in_queue_id,
+                held_id,
+                pick_id,
+                999_999,
+            ],
+            Some("  rule-8 ".to_owned()),
+        )
+        .unwrap();
+    assert_eq!(updated, 4, "skips NeedsPicking, inQueue, and unknown IDs");
+
+    assert_eq!(
+        test.link(FIRST).unwrap().folder.as_deref(),
+        Some(r"D:\Custom"),
+        "preserves custom folder"
+    );
+
+    // Clear with whitespace/None on failed_id only.
+    assert_eq!(
+        test.links
+            .set_rules(&[failed_id], Some("   ".to_owned()))
+            .unwrap(),
+        1
+    );
+
+    // Release held link so it becomes Ready while retaining its rule.
+    test.reader.release(held_link);
+    test.wait_until_read(held_link);
+
+    let reopened = test.reopen();
+    let rule_of = |id: i64| {
+        reopened
+            .list()
+            .into_iter()
+            .find(|link| link.id == id)
+            .and_then(|link| link.rule_id)
+    };
+    assert_eq!(rule_of(first_id).as_deref(), Some("rule-8"));
+    assert_eq!(rule_of(locked_id).as_deref(), Some("rule-8"));
+    assert_eq!(rule_of(held_id).as_deref(), Some("rule-8"));
+    assert_eq!(rule_of(failed_id), None);
+    assert_eq!(rule_of(in_queue_id), None);
+    assert_eq!(rule_of(pick_id), None);
+
+    // Starting the previously-held link passes the bulk-assigned rule into the queue.
+    add_rule(
+        &test,
+        "matches nothing",
+        rules::FolderRule {
+            id: "rule-8".to_owned(),
+            folder: r"D:\PickedRule".to_owned(),
+            preset_id: Some("best-audio".to_owned()),
+            ..no_actions()
+        },
+    );
+    test.links.start(&[held_id], "1080p-mp4").unwrap();
+    let queued = test.queued("held").unwrap();
+    assert_eq!(queued.rule_id.as_deref(), Some("rule-8"));
+    assert_eq!(queued.folder, r"D:\PickedRule");
+}
+
+#[test]
+fn set_folders_updates_eligible_links_resolves_relative_and_persists() {
+    let test = Test::new();
+    let in_queue_link = "https://www.youtube.com/watch?v=queued_f";
+    let held_link = "https://www.youtube.com/watch?v=held_f";
+    let pick_link = "https://www.youtube.com/@channel_f";
+
+    test.queue
+        .add_in(
+            video_at(in_queue_link),
+            "best-video",
+            false,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    test.add(&[FIRST, in_queue_link]);
+    test.wait_until_read(FIRST);
+    test.wait_until_read(in_queue_link);
+
+    test.reader.hold(held_link);
+    test.add(&[held_link]);
+    wait_until("held link is reading", || {
+        test.state(held_link) == Some(PendingState::Reading)
+    });
+    let pick_id = test.links.add_to_pick(pick_link).unwrap();
+
+    let first_id = test.link(FIRST).unwrap().id;
+    let in_queue_id = test.link(in_queue_link).unwrap().id;
+    let held_id = test.link(held_link).unwrap().id;
+
+    let updated = test
+        .links
+        .set_folders(
+            &[first_id, held_id, in_queue_id, pick_id],
+            Some("Subfolder".to_owned()),
+        )
+        .unwrap();
+    assert_eq!(updated, 2);
+
+    let expected_folder = test
+        .settings
+        .get()
+        .downloads
+        .resolved_folder()
+        .join("Subfolder")
+        .display()
+        .to_string();
+
+    test.reader.release(held_link);
+    test.wait_until_read(held_link);
+
+    let reopened = test.reopen();
+    let folder_of = |id: i64| {
+        reopened
+            .list()
+            .into_iter()
+            .find(|link| link.id == id)
+            .and_then(|link| link.folder)
+    };
+    assert_eq!(
+        folder_of(first_id).as_deref(),
+        Some(expected_folder.as_str())
+    );
+    assert_eq!(
+        folder_of(held_id).as_deref(),
+        Some(expected_folder.as_str())
+    );
+    assert_eq!(folder_of(in_queue_id), None);
+    assert_eq!(folder_of(pick_id), None);
+
+    // Clear first_id back to usual folder; keep held_id and start it.
+    assert_eq!(test.links.set_folders(&[first_id], None).unwrap(), 1);
+    assert_eq!(test.link(FIRST).unwrap().folder, None);
+
+    test.links.start(&[held_id], "best-video").unwrap();
+    let queued = test.queued("held_f").unwrap();
+    assert_eq!(
+        (queued.folder.as_str(), queued.folder_chosen),
+        (expected_folder.as_str(), true)
+    );
+}
+
+#[test]
+fn set_presets_updates_only_eligible_read_videos_and_persists() {
+    let test = Test::new();
+    let post = "https://www.instagram.com/p/PostBulk/";
+    let shared = "https://mega.nz/folder/SharedBulk";
+    let failed_link = "https://www.youtube.com/watch?v=failed_p";
+    let locked_link = "https://mega.nz/#P!locked_p";
+    let in_queue_link = "https://www.youtube.com/watch?v=queued_p";
+    let held_link = "https://www.youtube.com/watch?v=held_p";
+    let pick_link = "https://www.youtube.com/@channel_p";
+
+    test.reader.answer(
+        failed_link,
+        Err(PreviewError::Unavailable {
+            detail: "gone".to_owned(),
+        }),
+    );
+    test.reader.lock_with(locked_link, "secret");
+    test.queue
+        .add_in(
+            video_at(in_queue_link),
+            "best-video",
+            false,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+
+    test.add(&[
+        FIRST,
+        SECOND,
+        post,
+        shared,
+        failed_link,
+        locked_link,
+        in_queue_link,
+    ]);
+    for link in [FIRST, SECOND, post, shared, failed_link, in_queue_link] {
+        test.wait_until_read(link);
+    }
+    test.wait_until_locked(locked_link, 1, false);
+
+    test.reader.hold(held_link);
+    test.add(&[held_link]);
+    wait_until("held link is reading", || {
+        test.state(held_link) == Some(PendingState::Reading)
+    });
+    let pick_id = test.links.add_to_pick(pick_link).unwrap();
+
+    let all_ids: Vec<i64> = test.links.list().iter().map(|link| link.id).collect();
+    assert!(all_ids.contains(&pick_id));
+
+    let updated = test
+        .links
+        .set_presets(&all_ids, Some("best-audio".to_owned()))
+        .unwrap();
+    assert_eq!(updated, 2, "only FIRST and SECOND are eligible read videos");
+
+    test.reader.release(held_link);
+    test.wait_until_read(held_link);
+
+    let reopened = test.reopen();
+    let preset_of = |url: &str| {
+        reopened
+            .list()
+            .into_iter()
+            .find(|link| link.link == url)
+            .and_then(|link| link.preset_id)
+    };
+    assert_eq!(preset_of(FIRST).as_deref(), Some("best-audio"));
+    assert_eq!(preset_of(SECOND).as_deref(), Some("best-audio"));
+    assert_eq!(preset_of(post), None);
+    assert_eq!(preset_of(shared), None);
+    assert_eq!(preset_of(failed_link), None);
+    assert_eq!(preset_of(locked_link), None);
+    assert_eq!(preset_of(in_queue_link), None);
+    assert_eq!(preset_of(held_link), None);
+    assert_eq!(preset_of(pick_link), None);
+
+    // Clear presets back to default.
+    let first_id = test.link(FIRST).unwrap().id;
+    let second_id = test.link(SECOND).unwrap().id;
+    assert_eq!(
+        test.links
+            .set_presets(&[first_id, second_id], None)
+            .unwrap(),
+        2
+    );
+    assert_eq!(test.link(FIRST).unwrap().preset_id, None);
+    assert_eq!(test.link(SECOND).unwrap().preset_id, None);
+}
+
+#[test]
+fn bulk_updates_emit_a_single_change_notice_and_skip_noop_notices() {
+    let test = Test::new();
+    let pick_link = "https://www.youtube.com/@channel_n";
+    test.add(&[FIRST, SECOND, THIRD]);
+    for link in [FIRST, SECOND, THIRD] {
+        test.wait_until_read(link);
+    }
+    let pick_id = test.links.add_to_pick(pick_link).unwrap();
+
+    // Wait past any deferred 250ms change_gap flush and its cooldown before resetting the counter.
+    thread::sleep(Duration::from_millis(600));
+    test.listener.changes.store(0, Ordering::SeqCst);
+
+    let ids: Vec<i64> = [FIRST, SECOND, THIRD]
+        .iter()
+        .map(|link| test.link(link).unwrap().id)
+        .collect();
+    assert_eq!(
+        test.links
+            .set_rules(&ids, Some("rule-1".to_owned()))
+            .unwrap(),
+        3
+    );
+    assert_eq!(test.listener.changes.load(Ordering::SeqCst), 1);
+
+    // Updating only ineligible or missing IDs emits 0 notices.
+    assert_eq!(
+        test.links
+            .set_rules(&[pick_id, 999_999], Some("rule-1".to_owned()))
+            .unwrap(),
+        0
+    );
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(test.listener.changes.load(Ordering::SeqCst), 1);
+}
+
 fn test_video(site: &str, id: &str) -> VideoInfo {
     VideoInfo {
         site: site.to_owned(),

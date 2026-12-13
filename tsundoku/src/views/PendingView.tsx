@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   Film,
+  Folder,
   History,
   Images,
   Inbox,
@@ -73,6 +74,7 @@ import { DestinationLine, PickedRuleWarning } from "../components/DestinationLin
 import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
 import { FailureFixes } from "../components/FailureFixes"
+import { PendingBatchPanel } from "../components/PendingBatchPanel"
 import { PostFilesPicker } from "../components/PostFilesPicker"
 import { SavedSharedFiles } from "../components/SavedSharedFiles"
 import { Checkbox, SelectInput } from "../components/Field"
@@ -109,10 +111,12 @@ import {
 import {
   useDownloadDestination,
   useDownloadDestinations,
+  useFolderRules,
   useLeftOutFiles,
   useListArrangement,
   usePickerLayout,
   useRuleGroupOf,
+  useRuleLabel,
   usePendingLinks,
   usePresets,
   useRulePresets,
@@ -243,6 +247,7 @@ export function PendingView() {
   // In Masonry and Gallery, the link whose row shows in the details panel, one for the whole view.
   const tileRows = useShownRow<PendingOpening>(scrollRef)
   const shownLink = tiles && tileRows.shown ? links.find((link) => link.id === tileRows.shown?.id) : undefined
+  const showsBatch = !shownLink && selected.length >= 2
 
   async function run(action: () => Promise<void>) {
     setBusy(true)
@@ -472,6 +477,7 @@ export function PendingView() {
                 <GroupedList
                   key={index}
                   view="pending"
+                  listKey={index === 0 ? "pending:attention" : "pending"}
                   groups={shownGroups}
                   grouped={index === 0 || headed}
                   keyOf={(link) => link.id}
@@ -511,7 +517,16 @@ export function PendingView() {
         </div>
       )}
       <DetailsDock>
-        {shownLink && tileRows.shown && pendingRow(shownLink, { shown: tileRows.shown, hide: tileRows.hide })}
+        {shownLink && tileRows.shown ? (
+          pendingRow(shownLink, { shown: tileRows.shown, hide: tileRows.hide })
+        ) : showsBatch ? (
+          <PendingBatchPanel
+            selected={selected}
+            presets={presets}
+            busy={busy}
+            onClearSelection={() => setSelection(new Set())}
+          />
+        ) : null}
       </DetailsDock>
     </Page>
   )
@@ -679,6 +694,9 @@ function PendingRow({
             chosenRuleId={link.ruleId}
             onChooseRule={(ruleId) => act(() => setPendingRule(link.id, ruleId))}
           />
+        )}
+        {!video && link.state !== "needsPicking" && (link.folder || link.ruleId) && (
+          <UnreadDestination folder={link.folder} ruleId={link.ruleId} folderInHeading={folderInHeading} />
         )}
         {preview?.lastDownload && (
           <StatusMessage
@@ -1071,6 +1089,43 @@ function PendingPostFiles({
         downloadedBefore={downloadedBefore}
         onChange={change}
       />
+    </div>
+  )
+}
+
+/** Quietly shows a custom folder or picked rule assigned to an unread, failed, or password-locked link before it's read. */
+function UnreadDestination({
+  folder,
+  ruleId,
+  folderInHeading,
+}: {
+  folder: string | null
+  ruleId: string | null
+  folderInHeading: boolean
+}) {
+  const { data: rules } = useFolderRules()
+  const ruleLabel = useRuleLabel()
+  const pickedNumber = (rules?.findIndex((rule) => rule.id === ruleId) ?? -1) + 1
+  const pickedRule = ruleId && pickedNumber > 0 ? ruleLabel(pickedNumber) : null
+  const shownFolder = !folderInHeading ? folder : null
+  if (!shownFolder && !pickedRule) return null
+  return (
+    <div className="flex min-w-0 items-center gap-1.5 text-xs text-fg-secondary">
+      {shownFolder && (
+        <>
+          <Folder size={14} className="shrink-0" aria-hidden />
+          <span className="truncate" data-tooltip={strings.preview.savesIn(shownFolder)}>
+            {shownFolder}
+          </span>
+        </>
+      )}
+      {pickedRule && (
+        <span className="shrink-0 text-fg-muted" data-tooltip={strings.preview.pickedRuleHint(pickedRule)}>
+          {shownFolder
+            ? strings.preview.destinationFrom(strings.preview.destinationSources.pickedRule(pickedRule))
+            : strings.preview.destinationSources.pickedRule(pickedRule)}
+        </span>
+      )}
     </div>
   )
 }

@@ -1048,6 +1048,24 @@ export const strings = {
       copyLinks: (count: number) => `Copy ${counted(count, "Link", "Links")}`,
       remove: (count: number) => `Remove ${counted(count, "Link", "Links")}`,
     },
+    /** The bottom details panel when multiple links are ticked and no single item is opened. */
+    batch: {
+      selected: (count: number) => `${count.toLocaleString()} ${count === 1 ? "Link" : "Links"} Selected`,
+      appliesTo: (eligible: number, total: number) =>
+        `Applies to ${eligible.toLocaleString()} of ${total.toLocaleString()} selected`,
+      noneEligible: "Rules, folders and presets don't apply to these links.",
+      chooseFolderTitle: (count: number) =>
+        `Choose Where ${count.toLocaleString()} ${count === 1 ? "Link Goes" : "Links Go"}`,
+      presetForVideos: (count: number) =>
+        `Preset (${count.toLocaleString()} ${count === 1 ? "Video" : "Videos"})`,
+      presetHint: "For the selected videos. Default follows matching rules or Videos Start As.",
+      mixedPreset: "Mixed",
+      mixedRules: (withRule: number, eligible: number) =>
+        `${withRule.toLocaleString()} of ${eligible.toLocaleString()} with a picked rule`,
+      mixedFolders: (withFolder: number, eligible: number) =>
+        `${withFolder.toLocaleString()} of ${eligible.toLocaleString()} with a custom folder`,
+      clearSelection: "Clear Selection",
+    },
   },
   /** The preview card's list of a channel's, playlist's or account's items. */
   picker: {

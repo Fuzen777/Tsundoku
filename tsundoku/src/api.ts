@@ -1055,6 +1055,24 @@ export async function setPendingPreset(id: number, presetId: string | null): Pro
   await invoke("set_pending_preset", { id, presetId })
 }
 
+/** Picks one folder for every eligible pending link in `ids`, or `null` for the one the rules give. */
+export async function setPendingFolders(ids: number[], folder: string | null): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("set_pending_folders", { ids, folder })
+}
+
+/** Picks one rule for every eligible pending link in `ids`, or `null` for the matching rules. */
+export async function setPendingRules(ids: number[], ruleId: string | null): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("set_pending_rules", { ids, ruleId })
+}
+
+/** Picks one preset for every eligible pending video link in `ids`, or `null` for the matching rules or Videos Start As. */
+export async function setPendingPresets(ids: number[], presetId: string | null): Promise<void> {
+  if (!isTauri()) return outsideTauri()
+  await invoke("set_pending_presets", { ids, presetId })
+}
+
 /**
  * Starts links: those read join the queue with their own preset or `presetId`, the others once they're read. A video
  * downloaded before with the same preset replaces its file, so ask first. Rejects with a DownloadError.
