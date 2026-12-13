@@ -998,6 +998,9 @@ export const strings = {
     startAll: "Start All",
     startSelected: "Start Selected",
     removeSelected: "Remove Selected",
+    /** Two-step confirmation prompt for bulk remove actions (header button, group heading icon, context menu). */
+    confirmRemove: (count: number) =>
+      `Click again to remove ${count.toLocaleString()} ${count === 1 ? "link" : "links"}`,
     removed: (count: number) => `Removed ${count} ${count === 1 ? "link" : "links"}`,
     start: "Start",
     downloadAgain: "Download Again",

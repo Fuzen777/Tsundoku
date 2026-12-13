@@ -1,7 +1,8 @@
 import type { ButtonHTMLAttributes, Ref } from "react"
 import { Loader2 } from "lucide-react"
+import { DANGER_ARMED_CLASSES } from "./styles"
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger"
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "dangerTint"
 export type ButtonSize = "sm" | "md" | "icon"
 
 /** A hover text is a `data-tooltip` (tooltips.ts), never a native `title`. */
@@ -25,6 +26,7 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   secondary: "border border-line bg-input text-fg hover:bg-input-hover",
   ghost: "bg-transparent text-fg-secondary hover:bg-input hover:text-fg",
   danger: "bg-danger-fill text-on-danger hover:bg-danger-fill-hover",
+  dangerTint: DANGER_ARMED_CLASSES,
 }
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {

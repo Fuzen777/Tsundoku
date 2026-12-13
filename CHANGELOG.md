@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.119 · 2026-12-13
+
+### Changed
+
+- **Two-Step Confirmation for Bulk Remove Actions (TSUN-050)**: added two-step red confirmation (`bg-danger/15` + `text-danger`) to **Pending**'s group-heading inline **Remove** icons, group-heading right-click **Remove N Links** menu items, header **Remove Selected** button, and `Delete` shortcut (arms on first click/press with `"Click again to remove N links"`, executes on second within 3 seconds, and auto-disarms on `Escape`, outside click/blur, or selection/group change while keeping the Undo toast afterwards).
+
 ## 0.2.118 · 2026-12-13
 
 ### Changed

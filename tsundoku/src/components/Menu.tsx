@@ -6,6 +6,10 @@ export interface MenuItem {
   onSelect: () => void
   /** A destructive action, in the danger color. */
   danger?: boolean
+  /** When set, the first click keeps the menu open and arms this item in danger red with `confirmLabel`; the second confirms. */
+  confirmLabel?: string
+  /** Optional target identity for two-step confirmation so changing items disarms it automatically. */
+  confirmTarget?: string
   /** Shown before the label in a right-click menu (ContextMenu), as the button it stands for. */
   icon?: LucideIcon
   /** In a `Menu` or `ContextMenu` (submenus included), the heading of the items that share it, shown over the first

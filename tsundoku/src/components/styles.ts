@@ -15,6 +15,9 @@ export const LIFTED_SHADOW = "transition-shadow duration-150 group-hover:shadow-
 export const TOOLTIP_CLASSES =
   "animate-tooltip-in rounded-lg bg-tooltip px-2.5 py-1.5 text-xs text-on-tooltip shadow-lg"
 
+/** Subtle danger-tinted highlight for two-step confirmation buttons, heading icons, and context-menu items. */
+export const DANGER_ARMED_CLASSES = "bg-danger/15 text-danger hover:bg-danger/25"
+
 /** Joins class names, skipping the empty ones. */
 export function classes(...names: (string | false | null | undefined)[]): string {
   return names.filter(Boolean).join(" ")

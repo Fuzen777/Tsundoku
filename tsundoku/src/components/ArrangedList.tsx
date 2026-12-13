@@ -1,4 +1,4 @@
-import { Fragment, useRef, type ReactNode } from "react"
+import { Fragment, useEffect, useRef, type ReactNode } from "react"
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -11,6 +11,8 @@ import { bundled, groupPath, sharedBundles, type GroupPlace, type ItemGroup, typ
 import { useFoldedGroups, type FoldedGroups, type GroupedView } from "../foldedGroups"
 import { ListKeysContext, useListKeys } from "../presence"
 import { strings } from "../strings"
+import { showTooltipNow } from "../tooltips"
+import { useTwoStepConfirm } from "../twoStepConfirm"
 import { useContextMenu } from "../useContextMenu"
 import { ContextMenu } from "./ContextMenu"
 import { SelectInput } from "./Field"
@@ -18,7 +20,7 @@ import { IconButton } from "./IconButton"
 import { SegmentedControl, ToggleButton } from "./SegmentedControl"
 import { Collapsible } from "./Collapsible"
 import { PresentItem } from "./PresentItem"
-import { classes } from "./styles"
+import { classes, DANGER_ARMED_CLASSES } from "./styles"
 import { Tooltip } from "./Tooltip"
 
 const text = strings.lists
@@ -152,6 +154,10 @@ export interface HeadingAction {
   onSelect: () => void
   /** A destructive action, in the danger color in the menu. */
   danger?: boolean
+  /** When set, first click arms the icon and menu item in danger red with `confirmLabel`; second click confirms. */
+  confirmLabel?: string
+  /** Optional target identity for two-step confirmation so changing the group's items disarms it automatically. */
+  confirmTarget?: string
   /** One of the group's obvious actions, also shown as a small icon after the heading, so it takes one click. */
   inline?: boolean
   /** Can't be done now (an action of the view's is running): its icon is off, and the menu leaves it out. */
@@ -361,18 +367,31 @@ export function GroupHeading({
 }
 
 /** One of a heading's obvious actions: its icon alone, as small as the heading's chevron and without a button's box,
- * in muted text until the pointer is on it, its label as its tooltip. */
+ * in muted text until the pointer is on it, its label as its tooltip. With `confirmLabel`, the first click arms it in
+ * danger red and shows `confirmLabel` until clicked again or reset. */
 function HeadingActionButton({ action }: { action: HeadingAction }) {
-  const { label, icon: Icon, onSelect, disabled } = action
+  const { label, icon: Icon, onSelect, disabled, confirmLabel, confirmTarget } = action
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const confirm = useTwoStepConfirm({
+    targetKey: confirmTarget ?? label,
+    enabled: Boolean(confirmLabel) && !disabled,
+    containerRef: buttonRef,
+  })
+  useEffect(() => {
+    if (confirm.armed) showTooltipNow(buttonRef.current)
+  }, [confirm.armed])
+  const shownLabel = confirm.armed && confirmLabel ? confirmLabel : label
   return (
-    <Tooltip label={label}>
+    <Tooltip label={shownLabel}>
       <button
+        ref={buttonRef}
         type="button"
-        aria-label={label}
+        aria-label={shownLabel}
         disabled={disabled}
-        onClick={onSelect}
+        onClick={() => (confirmLabel ? confirm.trigger(onSelect) : onSelect())}
         className={classes(
-          "flex size-5 items-center justify-center rounded text-fg-muted transition-colors hover:text-fg",
+          "flex size-5 items-center justify-center rounded transition-colors",
+          confirm.armed ? DANGER_ARMED_CLASSES : "text-fg-muted hover:text-fg",
           "focus-visible:outline-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40",
         )}
       >

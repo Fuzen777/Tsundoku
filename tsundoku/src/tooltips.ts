@@ -163,6 +163,14 @@ function withTooltip(target: EventTarget | null): HTMLElement | null {
   return target instanceof Element ? target.closest<HTMLElement>(WITH_TOOLTIP) : null
 }
 
+let showElementNow: ((element: HTMLElement) => void) | null = null
+
+/** Immediately shows `element`'s tooltip, e.g. when a click arms a two-step confirm icon whose label just changed. */
+export function showTooltipNow(element: HTMLElement | null) {
+  const target = withTooltip(element)
+  if (target) showElementNow?.(target)
+}
+
 /** Starts showing tooltips. Called once, before the first render. */
 export function trackTooltips() {
   /** The element the pointer is on, or the keyboard's focus is on, whose tooltip shows or is about to. */
@@ -234,6 +242,11 @@ export function trackTooltips() {
   const leave = () => {
     hide()
     current = null
+  }
+  showElementNow = (element) => {
+    current = element
+    fromFocus = false
+    show()
   }
 
   document.addEventListener("pointerover", (event) => {

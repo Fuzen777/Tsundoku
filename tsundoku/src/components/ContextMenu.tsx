@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { createPortal } from "react-dom"
 import { ChevronRight, type LucideIcon } from "lucide-react"
+import { menuConfirmTarget, stepTwoStepConfirm, TWO_STEP_CONFIRM_MS } from "../twoStepConfirm"
 import type { MenuItem } from "./Menu"
-import { classes } from "./styles"
+import { classes, DANGER_ARMED_CLASSES } from "./styles"
 
 /** The room a menu keeps from the window's edges, in pixels. */
 const EDGE = 8
@@ -148,7 +149,15 @@ function MenuPanel({ label, items, anchor, focusFirst, onClose, onBack, onPointe
   const panel = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState<MenuPlace | null>(null)
   const [open, setOpen] = useState<{ index: number; anchor: Anchor; focus: boolean } | null>(null)
+  const [armedKey, setArmedKey] = useState<string | null>(null)
   const closing = useRef<number | undefined>(undefined)
+
+  const armedIndex = useMemo(() => {
+    if (armedKey === null) return null
+    const found = items.findIndex((item, index) => !isSubmenu(item) && menuConfirmTarget(index, item) === armedKey)
+    return found >= 0 ? found : null
+  }, [armedKey, items])
+  if (armedKey !== null && armedIndex === null) setArmedKey(null)
 
   // Placed before it's painted, then its first action focused.
   useLayoutEffect(() => {
@@ -158,6 +167,26 @@ function MenuPanel({ label, items, anchor, focusFirst, onClose, onBack, onPointe
     setPlace(placed(anchor, width, height))
     if (focusFirst) element.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
   }, [anchor, focusFirst])
+  // Keep a menu inside the window if an armed confirmation label widens it.
+  useLayoutEffect(() => {
+    if (armedIndex === null) return
+    const element = panel.current
+    if (!element) return
+    const { width, height } = element.getBoundingClientRect()
+    setPlace((current) =>
+      current
+        ? {
+            x: Math.max(EDGE, Math.min(current.x, window.innerWidth - width - EDGE)),
+            y: Math.max(EDGE, Math.min(current.y, window.innerHeight - height - EDGE)),
+          }
+        : current,
+    )
+  }, [armedIndex])
+  useEffect(() => {
+    if (armedIndex === null || armedKey === null) return
+    const timer = window.setTimeout(() => setArmedKey(null), TWO_STEP_CONFIRM_MS)
+    return () => window.clearTimeout(timer)
+  }, [armedIndex, armedKey])
   useEffect(() => () => window.clearTimeout(closing.current), [])
 
   const itemAt = (index: number) => panel.current?.querySelectorAll<HTMLElement>('[role="menuitem"]')[index]
@@ -195,21 +224,26 @@ function MenuPanel({ label, items, anchor, focusFirst, onClose, onBack, onPointe
       case "Enter":
       case " ":
         if (!item || !isSubmenu(item)) return
+        setArmedKey(null)
         openSubmenu(current, true)
         break
       case "Tab":
         onClose("elsewhere")
         break
       case "ArrowDown":
+        setArmedKey(null)
         focus(current + 1)
         break
       case "ArrowUp":
+        setArmedKey(null)
         focus(current < 0 ? -1 : current - 1)
         break
       case "Home":
+        setArmedKey(null)
         focus(0)
         break
       case "End":
+        setArmedKey(null)
         focus(-1)
         break
       default:
@@ -227,6 +261,9 @@ function MenuPanel({ label, items, anchor, focusFirst, onClose, onBack, onPointe
         role="menu"
         aria-label={label}
         onKeyDown={onKeyDown}
+        onMouseDown={(event) => {
+          if (armedIndex !== null && !itemAt(armedIndex)?.contains(event.target as Node)) setArmedKey(null)
+        }}
         onMouseEnter={onPointerIn}
         style={{ left: place?.x ?? 0, top: place?.y ?? 0 }}
         className={classes(
@@ -253,6 +290,8 @@ function MenuPanel({ label, items, anchor, focusFirst, onClose, onBack, onPointe
                 {item.group}
               </p>
             ) : null
+          const isArmed = !opens && armedIndex === index
+          const shownLabel = isArmed && !opens && item.confirmLabel ? item.confirmLabel : itemLabel
           return [
             heading,
             <button
@@ -266,20 +305,32 @@ function MenuPanel({ label, items, anchor, focusFirst, onClose, onBack, onPointe
               onMouseEnter={() => (opens ? openSubmenu(index, false) : open && closeSubmenuSoon())}
               onClick={() => {
                 if (opens) {
+                  setArmedKey(null)
                   openSubmenu(index, false)
+                } else if (item.confirmLabel) {
+                  const { next, confirmed } = stepTwoStepConfirm(armedKey, menuConfirmTarget(index, item), true)
+                  setArmedKey(next)
+                  if (confirmed) {
+                    onClose("chosen")
+                    item.onSelect()
+                  }
                 } else {
+                  setArmedKey(null)
                   onClose("chosen")
                   item.onSelect()
                 }
               }}
               className={classes(
-                "flex items-center gap-2 rounded px-3 py-1.5 text-left transition-colors hover:bg-input focus-visible:bg-input focus-visible:outline-2 focus-visible:outline-accent",
-                !opens && item.danger ? "text-danger" : "text-fg",
+                "flex items-center gap-2 rounded px-3 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent",
+                isArmed
+                  ? `${DANGER_ARMED_CLASSES} focus-visible:bg-danger/25`
+                  : "hover:bg-input focus-visible:bg-input",
+                !isArmed && (!opens && item.danger ? "text-danger" : "text-fg"),
                 opens && open?.index === index && "bg-input",
               )}
             >
               {Icon && <Icon size={14} className="shrink-0" />}
-              <span className="flex-1">{itemLabel}</span>
+              <span className="flex-1">{shownLabel}</span>
               {opens && <ChevronRight size={14} className="-mr-1 shrink-0 text-fg-muted" />}
             </button>,
           ]

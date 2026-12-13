@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import {
   CircleAlert,
   CircleSlash,
@@ -128,6 +128,7 @@ import { onAControl } from "../queueItems"
 import { useDeleteKey } from "../shortcuts"
 import { strings } from "../strings"
 import { useShownRow, type ShownRow, type TileRows } from "../tileRows"
+import { confirmTargetForIds, useTwoStepConfirm } from "../twoStepConfirm"
 import { useContextMenu } from "../useContextMenu"
 import { useOfferUndo } from "../undo"
 import { SiteIcon } from "../components/SiteIcon"
@@ -308,7 +309,12 @@ export function PendingView() {
         icon: BATCH_ICONS[kind],
         inline,
         danger: kind === "remove",
-        disabled: (kind === "start" || kind === "downloadAgain") && (busy || !presetId),
+        confirmLabel: kind === "remove" ? strings.pending.confirmRemove(these.length) : undefined,
+        confirmTarget: kind === "remove" ? confirmTargetForIds(ids) : undefined,
+        disabled:
+          kind === "remove"
+            ? busy
+            : (kind === "start" || kind === "downloadAgain") && (busy || !presetId),
         onSelect: act[kind],
       }
     })
@@ -346,23 +352,33 @@ export function PendingView() {
     </span>
   )
 
+  const removeSelectedRef = useRef<HTMLButtonElement>(null)
+  const selectedIds = selected.map((link) => link.id)
+  const removeSelectedConfirm = useTwoStepConfirm({
+    targetKey: confirmTargetForIds(selectedIds),
+    enabled: selected.length > 0 && !busy,
+    containerRef: removeSelectedRef,
+  })
   // The removed links stay in the selection, out of sight, so Undo brings them back ticked.
-  const removeSelected = () => void run(() => removeLinks(selected.map((link) => link.id)))
-  // Delete outside a text field does what Remove Selected does.
-  useDeleteKey(selected.length > 0 && !busy ? removeSelected : null)
+  const removeSelected = () => void run(() => removeLinks(selectedIds))
+  const triggerRemoveSelected = () => removeSelectedConfirm.trigger(removeSelected)
+  // Delete outside a text field arms Remove Selected on first press and removes on the second.
+  useDeleteKey(selected.length > 0 && !busy ? triggerRemoveSelected : null)
+  const confirmRemoveSelectedLabel = strings.pending.confirmRemove(selected.length)
 
   const buttons =
     selected.length > 0 ? (
       <>
         <Button
+          ref={removeSelectedRef}
           size="sm"
-          variant="ghost"
+          variant={removeSelectedConfirm.armed ? "dangerTint" : "ghost"}
           disabled={busy}
-          data-tooltip={strings.pending.removeSelected}
+          data-tooltip={removeSelectedConfirm.armed ? confirmRemoveSelectedLabel : strings.pending.removeSelected}
           data-tooltip-keys={strings.shortcuts.delete}
-          onClick={removeSelected}
+          onClick={triggerRemoveSelected}
         >
-          {strings.pending.removeSelected}
+          {removeSelectedConfirm.armed ? confirmRemoveSelectedLabel : strings.pending.removeSelected}
         </Button>
         <Button size="sm" variant="primary" loading={busy} disabled={!presetId} onClick={() => void start(selected)}>
           {strings.pending.startSelected}
