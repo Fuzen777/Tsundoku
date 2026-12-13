@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.126 · 2026-12-13
+
+### Improved
+
+- **Persist Watched Picker Ticks Across Tabs and Restarts (TSUN-030)**: persisted manual picker tick and discard choices in SQLite (`watched_items.picked`, synced by item across `Sources` cards and `All New Items` for `New`, `Requires Subscription`, and `Skipped Before`), keeping picks intact across top-level tab switches, `Sources` ↔ `All New Items`, subsequent source checks (folded TSUN-047), and app restarts, and clearing overrides only for items acted upon while leaving hidden type-filtered items untouched; also preserved active `All New Items` / source sub-tabs, active `ItemTypeFilter`, expanded `Requires Subscription` / `Skipped Before` sections, seen `Unreviewed` keys, and session Undo state across tab switches.
+
 ## 0.2.125 · 2026-12-13
 
 ### Added

@@ -203,6 +203,37 @@ pub struct WatchedItem {
     pub last_download: Option<PastDownload>,
     /// It's in the download queue and not done yet.
     pub in_queue: bool,
+    /// Manual picker tick override persisted in SQLite (`None` = follow default, `Some(true)` = Selected, `Some(false)` = Discarded).
+    pub picked: Option<bool>,
+}
+
+/// Which state bucket of Watched items manual picker ticks apply to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum WatchedPickerBucket {
+    New,
+    Locked,
+    Skipped,
+}
+
+impl WatchedPickerBucket {
+    fn item_state(self) -> ItemState {
+        match self {
+            Self::New => ItemState::New,
+            Self::Locked => ItemState::Locked,
+            Self::Skipped => ItemState::Skipped,
+        }
+    }
+}
+
+/// One item's persisted tick update (`None` clears the manual override back to its default).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WatchedTickChange {
+    pub key: ItemKey,
+    pub picked: Option<bool>,
 }
 
 /// An item, by its site and ID as the history keys it.
@@ -381,6 +412,7 @@ impl WatchedSources {
                 state,
                 first_seen_at: now,
                 position: i64::try_from(position).unwrap_or(i64::MAX),
+                picked: None,
             });
         }
         let source = StoredSource {
@@ -894,6 +926,21 @@ impl WatchedSources {
             .is_some_and(|last| last.preset == preset.name)
     }
 
+    /// Saves manual picker ticks (`picked`) for items in `bucket`, syncing matching items across watched sources and
+    /// notifying the UI.
+    pub fn set_picked(
+        &self,
+        bucket: WatchedPickerBucket,
+        changes: &[WatchedTickChange],
+    ) -> Result<(), WatchedError> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        self.store.set_picked(bucket.item_state(), changes)?;
+        self.notify();
+        Ok(())
+    }
+
     /// Reads a source and keeps what's new. Runs on its site's checks' thread.
     fn run_check(&self, id: i64) {
         let Ok(Some(source)) = self.store.source(id) else {
@@ -1042,6 +1089,7 @@ impl WatchedSources {
                 },
                 first_seen_at: now,
                 position: i64::try_from(position).unwrap_or(i64::MAX),
+                picked: None,
             })
             .collect();
         debug_log::write(
@@ -1123,6 +1171,7 @@ impl WatchedSources {
                 video: item.video,
                 approximate_date: item.approximate_date,
                 first_seen_at: item.first_seen_at,
+                picked: item.picked,
             });
         }
         WatchedSource {

@@ -1705,6 +1705,7 @@ function watchedStandIns(): WatchedSource[] {
   const toItem = (item: ListedItem, index: number): WatchedItem => ({
     ...item,
     firstSeenAt: Math.floor(Date.now() / 1000) - index * 3600,
+    picked: null,
   })
   const channel = listingStandIn("channel")
   const account = listingStandIn("account")
@@ -1838,6 +1839,7 @@ function watchedStandIns(): WatchedSource[] {
           firstSeenAt: now - 3600,
           lastDownload: null,
           inQueue: false,
+          picked: null,
         },
         {
           video: {
@@ -1854,6 +1856,7 @@ function watchedStandIns(): WatchedSource[] {
           firstSeenAt: now - 7200,
           lastDownload: null,
           inQueue: false,
+          picked: null,
         },
       ],
       skippedItems: [],

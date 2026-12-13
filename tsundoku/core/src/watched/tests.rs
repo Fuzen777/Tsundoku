@@ -1714,3 +1714,390 @@ fn download_new_also_clears_matching_locked_copies_on_other_sources() {
     assert!(test.new_ids(feed).is_empty());
     assert!(test.locked_ids(creator).is_empty());
 }
+
+#[test]
+fn persisted_ticks_survive_reopen_and_sync_across_sources_in_same_bucket() {
+    let folder = tempfile::tempdir().unwrap();
+    let db_path = folder.path().join("tsundoku.db");
+    let settings = Arc::new(SettingsStore::open(folder.path().join("settings.json")).unwrap());
+    let downloads = folder.path().join("downloads").display().to_string();
+    settings
+        .update(|settings| {
+            settings.downloads.cookies_browser = None;
+            settings.downloads.folder = Some(downloads.clone());
+            settings.downloads.at_once = 1;
+        })
+        .unwrap();
+    let reader = Arc::new(FakeReader::default());
+
+    let open_sources = || {
+        let database = Arc::new(Database::open(&db_path).unwrap());
+        let history = Arc::new(
+            History::new(Arc::clone(&database), folder.path().join("archive.txt")).unwrap(),
+        );
+        let presets = Arc::new(PresetManager::new(Arc::clone(&settings)));
+        let queue = DownloadQueue::open(QueueServices {
+            database: Arc::clone(&database),
+            history: Arc::clone(&history),
+            tools: Arc::new(ToolManager::new(
+                DataPaths::new(folder.path().to_path_buf()),
+                Arc::clone(&settings),
+                "0.0.0".to_owned(),
+            )),
+            presets: Arc::clone(&presets),
+            settings: Arc::clone(&settings),
+            logs_folder: folder.path().join("logs"),
+            runner: Arc::new(FailingRunner::default()) as Arc<dyn JobRunner>,
+            listener: Arc::new(NoQueueEvents),
+            source_choices: Arc::new(WatchedChoices::new(Arc::clone(&database))),
+        })
+        .unwrap();
+        WatchedSources::open(WatchedServices {
+            database,
+            history,
+            queue,
+            presets,
+            settings: Arc::clone(&settings),
+            reader: reader.clone() as Arc<dyn ListingReader>,
+            listener: Arc::new(CountingListener::default()),
+            pictures_folder: folder.path().join("pictures"),
+        })
+    };
+
+    let (first_id, second_id) = {
+        let sources = open_sources();
+        let first_id = sources
+            .add(NewWatchedSource {
+                url: "https://www.youtube.com/@first/videos".to_owned(),
+                kind: ListingKind::Channel,
+                name: "First".to_owned(),
+                custom_name: None,
+                site_name: "youtube.com".to_owned(),
+                thumbnail_url: None,
+                items: vec![
+                    ListedVideo {
+                        video: video("old_a"),
+                        approximate_date: None,
+                    },
+                    ListedVideo {
+                        video: video("shared"),
+                        approximate_date: None,
+                    },
+                ],
+                first: FirstItems::FromNow,
+                folder: None,
+                preset_id: None,
+            })
+            .unwrap();
+        let second_id = sources
+            .add(NewWatchedSource {
+                url: "https://www.youtube.com/@second/videos".to_owned(),
+                kind: ListingKind::Channel,
+                name: "Second".to_owned(),
+                custom_name: None,
+                site_name: "youtube.com".to_owned(),
+                thumbnail_url: None,
+                items: vec![ListedVideo {
+                    video: video("shared"),
+                    approximate_date: None,
+                }],
+                first: FirstItems::FromNow,
+                folder: None,
+                preset_id: None,
+            })
+            .unwrap();
+        sources
+            .store
+            .set_state(first_id, &[key("shared"), key("old_a")], ItemState::New)
+            .unwrap();
+        sources
+            .store
+            .set_state(second_id, &[key("shared")], ItemState::New)
+            .unwrap();
+
+        // Discover one locked item on First as well.
+        sources
+            .store
+            .insert_items(
+                first_id,
+                &[StoredItem {
+                    video: locked_video("locked1", 500),
+                    approximate_date: None,
+                    state: ItemState::Locked,
+                    first_seen_at: 1,
+                    position: -10,
+                    picked: None,
+                }],
+                "First",
+                None,
+            )
+            .unwrap();
+        // Move old_a to Skipped to test Skipped persistence separately from New.
+        sources.skip(first_id, &[key("old_a")]).unwrap();
+
+        sources
+            .set_picked(
+                WatchedPickerBucket::New,
+                &[WatchedTickChange {
+                    key: key("shared"),
+                    picked: Some(false),
+                }],
+            )
+            .unwrap();
+        sources
+            .set_picked(
+                WatchedPickerBucket::Locked,
+                &[WatchedTickChange {
+                    key: key("locked1"),
+                    picked: Some(true),
+                }],
+            )
+            .unwrap();
+        sources
+            .set_picked(
+                WatchedPickerBucket::Skipped,
+                &[WatchedTickChange {
+                    key: key("old_a"),
+                    picked: Some(true),
+                }],
+            )
+            .unwrap();
+        (first_id, second_id)
+    };
+
+    // Reopen from the same on-disk SQLite file (simulates app restart) and check synced state.
+    let reopened = open_sources();
+    let list = reopened.list().unwrap();
+    let first = list.iter().find(|s| s.id == first_id).unwrap();
+    let second = list.iter().find(|s| s.id == second_id).unwrap();
+
+    assert_eq!(first.new_items[0].picked, Some(false));
+    assert_eq!(second.new_items[0].picked, Some(false));
+    assert_eq!(first.locked_items[0].picked, Some(true));
+    assert_eq!(first.skipped_items[0].picked, Some(true));
+
+    // Clearing back to None (Undo) removes the override across both synced New rows without touching Skipped.
+    reopened
+        .set_picked(
+            WatchedPickerBucket::New,
+            &[WatchedTickChange {
+                key: key("shared"),
+                picked: None,
+            }],
+        )
+        .unwrap();
+    let list_after_undo = reopened.list().unwrap();
+    assert_eq!(
+        list_after_undo
+            .iter()
+            .find(|s| s.id == first_id)
+            .unwrap()
+            .new_items[0]
+            .picked,
+        None
+    );
+    assert_eq!(
+        list_after_undo
+            .iter()
+            .find(|s| s.id == second_id)
+            .unwrap()
+            .new_items[0]
+            .picked,
+        None
+    );
+    assert_eq!(
+        list_after_undo
+            .iter()
+            .find(|s| s.id == first_id)
+            .unwrap()
+            .skipped_items[0]
+            .picked,
+        Some(true)
+    );
+}
+
+#[test]
+fn download_and_skip_clear_picked_only_for_acted_items() {
+    let test = Test::new();
+    let id = test.add_new(&["a", "b", "hidden"]);
+    test.sources
+        .set_picked(
+            WatchedPickerBucket::New,
+            &[
+                WatchedTickChange {
+                    key: key("a"),
+                    picked: Some(true),
+                },
+                WatchedTickChange {
+                    key: key("b"),
+                    picked: Some(false),
+                },
+                WatchedTickChange {
+                    key: key("hidden"),
+                    picked: Some(true),
+                },
+            ],
+        )
+        .unwrap();
+
+    // Act only on "a" and "b" (leaving "hidden" untouched, as an active type filter would).
+    assert_eq!(
+        test.sources.download(id, &[key("a")], &[key("b")]).unwrap(),
+        1
+    );
+
+    let source = test.source(id);
+    // "hidden" stayed in New and kept its persisted picked: Some(true).
+    assert_eq!(source.new_items.len(), 1);
+    assert_eq!(source.new_items[0].video.video_id, "hidden");
+    assert_eq!(source.new_items[0].picked, Some(true));
+    // "b" moved to Skipped and had its New picked override cleared to None.
+    assert_eq!(source.skipped_items.len(), 1);
+    assert_eq!(source.skipped_items[0].video.video_id, "b");
+    assert_eq!(source.skipped_items[0].picked, None);
+
+    // Locked ticks clear when skipped/downloaded from Requires Subscription.
+    test.sources
+        .store
+        .insert_items(
+            id,
+            &[
+                StoredItem {
+                    video: locked_video("l1", 500),
+                    approximate_date: None,
+                    state: ItemState::Locked,
+                    first_seen_at: 1,
+                    position: -2,
+                    picked: None,
+                },
+                StoredItem {
+                    video: locked_video("l2", 500),
+                    approximate_date: None,
+                    state: ItemState::Locked,
+                    first_seen_at: 1,
+                    position: -1,
+                    picked: None,
+                },
+            ],
+            "Someone",
+            None,
+        )
+        .unwrap();
+    test.sources
+        .set_picked(
+            WatchedPickerBucket::Locked,
+            &[
+                WatchedTickChange {
+                    key: key("l1"),
+                    picked: Some(true),
+                },
+                WatchedTickChange {
+                    key: key("l2"),
+                    picked: Some(true),
+                },
+            ],
+        )
+        .unwrap();
+    test.sources.skip_locked(id, &[key("l1")]).unwrap();
+    let after_locked_skip = test.source(id);
+    assert_eq!(after_locked_skip.locked_items.len(), 1);
+    assert_eq!(after_locked_skip.locked_items[0].video.video_id, "l2");
+    assert_eq!(after_locked_skip.locked_items[0].picked, Some(true));
+    let skipped_l1 = after_locked_skip
+        .skipped_items
+        .iter()
+        .find(|item| item.video.video_id == "l1")
+        .unwrap();
+    assert_eq!(skipped_l1.picked, None);
+}
+
+#[test]
+fn check_preserves_existing_picked_and_discarded_overrides() {
+    let test = Test::new();
+    let id = test.add_new(&["old1"]);
+    test.sources
+        .store
+        .insert_items(
+            id,
+            &[
+                StoredItem {
+                    video: video("kept_selected"),
+                    approximate_date: None,
+                    state: ItemState::New,
+                    first_seen_at: 1,
+                    position: -3,
+                    picked: None,
+                },
+                StoredItem {
+                    video: video("kept_discarded"),
+                    approximate_date: None,
+                    state: ItemState::New,
+                    first_seen_at: 1,
+                    position: -2,
+                    picked: None,
+                },
+                StoredItem {
+                    video: locked_video("unlocks", 500),
+                    approximate_date: None,
+                    state: ItemState::Locked,
+                    first_seen_at: 1,
+                    position: -1,
+                    picked: None,
+                },
+            ],
+            "Someone",
+            None,
+        )
+        .unwrap();
+
+    test.sources
+        .set_picked(
+            WatchedPickerBucket::New,
+            &[
+                WatchedTickChange {
+                    key: key("kept_selected"),
+                    picked: Some(true),
+                },
+                WatchedTickChange {
+                    key: key("kept_discarded"),
+                    picked: Some(false),
+                },
+            ],
+        )
+        .unwrap();
+    test.sources
+        .set_picked(
+            WatchedPickerBucket::Locked,
+            &[WatchedTickChange {
+                key: key("unlocks"),
+                picked: Some(true),
+            }],
+        )
+        .unwrap();
+
+    // Check finds "brand_new" AND sees "unlocks" now unlocked while "kept_selected" / "kept_discarded" stay New.
+    test.reader.lists(&[
+        "brand_new",
+        "unlocks",
+        "kept_selected",
+        "kept_discarded",
+        "old1",
+    ]);
+    test.reader.set_locked(&[]);
+    test.check(id);
+
+    let after = test.source(id);
+    let pick_of = |video_id: &str| {
+        after
+            .new_items
+            .iter()
+            .find(|item| item.video.video_id == video_id)
+            .expect("item should be in new_items")
+            .picked
+    };
+    assert_eq!(pick_of("kept_selected"), Some(true));
+    assert_eq!(pick_of("kept_discarded"), Some(false));
+    assert_eq!(pick_of("brand_new"), None);
+    // Previously locked item transitioned state -> New and cleared its Locked override.
+    assert_eq!(pick_of("unlocks"), None);
+}

@@ -21,4 +21,8 @@ lastDownload: PastDownload | null,
 /**
  * It's in the download queue and not done yet.
  */
-inQueue: boolean, };
+inQueue: boolean, 
+/**
+ * Manual picker tick override persisted in SQLite (`None` = follow default, `Some(true)` = Selected, `Some(false)` = Discarded).
+ */
+picked: boolean | null, };

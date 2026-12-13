@@ -646,6 +646,7 @@ pub fn run() {
             watched::skip_new_watched_items,
             watched::skip_locked_watched_items,
             watched::skip_locked_all_watched_items,
+            watched::save_watched_ticks,
             pending::links_in_text,
             pending::links_in_copy,
             pending::check_link_file,

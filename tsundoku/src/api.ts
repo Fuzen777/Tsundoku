@@ -62,8 +62,10 @@ import type { ItemKey } from "./bindings/ItemKey"
 import type { NewWatchedSource } from "./bindings/NewWatchedSource"
 import type { NewItemsStart } from "./bindings/NewItemsStart"
 import type { PictureCrop } from "./bindings/PictureCrop"
+import type { WatchedPickerBucket } from "./bindings/WatchedPickerBucket"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import type { WatchedSettings } from "./bindings/WatchedSettings"
+import type { WatchedTickChange } from "./bindings/WatchedTickChange"
 import type { Preset } from "./bindings/Preset"
 import type { PresetsOverview } from "./bindings/PresetsOverview"
 import type { QueueItem } from "./bindings/QueueItem"
@@ -1613,6 +1615,12 @@ export function downloadLockedWatchedItems(items: ItemKey[]): Promise<number> {
 export async function skipLockedAllWatchedItems(items: ItemKey[]): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("skip_locked_all_watched_items", { items })
+}
+
+/** Saves manual picker ticks (`picked`) for items in `bucket`, syncing matching items across watched sources. */
+export async function saveWatchedTicks(bucket: WatchedPickerBucket, changes: WatchedTickChange[]): Promise<void> {
+  if (!isTauri() || changes.length === 0) return
+  await invoke("save_watched_ticks", { bucket, changes })
 }
 
 export function onWatchedChanged(handler: (sources: WatchedSource[]) => void): Promise<UnlistenFn> {

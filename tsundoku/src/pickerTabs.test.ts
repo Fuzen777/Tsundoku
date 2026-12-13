@@ -56,6 +56,7 @@ function watchedItem(
     firstSeenAt: 0,
     lastDownload: downloaded,
     inQueue: options.inQueue ?? false,
+    picked: null,
   }
 }
 

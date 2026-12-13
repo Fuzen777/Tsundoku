@@ -12,8 +12,8 @@ use tsundoku_core::rules::RuleUnpacking;
 use tsundoku_core::settings::{SettingsStore, WatchedSettings};
 use tsundoku_core::watched::picture::{self, PictureCrop};
 use tsundoku_core::watched::{
-    ItemKey, NewItemsStart, NewWatchedSource, WatchedError, WatchedListener, WatchedSource,
-    WatchedSources,
+    ItemKey, NewItemsStart, NewWatchedSource, WatchedError, WatchedListener, WatchedPickerBucket,
+    WatchedSource, WatchedSources, WatchedTickChange,
 };
 
 /// Sent with every watched source when they change.
@@ -246,4 +246,14 @@ pub fn skip_locked_all_watched_items(
     items: Vec<ItemKey>,
 ) -> Result<(), WatchedError> {
     watched.skip_locked_all(&items)
+}
+
+/// Saves manual picker ticks (`picked`) for items in `bucket`, syncing matching items across watched sources.
+#[tauri::command]
+pub fn save_watched_ticks(
+    watched: Watched<'_>,
+    bucket: WatchedPickerBucket,
+    changes: Vec<WatchedTickChange>,
+) -> Result<(), WatchedError> {
+    watched.set_picked(bucket, &changes)
 }

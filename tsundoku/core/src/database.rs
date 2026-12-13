@@ -357,6 +357,9 @@ const MIGRATIONS: &[&str] = &[
     );",
     // 41: paused duplicate row for a browser download that matched Downloaded Before (`PastDownload` JSON).
     "ALTER TABLE queue_items ADD COLUMN previous_download TEXT;",
+    // 42: manual picker tick override on watched_items (`watched::WatchedItem::picked`, TSUN-030): NULL follows the
+    // source/Settings default (or unticked for locked/skipped), 1 = Selected, 0 = Discarded.
+    "ALTER TABLE watched_items ADD COLUMN picked INTEGER;",
 ];
 
 pub struct Database {

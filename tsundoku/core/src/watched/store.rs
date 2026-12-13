@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::picture::SourcePicture;
-use super::{ItemKey, NewItemsStart, WatchedError};
+use super::{ItemKey, NewItemsStart, WatchedError, WatchedTickChange};
 use crate::database::Database;
 use crate::listing::ListingKind;
 use crate::metadata::{PreviewError, VideoInfo};
@@ -89,6 +89,8 @@ pub(super) struct StoredItem {
     /// Its place among the items a check or the adding found at once: 0 for the first listed. Saved below every item
     /// the source has, so the latest find comes first.
     pub position: i64,
+    /// Manual picker tick override (`NULL` = follow default, `Some(true)` = Selected, `Some(false)` = Discarded).
+    pub picked: Option<bool>,
 }
 
 pub(super) struct WatchedStore {
@@ -160,7 +162,7 @@ impl WatchedStore {
         let connection = self.database.lock();
         let mut statement = connection
             .prepare(
-                "SELECT video, approximate_date, state, first_seen_at, position FROM watched_items
+                "SELECT video, approximate_date, state, first_seen_at, position, picked FROM watched_items
                 WHERE source = ?1 ORDER BY position",
             )
             .map_err(storage_error)?;
@@ -172,12 +174,13 @@ impl WatchedStore {
                     row.get::<_, String>(2)?,
                     row.get::<_, i64>(3)?,
                     row.get::<_, i64>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
                 ))
             })
             .map_err(storage_error)?;
         let mut items = Vec::new();
         for row in rows {
-            let (video, approximate_date, state, first_seen_at, position) =
+            let (video, approximate_date, state, first_seen_at, position, picked) =
                 row.map_err(storage_error)?;
             // An item whose video can't be read back (from a newer version) is left out.
             let Some(video) = from_json::<VideoInfo>(&video) else {
@@ -189,6 +192,7 @@ impl WatchedStore {
                 state: ItemState::from_name(&state),
                 first_seen_at,
                 position,
+                picked: picked.map(|value| value != 0),
             });
         }
         Ok(items)
@@ -390,7 +394,7 @@ impl WatchedStore {
                 transaction
                     .execute(
                         "UPDATE watched_items
-                        SET video = ?4, approximate_date = COALESCE(?5, approximate_date), state = ?6
+                        SET video = ?4, approximate_date = COALESCE(?5, approximate_date), state = ?6, picked = NULL
                         WHERE source = ?1 AND site = ?2 AND item_id = ?3",
                         params![
                             source,
@@ -433,8 +437,36 @@ impl WatchedStore {
         for key in keys {
             transaction
                 .execute(
-                    "UPDATE watched_items SET state = ?4 WHERE source = ?1 AND site = ?2 AND item_id = ?3",
+                    "UPDATE watched_items SET state = ?4, picked = NULL WHERE source = ?1 AND site = ?2 AND item_id = ?3",
                     params![source, key.site, key.video_id, state.name()],
+                )
+                .map_err(storage_error)?;
+        }
+        transaction.commit().map_err(storage_error)
+    }
+
+    /// Saves manual picker tick overrides for items in `state`, syncing matching `(site, item_id)` rows across all
+    /// sources holding that item in the same state bucket.
+    pub fn set_picked(
+        &self,
+        state: ItemState,
+        changes: &[WatchedTickChange],
+    ) -> Result<(), WatchedError> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let mut connection = self.database.lock();
+        let transaction = connection.transaction().map_err(storage_error)?;
+        for change in changes {
+            transaction
+                .execute(
+                    "UPDATE watched_items SET picked = ?4 WHERE state = ?1 AND site = ?2 AND item_id = ?3",
+                    params![
+                        state.name(),
+                        change.key.site,
+                        change.key.video_id,
+                        change.picked.map(i64::from),
+                    ],
                 )
                 .map_err(storage_error)?;
         }

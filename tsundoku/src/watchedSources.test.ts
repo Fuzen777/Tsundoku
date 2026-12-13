@@ -37,6 +37,7 @@ function item(id: string, dates: { uploadDate?: string; approximateDate?: string
     firstSeenAt: dates.firstSeenAt ?? 0,
     lastDownload: null,
     inQueue: false,
+    picked: null,
   }
 }
 
