@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { PendingLink } from "./bindings/PendingLink"
 import type { PendingState } from "./bindings/PendingState"
 import type { VideoPreview } from "./bindings/VideoPreview"
-import { pendingBatches, startsWithAll } from "./pendingLinks"
+import { opensPickerOnDoubleClick, pendingBatches, startsWithAll } from "./pendingLinks"
 
 function link(id: number, state: PendingState, fields: Partial<PendingLink> = {}): PendingLink {
   return { id, state, preview: null, startWhenRead: false, link: `https://example.com/${id}`, ...fields } as PendingLink
@@ -69,5 +69,17 @@ describe("pendingBatches", () => {
 
   it("offers nothing for an empty group", () => {
     expect(pendingBatches([])).toEqual([])
+  })
+})
+
+describe("opensPickerOnDoubleClick", () => {
+  it("opens the picker on double-click only for Needs Attention links", () => {
+    expect(opensPickerOnDoubleClick(link(1, "needsPicking"))).toBe(true)
+    expect(opensPickerOnDoubleClick(link(2, "ready", { preview: read(false) }))).toBe(false)
+    expect(opensPickerOnDoubleClick(link(3, "waiting"))).toBe(false)
+    expect(opensPickerOnDoubleClick(link(4, "reading"))).toBe(false)
+    expect(opensPickerOnDoubleClick(link(5, "failed"))).toBe(false)
+    expect(opensPickerOnDoubleClick(link(6, "needsPassword"))).toBe(false)
+    expect(opensPickerOnDoubleClick(link(7, "ready", { preview: read(false, true) }))).toBe(false)
   })
 })

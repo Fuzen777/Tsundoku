@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.116 · 2026-12-13
+
+### Added
+
+- **Double-Click Needs Attention to Open Picker (TSUN-045)**: double-clicking a channel, playlist, or account entry under **Pending → Needs Attention** in **List**, **Masonry**, or **Gallery** now opens its listing picker (leaving checkboxes, buttons, and non-Needs-Attention entries unaffected).
+
 ## 0.2.115 · 2026-12-13
 
 ### Changed

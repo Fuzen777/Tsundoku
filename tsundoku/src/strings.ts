@@ -1017,6 +1017,7 @@ export const strings = {
       other: "This link lists several items. Pick which to download.",
     },
     pick: "Pick What to Download",
+    pickHint: "Double-click to pick what to download.",
     inQueue: "Already in Downloads.",
     overwriteTitle: "Download Again?",
     overwriteMessage: (count: number) =>

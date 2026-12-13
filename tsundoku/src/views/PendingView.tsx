@@ -102,6 +102,7 @@ import { useAppActions } from "../navigation"
 import {
   checkingCounts,
   nothingPickedIn,
+  opensPickerOnDoubleClick,
   pendingBatches,
   shownPendingLinks,
   startsFromTile,
@@ -123,6 +124,7 @@ import {
   useSaveAddingOptions,
   type DestinationRequest,
 } from "../queries"
+import { onAControl } from "../queueItems"
 import { useDeleteKey } from "../shortcuts"
 import { strings } from "../strings"
 import { useShownRow, type ShownRow, type TileRows } from "../tileRows"
@@ -637,8 +639,21 @@ function PendingRow({
     { label: strings.pending.remove, icon: Trash2, danger: true, onSelect: () => act(() => removeLinks([link.id])) },
   ]
 
+  const opensPicker = opensPickerOnDoubleClick(link)
+
   return (
-    <Card className="flex items-start gap-3 p-3" onContextMenu={menu.onContextMenu} onKeyDown={menu.openFromKey}>
+    <Card
+      className="flex items-start gap-3 p-3"
+      onContextMenu={menu.onContextMenu}
+      onKeyDown={menu.openFromKey}
+      onDoubleClick={(event) => {
+        if (opensPicker && !onAControl(event.target)) pickFromPending(link.id, link.link)
+      }}
+      // Its double-click opens the picker rather than selecting a word of its title.
+      onMouseDown={(event) => {
+        if (opensPicker && event.detail > 1 && !onAControl(event.target)) event.preventDefault()
+      }}
+    >
       <input
         type="checkbox"
         className="mt-1 size-4 shrink-0 accent-accent"
@@ -982,9 +997,18 @@ function PendingTile({
           pickSummary(video) ?? formatContents(video),
         ])
       : joinDetails([link.creator?.name, hostOf(link.link)])
+  const opensPicker = opensPickerOnDoubleClick(link)
   const statusText = shownStatus === "reading" ? strings.pending.reading : strings.pending.groups[status]
   // Its whole link while not read, the picture showing it shortened.
-  const hint = [listed || video ? title : link.link, details, statusText, strings.tiles.hint].filter(Boolean).join("\n")
+  const hint = [
+    listed || video ? title : link.link,
+    details,
+    statusText,
+    opensPicker && strings.pending.pickHint,
+    strings.tiles.hint,
+  ]
+    .filter(Boolean)
+    .join("\n")
   const act = (action: () => Promise<void>) => {
     onError(null)
     action().catch((error: unknown) => onError(describeDownloadError(error)))
@@ -1057,6 +1081,7 @@ function PendingTile({
       menuLabel={strings.tiles.menu(title)}
       menuItems={menuItems}
       onToggle={place.shown ? onHide : () => onShow(null)}
+      onOpen={opensPicker ? () => pickFromPending(link.id, link.link) : undefined}
     />
   )
 }

@@ -49,6 +49,11 @@ export function startsFromTile(link: PendingLink): boolean {
   )
 }
 
+/** Whether double-clicking a pending link opens its listing picker (Needs Attention). */
+export function opensPickerOnDoubleClick(link: PendingLink): boolean {
+  return link.state === "needsPicking"
+}
+
 /** Whether Start All takes the link: not one that couldn't be read, needs a password or picking, is in the queue, or
  * was downloaded before. */
 export function startsWithAll(link: PendingLink): boolean {
