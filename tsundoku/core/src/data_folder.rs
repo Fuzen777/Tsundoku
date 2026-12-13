@@ -181,6 +181,11 @@ impl DataPaths {
         self.accounts_folder().join("browser")
     }
 
+    /// The bundled PNG written here so Windows toast notifications and Action Center entries show Tsundoku's icon.
+    pub fn notification_icon_file(&self) -> PathBuf {
+        self.root.join("notification-icon.png")
+    }
+
     /// What the data folder holds for the history, by part, as it is on the disk now.
     pub fn history_data(&self) -> HistoryData {
         let database = self.database_file();

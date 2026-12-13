@@ -12,6 +12,7 @@ mod downloads;
 mod file_types;
 mod history;
 mod libtorrent_release;
+mod notifications;
 mod pause;
 mod pending;
 mod pixiv_messages;
@@ -153,6 +154,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         .ok_or("Windows has no local app data folder")?;
     let paths = DataPaths::new(root.clone());
     fs::create_dir_all(paths.root())?;
+    notifications::register(&app.config().identifier, &paths.notification_icon_file());
     app.manage(DataFolder { path: root });
     // Pixiv's sign-in (Settings → Sign-Ins), which gallery-dl's runs read.
     accounts::open(&paths);
@@ -381,17 +383,18 @@ fn make_portable_if_marked(context: &mut tauri::Context) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // The uninstaller's last word: what this exe registered for magnet links and .torrent files goes, and nothing
-    // starts.
+    let mut context = tauri::generate_context!();
+    // The uninstaller's last word: what this exe registered for magnet links, .torrent files and notifications goes,
+    // and nothing starts.
     if std::env::args().nth(1).as_deref() == Some(handlers::REMOVE_HANDLERS_ARG) {
         if let Ok(exe) = std::env::current_exe() {
             for handler in Handler::ALL {
                 let _ = handlers::unregister(&WindowsAssociations, handler, &exe);
             }
         }
+        notifications::unregister_installed(&context.config().identifier);
         return;
     }
-    let mut context = tauri::generate_context!();
     // Started by a browser as its helper: only passes messages between it and the running app, before anything of
     // Tauri, the window or the single-instance lock.
     #[cfg(windows)]
@@ -401,6 +404,7 @@ pub fn run() {
     // A failed start says why before the app closes, rather than closing without a word.
     start_failure::watch();
     make_portable_if_marked(&mut context);
+    notifications::set_process_aumid(&context.config().identifier);
     tauri::Builder::default()
         // First, as the plugin requires: a second launch focuses the running window instead of opening another copy,
         // so two copies never share the data folder. A launch for a page a browser sent hands it to the deep link

@@ -62,6 +62,7 @@ const pickedDownloads = path.join(runFolder, 'picked')
 const profile = path.join(runFolder, 'profile')
 const host = 'io.github.fuzen777.tsundoku.browsertest'
 const registryKey = `HKCU\\Software\\Mozilla\\NativeMessagingHosts\\${host}`
+const aumidRegistryKey = `HKCU\\Software\\Classes\\AppUserModelId\\${host}`
 const results = []
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -572,6 +573,7 @@ async function main() {
     stopApp()
     if (previousRegistry !== null) writeRegistryDefault(registryKey, previousRegistry)
     else deleteRegistryKey(registryKey)
+    deleteRegistryKey(aumidRegistryKey)
     if (!keepFiles) {
       try {
         fs.rmSync(workRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 })
@@ -591,6 +593,7 @@ async function main() {
   try {
   stopApp()
   deleteRegistryKey(registryKey)
+  deleteRegistryKey(aumidRegistryKey)
 
   fs.mkdirSync(browserDownloads, { recursive: true })
   fs.mkdirSync(pickedDownloads, { recursive: true })
@@ -1268,5 +1271,6 @@ main().catch((error) => {
   killPidTree(spawnedZenPid)
   stopApp()
   deleteRegistryKey(registryKey)
+  deleteRegistryKey(aumidRegistryKey)
   process.exitCode = 2
 })

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.120 · 2026-12-13
+
+### Fixed
+
+- **Windows Notification Icon & AUMID Registration (TSUN-038)**: fixed Windows toast notifications and Action Center entries showing a broken image placeholder by extracting the bundled `128x128` app icon to `notification-icon.png` in the data folder, registering `HKCU\Software\Classes\AppUserModelId\<identifier>` (`DisplayName`, `IconUri`, `IconBackgroundColor`), calling `SetCurrentProcessExplicitAppUserModelID` at startup, repairing any stale Start Menu `Tsundoku.lnk` sharing that AUMID when its target executable no longer exists, and cleaning up installed AUMID entries on NSIS uninstall.
+
 ## 0.2.119 · 2026-12-13
 
 ### Changed

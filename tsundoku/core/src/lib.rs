@@ -36,6 +36,7 @@ mod local_time;
 pub mod metadata;
 pub mod mirrors;
 pub mod name_parts;
+pub mod notifications;
 pub mod passwords;
 pub mod patreon;
 pub mod pause;
