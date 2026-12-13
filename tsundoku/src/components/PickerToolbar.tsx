@@ -65,8 +65,8 @@ interface PickerToolbarProps {
   trailing?: ReactNode
 }
 
-/** Shared toolbar for listing pickers (Pending and Watched): Select All, count, Undo, type filter, tabs,
- * Hide Downloaded, view controls, and optional trailing button. */
+/** Shared toolbar for listing pickers (Pending and Watched): Select All, count, Undo, type filter,
+ * Hide Downloaded, tabs, view controls, and optional trailing button. */
 export function PickerToolbar({
   selectAll,
   count,
@@ -112,7 +112,6 @@ export function PickerToolbar({
           onChange={typeFilter.onChange}
           disabled={typeFilter.disabled}
         />
-        {tabs}
         {hideDownloaded && (
           <ToggleButton
             label={strings.picker.hideDownloaded}
@@ -122,6 +121,7 @@ export function PickerToolbar({
             onChange={hideDownloaded.onChange}
           />
         )}
+        {tabs}
         <PickerViewControls layout={layout} onChange={onLayoutChange} />
         {trailing}
       </div>

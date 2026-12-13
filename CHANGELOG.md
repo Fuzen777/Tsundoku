@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.115 · 2026-12-13
+
+### Changed
+
+- **Picker Toolbar Hide Downloaded Position (TSUN-036)**: moved **Hide Downloaded** to the left of the picker tabs (`Selected` / `Unreviewed` / `Discarded` / `Requires Subscription`) in Pending's listing picker and Watched's pickers so the tabs stay anchored when **Hide Downloaded** isn't shown.
+
 ## 0.2.114 · 2026-12-13
 
 ### Added
