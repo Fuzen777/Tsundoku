@@ -1,7 +1,7 @@
 //! Links waiting to be started: pasted or dropped several at once, or copied in another app while the clipboard
-//! watcher is on (`watcher`), read one at a time in the background so each shows what it is, then started into the
-//! download queue one by one or all at once. Kept in `tsundoku.db` (`pending_links`), so they come back after a
-//! restart.
+//! watcher is on (`watcher`), read concurrently across sites in the background (one at a time per site, up to
+//! `Downloads at Once`) so each shows what it is, then started into the download queue one by one or all at once. Kept
+//! in `tsundoku.db` (`pending_links`), so they come back after a restart.
 //!
 //! A copied link is held to a stricter standard than one added by hand, since nobody chose it for Tsundoku: yt-dlp
 //! reads only sites it knows, and a link nothing can download, or that's downloaded or in the queue already, leaves
@@ -302,11 +302,17 @@ enum StartWhenRead {
     IfRightAway,
 }
 
+/// One link currently being read: its canonical site key (`site_key`) and cancel token.
+struct ActiveRead {
+    site: String,
+    cancel: CancelToken,
+}
+
 #[derive(Default)]
 struct Contents {
     entries: Vec<Entry>,
-    /// The link being read, and what stops it.
-    reading: Option<(i64, CancelToken)>,
+    /// The links currently being read concurrently, keyed by entry ID.
+    reading: HashMap<i64, ActiveRead>,
     /// When the next link on each site that limits how fast it's read (Instagram, and X, Pixiv or Tumblr with a pause
     /// set) may be read.
     paced_until: HashMap<PacedSite, Instant>,
@@ -330,7 +336,7 @@ pub struct PendingLinks {
 }
 
 impl PendingLinks {
-    /// Loads the saved links and starts reading those not read yet, one at a time. A link that was being read when
+    /// Loads the saved links and starts reading those not read yet across sites. A link that was being read when
     /// the app closed is read again.
     pub fn open(services: PendingServices) -> Result<Arc<Self>, DownloadError> {
         let store = PendingStore::new(Arc::clone(&services.database));
@@ -648,16 +654,21 @@ impl PendingLinks {
         Ok(outcome)
     }
 
-    /// Removes links, stopping the one being read if it's among them, and keeps them until the next removal so Undo
+    /// Wakes the pending-links reader so updated concurrency settings take effect at once.
+    pub fn wake_reader(&self) {
+        self.wake.notify_all();
+    }
+
+    /// Removes links, stopping any among them currently being read, and keeps them until the next removal so Undo
     /// can put them back (`restore_removed`). How many were removed.
     pub fn remove(&self, ids: &[i64]) -> Result<usize, DownloadError> {
         let count;
         {
             let mut state = lock(&self.state);
-            if let Some((id, cancel)) = &state.reading
-                && ids.contains(id)
-            {
-                cancel.cancel();
+            for id in ids {
+                if let Some(active) = state.reading.get(id) {
+                    active.cancel.cancel();
+                }
             }
             for id in ids {
                 self.store.delete(*id)?;
@@ -1227,37 +1238,62 @@ impl PendingLinks {
         }
     }
 
-    /// The first link to read: the oldest waiting one, skipping those on a paced site while its pause runs. It's
-    /// marked as being read.
-    fn next_to_read(&self) -> Option<Turn> {
-        let mut state = lock(&self.state);
-        let index = readable(&state, Instant::now(), |link| self.site_waits(link))?;
-        let entry = &mut state.entries[index];
-        entry.state = PendingState::Reading;
-        let typed = entry.password.is_some();
-        let password = entry
-            .password
-            .clone()
-            .or_else(|| self.history.password_for_link(&entry.link).ok().flatten());
-        let turn = Turn {
-            id: entry.id,
-            link: entry.link.clone(),
-            origin: entry.origin,
-            password,
-            typed,
-            cancel: CancelToken::new(),
-        };
-        state.reading = Some((turn.id, turn.cancel.clone()));
-        drop(state);
-        self.notify();
-        Some(turn)
+    fn max_concurrent_reads(&self) -> usize {
+        self.settings
+            .get()
+            .downloads
+            .most_at_once()
+            .clamp(1, crate::downloads::MAX_AT_ONCE as usize)
     }
 
-    /// Waits until there may be a link to read: one is added, a paced site's pause ends, or a second goes by.
+    /// Picks up to `max_concurrent_reads` links from distinct idle sites to read concurrently, skipping paced sites
+    /// whose pause is still running and sites holding back after "too many requests". Marks them `Reading` together.
+    fn next_batch_to_read(&self) -> Vec<Turn> {
+        let limit = self.max_concurrent_reads();
+        let now = Instant::now();
+        let mut turns = Vec::new();
+        {
+            let mut state = lock(&self.state);
+            while state.reading.len() < limit {
+                let Some(index) = readable(&state, now, |link| self.site_waits(link)) else {
+                    break;
+                };
+                let entry = &mut state.entries[index];
+                entry.state = PendingState::Reading;
+                let typed = entry.password.is_some();
+                let password = entry
+                    .password
+                    .clone()
+                    .or_else(|| self.history.password_for_link(&entry.link).ok().flatten());
+                let cancel = CancelToken::new();
+                let site = site_key(&entry.link);
+                let turn = Turn {
+                    id: entry.id,
+                    link: entry.link.clone(),
+                    origin: entry.origin,
+                    password,
+                    typed,
+                    cancel: cancel.clone(),
+                };
+                state.reading.insert(turn.id, ActiveRead { site, cancel });
+                turns.push(turn);
+            }
+        }
+        if !turns.is_empty() {
+            self.notify();
+        }
+        turns
+    }
+
+    /// Waits until a read slot is free for an eligible link: one is added, a read finishes, a paced site's pause
+    /// ends, or a second goes by.
     fn wait_for_work(&self) {
+        let limit = self.max_concurrent_reads();
         let state = lock(&self.state);
         let now = Instant::now();
-        if readable(&state, now, |link| self.site_waits(link)).is_some() {
+        if state.reading.len() < limit
+            && readable(&state, now, |link| self.site_waits(link)).is_some()
+        {
             return;
         }
         let wait = state
@@ -1282,6 +1318,24 @@ impl PendingLinks {
     /// tried with the ones Tsundoku knows before it asks (`passwords::read_trying`); one that opens it is kept for
     /// its site's next links while Save Past Passwords is on.
     fn read(&self, turn: &Turn) {
+        struct FinishRead<'a> {
+            links: &'a PendingLinks,
+            id: i64,
+        }
+        impl Drop for FinishRead<'_> {
+            fn drop(&mut self) {
+                {
+                    let mut state = lock(&self.links.state);
+                    state.reading.remove(&self.id);
+                }
+                self.links.wake.notify_all();
+            }
+        }
+        let _finish = FinishRead {
+            links: self,
+            id: turn.id,
+        };
+
         debug_log::write(
             Area::Pending,
             format_args!(
@@ -1353,7 +1407,7 @@ impl PendingLinks {
         let mut announce_to_pick = None;
         {
             let mut state = lock(&self.state);
-            state.reading = None;
+            state.reading.remove(&turn.id);
             if let (Some(site), Some(pause)) = (
                 sites::paced_site(&turn.link),
                 settings.downloads.pause_for(&turn.link),
@@ -1636,12 +1690,21 @@ impl PendingLinks {
     }
 }
 
-/// Reads waiting links one at a time while the pending links exist.
+/// Schedules waiting links across distinct idle sites while the pending links exist.
 fn read_links(links: &Weak<PendingLinks>) {
     while let Some(links) = links.upgrade() {
-        match links.next_to_read() {
-            Some(turn) => links.read(&turn),
-            None => links.wait_for_work(),
+        let turns = links.next_batch_to_read();
+        if turns.is_empty() {
+            links.wait_for_work();
+            continue;
+        }
+        for turn in turns {
+            let worker = Arc::downgrade(&links);
+            thread::spawn(move || {
+                if let Some(links) = worker.upgrade() {
+                    links.read(&turn);
+                }
+            });
         }
     }
 }
@@ -1693,16 +1756,31 @@ fn nothing_to_download(error: &PreviewError, link: &str) -> bool {
     }
 }
 
+/// Canonical concurrency bucket for `link` (`sites::site_of`'s key, or empty string if hostless).
+fn site_key(link: &str) -> String {
+    sites::site_of(link)
+        .map(|site| site.key)
+        .unwrap_or_default()
+}
+
 /// Where the next link to read is: one the person just typed a password for, else the oldest waiting one, leaving
-/// paced sites for later while their pause runs, and sites that asked to slow down while they wait (`site_waits`).
+/// sites already reading, paced sites while their pause runs, and sites that asked to slow down (`site_waits`).
 fn readable(state: &Contents, now: Instant, site_waits: impl Fn(&str) -> bool) -> Option<usize> {
+    let busy_sites: HashSet<&str> = state
+        .reading
+        .values()
+        .map(|active| active.site.as_str())
+        .collect();
     let paced_ready = |link: &str| {
         sites::paced_site(link)
             .and_then(|site| state.paced_until.get(&site))
             .is_none_or(|until| *until <= now)
     };
     let ready = |entry: &Entry| {
-        entry.state == PendingState::Waiting && paced_ready(&entry.link) && !site_waits(&entry.link)
+        entry.state == PendingState::Waiting
+            && !busy_sites.contains(site_key(&entry.link).as_str())
+            && paced_ready(&entry.link)
+            && !site_waits(&entry.link)
     };
     state
         .entries

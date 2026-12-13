@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.124 · 2026-12-13
+
+### Fixed
+
+- **Concurrent Pending Link Reads Across Sites (TSUN-013)**: updated **Pending**'s background reader to read links from different sites concurrently (one active read per canonical site, up to **Settings → Downloads → Downloads at Once** and capped at 10 when Unlimited), while continuing to enforce per-site pacing pauses, 429 cooldown waits, Pixiv warning holds, single-item cancellation on removal, and cross-site video deduplication.
+
 ## 0.2.123 · 2026-12-13
 
 ### Added

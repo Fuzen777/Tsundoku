@@ -1106,7 +1106,11 @@ fn a_paced_sites_links_wait_while_others_are_read() {
     for link in [first_post, second_post, FIRST] {
         test.wait_until_read(link);
     }
-    assert_eq!(test.reader.reads(), [first_post, FIRST, second_post]);
+    let reads = test.reader.reads();
+    assert_eq!(reads.len(), 3);
+    assert!(reads[..2].contains(&first_post.to_owned()));
+    assert!(reads[..2].contains(&FIRST.to_owned()));
+    assert_eq!(reads[2], second_post);
     let gap = test.reader.read_at(second_post) - test.reader.read_at(first_post);
     assert!(gap >= Duration::from_secs(1), "waited {gap:?}");
 }
@@ -1124,6 +1128,10 @@ fn a_site_that_asks_to_slow_down_is_read_again_once_its_wait_ends() {
     );
     test.add(&[busy, next, FIRST]);
     test.wait_until_read(FIRST);
+    wait_until("busy waits for its site", || {
+        test.link(busy)
+            .is_some_and(|link| link.state == PendingState::Waiting && link.hold.is_some())
+    });
     let pending = test.link(busy).unwrap();
     assert_eq!(pending.state, PendingState::Waiting, "it didn't fail");
     assert_eq!(pending.error, None);
@@ -1135,11 +1143,10 @@ fn a_site_that_asks_to_slow_down_is_read_again_once_its_wait_ends() {
         test.link(next).unwrap().hold.is_some(),
         "the site's other links wait too"
     );
-    assert_eq!(
-        test.reader.reads(),
-        [busy, FIRST],
-        "other sites' links are read meanwhile"
-    );
+    let reads = test.reader.reads();
+    assert_eq!(reads.len(), 2, "other sites' links are read meanwhile");
+    assert!(reads.contains(&busy.to_owned()));
+    assert!(reads.contains(&FIRST.to_owned()));
     assert!(test.link(FIRST).unwrap().hold.is_none());
     assert!(
         test.queue.site_wait(next).is_some(),
@@ -1952,14 +1959,10 @@ fn a_channel_playlist_or_account_waits_to_be_picked_from_whatever_its_origin() {
         test.queue.items().is_empty(),
         "Download Right Away starts none"
     );
-    assert_eq!(
-        *lock(&test.listener.to_pick),
-        [
-            (CHANNEL.to_owned(), Some(ListingKind::Channel)),
-            (ALBUM.to_owned(), None)
-        ],
-        "only copied links are announced"
-    );
+    let to_pick = lock(&test.listener.to_pick).clone();
+    assert_eq!(to_pick.len(), 2, "only copied links are announced");
+    assert!(to_pick.contains(&(CHANNEL.to_owned(), Some(ListingKind::Channel))));
+    assert!(to_pick.contains(&(ALBUM.to_owned(), None)));
     assert!(lock(&test.listener.copied).is_empty());
 
     let ids: Vec<i64> = test.links.list().iter().map(|link| link.id).collect();
@@ -2562,4 +2565,183 @@ fn test_video(site: &str, id: &str) -> VideoInfo {
         trackers: Vec::new(),
         direct: None,
     }
+}
+
+#[test]
+fn links_from_different_sites_are_read_concurrently() {
+    let test = Test::new();
+    let yt = FIRST;
+    let ig = "https://www.instagram.com/p/One/";
+    test.reader.hold(yt);
+    test.reader.hold(ig);
+
+    test.add(&[yt, ig]);
+    wait_until("both different-site links enter Reading together", || {
+        test.state(yt) == Some(PendingState::Reading)
+            && test.state(ig) == Some(PendingState::Reading)
+    });
+
+    test.reader.release(yt);
+    test.reader.release(ig);
+    test.wait_until_read(yt);
+    test.wait_until_read(ig);
+    assert_eq!(test.state(yt), Some(PendingState::Ready));
+    assert_eq!(test.state(ig), Some(PendingState::Ready));
+}
+
+#[test]
+fn links_from_the_same_site_read_one_at_a_time() {
+    let test = Test::new();
+    test.settings
+        .update(|settings| settings.downloads.at_once = 4)
+        .unwrap();
+    let yt_short = "https://youtu.be/second";
+    let ig1 = "https://www.instagram.com/p/One/";
+    let ig2 = "https://www.instagram.com/p/Two/";
+    test.reader.hold(FIRST);
+    test.reader.hold(ig1);
+
+    test.add(&[FIRST, yt_short, ig1, ig2]);
+    wait_until("first link of each site reads while second waits", || {
+        test.state(FIRST) == Some(PendingState::Reading)
+            && test.state(ig1) == Some(PendingState::Reading)
+    });
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(test.state(yt_short), Some(PendingState::Waiting));
+    assert_eq!(test.state(ig2), Some(PendingState::Waiting));
+
+    test.reader.release(FIRST);
+    test.reader.release(ig1);
+    for link in [FIRST, yt_short, ig1, ig2] {
+        test.wait_until_read(link);
+    }
+    assert_eq!(test.state(yt_short), Some(PendingState::Ready));
+    assert_eq!(test.state(ig2), Some(PendingState::Ready));
+}
+
+#[test]
+fn concurrent_reads_follow_downloads_at_once_and_cap_unlimited() {
+    let test = Test::new();
+    let links = [
+        "https://site1.example/v1",
+        "https://site2.example/v2",
+        "https://site3.example/v3",
+    ];
+    for link in links {
+        test.reader.hold(link);
+    }
+    test.add(&links);
+    wait_until("first two sites read with at_once = 2", || {
+        test.state(links[0]) == Some(PendingState::Reading)
+            && test.state(links[1]) == Some(PendingState::Reading)
+    });
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(test.state(links[2]), Some(PendingState::Waiting));
+
+    test.settings
+        .update(|settings| settings.downloads.at_once = 3)
+        .unwrap();
+    test.links.wake_reader();
+    wait_until("third site enters Reading after at_once increases", || {
+        test.state(links[2]) == Some(PendingState::Reading)
+    });
+    for link in links {
+        test.reader.release(link);
+        test.wait_until_read(link);
+    }
+
+    // With Unlimited (NO_LIMIT), concurrent reads still honor MAX_AT_ONCE so huge lists stay bounded.
+    test.settings
+        .update(|settings| settings.downloads.at_once = crate::settings::NO_LIMIT)
+        .unwrap();
+    let many: Vec<String> = (1..=12)
+        .map(|n| format!("https://domain{n}.example/d{n}"))
+        .collect();
+    let many_refs: Vec<&str> = many.iter().map(String::as_str).collect();
+    for link in &many_refs {
+        test.reader.hold(link);
+    }
+    test.add(&many_refs);
+    wait_until("MAX_AT_ONCE distinct sites start reading", || {
+        many_refs
+            .iter()
+            .filter(|link| test.state(link) == Some(PendingState::Reading))
+            .count()
+            == crate::downloads::MAX_AT_ONCE as usize
+    });
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        many_refs
+            .iter()
+            .filter(|link| test.state(link) == Some(PendingState::Waiting))
+            .count(),
+        12 - crate::downloads::MAX_AT_ONCE as usize
+    );
+
+    for link in &many_refs {
+        test.reader.release(link);
+        test.wait_until_read(link);
+    }
+}
+
+#[test]
+fn removing_one_concurrently_reading_link_cancels_only_it_and_frees_its_slot() {
+    let test = Test::new();
+    let yt = FIRST;
+    let ig = "https://www.instagram.com/p/One/";
+    let mega = "https://mega.nz/folder/Folder1";
+    test.reader.hold(yt);
+    test.reader.hold(ig);
+    test.reader.hold(mega);
+
+    test.add(&[yt, ig, mega]);
+    wait_until("first two sites read while third waits", || {
+        test.state(yt) == Some(PendingState::Reading)
+            && test.state(ig) == Some(PendingState::Reading)
+            && test.state(mega) == Some(PendingState::Waiting)
+    });
+
+    let yt_id = test.link(yt).unwrap().id;
+    test.links.remove(&[yt_id]).unwrap();
+    wait_until(
+        "third site fills freed slot while second stays reading",
+        || test.state(mega) == Some(PendingState::Reading),
+    );
+    assert!(test.link(yt).is_none());
+    assert_eq!(test.state(ig), Some(PendingState::Reading));
+
+    test.reader.release(ig);
+    test.reader.release(mega);
+    test.wait_until_read(ig);
+    test.wait_until_read(mega);
+    assert_eq!(test.state(ig), Some(PendingState::Ready));
+    assert_eq!(test.state(mega), Some(PendingState::Ready));
+}
+
+#[test]
+fn same_video_read_concurrently_from_different_sites_is_kept_once() {
+    let test = Test::new();
+    let short = "https://bit.ly/samevid";
+    test.reader.answer(short, Ok(fetched(video_at(FIRST))));
+    test.reader.hold(FIRST);
+    test.reader.hold(short);
+
+    test.add(&[FIRST, short]);
+    wait_until("both links read concurrently before finishing", || {
+        test.state(FIRST) == Some(PendingState::Reading)
+            && test.state(short) == Some(PendingState::Reading)
+    });
+
+    test.reader.release(FIRST);
+    test.reader.release(short);
+    wait_until("both readers finished", || {
+        test.reader.reads().len() == 2
+            && test
+                .links
+                .list()
+                .iter()
+                .all(|link| link.state == PendingState::Ready)
+            && test.links.list().len() == 1
+    });
+    assert_eq!(test.links.list().len(), 1);
 }

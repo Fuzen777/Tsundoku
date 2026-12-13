@@ -12,6 +12,7 @@ use tsundoku_core::downloads::{
 use tsundoku_core::history::HistoryError;
 use tsundoku_core::metadata::VideoInfo;
 use tsundoku_core::passwords::Password;
+use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::presets::{Preset, PresetError, PresetManager, PresetsOverview};
 use tsundoku_core::rules::suggestions::{self, RuleSuggestions};
 use tsundoku_core::rules::{
@@ -445,9 +446,12 @@ pub fn download_options(queue: Queue<'_>) -> DownloadSettings {
 #[tauri::command]
 pub fn save_download_options(
     queue: Queue<'_>,
+    pending: State<'_, Arc<PendingLinks>>,
     options: DownloadSettings,
 ) -> Result<DownloadSettings, DownloadError> {
-    queue.set_options(options)
+    let saved = queue.set_options(options)?;
+    pending.wake_reader();
+    Ok(saved)
 }
 
 /// How the Pending and Queue views group and sort their lists.
