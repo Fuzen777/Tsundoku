@@ -9,6 +9,7 @@ mod check_window;
 mod click_n_load;
 mod debug_logs;
 mod downloads;
+mod file_preview;
 mod file_types;
 mod history;
 mod libtorrent_release;
@@ -45,8 +46,10 @@ use tsundoku_core::data_folder::{self, BuildKind, DataPaths};
 use tsundoku_core::database::Database;
 use tsundoku_core::debug_log::{self, Area, DebugLog};
 use tsundoku_core::downloads::{DownloadQueue, QueueServices, ToolRunner};
+use tsundoku_core::file_preview::FilePreviewService;
 use tsundoku_core::file_types::FileTypeManager;
 use tsundoku_core::history::History;
+use tsundoku_core::passwords::KnownPasswords;
 use tsundoku_core::pending::{PendingLinks, PendingServices};
 use tsundoku_core::presets::PresetManager;
 use tsundoku_core::preview::{PreviewService, ToolReader};
@@ -199,6 +202,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     let torrents_folder = paths.torrents_folder();
     let creator_pictures_folder = paths.creator_pictures_folder();
     let preview_thumbnails_folder = paths.preview_thumbnails_folder();
+    let preview_cache_folder = paths.preview_cache_folder();
     let torrent_accounts_folder = paths.accounts_folder();
     // Sites' icons, for the `siteicon` protocol.
     let site_icons = Arc::new(SiteIcons::new(paths.site_icons_folder()));
@@ -349,7 +353,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     );
 
     app.manage(Arc::clone(&tools));
-    app.manage(history);
+    app.manage(Arc::clone(&history));
     app.manage(presets);
     app.manage(rules);
     app.manage(file_type_manager);
@@ -361,6 +365,18 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     // Pixiv's warnings, which stop the queue's Pixiv downloads.
     pixiv_messages::start(app.handle(), accounts_folder, accounts_profile);
     app.manage(pending);
+    let known_passwords = Arc::new(KnownPasswords::new(
+        Arc::clone(&database),
+        Arc::clone(&settings),
+    ));
+    let preview_service = Arc::new(FilePreviewService::new(
+        preview_cache_folder,
+        Arc::clone(&history),
+        Arc::clone(&torrents),
+        Arc::clone(&tools),
+        known_passwords,
+    ));
+    app.manage(preview_service);
     app.manage(torrents);
     app.manage(watched_sources);
     app.manage(Arc::new(PreviewService::keeping_listings(Arc::clone(
@@ -482,6 +498,7 @@ pub fn run() {
             "previewthumbnail",
             history::serve_preview_thumbnail,
         )
+        .register_asynchronous_uri_scheme_protocol("preview", file_preview::serve_preview)
         .setup(|app| {
             // A publish request can race with the original process exiting.
             if std::env::args()
@@ -595,6 +612,11 @@ pub fn run() {
             history::download_files,
             history::open_download_file,
             history::show_download_file_in_folder,
+            file_preview::inspect_file_preview,
+            file_preview::inspect_archive_entry_preview,
+            file_preview::prepare_media_preview,
+            file_preview::cancel_file_preview,
+            file_preview::read_epub_chapter,
             downloads::presets_overview,
             downloads::save_preset,
             downloads::duplicate_preset,
@@ -718,6 +740,10 @@ pub fn run() {
             torrents::restart_torrent,
             torrents::locate_torrent_files,
             torrents::rename_torrent,
+            torrents::open_torrent,
+            torrents::show_torrent_in_folder,
+            torrents::open_torrent_file,
+            torrents::show_torrent_file_in_folder,
             torrents::start_torrent,
             torrents::start_torrents,
             torrents::torrent_details,

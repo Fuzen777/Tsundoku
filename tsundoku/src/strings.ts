@@ -59,6 +59,62 @@ export const strings = {
       reserved: (name: string) => `${name} is a reserved Windows device name.`,
     },
   },
+  /** Built-in full-window file previewer (`Lightbox` + `FilePreviewLightbox`). */
+  filePreview: {
+    preview: "Preview",
+    openInDefaultApp: "Open in Default App",
+    showInFolder: "Show in Folder",
+    backToArchive: "Back to Archive",
+    previous: "Previous",
+    next: "Next",
+    close: "Close",
+    counter: (index: number, total: number) => `${index.toLocaleString()} / ${total.toLocaleString()}`,
+    zoomOut: "Zoom Out",
+    zoomIn: "Zoom In",
+    fitToScreen: "Fit to Screen",
+    actualSize: "Actual Size",
+    wrapLines: "Wrap Lines",
+    viewSource: "View Source",
+    renderedView: "Rendered View",
+    tableOfContents: "Table of Contents",
+    previousChapter: "Previous Chapter",
+    nextChapter: "Next Chapter",
+    noChapters: "No chapters were found in this EPUB book.",
+    fitHeight: "Fit Height",
+    fitWidth: "Fit Width",
+    comicPage: (current: number, total: number) => `Page ${current.toLocaleString()} of ${total.toLocaleString()}`,
+    noComicPages: "No image pages were found in this comic archive.",
+    preparingMedia: "Preparing Preview…",
+    preparingDetail: "Converting or remuxing with ffmpeg for built-in playback.",
+    mediaFallback: "Couldn't play this file inside Tsundoku.",
+    readOnlyArchiveHint: "Previewing files inside 7z and RAR archives requires unpacking them first.",
+    previewEntryHint: "Double-click, press Space, or right-click a file to preview it.",
+    emptyArchive: "This archive has no files.",
+    archivePasswordTitle: "Archive Password",
+    archivePasswordPrompt: "This archive needs a password to list its contents.",
+    archivePasswordWrong: "That password didn't open the archive. Check it and try again.",
+    archivePasswordPlaceholder: "Password",
+    unlock: "Unlock",
+    truncatedNotice: "Showing the first 2 MB of this file.",
+    modified: "Modified",
+    size: "Size",
+    typeLabel: "File Type",
+    unsupportedTitle: "No Built-In Preview",
+    loading: "Loading Preview…",
+    errors: {
+      fileMissing: "The file isn't where it was saved anymore.",
+      notFound: "That file or entry couldn't be found.",
+      wrongState: "Finish downloading this file before previewing it.",
+      archivePasswordNeeded: (wrong: boolean) =>
+        wrong ? "That password didn't open the archive." : "This archive needs a password.",
+      damagedArchive: "The archive appears damaged and couldn't be read.",
+      ffmpegUnavailable: "ffmpeg isn't installed yet. Install Tools → ffmpeg or open the file in your default app.",
+      transcodeFailed: "ffmpeg couldn't convert this file for built-in preview.",
+      cancelled: "Preview preparation was cancelled.",
+      unsupportedFormat: "Built-in preview isn't available for this format.",
+      io: "Couldn't read this file for preview.",
+    },
+  },
   /** The buttons that put a placeholder in a field (PlaceholderButtons.tsx). */
   placeholders: {
     insert: "Insert",
@@ -472,6 +528,9 @@ export const strings = {
     /** Opens the files picker on a torrent that started, showing how much of each file is downloaded (Pick Files ticks
      * them, before it starts). */
     showFiles: "Show Files",
+    preview: "Preview",
+    openFile: "Open File",
+    showInFolder: "Show in Folder",
     /** The files picker (TorrentFilesPicker.tsx): a torrent's files to tick before it starts, in full page or a card over
      * the list. */
     filesPicker: {
@@ -2498,6 +2557,9 @@ export const strings = {
     rateLimitPlaceholder: "No Limit",
     rateLimitHint:
       "For each download, in bytes per second, with K, M or G after it, such as 500K, 2M or 1G. Leave it empty for no limit.",
+    doubleClickPreview: "Double-Click Opens Built-In Previewer",
+    doubleClickPreviewHint:
+      "When on, double-clicking a finished file opens it inside Tsundoku's previewer instead of your default app. Space and middle-click always preview.",
     invalidDownloadRateLimit:
       "Use a number above 0, with K, M or G after it if you like, such as 500K, 2M or 1G.",
     defaultPreset: "Default Preset",

@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react"
 import { createPortal } from "react-dom"
-import { Maximize2, Minimize2, X } from "lucide-react"
-import { setTorrentSharedFiles, startTorrent } from "../api"
+import { Eye, FolderOpen, Maximize2, Minimize2, Play, X } from "lucide-react"
+import { openTorrentFile, setTorrentSharedFiles, showTorrentFileInFolder, startTorrent } from "../api"
 import type { PickerLayout } from "../bindings/PickerLayout"
 import type { PickerView } from "../bindings/PickerView"
 import type { Torrent } from "../bindings/Torrent"
 import type { TorrentFileProgress } from "../bindings/TorrentFileProgress"
 import { useCopy } from "../copyLink"
 import { describeDownloadError, type ErrorDescription } from "../errors"
-import { useFileTypes, usePickerLayout, useTorrentDetails } from "../queries"
+import { canOpenOrPreviewTorrentFile } from "../filePreview"
+import { useAppActions } from "../navigation"
+import { useDoubleClickPreviews, useFileTypes, usePickerLayout, useTorrentDetails } from "../queries"
 import { useTorrentProgress } from "../queueEvents"
 import { sharedPickedOf, type ListedFile } from "../sharedFiles"
 import { strings } from "../strings"
@@ -183,15 +185,30 @@ function PickedFiles({ torrent, view, size, controls, onClose }: FilesProps & { 
 /** A started torrent's files, as its details read them every second while it runs: those picked ticked (they can't be
  * changed once it started), each with how far it's downloaded. A file's right-click copies its full path. */
 function StartedFiles({ torrent, files, view, size, controls }: FilesProps & { files: readonly TorrentFileProgress[] }) {
+  const { previewFile } = useAppActions()
+  const doubleClickPreview = useDoubleClickPreviews()
   const listed = useListedFiles(files)
   const picked = useMemo(() => new Set(files.flatMap((file, index) => (file.picked ? [index] : []))), [files])
   const folder = torrent.downloadFolder ?? torrentFolder(torrent)
   const copy = useCopy()
   const menu = useContextMenu()
-  const [menuPath, setMenuPath] = useState<string | null>(null)
+  const [menuFile, setMenuFile] = useState<{ index: number; path: string } | null>(null)
+  const [fileError, setFileError] = useState<ErrorDescription | null>(null)
   const copyText = strings.torrents.copy
+
+  const runFileAction = (action: () => Promise<void>) => {
+    setFileError(null)
+    action().catch((caught: unknown) => setFileError(describeDownloadError(caught)))
+  }
+
+  const canUse = (index: number) => {
+    const file = files[index]
+    return file !== undefined && canOpenOrPreviewTorrentFile(torrent, file)
+  }
+
   return (
     <>
+      {fileError && <StatusMessage tone="danger" {...fileError} />}
       <SharedFilesList
         files={listed}
         picked={picked}
@@ -203,22 +220,51 @@ function StartedFiles({ torrent, files, view, size, controls }: FilesProps & { f
         fill
         controls={controls}
         progressOf={(index) => (files[index] ? fileProgress(files[index]) : null)}
+        onFilePreview={(index) => {
+          if (canUse(index)) previewFile({ kind: "torrent", torrentId: torrent.id, fileIndex: index })
+        }}
+        onFileOpen={(index) => {
+          if (!canUse(index)) return
+          if (doubleClickPreview) previewFile({ kind: "torrent", torrentId: torrent.id, fileIndex: index })
+          else runFileAction(() => openTorrentFile(torrent.id, index))
+        }}
         onFileMenu={
           folder
             ? (index: number, event: MouseEvent<HTMLElement>) => {
                 const file = files[index]
                 if (!file) return
-                setMenuPath(torrentFilePath(folder, file.path))
+                setMenuFile({ index, path: torrentFilePath(folder, file.path) })
                 menu.onContextMenu(event)
               }
             : undefined
         }
         onChange={() => {}}
       />
-      {menu.at && menuPath && (
+      {menu.at && menuFile && (
         <ContextMenu
           label={copyText.label}
-          items={[{ label: copyText.filePath.label, onSelect: () => copy(menuPath, copyText.filePath) }]}
+          items={[
+            ...(canUse(menuFile.index)
+              ? [
+                  {
+                    label: strings.torrents.preview,
+                    icon: Eye,
+                    onSelect: () => previewFile({ kind: "torrent", torrentId: torrent.id, fileIndex: menuFile.index }),
+                  },
+                  {
+                    label: strings.torrents.openFile,
+                    icon: Play,
+                    onSelect: () => runFileAction(() => openTorrentFile(torrent.id, menuFile.index)),
+                  },
+                  {
+                    label: strings.torrents.showInFolder,
+                    icon: FolderOpen,
+                    onSelect: () => runFileAction(() => showTorrentFileInFolder(torrent.id, menuFile.index)),
+                  },
+                ]
+              : []),
+            { label: copyText.filePath.label, onSelect: () => copy(menuFile.path, copyText.filePath) },
+          ]}
           at={menu.at}
           onClose={menu.close}
         />

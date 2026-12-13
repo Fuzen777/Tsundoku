@@ -16,6 +16,7 @@ use tsundoku_core::torrents::{
 
 use crate::background;
 use crate::queue_status::QueueStatus;
+use crate::shell;
 
 /// Sent with every torrent when they change.
 const TORRENTS_CHANGED_EVENT: &str = "torrents-changed";
@@ -381,4 +382,67 @@ pub async fn rename_torrent(
 ) -> Result<(), DownloadError> {
     let torrents = Arc::clone(&torrents);
     off_the_window(move || torrents.rename(id, &name)).await
+}
+
+/// Opens a completed torrent's primary file in its default app off the window's thread.
+#[tauri::command]
+pub async fn open_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || {
+        let path = torrents.primary_file_path(id)?;
+        shell::open_file(&path).map_err(|error| DownloadError::Unexpected {
+            detail: error.to_string(),
+        })
+    })
+    .await
+}
+
+/// Shows a completed torrent's primary file in its folder off the window's thread.
+#[tauri::command]
+pub async fn show_torrent_in_folder(
+    torrents: TorrentList<'_>,
+    id: i64,
+) -> Result<(), DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || {
+        let path = torrents.primary_file_path(id)?;
+        shell::show_in_folders(&[path]).map_err(|error| DownloadError::Unexpected {
+            detail: error.to_string(),
+        })
+    })
+    .await
+}
+
+/// Opens one completed picked file of a torrent by `file_index` in its default app off the window's thread.
+#[tauri::command]
+pub async fn open_torrent_file(
+    torrents: TorrentList<'_>,
+    id: i64,
+    file_index: u32,
+) -> Result<(), DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || {
+        let path = torrents.file_path_at(id, file_index)?;
+        shell::open_file(&path).map_err(|error| DownloadError::Unexpected {
+            detail: error.to_string(),
+        })
+    })
+    .await
+}
+
+/// Shows one completed picked file of a torrent in its folder off the window's thread.
+#[tauri::command]
+pub async fn show_torrent_file_in_folder(
+    torrents: TorrentList<'_>,
+    id: i64,
+    file_index: u32,
+) -> Result<(), DownloadError> {
+    let torrents = Arc::clone(&torrents);
+    off_the_window(move || {
+        let path = torrents.file_path_at(id, file_index)?;
+        shell::show_in_folders(&[path]).map_err(|error| DownloadError::Unexpected {
+            detail: error.to_string(),
+        })
+    })
+    .await
 }

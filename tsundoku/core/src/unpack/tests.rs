@@ -816,6 +816,88 @@ fn unpacks_into_separate_target_folder_leaving_archive_untouched() {
     assert_eq!(tree(target.path()), ["Album/one.txt", "Album/two.txt"]);
 }
 
+#[test]
+fn for_preview_supports_comics_and_archives_without_changing_auto_unpack() {
+    let folder = TempDir::new().unwrap();
+    let cbz = folder.path().join("Comic.cbz");
+    make_zip(&cbz, &[("01.jpg", b"jpg1"), ("02.jpg", b"jpg2")], None);
+    let cbr = fixture("rar5-vols.part1.rar", folder.path(), "Comic.cbr");
+
+    assert!(sets_among(&[cbz.clone(), cbr.clone()]).is_empty());
+
+    let cbz_set = ArchiveSet::for_preview(&cbz).expect("cbz preview set");
+    assert_eq!(cbz_set.format, Format::Zip);
+    let cbz_listed = list_entries(&cbz_set, &[]).unwrap();
+    assert_eq!(cbz_listed.entries.len(), 2);
+    assert_eq!(cbz_listed.entries[0].path, "01.jpg");
+    assert_eq!(
+        read_zip_entry(&cbz_set, cbz_listed.entries[1].index, None, 1024).unwrap(),
+        b"jpg2"
+    );
+
+    let dest = folder.path().join("out/page1.jpg");
+    let written = extract_zip_entry_to(&cbz_set, cbz_listed.entries[0].index, None, &dest).unwrap();
+    assert_eq!(written, 4);
+    assert_eq!(fs::read(&dest).unwrap(), b"jpg1");
+
+    let cbr_set = ArchiveSet::for_preview(&cbr).expect("cbr preview set");
+    assert_eq!(cbr_set.format, Format::Rar);
+}
+
+#[test]
+fn lists_and_extracts_password_protected_and_rar_entries_for_preview() {
+    let folder = TempDir::new().unwrap();
+    let locked_zip = folder.path().join("Secret.zip");
+    make_zip(&locked_zip, &[("notes.txt", b"hidden")], Some("pass"));
+    let zip_set = ArchiveSet::for_preview(&locked_zip).unwrap();
+    assert_eq!(
+        list_entries(&zip_set, &[]).unwrap_err(),
+        UnpackProblem::NeedsPassword
+    );
+    assert_eq!(
+        list_entries(&zip_set, &["wrong".to_owned()]).unwrap_err(),
+        UnpackProblem::WrongPassword { tried: 1 }
+    );
+    let zip_listed = list_entries(&zip_set, &["wrong".to_owned(), "pass".to_owned()]).unwrap();
+    assert_eq!(zip_listed.password_index, Some(2));
+    assert_eq!(
+        read_zip_entry(&zip_set, zip_listed.entries[0].index, Some("pass"), 1024).unwrap(),
+        b"hidden"
+    );
+
+    let hidden_7z = folder.path().join("Hidden.7z");
+    make_7z(&hidden_7z, &[("doc.txt", b"seven")], Some("pass"), true);
+    let sevenz_set = ArchiveSet::for_preview(&hidden_7z).unwrap();
+    assert_eq!(
+        list_entries(&sevenz_set, &[]).unwrap_err(),
+        UnpackProblem::NeedsPassword
+    );
+    let sevenz_listed = list_entries(&sevenz_set, &["pass".to_owned()]).unwrap();
+    assert_eq!(sevenz_listed.entries[0].path, "doc.txt");
+
+    let rar = fixture("rar5-hpsw.rar", folder.path(), "Locked.rar");
+    let rar_set = ArchiveSet::for_preview(&rar).unwrap();
+    assert_eq!(
+        list_entries(&rar_set, &[]).unwrap_err(),
+        UnpackProblem::NeedsPassword
+    );
+    let rar_listed = list_entries(&rar_set, &["password".to_owned()]).unwrap();
+    assert_eq!(rar_listed.entries.len(), 2);
+    let file_indices: Vec<u32> = rar_listed
+        .entries
+        .iter()
+        .filter(|entry| !entry.is_dir && !entry.is_symlink)
+        .map(|entry| entry.index)
+        .collect();
+    let extract_dir = folder.path().join("rar_extract");
+    let extracted =
+        extract_rar_entries_to(&rar_set, &file_indices, Some("password"), &extract_dir).unwrap();
+    assert_eq!(extracted.len(), file_indices.len());
+    for path in extracted.values() {
+        assert!(path.is_file());
+    }
+}
+
 /// Unpacks every archive in the folder `UNPACK_LIVE` names beside it, trying the passwords in `UNPACK_PASSWORDS` (one
 /// per line), and prints what came of each: for archives made by other programs (7-Zip, WinRAR). The archives are
 /// kept. `UNPACK_LIVE=<folder> cargo test -p tsundoku-core --lib unpack_live -- --ignored --nocapture`

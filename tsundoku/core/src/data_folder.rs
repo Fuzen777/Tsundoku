@@ -162,6 +162,11 @@ impl DataPaths {
         self.root.join("preview-thumbnails")
     }
 
+    /// Cached conversions, extracted comic pages, and nested archive entries for the built-in file previewer (`file_preview`).
+    pub fn preview_cache_folder(&self) -> PathBuf {
+        self.root.join("preview-cache")
+    }
+
     /// The check window's browser profile (its cookies, such as a check passed, and its cache), kept apart from the
     /// app's own WebView.
     pub fn browser_folder(&self) -> PathBuf {

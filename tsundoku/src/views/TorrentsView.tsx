@@ -4,7 +4,9 @@ import {
   CircleStop,
   ClipboardCopy,
   Download,
+  Eye,
   Files,
+  FolderOpen,
   FolderSearch,
   FolderTree,
   ListChecks,
@@ -24,6 +26,7 @@ import {
 import {
   confirmWithUser,
   locateTorrentFiles,
+  openTorrent,
   pickFolder,
   queryKeys,
   removeTorrents,
@@ -38,6 +41,7 @@ import {
   setTorrentFolders,
   setTorrentRule,
   setTorrentRules,
+  showTorrentInFolder,
   startTorrent,
   startTorrents,
   stopSeeding,
@@ -90,6 +94,7 @@ import { SegmentedControl } from "../components/SegmentedControl"
 import { classes } from "../components/styles"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, describeTorrentError, type ErrorDescription } from "../errors"
+import { canOpenOrPreviewTorrent } from "../filePreview"
 import { formatDay, joinDetails } from "../format"
 import { useFoldedGroups } from "../foldedGroups"
 import { useNowEverySecond } from "../holds"
@@ -97,6 +102,7 @@ import { useMarqueeSelection } from "../marqueeSelection"
 import { useAppActions } from "../navigation"
 import {
   useAddingOptions,
+  useDoubleClickPreviews,
   useFolderRules,
   useRuleGroupOf,
   useRuleLabel,
@@ -615,6 +621,8 @@ function TorrentRow({
   onRemoveWithFiles,
 }: TorrentRowProps) {
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
+  const { previewFile } = useAppActions()
+  const doubleClickPreview = useDoubleClickPreviews()
   const copies = useTorrentCopies(torrent)
   const menu = useContextMenu()
   const remove = useRemoveTorrents()
@@ -629,6 +637,8 @@ function TorrentRow({
   const destination = torrent.destination ?? undefined
   const hold = torrentHold(torrent)
   const filesChanged = filesChangedNotice(torrent)
+  const canOpen = canOpenOrPreviewTorrent(torrent)
+  const openBuiltInPreview = () => previewFile({ kind: "torrent", torrentId: torrent.id, fileIndex: null })
 
   const act = (action: () => Promise<unknown>) => {
     setActionError(null)
@@ -740,6 +750,29 @@ function TorrentRow({
             on: "button" as const,
             variant: "secondary" as const,
             onSelect: () => act(() => tryTorrentAgain(torrent.id)),
+          },
+        ]
+      : []),
+    ...(canOpen
+      ? [
+          {
+            label: strings.torrents.preview,
+            icon: Eye,
+            on: "button" as const,
+            variant: "secondary" as const,
+            onSelect: openBuiltInPreview,
+          },
+          {
+            label: strings.torrents.openFile,
+            icon: Play,
+            on: "button" as const,
+            onSelect: () => act(() => openTorrent(torrent.id)),
+          },
+          {
+            label: strings.torrents.showInFolder,
+            icon: FolderOpen,
+            on: "button" as const,
+            onSelect: () => act(() => showTorrentInFolder(torrent.id)),
           },
         ]
       : []),
@@ -864,13 +897,36 @@ function TorrentRow({
     />
   )
   const cardEvents = {
+    tabIndex: canOpen ? 0 : undefined,
     onClick: (event: MouseEvent<HTMLDivElement>) => {
-      if (!onAControl(event.target)) onToggleDetails()
+      if (event.detail < 2 && !onAControl(event.target)) onToggleDetails()
+    },
+    onDoubleClick: (event: MouseEvent<HTMLDivElement>) => {
+      if (!canOpen || onAControl(event.target)) return
+      if (doubleClickPreview) openBuiltInPreview()
+      else act(() => openTorrent(torrent.id))
+    },
+    onMouseDown: (event: MouseEvent<HTMLDivElement>) => {
+      if (canOpen && (event.detail > 1 || event.button === 1) && !onAControl(event.target)) event.preventDefault()
+    },
+    onAuxClick: (event: MouseEvent<HTMLDivElement>) => {
+      if (canOpen && event.button === 1 && !onAControl(event.target)) {
+        event.preventDefault()
+        openBuiltInPreview()
+      }
     },
     onContextMenu: menu.onContextMenu,
-    onKeyDown: menu.openFromKey,
+    onKeyDown: (event: Parameters<typeof menu.openFromKey>[0]) => {
+      if (canOpen && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
+        event.preventDefault()
+        openBuiltInPreview()
+        return
+      }
+      menu.openFromKey(event)
+    },
   }
   const ringed = detailsShown && "ring-2 ring-accent"
+  const focusable = canOpen && "focus-visible:outline-2 focus-visible:outline-accent"
   const selectCheckbox = (
     <input
       type="checkbox"
@@ -885,7 +941,7 @@ function TorrentRow({
     return (
       <Card
         data-select-key={String(torrent.id)}
-        className={classes(TORRENT_COLUMNS, "relative py-1 pr-3 pl-4", ringed)}
+        className={classes(TORRENT_COLUMNS, "relative py-1 pr-3 pl-4", ringed, focusable)}
         {...cardEvents}
       >
         {selectCheckbox}
@@ -908,7 +964,7 @@ function TorrentRow({
   return (
     <Card
       data-select-key={String(torrent.id)}
-      className={classes("relative flex items-start gap-3 p-3", ringed)}
+      className={classes("relative flex items-start gap-3 p-3", ringed, focusable)}
       {...cardEvents}
     >
       <div className="flex h-10 shrink-0 items-center">{selectCheckbox}</div>

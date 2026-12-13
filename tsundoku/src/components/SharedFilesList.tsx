@@ -106,6 +106,10 @@ interface SharedFilesListProps {
   progressOf?: (index: number) => FileProgress | null
   /** A file's right-click, with its place. */
   onFileMenu?: (index: number, event: MouseEvent<HTMLElement>) => void
+  /** Triggered when double-clicking a file in read-only views (such as Torrents Show Files or ZIP Archive preview). */
+  onFileOpen?: (index: number) => void
+  /** Triggered via Spacebar or middle-click on a file in read-only views. */
+  onFilePreview?: (index: number) => void
   onChange: (picked: Set<number>) => void
 }
 
@@ -132,6 +136,8 @@ export function SharedFilesList({
   controls,
   progressOf,
   onFileMenu,
+  onFileOpen,
+  onFilePreview,
   onChange,
 }: SharedFilesListProps) {
   const disabled = disabledByOwner || readOnly
@@ -151,9 +157,9 @@ export function SharedFilesList({
   const leftOutSet = useMemo(() => (leftOut ? new Set(leftOut) : null), [leftOut])
 
   // The rows' handlers stay the same between renders, so ticking one file redraws only the rows it changes.
-  const latest = useRef({ picked, onChange, matching, onFileMenu })
+  const latest = useRef({ picked, onChange, matching, onFileMenu, onFileOpen, onFilePreview })
   useLayoutEffect(() => {
-    latest.current = { picked, onChange, matching, onFileMenu }
+    latest.current = { picked, onChange, matching, onFileMenu, onFileOpen, onFilePreview }
   })
   const toggleFiles = useCallback((indices: readonly number[], on: boolean) => {
     const { picked, onChange } = latest.current
@@ -170,6 +176,12 @@ export function SharedFilesList({
   }, [])
   const openFileMenu = useCallback((index: number, event: MouseEvent<HTMLElement>) => {
     latest.current.onFileMenu?.(index, event)
+  }, [])
+  const openFile = useCallback((index: number) => {
+    latest.current.onFileOpen?.(index)
+  }, [])
+  const previewFile = useCallback((index: number) => {
+    latest.current.onFilePreview?.(index)
   }, [])
   const fold = useCallback((path: string) => {
     setFolded((before) => {
@@ -212,6 +224,8 @@ export function SharedFilesList({
     onToggleFolder: toggleFolder,
     onFold: fold,
     onFileMenu: onFileMenu ? openFileMenu : undefined,
+    onFileOpen: onFileOpen ? openFile : undefined,
+    onFilePreview: onFilePreview ? previewFile : undefined,
   }
   const height = fill ? "min-h-0 flex-1" : "max-h-[min(24rem,45vh)]"
 
@@ -295,6 +309,8 @@ interface ShownFiles {
   onToggleFolder: (folder: SharedFolder, on: boolean) => void
   onFold: (path: string) => void
   onFileMenu?: (index: number, event: MouseEvent<HTMLElement>) => void
+  onFileOpen?: (index: number) => void
+  onFilePreview?: (index: number) => void
 }
 
 /** List: a row per folder and file, only those on screen drawn. */
@@ -355,6 +371,8 @@ function FileRows({ rows, shown, className }: { rows: readonly SharedRow[]; show
               disabled={shown.disabled}
               onToggle={toggleRow}
               onMenu={shown.onFileMenu}
+              onOpen={shown.onFileOpen}
+              onPreview={shown.onFilePreview}
             />
           ),
         )}
@@ -445,6 +463,8 @@ function FileCards({
                     disabled={shown.disabled}
                     onToggle={toggleCard}
                     onMenu={shown.onFileMenu}
+                    onOpen={shown.onFileOpen}
+                    onPreview={shown.onFilePreview}
                   />
                 )}
               />
@@ -578,6 +598,8 @@ interface FileRowProps {
   disabled?: boolean
   onToggle: (index: number, on: boolean) => void
   onMenu?: (index: number, event: MouseEvent<HTMLElement>) => void
+  onOpen?: (index: number) => void
+  onPreview?: (index: number) => void
 }
 
 /** A file: its box, a post's file's number, its name (muted while unticked), whether it was downloaded before, its size
@@ -596,17 +618,43 @@ const FileRow = memo(function FileRow({
   disabled,
   onToggle,
   onMenu,
+  onOpen,
+  onPreview,
 }: FileRowProps) {
+  const interactiveReadOnly = Boolean(disabled && (onOpen || onPreview))
+  const triggerDoubleClick = onOpen ?? onPreview
+  const Container = interactiveReadOnly ? "div" : "label"
   return (
     <li
       data-select-key={disabled ? undefined : String(index)}
-      className="rounded-md"
+      tabIndex={interactiveReadOnly ? 0 : undefined}
+      className="rounded-md focus-visible:outline-2 focus-visible:outline-accent"
       onContextMenu={onMenu && ((event) => onMenu(index, event))}
+      onDoubleClick={triggerDoubleClick ? () => triggerDoubleClick(index) : undefined}
+      onMouseDown={(event) => {
+        if (event.button === 1 && onPreview) event.preventDefault()
+      }}
+      onAuxClick={(event) => {
+        if (event.button === 1 && onPreview) {
+          event.preventDefault()
+          onPreview(index)
+        }
+      }}
+      onKeyDown={
+        interactiveReadOnly && onPreview
+          ? (event) => {
+              if (event.key === " ") {
+                event.preventDefault()
+                onPreview(index)
+              }
+            }
+          : undefined
+      }
     >
-      <label
+      <Container
         className={classes(
           "flex h-7 items-center gap-2 rounded-md pr-2 transition-colors",
-          disabled ? "cursor-default" : "cursor-pointer hover:bg-input",
+          disabled && !interactiveReadOnly ? "cursor-default" : "cursor-pointer hover:bg-input",
         )}
         // The chevrons' column, then the box, so a folder's files sit one level in from its box.
         style={{ paddingLeft: 8 + depth * INDENT_PX + INDENT_PX + 4 }}
@@ -642,7 +690,7 @@ const FileRow = memo(function FileRow({
         {progress && (
           <span className="w-16 shrink-0 text-right text-xs text-fg-secondary tabular-nums">{progress.text}</span>
         )}
-      </label>
+      </Container>
     </li>
   )
 })
@@ -663,6 +711,8 @@ interface FileCardProps {
   disabled: boolean
   onToggle: (index: number, on: boolean) => void
   onMenu?: (index: number, event: MouseEvent<HTMLElement>) => void
+  onOpen?: (index: number) => void
+  onPreview?: (index: number) => void
 }
 
 /** A file in Gallery: a 4:3 card (square once too small for its words) with its box at the top left, its type's icon (`FileTypeIcon`), its name (three lines
@@ -682,26 +732,55 @@ const FileCard = memo(function FileCard({
   disabled,
   onToggle,
   onMenu,
+  onOpen,
+  onPreview,
 }: FileCardProps) {
   const typeId = typeOfFile(useFileTypes(), path)
   const note = progress?.text ?? (mark && markLabel[mark])
   const sizeText = size !== null ? formatBytes(size) : null
+  const interactiveReadOnly = Boolean(disabled && (onOpen || onPreview))
+  const triggerDoubleClick = onOpen ?? onPreview
+  const Container = interactiveReadOnly ? "div" : "label"
   return (
     <li
       data-file={index}
       data-select-key={disabled ? undefined : String(index)}
-      className={classes("min-w-0 rounded-md", !disabled && LIFTS_ON_HOVER)}
+      tabIndex={interactiveReadOnly ? 0 : undefined}
+      className={classes(
+        "min-w-0 rounded-md focus-visible:outline-2 focus-visible:outline-accent",
+        (!disabled || interactiveReadOnly) && LIFTS_ON_HOVER,
+      )}
       onContextMenu={onMenu && ((event) => onMenu(index, event))}
+      onDoubleClick={triggerDoubleClick ? () => triggerDoubleClick(index) : undefined}
+      onMouseDown={(event) => {
+        if (event.button === 1 && onPreview) event.preventDefault()
+      }}
+      onAuxClick={(event) => {
+        if (event.button === 1 && onPreview) {
+          event.preventDefault()
+          onPreview(index)
+        }
+      }}
+      onKeyDown={
+        interactiveReadOnly && onPreview
+          ? (event) => {
+              if (event.key === " ") {
+                event.preventDefault()
+                onPreview(index)
+              }
+            }
+          : undefined
+      }
     >
-      <label
+      <Container
         data-tooltip={[path, sizeText, progress?.text ?? (mark && markHint[mark])].filter(Boolean).join("\n")}
         className={classes(
           "relative flex w-full flex-col items-center justify-center overflow-hidden rounded-md bg-input p-2 text-center",
           // Wider than tall while it has its words, as a file has no picture to fill it.
           labels === "full" ? "aspect-[4/3]" : "aspect-square",
-          !disabled && LIFTED_SHADOW,
+          (!disabled || interactiveReadOnly) && LIFTED_SHADOW,
           "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent",
-          disabled ? "cursor-default" : "cursor-pointer",
+          disabled && !interactiveReadOnly ? "cursor-default" : "cursor-pointer",
         )}
       >
         <span
@@ -745,7 +824,7 @@ const FileCard = memo(function FileCard({
             />
           </span>
         )}
-      </label>
+      </Container>
       {note && (
         <p
           className={classes(

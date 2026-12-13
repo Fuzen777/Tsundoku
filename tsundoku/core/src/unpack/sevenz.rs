@@ -7,7 +7,7 @@ use sevenz_rust2::{ArchiveReader, Error, Password};
 
 use super::files::{Output, from_file_time};
 use super::joined::Joined;
-use super::{Failure, Listing};
+use super::{ArchiveEntry, Failure, Listing};
 
 fn open(parts: &[&Path], password: Option<&str>) -> Result<ArchiveReader<Joined>, Failure> {
     let joined = Joined::open(parts).map_err(|error| Failure::read(&error))?;
@@ -25,6 +25,30 @@ pub(super) fn list(parts: &[&Path], password: Option<&str>) -> Result<Listing, F
         }
     }
     Ok(listing)
+}
+
+/// Lists every non-anti entry inside a 7z archive (`ArchiveReader::new` tries `password` when headers are encrypted).
+pub(super) fn list_entries(
+    parts: &[&Path],
+    password: Option<&str>,
+) -> Result<Vec<ArchiveEntry>, Failure> {
+    let reader = open(parts, password)?;
+    let mut entries = Vec::with_capacity(reader.archive().files.len());
+    for (index, entry) in reader.archive().files.iter().enumerate() {
+        if entry.is_anti_item {
+            continue;
+        }
+        let entry_index = u32::try_from(index)
+            .map_err(|_| Failure::Unsupported("too many archive entries".to_owned()))?;
+        entries.push(ArchiveEntry {
+            index: entry_index,
+            path: entry.name.clone(),
+            size: entry.size,
+            is_dir: entry.is_directory,
+            is_symlink: false,
+        });
+    }
+    Ok(entries)
 }
 
 pub(super) fn unpack(

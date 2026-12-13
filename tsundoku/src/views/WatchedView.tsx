@@ -6,9 +6,11 @@ import {
   ChevronRight,
   ExternalLink,
   Eye,
+  FolderOpen,
   History,
   Link,
   Pencil,
+  Play,
   RefreshCw,
   Trash2,
 } from "lucide-react"
@@ -25,6 +27,7 @@ import {
   openWebPage,
   pickFolder,
   removeWatchedSource,
+  showDownloadInFolder,
   skipLockedAllWatchedItems,
   skipLockedWatchedItems,
   skipNewWatchedItems,
@@ -87,6 +90,7 @@ import { useAppActions } from "../navigation"
 import { NOTHING_PAUSED } from "../pause"
 import { pictureDraftOf, savePictureDraft } from "../pictureDraft"
 import {
+  useDoubleClickPreviews,
   useLatestWatchedDownloads,
   usePaused,
   usePickerLayout,
@@ -454,6 +458,10 @@ function LatestDownloads({ sourceId, className }: { sourceId: number; className:
     setError(null)
     openDownload(downloadId).catch((caught: unknown) => setError(describeHistoryError(caught)))
   }
+  const showInFolder = (downloadId: number) => {
+    setError(null)
+    showDownloadInFolder(downloadId).catch((caught: unknown) => setError(describeHistoryError(caught)))
+  }
   return (
     <>
       <ul
@@ -461,7 +469,7 @@ function LatestDownloads({ sourceId, className }: { sourceId: number; className:
         className={classes("flex h-12 flex-wrap gap-x-1.5 gap-y-4 overflow-hidden", className)}
       >
         {videos.map((video) => (
-          <LatestDownload key={video.id} video={video} onOpen={open} />
+          <LatestDownload key={video.id} video={video} onOpen={open} onShowInFolder={showInFolder} />
         ))}
       </ul>
       {error && <StatusMessage tone="danger" {...error} />}
@@ -470,9 +478,22 @@ function LatestDownloads({ sourceId, className }: { sourceId: number; className:
 }
 
 /** A picture in the strip: the thumbnail kept in the data folder, else the site's; dimmed when its file is gone. */
-function LatestDownload({ video, onOpen }: { video: HistoryVideo; onOpen: (downloadId: number) => void }) {
+function LatestDownload({
+  video,
+  onOpen,
+  onShowInFolder,
+}: {
+  video: HistoryVideo
+  onOpen: (downloadId: number) => void
+  onShowInFolder: (downloadId: number) => void
+}) {
   const { lastDownload } = video
+  const { previewFile } = useAppActions()
+  const doubleClickPreview = useDoubleClickPreviews()
+  const menu = useContextMenu()
+  const exists = lastDownload.fileExists
   const kept = video.thumbnailFile && keptThumbnailUrl(video.thumbnailFile)
+  const openBuiltInPreview = () => previewFile({ kind: "download", downloadId: lastDownload.id, position: null })
   return (
     // The hover text sits on the item, since a disabled button shows none.
     <li
@@ -481,15 +502,36 @@ function LatestDownload({ video, onOpen }: { video: HistoryVideo; onOpen: (downl
         video.title,
         joinDetails([
           text.downloadedOn(formatDay(lastDownload.downloadedAt)),
-          !lastDownload.fileExists && strings.history.fileMissing,
+          !exists && strings.history.fileMissing,
         ]),
       ].join("\n")}
+      onContextMenu={exists ? menu.onContextMenu : undefined}
     >
       <button
         type="button"
         aria-label={text.openDownload(video.title)}
-        disabled={!lastDownload.fileExists}
-        onClick={() => onOpen(lastDownload.id)}
+        disabled={!exists}
+        onClick={() => (doubleClickPreview ? openBuiltInPreview() : onOpen(lastDownload.id))}
+        onKeyDown={(event) => {
+          if (exists && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            event.preventDefault()
+            openBuiltInPreview()
+          }
+        }}
+        onKeyUp={(event) => {
+          if (exists && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            event.preventDefault()
+          }
+        }}
+        onMouseDown={(event) => {
+          if (exists && event.button === 1) event.preventDefault()
+        }}
+        onAuxClick={(event) => {
+          if (exists && event.button === 1) {
+            event.preventDefault()
+            openBuiltInPreview()
+          }
+        }}
         className="block rounded-md transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40"
       >
         <Thumbnail
@@ -499,6 +541,18 @@ function LatestDownload({ video, onOpen }: { video: HistoryVideo; onOpen: (downl
           className={stripShape(video) === "square" ? "size-12" : "h-12 w-21"}
         />
       </button>
+      {menu.at && exists && (
+        <ContextMenu
+          label={strings.tiles.menu(video.title)}
+          items={[
+            { label: strings.filePreview.preview, icon: Eye, onSelect: openBuiltInPreview },
+            { label: strings.history.openFile, icon: Play, onSelect: () => onOpen(lastDownload.id) },
+            { label: strings.history.showInFolder, icon: FolderOpen, onSelect: () => onShowInFolder(lastDownload.id) },
+          ]}
+          at={menu.at}
+          onClose={menu.close}
+        />
+      )}
     </li>
   )
 }

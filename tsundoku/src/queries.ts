@@ -659,6 +659,11 @@ export function useDownloadOptions() {
   return useQuery({ queryKey: queryKeys.downloadOptions, queryFn: getDownloadOptions, staleTime: Infinity })
 }
 
+/** Whether double-clicking finished files opens Tsundoku's built-in previewer instead of the OS default app. */
+export function useDoubleClickPreviews(): boolean {
+  return useDownloadOptions().data?.doubleClickPreview ?? false
+}
+
 /** How many past passwords are kept (Settings → Passwords), counted again each time it's shown: downloads and links
  * add to them while Save Past Passwords is on. `forgotten` sets it to none, after Forget Past Passwords. */
 export function usePastPasswordCount() {

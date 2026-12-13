@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
   type LucideIcon,
 } from "lucide-react"
+import type { PreviewSource } from "./bindings/PreviewSource"
 import type { LinkFilesRead } from "./linkFiles"
 import { strings } from "./strings"
 import type { RuleFilter } from "./views/rules/ruleFilters"
@@ -108,6 +109,8 @@ export interface AppActions {
   /** Opens the What's New card above the view on the running version's changes, with the earlier versions' to
    * pick from. */
   showWhatsNew: () => void
+  /** Opens Tsundoku's built-in file previewer lightbox for a completed download or torrent file. */
+  previewFile: (source: PreviewSource) => void
 }
 
 /** What the history opens showing, when another view sends the user there: a new object each time, so the history
@@ -131,6 +134,7 @@ export const AppActionsContext = createContext<AppActions>({
   showWatchedDownloads: () => {},
   showRules: () => {},
   showWhatsNew: () => {},
+  previewFile: () => {},
 })
 
 export function useAppActions(): AppActions {

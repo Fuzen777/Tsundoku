@@ -1,11 +1,14 @@
 import { useState, type MouseEvent, type ReactNode } from "react"
-import { ClipboardCopy, Files, FolderPen, FolderTree, ListChecks, PanelBottomClose, Undo2 } from "lucide-react"
+import { ClipboardCopy, Eye, Files, FolderOpen, FolderPen, FolderTree, ListChecks, PanelBottomClose, Play, Undo2 } from "lucide-react"
+import { openTorrent, showTorrentInFolder } from "../api"
 import type { Torrent } from "../bindings/Torrent"
 import type { TorrentFileProgress } from "../bindings/TorrentFileProgress"
 import { useCopy } from "../copyLink"
 import { describeDownloadError, type ErrorDescription } from "../errors"
+import { canOpenOrPreviewTorrent } from "../filePreview"
 import { FileTypeIcon } from "./FileTypeIcon"
 import { formatBytes, formatSpeed, joinDetails } from "../format"
+import { useAppActions } from "../navigation"
 import { useFileTypes, useTorrentDetails, useTorrentOptions } from "../queries"
 import { strings } from "../strings"
 import { useTorrentCopies } from "../torrentCopies"
@@ -50,6 +53,7 @@ export function TorrentDetailsPanel({
   onShowFiles: () => void
   onHide: () => void
 }) {
+  const { previewFile } = useAppActions()
   const running = torrentStreams(torrent)
   const { data: details, error } = useTorrentDetails(torrent.id, running)
   const { data: options } = useTorrentOptions()
@@ -61,6 +65,11 @@ export function TorrentDetailsPanel({
   const copyText = strings.torrents.copy
   const folder = torrentFolder(torrent)
   const [moveError, setMoveError] = useState<ErrorDescription | null>(null)
+  const canOpen = canOpenOrPreviewTorrent(torrent)
+  const runFileAction = (action: () => Promise<void>) => {
+    setMoveError(null)
+    action().catch((failure: unknown) => setMoveError(describeDownloadError(failure)))
+  }
   const moves = useTorrentMoves(torrent, (action) => {
     setMoveError(null)
     action().catch((failure: unknown) => setMoveError(describeDownloadError(failure)))
@@ -77,6 +86,26 @@ export function TorrentDetailsPanel({
         <p className="mr-2 min-w-0 flex-1 truncate font-medium" data-tooltip={torrentTitle(torrent)}>
           {torrentTitle(torrent)}
         </p>
+        {canOpen && (
+          <>
+            <IconButton
+              label={strings.torrents.preview}
+              icon={Eye}
+              variant="secondary"
+              onClick={() => previewFile({ kind: "torrent", torrentId: torrent.id, fileIndex: null })}
+            />
+            <IconButton
+              label={strings.torrents.openFile}
+              icon={Play}
+              onClick={() => runFileAction(() => openTorrent(torrent.id))}
+            />
+            <IconButton
+              label={strings.torrents.showInFolder}
+              icon={FolderOpen}
+              onClick={() => runFileAction(() => showTorrentInFolder(torrent.id))}
+            />
+          </>
+        )}
         {copies.length > 0 && <MenuButton label={copyText.label} icon={ClipboardCopy} items={copies} />}
         <IconButton label={strings.tiles.hideDetails} icon={PanelBottomClose} onClick={onHide} />
       </div>

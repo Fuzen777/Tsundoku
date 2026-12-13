@@ -32,6 +32,7 @@ import type { DetectedTool } from "./bindings/DetectedTool"
 import type { DownloadLog } from "./bindings/DownloadLog"
 import type { DownloadProgressEvent } from "./bindings/DownloadProgressEvent"
 import type { DownloadSettings } from "./bindings/DownloadSettings"
+import type { EpubChapterContent } from "./bindings/EpubChapterContent"
 import type { FetchedTorrentLinks } from "./bindings/FetchedTorrentLinks"
 import type { FirstRunChoices } from "./bindings/FirstRunChoices"
 import type { FirstRunOptions } from "./bindings/FirstRunOptions"
@@ -61,6 +62,9 @@ import type { MoreRead } from "./bindings/MoreRead"
 import type { MovedFiles } from "./bindings/MovedFiles"
 import type { PastDownload } from "./bindings/PastDownload"
 import type { PendingLink } from "./bindings/PendingLink"
+import type { PreparedPreview } from "./bindings/PreparedPreview"
+import type { PreviewDescriptor } from "./bindings/PreviewDescriptor"
+import type { PreviewSource } from "./bindings/PreviewSource"
 import type { ItemKey } from "./bindings/ItemKey"
 import type { NewWatchedSource } from "./bindings/NewWatchedSource"
 import type { NewItemsStart } from "./bindings/NewItemsStart"
@@ -2033,7 +2037,10 @@ export function onTorrentsOpened(handler: (added: AddedTorrents) => void): Promi
 /** Saves how downloads run, and resolves to the options as saved. Rejects with a DownloadError for a speed limit
  * yt-dlp wouldn't understand. */
 export function saveDownloadOptions(options: DownloadSettings): Promise<DownloadSettings> {
-  if (!isTauri()) return outsideTauri()
+  if (!isTauri()) {
+    standIns.downloadOptions = { ...options }
+    return Promise.resolve({ ...standIns.downloadOptions })
+  }
   return invoke<DownloadSettings>("save_download_options", { options })
 }
 
@@ -2187,4 +2194,64 @@ export function onAppearanceChanged(handler: (options: AppearanceSettings) => vo
 export function onNavigateView(handler: (target: NotificationTarget) => void): Promise<UnlistenFn> {
   if (!isTauri()) return Promise.resolve(() => {})
   return listen<NotificationTarget>("navigate-to-view", (event) => handler(event.payload))
+}
+
+/** Resolves a `preview://` URL for an opaque preview token (`d-*`, `t-*`, `c-*`, `ad-*`, `at-*`), passing data URIs
+ * and browser stand-in URLs straight through. */
+export function previewAssetUrl(token: string): string {
+  if (!isTauri() || token.startsWith("data:") || token.startsWith("blob:")) return token
+  return convertFileSrc(token, "preview")
+}
+
+export function inspectFilePreview(source: PreviewSource, password: string | null = null): Promise<PreviewDescriptor> {
+  if (!isTauri()) return Promise.resolve(standIns.inspectFilePreview(source, password))
+  return invoke<PreviewDescriptor>("inspect_file_preview", { source, password })
+}
+
+export function inspectArchiveEntryPreview(
+  source: PreviewSource,
+  entryIndex: number,
+  sessionToken: string | null = null,
+): Promise<PreviewDescriptor> {
+  if (!isTauri()) return Promise.resolve(standIns.inspectArchiveEntryPreview(source, entryIndex))
+  return invoke<PreviewDescriptor>("inspect_archive_entry_preview", { source, entryIndex, sessionToken })
+}
+
+export function prepareMediaPreview(source: PreviewSource, cacheKey: string | null = null): Promise<PreparedPreview> {
+  if (!isTauri()) return Promise.resolve(standIns.prepareMediaPreview(source, cacheKey))
+  return invoke<PreparedPreview>("prepare_media_preview", { source, cacheKey })
+}
+
+export async function cancelFilePreview(source: PreviewSource, cacheKey: string | null = null): Promise<void> {
+  if (!isTauri()) return
+  await invoke("cancel_file_preview", { source, cacheKey })
+}
+
+export function readEpubChapter(
+  source: PreviewSource,
+  chapterIndex: number,
+  cacheKey: string | null = null,
+): Promise<EpubChapterContent> {
+  if (!isTauri()) return Promise.resolve(standIns.readEpubChapter(source, chapterIndex))
+  return invoke<EpubChapterContent>("read_epub_chapter", { source, cacheKey, chapterIndex })
+}
+
+export async function openTorrent(id: number): Promise<void> {
+  if (!isTauri()) return
+  await invoke("open_torrent", { id })
+}
+
+export async function showTorrentInFolder(id: number): Promise<void> {
+  if (!isTauri()) return
+  await invoke("show_torrent_in_folder", { id })
+}
+
+export async function openTorrentFile(id: number, fileIndex: number): Promise<void> {
+  if (!isTauri()) return
+  await invoke("open_torrent_file", { id, fileIndex })
+}
+
+export async function showTorrentFileInFolder(id: number, fileIndex: number): Promise<void> {
+  if (!isTauri()) return
+  await invoke("show_torrent_file_in_folder", { id, fileIndex })
 }

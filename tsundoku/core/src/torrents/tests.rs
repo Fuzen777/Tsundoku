@@ -5941,3 +5941,80 @@ fn renames_torrents_before_start_in_engine_stopped_and_finished_with_history_syn
         ]
     );
 }
+
+#[test]
+fn resolves_primary_and_per_file_paths_only_for_completed_existing_torrent_files() {
+    let test = Test::new();
+    let dl_dir = test.download_here();
+    let folder = dl_dir.join("Media Pack");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("01.mkv"), b"video1").unwrap();
+    std::fs::write(folder.join("02.jpg"), b"img2").unwrap();
+    let contents = TorrentContents {
+        name: "Media Pack".to_owned(),
+        files: vec![
+            TorrentFile {
+                path: "Media Pack/01.mkv".to_owned(),
+                size: 6,
+            },
+            TorrentFile {
+                path: "Media Pack/02.jpg".to_owned(),
+                size: 4,
+            },
+            TorrentFile {
+                path: "Media Pack/03.txt".to_owned(),
+                size: 5,
+            },
+        ],
+        ..holiday(Some(&hash(75)), None)
+    };
+    let id = test.ready_with(contents);
+    test.torrents.set_shared_files(id, &[0, 1]).unwrap();
+    assert!(matches!(
+        test.torrents.primary_file_path(id),
+        Err(DownloadError::WrongState)
+    ));
+
+    test.torrents.start(id).unwrap();
+    // While downloading: file index 1 already complete, file index 0 still partial -> only index 1 resolves.
+    test.engine.set(id, |s| {
+        s.phase = EnginePhase::Downloading;
+        s.done = 6;
+        s.wanted = 10;
+    });
+    lock(&test.engine.file_bytes).insert(id, vec![2, 4, 0]);
+    assert!(matches!(
+        test.torrents.primary_file_path(id),
+        Err(DownloadError::WrongState)
+    ));
+    assert!(matches!(
+        test.torrents.file_path_at(id, 0),
+        Err(DownloadError::WrongState)
+    ));
+    assert_eq!(
+        test.torrents.file_path_at(id, 1).unwrap(),
+        dl_dir.join("Media Pack").join("02.jpg")
+    );
+    assert!(matches!(
+        test.torrents.file_path_at(id, 2),
+        Err(DownloadError::WrongState)
+    ));
+
+    // Once Finished, both picked files appear in preview_entries and primary_file_path resolves the first existing one.
+    test.engine.set(id, |s| {
+        s.phase = EnginePhase::Complete;
+        s.done = 10;
+        s.wanted = 10;
+    });
+    lock(&test.engine.file_bytes).insert(id, vec![6, 4, 0]);
+    test.torrents.tick(Instant::now());
+    assert_eq!(
+        test.torrents.primary_file_path(id).unwrap(),
+        dl_dir.join("Media Pack").join("01.mkv")
+    );
+    let (title, entries) = test.torrents.preview_entries(id).unwrap();
+    assert_eq!(title, "Media Pack");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].file_index, Some(0));
+    assert_eq!(entries[1].file_index, Some(1));
+}

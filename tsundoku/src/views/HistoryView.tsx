@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import {
   ExternalLink,
+  Eye,
   Film,
   FolderInput,
   FolderOpen,
@@ -59,10 +60,12 @@ import { Page } from "../components/Page"
 import { PickerViewControls } from "../components/PickerViewControls"
 import { RenameDialog } from "../components/RenameDialog"
 import { StatusMessage, type StatusTone } from "../components/StatusMessage"
+import { classes } from "../components/styles"
 import { Thumbnail } from "../components/Thumbnail"
 import { CreatorThumbnail } from "../components/CreatorThumbnail"
 import { ListingPicture } from "../components/ListingPicker"
 import { historyCreatorPicture } from "../creatorPictures"
+import { onAControl } from "../queueItems"
 import { historyRenameTarget } from "../rename"
 import { describeHistoryError, type ErrorDescription } from "../errors"
 import { groupPath } from "../arrange"
@@ -81,6 +84,7 @@ import { type HistoryTarget, useAppActions } from "../navigation"
 import { columnsFor, TILE_GAP, tileWidthIn } from "../pickerLayout"
 import {
   useDownloadFiles,
+  useDoubleClickPreviews,
   useHistory,
   useHistoryArrangement,
   useHistoryDataSize,
@@ -755,9 +759,10 @@ function HistoryTile({
   onRename,
   onError,
 }: HistoryTileProps) {
-  const { showLink } = useAppActions()
+  const { showLink, previewFile } = useAppActions()
   const copyLink = useCopyLink()
   const queryClient = useQueryClient()
+  const doubleClickPreview = useDoubleClickPreviews()
   const { lastDownload } = video
   const kept = video.thumbnailFile && keptThumbnailUrl(video.thumbnailFile)
   // Without a picture of its own, its creator's (a Patreon or Fanbox post's), round.
@@ -790,9 +795,11 @@ function HistoryTile({
     .filter(Boolean)
     .join("\n")
   const tileRename = historyRenameTarget(video)
+  const openBuiltInPreview = () => previewFile({ kind: "download", downloadId: lastDownload.id, position: null })
   const menuItems = (): MenuItem[] => [
     ...(exists
       ? [
+          { label: strings.filePreview.preview, icon: Eye, onSelect: openBuiltInPreview },
           { label: text.openFile, icon: Play, onSelect: () => run(() => openDownload(lastDownload.id)) },
           { label: text.showInFolder, icon: FolderOpen, onSelect: () => run(() => showDownloadInFolder(lastDownload.id)) },
         ]
@@ -846,7 +853,12 @@ function HistoryTile({
       menuLabel={strings.tiles.menu(video.title)}
       menuItems={menuItems}
       onToggle={place.shown ? onHide : onShow}
-      onOpen={exists ? () => run(() => openDownload(lastDownload.id)) : undefined}
+      onOpen={
+        exists
+          ? () => (doubleClickPreview ? openBuiltInPreview() : run(() => openDownload(lastDownload.id)))
+          : undefined
+      }
+      onPreview={exists ? openBuiltInPreview : undefined}
     />
   )
 }
@@ -925,11 +937,12 @@ const HistoryRow = memo(function HistoryRow({
   onRename,
   onHide,
 }: HistoryRowProps) {
-  const { showLink } = useAppActions()
+  const { showLink, previewFile } = useAppActions()
   const copyLink = useCopyLink()
   const queryClient = useQueryClient()
   const [error, setError] = useState<ErrorDescription | null>(null)
   const menu = useContextMenu()
+  const doubleClickPreview = useDoubleClickPreviews()
   const { lastDownload } = video
   const exists = lastDownload.fileExists
   // The thumbnail kept in the data folder, else the site's picture, which may have stopped loading, else its creator's.
@@ -943,9 +956,11 @@ const HistoryRow = memo(function HistoryRow({
   const forget = () => run(() => forgetOne(queryClient, video))
   const renameTarget = historyRenameTarget(video)
   const renameLabel = renameTarget?.kind === "file" ? strings.rename.renameFile : strings.rename.renameFolder
+  const openBuiltInPreview = () => previewFile({ kind: "download", downloadId: lastDownload.id, position: null })
   const rowMenuItems = (): MenuItem[] => [
     ...(exists
       ? [
+          { label: strings.filePreview.preview, icon: Eye, onSelect: openBuiltInPreview },
           { label: text.openFile, icon: Play, onSelect: () => run(() => openDownload(lastDownload.id)) },
           { label: text.showInFolder, icon: FolderOpen, onSelect: () => run(() => showDownloadInFolder(lastDownload.id)) },
         ]
@@ -961,9 +976,34 @@ const HistoryRow = memo(function HistoryRow({
   return (
     <Card
       data-select-key={onHide ? undefined : String(video.id)}
-      className="flex flex-col gap-2 p-3"
+      tabIndex={exists ? 0 : undefined}
+      className={classes(
+        "flex flex-col gap-2 p-3",
+        exists && "focus-visible:outline-2 focus-visible:outline-accent",
+      )}
       onContextMenu={menu.onContextMenu}
-      onKeyDown={menu.openFromKey}
+      onKeyDown={(event) => {
+        if (exists && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
+          event.preventDefault()
+          openBuiltInPreview()
+          return
+        }
+        menu.openFromKey(event)
+      }}
+      onMouseDown={(event) => {
+        if (exists && (event.detail > 1 || event.button === 1) && !onAControl(event.target)) event.preventDefault()
+      }}
+      onAuxClick={(event) => {
+        if (exists && event.button === 1 && !onAControl(event.target)) {
+          event.preventDefault()
+          openBuiltInPreview()
+        }
+      }}
+      onDoubleClick={(event) => {
+        if (!exists || onAControl(event.target)) return
+        if (doubleClickPreview) openBuiltInPreview()
+        else void run(() => openDownload(lastDownload.id))
+      }}
     >
       <div className="flex items-start gap-3">
         <input
@@ -1060,35 +1100,70 @@ const HistoryRow = memo(function HistoryRow({
 /** Every file of a post's download, each with Open File and Show in Folder while it's still there. */
 function FileList({ downloadId, onError }: { downloadId: number; onError: (error: ErrorDescription) => void }) {
   const { data: files } = useDownloadFiles(downloadId, true)
+  const { previewFile } = useAppActions()
+  const doubleClickPreview = useDoubleClickPreviews()
   const run = (action: (downloadId: number, position: number) => Promise<void>, position: number) =>
     action(downloadId, position).catch((error: unknown) => onError(describeHistoryError(error)))
   return (
     <div className="ml-38 flex flex-col divide-y divide-line border-t border-line">
-      {files?.map((file) => (
-        <div key={file.position} className="flex items-center gap-3 py-1.5">
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-xs text-fg-secondary select-text" data-tooltip={file.path}>
-              {fileName(file.path)}
-              {file.size !== null && <span className="ml-2 text-fg-muted tabular-nums">{formatBytes(file.size)}</span>}
-              {!file.exists && <span className="ml-2 text-warning">{text.fileMissing}</span>}
-            </p>
+      {files?.map((file) => {
+        const previewThisFile = () => previewFile({ kind: "download", downloadId, position: file.position })
+        return (
+          <div
+            key={file.position}
+            tabIndex={file.exists ? 0 : undefined}
+            className="flex items-center gap-3 rounded py-1.5 focus-visible:outline-2 focus-visible:outline-accent"
+            onKeyDown={(event) => {
+              if (file.exists && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
+                event.preventDefault()
+                previewThisFile()
+              }
+            }}
+            onMouseDown={(event) => {
+              if (file.exists && (event.detail > 1 || event.button === 1) && !onAControl(event.target)) event.preventDefault()
+            }}
+            onAuxClick={(event) => {
+              if (file.exists && event.button === 1 && !onAControl(event.target)) {
+                event.preventDefault()
+                previewThisFile()
+              }
+            }}
+            onDoubleClick={(event) => {
+              if (!file.exists || onAControl(event.target)) return
+              if (doubleClickPreview) previewThisFile()
+              else void run(openDownloadFile, file.position)
+            }}
+          >
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs text-fg-secondary select-text" data-tooltip={file.path}>
+                {fileName(file.path)}
+                {file.size !== null && <span className="ml-2 text-fg-muted tabular-nums">{formatBytes(file.size)}</span>}
+                {!file.exists && <span className="ml-2 text-warning">{text.fileMissing}</span>}
+              </p>
+            </div>
+            <div className="flex shrink-0">
+              <IconButton
+                label={strings.filePreview.preview}
+                icon={Eye}
+                disabled={!file.exists}
+                onClick={previewThisFile}
+              />
+              <IconButton
+                label={text.openFile}
+                icon={Play}
+                disabled={!file.exists}
+                onClick={() => void run(openDownloadFile, file.position)}
+              />
+              <IconButton
+                label={text.showInFolder}
+                icon={FolderOpen}
+                disabled={!file.exists}
+                onClick={() => void run(showDownloadFileInFolder, file.position)}
+              />
+            </div>
           </div>
-          <div className="flex shrink-0">
-            <IconButton
-              label={text.openFile}
-              icon={Play}
-              disabled={!file.exists}
-              onClick={() => void run(openDownloadFile, file.position)}
-            />
-            <IconButton
-              label={text.showInFolder}
-              icon={FolderOpen}
-              disabled={!file.exists}
-              onClick={() => void run(showDownloadFileInFolder, file.position)}
-            />
-          </div>
-        </div>
-      ))}
+        )
+      })}
     </div>
   )
 }
@@ -1127,12 +1202,19 @@ function DownloadList({ videoId, onError }: { videoId: number; onError: (error: 
   )
 }
 
-/** Open File and Show in Folder, as icon buttons, for a download whose file is still there. */
+/** Preview, Open File and Show in Folder, as icon buttons, for a download whose file is still there. */
 function FileButtons({ download, onError }: { download: PastDownload; onError: (error: ErrorDescription) => void }) {
+  const { previewFile } = useAppActions()
   const run = (action: (downloadId: number) => Promise<void>) =>
     action(download.id).catch((error: unknown) => onError(describeHistoryError(error)))
   return (
     <div className="flex shrink-0">
+      <IconButton
+        label={strings.filePreview.preview}
+        icon={Eye}
+        disabled={!download.fileExists}
+        onClick={() => previewFile({ kind: "download", downloadId: download.id, position: null })}
+      />
       <IconButton
         label={text.openFile}
         icon={Play}

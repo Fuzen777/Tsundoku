@@ -82,6 +82,7 @@ export type TileAction =
   | "enterPassword"
   | "resume"
   | "retry"
+  | "preview"
   | "openFile"
   | "showInFolder"
   | "showLog"
@@ -108,6 +109,7 @@ export function tileActions(item: QueueItem): TileAction[] {
     hold?.kind === "needsPassword" && "enterPassword",
     state === "stopped" && "resume",
     state === "failed" && "retry",
+    state === "done" && "preview",
     state === "done" && "openFile",
     state === "done" && "showInFolder",
     state !== "waiting" && "showLog",

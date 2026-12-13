@@ -44,6 +44,15 @@ use crate::sync::lock;
 /// How long a running torrent goes without anything moving before it's Stalled.
 pub const STALLED_AFTER: Duration = Duration::from_secs(60);
 
+/// One completed existing file of a torrent returned by `Torrents::preview_entries`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TorrentPreviewFile {
+    pub file_index: Option<u32>,
+    pub history_download: Option<(i64, u32)>,
+    pub path: PathBuf,
+    pub size: Option<u64>,
+}
+
 /// The most cells a downloading torrent's piece map has (`piece_map`): fewer for a torrent of fewer pieces.
 pub const PIECE_CELLS: usize = 200;
 
@@ -1102,6 +1111,195 @@ impl Torrents {
             },
             trackers,
         })
+    }
+
+    /// Resolves a completed (`Finished` or `Seeding`) torrent's primary existing file on disk (or its unpacked file for
+    /// split-archive torrents) for `Open File`, `Show in Folder`, and single-torrent previewing.
+    pub fn primary_file_path(&self, id: i64) -> Result<PathBuf, DownloadError> {
+        let (state, download_folder, files, archives_unpacked, history_id, name) = {
+            let state = lock(&self.state);
+            let entry = state
+                .entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .ok_or(DownloadError::NotFound)?;
+            if !matches!(entry.state, TorrentState::Finished | TorrentState::Seeding) {
+                return Err(DownloadError::WrongState);
+            }
+            (
+                entry.state,
+                entry.download_folder.clone(),
+                entry.files.clone(),
+                entry.archives_unpacked,
+                entry.history_id,
+                shown_name(entry).to_owned(),
+            )
+        };
+        let _ = state;
+        if archives_unpacked && let Some(hid) = history_id {
+            if let Ok(path) = self.history.download_path(hid)
+                && path.is_file()
+            {
+                return Ok(path);
+            }
+            if let Ok(hfiles) = self.history.files_of(hid)
+                && let Some(first) = hfiles
+                    .into_iter()
+                    .find(|file| file.exists && Path::new(&file.path).is_file())
+            {
+                return Ok(PathBuf::from(first.path));
+            }
+        }
+        let folder = download_folder.ok_or(DownloadError::WrongState)?;
+        let root = Path::new(&folder);
+        for file in files.iter().flatten().filter(|file| file.picked) {
+            let path = super::moving::inside(root, &file.path);
+            if path.is_file() {
+                return Ok(path);
+            }
+        }
+        Err(DownloadError::Torrent {
+            error: TorrentError::FilesMissing {
+                detail: name,
+                seeding: false,
+            },
+        })
+    }
+
+    /// Resolves one completed picked file of a torrent by `file_index`, requiring it to be picked, finished downloading,
+    /// and present on disk.
+    pub fn file_path_at(&self, id: i64, file_index: u32) -> Result<PathBuf, DownloadError> {
+        let (state, in_engine, download_folder, file) = {
+            let state = lock(&self.state);
+            let entry = state
+                .entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .ok_or(DownloadError::NotFound)?;
+            let file = entry
+                .files
+                .as_ref()
+                .and_then(|files| files.get(file_index as usize))
+                .cloned()
+                .ok_or(DownloadError::NotFound)?;
+            (
+                entry.state,
+                state.in_engine.contains(&id),
+                entry.download_folder.clone(),
+                file,
+            )
+        };
+        if !file.picked
+            || matches!(
+                state,
+                TorrentState::GettingFileList | TorrentState::Ready | TorrentState::Moving
+            )
+        {
+            return Err(DownloadError::WrongState);
+        }
+        let finished = matches!(state, TorrentState::Finished | TorrentState::Seeding);
+        if !finished {
+            let done = if in_engine {
+                self.engine
+                    .file_progress(id)
+                    .and_then(|progress| progress.get(file_index as usize).copied())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            if done < file.size {
+                return Err(DownloadError::WrongState);
+            }
+        }
+        let folder = download_folder.ok_or(DownloadError::WrongState)?;
+        let path = super::moving::inside(Path::new(&folder), &file.path);
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(DownloadError::Torrent {
+                error: TorrentError::FilesMissing {
+                    detail: file.path,
+                    seeding: false,
+                },
+            })
+        }
+    }
+
+    /// Lists all completed existing files belonging to `id` (including unpacked files for split-archive torrents) so
+    /// Prev/Next navigation can step across multi-file torrents.
+    pub fn preview_entries(
+        &self,
+        id: i64,
+    ) -> Result<(String, Vec<TorrentPreviewFile>), DownloadError> {
+        let (title, state, in_engine, download_folder, files, archives_unpacked, history_id) = {
+            let state = lock(&self.state);
+            let entry = state
+                .entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .ok_or(DownloadError::NotFound)?;
+            (
+                shown_name(entry).to_owned(),
+                entry.state,
+                state.in_engine.contains(&id),
+                entry.download_folder.clone(),
+                entry.files.clone().unwrap_or_default(),
+                entry.archives_unpacked,
+                entry.history_id,
+            )
+        };
+        if archives_unpacked
+            && let Some(hid) = history_id
+            && let Ok(hfiles) = self.history.files_of(hid)
+        {
+            let mapped: Vec<TorrentPreviewFile> = hfiles
+                .into_iter()
+                .filter(|file| file.exists && Path::new(&file.path).is_file())
+                .map(|file| TorrentPreviewFile {
+                    file_index: None,
+                    history_download: Some((hid, file.position)),
+                    path: PathBuf::from(&file.path),
+                    size: file.size.and_then(|bytes| u64::try_from(bytes).ok()),
+                })
+                .collect();
+            if !mapped.is_empty() {
+                return Ok((title, mapped));
+            }
+        }
+        let Some(folder) = download_folder else {
+            return Ok((title, Vec::new()));
+        };
+        let finished = matches!(state, TorrentState::Finished | TorrentState::Seeding);
+        let bytes = if !finished && in_engine {
+            self.engine.file_progress(id)
+        } else {
+            None
+        };
+        let root = Path::new(&folder);
+        let mut entries = Vec::new();
+        for (index, file) in files.into_iter().enumerate() {
+            if !file.picked {
+                continue;
+            }
+            let complete = finished
+                || bytes
+                    .as_ref()
+                    .and_then(|progress| progress.get(index).copied())
+                    .is_some_and(|done| done >= file.size);
+            if !complete {
+                continue;
+            }
+            let path = super::moving::inside(root, &file.path);
+            if path.is_file() {
+                entries.push(TorrentPreviewFile {
+                    file_index: u32::try_from(index).ok(),
+                    history_download: None,
+                    path,
+                    size: Some(file.size),
+                });
+            }
+        }
+        Ok((title, entries))
     }
 
     /// How many torrents the engine runs now (checking or downloading): the close guard counts them as downloads.

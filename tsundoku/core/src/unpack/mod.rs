@@ -13,7 +13,7 @@ mod zips;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,6 +23,23 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub use self::sets::{ArchiveSet, Completeness, Format, paths_are_pure_archives, sets_among};
+
+/// One entry inside an archive, in archive order, for previewing contents or extracting a single entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveEntry {
+    pub index: u32,
+    pub path: String,
+    pub size: u64,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+}
+
+/// Every entry of an archive plus which candidate password (1-based) opened it, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveListing {
+    pub entries: Vec<ArchiveEntry>,
+    pub password_index: Option<usize>,
+}
 use crate::cancel::CancelToken;
 use crate::room::{self, DiskSpace};
 use crate::settings::{AfterUnpacking, UnpackPlace};
@@ -275,6 +292,103 @@ fn problem(failure: Failure) -> UnpackProblem {
             detail: "stopped".to_owned(),
         },
     }
+}
+
+/// Lists every entry inside `set` for previewing, trying no password first then each candidate in `passwords`.
+pub fn list_entries(
+    set: &ArchiveSet,
+    passwords: &[String],
+) -> Result<ArchiveListing, UnpackProblem> {
+    match set.completeness() {
+        Completeness::Complete => {}
+        Completeness::Missing(part) => return Err(UnpackProblem::MissingPart { part }),
+        Completeness::Unsupported(detail) => return Err(UnpackProblem::Unsupported { detail }),
+    }
+    let first = set.first().ok_or_else(|| UnpackProblem::MissingPart {
+        part: set.part_name(1),
+    })?;
+    let leading = set.leading_parts();
+    let candidates = std::iter::once(None).chain(passwords.iter().map(|pw| Some(pw.as_str())));
+    let mut tried = 0_u32;
+    for (index, password) in candidates.enumerate() {
+        let listed = match set.format {
+            Format::Zip => zips::list_entries(&leading, password),
+            Format::SevenZip => sevenz::list_entries(&leading, password),
+            Format::Rar => rar::list_entries(first, password),
+        };
+        match (password, listed) {
+            (_, Ok(entries)) => {
+                return Ok(ArchiveListing {
+                    entries,
+                    password_index: password.map(|_| index),
+                });
+            }
+            (None, Err(Failure::NeedsPassword)) => {}
+            (
+                Some(_),
+                Err(Failure::NeedsPassword | Failure::WrongPassword | Failure::Damaged(_)),
+            ) => {
+                tried += 1;
+            }
+            (_, Err(failure)) => return Err(problem(failure)),
+        }
+    }
+    Err(if tried == 0 {
+        UnpackProblem::NeedsPassword
+    } else {
+        UnpackProblem::WrongPassword { tried }
+    })
+}
+
+/// Reads a single entry's bytes from a ZIP/CBZ archive, capped at `max_bytes`.
+pub fn read_zip_entry(
+    set: &ArchiveSet,
+    entry_index: u32,
+    password: Option<&str>,
+    max_bytes: u64,
+) -> Result<Vec<u8>, UnpackProblem> {
+    if set.format != Format::Zip {
+        return Err(UnpackProblem::Unsupported {
+            detail: "single-entry reading is only supported for ZIP and CBZ archives".to_owned(),
+        });
+    }
+    let leading = set.leading_parts();
+    zips::read_entry(&leading, entry_index, password, max_bytes).map_err(problem)
+}
+
+/// Streams a single ZIP/CBZ entry directly to `dest` via a temporary `.part` file.
+pub fn extract_zip_entry_to(
+    set: &ArchiveSet,
+    entry_index: u32,
+    password: Option<&str>,
+    dest: &Path,
+) -> Result<u64, UnpackProblem> {
+    if set.format != Format::Zip {
+        return Err(UnpackProblem::Unsupported {
+            detail: "single-entry extraction is only supported for ZIP and CBZ archives".to_owned(),
+        });
+    }
+    let leading = set.leading_parts();
+    zips::extract_entry_to(&leading, entry_index, password, dest).map_err(problem)
+}
+
+/// Extracts the requested `entry_indices` from a RAR/CBR archive into `dest_dir` in a single sequential pass, returning
+/// `entry_index -> written_path`.
+pub fn extract_rar_entries_to(
+    set: &ArchiveSet,
+    entry_indices: &[u32],
+    password: Option<&str>,
+    dest_dir: &Path,
+) -> Result<HashMap<u32, PathBuf>, UnpackProblem> {
+    if set.format != Format::Rar {
+        return Err(UnpackProblem::Unsupported {
+            detail: "RAR extraction called on a non-RAR archive".to_owned(),
+        });
+    }
+    let first = set.first().ok_or_else(|| UnpackProblem::MissingPart {
+        part: set.part_name(1),
+    })?;
+    rar::extract_entries_to(first, entry_indices, password, dest_dir).map_err(problem)
 }
 
 /// Moves files to the Recycle Bin, where they can be put back: an archive's parts, a .torrent file taken from a folder

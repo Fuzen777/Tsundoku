@@ -147,6 +147,33 @@ fn part_of(name: &str) -> Option<Part> {
     None
 }
 
+/// Like `part_of`, plus comic archive extensions (`.cbz`, `.cbr`) when opening an archive for preview only, so comics
+/// are never auto-unpacked on download.
+fn part_of_preview(name: &str) -> Option<Part> {
+    if let Some(part) = part_of(name) {
+        return Some(part);
+    }
+    if let Some((stem, extension)) = name.rsplit_once('.') {
+        if !stem.is_empty() && extension.eq_ignore_ascii_case("cbz") {
+            return Some(Part {
+                format: Format::Zip,
+                stem: stem.to_owned(),
+                naming: Naming::Single,
+                number: 1,
+            });
+        }
+        if !stem.is_empty() && extension.eq_ignore_ascii_case("cbr") {
+            return Some(Part {
+                format: Format::Rar,
+                stem: stem.to_owned(),
+                naming: Naming::RarOld,
+                number: 1,
+            });
+        }
+    }
+    None
+}
+
 /// The archives `files` belong to, each once, in the order their first file comes: a part of one brings in the parts
 /// beside it, whichever download brought them. A zip whose ".z01" part is beside it is a spanned zip.
 pub fn sets_among(files: &[PathBuf]) -> Vec<ArchiveSet> {
@@ -264,6 +291,57 @@ fn names_in(folder: &Path) -> Vec<String> {
 }
 
 impl ArchiveSet {
+    /// Builds an `ArchiveSet` for a single file or split archive when inspecting it for preview (supports `.zip`,
+    /// `.cbz`, `.7z`, `.rar`, `.cbr`, and split sets without changing download auto-unpacking).
+    pub fn for_preview(path: &Path) -> Option<Self> {
+        let (folder, name) = (path.parent()?, path.file_name()?);
+        let name_str = name.to_string_lossy();
+        let mut part = part_of_preview(&name_str)?;
+        let siblings = names_in(folder);
+        if part.format == Format::Zip
+            && part.naming == Naming::Single
+            && name_str.to_ascii_lowercase().ends_with(".zip")
+            && siblings.iter().any(|sibling| {
+                part_of(sibling).is_some_and(|other| {
+                    other.naming == Naming::ZipSpanned && same_stem(&other.stem, &part.stem)
+                })
+            })
+        {
+            part.naming = Naming::ZipSpanned;
+        }
+        let mut parts: Vec<(u32, PathBuf)> = if name_str.to_ascii_lowercase().ends_with(".cbz")
+            || name_str.to_ascii_lowercase().ends_with(".cbr")
+        {
+            vec![(1, path.to_path_buf())]
+        } else {
+            siblings
+                .iter()
+                .filter_map(|sibling| {
+                    let other = part_of(sibling)?;
+                    let spanned_end = part.naming == Naming::ZipSpanned
+                        && other.format == Format::Zip
+                        && other.naming == Naming::Single;
+                    let number = if spanned_end { u32::MAX } else { other.number };
+                    (other.format == part.format
+                        && (other.naming == part.naming || spanned_end)
+                        && same_stem(&other.stem, &part.stem))
+                    .then(|| (number, folder.join(sibling)))
+                })
+                .collect()
+        };
+        if parts.is_empty() && path.is_file() {
+            parts.push((part.number, path.to_path_buf()));
+        }
+        parts.sort_by_key(|(number, _)| *number);
+        Some(Self {
+            format: part.format,
+            folder: folder.to_path_buf(),
+            stem: part.stem,
+            naming: part.naming,
+            parts,
+        })
+    }
+
     /// The folder it's in, where what it holds goes.
     pub fn folder(&self) -> &Path {
         &self.folder

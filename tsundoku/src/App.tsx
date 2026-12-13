@@ -21,6 +21,7 @@ import {
 import type { AddedTorrents } from "./bindings/AddedTorrents"
 import type { FoundLinks } from "./bindings/FoundLinks"
 import type { ListingKind } from "./bindings/ListingKind"
+import type { PreviewSource } from "./bindings/PreviewSource"
 import { ChaptersContext, type ChapterTarget, type ShownChapters } from "./chapters"
 import { AddBar, type AddBarHandle } from "./components/AddBar"
 import { AppTitle } from "./components/AppTitle"
@@ -29,6 +30,7 @@ import { Button } from "./components/Button"
 import { Card } from "./components/Card"
 import { IconButton } from "./components/IconButton"
 import { PreviewCard } from "./components/PreviewCard"
+import { FilePreviewLightbox } from "./components/preview/FilePreviewLightbox"
 import { Sidebar } from "./components/Sidebar"
 import { StatusMessage } from "./components/StatusMessage"
 import { classes } from "./components/styles"
@@ -465,6 +467,8 @@ export function App() {
   // The What's New card opened by hand (Settings → About), to browse every version's changes, until it's closed.
   const [browsingWhatsNew, setBrowsingWhatsNew] = useState(false)
   const showWhatsNew = useCallback(() => setBrowsingWhatsNew(true), [])
+  const [previewSource, setPreviewSource] = useState<PreviewSource | null>(null)
+  const previewFile = useCallback((source: PreviewSource) => setPreviewSource(source), [])
   // The pending link whose picker shows above Pending, which Needs Attention leaves out meanwhile.
   const openPickerId = preview.state.stage === "idle" ? null : pickingId
   const actions = useMemo(
@@ -478,6 +482,7 @@ export function App() {
       showWatchedDownloads,
       showRules,
       showWhatsNew,
+      previewFile,
     }),
     [
       navigate,
@@ -489,6 +494,7 @@ export function App() {
       showWatchedDownloads,
       showRules,
       showWhatsNew,
+      previewFile,
     ],
   )
 
@@ -660,6 +666,13 @@ export function App() {
           </div>
         </div>
       </OfferToastContext>
+      {previewSource && (
+        <FilePreviewLightbox
+          source={previewSource}
+          onChangeSource={setPreviewSource}
+          onClose={() => setPreviewSource(null)}
+        />
+      )}
     </AppActionsContext>
   )
 }

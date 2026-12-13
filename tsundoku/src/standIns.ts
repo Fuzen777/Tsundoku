@@ -59,6 +59,10 @@ import type { ToolDownload } from "./bindings/ToolDownload"
 import type { Torrent } from "./bindings/Torrent"
 import type { TorrentDetails } from "./bindings/TorrentDetails"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
+import type { EpubChapterContent } from "./bindings/EpubChapterContent"
+import type { PreparedPreview } from "./bindings/PreparedPreview"
+import type { PreviewDescriptor } from "./bindings/PreviewDescriptor"
+import type { PreviewSource } from "./bindings/PreviewSource"
 import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UnpackingRule } from "./bindings/UnpackingRule"
 import type { VideoInfo } from "./bindings/VideoInfo"
@@ -972,7 +976,8 @@ export const standIns = {
     hourlyFileLimit: null,
     unpack: { enabled: true, place: "smart", after: "recycleBin", passwords: [] },
     savePastPasswords: false,
-  } satisfies DownloadSettings,
+    doubleClickPreview: false,
+  } as DownloadSettings,
   addingOptions: {
     watchClipboard: true,
     downloadRightAway: false,
@@ -1451,6 +1456,23 @@ export const standIns = {
       progress: torrentProgressStandIn(14, 701_000_000, 701_000_000, { uploaded: 96_000_000 }),
       finishedAt: Math.floor(Date.now() / 1000) - 3_600,
     }),
+    torrentStandIn(18, "8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e", {
+      name: "Docs & Comics Pack",
+      state: "finished",
+      video: torrentVideoStandIn(
+        "8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e",
+        "Docs & Comics Pack",
+        [
+          ["Guide.md", 1_400],
+          ["Bonus.zip", 12_800],
+          ["Cover.svg", 4_096],
+        ],
+      ),
+      destination: { folder: TORRENTS_FOLDER, source: { kind: "rule", number: 1 } },
+      downloadFolder: TORRENTS_FOLDER,
+      progress: torrentProgressStandIn(18, 18_296, 18_296, { uploaded: 4_096 }),
+      finishedAt: Math.floor(Date.now() / 1000) - 1_800,
+    }),
     torrentStandIn(16, "6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c", {
       link: magnetStandIn("6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c", "Coastlines S01 1080p"),
       name: "Coastlines S01 1080p",
@@ -1662,6 +1684,239 @@ export const standIns = {
   /** A browser can't fetch the files, so every link goes on as a web link. */
   addTorrentWebLinks(links: string[]): FetchedTorrentLinks {
     return { torrents: { added: 0, alreadyHere: 0 }, links }
+  },
+  inspectFilePreview(source: PreviewSource, password: string | null = null): PreviewDescriptor {
+    const svgData = (label: string, accent: string) =>
+      `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500"><rect width="800" height="500" fill="${accent}"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="36">${label}</text></svg>`)}`
+    if (source.kind === "download") {
+      if (source.downloadId === 4 && (source.position ?? 0) === 0) {
+        return {
+          source,
+          fileName: "3780_1.svg",
+          extension: "svg",
+          size: 4_096,
+          modifiedAt: 1_793_400_000,
+          kind: "image",
+          content: { kind: "image", token: svgData("Carousel Photo 1", "#165e83"), mime: "image/svg+xml", needsPrepare: false },
+          items: [
+            { source: { kind: "download", downloadId: 4, position: 0 }, name: "3780_1.svg", size: 4_096 },
+            { source: { kind: "download", downloadId: 4, position: 1 }, name: "notes.md", size: 1_420 },
+          ],
+          currentItem: 0,
+          cacheKey: null,
+        }
+      }
+      if (source.downloadId === 4 && source.position === 1) {
+        return {
+          source,
+          fileName: "notes.md",
+          extension: "md",
+          size: 1_420,
+          modifiedAt: 1_793_400_000,
+          kind: "markdown",
+          content: {
+            kind: "text",
+            format: "markdown",
+            text: "# Post Release Notes\n\n- Built-in markdown previewer\n- Supports `inline code` and **bold text**.",
+            sanitizedHtml: null,
+            truncated: false,
+          },
+          items: [
+            { source: { kind: "download", downloadId: 4, position: 0 }, name: "3780_1.svg", size: 4_096 },
+            { source: { kind: "download", downloadId: 4, position: 1 }, name: "notes.md", size: 1_420 },
+          ],
+          currentItem: 1,
+          cacheKey: null,
+        }
+      }
+      if (source.downloadId === 3) {
+        return {
+          source,
+          fileName: "Big Buck Bunny Comic.cbz",
+          extension: "cbz",
+          size: 14_500_000,
+          modifiedAt: 1_793_259_200,
+          kind: "comic",
+          content: {
+            kind: "comic",
+            format: "cbz",
+            pageTokens: [svgData("Comic Page 1", "#165e83"), svgData("Comic Page 2", "#2b6b4f"), svgData("Comic Page 3", "#6b3b75")],
+            pageNames: ["01.svg", "02.svg", "03.svg"],
+            sessionToken: null,
+          },
+          items: [],
+          currentItem: 0,
+          cacheKey: null,
+        }
+      }
+      if (source.downloadId === 2) {
+        return {
+          source,
+          fileName: "Me at the zoo.epub",
+          extension: "epub",
+          size: 512_000,
+          modifiedAt: 1_793_172_800,
+          kind: "epub",
+          content: {
+            kind: "epub",
+            title: "Me at the Zoo",
+            author: "jawed",
+            chapters: [
+              { index: 0, title: "Chapter 1: Elephants", href: "ch1.xhtml" },
+              { index: 1, title: "Chapter 2: Reflections", href: "ch2.xhtml" },
+            ],
+          },
+          items: [],
+          currentItem: 0,
+          cacheKey: null,
+        }
+      }
+      return {
+        source,
+        fileName: "Finished Preview.svg",
+        extension: "svg",
+        size: 791_201,
+        modifiedAt: 1_793_876_473,
+        kind: "image",
+        content: { kind: "image", token: svgData("Stand-In Image Preview", "#165e83"), mime: "image/svg+xml", needsPrepare: false },
+        items: [],
+        currentItem: 0,
+        cacheKey: null,
+      }
+    }
+    if (source.torrentId === 18 && source.fileIndex === 0) {
+      return {
+        source,
+        fileName: "Guide.md",
+        extension: "md",
+        size: 1_400,
+        modifiedAt: 1_793_876_473,
+        kind: "markdown",
+        content: {
+          kind: "text",
+          format: "markdown",
+          text: "# Torrent Guide\n\nPreviewed directly from a completed torrent file.",
+          sanitizedHtml: null,
+          truncated: false,
+        },
+        items: [
+          { source: { kind: "torrent", torrentId: 18, fileIndex: 0 }, name: "Guide.md", size: 1_400 },
+          { source: { kind: "torrent", torrentId: 18, fileIndex: 1 }, name: "Bonus.zip", size: 12_800 },
+          { source: { kind: "torrent", torrentId: 18, fileIndex: 2 }, name: "Cover.svg", size: 4_096 },
+        ],
+        currentItem: 0,
+        cacheKey: null,
+      }
+    }
+    if (source.torrentId === 18 && (source.fileIndex === 1 || source.fileIndex === null)) {
+      if (password === "wrong") {
+        throw { kind: "archivePasswordNeeded", wrong: true }
+      }
+      return {
+        source,
+        fileName: "Bonus.zip",
+        extension: "zip",
+        size: 12_800,
+        modifiedAt: 1_793_876_473,
+        kind: "archive",
+        content: {
+          kind: "archive",
+          format: "zip",
+          readOnly: false,
+          entries: [
+            { index: 0, path: "notes.txt", size: 512, isDir: false, isSymlink: false, kind: "text", extractable: true },
+            { index: 1, path: "artwork/poster.svg", size: 4_096, isDir: false, isSymlink: false, kind: "image", extractable: true },
+          ],
+          sessionToken: null,
+        },
+        items: [
+          { source: { kind: "torrent", torrentId: 18, fileIndex: 0 }, name: "Guide.md", size: 1_400 },
+          { source: { kind: "torrent", torrentId: 18, fileIndex: 1 }, name: "Bonus.zip", size: 12_800 },
+          { source: { kind: "torrent", torrentId: 18, fileIndex: 2 }, name: "Cover.svg", size: 4_096 },
+        ],
+        currentItem: 1,
+        cacheKey: null,
+      }
+    }
+    if (source.torrentId === 18 && source.fileIndex === 2) {
+      return {
+        source,
+        fileName: "Cover.svg",
+        extension: "svg",
+        size: 4_096,
+        modifiedAt: 1_793_876_473,
+        kind: "image",
+        content: { kind: "image", token: svgData("Torrent Cover", "#2b6b4f"), mime: "image/svg+xml", needsPrepare: false },
+        items: [
+          { source: { kind: "torrent", torrentId: 18, fileIndex: 0 }, name: "Guide.md", size: 1_400 },
+          { source: { kind: "torrent", torrentId: 18, fileIndex: 1 }, name: "Bonus.zip", size: 12_800 },
+          { source: { kind: "torrent", torrentId: 18, fileIndex: 2 }, name: "Cover.svg", size: 4_096 },
+        ],
+        currentItem: 2,
+        cacheKey: null,
+      }
+    }
+    return {
+      source,
+      fileName: "debian-13.2.0-arm64-netinst.iso",
+      extension: "iso",
+      size: 701_000_000,
+      modifiedAt: 1_793_876_473,
+      kind: "unsupported",
+      content: { kind: "unsupported", reason: "Built-in preview isn't available for this file type." },
+      items: [],
+      currentItem: 0,
+      cacheKey: null,
+    }
+  },
+  inspectArchiveEntryPreview(source: PreviewSource, entryIndex: number): PreviewDescriptor {
+    if (entryIndex === 1) {
+      const svg = `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="400" fill="#2b6b4f"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="30">Poster Inside ZIP</text></svg>`)}`
+      return {
+        source,
+        fileName: "poster.svg",
+        extension: "svg",
+        size: 4_096,
+        modifiedAt: null,
+        kind: "image",
+        content: { kind: "image", token: svg, mime: "image/svg+xml", needsPrepare: false },
+        items: [],
+        currentItem: 0,
+        cacheKey: "00000001.svg",
+      }
+    }
+    return {
+      source,
+      fileName: "notes.txt",
+      extension: "txt",
+      size: 512,
+      modifiedAt: null,
+      kind: "text",
+      content: {
+        kind: "text",
+        format: "plain",
+        text: "Contents of notes.txt extracted on demand from Bonus.zip.",
+        sanitizedHtml: null,
+        truncated: false,
+      },
+      items: [],
+      currentItem: 0,
+      cacheKey: "00000000.txt",
+    }
+  },
+  prepareMediaPreview(_source: PreviewSource, _cacheKey: string | null): PreparedPreview {
+    return { token: "", mime: "video/mp4", reason: "native" }
+  },
+  readEpubChapter(_source: PreviewSource, chapterIndex: number): EpubChapterContent {
+    const body =
+      chapterIndex === 0
+        ? "<p>Here we are in front of the elephants.</p>"
+        : "<p>Second chapter of the built-in EPUB reader.</p>"
+    return {
+      index: chapterIndex,
+      title: chapterIndex === 0 ? "Chapter 1: Elephants" : "Chapter 2: Reflections",
+      html: `<!DOCTYPE html><html><body style="font-family:sans-serif;padding:24px">${body}</body></html>`,
+    }
   },
   /**
    * A downloaded video after a short wait; a post of images for an Instagram link; a post of files for a Gofile link

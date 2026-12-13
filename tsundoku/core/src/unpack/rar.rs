@@ -5,14 +5,17 @@
 //! callback: the part it can't find is the one the archive waits for.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_int;
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use unrar_sys as native;
 
 use super::files::{EntryFile, Output, from_file_time};
-use super::{Failure, Listing};
+use super::{ArchiveEntry, Failure, Listing};
 use crate::sync::lock;
 
 /// The library keeps some state of its own between calls (its error handler), so one archive is read at a time.
@@ -44,9 +47,48 @@ struct Session<'s, 'a> {
     writing: RefCell<Writing<'s, 'a>>,
 }
 
+struct DestFile {
+    file: File,
+    part_path: PathBuf,
+    final_path: PathBuf,
+}
+
+impl DestFile {
+    fn open(final_path: PathBuf) -> Result<Self, Failure> {
+        let part_path = final_path.with_extension("part");
+        let file = File::create(&part_path).map_err(|error| Failure::write(&part_path, &error))?;
+        Ok(Self {
+            file,
+            part_path,
+            final_path,
+        })
+    }
+
+    fn write_all(&mut self, data: &[u8]) -> Result<(), Failure> {
+        self.file
+            .write_all(data)
+            .map_err(|error| Failure::write(&self.part_path, &error))
+    }
+
+    fn finish(self) -> Result<PathBuf, Failure> {
+        drop(self.file);
+        fs::rename(&self.part_path, &self.final_path).map_err(|error| {
+            let _ = fs::remove_file(&self.part_path);
+            Failure::write(&self.final_path, &error)
+        })?;
+        Ok(self.final_path)
+    }
+
+    fn discard(self) {
+        drop(self.file);
+        let _ = fs::remove_file(&self.part_path);
+    }
+}
+
 struct Writing<'s, 'a> {
     output: Option<&'s mut Output<'a>>,
     entry: Option<EntryFile>,
+    dest_file: Option<DestFile>,
     /// Why writing stopped, when it did: a write that failed, or a stop.
     stopped: Option<Failure>,
 }
@@ -60,6 +102,7 @@ impl<'s, 'a> Session<'s, 'a> {
             writing: RefCell::new(Writing {
                 output,
                 entry: None,
+                dest_file: None,
                 stopped: None,
             }),
         }
@@ -75,8 +118,18 @@ impl<'s, 'a> Session<'s, 'a> {
         let Writing {
             output,
             entry,
+            dest_file,
             stopped,
         } = &mut *writing;
+        if let Some(dest) = dest_file.as_mut() {
+            return match dest.write_all(data) {
+                Ok(()) => true,
+                Err(failure) => {
+                    *stopped = Some(failure);
+                    false
+                }
+            };
+        }
         let (Some(output), Some(entry)) = (output.as_deref_mut(), entry.as_mut()) else {
             return true;
         };
@@ -245,6 +298,82 @@ pub(super) fn list(first: &Path, password: Option<&str>) -> Result<Listing, Fail
         process(&handle, &session, native::RAR_SKIP)?;
     }
     Ok(listing)
+}
+
+/// Lists every entry in a RAR/CBR archive in archive order (`RAR_OM_LIST`).
+pub(super) fn list_entries(
+    first: &Path,
+    password: Option<&str>,
+) -> Result<Vec<ArchiveEntry>, Failure> {
+    let _one = lock(&ONE_AT_A_TIME);
+    let session = Session::new(password, None);
+    let handle = open(first, native::RAR_OM_LIST, &session)?;
+    let mut entries = Vec::new();
+    let mut index = 0_u32;
+    while let Some(header) = next_header(&handle, &session)? {
+        // SAFETY: the name is the header's own array, NUL-terminated within it.
+        let path = unsafe { wide_string(header.filename_w.as_ptr(), header.filename_w.len()) };
+        entries.push(ArchiveEntry {
+            index,
+            path,
+            size: size_of(&header),
+            is_dir: is_directory(&header),
+            is_symlink: header.redir_type != 0,
+        });
+        process(&handle, &session, native::RAR_SKIP)?;
+        index = index
+            .checked_add(1)
+            .ok_or_else(|| Failure::Unsupported("too many archive entries".to_owned()))?;
+    }
+    Ok(entries)
+}
+
+/// Extracts `entry_indices` into `dest_dir/<index>` in a single sequential RAR pass, returning `index -> path`.
+pub(super) fn extract_entries_to(
+    first: &Path,
+    entry_indices: &[u32],
+    password: Option<&str>,
+    dest_dir: &Path,
+) -> Result<HashMap<u32, PathBuf>, Failure> {
+    if entry_indices.is_empty() {
+        return Ok(HashMap::new());
+    }
+    fs::create_dir_all(dest_dir).map_err(|error| Failure::write(dest_dir, &error))?;
+    let wanted: HashSet<u32> = entry_indices.iter().copied().collect();
+    let _one = lock(&ONE_AT_A_TIME);
+    let session = Session::new(password, None);
+    let handle = open(first, native::RAR_OM_EXTRACT, &session)?;
+    let mut extracted = HashMap::with_capacity(wanted.len());
+    let mut index = 0_u32;
+    while let Some(header) = next_header(&handle, &session)? {
+        let take = wanted.contains(&index) && !is_directory(&header) && header.redir_type == 0;
+        if !take {
+            process(&handle, &session, native::RAR_SKIP)?;
+            index = index.saturating_add(1);
+            continue;
+        }
+        let final_path = dest_dir.join(format!("entry-{index}.bin"));
+        session.writing.borrow_mut().dest_file = Some(DestFile::open(final_path)?);
+        let tested = process(&handle, &session, native::RAR_TEST);
+        let dest = session.writing.borrow_mut().dest_file.take();
+        match (tested, dest) {
+            (Ok(()), Some(dest)) => {
+                extracted.insert(index, dest.finish()?);
+            }
+            (Err(failure), dest) => {
+                if let Some(dest) = dest {
+                    dest.discard();
+                }
+                return Err(failure);
+            }
+            (Ok(()), None) => {}
+        }
+        if extracted.len() == wanted.len() {
+            break;
+        }
+        index = index.saturating_add(1);
+    }
+    Ok(extracted)
 }
 
 pub(super) fn unpack(

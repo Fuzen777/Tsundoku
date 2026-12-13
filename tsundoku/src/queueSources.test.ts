@@ -105,6 +105,7 @@ describe("tileActions", () => {
       "cancel",
     ])
     expect(tileActions(plain("done"))).toEqual([
+      "preview",
       "openFile",
       "showInFolder",
       "showLog",

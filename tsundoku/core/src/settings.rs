@@ -920,6 +920,9 @@ pub struct DownloadSettings {
     /// list (`UnpackSettings::passwords`), and tried by itself after it (`passwords::known`). Off unless turned on, and
     /// in settings saved before 0.2.6.
     pub save_past_passwords: bool,
+    /// When enabled (Settings → Downloads), double-clicking a completed file opens Tsundoku's built-in previewer
+    /// instead of launching the default external app.
+    pub double_click_preview: bool,
 }
 
 /// Unpacking the zip, 7z and rar archives downloads bring, beside them (`unpack`). Settings → Archives edits it.
@@ -1003,6 +1006,7 @@ impl Default for DownloadSettings {
             hourly_file_limit: None,
             unpack: UnpackSettings::default(),
             save_past_passwords: false,
+            double_click_preview: false,
         }
     }
 }

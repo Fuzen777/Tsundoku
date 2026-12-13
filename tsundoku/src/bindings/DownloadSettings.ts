@@ -57,4 +57,9 @@ unpack: UnpackSettings,
  * list (`UnpackSettings::passwords`), and tried by itself after it (`passwords::known`). Off unless turned on, and
  * in settings saved before 0.2.6.
  */
-savePastPasswords: boolean, };
+savePastPasswords: boolean, 
+/**
+ * When enabled (Settings → Downloads), double-clicking a completed file opens Tsundoku's built-in previewer
+ * instead of launching the default external app.
+ */
+doubleClickPreview: boolean, };

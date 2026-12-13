@@ -7,7 +7,7 @@ import type { SitePacing } from "../../bindings/SitePacing"
 import { AtOnceSelect } from "../../components/AtOnceSelect"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
-import { Field, SelectInput, TextInput } from "../../components/Field"
+import { Checkbox, Field, SelectInput, TextInput } from "../../components/Field"
 import { HelpMenu } from "../../components/HelpMenu"
 import { DEFAULT_POST_FILE_NAME, PostNameInput } from "../../components/PostNameInput"
 import { Section } from "../../components/Section"
@@ -142,6 +142,15 @@ export function DownloadsSection() {
           disabled={!options}
           onSave={(rateLimit) => save({ rateLimit })}
         />
+        <div className="flex flex-col gap-1">
+          <Checkbox
+            label={text.doubleClickPreview}
+            checked={options?.doubleClickPreview ?? false}
+            disabled={!options}
+            onChange={(doubleClickPreview) => void save({ doubleClickPreview })}
+          />
+          <p className="pl-6 text-xs text-fg-muted">{text.doubleClickPreviewHint}</p>
+        </div>
         {error && <StatusMessage tone="danger" {...error} />}
         {presetError && <StatusMessage tone="danger" {...presetError} />}
       </Card>

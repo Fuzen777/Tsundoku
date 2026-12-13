@@ -1,5 +1,6 @@
 import type { BackupError } from "./bindings/BackupError"
 import type { DownloadError } from "./bindings/DownloadError"
+import type { FilePreviewError } from "./bindings/FilePreviewError"
 import type { HistoryError } from "./bindings/HistoryError"
 import type { LinkFileError } from "./bindings/LinkFileError"
 import type { PostNameError } from "./bindings/PostNameError"
@@ -441,6 +442,33 @@ export function describePostNameError(error: PostNameError): ErrorDescription {
       return { message: text.unknownPlaceholder(error.name) }
     case "forbiddenCharacter":
       return { message: text.forbiddenCharacter(error.character) }
+  }
+}
+
+export function describeFilePreviewError(error: unknown): ErrorDescription {
+  if (!isCoreError<FilePreviewError>(error)) return unexpected(error)
+  const text = strings.filePreview.errors
+  switch (error.kind) {
+    case "fileMissing":
+      return { message: text.fileMissing, detail: error.path }
+    case "notFound":
+      return { message: text.notFound }
+    case "wrongState":
+      return { message: text.wrongState }
+    case "archivePasswordNeeded":
+      return { message: text.archivePasswordNeeded(error.wrong) }
+    case "damagedArchive":
+      return { message: text.damagedArchive, detail: error.detail }
+    case "ffmpegUnavailable":
+      return { message: text.ffmpegUnavailable }
+    case "transcodeFailed":
+      return { message: text.transcodeFailed, detail: error.detail }
+    case "cancelled":
+      return { message: text.cancelled }
+    case "unsupportedFormat":
+      return { message: text.unsupportedFormat, detail: error.detail }
+    case "io":
+      return { message: text.io, detail: error.detail }
   }
 }
 

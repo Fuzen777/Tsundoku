@@ -104,6 +104,8 @@ interface ItemTileProps {
   onToggle: () => void
   /** A double-click, such as opening a download's file. */
   onOpen?: () => void
+  /** Spacebar when focused or middle-click: opens the built-in file previewer. */
+  onPreview?: () => void
 }
 
 /**
@@ -134,6 +136,7 @@ export function ItemTile({
   menuItems,
   onToggle,
   onOpen,
+  onPreview,
 }: ItemTileProps) {
   const { ratio, labels, shown } = place
   const tile = useRef<HTMLDivElement>(null)
@@ -165,9 +168,23 @@ export function ItemTile({
           if (event.detail < 2) onToggle()
         }}
         onDoubleClick={onOpen}
+        onMouseDown={(event) => {
+          if (event.button === 1 && onPreview) event.preventDefault()
+        }}
+        onAuxClick={(event) => {
+          if (event.button === 1 && onPreview) {
+            event.preventDefault()
+            onPreview()
+          }
+        }}
         onContextMenu={menu.onContextMenu}
         onKeyDown={(event) => {
           if (menu.openFromKey(event)) return
+          if (event.key === " " && onPreview) {
+            event.preventDefault()
+            onPreview()
+            return
+          }
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault()
             onToggle()

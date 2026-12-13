@@ -2,6 +2,7 @@ import { useState } from "react"
 import {
   ClipboardCopy,
   ExternalLink,
+  Eye,
   FileText,
   FolderInput,
   FolderOpen,
@@ -36,8 +37,10 @@ import { useCopyLink } from "../copyLink"
 import { describeDownloadError, fixFor, type ErrorDescription } from "../errors"
 import { formatContents, joinDetails } from "../format"
 import { canTryNow, describeHold, holdEnd, useTimeLeft } from "../holds"
+import { useAppActions } from "../navigation"
 import { pickSummary } from "../postFiles"
 import { cachedPreviewSource } from "../previewThumbnails"
+import { useDoubleClickPreviews } from "../queries"
 import { justFinished, useDownloadProgress } from "../queueEvents"
 import {
   changeFolder,
@@ -100,6 +103,12 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
   const look = useQueueLook()
   const copyLink = useCopyLink()
   const menu = useContextMenu()
+  const { previewFile } = useAppActions()
+  const doubleClickPreview = useDoubleClickPreviews()
+  const openBuiltInPreview = () => {
+    if (!item.result) return
+    previewFile({ kind: "download", downloadId: item.result.downloadId, position: null })
+  }
 
   const copyDetails = () => {
     if (!item.error) return
@@ -128,6 +137,8 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
         }
       case "retry":
         return { label: queue.retry, icon: RefreshCw, onSelect: () => act(retryDownload) }
+      case "preview":
+        return { label: strings.filePreview.preview, icon: Eye, onSelect: openBuiltInPreview }
       case "openFile":
         return { label: queue.openFile, icon: Play, onSelect: () => actOnFile(openDownload) }
       case "showInFolder":
@@ -176,16 +187,36 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
 
   return (
     <Card
+      tabIndex={opensFile ? 0 : undefined}
       // A download that just finished flashes green as it's drawn, in Downloading or again under Done.
-      className={classes("flex items-start gap-3 p-3", justFinished(item.id) && "motion-safe:animate-finished")}
+      className={classes(
+        "flex items-start gap-3 p-3",
+        opensFile && "focus-visible:outline-2 focus-visible:outline-accent",
+        justFinished(item.id) && "motion-safe:animate-finished",
+      )}
       onContextMenu={menu.onContextMenu}
-      onKeyDown={menu.openFromKey}
-      onDoubleClick={(event) => {
-        if (opensFile && !onAControl(event.target)) actOnFile(openDownload)
+      onKeyDown={(event) => {
+        if (opensFile && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
+          event.preventDefault()
+          openBuiltInPreview()
+          return
+        }
+        menu.openFromKey(event)
       }}
-      // Its double-click opens the file rather than selecting a word of its title.
+      onAuxClick={(event) => {
+        if (opensFile && event.button === 1 && !onAControl(event.target)) {
+          event.preventDefault()
+          openBuiltInPreview()
+        }
+      }}
+      onDoubleClick={(event) => {
+        if (!opensFile || onAControl(event.target)) return
+        if (doubleClickPreview) openBuiltInPreview()
+        else actOnFile(openDownload)
+      }}
+      // Its double-click opens the file rather than selecting a word of its title, and middle-click previews without autoscroll.
       onMouseDown={(event) => {
-        if (opensFile && event.detail > 1 && !onAControl(event.target)) event.preventDefault()
+        if (opensFile && (event.detail > 1 || event.button === 1) && !onAControl(event.target)) event.preventDefault()
       }}
     >
       {item.video.thumbnailUrl ? (
@@ -294,6 +325,12 @@ export function QueueRow({ item, opens = null, onHide }: QueueRowProps) {
         )}
         {item.state === "done" && (
           <>
+            <IconButton
+              label={strings.filePreview.preview}
+              icon={Eye}
+              variant="secondary"
+              onClick={openBuiltInPreview}
+            />
             <IconButton
               label={strings.queue.openFile}
               icon={Play}

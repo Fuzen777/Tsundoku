@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.137 · 2026-12-13
+
+### Added
+
+- **Built-In Files Previewer & Completed Torrent File Actions (TSUN-008)**: added a full-window lightbox previewer (`components/Lightbox.tsx` and `preview://` HTTP `Range` streaming isolated from Tauri IPC) supporting images (`.svg` isolated in `<img>`, zoom/pan, on-demand `ffmpeg` conversion for `.heic`/`.tiff`/`.psd`/`.jxl`), video and audio (`ffprobe`/`ffmpeg` on-demand remuxing/transcoding with cancel and a 512 MiB LRU preview cache), native PDF iframes, Markdown/HTML/JSON/subtitles/CP437 `.nfo`/code text viewers with wrap and source toggles, EPUB chapters with collapsible TOC, natural-sorted `.cbz`/`.cbr` comic galleries, password-aware `.zip`/`.7z`/`.rar` archive browsing with nested ZIP entry drill-down, and metadata + **Open in Default App** / **Show in Folder** fallback for unsupported binaries. Triggerable via **Preview**, `Space`, and middle-click across **Downloads** (rows, tiles, **Already Downloaded**), **History** (rows, tiles, post files, download lists), **Watched** (**Latest Downloads**), and **Torrents** (rows, Details header, and completed picked files in **Show Files**), plus **Open File** and **Show in Folder** parity for completed torrents and per-file picker items, and an opt-in **Settings → Downloads → Double-Click Opens Built-In Previewer** toggle.
+
 ## 0.2.136 · 2026-12-13
 
 ### Added
