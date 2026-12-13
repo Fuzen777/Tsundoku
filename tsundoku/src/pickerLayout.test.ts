@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { PickerLayout } from "./bindings/PickerLayout"
 import type { PickerView } from "./bindings/PickerView"
 import {
+  DEFAULT_PICKER_LAYOUTS,
   columnsFor,
   intoColumns,
   ownShape,
@@ -95,6 +96,13 @@ describe("ownShape", () => {
 
   it("is null for a picture without a size", () => {
     expect(ownShape({ naturalWidth: 0, naturalHeight: 0 })).toBeNull()
+  })
+})
+
+describe("DEFAULT_PICKER_LAYOUTS", () => {
+  it("gives watched its own default layout independent of items", () => {
+    expect(DEFAULT_PICKER_LAYOUTS.watched).toEqual({ view: "gallery", size: 2, hideDownloaded: false })
+    expect(DEFAULT_PICKER_LAYOUTS.watched).not.toBe(DEFAULT_PICKER_LAYOUTS.items)
   })
 })
 

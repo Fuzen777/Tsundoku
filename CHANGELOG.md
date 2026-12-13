@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.118 · 2026-12-13
+
+### Changed
+
+- **Watched Top-Level Layout Controls & Independent Saved Layout (TSUN-051)**: hoisted the **List / Masonry / Gallery** and picture-size controls for **Watched → Sources** cards into the top-level **Watched** header beside **Check All** (removing duplicated layout controls from individual source cards while keeping them inside **All New Items**), and saved Watched's picker layout independently from Pending's listing picker (`pickers.watched`).
+
 ## 0.2.117 · 2026-12-13
 
 ### Changed

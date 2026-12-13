@@ -53,6 +53,7 @@ import { ListedItems } from "../components/ListingPicker"
 import { Menu, type MenuItem } from "../components/Menu"
 import { Page } from "../components/Page"
 import { PickerToolbar } from "../components/PickerToolbar"
+import { PickerViewControls } from "../components/PickerViewControls"
 import { PresentItem } from "../components/PresentItem"
 import { SegmentedControl } from "../components/SegmentedControl"
 import { SourcePicture } from "../components/SourcePicture"
@@ -130,6 +131,7 @@ const remembered: { expansion: ReadonlyMap<number, boolean> } = { expansion: new
 export function WatchedView() {
   const { data: sources = [] } = useWatchedSources()
   const { arrangement, ready, change, error: arrangeError } = useWatchedArrangement()
+  const { layout: watchedLayout, change: changeWatchedLayout } = usePickerLayout("watched")
   const [expansion, setExpansion] = useState(remembered.expansion)
   const folds = useFoldedGroups("watched")
   const [error, setError] = useState<ErrorDescription | null>(null)
@@ -178,7 +180,13 @@ export function WatchedView() {
   )
 
   return (
-    <Page title={strings.nav.watched} actions={actions}>
+    <Page
+      title={strings.nav.watched}
+      actions={actions}
+      viewControls={
+        sources.length > 0 && !showingAll && <PickerViewControls layout={watchedLayout} onChange={changeWatchedLayout} />
+      }
+    >
       {sources.length === 0 ? (
         <EmptyState icon={Eye} title={text.emptyTitle} body={text.emptyBody} />
       ) : (
@@ -745,6 +753,7 @@ function AllNewItems({ sources }: { sources: readonly WatchedSource[] }) {
     <Card className="flex min-h-0 flex-col p-4">
       <TabbedWatchedPicker
         fill
+        showLayoutControls
         items={newItems}
         startsUnreviewed={(item) =>
           itemStartsUnreviewed(item, byId.get(item.sourceId) ?? { newItemsStart: null }, options?.newItemsStart)
@@ -779,6 +788,9 @@ interface TabbedWatchedPickerProps<Item extends WatchedItem> {
   showUploader: boolean
   sourceOf?: (item: Item) => string
   fill?: boolean
+  /** Whether to show layout/size controls in the toolbar (true in All New Items; omitted in SourceCard where the
+   * top-level Watched header owns them). */
+  showLayoutControls?: boolean
   lockedTab?: {
     items: readonly Item[]
     onDownload: (picked: Item[]) => Promise<unknown>
@@ -800,6 +812,7 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
   showUploader,
   sourceOf,
   fill = false,
+  showLayoutControls = false,
   lockedTab,
   onDownload,
   onSkipAll,
@@ -810,7 +823,7 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
   const seenUnreviewedRef = useRef<Set<string>>(new Set())
-  const { layout, change: changeLayout } = usePickerLayout("items")
+  const { layout, change: changeLayout } = usePickerLayout("watched")
 
   const visible = layout.hideDownloaded ? items.filter((item) => !isKnown(item)) : items
   const newTypes = useTypeFilter(visible)
@@ -960,8 +973,8 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
             disabled: busy,
           }}
           tabs={tabControl}
-          layout={layout}
-          onLayoutChange={changeLayout}
+          layout={showLayoutControls ? layout : undefined}
+          onLayoutChange={showLayoutControls ? changeLayout : undefined}
         />
         <ListedItems
           key="locked"
@@ -1045,8 +1058,8 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
           disabled: busy,
           onChange: (hideDownloaded) => changeLayout((latest) => ({ ...latest, hideDownloaded })),
         }}
-        layout={layout}
-        onLayoutChange={changeLayout}
+        layout={showLayoutControls ? layout : undefined}
+        onLayoutChange={showLayoutControls ? changeLayout : undefined}
       />
       {items.length === 0 ? (
         <p className="text-fg-secondary">{text.allNewNone}</p>
@@ -1126,7 +1139,7 @@ function PlainItemPicker<Item extends WatchedItem>({
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
-  const { layout, change: changeLayout } = usePickerLayout("items")
+  const { layout } = usePickerLayout("watched")
   const types = useTypeFilter(items)
   const shown = types.shown
   const isTicked = (item: Item) => isSelectable(item, allowLocked) && chosen.has(itemKey(item))
@@ -1174,8 +1187,6 @@ function PlainItemPicker<Item extends WatchedItem>({
         }}
         count={joinDetails([text.selected(picked.length, shown.length), hidden > 0 && strings.picker.hidden(hidden)])}
         typeFilter={{ counts: types.counts, value: types.type, onChange: types.choose, disabled: busy }}
-        layout={layout}
-        onLayoutChange={changeLayout}
       />
       <ListedItems
         items={shown}

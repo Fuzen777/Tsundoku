@@ -6,9 +6,13 @@ import type { PickerLayout } from "./PickerLayout";
  */
 export type PickerLayouts = { 
 /**
- * A channel's, playlist's or account's items, on the preview card and under a watched source.
+ * A channel's, playlist's or account's items, on the preview card.
  */
 items: PickerLayout, 
+/**
+ * Watched sources' cards and All New Items.
+ */
+watched: PickerLayout, 
 /**
  * A post's pictures and videos, on the preview card and in Pending.
  */

@@ -1584,8 +1584,10 @@ pub enum WatchedSort {
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
 pub struct PickerLayouts {
-    /// A channel's, playlist's or account's items, on the preview card and under a watched source.
+    /// A channel's, playlist's or account's items, on the preview card.
     pub items: PickerLayout,
+    /// Watched sources' cards and All New Items.
+    pub watched: PickerLayout,
     /// A post's pictures and videos, on the preview card and in Pending.
     pub post_files: PickerLayout,
     /// Every download in the Downloads view: one choice for the whole view. Named for the downloads under a channel's,
@@ -1604,6 +1606,7 @@ impl Default for PickerLayouts {
     fn default() -> Self {
         Self {
             items: PickerLayout::default(),
+            watched: PickerLayout::default(),
             post_files: PickerLayout {
                 view: PickerView::Gallery,
                 size: 1,
@@ -2040,6 +2043,11 @@ mod tests {
                     size: 2,
                     hide_downloaded: false,
                 },
+                watched: PickerLayout {
+                    view: PickerView::Gallery,
+                    size: 2,
+                    hide_downloaded: false,
+                },
                 post_files: PickerLayout {
                     view: PickerView::Gallery,
                     size: 1,
@@ -2087,6 +2095,8 @@ mod tests {
             !pickers.post_files.hide_downloaded,
             "settings from before Hide Downloaded show everything"
         );
+        // From before Watched kept a layout of its own: it starts as Gallery at 120 px.
+        assert_eq!(pickers.watched, PickerLayout::default());
         // From before the Queue had views: its own starts as Gallery.
         assert_eq!(pickers.queue_sources, PickerLayout::default());
         // From before Pending and History had views: they keep their rows.
@@ -2123,6 +2133,11 @@ mod tests {
                 view: PickerView::List,
                 size: 0,
                 hide_downloaded: false,
+            },
+            watched: PickerLayout {
+                view: PickerView::Masonry,
+                size: 3,
+                hide_downloaded: true,
             },
             post_files: PickerLayout {
                 view: PickerView::Masonry,

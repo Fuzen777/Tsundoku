@@ -1489,6 +1489,7 @@ export const standIns = {
   } satisfies ListArrangements,
   pickerLayouts: {
     items: { view: "gallery", size: 2, hideDownloaded: false },
+    watched: { view: "gallery", size: 2, hideDownloaded: false },
     postFiles: { view: "gallery", size: 1, hideDownloaded: false },
     queueSources: { view: "gallery", size: 2, hideDownloaded: false },
     pending: { view: "list", size: 2, hideDownloaded: false },

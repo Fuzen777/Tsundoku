@@ -60,8 +60,8 @@ interface PickerToolbarProps {
     disabled?: boolean
     onChange: (hideDownloaded: boolean) => void
   }
-  layout: PickerLayout
-  onLayoutChange: (update: (layout: PickerLayout) => PickerLayout) => void
+  layout?: PickerLayout
+  onLayoutChange?: (update: (layout: PickerLayout) => PickerLayout) => void
   trailing?: ReactNode
 }
 
@@ -122,7 +122,7 @@ export function PickerToolbar({
           />
         )}
         {tabs}
-        <PickerViewControls layout={layout} onChange={onLayoutChange} />
+        {layout && onLayoutChange && <PickerViewControls layout={layout} onChange={onLayoutChange} />}
         {trailing}
       </div>
     </div>
