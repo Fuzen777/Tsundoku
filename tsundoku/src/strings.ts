@@ -2938,7 +2938,7 @@ export const strings = {
       adopted: "Adopted",
       duplicate: "Downloaded Before",
       sent: "Sent",
-      downloadedBeforeAt: (date: string) => `Previously downloaded on ${date}.`,
+      downloadedBeforeAt: (date: string) => `Previously downloaded on ${date} — sent to Pending.`,
       wouldTake: "Would Take",
       left: "Left to the Browser",
       looking: "Looking…",

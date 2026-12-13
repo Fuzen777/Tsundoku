@@ -2,6 +2,15 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.143 · 2026-12-13
+
+### Changed
+
+- **Send Browser-Intercepted Duplicate Downloads to Pending (TSUN-056)**:
+  - Routed repeat regular browser downloads matching History (`find_browser_duplicate`, unless bypassed with `Shift+Alt+click`) to **Pending** (`Ready`, grouped under **Downloaded Before** and skipped by **Start All**, leaving `.torrent` and `magnet:` duplicates in **Torrents**).
+  - Persisted `pending_links.direct` (`DirectFile` metadata via SQLite migration 46, never persisting cookies or headers) so duplicate browser links survive restarts, deduplicate on repeat clicks while preserving chosen folder/rule/custom name, and dispatch **Download Again** straight to `direct_runner` using cached in-memory headers or extension `getCookies` fallback (failing cleanly with **Open Source Page** if a signed URL expires).
+  - Bumped the shipped browser extension to `0.5.1` and updated duplicate copy across the in-page toast (`Already downloaded — sent to Pending`), extension popup, **Seen in the Browser** (`Previously downloaded on … — sent to Pending.`), and Windows/custom **Already Downloaded** notifications (which now navigate to **Pending** on click).
+
 ## 0.2.142 · 2026-12-13
 
 ### Added

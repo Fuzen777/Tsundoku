@@ -145,7 +145,7 @@ pub trait BridgeListener: Send + Sync {
     fn seen(&self, download: &SeenDownload);
     /// Seen in the Browser was cleared.
     fn seen_cleared(&self) {}
-    /// A browser download matched Downloaded Before and was paused in Downloads.
+    /// A browser download matched Downloaded Before and was sent to Pending.
     fn duplicate_caught(&self, _name: &str, _downloaded_at: i64) {}
     /// A browser connected or left, or Take mode changed.
     fn connections_changed(&self);
@@ -826,13 +826,15 @@ impl Bridge {
                         debug_log::write(
                             Area::Browser,
                             format_args!(
-                                "Paused duplicate browser download from {site} (downloaded before)"
+                                "Sent duplicate browser download from {site} to Pending (downloaded before)"
                             ),
                         );
                     }
                     Err(error) => debug_log::write(
                         Area::Browser,
-                        format_args!("Couldn't pause duplicate download from {site}: {error}"),
+                        format_args!(
+                            "Couldn't send duplicate download from {site} to Pending: {error}"
+                        ),
                     ),
                 });
                 return;
@@ -1098,13 +1100,15 @@ impl Bridge {
                         bridge.listener.duplicate_caught(&name, downloaded_at);
                         debug_log::write(
                             Area::Browser,
-                            format_args!("Paused finished duplicate from {site}"),
+                            format_args!("Sent finished duplicate from {site} to Pending"),
                         );
                     }
                     Err(error) => {
                         debug_log::write(
                             Area::Browser,
-                            format_args!("Couldn't pause finished duplicate from {site}: {error}"),
+                            format_args!(
+                                "Couldn't send finished duplicate from {site} to Pending: {error}"
+                            ),
                         );
                     }
                 }

@@ -32,7 +32,7 @@ describe("downloadToast", () => {
     ).toEqual({
       tone: "warning",
       badge: "!",
-      title: "Already downloaded — paused in Downloads",
+      title: "Already downloaded — sent to Pending",
       detail: "repeat.mkv",
     })
   })

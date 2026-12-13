@@ -25,12 +25,13 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use self::store::PendingStore;
+use crate::browser::SentHeader;
 use crate::cancel::CancelToken;
 use crate::change_notices::{self, ChangeNotices};
 use crate::creator_pictures::Creator;
 use crate::database::Database;
 use crate::debug_log::{self, Area};
-use crate::downloads::{DownloadError, DownloadQueue};
+use crate::downloads::{DirectFile, DownloadError, DownloadQueue, TakenDirect};
 use crate::history::History;
 use crate::listing::saved::{PendingListingSummary, PendingListings};
 use crate::listing::{self, ListingKind};
@@ -252,6 +253,8 @@ struct Entry {
     creator: Option<Creator>,
     /// Custom file stem or folder name override chosen before starting.
     custom_name: Option<String>,
+    /// Direct HTTP browser download metadata kept across restarts (no cookies or request headers).
+    direct: Option<DirectFile>,
 }
 
 /// Where a link came from, which decides how it's read and whether it stays once read (`leaves_once_read`). Kept in
@@ -324,6 +327,8 @@ struct Contents {
     paced_until: HashMap<PacedSite, Instant>,
     /// What the last Remove took, oldest first, for Undo to put back.
     removed: Vec<Entry>,
+    /// In-memory-only browser request headers for direct duplicate entries, keyed by `Entry.id` (never persisted).
+    direct_headers: HashMap<i64, Vec<SentHeader>>,
 }
 
 pub struct PendingLinks {
@@ -466,6 +471,107 @@ impl PendingLinks {
         self.insert(links, LinkOrigin::Added, StartWhenRead::IfRightAway)
     }
 
+    /// Sends a browser-intercepted direct file download that matched Downloaded Before to Pending as `Ready`, keeping
+    /// non-sensitive `DirectFile` metadata in SQLite across restarts and request headers strictly in memory.
+    /// Deduplicates against an existing Pending entry by matching video or download URL while preserving user overrides.
+    pub fn add_browser_duplicate(&self, taken: TakenDirect) -> Result<i64, DownloadError> {
+        let TakenDirect {
+            offer,
+            browser,
+            size,
+            response,
+        } = taken;
+        drop(response);
+        let expected_size = (size > 0).then_some(size);
+        let video = crate::downloads::video_for_direct(&offer, expected_size);
+        let direct = DirectFile {
+            download_url: offer.url.clone(),
+            file_name: video.title.clone(),
+            expected_size,
+            browser,
+            store_id: offer.store_id,
+        };
+        let id = {
+            let mut state = lock(&self.state);
+            let Contents {
+                entries,
+                direct_headers,
+                ..
+            } = &mut *state;
+            if let Some(entry) = entries.iter_mut().find(|entry| {
+                entry
+                    .fetched
+                    .as_ref()
+                    .is_some_and(|known| same_video(&known.video, &video))
+                    || entry
+                        .direct
+                        .as_ref()
+                        .is_some_and(|existing| existing.download_url == direct.download_url)
+            }) {
+                entry.link = direct.download_url.clone();
+                entry.state = PendingState::Ready;
+                entry.fetched = Some(Fetched {
+                    video,
+                    missing_js_runtime: false,
+                });
+                entry.error = None;
+                entry.direct = Some(direct);
+                self.store.update(entry)?;
+                let id = entry.id;
+                if offer.headers.is_empty() {
+                    direct_headers.remove(&id);
+                } else {
+                    direct_headers.insert(id, offer.headers);
+                }
+                debug_log::write(
+                    Area::Pending,
+                    format_args!(
+                        "#{} {} duplicate browser download already in Pending (updated)",
+                        id, entry.link
+                    ),
+                );
+                id
+            } else {
+                let mut entry = Entry {
+                    id: 0,
+                    link: direct.download_url.clone(),
+                    state: PendingState::Ready,
+                    fetched: Some(Fetched {
+                        video,
+                        missing_js_runtime: false,
+                    }),
+                    error: None,
+                    preset_id: None,
+                    folder: None,
+                    rule_id: None,
+                    start_when_read: StartWhenRead::No,
+                    added_at: seconds_since_epoch(),
+                    origin: LinkOrigin::Added,
+                    password: None,
+                    creator: None,
+                    custom_name: None,
+                    direct: Some(direct),
+                };
+                entry.id = self.store.insert(&entry)?;
+                let id = entry.id;
+                if !offer.headers.is_empty() {
+                    direct_headers.insert(id, offer.headers);
+                }
+                debug_log::write(
+                    Area::Pending,
+                    format_args!(
+                        "#{} {} duplicate browser download sent to Pending",
+                        id, entry.link
+                    ),
+                );
+                entries.push(entry);
+                id
+            }
+        };
+        self.notify();
+        Ok(id)
+    }
+
     /// Adds a link pasted or dropped in the window that lists several items (its address says so, or the preview card
     /// read it as a listing), to be picked from in Pending: it waits there as `NeedsPicking` at once, since there's
     /// nothing to read. A link here already by the same address waits to be picked from too (one being read becomes so
@@ -510,6 +616,7 @@ impl PendingLinks {
                     password: None,
                     creator: None,
                     custom_name: None,
+                    direct: None,
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -643,6 +750,7 @@ impl PendingLinks {
                     password: None,
                     creator: None,
                     custom_name: None,
+                    direct: None,
                 });
             }
             self.store.insert_all(&mut new)?;
@@ -693,6 +801,9 @@ impl PendingLinks {
             state.entries = kept;
             state.removed = removed;
             if !stale_removed.is_empty() {
+                for stale in &stale_removed {
+                    state.direct_headers.remove(stale);
+                }
                 let _ = self.listings.forget_many(&stale_removed);
             }
             count = state.removed.len();
@@ -728,6 +839,7 @@ impl PendingLinks {
                             })
                 });
                 if here_again {
+                    state.direct_headers.remove(&entry.id);
                     let _ = self.listings.forget(entry.id);
                     continue;
                 }
@@ -1106,6 +1218,7 @@ impl PendingLinks {
 
     fn accepts_preset(&self, entry: &Entry) -> bool {
         entry.state != PendingState::NeedsPicking
+            && entry.direct.is_none()
             && entry.fetched.as_ref().is_some_and(|fetched| {
                 fetched.video.post.is_none()
                     && fetched.video.files.is_none()
@@ -1125,14 +1238,21 @@ impl PendingLinks {
         {
             let mut state = lock(&self.state);
             let mut started = Vec::new();
-            for entry in state
-                .entries
-                .iter_mut()
-                .filter(|entry| ids.contains(&entry.id))
-            {
+            let Contents {
+                entries,
+                direct_headers,
+                ..
+            } = &mut *state;
+            for entry in entries.iter_mut().filter(|entry| ids.contains(&entry.id)) {
                 match entry.state {
                     PendingState::Ready => {
-                        match self.enqueue(entry, entry.preset_id.as_deref(), Some(preset_id)) {
+                        let headers = direct_headers.get(&entry.id).cloned().unwrap_or_default();
+                        match self.enqueue(
+                            entry,
+                            entry.preset_id.as_deref(),
+                            Some(preset_id),
+                            headers,
+                        ) {
                             Ok(()) => started.push(entry.id),
                             Err(error) => {
                                 first_error.get_or_insert(error);
@@ -1156,23 +1276,26 @@ impl PendingLinks {
                 }
             }
             for id in &started {
+                direct_headers.remove(id);
                 if let Err(error) = self.store.delete(*id) {
                     first_error.get_or_insert(error);
                 }
             }
-            state.entries.retain(|entry| !started.contains(&entry.id));
+            entries.retain(|entry| !started.contains(&entry.id));
         }
         self.notify();
         first_error.map_or(Ok(()), Err)
     }
 
-    /// Adds a link that was read to the download queue, with its folder and rule: a post or a file host's link as it
-    /// is, a video with the preset `start_preset` gives. A video already in the queue counts as started.
+    /// Adds a link that was read to the download queue, with its folder and rule: a direct browser download goes to
+    /// `direct_runner`, a post or a file host's link as it is, and a video with the preset `start_preset` gives. A
+    /// video already in the queue counts as started.
     fn enqueue(
         &self,
         entry: &Entry,
         chosen: Option<&str>,
         otherwise: Option<&str>,
+        headers: Vec<SentHeader>,
     ) -> Result<(), DownloadError> {
         let video = entry
             .fetched
@@ -1183,7 +1306,10 @@ impl PendingLinks {
         let rule_id = entry.rule_id.clone();
         let password = entry.password.clone();
         let custom_name = entry.custom_name.clone();
-        let added = if video.post.is_some() || video.files.is_some() {
+        let added = if let Some(direct) = entry.direct.clone() {
+            self.queue
+                .add_direct_in_with_name(video, direct, headers, folder, rule_id, custom_name)
+        } else if video.post.is_some() || video.files.is_some() {
             self.queue
                 .add_post_in_with_name(video, folder, rule_id, password, custom_name)
         } else {
@@ -1670,7 +1796,7 @@ impl PendingLinks {
             );
             return false;
         }
-        self.enqueue(entry, None, entry.preset_id.as_deref())
+        self.enqueue(entry, None, entry.preset_id.as_deref(), Vec::new())
             .is_ok()
     }
 
@@ -1679,16 +1805,30 @@ impl PendingLinks {
             .then(|| self.queue.site_wait(&entry.link))
             .flatten();
         let custom_name = entry.custom_name;
+        let direct = entry.direct;
         let preview = entry.fetched.map(|mut fetched| {
+            let last_download = self
+                .history
+                .last_download(&fetched.video.site, &fetched.video.video_id)
+                .ok()
+                .flatten()
+                .or_else(|| {
+                    direct.as_ref().and_then(|direct| {
+                        self.history
+                            .find_browser_duplicate(
+                                &fetched.video.url,
+                                &direct.file_name,
+                                direct.expected_size,
+                            )
+                            .ok()
+                            .flatten()
+                    })
+                });
             if let Some(custom) = &custom_name {
                 fetched.video.title = custom.clone();
             }
             VideoPreview {
-                last_download: self
-                    .history
-                    .last_download(&fetched.video.site, &fetched.video.video_id)
-                    .ok()
-                    .flatten(),
+                last_download,
                 in_queue: self
                     .queue
                     .contains(&fetched.video.site, &fetched.video.video_id),

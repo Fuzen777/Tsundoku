@@ -39,6 +39,7 @@ pub use self::runner::{JobOutcome, JobRunner, JobSpec, PostJob, ToolRunner};
 use self::store::QueueStore;
 pub use self::unpacking::{DownloadedFiles, OpenedWith, UnpackJob};
 pub use self::window_offer::{JobOffer, OFFER_WAIT, WindowAnswer, WindowOffer, WindowReply};
+use crate::browser::SentHeader;
 use crate::browsers;
 use crate::cancel::CancelToken;
 use crate::database::Database;
@@ -778,6 +779,77 @@ impl DownloadQueue {
                 custom_name,
             },
         )?;
+        self.schedule();
+        Ok(item)
+    }
+
+    /// Adds a browser-intercepted direct HTTP download from Pending (`Download Again`), keeping any in-memory browser
+    /// headers alongside chosen folder, rule, or custom name while dispatching to `direct_runner`.
+    pub fn add_direct_in_with_name(
+        &self,
+        mut video: VideoInfo,
+        direct: DirectFile,
+        headers: Vec<SentHeader>,
+        folder: Option<String>,
+        rule_id: Option<String>,
+        custom_name: Option<String>,
+    ) -> Result<QueueItem, DownloadError> {
+        if self.contains(&video.site, &video.video_id) {
+            return Err(DownloadError::AlreadyQueued);
+        }
+        let original_title = custom_name.as_ref().map(|_| video.title.clone());
+        if let Some(name) = &custom_name {
+            video.title = name.clone();
+        }
+        let chosen = self.chosen_folder(folder);
+        let folder_chosen = chosen.is_some();
+        let (folder, folder_from) = match chosen {
+            Some(folder) => (folder, None),
+            None => self.folder_by_rules(&video, None, rule_id.as_deref()),
+        };
+        let file_name = self.rule_file_name(&video, rule_id.as_deref());
+        let expected_size = direct.expected_size;
+        let mut item = QueueItem {
+            id: 0,
+            folder,
+            folder_chosen,
+            rule_id,
+            folder_from,
+            source: None,
+            file_name,
+            custom_name,
+            original_title,
+            password: None,
+            video,
+            preset: None,
+            state: QueueState::Waiting,
+            overwrite: false,
+            added_at: seconds_since_epoch(),
+            result: None,
+            error: None,
+            progress: None,
+            hold: None,
+            recovery: Recovery::default(),
+            caught_links: Vec::new(),
+            unpack_files: None,
+            archive_password: None,
+            direct: Some(direct),
+            previous_download: None,
+        };
+        item.id = self.store.insert(&item)?;
+        cache_preview(&item.video);
+        log_added(&item);
+        if !headers.is_empty() {
+            lock(&self.direct_runtime).insert(
+                item.id,
+                DirectRuntime {
+                    headers,
+                    opened: None,
+                    opened_total: expected_size,
+                },
+            );
+        }
+        lock(&self.state).items.push(item.clone());
         self.schedule();
         Ok(item)
     }

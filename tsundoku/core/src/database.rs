@@ -374,6 +374,8 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE torrents ADD COLUMN original_name TEXT;",
     // 45: per-source disable toggle for Watched sources (TSUN-010).
     "ALTER TABLE watched_sources ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;",
+    // 46: direct HTTP browser download metadata on Pending links (`DirectFile` JSON, no cookies or headers; TSUN-056).
+    "ALTER TABLE pending_links ADD COLUMN direct TEXT;",
 ];
 
 pub struct Database {

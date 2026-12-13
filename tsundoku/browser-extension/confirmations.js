@@ -36,7 +36,7 @@ export function downloadToast({ name, answered, taken, duplicate, browserFinishe
     return {
       tone: 'warning',
       badge: '!',
-      title: 'Already downloaded — paused in Downloads',
+      title: 'Already downloaded — sent to Pending',
       detail: itemName,
     }
   }

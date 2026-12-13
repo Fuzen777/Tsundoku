@@ -388,15 +388,15 @@ pub(crate) fn send_from_extension(
     }
 }
 
-/// Announces that a browser download matched Downloaded Before and was paused in Downloads, when not in front.
+/// Announces that a browser download matched Downloaded Before and was sent to Pending, when not in front.
 pub(crate) fn browser_duplicate(app: &AppHandle, name: &str, _downloaded_at: i64) {
     tell(
         app,
         NotificationInput::info(
             NotificationKind::AlreadyDownloaded,
-            NotificationTarget::Queue,
+            NotificationTarget::Pending,
             "Already Downloaded",
-            format!("{name} was downloaded before — paused in Downloads."),
+            format!("{name} was downloaded before — sent to Pending."),
         )
         .with_tone(NotificationTone::Warning),
     );

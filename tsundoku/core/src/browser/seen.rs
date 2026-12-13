@@ -252,8 +252,8 @@ impl SeenList {
         })
     }
 
-    /// Notes that Tsundoku caught a duplicate download already in History, cancelling the browser's copy and leaving
-    /// it Paused in Downloads.
+    /// Notes that Tsundoku caught a duplicate download already in History, cancelling the browser's copy and sending
+    /// it to Pending.
     pub fn duplicate(
         &self,
         offer: &Offer,

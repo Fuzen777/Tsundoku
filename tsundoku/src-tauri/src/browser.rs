@@ -142,14 +142,14 @@ impl TakeSink for QueueTakeSink {
     fn take_browser_duplicate(
         &self,
         taken: TakenDirect,
-        previous: PastDownload,
+        _previous: PastDownload,
     ) -> Result<i64, String> {
-        let queue = self
-            .queue
+        let pending = self
+            .pending
             .upgrade()
-            .ok_or_else(|| "the download queue is closed".to_owned())?;
-        queue
-            .take_direct_duplicate(taken, previous)
+            .ok_or_else(|| "the pending links are closed".to_owned())?;
+        pending
+            .add_browser_duplicate(taken)
             .map_err(|error| error.to_string())
     }
 

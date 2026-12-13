@@ -212,7 +212,7 @@ fn coalesced_copy(
         ),
         NotificationKind::AlreadyDownloaded => (
             "Already Downloaded".to_owned(),
-            format!("{count} downloads were downloaded before — paused in Downloads."),
+            format!("{count} downloads were downloaded before — sent to Pending."),
         ),
         NotificationKind::WatchedFound => (
             "Watched".to_owned(),
@@ -339,5 +339,38 @@ mod tests {
 
         stack.clear();
         assert!(stack.is_empty());
+    }
+
+    #[test]
+    fn coalesces_already_downloaded_notifications_targeting_pending() {
+        let mut stack = ToastStack::default();
+        let t0 = Instant::now();
+        stack.push(
+            t0,
+            NotificationInput::info(
+                NotificationKind::AlreadyDownloaded,
+                NotificationTarget::Pending,
+                "Already Downloaded",
+                "first.zip was downloaded before — sent to Pending.",
+            )
+            .with_tone(NotificationTone::Warning),
+        );
+        let coalesced = stack.push(
+            t0 + Duration::from_millis(300),
+            NotificationInput::info(
+                NotificationKind::AlreadyDownloaded,
+                NotificationTarget::Pending,
+                "Already Downloaded",
+                "second.zip was downloaded before — sent to Pending.",
+            )
+            .with_tone(NotificationTone::Warning),
+        );
+        assert_eq!(coalesced.len(), 1);
+        assert_eq!(coalesced[0].target, NotificationTarget::Pending);
+        assert_eq!(coalesced[0].count, 2);
+        assert_eq!(
+            coalesced[0].body,
+            "2 downloads were downloaded before — sent to Pending."
+        );
     }
 }

@@ -186,6 +186,10 @@ impl Test {
 
     /// With this pause between reads of a paced site's links.
     fn with_pause(pause: PauseRange) -> Self {
+        Self::with_runner(pause, Arc::new(FailingRunner))
+    }
+
+    fn with_runner(pause: PauseRange, runner: Arc<dyn JobRunner>) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let database = Arc::new(Database::open_in_memory().unwrap());
         let history = Arc::new(
@@ -220,7 +224,7 @@ impl Test {
             presets: Arc::clone(&presets),
             settings: Arc::clone(&settings),
             logs_folder: folder.path().join("logs"),
-            runner: Arc::new(FailingRunner),
+            runner,
             listener: Arc::new(NoQueueEvents),
             source_choices: Arc::new(crate::watched::WatchedChoices::new(Arc::clone(&database))),
         })
@@ -2796,4 +2800,341 @@ fn pending_rename_validates_persists_and_forwards_to_queue() {
         .find(|i| i.id == queued.id)
         .unwrap();
     assert_eq!(job.custom_name.as_deref(), Some("Custom Pending Stem"));
+}
+
+#[test]
+fn browser_duplicate_lands_in_pending_skips_start_all_and_deduplicates() {
+    use crate::browser::{Offer, OfferVia, SentHeader};
+    use crate::downloads::TakenDirect;
+
+    let test = Test::new();
+    let page = "https://example.com/mods/123?ref=tab";
+    let mut past = video_at(page);
+    past.site = "nexusmods".to_owned();
+    past.site_name = "nexusmods.com".to_owned();
+    past.title = "ModPack.zip".to_owned();
+    test.history
+        .record(
+            &past,
+            &NewDownload {
+                preset: String::new(),
+                file_path: r"C:\previous\ModPack.zip".to_owned(),
+                files: Vec::new(),
+                file_size: Some(128),
+                format: None,
+                downloaded_at: 777,
+                kind: DownloadKind::File,
+                share_paths: Vec::new(),
+            },
+        )
+        .unwrap();
+
+    let offer = Offer {
+        id: "dup-1".to_owned(),
+        via: OfferVia::Headers,
+        url: "https://cdn.example.com/ModPack.zip?token=one".to_owned(),
+        first_url: Some(page.to_owned()),
+        page: Some(page.to_owned()),
+        name: "ModPack.zip".to_owned(),
+        size: Some(128),
+        kind: "application/zip".to_owned(),
+        why: "attachment".to_owned(),
+        frame: None,
+        store_id: None,
+        path: None,
+        download_id: None,
+        skip_duplicate: false,
+        headers: vec![SentHeader {
+            name: "Cookie".to_owned(),
+            value: "session=alpha".to_owned(),
+        }],
+    };
+    let id = test
+        .links
+        .add_browser_duplicate(TakenDirect {
+            offer: offer.clone(),
+            browser: Some("Zen".to_owned()),
+            size: 128,
+            response: None,
+        })
+        .unwrap();
+
+    let listed = test.links.list();
+    assert_eq!(listed.len(), 1);
+    let link = &listed[0];
+    assert_eq!(link.id, id);
+    assert_eq!(link.state, PendingState::Ready);
+    let preview = link.preview.as_ref().unwrap();
+    assert_eq!(preview.last_download.as_ref().unwrap().downloaded_at, 777);
+    assert!(
+        preview
+            .video
+            .direct
+            .as_ref()
+            .is_some_and(|d| d.from_browser)
+    );
+    assert!(!starts_with_all(link));
+    assert_eq!(test.links.start_all("best-video").unwrap(), 0);
+    assert!(test.queue.items().is_empty());
+
+    // User customizes destination & name in Pending, then triggers the same download again.
+    let custom_folder = test._folder.path().join("Mods").display().to_string();
+    test.links
+        .set_folder(id, Some(custom_folder.clone()))
+        .unwrap();
+    test.links
+        .rename(id, Some("RenamedPack".to_owned()))
+        .unwrap();
+    let updated_id = test
+        .links
+        .add_browser_duplicate(TakenDirect {
+            offer: Offer {
+                id: "dup-2".to_owned(),
+                url: "https://cdn.example.com/ModPack.zip?token=two".to_owned(),
+                headers: vec![SentHeader {
+                    name: "Cookie".to_owned(),
+                    value: "session=beta".to_owned(),
+                }],
+                ..offer
+            },
+            browser: Some("Zen".to_owned()),
+            size: 128,
+            response: None,
+        })
+        .unwrap();
+    assert_eq!(updated_id, id);
+    let after = test.links.list();
+    assert_eq!(after.len(), 1);
+    assert_eq!(
+        after[0].link,
+        "https://cdn.example.com/ModPack.zip?token=two"
+    );
+    assert_eq!(after[0].folder.as_deref(), Some(custom_folder.as_str()));
+    assert_eq!(after[0].custom_name.as_deref(), Some("RenamedPack"));
+    assert_eq!(
+        after[0]
+            .preview
+            .as_ref()
+            .unwrap()
+            .last_download
+            .as_ref()
+            .unwrap()
+            .downloaded_at,
+        777
+    );
+}
+
+#[test]
+fn browser_duplicate_dispatches_to_direct_runner_across_restart_and_cookie_fallback() {
+    use crate::browser::{Offer, OfferVia, SentHeader};
+    use crate::downloads::{BrowserCookies, QueueState, TakenDirect, ToolRunner};
+    use crate::hosts::test_server::{Reply, TestServer};
+
+    struct StubCookies(Option<String>);
+    impl BrowserCookies for StubCookies {
+        fn cookies_for(&self, _url: &str, _store_id: Option<&str>) -> Option<String> {
+            self.0.clone()
+        }
+    }
+
+    let payload = b"direct-duplicate-bytes".to_vec();
+    let served = payload.clone();
+    let server = TestServer::start(move |request| {
+        if request.path.contains("expired=1") {
+            return Reply::new(410, "Gone");
+        }
+        match request.header("cookie") {
+            Some("secret=in-memory") | Some("secret=fresh-cookie") => {
+                Reply::new(200, served.clone()).with("Content-Type", "application/octet-stream")
+            }
+            _ => Reply::new(403, "Sign in").with("Content-Type", "text/html"),
+        }
+    });
+
+    let test = Test::with_runner(PauseRange { min: 0, max: 0 }, Arc::new(ToolRunner));
+    let page = "https://files.example.org/releases/1";
+    let file_name = "ReleasePack.bin";
+    let mut past = video_at(page);
+    past.title = file_name.to_owned();
+    test.history
+        .record(
+            &past,
+            &NewDownload {
+                preset: String::new(),
+                file_path: r"C:\old\ReleasePack.bin".to_owned(),
+                files: Vec::new(),
+                file_size: Some(payload.len() as i64),
+                format: None,
+                downloaded_at: 888,
+                kind: DownloadKind::File,
+                share_paths: Vec::new(),
+            },
+        )
+        .unwrap();
+
+    // 1. In-session Download Again uses cached headers and honors Pending folder & custom name.
+    let offer = Offer {
+        id: "o-live".to_owned(),
+        via: OfferVia::Headers,
+        url: server.url("/ReleasePack.bin?live=1"),
+        first_url: Some(page.to_owned()),
+        page: Some(page.to_owned()),
+        name: file_name.to_owned(),
+        size: Some(payload.len() as u64),
+        kind: "application/octet-stream".to_owned(),
+        why: "attachment".to_owned(),
+        frame: None,
+        store_id: None,
+        path: None,
+        download_id: None,
+        skip_duplicate: false,
+        headers: vec![SentHeader {
+            name: "Cookie".to_owned(),
+            value: "secret=in-memory".to_owned(),
+        }],
+    };
+    let live_id = test
+        .links
+        .add_browser_duplicate(TakenDirect {
+            offer: offer.clone(),
+            browser: Some("Zen".to_owned()),
+            size: payload.len() as u64,
+            response: None,
+        })
+        .unwrap();
+    let picked_folder = test._folder.path().join("PickedDirect");
+    test.links
+        .set_folder(live_id, Some(picked_folder.display().to_string()))
+        .unwrap();
+    test.links
+        .rename(live_id, Some("PickedArchive".to_owned()))
+        .unwrap();
+    test.links.start(&[live_id], "best-video").unwrap();
+    wait_until("direct duplicate settles with cached headers", || {
+        test.queue.items().iter().any(|item| {
+            item.direct.is_some()
+                && !matches!(item.state, QueueState::Waiting | QueueState::Running)
+        })
+    });
+    let live_item = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|i| i.direct.is_some())
+        .unwrap();
+    assert_eq!(
+        live_item.state,
+        QueueState::Done,
+        "error={:?}, hold={:?}",
+        live_item.error,
+        live_item.hold
+    );
+    let expected_file = picked_folder.join("PickedArchive.bin");
+    assert_eq!(std::fs::read(&expected_file).unwrap(), payload);
+
+    // 2. Across restart: DirectFile persists in SQLite without cookies/headers, last_download still matches,
+    //    and Download Again falls back to extension getCookies.
+    let mut past_restart = video_at(page);
+    past_restart.video_id = "past-restart".to_owned();
+    past_restart.title = "RestartPack.bin".to_owned();
+    test.history
+        .record(
+            &past_restart,
+            &NewDownload {
+                preset: String::new(),
+                file_path: r"C:\old\RestartPack.bin".to_owned(),
+                files: Vec::new(),
+                file_size: Some(payload.len() as i64),
+                format: None,
+                downloaded_at: 889,
+                kind: DownloadKind::File,
+                share_paths: Vec::new(),
+            },
+        )
+        .unwrap();
+    let after_restart_id = test
+        .links
+        .add_browser_duplicate(TakenDirect {
+            offer: Offer {
+                id: "o-restart".to_owned(),
+                url: server.url("/RestartPack.bin?restarted=1"),
+                name: "RestartPack.bin".to_owned(),
+                headers: vec![SentHeader {
+                    name: "Cookie".to_owned(),
+                    value: "secret=never-saved".to_owned(),
+                }],
+                ..offer.clone()
+            },
+            browser: Some("Zen".to_owned()),
+            size: payload.len() as u64,
+            response: None,
+        })
+        .unwrap();
+    let stored_direct: String = test
+        .database
+        .lock()
+        .query_row(
+            "SELECT direct FROM pending_links WHERE id = ?1",
+            [after_restart_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!stored_direct.contains("never-saved"), "{stored_direct}");
+
+    let reopened = test.reopen();
+    let persisted = reopened
+        .list()
+        .into_iter()
+        .find(|l| l.id == after_restart_id)
+        .unwrap();
+    assert_eq!(persisted.state, PendingState::Ready);
+    assert_eq!(
+        persisted
+            .preview
+            .as_ref()
+            .unwrap()
+            .last_download
+            .as_ref()
+            .unwrap()
+            .downloaded_at,
+        889
+    );
+
+    let cookies: Arc<dyn BrowserCookies> =
+        Arc::new(StubCookies(Some("secret=fresh-cookie".to_owned())));
+    test.queue.set_browser_cookies(Arc::downgrade(&cookies));
+    reopened.start(&[after_restart_id], "best-video").unwrap();
+    wait_until("direct duplicate finishes with cookie fallback", || {
+        test.queue
+            .items()
+            .iter()
+            .filter(|item| item.state == QueueState::Done)
+            .count()
+            == 2
+    });
+
+    // 3. Expired URL fails cleanly with DirectLinkExpired carrying the source webpage.
+    let expired_id = reopened
+        .add_browser_duplicate(TakenDirect {
+            offer: Offer {
+                id: "o-expired".to_owned(),
+                url: server.url("/ExpiredPack.bin?expired=1"),
+                name: "ExpiredPack.bin".to_owned(),
+                headers: Vec::new(),
+                ..offer
+            },
+            browser: Some("Zen".to_owned()),
+            size: payload.len() as u64,
+            response: None,
+        })
+        .unwrap();
+    reopened.start(&[expired_id], "best-video").unwrap();
+    wait_until("expired direct link fails cleanly", || {
+        test.queue.items().iter().any(|item| {
+            matches!(
+                item.error,
+                Some(DownloadError::DirectLinkExpired { ref page, .. }) if page == "https://files.example.org/releases/1"
+            )
+        })
+    });
 }

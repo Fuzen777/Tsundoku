@@ -27,7 +27,7 @@ function sentence(entry) {
   const name = entry.name ?? 'A download'
   if (entry.kind === 'decision') {
     if (!entry.answered) return `${name}: left to the browser (${entry.reason})`
-    if (entry.taken && entry.duplicate) return `${name}: downloaded before (paused in Downloads)`
+    if (entry.taken && entry.duplicate) return `${name}: downloaded before (sent to Pending)`
     if (entry.taken) return `${name}: taken by Tsundoku (answered in ${entry.ms} ms)`
     if (entry.match && entry.late) return `${name}: Tsundoku could take it, but answered too late (${entry.ms} ms)`
     if (entry.match) return `${name}: Tsundoku would take it (answered in ${entry.ms} ms)`

@@ -26,7 +26,7 @@ impl PendingStore {
         let mut statement = connection
             .prepare(
                 "SELECT id, link, state, video, missing_js_runtime, error, preset, start_when_read, added_at, caught,
-                    folder, rule, password, creator, custom_name
+                    folder, rule, password, creator, custom_name, direct
                 FROM pending_links ORDER BY id",
             )
             .map_err(storage_error)?;
@@ -48,6 +48,7 @@ impl PendingStore {
                     row.get::<_, Option<String>>(12)?,
                     row.get::<_, Option<String>>(13)?,
                     row.get::<_, Option<String>>(14)?,
+                    row.get::<_, Option<String>>(15)?,
                 ))
             })
             .map_err(storage_error)?;
@@ -70,6 +71,7 @@ impl PendingStore {
                 password,
                 creator,
                 custom_name,
+                direct,
             ) = row.map_err(storage_error)?;
             let fetched = video
                 .and_then(|json| serde_json::from_str(&json).ok())
@@ -101,10 +103,14 @@ impl PendingStore {
                 password: password.and_then(Password::new),
                 creator: creator.and_then(|json| serde_json::from_str(&json).ok()),
                 custom_name,
+                direct: direct.and_then(|json| serde_json::from_str(&json).ok()),
             });
         }
-        // Links added before tracking parameters were dropped (0.2.102) lose them too.
+        // Links added before tracking parameters were dropped (0.2.102) lose them too (keep exact direct URLs intact).
         for entry in &mut entries {
+            if entry.direct.is_some() {
+                continue;
+            }
             let cleaned = crate::link_tracking::without_tracking(&entry.link);
             if cleaned != entry.link {
                 connection
@@ -137,16 +143,18 @@ impl PendingStore {
         transaction.commit().map_err(storage_error)
     }
 
-    /// Saves everything about a link but its address and when it was added.
+    /// Saves everything about a link except when it was added.
     pub fn update(&self, entry: &Entry) -> Result<(), DownloadError> {
         let connection = self.database.lock();
         connection
             .execute(
-                "UPDATE pending_links SET state = ?2, video = ?3, missing_js_runtime = ?4, error = ?5, preset = ?6,
-                    start_when_read = ?7, folder = ?8, rule = ?9, password = ?10, creator = ?11, custom_name = ?12
+                "UPDATE pending_links SET link = ?2, state = ?3, video = ?4, missing_js_runtime = ?5, error = ?6,
+                    preset = ?7, start_when_read = ?8, folder = ?9, rule = ?10, password = ?11, creator = ?12,
+                    custom_name = ?13, direct = ?14
                 WHERE id = ?1",
                 params![
                     entry.id,
+                    entry.link,
                     state_name(entry.state),
                     video_json(entry),
                     missing_js_runtime(entry),
@@ -158,6 +166,7 @@ impl PendingStore {
                     entry.password.as_ref().map(Password::reveal),
                     entry.creator.as_ref().map(to_json),
                     entry.custom_name,
+                    entry.direct.as_ref().map(to_json),
                 ],
             )
             .map_err(storage_error)?;
@@ -238,8 +247,8 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
         .query_row(
             "INSERT INTO pending_links
                 (id, link, state, video, missing_js_runtime, error, preset, start_when_read, added_at, caught, folder,
-                rule, password, creator, custom_name)
-            VALUES (?10, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15) RETURNING id",
+                rule, password, creator, custom_name, direct)
+            VALUES (?10, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15, ?16) RETURNING id",
             params![
                 entry.link,
                 state_name(entry.state),
@@ -256,6 +265,7 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
                 entry.password.as_ref().map(Password::reveal),
                 entry.creator.as_ref().map(to_json),
                 entry.custom_name,
+                entry.direct.as_ref().map(to_json),
             ],
             |row| row.get(0),
         )
