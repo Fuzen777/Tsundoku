@@ -25,6 +25,7 @@ import {
 import {
   confirmWithUser,
   openWebPage,
+  pickFolder,
   readPendingLinkAgain,
   unlockPendingLink,
   removePendingLinks,
@@ -32,8 +33,10 @@ import {
   setPendingPostFiles,
   setPendingSharedFiles,
   setPendingFolder,
+  setPendingFolders,
   setPendingPreset,
   setPendingRule,
+  setPendingRules,
   startPendingLinks,
 } from "../api"
 import {
@@ -69,7 +72,7 @@ import { nounOf } from "../listingPicker"
 import { ArrangeControls, GroupedList, type HeadingAction } from "../components/ArrangedList"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
-import { ContextMenu } from "../components/ContextMenu"
+import { ContextMenu, type ContextMenuItem } from "../components/ContextMenu"
 import { DestinationLine, PickedRuleWarning } from "../components/DestinationLine"
 import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
@@ -81,7 +84,6 @@ import { Checkbox, SelectInput } from "../components/Field"
 import { IconButton } from "../components/IconButton"
 import { ItemTile, ItemTiles, type TilePlace } from "../components/ItemTiles"
 import { TileLabel } from "../components/MediaTiles"
-import type { MenuItem } from "../components/Menu"
 import { Page } from "../components/Page"
 import { PickerViewControls } from "../components/PickerViewControls"
 import { PasswordForm } from "../components/PasswordForm"
@@ -99,6 +101,7 @@ import { listsPostFiles, pickedOf, pickSummary, postLeftOutMessage } from "../po
 import { useHeldTicks } from "../heldTicks"
 import { describeSiteWait, useTimeLeft } from "../holds"
 import { useAppActions } from "../navigation"
+import { pendingDestinationMenuItems } from "../pendingBatch"
 import {
   checkingCounts,
   nothingPickedIn,
@@ -169,6 +172,8 @@ export function PendingView() {
   const adding = useSaveAddingOptions()
   const watching = adding.options?.watchClipboard ?? false
   const { data: presets } = usePresets()
+  const { data: rules } = useFolderRules()
+  const ruleLabel = useRuleLabel()
   const [chosenPresetId, setChosenPresetId] = useState<string | null>(null)
   const [selection, setSelection] = useState<ReadonlySet<number>>(new Set())
   const [busy, setBusy] = useState(false)
@@ -291,7 +296,9 @@ export function PendingView() {
   /** A group heading's actions, on the links of its whole group each fits: its right-click menu, the obvious ones also
    * icons after it. */
   function groupActions(group: ItemGroup<PendingLink>, path: string): HeadingAction[] {
-    return pendingBatches(wholeGroups.get(path) ?? group.items).map(({ kind, links: these, inline }) => {
+    const whole = wholeGroups.get(path) ?? group.items
+    const batches = pendingBatches(whole)
+    const batchActions: HeadingAction[] = batches.map(({ kind, links: these, inline }) => {
       const ids = these.map((link) => link.id)
       const act: Record<PendingBatchKind, () => void> = {
         start: () => void start(these),
@@ -318,6 +325,29 @@ export function PendingView() {
         onSelect: act[kind],
       }
     })
+    const destinationActions = pendingDestinationMenuItems({
+      links: whole,
+      scope: "group",
+      rules,
+      ruleLabel,
+      disabled: busy,
+      onChooseRule: (ids, ruleId) => void run(() => setPendingRules(ids, ruleId)),
+      onChooseFolder: (ids, defaultPath) => {
+        void (async () => {
+          try {
+            const folder = await pickFolder(strings.pending.batch.chooseFolderTitle(ids.length), defaultPath)
+            if (folder) await run(() => setPendingFolders(ids, folder))
+          } catch (caught) {
+            setError(describeDownloadError(caught))
+          }
+        })()
+      },
+      onResetFolder: (ids) => void run(() => setPendingFolders(ids, null)),
+    })
+    const insertAt = batches.findIndex((batch) => batch.kind === "copyLinks" || batch.kind === "remove")
+    return insertAt === -1
+      ? [...batchActions, ...destinationActions]
+      : [...batchActions.slice(0, insertAt), ...destinationActions, ...batchActions.slice(insertAt)]
   }
 
   /** A group heading's box: ticks or unticks every link in the group. */
@@ -514,6 +544,7 @@ export function PendingView() {
                               byStatus,
                               selected: selection.has(link.id),
                               anySelected: selected.length > 0,
+                              busy,
                               onSelect: (on) => toggle(link.id, on),
                               onStart: startsFromTile(link) && presetId && !busy ? () => void start([link]) : null,
                             })}
@@ -593,6 +624,8 @@ function PendingRow({
   const removeLinks = useRemoveLinks()
   const copyLink = useCopyLink()
   const { pickFromPending } = useAppActions()
+  const { data: rules } = useFolderRules()
+  const ruleLabel = useRuleLabel()
   const listed = useListed(link)
   const preview = link.preview
   const video = preview?.video ?? null
@@ -625,7 +658,7 @@ function PendingRow({
     !busy &&
     Boolean(presetId) &&
     !nothingPicked
-  const rowMenuItems = (): MenuItem[] => [
+  const rowMenuItems = (): ContextMenuItem[] => [
     ...(link.state === "needsPicking"
       ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link) }]
       : []),
@@ -650,6 +683,7 @@ function PendingRow({
           },
         ]
       : []),
+    ...singlePendingDestinationMenu(link, rules, ruleLabel, busy, act),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },
     { label: strings.pending.remove, icon: Trash2, danger: true, onSelect: () => act(() => removeLinks([link.id])) },
@@ -896,6 +930,30 @@ function useListed(link: PendingLink): { listing: Pick<Listing, "kind" | "title"
   }
 }
 
+/** Shared single-link rule and folder right-click menu builder for List rows and Masonry/Gallery tiles. */
+function singlePendingDestinationMenu(
+  link: PendingLink,
+  rules: ReturnType<typeof useFolderRules>["data"],
+  ruleLabel: (number: number) => string,
+  busy: boolean,
+  act: (action: () => Promise<void>) => void,
+): ContextMenuItem[] {
+  return pendingDestinationMenuItems({
+    links: [link],
+    scope: "item",
+    rules,
+    ruleLabel,
+    disabled: busy,
+    onChooseRule: (_, ruleId) => act(() => setPendingRule(link.id, ruleId)),
+    onChooseFolder: (_, defaultPath) =>
+      act(async () => {
+        const folder = await pickFolder(strings.preview.chooseFolderTitle, defaultPath)
+        if (folder) await setPendingFolder(link.id, folder)
+      }),
+    onResetFolder: () => act(() => setPendingFolder(link.id, null)),
+  })
+}
+
 /** The page Copy Link copies: the one reading found (a short link's destination), else the link as it was added. */
 function pageOf(link: PendingLink): string {
   return link.preview?.video.url ?? link.link
@@ -917,6 +975,7 @@ interface PendingTileFacts {
   selected: boolean
   /** Whether anything is ticked, which shows every picture's tick box. */
   anySelected: boolean
+  busy: boolean
   onSelect: (selected: boolean) => void
   /** Starts it, or null when it can't start from here now. */
   onStart: (() => void) | null
@@ -994,6 +1053,8 @@ function PendingTile({
   const removeLinks = useRemoveLinks()
   const copyLink = useCopyLink()
   const { pickFromPending } = useAppActions()
+  const { data: rules } = useFolderRules()
+  const ruleLabel = useRuleLabel()
   const listed = useListed(link)
   const video = link.preview?.video ?? null
   const picture = pendingPicture(link)
@@ -1029,7 +1090,7 @@ function PendingTile({
     onError(null)
     action().catch((error: unknown) => onError(describeDownloadError(error)))
   }
-  const menuItems = (): MenuItem[] => [
+  const menuItems = (): ContextMenuItem[] => [
     ...(link.state === "needsPicking"
       ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link) }]
       : []),
@@ -1049,6 +1110,7 @@ function PendingTile({
         ]
       : []),
     ...(picksFilesOf(link) ? [{ label: strings.postFiles.pickFiles, icon: ListChecks, onSelect: () => onShow("files") }] : []),
+    ...singlePendingDestinationMenu(link, rules, ruleLabel, facts.busy, act),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },
     place.shown

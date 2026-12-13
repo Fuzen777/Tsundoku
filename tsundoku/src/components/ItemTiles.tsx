@@ -1,9 +1,8 @@
 import { useRef, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { ownShape, tileAspectRatio } from "../pickerLayout"
-import { ContextMenu } from "./ContextMenu"
+import { ContextMenu, type ContextMenuItem } from "./ContextMenu"
 import { TiledItems, type TileLabels } from "./MediaTiles"
-import type { MenuItem } from "./Menu"
 import { PresentItem } from "./PresentItem"
 import { classes, LIFTED_SHADOW, LIFTS_ON_HOVER } from "./styles"
 import { useContextMenu } from "../useContextMenu"
@@ -97,7 +96,7 @@ interface ItemTileProps {
   selection?: { selected: boolean; showing: boolean; label: string; onSelect: (selected: boolean) => void }
   menuLabel: string
   /** Its actions, read when its menu opens: what its row's buttons do. */
-  menuItems: () => MenuItem[]
+  menuItems: () => ContextMenuItem[]
   /** A click (Enter or Space): shows or hides its row. */
   onToggle: () => void
   /** A double-click, such as opening a download's file. */

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { PendingLink } from "./bindings/PendingLink"
 import type { PendingState } from "./bindings/PendingState"
@@ -9,6 +9,7 @@ import {
   BATCH_MIXED_PRESET,
   acceptsBatchPreset,
   acceptsBatchRuleOrFolder,
+  pendingDestinationMenuItems,
   summarizePendingBatch,
 } from "./pendingBatch"
 
@@ -199,5 +200,184 @@ describe("summarizePendingBatch", () => {
       pendingLink(2, "ready", { preview: preview(), presetId: "best-video" }),
     ]
     expect(summarizePendingBatch(mixedPresets, RULES, PRESETS).presetValue).toBe(BATCH_MIXED_PRESET)
+  })
+})
+
+describe("pendingDestinationMenuItems", () => {
+  const ruleLabel = (number: number) => RULES[number - 1]?.name || `Rule ${number}`
+
+  it("builds single-item destination menu with rule submenu, matching reset, folder pick, and usual folder reset", () => {
+    const onChooseRule = vi.fn()
+    const onChooseFolder = vi.fn()
+    const onResetFolder = vi.fn()
+    const link = pendingLink(10, "ready", {
+      preview: preview(),
+      ruleId: "rule-1",
+      folder: "D:\\Custom",
+    })
+
+    const items = pendingDestinationMenuItems({
+      links: [link],
+      scope: "item",
+      rules: RULES,
+      ruleLabel,
+      onChooseRule,
+      onChooseFolder,
+      onResetFolder,
+    })
+
+    expect(items.map((item) => item.label)).toEqual([
+      "Apply a Rule…",
+      "Use the Matching Rules",
+      "Change Folder…",
+      "Use the Usual Folder",
+    ])
+    const applySubmenu = items[0]
+    expect("items" in applySubmenu).toBe(true)
+    if ("items" in applySubmenu) {
+      expect(applySubmenu.items.map((choice) => ({ label: choice.label, group: choice.group }))).toEqual([
+        { label: "First", group: "Manual Rules" },
+        { label: "Second", group: "Automatic Rules" },
+      ])
+      applySubmenu.items[1].onSelect()
+      expect(onChooseRule).toHaveBeenCalledWith([10], "rule-2")
+    }
+    if ("onSelect" in items[1]) items[1].onSelect()
+    expect(onChooseRule).toHaveBeenCalledWith([10], null)
+    if ("onSelect" in items[2]) items[2].onSelect()
+    expect(onChooseFolder).toHaveBeenCalledWith([10], "D:\\Custom")
+    if ("onSelect" in items[3]) items[3].onSelect()
+    expect(onResetFolder).toHaveBeenCalledWith([10])
+  })
+
+  it("omits reset items for a single item without picked rule (or deleted rule) and without custom folder", () => {
+    const link = pendingLink(11, "waiting", { ruleId: "deleted-rule", folder: null })
+    const items = pendingDestinationMenuItems({
+      links: [link],
+      scope: "item",
+      rules: RULES,
+      ruleLabel,
+      onChooseRule: vi.fn(),
+      onChooseFolder: vi.fn(),
+      onResetFolder: vi.fn(),
+    })
+
+    expect(items.map((item) => item.label)).toEqual(["Apply a Rule…", "Change Folder…"])
+  })
+
+  it("supports unread, needsPassword, and failed links while returning [] for needsPicking and inQueue", () => {
+    for (const link of [
+      pendingLink(1, "waiting"),
+      pendingLink(2, "reading"),
+      pendingLink(3, "needsPassword"),
+      pendingLink(4, "failed"),
+    ]) {
+      const items = pendingDestinationMenuItems({
+        links: [link],
+        scope: "item",
+        rules: RULES,
+        ruleLabel,
+        onChooseRule: vi.fn(),
+        onChooseFolder: vi.fn(),
+        onResetFolder: vi.fn(),
+      })
+      expect(items.map((item) => item.label)).toEqual(["Apply a Rule…", "Change Folder…"])
+    }
+
+    for (const ineligible of [
+      pendingLink(5, "needsPicking"),
+      pendingLink(6, "ready", { preview: preview({ inQueue: true }) }),
+    ]) {
+      expect(
+        pendingDestinationMenuItems({
+          links: [ineligible],
+          scope: "item",
+          rules: RULES,
+          ruleLabel,
+          onChooseRule: vi.fn(),
+          onChooseFolder: vi.fn(),
+          onResetFolder: vi.fn(),
+        }),
+      ).toEqual([])
+    }
+  })
+
+  it("builds counted group-scope items excluding Needs Attention and In Downloads links", () => {
+    const onChooseRule = vi.fn()
+    const onChooseFolder = vi.fn()
+    const onResetFolder = vi.fn()
+    const groupLinks = [
+      pendingLink(1, "ready", { preview: preview(), ruleId: "rule-1", folder: "D:\\Shared" }),
+      pendingLink(2, "waiting", { folder: "D:\\Shared" }),
+      pendingLink(3, "failed"),
+      pendingLink(4, "needsPicking", { ruleId: "rule-1", folder: "D:\\Ignored" }),
+      pendingLink(5, "ready", { preview: preview({ inQueue: true }), ruleId: "rule-2", folder: "D:\\Ignored" }),
+    ]
+
+    const items = pendingDestinationMenuItems({
+      links: groupLinks,
+      scope: "group",
+      rules: RULES,
+      ruleLabel,
+      onChooseRule,
+      onChooseFolder,
+      onResetFolder,
+    })
+
+    expect(items.map((item) => item.label)).toEqual([
+      "Apply a Rule to 3 Links…",
+      "Use the Matching Rules for 1 Link",
+      "Change Folder for 3 Links…",
+      "Use the Usual Folder for 2 Links",
+    ])
+    const applySubmenu = items[0]
+    if ("items" in applySubmenu) {
+      applySubmenu.items[0].onSelect()
+      expect(onChooseRule).toHaveBeenCalledWith([1, 2, 3], "rule-1")
+    }
+    if ("onSelect" in items[1]) items[1].onSelect()
+    expect(onChooseRule).toHaveBeenCalledWith([1, 2, 3], null)
+    if ("onSelect" in items[2]) items[2].onSelect()
+    expect(onChooseFolder).toHaveBeenCalledWith([1, 2, 3], undefined)
+    if ("onSelect" in items[3]) items[3].onSelect()
+    expect(onResetFolder).toHaveBeenCalledWith([1, 2, 3])
+  })
+
+  it("passes shared folder defaultPath for uniform custom folders, omits Apply a Rule when rules are empty, and returns [] when disabled or empty-eligible", () => {
+    const onChooseFolder = vi.fn()
+    const uniformLinks = [
+      pendingLink(1, "ready", { preview: preview(), folder: "D:\\OneFolder" }),
+      pendingLink(2, "needsPassword", { folder: "D:\\OneFolder" }),
+    ]
+
+    const withoutRules = pendingDestinationMenuItems({
+      links: uniformLinks,
+      scope: "group",
+      rules: [],
+      ruleLabel,
+      onChooseRule: vi.fn(),
+      onChooseFolder,
+      onResetFolder: vi.fn(),
+    })
+
+    expect(withoutRules.map((item) => item.label)).toEqual([
+      "Change Folder for 2 Links…",
+      "Use the Usual Folder for 2 Links",
+    ])
+    if ("onSelect" in withoutRules[0]) withoutRules[0].onSelect()
+    expect(onChooseFolder).toHaveBeenCalledWith([1, 2], "D:\\OneFolder")
+
+    expect(
+      pendingDestinationMenuItems({
+        links: uniformLinks,
+        scope: "group",
+        rules: RULES,
+        ruleLabel,
+        disabled: true,
+        onChooseRule: vi.fn(),
+        onChooseFolder: vi.fn(),
+        onResetFolder: vi.fn(),
+      }),
+    ).toEqual([])
   })
 })

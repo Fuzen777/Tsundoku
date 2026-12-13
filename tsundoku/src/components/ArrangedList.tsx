@@ -17,6 +17,7 @@ import { useContextMenu } from "../useContextMenu"
 import { ContextMenu } from "./ContextMenu"
 import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
+import type { MenuItem } from "./Menu"
 import { SegmentedControl, ToggleButton } from "./SegmentedControl"
 import { Collapsible } from "./Collapsible"
 import { PresentItem } from "./PresentItem"
@@ -146,8 +147,8 @@ export interface ShownBundle<Item> {
   rows: ReactNode
 }
 
-/** An action on every item of a group, or those it fits, from the group's heading. */
-export interface HeadingAction {
+/** A direct action on every item of a group, or those it fits, from the group's heading. */
+export interface HeadingDirectAction {
   /** What it does, with how many it does it to ("Remove 12 Links"): the menu item's text, and the icon's tooltip. */
   label: string
   icon: LucideIcon
@@ -162,6 +163,22 @@ export interface HeadingAction {
   inline?: boolean
   /** Can't be done now (an action of the view's is running): its icon is off, and the menu leaves it out. */
   disabled?: boolean
+}
+
+/** A submenu action in a group heading's right-click menu. */
+export interface HeadingSubmenuAction {
+  label: string
+  icon: LucideIcon
+  items: readonly MenuItem[]
+  inline?: false
+  disabled?: boolean
+}
+
+/** An action on every item of a group, or those it fits, from the group's heading. */
+export type HeadingAction = HeadingDirectAction | HeadingSubmenuAction
+
+function isInlineAction(action: HeadingAction): action is HeadingDirectAction {
+  return !("items" in action) && Boolean(action.inline)
 }
 
 /** A list's ticked items, for the boxes on its groups' headings. */
@@ -322,7 +339,7 @@ export function GroupHeading({
   const foldButton = useRef<HTMLButtonElement>(null)
   const menu = useContextMenu(foldButton)
   const menuItems = actions.filter((action) => !action.disabled)
-  const inline = actions.filter((action) => action.inline)
+  const inline = actions.filter(isInlineAction)
   return (
     <div
       className={classes("flex min-w-0 items-center gap-2", nested && "pl-4", className)}
@@ -369,7 +386,7 @@ export function GroupHeading({
 /** One of a heading's obvious actions: its icon alone, as small as the heading's chevron and without a button's box,
  * in muted text until the pointer is on it, its label as its tooltip. With `confirmLabel`, the first click arms it in
  * danger red and shows `confirmLabel` until clicked again or reset. */
-function HeadingActionButton({ action }: { action: HeadingAction }) {
+function HeadingActionButton({ action }: { action: HeadingDirectAction }) {
   const { label, icon: Icon, onSelect, disabled, confirmLabel, confirmTarget } = action
   const buttonRef = useRef<HTMLButtonElement>(null)
   const confirm = useTwoStepConfirm({

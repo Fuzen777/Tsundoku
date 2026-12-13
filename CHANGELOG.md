@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.122 · 2026-12-13
+
+### Added
+
+- **Pending Right-Click Rule & Folder Menus for Items and Group Headers (TSUN-023)**: added **Apply a Rule…** (submenu with **Manual Rules** and **Automatic Rules**), **Use the Matching Rules**, **Change Folder…**, and **Use the Usual Folder** to right-click menus on eligible **Pending** rows in **List**, **Masonry**, and **Gallery** (including unread, password-locked, and failed links, while omitting **Needs Attention** and **In Downloads**), as well as on **Pending** group headings to apply or clear rules and folders in bulk across the whole group atomically (`HeadingSubmenuAction` in `ArrangedList`, widened `ItemTileProps.menuItems`, and shared `pendingDestinationMenuItems`).
+
 ## 0.2.121 · 2026-12-13
 
 ### Fixed

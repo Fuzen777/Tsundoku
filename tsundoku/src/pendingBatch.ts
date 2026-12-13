@@ -1,6 +1,10 @@
+import { FolderPen, FolderTree, Undo2 } from "lucide-react"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { PendingLink } from "./bindings/PendingLink"
 import type { PresetsOverview } from "./bindings/PresetsOverview"
+import type { HeadingAction } from "./components/ArrangedList"
+import { ruleChoices } from "./ruleChoices"
+import { strings } from "./strings"
 
 /** Select value when every eligible video follows matching rules or Videos Start As. */
 export const BATCH_DEFAULT_PRESET = ""
@@ -97,4 +101,63 @@ export function summarizePendingBatch(
     withCustomFolderCount,
     presetValue,
   }
+}
+
+/** Inputs for building Pending rule and folder right-click menu actions for one link or a group. */
+export interface PendingDestinationMenuOptions {
+  links: readonly PendingLink[]
+  scope: "item" | "group"
+  rules: readonly FolderRule[] | undefined
+  ruleLabel: (number: number) => string
+  disabled?: boolean
+  onChooseRule: (ids: number[], ruleId: string | null) => void
+  onChooseFolder: (ids: number[], defaultPath: string | undefined) => void
+  onResetFolder: (ids: number[]) => void
+}
+
+/** Builds right-click menu actions for applying or clearing rules and folders on eligible Pending links. */
+export function pendingDestinationMenuItems({
+  links,
+  scope,
+  rules,
+  ruleLabel,
+  disabled = false,
+  onChooseRule,
+  onChooseFolder,
+  onResetFolder,
+}: PendingDestinationMenuOptions): HeadingAction[] {
+  if (disabled) return []
+  const summary = summarizePendingBatch(links, rules)
+  if (summary.eligible.length === 0) return []
+  const ids = summary.eligible.map((link) => link.id)
+  const ruleItems = rules && rules.length > 0 ? ruleChoices(rules, ruleLabel, (ruleId) => onChooseRule(ids, ruleId)) : []
+  const labels =
+    scope === "item"
+      ? {
+          applyRule: strings.preview.applyRule,
+          matchingRules: strings.preview.matchingRules,
+          chooseFolder: strings.preview.chooseFolder,
+          usualFolder: strings.preview.usualFolder,
+        }
+      : {
+          applyRule: strings.pending.batches.applyRule(ids.length),
+          matchingRules: strings.pending.batches.matchingRules(summary.withPickedRuleCount),
+          chooseFolder: strings.pending.batches.chooseFolder(ids.length),
+          usualFolder: strings.pending.batches.usualFolder(summary.withCustomFolderCount),
+        }
+
+  return [
+    ...(ruleItems.length > 0 ? [{ label: labels.applyRule, icon: FolderTree, items: ruleItems }] : []),
+    ...(summary.hasPickedRule
+      ? [{ label: labels.matchingRules, icon: Undo2, onSelect: () => onChooseRule(ids, null) }]
+      : []),
+    {
+      label: labels.chooseFolder,
+      icon: FolderPen,
+      onSelect: () => onChooseFolder(ids, summary.sharedFolder ?? undefined),
+    },
+    ...(summary.hasCustomFolder
+      ? [{ label: labels.usualFolder, icon: Undo2, onSelect: () => onResetFolder(ids) }]
+      : []),
+  ]
 }
