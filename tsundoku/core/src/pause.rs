@@ -20,8 +20,10 @@ use ts_rs::TS;
 use crate::downloads::{DownloadError, DownloadQueue};
 use crate::pending::PendingLinks;
 use crate::torrents::Torrents;
+use crate::watched::WatchedSources;
 
-/// What's paused now. Saved in settings.json; a part missing from it (settings from before 0.2.91) runs.
+/// What's paused now. Saved in settings.json; a part missing from it (settings from before 0.2.91, or `watched` from
+/// before 0.2.130) runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
@@ -32,52 +34,59 @@ pub struct Paused {
     pub seeding: bool,
     /// The clipboard watcher, while Watch Clipboard is on.
     pub clipboard: bool,
+    /// Scheduled Watched checks, while a schedule is enabled.
+    pub watched: bool,
 }
 
 impl Paused {
     /// Whether anything is paused: the button's click then resumes everything.
     pub fn any(self) -> bool {
-        self.downloads || self.torrents || self.seeding || self.clipboard
+        self.downloads || self.torrents || self.seeding || self.clipboard || self.watched
     }
 
-    /// Everything paused: the clipboard watcher only while it's on (`watching`), as there's nothing else to pause.
-    pub fn everything(watching: bool) -> Self {
+    /// Everything paused: the clipboard watcher only while it's on (`watching`), and scheduled Watched checks only
+    /// while a schedule is enabled (`scheduled_watched`).
+    pub fn everything(watching: bool, scheduled_watched: bool) -> Self {
         Self {
             downloads: true,
             torrents: true,
             seeding: true,
             clipboard: watching,
+            watched: scheduled_watched,
         }
     }
 
     /// The button's click, and the tray's Pause Everything: everything resumed when anything is paused, else everything
     /// paused.
-    pub fn toggled(self, watching: bool) -> Self {
+    pub fn toggled(self, watching: bool, scheduled_watched: bool) -> Self {
         if self.any() {
             Self::default()
         } else {
-            Self::everything(watching)
+            Self::everything(watching, scheduled_watched)
         }
     }
 }
 
 /// Pauses or resumes each part as `wanted` says, leaving alone those already so, and answers what's paused now: the
-/// clipboard watcher is paused only while Watch Clipboard is on. A part that couldn't save its choice stops there, with
-/// the error, those before it changed.
+/// clipboard watcher is paused only while Watch Clipboard is on, and scheduled Watched checks only while a schedule is
+/// enabled. A part that couldn't save its choice stops there, with the error, those before it changed.
 pub fn apply(
     wanted: Paused,
     queue: &DownloadQueue,
     torrents: &Torrents,
     pending: &PendingLinks,
+    watched: &WatchedSources,
 ) -> Result<Paused, DownloadError> {
     let wanted = Paused {
         clipboard: wanted.clipboard && pending.options().watch_clipboard,
+        watched: wanted.watched && watched.schedule_enabled(),
         ..wanted
     };
     queue.set_paused(wanted.downloads)?;
     torrents.set_paused(wanted.torrents)?;
     torrents.set_seeding_paused(wanted.seeding)?;
     pending.set_clipboard_paused(wanted.clipboard)?;
+    watched.set_schedule_paused(wanted.watched)?;
     Ok(wanted)
 }
 
@@ -90,21 +99,23 @@ mod tests {
         let nothing = Paused::default();
         assert!(!nothing.any());
         assert_eq!(
-            nothing.toggled(true),
+            nothing.toggled(true, true),
             Paused {
                 downloads: true,
                 torrents: true,
                 seeding: true,
                 clipboard: true,
+                watched: true,
             }
         );
         assert_eq!(
-            nothing.toggled(false),
+            nothing.toggled(false, false),
             Paused {
                 clipboard: false,
-                ..Paused::everything(true)
+                watched: false,
+                ..Paused::everything(true, true)
             },
-            "the watcher isn't paused while it's off"
+            "the watcher and scheduled checks aren't paused while off"
         );
         let seeding_only = Paused {
             seeding: true,
@@ -112,7 +123,7 @@ mod tests {
         };
         assert!(seeding_only.any());
         assert_eq!(
-            seeding_only.toggled(true),
+            seeding_only.toggled(true, true),
             nothing,
             "anything paused: everything resumes"
         );

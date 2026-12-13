@@ -681,13 +681,69 @@ pub struct BackgroundSettings {
     pub start_with_windows: bool,
 }
 
-/// What every watched source does unless it was given its own choice (Edit). Settings → Watched edits it.
+/// How often Tsundoku checks watched sources automatically.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum WatchedSchedule {
+    #[default]
+    Off,
+    /// Check overdue sources every `hours` hours (1, 3, 6, 12, or 24 in the UI).
+    Every { hours: u32 },
+    /// Check once a day at local clock time (`hour`: 0..=23, `minute`: 0..=59).
+    Daily { hour: u8, minute: u8 },
+}
+
+impl WatchedSchedule {
+    /// Whether automatic scheduled checks are enabled.
+    pub fn is_enabled(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    /// Normalizes interval and clock bounds.
+    pub fn checked(self) -> Self {
+        match self {
+            Self::Off => Self::Off,
+            Self::Every { hours } => Self::Every {
+                hours: hours.clamp(1, 24),
+            },
+            Self::Daily { hour, minute } => Self::Daily {
+                hour: hour.min(23),
+                minute: minute.min(59),
+            },
+        }
+    }
+}
+
+/// What every watched source does unless it was given its own choice (Edit). Settings → Watched edits it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
 pub struct WatchedSettings {
     /// Whether what a check finds starts ticked, to untick what isn't wanted, or unticked, to tick what is.
     pub new_items_start: NewItemsStart,
+    /// Global schedule for automatic Watched checks.
+    pub schedule: WatchedSchedule,
+    /// Whether scheduled runs show one summary notification when they find new items while the window isn't in front.
+    pub notify_new: bool,
+}
+
+impl Default for WatchedSettings {
+    fn default() -> Self {
+        Self {
+            new_items_start: NewItemsStart::default(),
+            schedule: WatchedSchedule::Off,
+            notify_new: true,
+        }
+    }
+}
+
+impl WatchedSettings {
+    /// Returns the settings with bounded schedule parameters.
+    pub fn checked(mut self) -> Self {
+        self.schedule = self.schedule.checked();
+        self
+    }
 }
 
 /// How Tsundoku looks. Settings → Appearance edits it.
@@ -2024,6 +2080,31 @@ mod tests {
         .unwrap();
         let settings = store_in(&folder).get();
         assert_eq!(settings.watched.new_items_start, NewItemsStart::Ticked);
+        assert_eq!(settings.watched.schedule, WatchedSchedule::Off);
+        assert!(settings.watched.notify_new);
+
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{ "watched": { "newItemsStart": "ticked", "schedule": { "kind": "daily", "hour": 29, "minute": 90 }, "notifyNew": false } }"#,
+        )
+        .unwrap();
+        let parsed = store_in(&folder).get().watched.checked();
+        assert_eq!(
+            parsed.schedule,
+            WatchedSchedule::Daily {
+                hour: 23,
+                minute: 59
+            }
+        );
+        assert!(!parsed.notify_new);
+        assert_eq!(
+            WatchedSchedule::Every { hours: 0 }.checked(),
+            WatchedSchedule::Every { hours: 1 }
+        );
+        assert_eq!(
+            WatchedSchedule::Every { hours: 48 }.checked(),
+            WatchedSchedule::Every { hours: 24 }
+        );
 
         fs::write(
             folder.path().join("settings.json"),

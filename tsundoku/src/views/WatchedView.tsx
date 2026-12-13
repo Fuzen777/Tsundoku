@@ -84,19 +84,22 @@ import {
   type WatchedAllTab,
 } from "../pickerTabs"
 import { useAppActions } from "../navigation"
+import { NOTHING_PAUSED } from "../pause"
 import { pictureDraftOf, savePictureDraft } from "../pictureDraft"
 import {
   useLatestWatchedDownloads,
+  usePaused,
   usePickerLayout,
   usePresets,
   useWatchedArrangement,
   useWatchedOptions,
   useWatchedSources,
 } from "../queries"
-import { useWatchedProgress } from "../queueEvents"
+import { setViewingWatchedSources, useWatchedProgress } from "../queueEvents"
 import { strings } from "../strings"
 import { useContextMenu } from "../useContextMenu"
 import { useTypeFilter } from "../useTypeFilter"
+import { useWatchedScheduleStatus } from "../watchedSchedule"
 import {
   allLockedItems,
   allNewItems,
@@ -136,9 +139,16 @@ export function WatchedView() {
   const [error, setError] = useState<ErrorDescription | null>(null)
   const { groups, headings } = arrangeSources(sources, arrangement)
   const shown = groups.flatMap((group) => group.items)
-  // An item two sources found counts once, as All New Items shows it.
+  const { data: watchedOptions } = useWatchedOptions()
+  const { data: paused = NOTHING_PAUSED } = usePaused()
   const waiting = allNewItems(sources).length
   const showingAll = arrangement.show === "allNew"
+  const scheduleStatus = useWatchedScheduleStatus(watchedOptions?.schedule, sources, paused.watched)
+
+  useEffect(() => {
+    setViewingWatchedSources(!showingAll)
+    return () => setViewingWatchedSources(false)
+  }, [showingAll])
 
   const choose = (update: (current: ReadonlyMap<number, boolean>) => ReadonlyMap<number, boolean>) =>
     setExpansion((current) => {
@@ -167,15 +177,25 @@ export function WatchedView() {
   )
 
   const actions = sources.length > 0 && (
-    <Button
-      size="sm"
-      variant="secondary"
-      disabled={allChecking}
-      data-tooltip={text.checkAllHint}
-      onClick={() => check(shown.map((source) => source.id))}
-    >
-      {text.checkAll}
-    </Button>
+    <>
+      {scheduleStatus && (
+        <span
+          className={classes("text-xs tabular-nums", scheduleStatus.paused ? "text-warning" : "text-fg-muted")}
+          data-tooltip={scheduleStatus.paused ? text.schedule.pausedHint : undefined}
+        >
+          {scheduleStatus.text}
+        </span>
+      )}
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={allChecking}
+        data-tooltip={text.checkAllHint}
+        onClick={() => check(shown.map((source) => source.id))}
+      >
+        {text.checkAll}
+      </Button>
+    </>
   )
 
   return (

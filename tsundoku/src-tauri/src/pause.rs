@@ -9,6 +9,7 @@ use tsundoku_core::pause::{self, Paused};
 use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::settings::SettingsStore;
 use tsundoku_core::torrents::Torrents;
+use tsundoku_core::watched::WatchedSources;
 
 use crate::background;
 use crate::torrents::off_the_window;
@@ -41,7 +42,8 @@ pub async fn toggle_paused(app: AppHandle) -> Result<Paused, DownloadError> {
 /// The click, and the tray's Pause Everything. Waits for the engine: not on the window's thread.
 pub fn toggle(app: &AppHandle) -> Result<Paused, DownloadError> {
     let watching = app.state::<Arc<PendingLinks>>().options().watch_clipboard;
-    apply(app, |now| now.toggled(watching))
+    let scheduled_watched = app.state::<Arc<WatchedSources>>().schedule_enabled();
+    apply(app, |now| now.toggled(watching, scheduled_watched))
 }
 
 fn apply(app: &AppHandle, wanted: impl FnOnce(Paused) -> Paused) -> Result<Paused, DownloadError> {
@@ -51,6 +53,7 @@ fn apply(app: &AppHandle, wanted: impl FnOnce(Paused) -> Paused) -> Result<Pause
         &app.state::<Arc<DownloadQueue>>(),
         &app.state::<Arc<Torrents>>(),
         &app.state::<Arc<PendingLinks>>(),
+        &app.state::<Arc<WatchedSources>>(),
     );
     // What's saved, also when a part couldn't be saved.
     changed(app);

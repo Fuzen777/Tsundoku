@@ -36,11 +36,20 @@ struct FakeReader {
     locked: Mutex<HashMap<String, u32>>,
     /// Progress updates to emit during each check.
     progress: Mutex<Vec<ListingProgress>>,
+    /// Per-URL listing override when testing multiple sources in parallel.
+    by_url: Mutex<HashMap<String, Vec<String>>>,
 }
 
 impl FakeReader {
     fn lists(&self, ids: &[&str]) {
         *lock(&self.listing) = ids.iter().map(|id| (*id).to_owned()).collect();
+    }
+
+    fn lists_for(&self, url: &str, ids: &[&str]) {
+        lock(&self.by_url).insert(
+            url.to_owned(),
+            ids.iter().map(|id| (*id).to_owned()).collect(),
+        );
     }
 
     fn set_locked(&self, entries: &[(&str, u32)]) {
@@ -118,7 +127,10 @@ impl ListingReader for FakeReader {
             media_total: None,
             pace: None,
             newest_only: true,
-            items: lock(&self.listing)
+            items: lock(&self.by_url)
+                .get(url)
+                .cloned()
+                .unwrap_or_else(|| lock(&self.listing).clone())
                 .iter()
                 .map(|id| ListedItem {
                     video: read(id),
@@ -169,7 +181,9 @@ impl QueueListener for NoQueueEvents {
 #[derive(Default)]
 struct CountingListener {
     changes: AtomicUsize,
+    scheduled_changes: AtomicUsize,
     progress_events: Mutex<Vec<WatchedProgressEvent>>,
+    scheduled_summaries: Mutex<Vec<ScheduledCheckSummary>>,
 }
 
 impl WatchedListener for CountingListener {
@@ -177,8 +191,16 @@ impl WatchedListener for CountingListener {
         self.changes.fetch_add(1, Ordering::SeqCst);
     }
 
+    fn changed_scheduled(&self, _sources: &[WatchedSource]) {
+        self.scheduled_changes.fetch_add(1, Ordering::SeqCst);
+    }
+
     fn progress(&self, event: &WatchedProgressEvent) {
         lock(&self.progress_events).push(event.clone());
+    }
+
+    fn scheduled_found(&self, summary: ScheduledCheckSummary) {
+        lock(&self.scheduled_summaries).push(summary);
     }
 }
 
@@ -187,6 +209,7 @@ struct Test {
     database: Arc<Database>,
     history: Arc<History>,
     queue: Arc<DownloadQueue>,
+    settings: Arc<SettingsStore>,
     runner: Arc<FailingRunner>,
     reader: Arc<FakeReader>,
     listener: Arc<CountingListener>,
@@ -237,7 +260,7 @@ impl Test {
             history: Arc::clone(&history),
             queue: Arc::clone(&queue),
             presets,
-            settings,
+            settings: Arc::clone(&settings),
             reader: reader.clone() as Arc<dyn ListingReader>,
             listener: listener.clone() as Arc<dyn WatchedListener>,
             pictures_folder: folder.path().join("pictures"),
@@ -247,6 +270,7 @@ impl Test {
             database,
             history,
             queue,
+            settings,
             runner,
             reader,
             listener,
@@ -2168,5 +2192,209 @@ fn streams_watched_check_progress_events_and_clears_at_end() {
             },
             WatchedProgressEvent { id, progress: None },
         ]
+    );
+}
+
+#[test]
+fn scheduled_check_skips_recent_and_held_sources_and_emits_one_summary() {
+    use crate::settings::{WatchedSchedule, WatchedSettings};
+
+    let test = Test::new();
+    let now = now_seconds();
+    let due_yt = test.add_at(
+        "https://www.youtube.com/@alpha/videos",
+        &["a1"],
+        FirstItems::FromNow,
+    );
+    let due_ig = test.add_at(
+        "https://www.instagram.com/bravo/",
+        &["b1"],
+        FirstItems::FromNow,
+    );
+    let recent_yt = test.add_at(
+        "https://www.youtube.com/@recent/videos",
+        &["r1"],
+        FirstItems::FromNow,
+    );
+    let held_x = test.add_at("https://x.com/charlie/media", &["x1"], FirstItems::FromNow);
+
+    // Put the first two and the X source past the 3-hour mark, leave `recent_yt` fresh, and rate-limit x.com.
+    let overdue_time = now - 4 * 3600;
+    test.sources
+        .store
+        .set_checked(due_yt, overdue_time, None)
+        .unwrap();
+    test.sources
+        .store
+        .set_checked(due_ig, overdue_time, None)
+        .unwrap();
+    test.sources
+        .store
+        .set_checked(held_x, overdue_time, None)
+        .unwrap();
+    test.sources
+        .store
+        .set_checked(recent_yt, now - 300, None)
+        .unwrap();
+    test.queue.slow_down("https://x.com/charlie/media");
+
+    test.reader
+        .lists_for("https://www.youtube.com/@alpha/videos", &["a3", "a2", "a1"]);
+    test.reader
+        .lists_for("https://www.instagram.com/bravo/", &["b2", "b1"]);
+    test.reader
+        .lists_for("https://www.youtube.com/@recent/videos", &["r2", "r1"]);
+
+    test.sources
+        .set_options(WatchedSettings {
+            schedule: WatchedSchedule::Every { hours: 3 },
+            ..WatchedSettings::default()
+        })
+        .unwrap();
+
+    let queued = test.sources.run_scheduled_due();
+    assert_eq!(queued, 2);
+
+    // Wait for both asynchronous checks to finish cleanly.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while test
+        .sources
+        .list()
+        .unwrap()
+        .iter()
+        .any(|source| source.checking)
+    {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for scheduled checks"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    assert_eq!(test.reader.reads.load(Ordering::SeqCst), 2);
+    assert!(test.listener.scheduled_changes.load(Ordering::SeqCst) >= 2);
+    let summaries = lock(&test.listener.scheduled_summaries).clone();
+    assert_eq!(
+        summaries,
+        vec![ScheduledCheckSummary {
+            new_items: 3,
+            sources: 2
+        }]
+    );
+    assert_eq!(test.source(due_yt).new_items.len(), 2);
+    assert_eq!(test.source(due_ig).new_items.len(), 1);
+    assert!(test.source(recent_yt).new_items.is_empty());
+    assert!(test.source(held_x).new_items.is_empty());
+}
+
+#[test]
+fn scheduled_check_respects_pause_and_clears_pause_when_toggled() {
+    use crate::settings::{WatchedSchedule, WatchedSettings};
+
+    let test = Test::new();
+    let now = now_seconds();
+    let id = test.add(&["a1"], FirstItems::FromNow);
+    test.sources
+        .store
+        .set_checked(id, now - 4 * 3600, None)
+        .unwrap();
+    test.reader.lists(&["a2", "a1"]);
+
+    let enabled = WatchedSettings {
+        schedule: WatchedSchedule::Every { hours: 1 },
+        ..WatchedSettings::default()
+    };
+    test.sources.set_options(enabled).unwrap();
+    test.sources.set_schedule_paused(true).unwrap();
+    assert!(test.settings.get().paused.watched);
+    assert_eq!(test.sources.run_scheduled_due(), 0);
+
+    // Turning schedule Off and back On clears Pause Everything's pause of it.
+    test.sources
+        .set_options(WatchedSettings {
+            schedule: WatchedSchedule::Off,
+            ..enabled
+        })
+        .unwrap();
+    assert!(!test.settings.get().paused.watched);
+
+    test.sources.set_options(enabled).unwrap();
+    assert_eq!(test.sources.run_scheduled_due(), 1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while test.source(id).checking {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(test.source(id).new_items.len(), 1);
+}
+
+#[test]
+fn scheduled_check_records_error_quietly_without_summary() {
+    use crate::settings::{WatchedSchedule, WatchedSettings};
+
+    let test = Test::new();
+    let now = now_seconds();
+    let id = test.add(&["a1"], FirstItems::FromNow);
+    test.sources
+        .store
+        .set_checked(id, now - 4 * 3600, None)
+        .unwrap();
+    *lock(&test.reader.failure) = Some(PreviewError::Unavailable {
+        detail: "network timeout".to_owned(),
+    });
+    test.sources
+        .set_options(WatchedSettings {
+            schedule: WatchedSchedule::Every { hours: 1 },
+            ..WatchedSettings::default()
+        })
+        .unwrap();
+
+    assert_eq!(test.sources.run_scheduled_due(), 1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while test.source(id).checking {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(test.source(id).last_error.is_some());
+    assert!(lock(&test.listener.scheduled_summaries).is_empty());
+    // Wait until the next interval rather than hammering on the next scheduler poll.
+    assert_eq!(test.sources.run_scheduled_due(), 0);
+}
+
+#[test]
+fn scheduler_thread_runs_after_settle_and_stops_on_drop() {
+    use crate::settings::{WatchedSchedule, WatchedSettings};
+
+    let test = Test::new();
+    let now = now_seconds();
+    let id = test.add(&["a1"], FirstItems::FromNow);
+    test.sources
+        .store
+        .set_checked(id, now - 4 * 3600, None)
+        .unwrap();
+    test.reader.lists(&["a2", "a1"]);
+    test.sources
+        .set_options(WatchedSettings {
+            schedule: WatchedSchedule::Every { hours: 1 },
+            ..WatchedSettings::default()
+        })
+        .unwrap();
+
+    test.sources.start_scheduler(Duration::from_millis(20));
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while test.source(id).new_items.is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "scheduler thread did not run overdue check after settle"
+        );
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert_eq!(
+        *lock(&test.listener.scheduled_summaries),
+        vec![ScheduledCheckSummary {
+            new_items: 1,
+            sources: 1
+        }]
     );
 }

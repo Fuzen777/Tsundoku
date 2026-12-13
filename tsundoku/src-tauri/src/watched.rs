@@ -9,15 +9,17 @@ use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, UriSchemeContext, UriSchemeResponder};
 use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::rules::RuleUnpacking;
-use tsundoku_core::settings::{SettingsStore, WatchedSettings};
+use tsundoku_core::settings::WatchedSettings;
 use tsundoku_core::watched::picture::{self, PictureCrop};
 use tsundoku_core::watched::{
-    ItemKey, NewItemsStart, NewWatchedSource, WatchedError, WatchedListener, WatchedPickerBucket,
-    WatchedProgressEvent, WatchedSource, WatchedSources, WatchedTickChange,
+    ItemKey, NewItemsStart, NewWatchedSource, ScheduledCheckSummary, WatchedError, WatchedListener,
+    WatchedPickerBucket, WatchedProgressEvent, WatchedSource, WatchedSources, WatchedTickChange,
 };
 
 /// Sent with every watched source when they change.
 const WATCHED_CHANGED_EVENT: &str = "watched-changed";
+/// Sent when watched sources change from a scheduled background run (avoids yanking the UI from Sources to All New).
+const WATCHED_SCHEDULED_CHANGED_EVENT: &str = "watched-scheduled-changed";
 /// Sent with live listing progress while a watched source is checked.
 const WATCHED_PROGRESS_EVENT: &str = "watched-progress";
 
@@ -33,8 +35,16 @@ impl WatchedListener for EventListener {
         let _ = self.app.emit(WATCHED_CHANGED_EVENT, sources);
     }
 
+    fn changed_scheduled(&self, sources: &[WatchedSource]) {
+        let _ = self.app.emit(WATCHED_SCHEDULED_CHANGED_EVENT, sources);
+    }
+
     fn progress(&self, event: &WatchedProgressEvent) {
         let _ = self.app.emit(WATCHED_PROGRESS_EVENT, event);
+    }
+
+    fn scheduled_found(&self, summary: ScheduledCheckSummary) {
+        crate::background::watched_found(&self.app, summary.new_items, summary.sources);
     }
 }
 
@@ -69,21 +79,19 @@ pub fn edit_watched_source(
 
 /// Settings → Watched: what every source does unless it has its own choice.
 #[tauri::command]
-pub fn watched_options(settings: State<'_, Arc<SettingsStore>>) -> WatchedSettings {
-    settings.get().watched
+pub fn watched_options(watched: Watched<'_>) -> WatchedSettings {
+    watched.options()
 }
 
 #[tauri::command]
 pub fn save_watched_options(
-    settings: State<'_, Arc<SettingsStore>>,
+    app: AppHandle,
+    watched: Watched<'_>,
     options: WatchedSettings,
 ) -> Result<WatchedSettings, DownloadError> {
-    settings
-        .update(|settings| settings.watched = options)
-        .map_err(|error| DownloadError::Storage {
-            detail: error.to_string(),
-        })?;
-    Ok(options)
+    let saved = watched.set_options(options)?;
+    crate::pause::changed(&app);
+    Ok(saved)
 }
 
 #[tauri::command]

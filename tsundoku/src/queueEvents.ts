@@ -19,6 +19,7 @@ import type { ListingProgress } from "./bindings/ListingProgress"
 import type { QueueItem } from "./bindings/QueueItem"
 import type { Torrent } from "./bindings/Torrent"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
+import type { WatchedShow } from "./bindings/WatchedShow"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import { forgetPickersBut } from "./keptPickers"
 import { createLiveStore } from "./liveStore"
@@ -117,7 +118,13 @@ export function trackQueue(queryClient: QueryClient): void {
     // A link that left Pending takes what its picker had ticked with it.
     forgetPickersBut(links.map((link) => link.id))
   })
-  void onWatchedChanged((sources) => {
+  let lastWatchedScheduled = false
+  let viewingWatchedSourcesNow = false
+  trackWatchedSourcesView = (viewing: boolean) => {
+    viewingWatchedSourcesNow = viewing
+  }
+  void onWatchedChanged((sources, scheduled) => {
+    lastWatchedScheduled = scheduled
     queryClient.setQueryData(queryKeys.watched, sources)
     for (const source of sources) {
       if (!source.checking) watchedProgress.delete(source.id)
@@ -127,7 +134,11 @@ export function trackQueue(queryClient: QueryClient): void {
     if (value) watchedProgress.set(id, value)
     else watchedProgress.delete(id)
   })
-  showAllNewWhenFound(queryClient)
+  showAllNewWhenFound(
+    queryClient,
+    () => lastWatchedScheduled,
+    () => viewingWatchedSourcesNow,
+  )
   void onDownloadProgress(({ id, progress: value }) => progress.set(id, value))
   void onCloseRequested(async () => {
     // Read again each time: the tray's setting may have changed since the window opened.
@@ -149,13 +160,32 @@ export function trackQueue(queryClient: QueryClient): void {
   })
 }
 
+let trackWatchedSourcesView: (viewing: boolean) => void = () => {}
+
+/** Tells `showAllNewWhenFound` whether the user is actively viewing Watched → Sources so scheduled background runs don't yank the view away. */
+export function setViewingWatchedSources(viewing: boolean): void {
+  trackWatchedSourcesView(viewing)
+}
+
+/** Whether finding new items should auto-switch Watched to All New Items (`true` unless already there, or a scheduled run arrived while viewing Sources). */
+export function shouldSwitchToAllNew(
+  found: boolean,
+  shown: WatchedShow | undefined,
+  scheduled: boolean,
+  viewingSources: boolean,
+): boolean {
+  return found && shown !== "allNew" && !(scheduled && viewingSources)
+}
+
 /**
- * Turns the Watched view to All New Items once a check finds something, whichever view shows, so what it found is in
- * one list to go through (Fuzen's choice). The choice is saved as the Show toggle's own is; Sources shows again when
- * picked. Every copy of the sources React Query gets (an event, a refetch) is compared with the one before it, so a
- * refetch can't hide a find; the first copy, read when the app starts, is compared with nothing.
+ * Turns the Watched view to All New Items once a check finds something, whichever view shows (except scheduled runs
+ * while actively viewing Watched → Sources), so what it found is in one list to go through.
  */
-function showAllNewWhenFound(queryClient: QueryClient): void {
+function showAllNewWhenFound(
+  queryClient: QueryClient,
+  wasScheduled: () => boolean,
+  isViewingSources: () => boolean,
+): void {
   const watchedHash = hashKey(queryKeys.watched)
   let before: WatchedSource[] | undefined
   queryClient.getQueryCache().subscribe((event) => {
@@ -165,7 +195,7 @@ function showAllNewWhenFound(queryClient: QueryClient): void {
     const found = before !== undefined && checkFoundItems(before, after)
     before = after
     const shown = queryClient.getQueryData<ListArrangements>(queryKeys.listArrangements)?.watched.show
-    if (!found || shown === "allNew") return
+    if (!shouldSwitchToAllNew(found, shown, wasScheduled(), isViewingSources())) return
     void changeListArrangements(queryClient, (current) => ({
       ...current,
       watched: { ...current.watched, show: "allNew" },

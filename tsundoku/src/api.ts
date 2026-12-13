@@ -179,6 +179,8 @@ const TORRENTS_CHANGED_EVENT = "torrents-changed"
 /** Sent by the core every second while torrents download. */
 const TORRENT_PROGRESS_EVENT = "torrent-progress"
 const WATCHED_CHANGED_EVENT = "watched-changed"
+/** Sent when watched sources change from a scheduled background run (avoids yanking Sources → All New). */
+const WATCHED_SCHEDULED_CHANGED_EVENT = "watched-scheduled-changed"
 /** Sent with live listing progress while checking a watched source. */
 const WATCHED_PROGRESS_EVENT = "watched-progress"
 /** Sent by the app with the options when how links get added changes, such as from the tray's Watch Clipboard. */
@@ -1325,6 +1327,7 @@ function pausedInBrowser(): Paused {
     torrents: addressHas("paused"),
     seeding: addressHas("paused"),
     clipboard: addressHas("paused") && standIns.addingOptions.watchClipboard,
+    watched: addressHas("paused") && standIns.watchedOptions.schedule.kind !== "off",
   }
   return standInPaused
 }
@@ -1352,6 +1355,7 @@ export function togglePaused(): Promise<Paused> {
       torrents: pausing,
       seeding: pausing,
       clipboard: pausing && standIns.addingOptions.watchClipboard,
+      watched: pausing && standIns.watchedOptions.schedule.kind !== "off",
     })
   }
   return invoke<Paused>("toggle_paused")
@@ -1636,9 +1640,18 @@ export async function saveWatchedTicks(bucket: WatchedPickerBucket, changes: Wat
   await invoke("save_watched_ticks", { bucket, changes })
 }
 
-export function onWatchedChanged(handler: (sources: WatchedSource[]) => void): Promise<UnlistenFn> {
-  if (!isTauri()) return Promise.resolve(() => {})
-  return listen<WatchedSource[]>(WATCHED_CHANGED_EVENT, (event) => handler(event.payload))
+export async function onWatchedChanged(
+  handler: (sources: WatchedSource[], scheduled: boolean) => void,
+): Promise<UnlistenFn> {
+  if (!isTauri()) return () => {}
+  const [unlistenManual, unlistenScheduled] = await Promise.all([
+    listen<WatchedSource[]>(WATCHED_CHANGED_EVENT, (event) => handler(event.payload, false)),
+    listen<WatchedSource[]>(WATCHED_SCHEDULED_CHANGED_EVENT, (event) => handler(event.payload, true)),
+  ])
+  return () => {
+    unlistenManual()
+    unlistenScheduled()
+  }
 }
 
 export function onWatchedProgress(handler: (event: WatchedProgressEvent) => void): Promise<UnlistenFn> {

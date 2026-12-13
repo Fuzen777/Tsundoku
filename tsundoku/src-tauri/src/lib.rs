@@ -279,6 +279,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         }),
         pictures_folder: pictures_folder.clone(),
     });
+    watched_sources.start_scheduler(tsundoku_core::watched::schedule::STARTUP_WAKE_SETTLE);
     app.manage(watched::PicturesFolder(pictures_folder));
     let pending = PendingLinks::open(PendingServices {
         database: Arc::clone(&database),

@@ -940,7 +940,11 @@ export const standIns = {
     checking: false,
   } satisfies PixivWarningStatus,
   backgroundOptions: { keepInTray: true, startWithWindows: false } satisfies BackgroundSettings,
-  watchedOptions: { newItemsStart: "unticked" } satisfies WatchedSettings,
+  watchedOptions: {
+    newItemsStart: "unticked",
+    schedule: { kind: "off" },
+    notifyNew: true,
+  } satisfies WatchedSettings,
   debugLog: {
     mode: "advanced",
     firstDay: "2026-12-06",

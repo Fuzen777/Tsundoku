@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.130 · 2026-12-13
+
+### Added
+
+- **Watched Check Schedule (TSUN-034)**: added a global **Check Automatically** schedule under **Settings → Watched** (`Off` by default, **Every 1 / 3 / 6 / 12 / 24 Hours**, or **Daily at a Time** in `WatchedSettings`) backed by a `tsundoku-core` background scheduler with a 30s startup and sleep-wake settle delay, `last_checked_at` overdue evaluation skipping sources on site slow-down or Pixiv warning holds, quiet per-card error recording, at most one summary notification per run while the window isn't in front (**Notify When Scheduled Checks Find New Items**), subtle next-check status in **Watched** and Settings, **Pause Everything** integration (`Pause Scheduled Checks`), and `watched-scheduled-changed` handling so background runs never yank users from **Watched → Sources** to **All New Items** while browsing Sources.
+
 ## 0.2.129 · 2026-12-13
 
 ### Added

@@ -106,6 +106,20 @@ mod text {
     pub const PIXIV_WARNED: &str = "Pixiv Warned Your Account";
     pub const PIXIV_WARNED_BODY: &str = "Pixiv sent your account a warning about downloading too much. Tsundoku paused its Pixiv \
         downloads until you go on.";
+    pub const WATCHED: &str = "Watched";
+
+    pub fn watched_new_items(items: usize, sources: usize) -> String {
+        if sources == 1 {
+            if items == 1 {
+                "1 new item from 1 source.".to_owned()
+            } else {
+                format!("{items} new items from 1 source.")
+            }
+        } else {
+            format!("{items} new items across {sources} sources.")
+        }
+    }
+
     pub const ADDED_TO_PENDING: &str = "Added to Pending";
     pub const ADDED_TO_TORRENTS: &str = "Added to Torrents";
 
@@ -879,6 +893,21 @@ pub fn copied_link_to_pick(app: &AppHandle, link: &str, listing: Option<ListingK
 pub fn pixiv_warned(app: &AppHandle) {
     if app.state::<Arc<PendingLinks>>().options().notify_failures {
         tell(app, text::PIXIV_WARNED, text::PIXIV_WARNED_BODY);
+    }
+}
+
+/// One summary notification for a scheduled Watched run when Settings → Watched's notice is on and the window isn't
+/// in front.
+pub fn watched_found(app: &AppHandle, new_items: usize, sources: usize) {
+    if new_items == 0 || sources == 0 {
+        return;
+    }
+    if app.state::<Arc<SettingsStore>>().get().watched.notify_new {
+        tell(
+            app,
+            text::WATCHED,
+            &text::watched_new_items(new_items, sources),
+        );
     }
 }
 

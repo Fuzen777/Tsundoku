@@ -188,6 +188,11 @@ fn seconds_of_day() -> Option<u32> {
     None
 }
 
+/// Seconds since midnight on the local clock (or UTC where tests run off Windows).
+pub(crate) fn local_seconds_of_day() -> u32 {
+    seconds_of_day().unwrap_or_else(|| now().milliseconds / 1000)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

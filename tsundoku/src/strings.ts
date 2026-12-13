@@ -170,6 +170,7 @@ export const strings = {
       torrents: "Torrent Downloads",
       seeding: "Seeding",
       clipboard: "Watching the Clipboard",
+      watched: "Scheduled Checks",
     },
     pause: (part: string) => `Pause ${part}`,
     resume: (part: string) => `Resume ${part}`,
@@ -1468,6 +1469,13 @@ export const strings = {
       pictureUnavailable: "Couldn't get this picture from its site. Pick another one, or try again.",
       unknownPicture: "This picture isn't one of the source's anymore. Pick another one.",
     },
+    schedule: {
+      nextCheck: (time: string) => `Next check: ${time}`,
+      nextCheckSoon: "Next check soon",
+      paused: "Scheduled checks paused",
+      pausedHint: "Scheduled checks are paused. Resume them from the Pause button in the title bar.",
+      noSources: "Starts once you watch a source.",
+    },
   },
   /** Granular progress messages while reading channels, playlists, accounts, and watched sources. */
   listingProgress: {
@@ -2334,6 +2342,16 @@ export const strings = {
     /** Settings → Watched: what every watched source does unless it has its own choice (Edit). */
     watched: "Watched",
     newItemsStartHint: "For what checks find on every watched source. A source can pick its own under Edit.",
+    watchedSchedule: {
+      label: "Check Automatically",
+      hint: "Checks watched sources on a schedule while Tsundoku runs, including in the tray. Failed checks wait for the next cycle.",
+      off: "Off",
+      every: (hours: number) => (hours === 1 ? "Every Hour" : `Every ${hours} Hours`),
+      daily: "Daily at a Time",
+      timeLabel: "Check Time",
+      notifyNew: "Notify When Scheduled Checks Find New Items",
+      notifyNewHint: "Shows one summary notification per scheduled run while Tsundoku's window isn't in front.",
+    },
     background: "Running in the Background",
     /** Its name in the sidebar's list of sections, where the full one doesn't fit. */
     backgroundShort: "In the Background",

@@ -22,6 +22,7 @@
 //! follows it too.
 
 pub mod picture;
+pub mod schedule;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -29,9 +30,11 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -42,10 +45,11 @@ use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, DownloadQueue, QueuePick, QueueSource, SourceChoices};
 use crate::history::{History, PastDownload};
 use crate::listing::{self, Listing, ListingKind, ListingProgress};
+use crate::local_time;
 use crate::metadata::{PreviewError, VideoInfo};
 use crate::presets::PresetManager;
 use crate::rules::{self, RuleSubject, RuleUnpacking};
-use crate::settings::SettingsStore;
+use crate::settings::{SettingsStore, WatchedSettings};
 use crate::sites;
 use crate::sync::lock;
 use picture::{PictureCrop, SourcePicture};
@@ -87,11 +91,27 @@ pub struct WatchedProgressEvent {
     pub progress: Option<ListingProgress>,
 }
 
+/// Totals for one completed batch of scheduled Watched checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScheduledCheckSummary {
+    pub new_items: usize,
+    pub sources: usize,
+}
+
 /// Told when the watched sources change, to pass them on to the UI.
 pub trait WatchedListener: Send + Sync {
     fn changed(&self, sources: &[WatchedSource]);
 
+    /// Told when sources change as part of a scheduled background run (so the UI can avoid yanking from Sources to
+    /// All New Items). Defaults to `changed`.
+    fn changed_scheduled(&self, sources: &[WatchedSource]) {
+        self.changed(sources);
+    }
+
     fn progress(&self, _event: &WatchedProgressEvent) {}
+
+    /// Told once when a scheduled batch finishes and found at least one new item.
+    fn scheduled_found(&self, _summary: ScheduledCheckSummary) {}
 }
 
 /// What the watched sources use.
@@ -322,6 +342,13 @@ pub struct NewWatchedSource {
     pub preset_id: Option<String>,
 }
 
+#[derive(Default)]
+struct ScheduledBatch {
+    pending: HashSet<i64>,
+    new_items: usize,
+    sources_with_new: usize,
+}
+
 pub struct WatchedSources {
     store: WatchedStore,
     history: Arc<History>,
@@ -333,10 +360,23 @@ pub struct WatchedSources {
     pictures_folder: PathBuf,
     /// Sources whose check is running or waiting.
     checking: Mutex<HashSet<i64>>,
+    /// Active scheduled check batch, summarized into one notification when `pending` empties.
+    scheduled_batch: Mutex<ScheduledBatch>,
     /// Each site's checks' thread, by the site's key (`check_site`), started with its first check.
     to_check: Mutex<HashMap<String, Sender<i64>>>,
+    /// Wakes the background scheduler thread on settings changes, resume, or drop (`true` = stopped).
+    scheduler_wake: Arc<(Mutex<bool>, Condvar)>,
+    scheduler_started: AtomicBool,
     /// Itself, for the checks' threads, which end once it's gone.
     this: Weak<WatchedSources>,
+}
+
+impl Drop for WatchedSources {
+    fn drop(&mut self) {
+        let (stopped, wake) = &*self.scheduler_wake;
+        *lock(stopped) = true;
+        wake.notify_all();
+    }
 }
 
 impl WatchedSources {
@@ -351,7 +391,10 @@ impl WatchedSources {
             listener: services.listener,
             pictures_folder: services.pictures_folder,
             checking: Mutex::default(),
+            scheduled_batch: Mutex::default(),
             to_check: Mutex::default(),
+            scheduler_wake: Arc::new((Mutex::new(false), Condvar::new())),
+            scheduler_started: AtomicBool::new(false),
             this: this.clone(),
         });
         sources.settle_pictures();
@@ -618,6 +661,192 @@ impl WatchedSources {
                 picture::delete(&self.pictures_folder, &name);
             }
         }
+    }
+
+    /// Settings → Watched options.
+    pub fn options(&self) -> WatchedSettings {
+        self.settings.get().watched.checked()
+    }
+
+    /// Whether automatic scheduled checks are currently configured.
+    pub fn schedule_enabled(&self) -> bool {
+        self.options().schedule.is_enabled()
+    }
+
+    /// Saves Settings → Watched. Changing whether automatic checks are enabled clears Pause Everything's pause of them.
+    pub fn set_options(&self, options: WatchedSettings) -> Result<WatchedSettings, DownloadError> {
+        let options = options.checked();
+        self.settings
+            .update(|settings| {
+                if settings.watched.schedule.is_enabled() != options.schedule.is_enabled() {
+                    settings.paused.watched = false;
+                }
+                settings.watched = options;
+            })
+            .map_err(|error| DownloadError::Storage {
+                detail: error.to_string(),
+            })?;
+        self.scheduler_wake.1.notify_all();
+        Ok(options)
+    }
+
+    /// Pauses or resumes automatic scheduled checks for Pause Everything (`pause`).
+    pub fn set_schedule_paused(&self, paused: bool) -> Result<(), DownloadError> {
+        if self.settings.get().paused.watched == paused {
+            return Ok(());
+        }
+        self.settings
+            .update(|settings| settings.paused.watched = paused)
+            .map_err(|error| DownloadError::Storage {
+                detail: error.to_string(),
+            })?;
+        debug_log::write(
+            Area::Watched,
+            format_args!(
+                "scheduled checks {} (Pause Everything)",
+                if paused { "paused" } else { "resumed" }
+            ),
+        );
+        if !paused {
+            self.scheduler_wake.1.notify_all();
+        }
+        Ok(())
+    }
+
+    /// Whether automatic scheduled checks can check `source` right now (future per-source disable filter hooks here).
+    fn is_source_eligible_for_schedule(&self, source: &StoredSource) -> bool {
+        self.queue.site_wait(&source.url).is_none() && !crate::pixiv_warning::holds(&source.url)
+    }
+
+    /// Queues any overdue eligible sources for background checking. Returns how many were queued.
+    pub(crate) fn run_scheduled_due(&self) -> usize {
+        let settings = self.settings.get();
+        let schedule = settings.watched.schedule.checked();
+        if !schedule.is_enabled() || settings.paused.watched {
+            return 0;
+        }
+        let Ok(sources) = self.store.sources() else {
+            return 0;
+        };
+        let now = now_seconds();
+        let local_secs = local_time::local_seconds_of_day();
+        let checking = lock(&self.checking).clone();
+        let due: Vec<StoredSource> = sources
+            .into_iter()
+            .filter(|source| {
+                !checking.contains(&source.id)
+                    && self.is_source_eligible_for_schedule(source)
+                    && schedule::is_source_overdue(
+                        schedule,
+                        source.last_checked_at,
+                        now,
+                        local_secs,
+                    )
+            })
+            .collect();
+        if due.is_empty() {
+            return 0;
+        }
+        let mut queued = 0;
+        for source in &due {
+            lock(&self.scheduled_batch).pending.insert(source.id);
+            if self.ask_check(source) {
+                queued += 1;
+            } else {
+                lock(&self.scheduled_batch).pending.remove(&source.id);
+            }
+        }
+        if queued > 0 {
+            debug_log::write(
+                Area::Watched,
+                format_args!("Scheduled check started for {queued} source(s)"),
+            );
+            self.notify_scheduled();
+        }
+        queued
+    }
+
+    /// How long the scheduler thread should wait before polling again (clamped to `schedule::POLL_STEP` so sleep/wake
+    /// jumps and settings changes are noticed cleanly).
+    fn next_scheduler_wait(&self) -> Duration {
+        let settings = self.settings.get();
+        let schedule = settings.watched.schedule.checked();
+        if !schedule.is_enabled() || settings.paused.watched {
+            return schedule::POLL_STEP;
+        }
+        let Ok(sources) = self.store.sources() else {
+            return schedule::POLL_STEP;
+        };
+        let now = now_seconds();
+        let local_secs = local_time::local_seconds_of_day();
+        let times = sources
+            .iter()
+            .filter(|source| self.is_source_eligible_for_schedule(source))
+            .map(|source| source.last_checked_at);
+        let Some(next_at) = schedule::next_check_at(schedule, times, now, local_secs) else {
+            return schedule::POLL_STEP;
+        };
+        let secs_left = u64::try_from(next_at.saturating_sub(now)).unwrap_or(0);
+        Duration::from_secs(secs_left.max(1)).min(schedule::POLL_STEP)
+    }
+
+    /// Starts the background scheduler thread once. After startup (or PC wake from sleep), waits `settle` before
+    /// running overdue checks. Exits when `WatchedSources` is dropped.
+    pub fn start_scheduler(self: &Arc<Self>, settle: Duration) {
+        if self.scheduler_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        let wake = Arc::clone(&self.scheduler_wake);
+        let _ = thread::Builder::new()
+            .name("watched-scheduler".to_owned())
+            .spawn(move || {
+                let mut settle_until = (!settle.is_zero()).then(|| Instant::now() + settle);
+                loop {
+                    let wait_dur = {
+                        let Some(sources) = weak.upgrade() else {
+                            return;
+                        };
+                        if let Some(deadline) = settle_until {
+                            let now = Instant::now();
+                            if now < deadline {
+                                deadline.saturating_duration_since(now).min(schedule::POLL_STEP)
+                            } else {
+                                settle_until = None;
+                                sources.run_scheduled_due();
+                                sources.next_scheduler_wait()
+                            }
+                        } else {
+                            sources.run_scheduled_due();
+                            sources.next_scheduler_wait()
+                        }
+                    };
+                    let (stopped, condvar) = &*wake;
+                    let before_wall = now_seconds();
+                    let guard = lock(stopped);
+                    if *guard {
+                        return;
+                    }
+                    let (guard, timed_out) = condvar.wait_timeout(guard, wait_dur).unwrap();
+                    if *guard {
+                        return;
+                    }
+                    drop(guard);
+                    let wall_elapsed = now_seconds().saturating_sub(before_wall);
+                    if timed_out.timed_out()
+                        && schedule::is_wake_jump(wall_elapsed, wait_dur)
+                        && !settle.is_zero()
+                    {
+                        debug_log::write(
+                            Area::Watched,
+                            format_args!(
+                                "System wake detected ({wall_elapsed}s elapsed); settling scheduled checks"
+                            ),
+                        );
+                        settle_until = Some(Instant::now() + settle);
+                    }
+                }
+            });
     }
 
     /// Check Now: reads the source again, on its site's checks' thread, after the checks on that site before it.
@@ -964,10 +1193,11 @@ impl WatchedSources {
         Ok(())
     }
 
-    /// Reads a source and keeps what's new. Runs on its site's checks' thread.
-    fn run_check(&self, id: i64) {
+    /// Reads a source and keeps what's new, returning how many newly visible `New` items were added or unlocked. Runs
+    /// on its site's checks' thread.
+    fn run_check(&self, id: i64) -> usize {
         let Ok(Some(source)) = self.store.source(id) else {
-            return;
+            return 0;
         };
         debug_log::write(Area::Watched, format_args!("Checking {}", source.url));
         self.listener.progress(&WatchedProgressEvent {
@@ -1016,22 +1246,29 @@ impl WatchedSources {
                 Err(error) => Err(error),
             }
         });
-        match &outcome {
-            Ok(()) => debug_log::write(Area::Watched, format_args!("Checked {}", source.url)),
-            Err(error) => debug_log::write(
-                Area::Watched,
-                format_args!(
-                    "Couldn't check {}: {}",
-                    source.url,
-                    debug_log::described(error)
-                ),
-            ),
-        }
+        let new_found = match &outcome {
+            Ok(count) => {
+                debug_log::write(Area::Watched, format_args!("Checked {}", source.url));
+                *count
+            }
+            Err(error) => {
+                debug_log::write(
+                    Area::Watched,
+                    format_args!(
+                        "Couldn't check {}: {}",
+                        source.url,
+                        debug_log::described(error)
+                    ),
+                );
+                0
+            }
+        };
         self.listener
             .progress(&WatchedProgressEvent { id, progress: None });
         let _ = self
             .store
             .set_checked(id, now_seconds(), outcome.err().as_ref());
+        new_found
     }
 
     /// The items a source has met, by key, with their current state and whether their stored metadata is locked.
@@ -1076,7 +1313,7 @@ impl WatchedSources {
         found: &Listing,
         known: &HashMap<ItemKey, (ItemState, bool)>,
         is_known: impl Fn(&listing::ListedItem) -> bool,
-    ) -> Result<(), PreviewError> {
+    ) -> Result<usize, PreviewError> {
         let mut refreshes = Vec::new();
         let mut refreshed_keys = HashSet::new();
         for item in &found.items {
@@ -1153,6 +1390,14 @@ impl WatchedSources {
         self.store
             .add_pictures(source.id, &pictured)
             .map_err(storage_failure)?;
+        let new_found = items
+            .iter()
+            .filter(|item| item.state == ItemState::New)
+            .count()
+            + refreshes
+                .iter()
+                .filter(|(_, _, state)| *state == Some(ItemState::New))
+                .count();
         self.store
             .insert_items(
                 source.id,
@@ -1160,7 +1405,8 @@ impl WatchedSources {
                 &found.title,
                 found.thumbnail_url.as_deref(),
             )
-            .map_err(storage_failure)
+            .map_err(storage_failure)?;
+        Ok(new_found)
     }
 
     fn downloaded_or_queued(&self, video: &VideoInfo) -> bool {
@@ -1243,6 +1489,12 @@ impl WatchedSources {
             self.listener.changed(&sources);
         }
     }
+
+    fn notify_scheduled(&self) {
+        if let Ok(sources) = self.list() {
+            self.listener.changed_scheduled(&sources);
+        }
+    }
 }
 
 /// The watched sources' own choices that the queue asks when a download runs (`SourceChoices`), read from the
@@ -1280,9 +1532,40 @@ fn run_checks(sources: &Weak<WatchedSources>, receiver: &Receiver<i64>) {
         let Some(sources) = sources.upgrade() else {
             return;
         };
-        sources.run_check(id);
+        let found = sources.run_check(id);
         lock(&sources.checking).remove(&id);
-        sources.notify();
+        let (from_schedule, summary) = {
+            let mut batch = lock(&sources.scheduled_batch);
+            let from_schedule = batch.pending.remove(&id);
+            let summary = if from_schedule {
+                if found > 0 {
+                    batch.new_items += found;
+                    batch.sources_with_new += 1;
+                }
+                if batch.pending.is_empty() {
+                    let done = ScheduledCheckSummary {
+                        new_items: batch.new_items,
+                        sources: batch.sources_with_new,
+                    };
+                    batch.new_items = 0;
+                    batch.sources_with_new = 0;
+                    Some(done)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            (from_schedule, summary)
+        };
+        if from_schedule {
+            sources.notify_scheduled();
+        } else {
+            sources.notify();
+        }
+        if let Some(summary) = summary.filter(|summary| summary.new_items > 0) {
+            sources.listener.scheduled_found(summary);
+        }
     }
 }
 
