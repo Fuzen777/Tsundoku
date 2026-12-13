@@ -2,6 +2,15 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.145 · 2026-12-13
+
+### Changed
+
+- **Reorganize Settings into Horizontal Tabs with Search (TSUN-035)**:
+  - Reorganized **Settings** under seven pinned horizontal category tabs (**General**, **Browser & Capture**, **Accounts**, **Downloads**, **Torrents**, **Advanced**, **Info**) with synced left-sidebar quick-jump chapters showing only the active tab's sections and in-session active-tab memory.
+  - Promoted **Browser Extension** to the top of **Browser & Capture**, consolidated all five notification toggles under **General → Notifications**, grouped **Double-Click Opens Built-In Previewer**, **Pick in Full Page**, and **Pre-Fetch Profiles Automatically** under **General → Interface & Behavior**, moved **Virtualize Lists Above** to **Advanced → Performance**, moved **Data Folder**, **Debug Log**, and **Back Up and Restore** to **Advanced → Data & Maintenance**, and split **Torrents** into **Seeding & Archives**, **Speed & Queue**, **Folders & Open With**, and collapsed-by-default **Advanced** disclosures (**Health Colors**, **Connection**, **SOCKS5 Proxy**).
+  - Added a cross-tab **Search Settings** box in the top-right Settings header and tab-aware deep links from other views (automatically switching tabs, expanding Torrents Advanced disclosures, scrolling, and focusing the target control).
+
 ## 0.2.144 · 2026-12-13
 
 ### Added

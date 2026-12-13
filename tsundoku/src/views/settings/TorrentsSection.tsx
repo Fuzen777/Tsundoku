@@ -1,8 +1,10 @@
 import { useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react"
+import { ChevronDown, ChevronRight } from "lucide-react"
 import { openDefaultApps, pickFolder } from "../../api"
 import type { AfterUnpacking } from "../../bindings/AfterUnpacking"
 import type { SeedUntil } from "../../bindings/SeedUntil"
 import type { TorrentOptions } from "../../bindings/TorrentOptions"
+import type { TorrentAdvancedGroup } from "../../settingsCatalog"
 import { AtOnceSelect } from "../../components/AtOnceSelect"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
@@ -59,19 +61,13 @@ type WrongField = "ratio" | "hours" | "port" | "peers"
 type SaveOptions = (changes: Partial<TorrentOptions>) => Promise<boolean>
 
 /**
- * Settings → Torrents: when a torrent whose files are complete stops seeding (a ratio or a time, whichever comes first;
- * until stopped; or not at all), the speed limits for every torrent together and how many download at once, when a
- * downloading torrent's color turns amber or red (Health Colors), and the
- * connection: the port with what the engine says of it, Forward the Port, the DHT, Local Peer Discovery, Require
- * Encryption and the most peers per torrent; a SOCKS5 proxy; where torrents download until finished; .torrent files
- * saved in a folder, added by themselves; and
- * Windows opening magnet links and .torrent files with Tsundoku. Each applies at once, to the torrents running now too.
+ * Settings → Torrents → Seeding & Archives: when a completed torrent stops sharing and what happens to pure-archive
+ * seeding archives once seeding finishes.
  */
-export function TorrentsSection() {
+export function TorrentsSeedingSection() {
   const { options, save, error } = useSaveTorrentOptions()
-  const [wrong, setWrong] = useState<WrongField | null>(null)
+  const [wrong, setWrong] = useState<"ratio" | "hours" | null>(null)
   const seeding = options?.seeding
-  // A number typed is saved when its field is left or Enter is pressed; one that isn't a number above 0 says so.
   const ratio = useFieldDraft(seeding ? ratioField(seeding.ratioHundredths) : "", async (typed) => {
     const ratioHundredths = parseRatioField(typed)
     setWrong(ratioHundredths === null ? "ratio" : null)
@@ -84,22 +80,10 @@ export function TorrentsSection() {
     if (minutes === null || !seeding) return false
     return save({ seeding: { ...seeding, minutes } })
   })
-  const peers = useFieldDraft(peersField(options?.peersPerTorrent ?? null), async (typed) => {
-    const most = parsePeersField(typed)
-    setWrong(most === null ? "peers" : null)
-    if (most === null) return false
-    return save({ peersPerTorrent: most === "engine" ? null : most })
-  })
-  const port = useFieldDraft(options ? String(options.port) : "", async (typed) => {
-    const chosen = parsePortField(typed)
-    setWrong(chosen === null ? "port" : null)
-    if (chosen === null) return false
-    return save({ port: chosen })
-  })
   const limitsDisabled = !seeding || seeding.until !== "ratioOrTime"
 
   return (
-    <Section title={text.torrents}>
+    <Section title={text.torrentsSeeding}>
       <Card className="flex flex-col gap-4 p-4">
         <fieldset className="flex flex-col gap-1.5">
           <legend className="mb-1.5 font-medium">{text.seeding}</legend>
@@ -147,40 +131,119 @@ export function TorrentsSection() {
             </Field>
           </div>
         </fieldset>
-        <Group title={text.speedLimits}>
-          <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
-            <SpeedLimitField
-              id="settings-download-limit"
-              label={text.downloadLimit}
-              plainUnit="K"
-              saved={speedLimitField(options?.downloadLimit ?? null)}
+        {error && <StatusMessage tone="danger" {...error} />}
+      </Card>
+    </Section>
+  )
+}
+
+/** Settings → Torrents → Speed & Queue: torrent download/upload speed limits and concurrency. */
+export function TorrentsSpeedSection() {
+  const { options, save, error } = useSaveTorrentOptions()
+  return (
+    <Section title={text.torrentsSpeed}>
+      <Card className="flex flex-col gap-4 p-4">
+        <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
+          <SpeedLimitField
+            id="settings-download-limit"
+            label={text.downloadLimit}
+            plainUnit="K"
+            saved={speedLimitField(options?.downloadLimit ?? null)}
+            disabled={!options}
+            inputClassName="w-36"
+            onSave={(downloadLimit) => save({ downloadLimit })}
+          />
+          <SpeedLimitField
+            id="settings-upload-limit"
+            label={text.uploadLimit}
+            plainUnit="K"
+            saved={speedLimitField(options?.uploadLimit ?? null)}
+            disabled={!options}
+            inputClassName="w-36"
+            onSave={(uploadLimit) => save({ uploadLimit })}
+          />
+          <Field label={text.torrentsAtOnce} htmlFor="settings-torrents-at-once">
+            <AtOnceSelect
+              id="settings-torrents-at-once"
+              className="w-36"
+              value={options?.downloadsAtOnce ?? 3}
               disabled={!options}
-              inputClassName="w-36"
-              onSave={(downloadLimit) => save({ downloadLimit })}
+              onChange={(downloadsAtOnce) => void save({ downloadsAtOnce })}
             />
-            <SpeedLimitField
-              id="settings-upload-limit"
-              label={text.uploadLimit}
-              plainUnit="K"
-              saved={speedLimitField(options?.uploadLimit ?? null)}
-              disabled={!options}
-              inputClassName="w-36"
-              onSave={(uploadLimit) => save({ uploadLimit })}
-            />
-            <Field label={text.torrentsAtOnce} htmlFor="settings-torrents-at-once">
-              <AtOnceSelect
-                id="settings-torrents-at-once"
-                className="w-36"
-                value={options?.downloadsAtOnce ?? 3}
-                disabled={!options}
-                onChange={(downloadsAtOnce) => void save({ downloadsAtOnce })}
-              />
-            </Field>
-          </div>
-          <p className="text-xs text-fg-muted">{text.speedLimitsHint}</p>
-        </Group>
-        <HealthGroup options={options} save={save} />
-        <Group title={text.connection}>
+          </Field>
+        </div>
+        <p className="text-xs text-fg-muted">{text.speedLimitsHint}</p>
+        {error && <StatusMessage tone="danger" {...error} />}
+      </Card>
+    </Section>
+  )
+}
+
+/** Settings → Torrents → Folders & Open With: Unfinished Torrents, watched .torrent folder, and Windows file handlers. */
+export function TorrentsFoldersSection() {
+  const { options, save, error } = useSaveTorrentOptions()
+  return (
+    <Section title={text.torrentsFolders}>
+      <Card className="flex flex-col gap-4 p-4">
+        <UnfinishedGroup options={options} save={save} first />
+        <FolderGroup options={options} save={save} />
+        <OpenWithGroup options={options} save={save} />
+        {error && <StatusMessage tone="danger" {...error} />}
+      </Card>
+    </Section>
+  )
+}
+
+interface TorrentsAdvancedSectionProps {
+  openGroups: ReadonlySet<TorrentAdvancedGroup>
+  onToggleGroup: (group: TorrentAdvancedGroup) => void
+}
+
+/**
+ * Settings → Torrents → Advanced: collapsed-by-default disclosure sub-groups for Health Colors, Connection, and
+ * SOCKS5 Proxy so everyday torrent options stay scannable while Search Settings can jump straight into any sub-group.
+ */
+export function TorrentsAdvancedSection({ openGroups, onToggleGroup }: TorrentsAdvancedSectionProps) {
+  const { options, save, error } = useSaveTorrentOptions()
+  const [wrong, setWrong] = useState<Extract<WrongField, "port" | "peers"> | null>(null)
+  const peers = useFieldDraft(peersField(options?.peersPerTorrent ?? null), async (typed) => {
+    const most = parsePeersField(typed)
+    setWrong(most === null ? "peers" : null)
+    if (most === null) return false
+    return save({ peersPerTorrent: most === "engine" ? null : most })
+  })
+  const port = useFieldDraft(options ? String(options.port) : "", async (typed) => {
+    const chosen = parsePortField(typed)
+    setWrong(chosen === null ? "port" : null)
+    if (chosen === null) return false
+    return save({ port: chosen })
+  })
+
+  const health = options?.health
+  const healthSummary = health
+    ? `${slowBelowField(health.slowBelow)} ${text.kilobytesPerSecond} · ${text.slowForChoice(health.slowForSeconds)}`
+    : ""
+  const connectionSummary = options ? text.portSummary(options.port) : ""
+  const proxySummary = options?.proxy ? proxyAddress(options.proxy.host, options.proxy.port) : text.proxyOff
+
+  return (
+    <Section title={text.torrentsAdvanced}>
+      <div className="flex flex-col gap-3">
+        <p className="text-xs text-fg-muted">{text.torrentsAdvancedHint}</p>
+        <AdvancedDisclosure
+          title={text.healthColors}
+          summary={healthSummary}
+          open={openGroups.has("health")}
+          onToggle={() => onToggleGroup("health")}
+        >
+          <HealthGroup options={options} save={save} bare />
+        </AdvancedDisclosure>
+        <AdvancedDisclosure
+          title={text.connection}
+          summary={connectionSummary}
+          open={openGroups.has("connection")}
+          onToggle={() => onToggleGroup("connection")}
+        >
           <Field
             label={text.torrentPort}
             hint={text.torrentPortHint}
@@ -227,14 +290,52 @@ export function TorrentsSection() {
               {peers.justSaved && <StatusMessage tone="success" message={text.saved} />}
             </div>
           </Field>
-        </Group>
-        <ProxyGroup options={options} save={save} />
-        <UnfinishedGroup options={options} save={save} />
-        <FolderGroup options={options} save={save} />
-        <OpenWithGroup options={options} save={save} />
+        </AdvancedDisclosure>
+        <AdvancedDisclosure
+          title={text.socks5Proxy}
+          summary={proxySummary}
+          open={openGroups.has("proxy")}
+          onToggle={() => onToggleGroup("proxy")}
+        >
+          <ProxyGroup options={options} save={save} bare />
+        </AdvancedDisclosure>
         {error && <StatusMessage tone="danger" {...error} />}
-      </Card>
+      </div>
     </Section>
+  )
+}
+
+function AdvancedDisclosure({
+  title,
+  summary,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string
+  summary: string
+  open: boolean
+  onToggle: () => void
+  children: ReactNode
+}) {
+  return (
+    <Card className="overflow-hidden">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex w-full items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-input focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+      >
+        {open ? (
+          <ChevronDown size={16} className="shrink-0 text-fg-muted" aria-hidden />
+        ) : (
+          <ChevronRight size={16} className="shrink-0 text-fg-muted" aria-hidden />
+        )}
+        <span className="font-medium">{title}</span>
+        {summary && <span className="ml-auto truncate text-xs text-fg-muted tabular-nums">{summary}</span>}
+      </button>
+      {open && <div className="flex flex-col gap-3 border-t border-line p-4">{children}</div>}
+    </Card>
   )
 }
 
@@ -278,7 +379,15 @@ function SeedingField({ id, label, wrong, disabled, saved, inputProps }: Seeding
 /** Health Colors: the speed below which a downloading torrent is slow (amber) once it lasts as long as For at Least
  * says, and red once it has no peers for as long (`TorrentHealthSettings`). The speed is saved when its field is left
  * or Enter is pressed; one that isn't a number above 0 says so. */
-function HealthGroup({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
+function HealthGroup({
+  options,
+  save,
+  bare = false,
+}: {
+  options: TorrentOptions | undefined
+  save: SaveOptions
+  bare?: boolean
+}) {
   const [wrong, setWrong] = useState(false)
   const health = options?.health
   const slowBelow = useFieldDraft(health ? slowBelowField(health.slowBelow) : "", async (typed) => {
@@ -292,8 +401,8 @@ function HealthGroup({ options, save }: { options: TorrentOptions | undefined; s
     health && !SLOW_FOR_CHOICES.includes(health.slowForSeconds)
       ? [...SLOW_FOR_CHOICES, health.slowForSeconds].sort((first, second) => first - second)
       : SLOW_FOR_CHOICES
-  return (
-    <Group title={text.healthColors}>
+  const body = (
+    <>
       <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
         <Field label={text.slowBelow} error={wrong ? text.notANumberAboveZero : undefined} htmlFor="settings-slow-below">
           <div className="flex items-center gap-3">
@@ -328,14 +437,15 @@ function HealthGroup({ options, save }: { options: TorrentOptions | undefined; s
         </Field>
       </div>
       <p className="text-xs text-fg-muted">{text.healthColorsHint}</p>
-    </Group>
+    </>
   )
+  return bare ? body : <Group title={text.healthColors}>{body}</Group>
 }
 
 /** A part of the section under a heading of its own, past a hairline. */
-function Group({ title, children }: { title: string; children: ReactNode }) {
+function Group({ title, first = false, children }: { title: string; first?: boolean; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 border-t border-line pt-4">
+    <div className={first ? "flex flex-col gap-3" : "flex flex-col gap-3 border-t border-line pt-4"}>
       <h3 className="font-medium">{title}</h3>
       {children}
     </div>
@@ -386,7 +496,15 @@ function ConnectionSwitches({ options, save }: { options: TorrentOptions | undef
  * each saved when left or on Enter. The password is never read back: the field shows that one is kept, with Forget
  * Password.
  */
-function ProxyGroup({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
+function ProxyGroup({
+  options,
+  save,
+  bare = false,
+}: {
+  options: TorrentOptions | undefined
+  save: SaveOptions
+  bare?: boolean
+}) {
   const proxy = options?.proxy ?? null
   const [wrong, setWrong] = useState<"host" | "port" | null>(null)
   // The host and port as typed, until both are saved together; null shows them as saved.
@@ -448,8 +566,8 @@ function ProxyGroup({ options, save }: { options: TorrentOptions | undefined; sa
     return save({ proxy: { ...proxy, password: typed } })
   })
 
-  return (
-    <Group title={text.proxy}>
+  const body = (
+    <>
       <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
         <Field
           label={text.proxyHost}
@@ -517,8 +635,9 @@ function ProxyGroup({ options, save }: { options: TorrentOptions | undefined; sa
         </Field>
       </div>
       <p className="text-xs text-fg-muted">{text.proxyHint}</p>
-    </Group>
+    </>
   )
+  return bare ? body : <Group title={text.proxy}>{body}</Group>
 }
 
 /**
@@ -526,7 +645,15 @@ function ProxyGroup({ options, save }: { options: TorrentOptions | undefined; sa
  * torrent's own drive unless one is chosen, with Choose Folder… and Use Default). Each is saved at once, for the torrents
  * started from then on.
  */
-function UnfinishedGroup({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
+function UnfinishedGroup({
+  options,
+  save,
+  first = false,
+}: {
+  options: TorrentOptions | undefined
+  save: SaveOptions
+  first?: boolean
+}) {
   const settings = options?.unfinished ?? { on: true, folder: null }
   const shown = settings.folder ?? options?.defaultUnfinishedFolder ?? ""
 
@@ -536,7 +663,7 @@ function UnfinishedGroup({ options, save }: { options: TorrentOptions | undefine
   }
 
   return (
-    <Group title={text.unfinished}>
+    <Group title={text.unfinished} first={first}>
       <div className="flex flex-col gap-1">
         <Checkbox
           label={text.unfinishedOn}

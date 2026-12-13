@@ -17,8 +17,8 @@ const text = strings.settings
 const SHORTCUTS = Object.keys(text.shortcutKeys) as ClipboardShortcut[]
 
 /**
- * Settings → Adding Links: the clipboard watcher, the clipboard shortcut, the browser bookmark and the send buttons'
- * userscript, Click'n'Load buttons, Download Right Away for the links they add, Pick in Full Page, and notifications.
+ * Settings → Browser & Capture → Adding Links: clipboard capture, Download Right Away, browser bookmark, send-buttons
+ * userscript, and Click'n'Load buttons.
  */
 export function AddingSection() {
   const { options, save, error } = useSaveAddingOptions()
@@ -86,60 +86,6 @@ export function AddingSection() {
             onChange={(checked) => void save({ downloadRightAway: checked })}
           />
           <p className="pl-6 text-xs text-fg-muted">{text.downloadRightAwayHint}</p>
-        </div>
-        <div className="flex flex-col gap-1">
-          <Checkbox
-            label={text.pickInFullPage}
-            checked={options?.pickInFullPage ?? true}
-            disabled={!options}
-            onChange={(checked) => void save({ pickInFullPage: checked })}
-          />
-          <p className="pl-6 text-xs text-fg-muted">{text.pickInFullPageHint}</p>
-        </div>
-        <div className="flex flex-col gap-1">
-          <Checkbox
-            label={text.prefetchProfiles}
-            checked={options?.prefetchProfiles ?? false}
-            disabled={!options}
-            onChange={(checked) => void save({ prefetchProfiles: checked })}
-          />
-          <p className="pl-6 text-xs text-fg-muted">{text.prefetchProfilesHint}</p>
-        </div>
-        <div className="flex flex-col gap-1">
-          <Checkbox
-            label={text.notify}
-            checked={options?.notify ?? true}
-            disabled={!options}
-            onChange={(checked) => void save({ notify: checked })}
-          />
-          <p className="pl-6 text-xs text-fg-muted">{text.notifyHint}</p>
-        </div>
-        <div className="flex flex-col gap-1">
-          <Checkbox
-            label={text.notifyFailures}
-            checked={options?.notifyFailures ?? true}
-            disabled={!options}
-            onChange={(checked) => void save({ notifyFailures: checked })}
-          />
-          <p className="pl-6 text-xs text-fg-muted">{text.notifyFailuresHint}</p>
-        </div>
-        <div className="flex flex-col gap-1">
-          <Checkbox
-            label={text.notifyFinished}
-            checked={options?.notifyFinished ?? true}
-            disabled={!options}
-            onChange={(checked) => void save({ notifyFinished: checked })}
-          />
-          <p className="pl-6 text-xs text-fg-muted">{text.notifyFinishedHint}</p>
-        </div>
-        <div className="flex flex-col gap-1">
-          <Checkbox
-            label={text.customNotifications}
-            checked={options?.customNotifications ?? false}
-            disabled={!options}
-            onChange={(checked) => void save({ customNotifications: checked })}
-          />
-          <p className="pl-6 text-xs text-fg-muted">{text.customNotificationsHint}</p>
         </div>
         {error && <StatusMessage tone="danger" {...error} />}
       </Card>

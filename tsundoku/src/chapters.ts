@@ -144,6 +144,9 @@ export function useChapters({ view, chapters, reveal, place }: ChaptersOptions) 
   // The sidebar's chapters follow the view's, and the one at the top with them.
   const listed = JSON.stringify(chapters)
   useLayoutEffect(() => {
+    if (asked.current !== null && !everyId(latest.current.chapters).includes(asked.current)) {
+      asked.current = null
+    }
     shown.current = atTop()
     tell()
   }, [listed, atTop, tell])

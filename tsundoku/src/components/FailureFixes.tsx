@@ -45,7 +45,7 @@ export function FailureFixes({
   const { navigate } = useAppActions()
   if (fix === "cookies") {
     return (
-      <Button size="sm" onClick={() => navigate("settings")}>
+      <Button size="sm" onClick={() => navigate("settings", "settings-cookies")}>
         {strings.queue.fixes.setUpCookies}
       </Button>
     )
@@ -58,7 +58,7 @@ export function FailureFixes({
             {strings.queue.fixes.tryAgain}
           </Button>
         )}
-        <Button size="sm" variant="ghost" onClick={() => navigate("settings")}>
+        <Button size="sm" variant="ghost" onClick={() => navigate("settings", "settings-cookies")}>
           {strings.queue.fixes.cookieSettings}
         </Button>
       </div>

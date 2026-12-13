@@ -620,7 +620,7 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
             <Button size="sm" variant="ghost" onClick={() => void openFolder.open()}>
               {strings.settings.openDownloadFolder}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => navigate("settings")}>
+            <Button size="sm" variant="ghost" onClick={() => navigate("settings", "settings-downloads")}>
               {text.changeDownloadFolder}
             </Button>
           </div>

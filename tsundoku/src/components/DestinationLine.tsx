@@ -99,7 +99,7 @@ export function DestinationLine({
                 ? undefined
                 : strings.preview.savesIn(shown.folder)
           }
-          onClick={() => navigate(from[1])}
+          onClick={() => navigate(from[1], from[1] === "settings" ? "settings-downloads" : undefined)}
         >
           {folderShown ? strings.preview.destinationFrom(from[0]) : from[0]}
         </button>

@@ -42,28 +42,36 @@ export const settingsNavItem: NavItem = {
   icon: Settings,
 }
 
-/** Settings' sections in order, as the sidebar lists them while Settings is open: each one's heading, or a shorter
- * name. */
+export type SettingsTabId = "general" | "browserCapture" | "accounts" | "downloads" | "torrents" | "advanced" | "info"
+
+/** Settings' sections in display order inside each horizontal tab, as the sidebar lists them while that tab is open. */
 export const SETTINGS_SECTIONS = [
-  { id: "settings-downloads", title: strings.settings.downloads },
-  { id: "settings-torrents", title: strings.settings.torrents },
-  { id: "settings-archives", title: strings.settings.archives },
-  { id: "settings-file-types", title: strings.settings.fileTypes },
-  { id: "settings-passwords", title: strings.settings.passwords },
-  { id: "settings-adding", title: strings.settings.adding },
-  { id: "settings-browser", title: strings.settings.browser.title },
-  { id: "settings-watched", title: strings.settings.watched },
-  { id: "settings-background", title: strings.settings.backgroundShort },
-  { id: "settings-appearance", title: strings.settings.appearance },
-  { id: "settings-shortcuts", title: strings.settings.keyboardShortcuts },
-  { id: "settings-posts", title: strings.settings.posts },
-  { id: "settings-pacing", title: strings.settings.pacing },
-  { id: "settings-cookies", title: strings.settings.cookies },
-  { id: "settings-sign-ins", title: strings.settings.signIns.title },
-  { id: "settings-sites", title: strings.settings.sites.title },
-  { id: "settings-tools", title: strings.settings.tools },
-  { id: "settings-about", title: strings.settings.about },
-] as const
+  { id: "settings-appearance", title: strings.settings.appearance, tab: "general" },
+  { id: "settings-background", title: strings.settings.backgroundShort, tab: "general" },
+  { id: "settings-notifications", title: strings.settings.notifications, tab: "general" },
+  { id: "settings-interface", title: strings.settings.interfaceBehavior, tab: "general" },
+  { id: "settings-browser", title: strings.settings.browser.title, tab: "browserCapture" },
+  { id: "settings-adding", title: strings.settings.adding, tab: "browserCapture" },
+  { id: "settings-sign-ins", title: strings.settings.signIns.title, tab: "accounts" },
+  { id: "settings-cookies", title: strings.settings.cookies, tab: "accounts" },
+  { id: "settings-passwords", title: strings.settings.passwords, tab: "accounts" },
+  { id: "settings-downloads", title: strings.settings.downloads, tab: "downloads" },
+  { id: "settings-posts", title: strings.settings.posts, tab: "downloads" },
+  { id: "settings-archives", title: strings.settings.archives, tab: "downloads" },
+  { id: "settings-watched", title: strings.settings.watched, tab: "downloads" },
+  { id: "settings-torrents", title: strings.settings.torrentsSeeding, tab: "torrents" },
+  { id: "settings-torrents-speed", title: strings.settings.torrentsSpeed, tab: "torrents" },
+  { id: "settings-torrents-folders", title: strings.settings.torrentsFolders, tab: "torrents" },
+  { id: "settings-torrents-advanced", title: strings.settings.torrentsAdvanced, tab: "torrents" },
+  { id: "settings-pacing", title: strings.settings.pacing, tab: "advanced" },
+  { id: "settings-file-types", title: strings.settings.fileTypes, tab: "advanced" },
+  { id: "settings-performance", title: strings.settings.performance, tab: "advanced" },
+  { id: "settings-tools", title: strings.settings.tools, tab: "advanced" },
+  { id: "settings-data", title: strings.settings.dataMaintenance, tab: "advanced" },
+  { id: "settings-about", title: strings.settings.about, tab: "info" },
+  { id: "settings-shortcuts", title: strings.settings.keyboardShortcuts, tab: "info" },
+  { id: "settings-sites", title: strings.settings.sites.title, tab: "info" },
+] as const satisfies readonly { id: string; title: string; tab: SettingsTabId }[]
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"]
 

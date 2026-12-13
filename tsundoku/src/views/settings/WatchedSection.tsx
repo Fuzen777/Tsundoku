@@ -1,6 +1,6 @@
 import type { WatchedSchedule } from "../../bindings/WatchedSchedule"
 import { Card } from "../../components/Card"
-import { Checkbox, Field, SelectInput } from "../../components/Field"
+import { Field, SelectInput } from "../../components/Field"
 import { HelpMenu } from "../../components/HelpMenu"
 import { Section } from "../../components/Section"
 import { SegmentedControl } from "../../components/SegmentedControl"
@@ -89,15 +89,6 @@ export function WatchedSection() {
             </p>
           )}
         </Field>
-        <div className="flex flex-col gap-1">
-          <Checkbox
-            label={scheduleText.notifyNew}
-            checked={options?.notifyNew ?? true}
-            disabled={!options || schedule.kind === "off"}
-            onChange={(notifyNew) => void save({ notifyNew })}
-          />
-          <p className="pl-6 text-xs text-fg-muted">{scheduleText.notifyNewHint}</p>
-        </div>
         {error && <StatusMessage tone="danger" {...error} />}
       </Card>
     </Section>
