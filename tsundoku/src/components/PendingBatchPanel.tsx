@@ -1,6 +1,6 @@
 import { useState } from "react"
-import { Folder, FolderPen, FolderTree, Undo2, X } from "lucide-react"
-import { pickFolder, setPendingFolders, setPendingPresets, setPendingRules } from "../api"
+import { Folder, FolderPen, FolderTree, RefreshCw, Undo2, X } from "lucide-react"
+import { cancelPendingPrefetch, pickFolder, prefetchPendingLinks, setPendingFolders, setPendingPresets, setPendingRules } from "../api"
 import type { PendingLink } from "../bindings/PendingLink"
 import type { PresetsOverview } from "../bindings/PresetsOverview"
 import { describeDownloadError, type ErrorDescription } from "../errors"
@@ -52,6 +52,8 @@ export function PendingBatchPanel({ selected, presets, busy, onClearSelection }:
 
   const eligibleIds = summary.eligible.map((link) => link.id)
   const videoIds = summary.videos.map((link) => link.id)
+  const hasProfileActions =
+    summary.unfetchedProfiles.length > 0 || summary.fetchedProfiles.length > 0 || summary.activePrefetches.length > 0
 
   const applyRule = (ruleId: string | null) => {
     if (eligibleIds.length === 0) return
@@ -88,9 +90,10 @@ export function PendingBatchPanel({ selected, presets, busy, onClearSelection }:
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <p className="font-medium tabular-nums">{strings.pending.batch.selected(summary.total)}</p>
-            {summary.eligible.length === 0 ? (
+            {summary.eligible.length === 0 && !hasProfileActions ? (
               <span className="text-xs text-fg-muted">{strings.pending.batch.noneEligible}</span>
             ) : (
+              summary.eligible.length > 0 &&
               summary.eligible.length < summary.total && (
                 <span className="text-xs text-fg-muted tabular-nums">
                   {strings.pending.batch.appliesTo(summary.eligible.length, summary.total)}
@@ -186,6 +189,56 @@ export function PendingBatchPanel({ selected, presets, busy, onClearSelection }:
                 </label>
               )}
             </>
+          )}
+          {summary.unfetchedProfiles.length > 0 && (
+            <Button
+              variant="secondary"
+              disabled={disabled}
+              onClick={() =>
+                void runBulk(() =>
+                  prefetchPendingLinks(
+                    summary.unfetchedProfiles.map((link) => link.id),
+                    false,
+                  ).then(() => undefined),
+                )
+              }
+            >
+              <RefreshCw size={16} aria-hidden />
+              {summary.unfetchedProfiles.length === summary.total
+                ? strings.pending.batch.prefetch
+                : strings.pending.batches.prefetch(summary.unfetchedProfiles.length)}
+            </Button>
+          )}
+          {summary.fetchedProfiles.length > 0 && (
+            <Button
+              variant="secondary"
+              disabled={disabled}
+              onClick={() =>
+                void runBulk(() =>
+                  prefetchPendingLinks(
+                    summary.fetchedProfiles.map((link) => link.id),
+                    true,
+                  ).then(() => undefined),
+                )
+              }
+            >
+              <RefreshCw size={16} aria-hidden />
+              {summary.fetchedProfiles.length === summary.total
+                ? strings.pending.batch.refetch
+                : strings.pending.batches.refetch(summary.fetchedProfiles.length)}
+            </Button>
+          )}
+          {summary.activePrefetches.length > 0 && (
+            <Button
+              variant="secondary"
+              disabled={disabled}
+              onClick={() =>
+                void runBulk(() => cancelPendingPrefetch(summary.activePrefetches.map((link) => link.id)))
+              }
+            >
+              <X size={16} aria-hidden />
+              {strings.pending.batch.cancelPrefetch}
+            </Button>
           )}
           <Button variant="ghost" disabled={disabled} onClick={onClearSelection}>
             <X size={16} aria-hidden />

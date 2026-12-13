@@ -269,6 +269,18 @@ pub fn rename_pending_link(
     pending.rename(id, Some(name))
 }
 
+/// Queues background initial-page pre-fetching for `ids` (`NeedsPicking` entries). Returns how many were queued.
+#[tauri::command]
+pub fn prefetch_pending_links(pending: Pending<'_>, ids: Vec<i64>, force_refresh: bool) -> usize {
+    pending.prefetch(&ids, force_refresh)
+}
+
+/// Cancels queued or active background pre-fetching for `ids`.
+#[tauri::command]
+pub fn cancel_pending_prefetch(pending: Pending<'_>, ids: Vec<i64>) {
+    pending.cancel_prefetch(&ids);
+}
+
 /// Starts links: those read join the queue, the others once they're read.
 #[tauri::command]
 pub fn start_pending_links(

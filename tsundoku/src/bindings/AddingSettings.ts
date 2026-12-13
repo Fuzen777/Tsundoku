@@ -47,4 +47,8 @@ pickInFullPage: boolean,
  * Show Tsundoku's own stacking toast overlay window above the taskbar instead of Windows notifications (`TSUN-040`).
  * Off by default.
  */
-customNotifications: boolean, };
+customNotifications: boolean, 
+/**
+ * Automatically pre-fetch the initial page of newly added Needs Attention profiles (`TSUN-011`). Off by default.
+ */
+prefetchProfiles: boolean, };

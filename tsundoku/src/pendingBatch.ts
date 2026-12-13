@@ -32,6 +32,9 @@ export interface PendingBatchSummary {
   total: number
   eligible: PendingLink[]
   videos: PendingLink[]
+  unfetchedProfiles: PendingLink[]
+  fetchedProfiles: PendingLink[]
+  activePrefetches: PendingLink[]
   hasPickedRule: boolean
   sharedRuleId: string | null
   withPickedRuleCount: number
@@ -41,7 +44,7 @@ export interface PendingBatchSummary {
   presetValue: string
 }
 
-/** Summarizes rule, folder, and preset eligibility and current assignments across `selected`. */
+/** Summarizes rule, folder, preset, and profile pre-fetch eligibility across `selected`. */
 export function summarizePendingBatch(
   selected: readonly PendingLink[],
   rules?: readonly FolderRule[],
@@ -49,6 +52,10 @@ export function summarizePendingBatch(
 ): PendingBatchSummary {
   const eligible = selected.filter(acceptsBatchRuleOrFolder)
   const videos = selected.filter(acceptsBatchPreset)
+  const profiles = selected.filter((link) => link.state === "needsPicking")
+  const activePrefetches = profiles.filter((link) => Boolean(link.prefetchState))
+  const unfetchedProfiles = profiles.filter((link) => !link.prefetchState && !link.savedListing)
+  const fetchedProfiles = profiles.filter((link) => !link.prefetchState && Boolean(link.savedListing))
   const knownRuleIds = rules ? new Set(rules.map((rule) => rule.id)) : null
   const knownPresetIds = presets ? new Set(presets.presets.map((preset) => preset.id)) : null
 
@@ -93,6 +100,9 @@ export function summarizePendingBatch(
     total: selected.length,
     eligible,
     videos,
+    unfetchedProfiles,
+    fetchedProfiles,
+    activePrefetches,
     hasPickedRule,
     sharedRuleId,
     withPickedRuleCount,

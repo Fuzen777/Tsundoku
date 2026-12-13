@@ -996,6 +996,8 @@ mod tests {
                 creator_picture: None,
                 saved_listing: None,
                 custom_name: None,
+                prefetch_state: None,
+                prefetch_error: None,
             },
             // Unread X link in Pending: Queued.
             PendingLink {
@@ -1018,6 +1020,8 @@ mod tests {
                 creator_picture: None,
                 saved_listing: None,
                 custom_name: None,
+                prefetch_state: None,
+                prefetch_error: None,
             },
         ];
 

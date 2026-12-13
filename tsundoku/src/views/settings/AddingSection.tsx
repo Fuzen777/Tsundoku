@@ -98,6 +98,15 @@ export function AddingSection() {
         </div>
         <div className="flex flex-col gap-1">
           <Checkbox
+            label={text.prefetchProfiles}
+            checked={options?.prefetchProfiles ?? false}
+            disabled={!options}
+            onChange={(checked) => void save({ prefetchProfiles: checked })}
+          />
+          <p className="pl-6 text-xs text-fg-muted">{text.prefetchProfilesHint}</p>
+        </div>
+        <div className="flex flex-col gap-1">
+          <Checkbox
             label={text.notify}
             checked={options?.notify ?? true}
             disabled={!options}

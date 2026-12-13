@@ -10,6 +10,7 @@ use crate::downloads::{
     DownloadProgress, JobOutcome, JobRunner, JobSpec, QueueItem, QueueListener, QueueServices,
 };
 use crate::history::NewDownload;
+use crate::listing::ListedItem;
 use crate::metadata::{FileContents, PostContents, SignInCookies};
 use crate::passwords::Password;
 use crate::rules::DownloadKind;
@@ -28,11 +29,22 @@ struct FakeReader {
     locked: Mutex<HashMap<String, String>>,
     /// The password each read was given, in order.
     passwords: Mutex<Vec<(String, Option<String>)>>,
+    /// Answers for background profile pre-fetches (`read_listing`).
+    listings: Mutex<HashMap<String, Result<Listing, PreviewError>>>,
+    listing_reads: Mutex<Vec<String>>,
 }
 
 impl FakeReader {
     fn answer(&self, link: &str, answer: Result<Fetched, PreviewError>) {
         lock(&self.answers).insert(link.to_owned(), answer);
+    }
+
+    fn answer_listing(&self, link: &str, answer: Result<Listing, PreviewError>) {
+        lock(&self.listings).insert(link.to_owned(), answer);
+    }
+
+    fn listing_reads(&self) -> Vec<String> {
+        lock(&self.listing_reads).clone()
     }
 
     fn hold(&self, link: &str) {
@@ -111,6 +123,20 @@ impl LinkReader for FakeReader {
             .get(link)
             .cloned()
             .unwrap_or_else(|| Ok(fetched(video_at(link))))
+    }
+
+    fn read_listing(&self, link: &str, cancel: &CancelToken) -> Result<Listing, PreviewError> {
+        lock(&self.listing_reads).push(link.to_owned());
+        while lock(&self.held).contains(link) {
+            if cancel.is_cancelled() {
+                return Err(PreviewError::Cancelled);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        lock(&self.listings)
+            .get(link)
+            .cloned()
+            .unwrap_or_else(|| Ok(sample_listing(link)))
     }
 }
 
@@ -1522,6 +1548,7 @@ fn saved_options_are_announced_and_kept() {
             click_n_load: false,
             pick_in_full_page: true,
             custom_notifications: false,
+            prefetch_profiles: false,
         },
         "everything starts off but notifications and full-page pickers"
     );
@@ -3135,6 +3162,278 @@ fn browser_duplicate_dispatches_to_direct_runner_across_restart_and_cookie_fallb
                 item.error,
                 Some(DownloadError::DirectLinkExpired { ref page, .. }) if page == "https://files.example.org/releases/1"
             )
+        })
+    });
+}
+
+fn sample_listing(link: &str) -> Listing {
+    let kind = listing::listing_link(link)
+        .map(|parsed| parsed.kind)
+        .unwrap_or(ListingKind::Channel);
+    let label = link
+        .trim_end_matches('/')
+        .rsplit(['/', '=', '@'])
+        .next()
+        .filter(|part| !part.is_empty())
+        .unwrap_or("Profile")
+        .to_owned();
+    let item = |suffix: &str| ListedItem {
+        video: video_at(&format!("https://www.youtube.com/watch?v={label}_{suffix}")),
+        approximate_date: None,
+        last_download: None,
+        in_queue: false,
+    };
+    let items = vec![item("1"), item("2")];
+    Listing {
+        kind,
+        title: label,
+        uploader: None,
+        site_name: "youtube.com".to_owned(),
+        url: link.to_owned(),
+        thumbnail_url: None,
+        total: Some(2),
+        media_total: None,
+        pace: None,
+        newest_only: true,
+        items,
+        more: None,
+        also_read: Vec::new(),
+    }
+}
+
+#[test]
+fn manual_prefetch_saves_listing_persists_across_restart_and_refreshes() {
+    let test = Test::new();
+    let profile = "https://www.youtube.com/@NASA";
+    let id = test.links.add_to_pick(profile).unwrap();
+
+    assert!(test.link(profile).unwrap().saved_listing.is_none());
+    assert_eq!(test.links.prefetch(&[id], false), 1);
+
+    wait_until("initial profile pre-fetch saves summary", || {
+        test.link(profile).is_some_and(|pending| {
+            pending.prefetch_state.is_none()
+                && pending
+                    .saved_listing
+                    .as_ref()
+                    .is_some_and(|saved| saved.title == "NASA" && saved.item_count == 2)
+        })
+    });
+    assert_eq!(test.reader.listing_reads(), vec![profile.to_owned()]);
+
+    // Pre-fetch without force_refresh skips already-saved profiles.
+    assert_eq!(test.links.prefetch(&[id], false), 0);
+    assert_eq!(test.reader.listing_reads().len(), 1);
+
+    // Saved listing survives a restart without another listing read.
+    let reopened = test.reopen();
+    let persisted = reopened
+        .list()
+        .into_iter()
+        .find(|pending| pending.id == id)
+        .unwrap();
+    let saved = persisted.saved_listing.unwrap();
+    assert_eq!(saved.title, "NASA");
+    assert_eq!(saved.item_count, 2);
+    assert_eq!(test.reader.listing_reads().len(), 1);
+
+    // Re-Fetch (`force_refresh = true`) merges newer items ahead of existing ones.
+    let mut updated = sample_listing(profile);
+    updated.items = vec![
+        ListedItem {
+            video: video_at("https://www.youtube.com/watch?v=NASA_newest"),
+            approximate_date: None,
+            last_download: None,
+            in_queue: false,
+        },
+        ListedItem {
+            video: video_at("https://www.youtube.com/watch?v=NASA_1"),
+            approximate_date: None,
+            last_download: None,
+            in_queue: false,
+        },
+    ];
+    test.reader.answer_listing(profile, Ok(updated));
+    assert_eq!(reopened.prefetch(&[id], true), 1);
+
+    wait_until("re-fetch merges newer item", || {
+        reopened.list().into_iter().any(|pending| {
+            pending.id == id
+                && pending.prefetch_state.is_none()
+                && pending
+                    .saved_listing
+                    .as_ref()
+                    .is_some_and(|summary| summary.item_count == 3)
+        })
+    });
+    assert_eq!(test.reader.listing_reads().len(), 2);
+}
+
+#[test]
+fn prefetch_cancel_and_error_do_not_leave_needs_picking() {
+    let test = Test::new();
+    let profile = "https://www.youtube.com/@HeldChannel";
+    test.reader.hold(profile);
+    let id = test.links.add_to_pick(profile).unwrap();
+
+    assert_eq!(test.links.prefetch(&[id], false), 1);
+    wait_until("pre-fetch enters Fetching", || {
+        test.link(profile)
+            .is_some_and(|pending| pending.prefetch_state == Some(PrefetchState::Fetching))
+    });
+
+    let changes_before_cancel = test.listener.changes.load(Ordering::SeqCst);
+    test.links.cancel_prefetch(&[id]);
+    test.reader.release(profile);
+
+    wait_until("cancelled pre-fetch clears state and notifies UI", || {
+        test.listener.changes.load(Ordering::SeqCst) > changes_before_cancel
+            && test.link(profile).is_some_and(|pending| {
+                pending.state == PendingState::NeedsPicking
+                    && pending.prefetch_state.is_none()
+                    && pending.saved_listing.is_none()
+            })
+    });
+
+    // Failure records non-blocking prefetch_error without moving away from NeedsPicking.
+    test.reader.answer_listing(
+        profile,
+        Err(PreviewError::Unavailable {
+            detail: "gone".to_owned(),
+        }),
+    );
+    assert_eq!(test.links.prefetch(&[id], false), 1);
+    wait_until("failed pre-fetch records non-blocking error", || {
+        test.link(profile).is_some_and(|pending| {
+            pending.state == PendingState::NeedsPicking
+                && pending.prefetch_state.is_none()
+                && matches!(
+                    pending.prefetch_error,
+                    Some(PreviewError::Unavailable { .. })
+                )
+        })
+    });
+}
+
+#[test]
+fn prefetch_retries_after_429_and_exposes_hold() {
+    let test = Test::new();
+    let profile = "https://www.youtube.com/@RateLimited";
+    test.reader.answer_listing(
+        profile,
+        Err(PreviewError::TooManyRequests {
+            detail: "429".to_owned(),
+            site: None,
+            until: None,
+        }),
+    );
+    let id = test.links.add_to_pick(profile).unwrap();
+
+    assert_eq!(test.links.prefetch(&[id], false), 1);
+    wait_until("429 re-queues pre-fetch with site cooldown hold", || {
+        test.reader
+            .listing_reads()
+            .iter()
+            .any(|read| read == profile)
+            && test.link(profile).is_some_and(|pending| {
+                pending.state == PendingState::NeedsPicking
+                    && pending.prefetch_state == Some(PrefetchState::Queued)
+                    && pending.hold.is_some()
+                    && pending.prefetch_error.is_none()
+            })
+    });
+}
+
+#[test]
+fn auto_prefetch_is_opt_in_forward_only_and_respects_pause_everything() {
+    let test = Test::new();
+    assert!(!test.links.options().prefetch_profiles);
+
+    // With setting off, NeedsPicking profiles are never auto-prefetched.
+    let existing_before = "https://www.youtube.com/@BeforeSetting";
+    test.links.add_to_pick(existing_before).unwrap();
+    thread::sleep(Duration::from_millis(60));
+    assert!(test.reader.listing_reads().is_empty());
+
+    // Turning the option on is forward-only: earlier profiles stay untouched.
+    let mut options = test.links.options();
+    options.prefetch_profiles = true;
+    test.links.set_options(options).unwrap();
+    thread::sleep(Duration::from_millis(60));
+    assert!(test.reader.listing_reads().is_empty());
+    assert!(test.link(existing_before).unwrap().saved_listing.is_none());
+
+    // Newly added NeedsPicking links via add_to_pick, manual add (Playlist), and copied link auto-prefetch.
+    let added_pick = "https://www.youtube.com/@AddedDirect";
+    let added_playlist = "https://www.youtube.com/playlist?list=PLautoAdded";
+    let copied_playlist = "https://www.youtube.com/playlist?list=PLautoCopied";
+    test.reader
+        .answer(added_playlist, Err(PreviewError::Playlist));
+    test.reader
+        .answer(copied_playlist, Err(PreviewError::Playlist));
+
+    test.links.add_to_pick(added_pick).unwrap();
+    test.add(&[added_playlist]);
+    test.copy(&[copied_playlist]);
+
+    wait_until("new NeedsPicking entries auto-prefetch", || {
+        [added_pick, added_playlist, copied_playlist]
+            .iter()
+            .all(|link| {
+                test.link(link).is_some_and(|pending| {
+                    pending.state == PendingState::NeedsPicking
+                        && pending.saved_listing.is_some()
+                        && pending.prefetch_state.is_none()
+                })
+            })
+    });
+    assert!(test.link(existing_before).unwrap().saved_listing.is_none());
+
+    // Pause Everything holds new automatic pre-fetches as Queued, while manual Pre-Fetch still runs.
+    test.settings
+        .update(|settings| settings.paused.downloads = true)
+        .unwrap();
+    let paused_manual_promote = "https://www.youtube.com/@PausedThenManual";
+    let paused_auto = "https://www.youtube.com/@PausedThenResumed";
+    let manual_id = test.links.add_to_pick(paused_manual_promote).unwrap();
+    test.links.add_to_pick(paused_auto).unwrap();
+
+    thread::sleep(Duration::from_millis(60));
+    assert_eq!(
+        test.link(paused_manual_promote).unwrap().prefetch_state,
+        Some(PrefetchState::Queued)
+    );
+    assert_eq!(
+        test.link(paused_auto).unwrap().prefetch_state,
+        Some(PrefetchState::Queued)
+    );
+    assert!(
+        !test
+            .reader
+            .listing_reads()
+            .iter()
+            .any(|link| link == paused_manual_promote || link == paused_auto)
+    );
+
+    // Manual Pre-Fetch promotes the queued auto job past Pause Everything.
+    assert_eq!(test.links.prefetch(&[manual_id], false), 1);
+    wait_until("manual Pre-Fetch runs even while downloads paused", || {
+        test.link(paused_manual_promote)
+            .is_some_and(|pending| pending.saved_listing.is_some())
+    });
+    assert_eq!(
+        test.link(paused_auto).unwrap().prefetch_state,
+        Some(PrefetchState::Queued)
+    );
+
+    // Resuming downloads wakes and runs the remaining paused auto pre-fetch.
+    test.settings
+        .update(|settings| settings.paused.downloads = false)
+        .unwrap();
+    test.links.wake_reader();
+    wait_until("resumed auto pre-fetch finishes", || {
+        test.link(paused_auto).is_some_and(|pending| {
+            pending.saved_listing.is_some() && pending.prefetch_state.is_none()
         })
     });
 }

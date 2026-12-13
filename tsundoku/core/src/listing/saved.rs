@@ -387,6 +387,16 @@ impl PendingListings {
         forget_pending(&self.database.lock(), pending_id)
     }
 
+    /// Whether a Pending link already has a saved listing on disk.
+    pub fn has(&self, pending_id: i64) -> Result<bool, HistoryError> {
+        let found = self.database.lock().query_row(
+            "SELECT EXISTS (SELECT 1 FROM pending_listings WHERE pending_id = ?1)",
+            [pending_id],
+            |row| row.get(0),
+        )?;
+        Ok(found)
+    }
+
     pub fn forget_many(&self, pending_ids: &[i64]) -> Result<(), HistoryError> {
         if pending_ids.is_empty() {
             return Ok(());

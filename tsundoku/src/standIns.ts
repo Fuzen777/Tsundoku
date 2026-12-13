@@ -838,6 +838,54 @@ export const standIns = {
         ? { ...current.preview, video: { ...current.preview.video, title: name } }
         : null,
     }
+    notifyStandInPending()
+  },
+  prefetchPendingLinks: (ids: number[], forceRefresh: boolean): number => {
+    const idSet = new Set(ids)
+    const toFetch: number[] = []
+    standIns.pendingLinks = standIns.pendingLinks.map((item) => {
+      if (!idSet.has(item.id) || item.state !== "needsPicking" || item.prefetchState) return item
+      if (!forceRefresh && item.savedListing !== null) return item
+      toFetch.push(item.id)
+      return { ...item, prefetchState: "fetching", prefetchError: undefined }
+    })
+    if (toFetch.length === 0) return 0
+    notifyStandInPending()
+    window.setTimeout(() => {
+      standIns.pendingLinks = standIns.pendingLinks.map((item) => {
+        if (!toFetch.includes(item.id) || item.prefetchState !== "fetching") return item
+        const listing = listingStandIn(item.listing === "account" ? "account" : "channel")
+        const existingCount = item.savedListing?.itemCount ?? listing.items.length
+        return {
+          ...item,
+          prefetchState: undefined,
+          prefetchError: undefined,
+          savedListing: {
+            kind: item.listing ?? listing.kind,
+            title: item.link.includes("soundcloud") ? "An Album" : listing.title,
+            siteName: new URL(item.link).hostname.replace(/^www\./, ""),
+            thumbnailUrl: listing.thumbnailUrl,
+            itemCount: forceRefresh ? existingCount + 2 : listing.items.length,
+            newestOnly: listing.newestOnly,
+            hasMore: listing.more !== null,
+            total: listing.total,
+            pickedCount: item.savedListing?.pickedCount ?? null,
+          },
+        }
+      })
+      notifyStandInPending()
+    }, 120)
+    return toFetch.length
+  },
+  cancelPendingPrefetch: (ids: number[]): void => {
+    const idSet = new Set(ids)
+    let changed = false
+    standIns.pendingLinks = standIns.pendingLinks.map((item) => {
+      if (!idSet.has(item.id) || (!item.prefetchState && !item.prefetchError)) return item
+      changed = true
+      return { ...item, prefetchState: undefined, prefetchError: undefined }
+    })
+    if (changed) notifyStandInPending()
   },
   renameQueueItem: (id: number, name: string): QueueItem => {
     const index = standIns.queueItems.findIndex((item) => item.id === id)
@@ -989,7 +1037,8 @@ export const standIns = {
     clickNLoad: false,
     pickInFullPage: true,
     customNotifications: false,
-  } satisfies AddingSettings,
+    prefetchProfiles: false,
+  } as AddingSettings,
   toastNotifications: [
     {
       id: 1,
@@ -2439,6 +2488,18 @@ function standInPicture(index: number): string {
     `</linearGradient></defs><rect width="100%" height="100%" fill="url(#g)"/>` +
     `<text x="50%" y="50%" font-family="sans-serif" font-size="96" fill="white" text-anchor="middle" dominant-baseline="central">${index + 1}</text></svg>`
   return `data:image/svg+xml,${encodeURIComponent(svg)}`
+}
+
+const standInPendingListeners = new Set<(links: PendingLink[]) => void>()
+
+function notifyStandInPending() {
+  const snapshot = [...standIns.pendingLinks]
+  for (const listener of standInPendingListeners) listener(snapshot)
+}
+
+export function subscribeStandInPending(handler: (links: PendingLink[]) => void): () => void {
+  standInPendingListeners.add(handler)
+  return () => standInPendingListeners.delete(handler)
 }
 
 /** Browser-only helpers generating large datasets for virtualization testing (`?pending=N`, `?queue=N`, etc.). */

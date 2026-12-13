@@ -641,6 +641,22 @@ impl LinkReader for ToolReader {
             cancel,
         )
     }
+
+    fn read_listing(&self, link: &str, cancel: &CancelToken) -> Result<Listing, PreviewError> {
+        let cookies_choice = self.settings.get().downloads.cookies_browser;
+        match read_for_preview(
+            &self.tools,
+            cookies_choice,
+            link,
+            None,
+            None,
+            cancel,
+            &|_| {},
+        )? {
+            Found::Listing(listing) => Ok(listing),
+            Found::One(_) => Err(listing::not_listable(link)),
+        }
+    }
 }
 
 impl crate::watched::ListingReader for ToolReader {

@@ -48,6 +48,9 @@ pub async fn fetch_preview(
         let queue = app.state::<Arc<DownloadQueue>>();
         let watched = app.state::<Arc<WatchedSources>>();
         let pending = app.state::<Arc<PendingLinks>>();
+        if let Some(id) = pending_id {
+            pending.cancel_prefetch(&[id]);
+        }
         let mut preview = previews.fetch_with_progress(
             PreviewDeps {
                 tools: &tools,
@@ -90,6 +93,8 @@ pub async fn open_pending_listing(
         let previews = app.state::<Arc<PreviewService>>();
         let queue = app.state::<Arc<DownloadQueue>>();
         let watched = app.state::<Arc<WatchedSources>>();
+        let pending = app.state::<Arc<PendingLinks>>();
+        pending.cancel_prefetch(&[id]);
         let Some(mut saved) = previews.open_pending_listing(&history, &queue, id)? else {
             return Ok(None);
         };
@@ -120,6 +125,7 @@ pub async fn refresh_pending_listing(
         let queue = app.state::<Arc<DownloadQueue>>();
         let watched = app.state::<Arc<WatchedSources>>();
         let pending = app.state::<Arc<PendingLinks>>();
+        pending.cancel_prefetch(&[id]);
         let mut saved = previews.refresh_pending_listing_with_progress(
             PreviewDeps {
                 tools: &tools,
@@ -151,6 +157,7 @@ pub fn attach_pending_listing(
     pending: State<'_, Arc<PendingLinks>>,
     id: i64,
 ) -> Result<(), PreviewError> {
+    pending.cancel_prefetch(&[id]);
     if previews.attach_pending_listing(id)? {
         pending.listings_changed();
     }

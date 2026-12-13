@@ -83,6 +83,7 @@ pub fn apply(
         ..wanted
     };
     queue.set_paused(wanted.downloads)?;
+    pending.wake_reader();
     torrents.set_paused(wanted.torrents)?;
     torrents.set_seeding_paused(wanted.seeding)?;
     pending.set_clipboard_paused(wanted.clipboard)?;

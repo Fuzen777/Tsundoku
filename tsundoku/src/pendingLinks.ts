@@ -68,8 +68,9 @@ export function startsWithAll(link: PendingLink): boolean {
 }
 
 /** What a group's heading can do to its links at once: Start (those Start All takes), Download Again (those downloaded
- * before that can start), Try Again (those that couldn't be read, sign-ins included), Copy Links and Remove (all). */
-export type PendingBatchKind = "start" | "downloadAgain" | "tryAgain" | "copyLinks" | "remove"
+ * before that can start), Pre-Fetch / Re-Fetch (Needs Attention profiles), Try Again (those that couldn't be read,
+ * sign-ins included), Copy Links and Remove (all). */
+export type PendingBatchKind = "start" | "downloadAgain" | "prefetch" | "refetch" | "tryAgain" | "copyLinks" | "remove"
 
 /** One of a heading's actions, with the links it acts on, and whether it's one of the group's obvious ones, shown as
  * an icon after the heading (`inline`) rather than only in its right-click menu. */
@@ -80,7 +81,8 @@ export interface PendingBatch {
 }
 
 /** The obvious actions, which take one click from a heading: Start, Try Again and Remove. Download Again replaces or
- * adds to what was downloaded, so it waits in the menu with Copy Links: under Downloaded Before, the icon is Remove. */
+ * adds to what was downloaded, and Pre-Fetch/Re-Fetch start background listing loads, so they wait in the menu with Copy
+ * Links: under Downloaded Before, the icon is Remove. */
 const INLINE_BATCHES: ReadonlySet<PendingBatchKind> = new Set(["start", "tryAgain", "remove"])
 
 /** What a group's heading offers for its links, in its menu's order, each only when some of them fit it. */
@@ -88,6 +90,8 @@ export function pendingBatches(links: readonly PendingLink[]): PendingBatch[] {
   const fitting: Record<PendingBatchKind, PendingLink[]> = {
     start: links.filter(startsWithAll),
     downloadAgain: links.filter((link) => !!link.preview?.lastDownload && startsFromTile(link)),
+    prefetch: links.filter((link) => link.state === "needsPicking" && !link.prefetchState && !link.savedListing),
+    refetch: links.filter((link) => link.state === "needsPicking" && !link.prefetchState && Boolean(link.savedListing)),
     tryAgain: links.filter((link) => link.state === "failed"),
     copyLinks: [...links],
     remove: [...links],

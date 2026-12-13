@@ -380,4 +380,32 @@ describe("pendingDestinationMenuItems", () => {
       }),
     ).toEqual([])
   })
+
+  it("summarizes unfetched, fetched, and active Needs Attention profiles for batch Pre-Fetch controls", () => {
+    const saved = {
+      kind: "channel" as const,
+      title: "Saved Channel",
+      siteName: "youtube.com",
+      thumbnailUrl: null,
+      itemCount: 25,
+      newestOnly: true,
+      hasMore: true,
+      total: null,
+      pickedCount: null,
+    }
+    const summary = summarizePendingBatch(
+      [
+        pendingLink(1, "needsPicking", { savedListing: null }),
+        pendingLink(2, "needsPicking", { savedListing: saved }),
+        pendingLink(3, "needsPicking", { prefetchState: "fetching" }),
+        pendingLink(4, "needsPicking", { prefetchState: "queued" }),
+        pendingLink(5, "ready", { preview: preview() }),
+      ],
+      RULES,
+      PRESETS,
+    )
+    expect(summary.unfetchedProfiles.map((l) => l.id)).toEqual([1])
+    expect(summary.fetchedProfiles.map((l) => l.id)).toEqual([2])
+    expect(summary.activePrefetches.map((l) => l.id)).toEqual([3, 4])
+  })
 })

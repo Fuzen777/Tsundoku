@@ -2,6 +2,14 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.144 · 2026-12-13
+
+### Added
+
+- **Pre-Fetch Needs Attention Profiles in Pending (TSUN-011)**:
+  - Added manual **Pre-Fetch**, **Re-Fetch** (merging newer items onto existing saved items), and **Cancel Pre-Fetch** actions across individual `Needs Attention` row/tile context menus, the **Needs Attention** group heading menu, and the multi-selection details panel (`PendingBatchPanel`), reusing SQLite `pending_listings` persistence and non-blocking error hints so saved profiles survive restarts and open instantaneously.
+  - Added opt-in **Settings → Adding Links → Pre-Fetch Profiles Automatically** (off by default, forward-only) so newly added or copied playlists/channels/accounts automatically pre-fetch their initial listing page in Pending's background scheduler, respecting per-site concurrency, pacing, 429 cooldown holds, Pixiv warning holds, and **Pause Everything** (while letting manual **Pre-Fetch** bypass pause).
+
 ## 0.2.143 · 2026-12-13
 
 ### Changed

@@ -725,6 +725,8 @@ pub fn run() {
             pending::set_pending_folders,
             pending::set_pending_rules,
             pending::rename_pending_link,
+            pending::prefetch_pending_links,
+            pending::cancel_pending_prefetch,
             pending::set_pending_post_files,
             pending::set_pending_shared_files,
             pending::start_pending_links,

@@ -22,12 +22,15 @@ import {
   Pencil,
   RefreshCw,
   Trash2,
+  X,
   type LucideIcon,
 } from "lucide-react"
 import {
+  cancelPendingPrefetch,
   confirmWithUser,
   openWebPage,
   pickFolder,
+  prefetchPendingLinks,
   queryKeys,
   readPendingLinkAgain,
   renamePendingLink,
@@ -159,6 +162,8 @@ const DEFAULT_PRESET = ""
 const BATCH_ICONS: Record<PendingBatchKind, LucideIcon> = {
   start: Download,
   downloadAgain: Download,
+  prefetch: RefreshCw,
+  refetch: RefreshCw,
   tryAgain: RefreshCw,
   copyLinks: Link,
   remove: Trash2,
@@ -361,6 +366,8 @@ export function PendingView() {
       const act: Record<PendingBatchKind, () => void> = {
         start: () => void start(these),
         downloadAgain: () => void start(these),
+        prefetch: () => void run(() => prefetchPendingLinks(ids, false).then(() => undefined)),
+        refetch: () => void run(() => prefetchPendingLinks(ids, true).then(() => undefined)),
         tryAgain: () =>
           void run(async () => {
             await Promise.all(ids.map(readPendingLinkAgain))
@@ -768,7 +775,7 @@ function PendingRow({
   const sharedFiles = video?.sharedFiles ?? []
   const picksFiles = picksFilesOf(link)
   const nothingPicked = video !== null && nothingPickedIn(video)
-  const hold = link.state === "waiting" ? link.hold : null
+  const hold = link.state === "waiting" || link.prefetchState === "queued" ? link.hold : null
   const holdTimeLeft = useTimeLeft(hold?.until ?? null)
   const menu = useContextMenu()
 
@@ -792,6 +799,7 @@ function PendingRow({
     ...(link.state === "needsPicking"
       ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link) }]
       : []),
+    ...singlePendingPrefetchMenu(link, act),
     ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
     ...(link.state === "failed"
       ? [{ label: strings.pending.tryAgain, icon: RefreshCw, onSelect: () => act(() => readPendingLinkAgain(link.id)) }]
@@ -955,10 +963,30 @@ function PendingRow({
           />
         )}
         {link.state === "needsPicking" && (
-          <p className="flex items-center gap-1.5 text-xs text-fg-secondary">
-            <ListChecks size={12} className="shrink-0" />
-            {strings.pending.toPick[link.listing ?? "other"]}
-          </p>
+          <div className="flex flex-col gap-0.5">
+            <p className="flex items-center gap-1.5 text-xs text-fg-secondary">
+              <ListChecks size={12} className="shrink-0" />
+              {strings.pending.toPick[link.listing ?? "other"]}
+            </p>
+            {link.prefetchState === "fetching" && (
+              <p className="flex items-center gap-1.5 text-xs text-accent">
+                <Loader2 size={12} className="shrink-0 animate-spin" />
+                {strings.pending.prefetching}
+              </p>
+            )}
+            {link.prefetchState === "queued" && (
+              <p className="flex items-center gap-1.5 text-xs text-fg-secondary">
+                <Clock size={12} className="shrink-0" />
+                {strings.pending.prefetchQueued}
+              </p>
+            )}
+            {!link.prefetchState && link.prefetchError && (
+              <p className="flex items-center gap-1.5 text-xs text-warning">
+                <CircleAlert size={12} className="shrink-0" />
+                {strings.pending.prefetchFailed(describePreviewError(link.prefetchError).message)}
+              </p>
+            )}
+          </div>
         )}
         {link.state === "failed" && link.error && (
           <StatusMessage
@@ -1088,6 +1116,27 @@ function useListed(link: PendingLink): { listing: Pick<Listing, "kind" | "title"
       kept.ticks && strings.picker.picked(kept.ticks.selection.size),
     ]),
   }
+}
+
+function singlePendingPrefetchMenu(link: PendingLink, act: (action: () => Promise<void>) => void): ContextMenuItem[] {
+  if (link.state !== "needsPicking") return []
+  if (link.prefetchState) {
+    return [
+      {
+        label: strings.pending.cancelPrefetch,
+        icon: X,
+        onSelect: () => act(() => cancelPendingPrefetch([link.id])),
+      },
+    ]
+  }
+  const forceRefresh = link.savedListing !== null
+  return [
+    {
+      label: forceRefresh ? strings.pending.refetch : strings.pending.prefetch,
+      icon: RefreshCw,
+      onSelect: () => act(() => prefetchPendingLinks([link.id], forceRefresh).then(() => undefined)),
+    },
+  ]
 }
 
 /** Shared single-link rule and folder right-click menu builder for List rows and Masonry/Gallery tiles. */
@@ -1228,7 +1277,15 @@ function PendingTile({
   const shownStatus = status === "notRead" ? (link.state === "reading" ? "reading" : "waiting") : status
   // Needs Attention is always a heading of its own.
   const headingSaysIt = (facts.byStatus || status === "needsAttention") && shownStatus === status
-  const statusIcon = headingSaysIt ? undefined : STATUS_ICONS[shownStatus]
+  const prefetchIcon =
+    link.prefetchState === "fetching"
+      ? { icon: Loader2, className: "animate-spin text-accent" }
+      : link.prefetchState === "queued"
+        ? { icon: Clock, className: "text-fg-secondary" }
+        : link.prefetchError
+          ? { icon: CircleAlert, className: "text-warning" }
+          : undefined
+  const statusIcon = prefetchIcon ?? (headingSaysIt ? undefined : STATUS_ICONS[shownStatus])
   const title = listed?.listing.title ?? video?.title ?? linkLabel(link.link)
   const details = listed
     ? listed.details
@@ -1253,7 +1310,15 @@ function PendingTile({
             cacheOnDisk: true,
           })
       : undefined
-  const statusText = shownStatus === "reading" ? strings.pending.reading : strings.pending.groups[status]
+  const prefetchStatusText =
+    link.prefetchState === "fetching"
+      ? strings.pending.prefetching
+      : link.prefetchState === "queued"
+        ? strings.pending.prefetchQueued
+        : link.prefetchError
+          ? strings.pending.prefetchFailed(describePreviewError(link.prefetchError).message)
+          : null
+  const statusText = prefetchStatusText ?? (shownStatus === "reading" ? strings.pending.reading : strings.pending.groups[status])
   // Its whole link while not read, the picture showing it shortened.
   const hint = [
     listed || video ? title : link.link,
@@ -1273,6 +1338,7 @@ function PendingTile({
     ...(link.state === "needsPicking"
       ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link) }]
       : []),
+    ...singlePendingPrefetchMenu(link, act),
     ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
     ...(link.state === "failed"
       ? [{ label: strings.pending.tryAgain, icon: RefreshCw, onSelect: () => act(() => readPendingLinkAgain(link.id)) }]

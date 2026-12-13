@@ -15,7 +15,7 @@ pub mod files;
 mod store;
 pub mod watcher;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::thread;
@@ -33,8 +33,8 @@ use crate::database::Database;
 use crate::debug_log::{self, Area};
 use crate::downloads::{DirectFile, DownloadError, DownloadQueue, TakenDirect};
 use crate::history::History;
-use crate::listing::saved::{PendingListingSummary, PendingListings};
-use crate::listing::{self, ListingKind};
+use crate::listing::saved::{PendingListingSummary, PendingListings, merge_refresh};
+use crate::listing::{self, Listing, ListingKind};
 use crate::metadata::{self, Fetched, PreviewError, VideoInfo};
 use crate::passwords::{self, Password};
 use crate::presets::{Preset, PresetError, PresetManager};
@@ -48,6 +48,16 @@ use crate::sync::lock;
 /// How long the reading thread waits when there's nothing to read before looking again. Adding a link wakes it at
 /// once.
 const IDLE_WAIT: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PrefetchState {
+    /// Queued for background profile pre-fetching.
+    Queued,
+    /// Currently fetching the initial listing page in the background.
+    Fetching,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -120,6 +130,14 @@ pub struct PendingLink {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub custom_name: Option<String>,
+    /// Live background profile pre-fetch status for `NeedsPicking` entries, if queued or in flight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prefetch_state: Option<PrefetchState>,
+    /// Latest background profile pre-fetch failure, cleared once pre-fetch succeeds or is opened manually.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prefetch_error: Option<PreviewError>,
 }
 
 /// What adding links did.
@@ -197,6 +215,11 @@ pub trait LinkReader: Send + Sync {
         password: Option<&Password>,
         cancel: &CancelToken,
     ) -> Result<Fetched, PreviewError>;
+
+    /// Reads a channel, playlist, or account's initial listing page without touching `PreviewService` state.
+    fn read_listing(&self, link: &str, _cancel: &CancelToken) -> Result<Listing, PreviewError> {
+        Err(listing::not_listable(link))
+    }
 }
 
 /// Told when the pending links change, to pass them on to the UI.
@@ -317,11 +340,25 @@ struct ActiveRead {
     cancel: CancelToken,
 }
 
+/// A queued background pre-fetch request for a `NeedsPicking` Pending profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PrefetchJob {
+    id: i64,
+    force_refresh: bool,
+    manual: bool,
+}
+
 #[derive(Default)]
 struct Contents {
     entries: Vec<Entry>,
     /// The links currently being read concurrently, keyed by entry ID.
     reading: HashMap<i64, ActiveRead>,
+    /// Background profile pre-fetch jobs waiting their turn per site.
+    prefetch_queue: VecDeque<PrefetchJob>,
+    /// Profiles currently fetching their initial listing page in the background, keyed by entry ID.
+    prefetching: HashMap<i64, ActiveRead>,
+    /// Last background pre-fetch error per `NeedsPicking` entry, cleared on retry, manual open, or success.
+    prefetch_errors: HashMap<i64, PreviewError>,
     /// When the next link on each site that limits how fast it's read (Instagram, and X, Pixiv or Tumblr with a pause
     /// set) may be read.
     paced_until: HashMap<PacedSite, Instant>,
@@ -392,7 +429,13 @@ impl PendingLinks {
 
     /// Every link, oldest first, with what the history and the queue say about it now.
     pub fn list(&self) -> Vec<PendingLink> {
-        let entries = lock(&self.state).entries.clone();
+        let (entries, queued, fetching, errors) = {
+            let state = lock(&self.state);
+            let queued: HashSet<i64> = state.prefetch_queue.iter().map(|job| job.id).collect();
+            let fetching: HashSet<i64> = state.prefetching.keys().copied().collect();
+            let errors = state.prefetch_errors.clone();
+            (state.entries.clone(), queued, fetching, errors)
+        };
         let has_picking = entries
             .iter()
             .any(|entry| entry.state == PendingState::NeedsPicking);
@@ -404,8 +447,17 @@ impl PendingLinks {
         entries
             .into_iter()
             .map(|entry| {
-                let summary = summaries.remove(&entry.id);
-                self.present(entry, summary)
+                let id = entry.id;
+                let summary = summaries.remove(&id);
+                let prefetch_state = if fetching.contains(&id) {
+                    Some(PrefetchState::Fetching)
+                } else if queued.contains(&id) {
+                    Some(PrefetchState::Queued)
+                } else {
+                    None
+                };
+                let prefetch_error = errors.get(&id).cloned();
+                self.present(entry, summary, prefetch_state, prefetch_error)
             })
             .collect()
     }
@@ -579,9 +631,13 @@ impl PendingLinks {
     /// of the link that waits, for the picker to keep its ticks for.
     pub fn add_to_pick(&self, link: &str) -> Result<i64, DownloadError> {
         let link = metadata::normalize_link(link).ok_or(DownloadError::NotFound)?;
+        let auto_prefetch = self.settings.get().adding.prefetch_profiles;
+        let mut queued_prefetch = false;
         let id = {
             let mut state = lock(&self.state);
-            if let Some(entry) = state.entries.iter_mut().find(|entry| entry.link == link) {
+            let mut became_picking = false;
+            let id = if let Some(entry) = state.entries.iter_mut().find(|entry| entry.link == link)
+            {
                 if !matches!(
                     entry.state,
                     PendingState::NeedsPicking | PendingState::Reading
@@ -590,6 +646,7 @@ impl PendingLinks {
                     entry.error = None;
                     entry.start_when_read = StartWhenRead::No;
                     self.store.update(entry)?;
+                    became_picking = true;
                 }
                 entry.id
             } else if let Some(page) = listing::listing_link(&link).map(|listing| listing.link)
@@ -628,11 +685,113 @@ impl PendingLinks {
                     ),
                 );
                 state.entries.push(entry);
+                became_picking = true;
                 id
+            };
+            if auto_prefetch && became_picking {
+                queued_prefetch = self.queue_prefetch_if_needed(&mut state, id, false, false);
             }
+            id
         };
+        if queued_prefetch {
+            self.wake.notify_all();
+        }
         self.notify();
         Ok(id)
+    }
+
+    /// Manually queues background initial-page pre-fetching for `ids` (`NeedsPicking` entries only).
+    /// When `force_refresh` is `false`, profiles that already have a saved listing are skipped. Returns how many
+    /// jobs were queued.
+    pub fn prefetch(&self, ids: &[i64], force_refresh: bool) -> usize {
+        let mut queued = 0;
+        {
+            let mut state = lock(&self.state);
+            for &id in ids {
+                if self.queue_prefetch_if_needed(&mut state, id, force_refresh, true) {
+                    queued += 1;
+                }
+            }
+        }
+        if queued > 0 {
+            self.wake.notify_all();
+            self.notify();
+        }
+        queued
+    }
+
+    /// Cancels queued or active background pre-fetching for `ids` (and clears stale pre-fetch errors for them).
+    pub fn cancel_prefetch(&self, ids: &[i64]) {
+        let changed = {
+            let mut state = lock(&self.state);
+            self.drop_prefetch_for(&mut state, ids)
+        };
+        if changed {
+            self.wake.notify_all();
+            self.notify();
+        }
+    }
+
+    fn queue_prefetch_if_needed(
+        &self,
+        state: &mut Contents,
+        id: i64,
+        force_refresh: bool,
+        manual: bool,
+    ) -> bool {
+        let Some(entry) = state.entries.iter().find(|entry| entry.id == id) else {
+            return false;
+        };
+        if entry.state != PendingState::NeedsPicking {
+            return false;
+        }
+        if state.prefetching.contains_key(&id) {
+            return false;
+        }
+        if let Some(existing) = state.prefetch_queue.iter_mut().find(|job| job.id == id) {
+            let mut promoted = false;
+            if manual && !existing.manual {
+                existing.manual = true;
+                promoted = true;
+            }
+            if force_refresh && !existing.force_refresh {
+                existing.force_refresh = true;
+                promoted = true;
+            }
+            if promoted {
+                state.prefetch_errors.remove(&id);
+            }
+            return promoted;
+        }
+        if !force_refresh && self.listings.has(id).unwrap_or(false) {
+            return false;
+        }
+        state.prefetch_errors.remove(&id);
+        state.prefetch_queue.push_back(PrefetchJob {
+            id,
+            force_refresh,
+            manual,
+        });
+        true
+    }
+
+    fn drop_prefetch_for(&self, state: &mut Contents, ids: &[i64]) -> bool {
+        let mut changed = false;
+        let before_queue = state.prefetch_queue.len();
+        state.prefetch_queue.retain(|job| !ids.contains(&job.id));
+        if state.prefetch_queue.len() != before_queue {
+            changed = true;
+        }
+        for id in ids {
+            if let Some(active) = state.prefetching.get(id) {
+                active.cancel.cancel();
+                changed = true;
+            }
+            if state.prefetch_errors.remove(id).is_some() {
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Starts every link Start All would (`starts_with_all`), each video with its own preset or `preset_id`. How many
@@ -667,6 +826,17 @@ impl PendingLinks {
             .map_err(|error| DownloadError::Storage {
                 detail: error.to_string(),
             })?;
+        if !options.prefetch_profiles {
+            let dropped = {
+                let mut state = lock(&self.state);
+                let before = state.prefetch_queue.len();
+                state.prefetch_queue.retain(|job| job.manual);
+                state.prefetch_queue.len() != before
+            };
+            if dropped {
+                self.notify();
+            }
+        }
         self.listener.options_changed(&options);
         Ok(options)
     }
@@ -786,6 +956,7 @@ impl PendingLinks {
                     active.cancel.cancel();
                 }
             }
+            self.drop_prefetch_for(&mut state, ids);
             for id in ids {
                 self.store.delete(*id)?;
             }
@@ -948,6 +1119,7 @@ impl PendingLinks {
             else {
                 return Ok(());
             };
+            self.drop_prefetch_for(&mut state, &[id]);
             self.store.delete(id)?;
             let _ = self.listings.forget(id);
             let entry = state.entries.remove(index);
@@ -1431,53 +1603,65 @@ impl PendingLinks {
             .clamp(1, crate::downloads::MAX_AT_ONCE as usize)
     }
 
-    /// Picks up to `max_concurrent_reads` links from distinct idle sites to read concurrently, skipping paced sites
-    /// whose pause is still running and sites holding back after "too many requests". Marks them `Reading` together.
-    fn next_batch_to_read(&self) -> Vec<Turn> {
+    /// Picks up to `max_concurrent_reads` links or background profile pre-fetches from distinct idle sites, skipping
+    /// paced sites whose pause is still running, sites holding back after "too many requests", and automatic pre-fetches
+    /// while downloads are paused (`Pause Everything`). Marks them `Reading` / `Fetching` together.
+    fn next_batch_to_read(&self) -> (Vec<Turn>, Vec<PrefetchTurn>) {
         let limit = self.max_concurrent_reads();
+        let downloads_paused = self.settings.get().paused.downloads;
         let now = Instant::now();
         let mut turns = Vec::new();
+        let mut prefetches = Vec::new();
         {
             let mut state = lock(&self.state);
-            while state.reading.len() < limit {
-                let Some(index) = readable(&state, now, |link| self.site_waits(link)) else {
-                    break;
-                };
-                let entry = &mut state.entries[index];
-                entry.state = PendingState::Reading;
-                let typed = entry.password.is_some();
-                let password = entry
-                    .password
-                    .clone()
-                    .or_else(|| self.history.password_for_link(&entry.link).ok().flatten());
-                let cancel = CancelToken::new();
-                let site = site_key(&entry.link);
-                let turn = Turn {
-                    id: entry.id,
-                    link: entry.link.clone(),
-                    origin: entry.origin,
-                    password,
-                    typed,
-                    cancel: cancel.clone(),
-                };
-                state.reading.insert(turn.id, ActiveRead { site, cancel });
-                turns.push(turn);
+            while state.reading.len() + state.prefetching.len() < limit {
+                if let Some(index) = readable(&state, now, |link| self.site_waits(link)) {
+                    let entry = &mut state.entries[index];
+                    entry.state = PendingState::Reading;
+                    let typed = entry.password.is_some();
+                    let password = entry
+                        .password
+                        .clone()
+                        .or_else(|| self.history.password_for_link(&entry.link).ok().flatten());
+                    let cancel = CancelToken::new();
+                    let site = site_key(&entry.link);
+                    let turn = Turn {
+                        id: entry.id,
+                        link: entry.link.clone(),
+                        origin: entry.origin,
+                        password,
+                        typed,
+                        cancel: cancel.clone(),
+                    };
+                    state.reading.insert(turn.id, ActiveRead { site, cancel });
+                    turns.push(turn);
+                    continue;
+                }
+                if let Some(turn) = next_prefetch(&mut state, now, downloads_paused, |link| {
+                    self.site_waits(link)
+                }) {
+                    prefetches.push(turn);
+                    continue;
+                }
+                break;
             }
         }
-        if !turns.is_empty() {
+        if !turns.is_empty() || !prefetches.is_empty() {
             self.notify();
         }
-        turns
+        (turns, prefetches)
     }
 
-    /// Waits until a read slot is free for an eligible link: one is added, a read finishes, a paced site's pause
-    /// ends, or a second goes by.
+    /// Waits until a read or pre-fetch slot is free for an eligible item: one is added or queued, one finishes, a
+    /// paced site's pause ends, or a second goes by.
     fn wait_for_work(&self) {
         let limit = self.max_concurrent_reads();
+        let downloads_paused = self.settings.get().paused.downloads;
         let state = lock(&self.state);
         let now = Instant::now();
-        if state.reading.len() < limit
-            && readable(&state, now, |link| self.site_waits(link)).is_some()
+        if state.reading.len() + state.prefetching.len() < limit
+            && (readable(&state, now, |link| self.site_waits(link)).is_some()
+                || has_ready_prefetch(&state, now, downloads_paused, |link| self.site_waits(link)))
         {
             return;
         }
@@ -1745,6 +1929,16 @@ impl PendingLinks {
                     let _ = self.store.update(entry);
                 }
             }
+            let wake_prefetch = settings.adding.prefetch_profiles
+                && state
+                    .entries
+                    .get(index)
+                    .is_some_and(|entry| entry.state == PendingState::NeedsPicking)
+                && self.queue_prefetch_if_needed(&mut state, turn.id, false, false);
+            if wake_prefetch {
+                drop(state);
+                self.wake.notify_all();
+            }
         }
         if let Some(previews) = crate::preview_thumbnails::previews() {
             for url in &preview_urls_to_cache {
@@ -1759,6 +1953,145 @@ impl PendingLinks {
             self.listener
                 .copied_link_to_pick(&link, listing_kind_of(&link));
         }
+    }
+
+    /// Pre-fetches the initial listing page for one queued `NeedsPicking` profile off-lock, updating `pending_listings`
+    /// and leaving manual opening unblocked if it fails.
+    fn run_prefetch(&self, turn: &PrefetchTurn) {
+        struct FinishPrefetch<'a> {
+            links: &'a PendingLinks,
+            id: i64,
+        }
+        impl Drop for FinishPrefetch<'_> {
+            fn drop(&mut self) {
+                {
+                    let mut state = lock(&self.links.state);
+                    state.prefetching.remove(&self.id);
+                }
+                self.links.wake.notify_all();
+            }
+        }
+        let _finish = FinishPrefetch {
+            links: self,
+            id: turn.id,
+        };
+
+        debug_log::write(
+            Area::Pending,
+            format_args!(
+                "#{} {} pre-fetching profile{}",
+                turn.id,
+                turn.link,
+                if turn.force_refresh { " (refresh)" } else { "" }
+            ),
+        );
+        let outcome = self.reader.read_listing(&turn.link, &turn.cancel);
+        match &outcome {
+            Err(PreviewError::TooManyRequests { .. }) => {
+                self.queue.slow_down(&turn.link);
+            }
+            Ok(_) => self.queue.site_worked(&turn.link),
+            Err(_) => {}
+        }
+        let settings = self.settings.get();
+        let mut preview_thumbnail = None;
+        let mut should_wake = false;
+        {
+            let mut state = lock(&self.state);
+            state.prefetching.remove(&turn.id);
+            if let (Some(site), Some(pause)) = (
+                sites::paced_site(&turn.link),
+                settings.downloads.pause_for(&turn.link),
+            ) {
+                state
+                    .paced_until
+                    .insert(site, Instant::now() + pause.random());
+            }
+            let still_picking = state
+                .entries
+                .iter()
+                .any(|entry| entry.id == turn.id && entry.state == PendingState::NeedsPicking);
+            if turn.cancel.is_cancelled() {
+                debug_log::write(
+                    Area::Pending,
+                    format_args!("#{} {} pre-fetch cancelled", turn.id, turn.link),
+                );
+            } else if still_picking {
+                match outcome {
+                    Ok(fresh) => {
+                        let listing = if turn.force_refresh {
+                            match self.listings.load(turn.id).ok().flatten() {
+                                Some((existing, _)) => merge_refresh(fresh, existing),
+                                None => fresh,
+                            }
+                        } else {
+                            fresh
+                        };
+                        if let Err(error) =
+                            self.listings.save(turn.id, &listing, seconds_since_epoch())
+                        {
+                            debug_log::write(
+                                Area::Pending,
+                                format_args!(
+                                    "#{} {} couldn't save pre-fetched listing: {error}",
+                                    turn.id, turn.link
+                                ),
+                            );
+                            state.prefetch_errors.insert(
+                                turn.id,
+                                PreviewError::Failed {
+                                    detail: error.to_string(),
+                                },
+                            );
+                        } else {
+                            preview_thumbnail = listing.thumbnail_url;
+                            state.prefetch_errors.remove(&turn.id);
+                            debug_log::write(
+                                Area::Pending,
+                                format_args!(
+                                    "#{} {} pre-fetched {} items",
+                                    turn.id,
+                                    turn.link,
+                                    listing.items.len()
+                                ),
+                            );
+                        }
+                    }
+                    Err(PreviewError::TooManyRequests { .. }) => {
+                        if !state.prefetch_queue.iter().any(|job| job.id == turn.id) {
+                            state.prefetch_queue.push_back(PrefetchJob {
+                                id: turn.id,
+                                force_refresh: turn.force_refresh,
+                                manual: turn.manual,
+                            });
+                            should_wake = true;
+                        }
+                    }
+                    Err(PreviewError::Cancelled) => {}
+                    Err(error) => {
+                        debug_log::write(
+                            Area::Pending,
+                            format_args!(
+                                "#{} {} pre-fetch failed: {}",
+                                turn.id,
+                                turn.link,
+                                debug_log::described(&error)
+                            ),
+                        );
+                        state.prefetch_errors.insert(turn.id, error);
+                    }
+                }
+            }
+        }
+        if let (Some(url), Some(previews)) =
+            (preview_thumbnail, crate::preview_thumbnails::previews())
+        {
+            previews.cache_soon(&url);
+        }
+        if should_wake {
+            self.wake.notify_all();
+        }
+        self.notify();
     }
 
     /// Whether the queue or the history has the video already.
@@ -1800,10 +2133,17 @@ impl PendingLinks {
             .is_ok()
     }
 
-    fn present(&self, entry: Entry, saved_listing: Option<PendingListingSummary>) -> PendingLink {
-        let hold = (entry.state == PendingState::Waiting)
-            .then(|| self.queue.site_wait(&entry.link))
-            .flatten();
+    fn present(
+        &self,
+        entry: Entry,
+        saved_listing: Option<PendingListingSummary>,
+        prefetch_state: Option<PrefetchState>,
+        prefetch_error: Option<PreviewError>,
+    ) -> PendingLink {
+        let hold = (entry.state == PendingState::Waiting
+            || prefetch_state == Some(PrefetchState::Queued))
+        .then(|| self.queue.site_wait(&entry.link))
+        .flatten();
         let custom_name = entry.custom_name;
         let direct = entry.direct;
         let preview = entry.fetched.map(|mut fetched| {
@@ -1862,6 +2202,8 @@ impl PendingLinks {
             creator_picture,
             saved_listing,
             custom_name,
+            prefetch_state,
+            prefetch_error,
         }
     }
 
@@ -1915,11 +2257,11 @@ impl PendingLinks {
     }
 }
 
-/// Schedules waiting links across distinct idle sites while the pending links exist.
+/// Schedules waiting links and background profile pre-fetches across distinct idle sites while pending links exist.
 fn read_links(links: &Weak<PendingLinks>) {
     while let Some(links) = links.upgrade() {
-        let turns = links.next_batch_to_read();
-        if turns.is_empty() {
+        let (turns, prefetches) = links.next_batch_to_read();
+        if turns.is_empty() && prefetches.is_empty() {
             links.wait_for_work();
             continue;
         }
@@ -1928,6 +2270,14 @@ fn read_links(links: &Weak<PendingLinks>) {
             thread::spawn(move || {
                 if let Some(links) = worker.upgrade() {
                     links.read(&turn);
+                }
+            });
+        }
+        for turn in prefetches {
+            let worker = Arc::downgrade(&links);
+            thread::spawn(move || {
+                if let Some(links) = worker.upgrade() {
+                    links.run_prefetch(&turn);
                 }
             });
         }
@@ -1988,23 +2338,38 @@ fn site_key(link: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Where the next link to read is: one the person just typed a password for, else the oldest waiting one, leaving
-/// sites already reading, paced sites while their pause runs, and sites that asked to slow down (`site_waits`).
-fn readable(state: &Contents, now: Instant, site_waits: impl Fn(&str) -> bool) -> Option<usize> {
-    let busy_sites: HashSet<&str> = state
+struct PrefetchTurn {
+    id: i64,
+    link: String,
+    force_refresh: bool,
+    manual: bool,
+    cancel: CancelToken,
+}
+
+/// Sites currently occupied by either a link read or a profile pre-fetch.
+fn busy_sites_set(state: &Contents) -> HashSet<&str> {
+    state
         .reading
         .values()
+        .chain(state.prefetching.values())
         .map(|active| active.site.as_str())
-        .collect();
-    let paced_ready = |link: &str| {
-        sites::paced_site(link)
-            .and_then(|site| state.paced_until.get(&site))
-            .is_none_or(|until| *until <= now)
-    };
+        .collect()
+}
+
+fn paced_site_ready(state: &Contents, link: &str, now: Instant) -> bool {
+    sites::paced_site(link)
+        .and_then(|site| state.paced_until.get(&site))
+        .is_none_or(|until| *until <= now)
+}
+
+/// Where the next link to read is: one the person just typed a password for, else the oldest waiting one, leaving
+/// sites already reading or pre-fetching, paced sites while their pause runs, and sites that asked to slow down (`site_waits`).
+fn readable(state: &Contents, now: Instant, site_waits: impl Fn(&str) -> bool) -> Option<usize> {
+    let busy_sites = busy_sites_set(state);
     let ready = |entry: &Entry| {
         entry.state == PendingState::Waiting
             && !busy_sites.contains(site_key(&entry.link).as_str())
-            && paced_ready(&entry.link)
+            && paced_site_ready(state, &entry.link, now)
             && !site_waits(&entry.link)
     };
     state
@@ -2012,6 +2377,74 @@ fn readable(state: &Contents, now: Instant, site_waits: impl Fn(&str) -> bool) -
         .iter()
         .position(|entry| ready(entry) && entry.password.is_some())
         .or_else(|| state.entries.iter().position(ready))
+}
+
+fn has_ready_prefetch(
+    state: &Contents,
+    now: Instant,
+    downloads_paused: bool,
+    site_waits: impl Fn(&str) -> bool,
+) -> bool {
+    let busy_sites = busy_sites_set(state);
+    state.prefetch_queue.iter().any(|job| {
+        (job.manual || !downloads_paused)
+            && state
+                .entries
+                .iter()
+                .find(|entry| entry.id == job.id && entry.state == PendingState::NeedsPicking)
+                .is_some_and(|entry| {
+                    !busy_sites.contains(site_key(&entry.link).as_str())
+                        && paced_site_ready(state, &entry.link, now)
+                        && !site_waits(&entry.link)
+                })
+    })
+}
+
+fn next_prefetch(
+    state: &mut Contents,
+    now: Instant,
+    downloads_paused: bool,
+    site_waits: impl Fn(&str) -> bool,
+) -> Option<PrefetchTurn> {
+    // Discard stale jobs whose entries were removed or left NeedsPicking first.
+    state.prefetch_queue.retain(|job| {
+        state
+            .entries
+            .iter()
+            .any(|entry| entry.id == job.id && entry.state == PendingState::NeedsPicking)
+    });
+    let busy_sites = busy_sites_set(state);
+    let position = state.prefetch_queue.iter().position(|job| {
+        (job.manual || !downloads_paused)
+            && state
+                .entries
+                .iter()
+                .find(|entry| entry.id == job.id)
+                .is_some_and(|entry| {
+                    !busy_sites.contains(site_key(&entry.link).as_str())
+                        && paced_site_ready(state, &entry.link, now)
+                        && !site_waits(&entry.link)
+                })
+    })?;
+    let job = state.prefetch_queue.remove(position)?;
+    let entry = state.entries.iter().find(|entry| entry.id == job.id)?;
+    let link = entry.link.clone();
+    let cancel = CancelToken::new();
+    let site = site_key(&link);
+    state.prefetching.insert(
+        job.id,
+        ActiveRead {
+            site,
+            cancel: cancel.clone(),
+        },
+    );
+    Some(PrefetchTurn {
+        id: job.id,
+        link,
+        force_refresh: job.force_refresh,
+        manual: job.manual,
+        cancel,
+    })
 }
 
 /// What a link's address says it lists: a channel, a playlist or an account.

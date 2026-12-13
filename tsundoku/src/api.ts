@@ -115,6 +115,7 @@ import {
   manySupportedSitesStandIn,
   manyTorrentStandIns,
   standIns,
+  subscribeStandInPending,
 } from "./standIns"
 
 /*
@@ -1135,6 +1136,21 @@ export async function renamePendingLink(id: number, name: string): Promise<void>
   await invoke("rename_pending_link", { id, name })
 }
 
+/** Queues background initial-page pre-fetching for Pending Needs Attention profiles. Returns how many were queued. */
+export async function prefetchPendingLinks(ids: number[], forceRefresh = false): Promise<number> {
+  if (!isTauri()) return standIns.prefetchPendingLinks(ids, forceRefresh)
+  return invoke<number>("prefetch_pending_links", { ids, forceRefresh })
+}
+
+/** Cancels queued or active background pre-fetching for Pending profiles. */
+export async function cancelPendingPrefetch(ids: number[]): Promise<void> {
+  if (!isTauri()) {
+    standIns.cancelPendingPrefetch(ids)
+    return
+  }
+  await invoke("cancel_pending_prefetch", { ids })
+}
+
 /** Picks one folder for every eligible pending link in `ids`, or `null` for the one the rules give. */
 export async function setPendingFolders(ids: number[], folder: string | null): Promise<void> {
   if (!isTauri()) return outsideTauri()
@@ -1352,7 +1368,10 @@ export function getAddingOptions(): Promise<AddingSettings> {
 /** Saves how links get added, and resolves to the options as saved. Rejects with a DownloadError, such as when
  * another app has the clipboard shortcut picked. */
 export function saveAddingOptions(options: AddingSettings): Promise<AddingSettings> {
-  if (!isTauri()) return outsideTauri()
+  if (!isTauri()) {
+    standIns.addingOptions = options
+    return Promise.resolve(options)
+  }
   return invoke<AddingSettings>("save_adding_options", { options })
 }
 
@@ -1817,7 +1836,7 @@ export function onTorrentProgress(handler: (progress: TorrentProgress[]) => void
 }
 
 export function onPendingChanged(handler: (links: PendingLink[]) => void): Promise<UnlistenFn> {
-  if (!isTauri()) return Promise.resolve(() => {})
+  if (!isTauri()) return Promise.resolve(subscribeStandInPending(handler))
   return listen<PendingLink[]>(PENDING_CHANGED_EVENT, (event) => handler(event.payload))
 }
 

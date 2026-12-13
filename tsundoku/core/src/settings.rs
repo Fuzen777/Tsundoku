@@ -647,6 +647,8 @@ pub struct AddingSettings {
     /// Show Tsundoku's own stacking toast overlay window above the taskbar instead of Windows notifications (`TSUN-040`).
     /// Off by default.
     pub custom_notifications: bool,
+    /// Automatically pre-fetch the initial page of newly added Needs Attention profiles (`TSUN-011`). Off by default.
+    pub prefetch_profiles: bool,
 }
 
 impl Default for AddingSettings {
@@ -661,6 +663,7 @@ impl Default for AddingSettings {
             click_n_load: false,
             pick_in_full_page: true,
             custom_notifications: false,
+            prefetch_profiles: false,
         }
     }
 }
@@ -2443,6 +2446,7 @@ mod tests {
                 click_n_load: false,
                 pick_in_full_page: true,
                 custom_notifications: false,
+                prefetch_profiles: false,
             },
             "Click'n'Load stays off in settings saved before it, and pickers open in full page"
         );

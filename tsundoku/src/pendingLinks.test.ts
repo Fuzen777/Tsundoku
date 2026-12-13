@@ -60,10 +60,30 @@ describe("pendingBatches", () => {
     ])
   })
 
-  it("leaves channels to pick from, and links in Downloads, with only Copy Links and Remove", () => {
-    expect(batchesOf([link(1, "needsPicking"), link(2, "ready", { preview: read(false, true) })])).toEqual([
-      { kind: "copyLinks", ids: [1, 2], inline: false },
-      { kind: "remove", ids: [1, 2], inline: true },
+  it("offers Pre-Fetch and Re-Fetch for Needs Attention profiles alongside Copy Links and Remove", () => {
+    const saved = {
+      kind: "channel" as const,
+      title: "Saved Channel",
+      siteName: "youtube.com",
+      thumbnailUrl: null,
+      itemCount: 50,
+      newestOnly: true,
+      hasMore: true,
+      total: null,
+      pickedCount: null,
+    }
+    expect(
+      batchesOf([
+        link(1, "needsPicking", { savedListing: null }),
+        link(2, "needsPicking", { savedListing: saved }),
+        link(3, "needsPicking", { savedListing: null, prefetchState: "fetching" }),
+        link(4, "ready", { preview: read(false, true) }),
+      ]),
+    ).toEqual([
+      { kind: "prefetch", ids: [1], inline: false },
+      { kind: "refetch", ids: [2], inline: false },
+      { kind: "copyLinks", ids: [1, 2, 3, 4], inline: false },
+      { kind: "remove", ids: [1, 2, 3, 4], inline: true },
     ])
   })
 

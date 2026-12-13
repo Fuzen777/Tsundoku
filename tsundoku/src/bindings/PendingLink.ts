@@ -3,6 +3,7 @@ import type { Creator } from "./Creator";
 import type { ListingKind } from "./ListingKind";
 import type { PendingListingSummary } from "./PendingListingSummary";
 import type { PendingState } from "./PendingState";
+import type { PrefetchState } from "./PrefetchState";
 import type { PreviewError } from "./PreviewError";
 import type { SiteWait } from "./SiteWait";
 import type { VideoPreview } from "./VideoPreview";
@@ -76,4 +77,12 @@ savedListing: PendingListingSummary | null,
 /**
  * Custom file stem or folder name chosen before starting.
  */
-customName?: string, };
+customName?: string, 
+/**
+ * Live background profile pre-fetch status for `NeedsPicking` entries, if queued or in flight.
+ */
+prefetchState?: PrefetchState, 
+/**
+ * Latest background profile pre-fetch failure, cleared once pre-fetch succeeds or is opened manually.
+ */
+prefetchError?: PreviewError, };

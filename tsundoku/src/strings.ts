@@ -1165,6 +1165,12 @@ export const strings = {
     },
     pick: "Pick What to Download",
     pickHint: "Double-click to pick what to download.",
+    prefetch: "Pre-Fetch",
+    refetch: "Re-Fetch",
+    cancelPrefetch: "Cancel Pre-Fetch",
+    prefetchQueued: "Queued to pre-fetch.",
+    prefetching: "Pre-fetching…",
+    prefetchFailed: (message: string) => `Pre-fetch failed: ${message}`,
     inQueue: "Already in Downloads.",
     overwriteTitle: "Download Again?",
     overwriteMessage: (count: number) =>
@@ -1193,6 +1199,8 @@ export const strings = {
       start: (count: number) => `Start ${counted(count, "Link", "Links")}`,
       downloadAgain: (count: number) => `Download ${counted(count, "Link", "Links")} Again`,
       tryAgain: (count: number) => `Try ${counted(count, "Link", "Links")} Again`,
+      prefetch: (count: number) => `Pre-Fetch ${counted(count, "Profile", "Profiles")}`,
+      refetch: (count: number) => `Re-Fetch ${counted(count, "Profile", "Profiles")}`,
       applyRule: (count: number) => `Apply a Rule to ${counted(count, "Link", "Links")}…`,
       matchingRules: (count: number) => `Use the Matching Rules for ${counted(count, "Link", "Links")}`,
       chooseFolder: (count: number) => `Change Folder for ${counted(count, "Link", "Links")}…`,
@@ -1216,6 +1224,9 @@ export const strings = {
         `${withRule.toLocaleString()} of ${eligible.toLocaleString()} with a picked rule`,
       mixedFolders: (withFolder: number, eligible: number) =>
         `${withFolder.toLocaleString()} of ${eligible.toLocaleString()} with a custom folder`,
+      prefetch: "Pre-Fetch",
+      refetch: "Re-Fetch",
+      cancelPrefetch: "Cancel Pre-Fetch",
       clearSelection: "Clear Selection",
     },
   },
@@ -2491,6 +2502,9 @@ export const strings = {
     pickInFullPage: "Pick in Full Page",
     pickInFullPageHint:
       "A channel, playlist or account you add, or pick from in Pending, opens its list over the whole window. Esc brings it back into Pending.",
+    prefetchProfiles: "Pre-Fetch Profiles Automatically",
+    prefetchProfilesHint:
+      "Pre-fetch the first page of new channels, playlists and accounts added to Pending so they open immediately when you're ready to pick.",
     tryAgain: "Try Again",
     notify: "Show Notifications",
     notifyHint:
