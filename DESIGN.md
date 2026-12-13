@@ -5,7 +5,7 @@ type: Agent Instructions
 
 ## Guiding Principles
 
-- **A Windows 11 app.** Mica backdrop, Segoe UI Variable, the views as tabs in the title bar, a sidebar and a content layer with a rounded top-left corner, as in Windows' own Settings app, sunk below the window with lighter cards on it in both themes, as in RJ Library. It follows Windows' light or dark theme, unless Settings → Appearance picks one.
+- **A Windows 11 app.** Window backdrop choice (`Off` solid background by default, or opt-in Windows 11 `Mica` / frosted `Translucent` Acrylic), Segoe UI Variable, the views as tabs in the title bar, a sidebar and a content layer with a rounded top-left corner, as in Windows' own Settings app, sunk below the window with lighter cards on it in both themes, as in RJ Library. It follows Windows' light or dark theme, unless Settings → Appearance picks one.
 - **Quiet chrome, clear state.** The app recedes; what is downloading, finished, failed or already owned is what stands out.
 - **Consistency over cleverness.** Repeated patterns (buttons, rows, empty states) look and behave the same everywhere.
 
@@ -30,7 +30,7 @@ Which side of `light-dark()` shows follows the theme picked in Settings → Appe
 
 | Role | Token | Usage |
 | --- | --- | --- |
-| Window background | `--color-bg` | Painted only without Mica (Windows 10) |
+| Window background | `--color-bg` | Painted when Window Backdrop is Off (`solid`) |
 | Content layer | `--color-surface` | The content area, panels: sunk below the window in both themes |
 | Card | `--color-card` | Cards, one step above the content area |
 | Interactive background | `--color-input`, `--color-input-hover` | Inputs, secondary buttons, hovered and selected rows, icon tiles |
@@ -62,7 +62,7 @@ A downloading torrent's tile and stage take its health's color (`TorrentHealth`,
 ### Rules
 
 > [!info]
-> With Mica, the window itself is the background: surfaces are translucent so it shows through. `<html data-backdrop="mica">` makes the page transparent; `solid` (Windows 10) paints `--color-bg` instead.
+> `Off` (the default) uses `<html data-backdrop="solid">` to paint `--color-bg`. Opting into `Mica` (Windows 11) or `Translucent` (Windows 10 v1809+ / Windows 11 Acrylic) sets `data-backdrop="mica"` or `data-backdrop="translucent"`, making `body` transparent so DWM shows behind the window; under `translucent`, `:root[data-backdrop="translucent"]` makes `--color-surface` and `--color-card` firmer while keeping the title bar and sidebar frosted.
 
 > [!tip]
 > When one color would serve two distinct roles, add a token rather than sharing one.
@@ -85,7 +85,7 @@ Dark mode follows RJ Library's dark theme:
 2. The content area (`--color-surface`, black at 45%) is darker than the window around it, and cards and inputs are lighter again (white at 4% and 7.5%).
 3. Lines are white at 14% (24% for `--color-line-strong`).
 4. Filled buttons, the selected segment and count badges are dark (`--color-accent-fill`, `--color-danger-fill`) with white text; the light `--color-accent` and `--color-danger` are for marks and text.
-5. Every layer is translucent, so Mica still shows through; without it, they sit over `--color-bg` the same way.
+5. Every layer is translucent, so Mica or Acrylic shows through when enabled; with Window Backdrop set to Off, they sit over `--color-bg` the same way.
 
 ---
 

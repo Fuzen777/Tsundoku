@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { toggledTheme } from "./theme"
+import { backdropAttribute, effectiveWindowBackdrop, toggledTheme } from "./theme"
+
+const WIN_11 = { supportsMicaBackdrop: true, supportsTranslucentBackdrop: true }
+const WIN_10 = { supportsMicaBackdrop: false, supportsTranslucentBackdrop: true }
+const LEGACY = { supportsMicaBackdrop: false, supportsTranslucentBackdrop: false }
 
 describe("toggledTheme", () => {
   it("switches a picked theme to the other one, whatever Windows shows", () => {
@@ -12,5 +16,33 @@ describe("toggledTheme", () => {
   it("switches Auto away from Windows' own theme, the one on screen", () => {
     expect(toggledTheme("auto", true)).toBe("light")
     expect(toggledTheme("auto", false)).toBe("dark")
+  })
+})
+
+describe("backdropAttribute & effectiveWindowBackdrop", () => {
+  it("maps Off to solid and honors Mica & Translucent on Windows 11", () => {
+    expect(effectiveWindowBackdrop("off", WIN_11)).toBe("off")
+    expect(backdropAttribute("off", WIN_11)).toBe("solid")
+
+    expect(effectiveWindowBackdrop("mica", WIN_11)).toBe("mica")
+    expect(backdropAttribute("mica", WIN_11)).toBe("mica")
+
+    expect(effectiveWindowBackdrop("translucent", WIN_11)).toBe("translucent")
+    expect(backdropAttribute("translucent", WIN_11)).toBe("translucent")
+  })
+
+  it("falls back from Mica to solid on Windows 10 while keeping Translucent working", () => {
+    expect(effectiveWindowBackdrop("mica", WIN_10)).toBe("off")
+    expect(backdropAttribute("mica", WIN_10)).toBe("solid")
+
+    expect(effectiveWindowBackdrop("translucent", WIN_10)).toBe("translucent")
+    expect(backdropAttribute("translucent", WIN_10)).toBe("translucent")
+  })
+
+  it("falls back to solid when neither effect is supported", () => {
+    expect(effectiveWindowBackdrop("mica", LEGACY)).toBe("off")
+    expect(effectiveWindowBackdrop("translucent", LEGACY)).toBe("off")
+    expect(backdropAttribute("mica", LEGACY)).toBe("solid")
+    expect(backdropAttribute("translucent", LEGACY)).toBe("solid")
   })
 })

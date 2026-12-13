@@ -735,7 +735,8 @@ export const standIns = {
   } satisfies LibtorrentNotice,
   appInfo: {
     version: "browser",
-    hasMicaBackdrop: false,
+    supportsMicaBackdrop: true,
+    supportsTranslucentBackdrop: true,
     dataFolder: String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku`,
     startedInTray: false,
     portable: false,
@@ -948,6 +949,7 @@ export const standIns = {
   } satisfies DebugLogStatus,
   appearanceOptions: {
     theme: "auto",
+    backdrop: "off",
     accent: "indigo",
     customAccent: "#165e83",
     sidebarCollapsed: false,

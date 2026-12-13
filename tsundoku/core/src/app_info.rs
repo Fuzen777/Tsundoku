@@ -10,8 +10,10 @@ use ts_rs::TS;
 pub struct AppInfo {
     /// The app's version, from package.json.
     pub version: String,
-    /// Whether the window has Windows 11's Mica backdrop. Without it (Windows 10), the UI paints its own background.
-    pub has_mica_backdrop: bool,
+    /// Whether this Windows build supports Windows 11's Mica backdrop.
+    pub supports_mica_backdrop: bool,
+    /// Whether this Windows build supports frosted Acrylic translucency (Windows 10 v1809+ and Windows 11).
+    pub supports_translucent_backdrop: bool,
     /// The data folder (settings, tools, history, logs), shown in Settings → About with Open Folder.
     pub data_folder: String,
     /// Windows started Tsundoku at sign-in and it keeps running in the tray, so the window stays hidden until it's

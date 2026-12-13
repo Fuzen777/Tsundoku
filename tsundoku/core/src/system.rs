@@ -68,8 +68,42 @@ pub(crate) fn processes() -> Vec<RunningProcess> {
     processes
 }
 
+/// The first build of Windows 10 (1809) whose composition supports Acrylic translucency.
+pub const FIRST_ACRYLIC_WINDOWS_BUILD: u32 = 17763;
+
 /// The first build of Windows 11, whose registry still calls it Windows 10.
-const FIRST_WINDOWS_11_BUILD: u32 = 22000;
+pub const FIRST_WINDOWS_11_BUILD: u32 = 22000;
+
+/// Windows' build number (from `CurrentBuild` in the registry), or `None` when it can't be read or on another OS.
+#[cfg(windows)]
+pub fn windows_build() -> Option<u32> {
+    const KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    parse_windows_build(registry::text(KEY, "CurrentBuild").as_deref())
+}
+
+/// Not on Windows: no Windows build number.
+#[cfg(not(windows))]
+pub fn windows_build() -> Option<u32> {
+    None
+}
+
+fn parse_windows_build(build: Option<&str>) -> Option<u32> {
+    build
+        .map(str::trim)
+        .filter(|build| !build.is_empty())?
+        .parse()
+        .ok()
+}
+
+/// Whether a Windows build supports Windows 11's Mica window backdrop.
+pub fn supports_mica_backdrop(build: Option<u32>) -> bool {
+    build.is_some_and(|build| build >= FIRST_WINDOWS_11_BUILD)
+}
+
+/// Whether a Windows build supports Acrylic translucency (Windows 10 v1809+ and Windows 11).
+pub fn supports_translucent_backdrop(build: Option<u32>) -> bool {
+    build.is_some_and(|build| build >= FIRST_ACRYLIC_WINDOWS_BUILD)
+}
 
 fn describe_windows(
     product: Option<&str>,
@@ -196,5 +230,28 @@ mod tests {
         let version = windows_version();
         assert!(version.starts_with("Windows"), "{version}");
         assert!(version.contains("(build "), "{version}");
+    }
+
+    #[test]
+    fn detects_backdrop_support_from_windows_build() {
+        assert!(!supports_mica_backdrop(None));
+        assert!(!supports_translucent_backdrop(None));
+
+        assert!(!supports_mica_backdrop(Some(17134)));
+        assert!(!supports_translucent_backdrop(Some(17134)));
+
+        assert!(!supports_mica_backdrop(Some(17763)));
+        assert!(supports_translucent_backdrop(Some(17763)));
+        assert!(!supports_mica_backdrop(Some(19045)));
+        assert!(supports_translucent_backdrop(Some(19045)));
+
+        assert!(supports_mica_backdrop(Some(22000)));
+        assert!(supports_translucent_backdrop(Some(22000)));
+        assert!(supports_mica_backdrop(Some(26100)));
+        assert!(supports_translucent_backdrop(Some(26100)));
+
+        assert_eq!(parse_windows_build(Some(" 26100 ")), Some(26100));
+        assert_eq!(parse_windows_build(Some("")), None);
+        assert_eq!(parse_windows_build(None), None);
     }
 }

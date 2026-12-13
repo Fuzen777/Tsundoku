@@ -924,21 +924,24 @@ export function useAppearanceOptions() {
   return useQuery({ queryKey: queryKeys.appearanceOptions, queryFn: getAppearanceOptions, staleTime: Infinity })
 }
 
-/** Saves changes to Settings → Appearance, with the error if it failed. The UI takes a new theme at once, and goes
- * back to the saved one if saving fails. */
+/** Saves changes to Settings → Appearance, with the error if it failed. The UI takes a new theme and backdrop at once,
+ * and goes back to the saved ones if saving fails. */
 export function useSaveAppearanceOptions() {
   const queryClient = useQueryClient()
+  const { data: appInfo } = useAppInfo()
   const { data: options } = useAppearanceOptions()
   const [error, setError] = useState<ErrorDescription | null>(null)
   const save = async (changes: Partial<AppearanceSettings>) => {
     if (!options) return
     const changed = { ...options, ...changes }
     setError(null)
-    applyAppearance(changed)
+    applyAppearance(changed, appInfo)
     try {
-      queryClient.setQueryData(queryKeys.appearanceOptions, await saveAppearanceOptions(changed))
+      const saved = await saveAppearanceOptions(changed)
+      queryClient.setQueryData(queryKeys.appearanceOptions, saved)
+      applyAppearance(saved, appInfo)
     } catch (caught) {
-      applyAppearance(options)
+      applyAppearance(options, appInfo)
       setError(describeDownloadError(caught))
     }
   }

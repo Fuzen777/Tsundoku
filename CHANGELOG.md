@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.125 · 2026-12-13
+
+### Added
+
+- **Settings → Appearance: Window Backdrop Toggle (TSUN-053)**: added a **Window Backdrop** selector (**Mica** / **Translucent** / **Off**, defaulting to **Off**) to **Settings → Appearance**, switching Windows DWM backdrops live (`window_vibrancy::apply_mica`, `apply_acrylic`, and `clear_mica` / `clear_acrylic`) and persisting across restarts without startup Mica flash, disabling unsupported modes on older Windows builds, and tuning `--color-surface` and `--color-card` opacity under **Translucent** so text stays crisp over bright or busy windows in both Light and Dark themes.
+
 ## 0.2.124 · 2026-12-13
 
 ### Fixed

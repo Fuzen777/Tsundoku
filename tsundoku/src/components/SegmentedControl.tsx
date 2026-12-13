@@ -10,6 +10,8 @@ interface SegmentedOption<Value extends string> {
   hint?: string
   /** Draws a small red dot after a worded option's label, such as a tab holding a field that needs fixing. */
   marked?: boolean
+  /** Disables this option individually when unsupported on the current system. */
+  disabled?: boolean
 }
 
 interface SegmentedControlProps<Value extends string> {
@@ -33,6 +35,7 @@ export function SegmentedControl<Value extends string>({
     <div role="radiogroup" aria-label={label} className="inline-flex w-fit rounded-md border border-line bg-input p-0.5">
       {options.map((option) => {
         const selected = option.value === value
+        const optionDisabled = disabled || Boolean(option.disabled)
         const Icon = option.icon
         const button = (
           <button
@@ -42,9 +45,9 @@ export function SegmentedControl<Value extends string>({
             aria-checked={selected}
             aria-label={Icon ? option.label : undefined}
             data-tooltip={Icon ? undefined : option.hint}
-            disabled={disabled}
+            disabled={optionDisabled}
             onClick={() => {
-              if (!selected) onChange(option.value)
+              if (!selected && !optionDisabled) onChange(option.value)
             }}
             className={`h-6 rounded text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 ${
               Icon ? "inline-flex items-center px-2" : "px-3 whitespace-nowrap"

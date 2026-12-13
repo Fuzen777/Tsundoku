@@ -3,6 +3,7 @@ import { Check, Pipette } from "lucide-react"
 import type { Accent } from "../../bindings/Accent"
 import type { AppearanceSettings } from "../../bindings/AppearanceSettings"
 import type { Theme } from "../../bindings/Theme"
+import type { WindowBackdrop } from "../../bindings/WindowBackdrop"
 import { pickColor } from "../../api"
 import { Card } from "../../components/Card"
 import { Field } from "../../components/Field"
@@ -10,8 +11,9 @@ import { Section } from "../../components/Section"
 import { SegmentedControl } from "../../components/SegmentedControl"
 import { StatusMessage } from "../../components/StatusMessage"
 import { Tooltip } from "../../components/Tooltip"
-import { useSaveAppearanceOptions } from "../../queries"
+import { useAppInfo, useSaveAppearanceOptions } from "../../queries"
 import { strings } from "../../strings"
+import { effectiveWindowBackdrop } from "../../theme"
 
 const text = strings.settings
 
@@ -27,9 +29,40 @@ const SWATCH_CLASSES =
   "flex size-7 items-center justify-center rounded-full bg-accent-fill text-on-accent transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40"
 const SELECTED_SWATCH_CLASSES = "outline-2 outline-offset-2 outline-fg-secondary"
 
-/** Settings → Appearance: light, dark, or Windows' theme, and the accent color, each taken at once. */
+/** Settings → Appearance: theme, window backdrop, and accent color, each applied live. */
 export function AppearanceSection() {
+  const { data: appInfo } = useAppInfo()
   const { options, save, error } = useSaveAppearanceOptions()
+
+  const supportsMica = appInfo?.supportsMicaBackdrop ?? true
+  const supportsTranslucent = appInfo?.supportsTranslucentBackdrop ?? true
+  const backdropOptions = [
+    {
+      value: "mica" as const,
+      label: text.backdrops.mica,
+      hint: supportsMica ? text.backdropOptionHints.mica : text.backdropOptionHints.micaUnavailable,
+      disabled: !supportsMica,
+    },
+    {
+      value: "translucent" as const,
+      label: text.backdrops.translucent,
+      hint: supportsTranslucent
+        ? text.backdropOptionHints.translucent
+        : text.backdropOptionHints.translucentUnavailable,
+      disabled: !supportsTranslucent,
+    },
+    {
+      value: "off" as const,
+      label: text.backdrops.off,
+      hint: text.backdropOptionHints.off,
+    },
+  ] satisfies readonly { value: WindowBackdrop; label: string; hint: string; disabled?: boolean }[]
+
+  const backdropHint = !supportsTranslucent
+    ? text.backdropHintUnsupported
+    : !supportsMica
+      ? text.backdropHintNoMica
+      : text.backdropHint
 
   return (
     <Section title={text.appearance}>
@@ -41,6 +74,15 @@ export function AppearanceSection() {
             value={options?.theme ?? "auto"}
             disabled={!options}
             onChange={(theme) => void save({ theme })}
+          />
+        </Field>
+        <Field label={text.backdrop} hint={backdropHint}>
+          <SegmentedControl
+            label={text.backdrop}
+            options={backdropOptions}
+            value={effectiveWindowBackdrop(options?.backdrop ?? "off", appInfo)}
+            disabled={!options}
+            onChange={(backdrop) => void save({ backdrop })}
           />
         </Field>
         <Field label={text.accent} hint={text.accentHint}>

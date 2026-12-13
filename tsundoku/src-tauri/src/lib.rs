@@ -66,11 +66,6 @@ use tsundoku_core::watched::{WatchedChoices, WatchedServices, WatchedSources};
 /// still leaves a window on screen.
 const SHOW_WINDOW_FALLBACK_DELAY: Duration = Duration::from_secs(3);
 
-/// Whether the main window got Mica, decided once at startup.
-struct Backdrop {
-    has_mica: bool,
-}
-
 /// Where this build keeps its data, resolved once at startup.
 pub(crate) struct DataFolder {
     pub(crate) path: PathBuf,
@@ -79,12 +74,13 @@ pub(crate) struct DataFolder {
 #[tauri::command]
 fn app_info(
     app: AppHandle,
-    backdrop: State<'_, Backdrop>,
+    backdrop: State<'_, appearance::Backdrop>,
     data_folder: State<'_, DataFolder>,
 ) -> AppInfo {
     AppInfo {
         version: app.package_info().version.to_string(),
-        has_mica_backdrop: backdrop.has_mica,
+        supports_mica_backdrop: backdrop.supports_mica(),
+        supports_translucent_backdrop: backdrop.supports_translucent(),
         data_folder: data_folder.path.display().to_string(),
         started_in_tray: app
             .try_state::<background::StartedInTray>()
@@ -472,9 +468,7 @@ pub fn run() {
             let window = app
                 .get_webview_window("main")
                 .expect("tauri.conf.json defines the main window");
-            // Mica needs Windows 11; on Windows 10 this fails and the UI paints its own background.
-            let has_mica = window_vibrancy::apply_mica(&window, None).is_ok();
-            app.manage(Backdrop { has_mica });
+            app.manage(appearance::Backdrop::detect());
 
             let tool_manager =
                 open_data(app).unwrap_or_else(|error| start_failure::fail(&error.to_string()));
@@ -486,10 +480,13 @@ pub fn run() {
                 tool_manager.needs_setup(),
             );
             tools::start_daily_updates(app.handle().clone(), tool_manager);
-            // The saved theme, while the window is still hidden, so its title bar, Mica and the WebView match from the
-            // first frame. A window left in Windows' theme is still usable, so a failure doesn't stop the app.
-            let theme = app.state::<Arc<SettingsStore>>().get().appearance.theme;
-            let _ = appearance::apply_theme(&window, theme);
+            // The saved theme and backdrop, while the window is still hidden, so its title bar, DWM backdrop and the
+            // WebView match from the first frame. A window left in Windows' theme is still usable, so a failure doesn't
+            // stop the app.
+            let saved_appearance = app.state::<Arc<SettingsStore>>().get().appearance;
+            let _ = appearance::apply_theme(&window, saved_appearance.theme);
+            app.state::<appearance::Backdrop>()
+                .apply(&window, saved_appearance.backdrop);
 
             // Started by Windows with the tray on, the window waits there until it's opened.
             if !app.state::<background::StartedInTray>().0 {

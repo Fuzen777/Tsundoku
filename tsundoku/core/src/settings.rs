@@ -695,9 +695,11 @@ pub struct WatchedSettings {
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
 pub struct AppearanceSettings {
-    /// Light or dark, or whichever Windows uses. The window (its title bar and Mica) and the UI's colors both follow
-    /// it.
+    /// Light or dark, or whichever Windows uses. The window (its title bar and backdrop) and the UI's colors both
+    /// follow it.
     pub theme: Theme,
+    /// What sits behind the window: a solid background (`Off`), Windows 11's `Mica`, or frosted `Translucent` Acrylic.
+    pub backdrop: WindowBackdrop,
     /// The color of primary buttons, selections, progress bars and links.
     pub accent: Accent,
     /// The color picked for `Accent::Custom`, as `#rrggbb`, kept when another accent is picked. The UI works out its
@@ -715,6 +717,7 @@ impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
             theme: Theme::default(),
+            backdrop: WindowBackdrop::default(),
             accent: Accent::default(),
             custom_accent: DEFAULT_CUSTOM_ACCENT.to_owned(),
             sidebar_collapsed: false,
@@ -790,6 +793,20 @@ pub enum Theme {
     Auto,
     Light,
     Dark,
+}
+
+/// What renders behind the main window, chosen in Settings → Appearance.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum WindowBackdrop {
+    /// Solid opaque background (`--color-bg`), no DWM backdrop effect.
+    #[default]
+    Off,
+    /// Windows 11's wallpaper-tinted Mica backdrop (`DWMSBT_MAINWINDOW`).
+    Mica,
+    /// Frosted translucent Acrylic backdrop showing windows behind Tsundoku.
+    Translucent,
 }
 
 /// How downloads run. Settings → Downloads edits it.
@@ -1854,6 +1871,27 @@ mod tests {
         );
         assert_eq!(color_ref_of("#12345"), None);
         assert_eq!(color_ref_of("165e83"), None);
+    }
+
+    #[test]
+    fn appearance_backdrop_defaults_to_off_and_round_trips() {
+        assert_eq!(AppearanceSettings::default().backdrop, WindowBackdrop::Off);
+
+        let legacy = Settings::from_json(br#"{ "appearance": { "theme": "dark" } }"#).unwrap();
+        assert_eq!(legacy.appearance.theme, Theme::Dark);
+        assert_eq!(legacy.appearance.backdrop, WindowBackdrop::Off);
+
+        for (raw, expected) in [
+            ("off", WindowBackdrop::Off),
+            ("mica", WindowBackdrop::Mica),
+            ("translucent", WindowBackdrop::Translucent),
+        ] {
+            let json = format!(r#"{{ "appearance": {{ "backdrop": "{raw}" }} }}"#);
+            let parsed = Settings::from_json(json.as_bytes()).unwrap();
+            assert_eq!(parsed.appearance.backdrop, expected);
+            let encoded = serde_json::to_string(&parsed.appearance.backdrop).unwrap();
+            assert_eq!(encoded, format!(r#""{raw}""#));
+        }
     }
 
     #[test]

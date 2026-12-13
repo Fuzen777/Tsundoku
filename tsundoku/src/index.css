@@ -11,7 +11,7 @@
   /* Windows' icon font, for the caption buttons' glyphs (WindowControls.tsx): Segoe MDL2 Assets on Windows 10 */
   --font-caption: "Segoe Fluent Icons", "Segoe MDL2 Assets";
 
-  /* Window background, only painted without Mica (Windows 10) */
+  /* Window background, painted when Window Backdrop is Off (solid) */
   --color-bg: light-dark(#f3f3f3, #202020);
   /* The content area and panels: sunk below the window in both themes, a light gray well in light mode
      (DESIGN.md → Light Mode, Dark Mode) */
@@ -189,9 +189,17 @@ body {
   cursor: default;
 }
 
-/* With Mica the window itself is the background (src-tauri/src/lib.rs, src/main.tsx). */
-:root[data-backdrop="mica"] body {
+/* With Mica or Translucent Acrylic, Windows DWM paints behind the transparent window (appearance.rs, main.tsx). */
+:root[data-backdrop="mica"] body,
+:root[data-backdrop="translucent"] body {
   background: transparent;
+}
+
+/* Under Translucent Acrylic, keep the title bar and sidebar frosted while making content & cards slightly firmer so text
+   stays readable over bright or busy windows behind Tsundoku in both Light and Dark themes. */
+:root[data-backdrop="translucent"] {
+  --color-surface: light-dark(rgb(245 245 245 / 0.72), rgb(20 20 20 / 0.72));
+  --color-card: light-dark(rgb(255 255 255 / 0.88), rgb(38 38 38 / 0.78));
 }
 
 input,

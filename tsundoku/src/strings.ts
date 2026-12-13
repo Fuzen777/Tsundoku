@@ -2311,6 +2311,23 @@ export const strings = {
       dark: "Dark",
     },
     themeHint: "Auto follows Windows' light or dark mode.",
+    backdrop: "Window Backdrop",
+    backdrops: {
+      mica: "Mica",
+      translucent: "Translucent",
+      off: "Off",
+    },
+    backdropOptionHints: {
+      mica: "Windows 11's wallpaper-tinted backdrop.",
+      micaUnavailable: "Requires Windows 11.",
+      translucent: "Frosted glass showing windows behind Tsundoku.",
+      translucentUnavailable: "Requires Windows 10 v1809 or newer.",
+      off: "Solid background matching your theme.",
+    },
+    backdropHint: "Applied live behind the window. Off keeps a solid background.",
+    backdropHintNoMica:
+      "Mica requires Windows 11. Translucent shows windows behind Tsundoku; Off keeps a solid background.",
+    backdropHintUnsupported: "Window backdrop effects require Windows 10 v1809 or newer. Using a solid background.",
     accent: "Accent Color",
     accentHint: "For main buttons, selections, progress bars and links.",
     accents: {

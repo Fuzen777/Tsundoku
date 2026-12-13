@@ -30,8 +30,8 @@ import "./index.css"
 
 const queryClient = new QueryClient()
 
-// Read before the first render: the page's background depends on whether the window has Mica, its colors on the theme
-// picked in Settings → Appearance, and the first screen on whether the tools still need setting up.
+// Read before the first render: the page's background and colors depend on the backdrop and theme picked in
+// Settings → Appearance, and the first screen on whether the tools still need setting up.
 const [appInfo, appearance, needsSetup] = await Promise.all([
   getAppInfo(),
   getAppearanceOptions(),
@@ -40,10 +40,9 @@ const [appInfo, appearance, needsSetup] = await Promise.all([
 queryClient.setQueryData(queryKeys.appInfo, appInfo)
 queryClient.setQueryData(queryKeys.appearanceOptions, appearance)
 queryClient.setQueryData(queryKeys.toolsNeedSetup, needsSetup)
-applyAppearance(appearance)
+applyAppearance(appearance, appInfo)
 // The setup opens on its choices when they're still to be made.
 if (needsSetup) queryClient.setQueryData(queryKeys.firstRunOptions, await getFirstRunOptions())
-document.documentElement.dataset.backdrop = appInfo.hasMicaBackdrop ? "mica" : "solid"
 
 limitPageMenu()
 trackToolProgress()

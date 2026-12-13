@@ -1,7 +1,34 @@
 import { useSyncExternalStore } from "react"
 import type { Accent } from "./bindings/Accent"
+import type { AppInfo } from "./bindings/AppInfo"
 import type { AppearanceSettings } from "./bindings/AppearanceSettings"
 import type { Theme } from "./bindings/Theme"
+import type { WindowBackdrop } from "./bindings/WindowBackdrop"
+
+export type BackdropSupport = Pick<AppInfo, "supportsMicaBackdrop" | "supportsTranslucentBackdrop">
+export type AppliedBackdrop = "solid" | "mica" | "translucent"
+
+/**
+ * Resolves the requested window backdrop against the running OS's DWM capabilities, falling back to `off`
+ * (`solid`) when Mica or Acrylic isn't supported.
+ */
+export function effectiveWindowBackdrop(backdrop: WindowBackdrop, support?: BackdropSupport): WindowBackdrop {
+  if (!support) return backdrop
+  if (backdrop === "mica" && !support.supportsMicaBackdrop) return "off"
+  if (backdrop === "translucent" && !support.supportsTranslucentBackdrop) return "off"
+  return backdrop
+}
+
+/** Maps a requested backdrop + OS support tuple to the `<html data-backdrop="...">` token used by `index.css`. */
+export function backdropAttribute(backdrop: WindowBackdrop, support?: BackdropSupport): AppliedBackdrop {
+  const effective = effectiveWindowBackdrop(backdrop, support)
+  return effective === "off" ? "solid" : effective
+}
+
+/** Sets `<html data-backdrop="...">` so `index.css` shows a solid `--color-bg` or lets Mica / Acrylic show through. */
+export function applyBackdrop(backdrop: WindowBackdrop, support?: BackdropSupport) {
+  document.documentElement.dataset.backdrop = backdropAttribute(backdrop, support)
+}
 
 /**
  * Makes the UI light, dark, or follow Windows (Settings → Appearance): index.css sets `color-scheme` from
@@ -48,8 +75,12 @@ export function useWindowsDark(): boolean {
   )
 }
 
-/** The theme and the accent, as Settings → Appearance has them. */
-export function applyAppearance({ theme, accent, customAccent }: AppearanceSettings) {
+/** The theme, window backdrop and accent, as Settings → Appearance has them. */
+export function applyAppearance(
+  { theme, backdrop, accent, customAccent }: AppearanceSettings,
+  support?: BackdropSupport,
+) {
   applyTheme(theme)
+  applyBackdrop(backdrop, support)
   applyAccent(accent, customAccent)
 }
