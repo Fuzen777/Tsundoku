@@ -2900,6 +2900,7 @@ fn settings_are_kept_and_applied_at_once() {
                 slow_below: 50 * 1024,
                 slow_for_seconds: 60,
             },
+            after_seeding_archives: crate::settings::AfterUnpacking::Keep,
             default_unfinished_folder: test
                 .settings
                 .get()
@@ -5220,4 +5221,577 @@ fn bulk_lifecycle_methods_transition_only_eligible_torrents() {
     assert_eq!(test.torrents.try_again_many(&[failed_id, a]).unwrap(), 1);
     assert_eq!(test.state_of(failed_id), TorrentState::GettingFileList);
     test.engine.release(&hash(22));
+}
+
+fn write_zip_at(path: &Path, entries: &[(&str, &[u8])]) -> u64 {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    let mut writer = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    for (name, bytes) in entries {
+        writer
+            .start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut writer, bytes).unwrap();
+    }
+    writer.finish().unwrap();
+    std::fs::metadata(path).unwrap().len()
+}
+
+fn pure_zip_contents(hash: &str, name: &str, rel_path: &str, size: u64) -> TorrentContents {
+    TorrentContents {
+        name: name.to_owned(),
+        files: vec![TorrentFile {
+            path: rel_path.to_owned(),
+            size,
+        }],
+        ..holiday(Some(hash), None)
+    }
+}
+
+fn wait_for_cleanup(test: &Test, id: i64) {
+    test.recorded(id);
+    wait_until("cleanup finishes", || {
+        let state = lock(&test.torrents.state);
+        !state.cleaning.contains_key(&id) && !state.finishing.contains_key(&id)
+    });
+}
+
+#[test]
+fn pure_archive_torrent_with_unfinished_on_seeds_in_root_and_extracts_to_destination() {
+    let test = Test::new();
+    let _torrent_folder = test.download_here();
+    let root = test.settings.get().downloads.resolved_folder();
+    let dest = test.folder.path().join("ExtractedTarget");
+    test.settings
+        .update(|settings| {
+            settings.torrents.unfinished.on = true;
+            settings.rules.list.push(FolderRule {
+                id: "extract-rule".to_owned(),
+                name: "Extract Here".to_owned(),
+                manual: true,
+                folder: dest.display().to_string(),
+                ..the_folder_rule()
+            });
+        })
+        .unwrap();
+
+    let rel = "Pack/bundle.zip";
+    let temp_zip = test.folder.path().join("seed_src.zip");
+    let size = write_zip_at(&temp_zip, &[("inside.txt", b"extracted content")]);
+    let id = test.ready_with(pure_zip_contents(&hash(50), "Bundle", rel, size));
+    test.torrents
+        .set_rule(id, Some("extract-rule".to_owned()))
+        .unwrap();
+    test.torrents.start(id).unwrap();
+
+    let started = test.torrent(id);
+    let apart = PathBuf::from(started.download_folder.as_deref().unwrap());
+    assert_ne!(apart, root);
+    assert_eq!(
+        started.move_to.as_deref(),
+        Some(root.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        started.extracted_to.as_deref(),
+        Some(dest.to_string_lossy().as_ref())
+    );
+
+    std::fs::create_dir_all(apart.join("Pack")).unwrap();
+    std::fs::copy(&temp_zip, apart.join("Pack").join("bundle.zip")).unwrap();
+
+    test.engine.set(id, |status| {
+        status.phase = EnginePhase::Complete;
+        status.done = size;
+        status.wanted = size;
+    });
+    test.torrents.tick(Instant::now());
+    test.wait_for_state(id, TorrentState::Seeding);
+    test.recorded(id);
+
+    let seeding = test.torrent(id);
+    assert_eq!(
+        seeding.download_folder.as_deref(),
+        Some(root.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        seeding.extracted_to.as_deref(),
+        Some(dest.to_string_lossy().as_ref())
+    );
+    assert!(
+        root.join("Pack").join("bundle.zip").exists(),
+        "archive seeds from root"
+    );
+    assert!(
+        !dest.join("Pack").join("bundle.zip").exists(),
+        "raw archive never copied to destination"
+    );
+    assert!(!dest.join("bundle.zip").exists());
+    assert_eq!(
+        std::fs::read_to_string(dest.join("inside.txt")).unwrap(),
+        "extracted content"
+    );
+    assert_eq!(
+        test.history_paths(),
+        [
+            dest.join("inside.txt").display().to_string(),
+            dest.join("inside.txt").display().to_string(),
+        ]
+    );
+    assert!(
+        test.history
+            .last_download(SITE, &hash(50))
+            .unwrap()
+            .is_some(),
+        "Already Downloaded matches by torrent info hash"
+    );
+}
+
+#[test]
+fn pure_archive_torrent_with_unfinished_off_seeds_in_root_and_extracts_to_destination() {
+    let test = Test::new();
+    let _ = test.download_here();
+    let root = test.settings.get().downloads.resolved_folder();
+    let dest = test.folder.path().join("DirectDest");
+    let size = write_zip_at(&root.join("solo.zip"), &[("pic.png", b"png-bytes")]);
+    let id = test.ready_with(pure_zip_contents(&hash(51), "Solo", "solo.zip", size));
+    test.torrents
+        .set_folder(id, Some(dest.display().to_string()))
+        .unwrap();
+    test.torrents.start(id).unwrap();
+
+    let started = test.torrent(id);
+    assert_eq!(
+        started.download_folder.as_deref(),
+        Some(root.to_string_lossy().as_ref())
+    );
+    assert_eq!(started.move_to, None);
+    assert_eq!(
+        started.extracted_to.as_deref(),
+        Some(dest.to_string_lossy().as_ref())
+    );
+
+    test.engine.set(id, |status| {
+        status.phase = EnginePhase::Complete;
+        status.done = size;
+        status.wanted = size;
+    });
+    test.torrents.tick(Instant::now());
+    test.wait_for_state(id, TorrentState::Seeding);
+    test.recorded(id);
+
+    assert!(root.join("solo.zip").exists());
+    assert!(!dest.join("solo.zip").exists());
+    assert_eq!(std::fs::read(dest.join("pic.png")).unwrap(), b"png-bytes");
+}
+
+#[test]
+fn mixed_and_unpack_off_torrents_move_intact_without_splitting() {
+    let test = Test::new();
+    let _ = test.download_here();
+    let dest = test.folder.path().join("MixedDest");
+
+    // 1. Mixed torrent (archive + text)
+    let mixed = TorrentContents {
+        files: vec![
+            TorrentFile {
+                path: "Pack/a.zip".to_owned(),
+                size: 10,
+            },
+            TorrentFile {
+                path: "Pack/notes.txt".to_owned(),
+                size: 5,
+            },
+        ],
+        ..holiday(Some(&hash(52)), None)
+    };
+    let mixed_id = test.ready_with(mixed);
+    test.torrents
+        .set_folder(mixed_id, Some(dest.display().to_string()))
+        .unwrap();
+    test.torrents.start(mixed_id).unwrap();
+    let t_mixed = test.torrent(mixed_id);
+    assert_eq!(t_mixed.extracted_to, None);
+    assert_eq!(
+        t_mixed.download_folder.as_deref(),
+        Some(dest.to_string_lossy().as_ref())
+    );
+
+    // 2. Pure-archive torrent with rule unpack = Off
+    test.settings
+        .update(|settings| {
+            settings.rules.list.push(FolderRule {
+                id: "no-unpack".to_owned(),
+                name: "Keep Packed".to_owned(),
+                manual: true,
+                folder: dest.display().to_string(),
+                unpack: Some(crate::rules::RuleUnpacking::Off),
+                ..the_folder_rule()
+            });
+        })
+        .unwrap();
+    let pure_off_id = test.ready_with(pure_zip_contents(&hash(53), "Packed", "Packed.zip", 10));
+    test.torrents
+        .set_rule(pure_off_id, Some("no-unpack".to_owned()))
+        .unwrap();
+    test.torrents.start(pure_off_id).unwrap();
+    let t_off = test.torrent(pure_off_id);
+    assert_eq!(t_off.extracted_to, None);
+    assert_eq!(
+        t_off.download_folder.as_deref(),
+        Some(dest.to_string_lossy().as_ref())
+    );
+
+    // 3. Pure-archive torrent with global unpack disabled
+    test.settings
+        .update(|settings| settings.downloads.unpack.enabled = false)
+        .unwrap();
+    let global_off_id = test.ready_with(pure_zip_contents(
+        &hash(54),
+        "GlobalOff",
+        "GlobalOff.zip",
+        10,
+    ));
+    test.torrents
+        .set_folder(global_off_id, Some(dest.display().to_string()))
+        .unwrap();
+    test.torrents.start(global_off_id).unwrap();
+    let t_global = test.torrent(global_off_id);
+    assert_eq!(t_global.extracted_to, None);
+    assert_eq!(
+        t_global.download_folder.as_deref(),
+        Some(dest.to_string_lossy().as_ref())
+    );
+}
+
+#[test]
+fn post_seeding_cleanup_honors_keep_recycle_bin_and_delete_when_quota_is_hit() {
+    // Keep (default)
+    {
+        let test = Test::new();
+        let _ = test.download_here();
+        let root = test.settings.get().downloads.resolved_folder();
+        let dest = test.folder.path().join("DestKeep");
+        test.set_seeding(SeedUntil::RatioOrTime, 100, 60);
+        let size = write_zip_at(&root.join("keep.zip"), &[("k.txt", b"k")]);
+        let id = test.ready_with(pure_zip_contents(&hash(55), "Keep", "keep.zip", size));
+        test.torrents
+            .set_folder(id, Some(dest.display().to_string()))
+            .unwrap();
+        test.torrents.start(id).unwrap();
+        test.engine.set(id, |s| {
+            s.phase = EnginePhase::Complete;
+            s.done = size;
+            s.wanted = size;
+        });
+        test.torrents.tick(Instant::now());
+        test.recorded(id);
+        test.engine.set(id, |s| s.uploaded = size);
+        test.torrents.tick(Instant::now());
+        wait_for_cleanup(&test, id);
+        let t = test.torrent(id);
+        assert_eq!(t.state, TorrentState::Finished);
+        assert!(!t.archives_cleaned);
+        assert!(root.join("keep.zip").exists());
+        test.torrents.resume_seeding(id).unwrap();
+        assert_eq!(test.state_of(id), TorrentState::Seeding);
+    }
+
+    // RecycleBin
+    {
+        let test = Test::new();
+        let _ = test.download_here();
+        let root = test.settings.get().downloads.resolved_folder();
+        let dest = test.folder.path().join("DestRecycle");
+        test.settings
+            .update(|s| {
+                s.torrents.after_seeding_archives = crate::settings::AfterUnpacking::RecycleBin;
+            })
+            .unwrap();
+        test.set_seeding(SeedUntil::RatioOrTime, 100, 60);
+        let size = write_zip_at(&root.join("rec.zip"), &[("r.txt", b"r")]);
+        let id = test.ready_with(pure_zip_contents(&hash(56), "Rec", "rec.zip", size));
+        test.torrents
+            .set_folder(id, Some(dest.display().to_string()))
+            .unwrap();
+        test.torrents.start(id).unwrap();
+        test.engine.set(id, |s| {
+            s.phase = EnginePhase::Complete;
+            s.done = size;
+            s.wanted = size;
+        });
+        test.torrents.tick(Instant::now());
+        test.recorded(id);
+        test.engine.set(id, |s| s.uploaded = size);
+        test.torrents.tick(Instant::now());
+        wait_for_cleanup(&test, id);
+
+        let t = test.torrent(id);
+        assert_eq!(t.state, TorrentState::Finished);
+        assert!(t.archives_cleaned);
+        assert!(!root.join("rec.zip").exists());
+        assert_eq!(
+            lock(&test.recycle_bin.recycled).as_slice(),
+            [root.join("rec.zip")]
+        );
+        assert!(dest.join("r.txt").exists());
+        test.torrents.look_for_missing_files();
+        assert_eq!(
+            test.state_of(id),
+            TorrentState::Finished,
+            "never marked FilesMissing"
+        );
+        assert!(matches!(
+            test.torrents.resume_seeding(id),
+            Err(DownloadError::WrongState)
+        ));
+    }
+
+    // Delete (including empty torrent subfolder inside root, while root itself remains)
+    {
+        let test = Test::new();
+        let _ = test.download_here();
+        let root = test.settings.get().downloads.resolved_folder();
+        let dest = test.folder.path().join("DestDelete");
+        test.settings
+            .update(|s| {
+                s.torrents.after_seeding_archives = crate::settings::AfterUnpacking::Delete;
+            })
+            .unwrap();
+        test.set_seeding(SeedUntil::RatioOrTime, 100, 60);
+        let size = write_zip_at(&root.join("Nested").join("del.zip"), &[("d.txt", b"d")]);
+        let id = test.ready_with(pure_zip_contents(&hash(57), "Del", "Nested/del.zip", size));
+        test.torrents
+            .set_folder(id, Some(dest.display().to_string()))
+            .unwrap();
+        test.torrents.start(id).unwrap();
+        test.engine.set(id, |s| {
+            s.phase = EnginePhase::Complete;
+            s.done = size;
+            s.wanted = size;
+        });
+        test.torrents.tick(Instant::now());
+        test.recorded(id);
+        test.engine.set(id, |s| s.uploaded = size);
+        test.torrents.tick(Instant::now());
+        wait_for_cleanup(&test, id);
+
+        assert!(test.torrent(id).archives_cleaned);
+        assert!(!root.join("Nested").exists(), "empty subfolder cleaned");
+        assert!(root.exists(), "root download folder kept");
+        assert!(dest.join("d.txt").exists());
+    }
+}
+
+#[test]
+fn post_seeding_cleanup_runs_right_after_unpacking_when_seeding_is_off() {
+    let test = Test::new();
+    let _ = test.download_here();
+    let root = test.settings.get().downloads.resolved_folder();
+    let dest = test.folder.path().join("DestNoSeed");
+    test.settings
+        .update(|s| {
+            s.torrents.after_seeding_archives = crate::settings::AfterUnpacking::Delete;
+        })
+        .unwrap();
+    test.dont_seed();
+    let size = write_zip_at(&root.join("once.zip"), &[("file.txt", b"hello")]);
+    let id = test.ready_with(pure_zip_contents(&hash(58), "Once", "once.zip", size));
+    test.torrents
+        .set_folder(id, Some(dest.display().to_string()))
+        .unwrap();
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |s| {
+        s.phase = EnginePhase::Complete;
+        s.done = size;
+        s.wanted = size;
+    });
+    test.torrents.tick(Instant::now());
+    wait_for_cleanup(&test, id);
+
+    let t = test.torrent(id);
+    assert_eq!(t.state, TorrentState::Finished);
+    assert!(t.archives_cleaned);
+    assert!(!root.join("once.zip").exists());
+    assert_eq!(
+        std::fs::read_to_string(dest.join("file.txt")).unwrap(),
+        "hello"
+    );
+}
+
+#[test]
+fn manual_stop_seeding_keeps_seeding_archive_intact_and_allows_resume() {
+    let test = Test::new();
+    let _ = test.download_here();
+    let root = test.settings.get().downloads.resolved_folder();
+    let dest = test.folder.path().join("DestStopSeed");
+    test.settings
+        .update(|s| {
+            s.torrents.after_seeding_archives = crate::settings::AfterUnpacking::Delete;
+        })
+        .unwrap();
+    test.set_seeding(SeedUntil::RatioOrTime, 100, 60);
+    let size = write_zip_at(&root.join("manual.zip"), &[("m.txt", b"m")]);
+    let id = test.ready_with(pure_zip_contents(&hash(59), "Manual", "manual.zip", size));
+    test.torrents
+        .set_folder(id, Some(dest.display().to_string()))
+        .unwrap();
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |s| {
+        s.phase = EnginePhase::Complete;
+        s.done = size;
+        s.wanted = size;
+    });
+    test.torrents.tick(Instant::now());
+    test.recorded(id);
+    assert_eq!(test.state_of(id), TorrentState::Seeding);
+
+    test.torrents.stop_seeding(id).unwrap();
+    let stopped = test.torrent(id);
+    assert_eq!(stopped.state, TorrentState::Finished);
+    assert!(!stopped.archives_cleaned);
+    assert!(root.join("manual.zip").exists());
+    test.torrents.resume_seeding(id).unwrap();
+    assert_eq!(test.state_of(id), TorrentState::Seeding);
+}
+
+#[test]
+fn failed_unpack_never_deletes_the_seeding_archive() {
+    let test = Test::new();
+    let _ = test.download_here();
+    let root = test.settings.get().downloads.resolved_folder();
+    let dest = test.folder.path().join("DestBroken");
+    test.settings
+        .update(|s| {
+            s.torrents.after_seeding_archives = crate::settings::AfterUnpacking::Delete;
+        })
+        .unwrap();
+    test.dont_seed();
+    std::fs::create_dir_all(&root).unwrap();
+    let bad_zip = root.join("broken.zip");
+    std::fs::write(&bad_zip, b"not a valid zip archive").unwrap();
+    let size = std::fs::metadata(&bad_zip).unwrap().len();
+    let id = test.ready_with(pure_zip_contents(&hash(60), "Broken", "broken.zip", size));
+    test.torrents
+        .set_folder(id, Some(dest.display().to_string()))
+        .unwrap();
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |s| {
+        s.phase = EnginePhase::Complete;
+        s.done = size;
+        s.wanted = size;
+    });
+    test.torrents.tick(Instant::now());
+    wait_for_cleanup(&test, id);
+
+    let t = test.torrent(id);
+    assert!(t.unpack_problem.is_some());
+    assert!(!t.archives_cleaned);
+    assert!(bad_zip.exists(), "archive preserved on unpack failure");
+}
+
+#[test]
+fn relocating_while_seeding_moves_extracted_contents_and_leaves_archive_in_root() {
+    let test = Test::new();
+    let _ = test.download_here();
+    let root = test.settings.get().downloads.resolved_folder();
+    let dest_a = test.folder.path().join("RelocA");
+    let dest_b = test.folder.path().join("RelocB");
+    test.set_seeding(SeedUntil::Stopped, 100, 60);
+
+    let size = write_zip_at(
+        &root.join("pack.zip"),
+        &[("one.txt", b"1"), ("two.txt", b"2")],
+    );
+    let id = test.ready_with(pure_zip_contents(&hash(61), "Reloc", "pack.zip", size));
+    test.torrents
+        .set_folder(id, Some(dest_a.display().to_string()))
+        .unwrap();
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |s| {
+        s.phase = EnginePhase::Complete;
+        s.done = size;
+        s.wanted = size;
+    });
+    test.torrents.tick(Instant::now());
+    test.recorded(id);
+    assert_eq!(test.state_of(id), TorrentState::Seeding);
+    assert!(dest_a.join("pack").join("one.txt").exists());
+
+    test.torrents
+        .set_folder(id, Some(dest_b.display().to_string()))
+        .unwrap();
+    let relocated = test.torrent(id);
+    assert_eq!(
+        relocated.state,
+        TorrentState::Seeding,
+        "stays seeding uninterrupted"
+    );
+    assert_eq!(
+        relocated.download_folder.as_deref(),
+        Some(root.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        relocated.extracted_to.as_deref(),
+        Some(dest_b.to_string_lossy().as_ref())
+    );
+    assert!(
+        root.join("pack.zip").exists(),
+        "seeding archive stays in root"
+    );
+    assert!(!dest_a.join("pack").exists(), "old extracted folder moved");
+    assert_eq!(
+        std::fs::read_to_string(dest_b.join("pack").join("one.txt")).unwrap(),
+        "1"
+    );
+    assert_eq!(
+        test.history_paths(),
+        [
+            dest_b.join("pack").join("one.txt").display().to_string(),
+            dest_b.join("pack").join("one.txt").display().to_string(),
+            dest_b.join("pack").join("two.txt").display().to_string(),
+        ]
+    );
+}
+
+#[test]
+fn pure_archive_bound_for_root_download_folder_unpacks_beside_and_cleans_up_after_seeding() {
+    let test = Test::new();
+    let _ = test.download_here();
+    let root = test.settings.get().downloads.resolved_folder();
+    test.settings
+        .update(|s| {
+            s.torrents.after_seeding_archives = crate::settings::AfterUnpacking::Delete;
+        })
+        .unwrap();
+    test.set_seeding(SeedUntil::RatioOrTime, 100, 60);
+    let size = write_zip_at(&root.join("same.zip"), &[("hello.txt", b"world")]);
+    let id = test.ready_with(pure_zip_contents(&hash(62), "Same", "same.zip", size));
+    // Pick root Download Folder explicitly so destination == root
+    test.torrents
+        .set_folder(id, Some(root.display().to_string()))
+        .unwrap();
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |s| {
+        s.phase = EnginePhase::Complete;
+        s.done = size;
+        s.wanted = size;
+    });
+    test.torrents.tick(Instant::now());
+    test.recorded(id);
+    assert_eq!(
+        std::fs::read_to_string(root.join("hello.txt")).unwrap(),
+        "world"
+    );
+
+    test.engine.set(id, |s| s.uploaded = size);
+    test.torrents.tick(Instant::now());
+    wait_for_cleanup(&test, id);
+
+    assert!(test.torrent(id).archives_cleaned);
+    assert!(!root.join("same.zip").exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join("hello.txt")).unwrap(),
+        "world"
+    );
 }

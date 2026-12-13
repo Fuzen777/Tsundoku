@@ -12,10 +12,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use super::moving::{COPYING_SUFFIX, MoveJob, inside, path_key, within};
+use super::moving::{
+    COPYING_SUFFIX, MoveError, MoveJob, inside, move_file, path_key, remove_empty_folders, within,
+};
 use super::{
     Entry, TorrentError, TorrentState, Torrents, find, milliseconds_since_epoch, shown_name,
 };
+use crate::cancel::CancelToken;
 use crate::debug_log::{self, Area};
 use crate::downloads::DownloadError;
 use crate::settings::SeedingSettings;
@@ -186,6 +189,87 @@ impl Torrents {
             let mut changed = entry.clone();
             change(&mut changed);
             let to = self.wanted_folder(&changed)?;
+            if let Some(old_extracted) = entry.extracted_to.clone() {
+                if !entry.archives_unpacked {
+                    if self.is_pure_archive_unpacking(&changed) {
+                        let entry = &mut state.entries[index];
+                        entry.folder = changed.folder;
+                        entry.rule_id = changed.rule_id;
+                        entry.extracted_to = Some(to);
+                        self.store.update(entry)?;
+                        drop(state);
+                        if finish {
+                            self.notify();
+                        }
+                        return Ok(());
+                    }
+                    // Auto-extract was turned off by the new placement before unpacking: stop splitting.
+                    if entry.move_to.is_some() {
+                        let entry = &mut state.entries[index];
+                        debug_log::write(
+                            Area::Torrents,
+                            format_args!(
+                                "#{id} {}: it moves into {to} once complete",
+                                shown_name(entry)
+                            ),
+                        );
+                        entry.folder = changed.folder;
+                        entry.rule_id = changed.rule_id;
+                        entry.move_to = Some(to);
+                        entry.extracted_to = None;
+                        entry.cleanup_pending = false;
+                        self.store.update(entry)?;
+                        drop(state);
+                        if finish {
+                            self.notify();
+                        }
+                        return Ok(());
+                    }
+                    if path_key(Path::new(&from)) == path_key(Path::new(&to)) {
+                        let entry = &mut state.entries[index];
+                        entry.folder = changed.folder;
+                        entry.rule_id = changed.rule_id;
+                        entry.extracted_to = None;
+                        entry.cleanup_pending = false;
+                        self.store.update(entry)?;
+                        drop(state);
+                        if finish {
+                            self.notify();
+                        }
+                        return Ok(());
+                    }
+                } else {
+                    let old_path = PathBuf::from(&old_extracted);
+                    let to_path = PathBuf::from(&to);
+                    if path_key(&old_path) == path_key(&to_path) || entry.extracted_paths.is_empty()
+                    {
+                        let entry = &mut state.entries[index];
+                        entry.folder = changed.folder;
+                        entry.rule_id = changed.rule_id;
+                        entry.extracted_to = Some(to);
+                        self.store.update(entry)?;
+                        drop(state);
+                        if finish {
+                            self.notify();
+                        }
+                        return Ok(());
+                    }
+                    let names = entry.extracted_paths.clone();
+                    let history_id = entry.history_id;
+                    let relocation = ExtractedRelocation {
+                        id,
+                        old_path: &old_path,
+                        to_path: &to_path,
+                        names: &names,
+                        folder: changed.folder,
+                        rule_id: changed.rule_id,
+                        history_id,
+                        finish,
+                    };
+                    drop(state);
+                    return self.relocate_extracted(relocation);
+                }
+            }
             if entry.move_to.is_some() {
                 // Downloading apart: only where it moves once complete changes.
                 let entry = &mut state.entries[index];
@@ -210,6 +294,8 @@ impl Torrents {
                 let entry = &mut state.entries[index];
                 entry.folder = changed.folder;
                 entry.rule_id = changed.rule_id;
+                entry.extracted_to = None;
+                entry.cleanup_pending = false;
                 self.store.update(entry)?;
                 drop(state);
                 if finish {
@@ -280,6 +366,8 @@ impl Torrents {
             moving.folder = folder;
             moving.rule_id = rule_id;
             moving.move_to = Some(to.display().to_string());
+            moving.extracted_to = None;
+            moving.cleanup_pending = false;
             moving.moving_then = Some(match before {
                 TorrentState::Checking | TorrentState::Downloading | TorrentState::Waiting => {
                     TorrentState::Waiting
@@ -428,6 +516,143 @@ impl Torrents {
             .find(|entry| entry.id == id)
             .and_then(moved_part)
     }
+
+    /// Moves a split pure-archive torrent's already-extracted contents from `old_path` to `to_path` while leaving the
+    /// raw seeding archive untouched in `download_folder`.
+    fn relocate_extracted(&self, request: ExtractedRelocation<'_>) -> Result<(), DownloadError> {
+        let ExtractedRelocation {
+            id,
+            old_path,
+            to_path,
+            names,
+            folder,
+            rule_id,
+            history_id,
+            finish,
+        } = request;
+        for name in names {
+            let src = old_path.join(name);
+            if !src.exists() {
+                continue;
+            }
+            if src.is_dir() && within(to_path, &src) {
+                return Err(DownloadError::Torrent {
+                    error: TorrentError::InsideItself {
+                        folder: to_path.display().to_string(),
+                    },
+                });
+            }
+            let dst = to_path.join(name);
+            if dst.exists() {
+                return Err(DownloadError::Torrent {
+                    error: TorrentError::NameTaken {
+                        path: dst.display().to_string(),
+                    },
+                });
+            }
+        }
+        if let Err(error) = fs::create_dir_all(to_path) {
+            return Err(DownloadError::Torrent {
+                error: TorrentError::MoveFailed {
+                    folder: to_path.display().to_string(),
+                    detail: error.to_string(),
+                },
+            });
+        }
+        let cancel = CancelToken::new();
+        for name in names {
+            let src = old_path.join(name);
+            if !src.exists() {
+                continue;
+            }
+            let dst = to_path.join(name);
+            if let Err(detail) = move_extracted_entry(&src, &dst, &cancel) {
+                return Err(DownloadError::Torrent {
+                    error: TorrentError::MoveFailed {
+                        folder: to_path.display().to_string(),
+                        detail,
+                    },
+                });
+            }
+        }
+        {
+            let mut state = lock(&self.state);
+            if state.closed {
+                return Err(DownloadError::WrongState);
+            }
+            let entry = find(&mut state.entries, id)?;
+            entry.folder = folder;
+            entry.rule_id = rule_id;
+            entry.extracted_to = Some(to_path.display().to_string());
+            self.store.update(entry)?;
+            debug_log::write(
+                Area::Torrents,
+                format_args!(
+                    "#{id} {}: extracted files moved from {} to {}",
+                    shown_name(entry),
+                    old_path.display(),
+                    to_path.display()
+                ),
+            );
+        }
+        for name in names {
+            self.history_follows(id, history_id, Some(name), old_path, to_path);
+        }
+        if finish {
+            self.notify();
+        }
+        Ok(())
+    }
+}
+
+struct ExtractedRelocation<'a> {
+    id: i64,
+    old_path: &'a Path,
+    to_path: &'a Path,
+    names: &'a [String],
+    folder: Option<String>,
+    rule_id: Option<String>,
+    history_id: Option<i64>,
+    finish: bool,
+}
+
+/// Moves one extracted file or directory tree from `src` to `dst` (atomic rename first, cross-drive recursive move
+/// fallback).
+fn move_extracted_entry(src: &Path, dst: &Path, cancel: &CancelToken) -> Result<(), String> {
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    if !src.is_dir() {
+        return move_file(src, dst, cancel, &mut |_| {}).map_err(|error| match error {
+            MoveError::Cancelled => "cancelled".to_owned(),
+            MoveError::Failed(detail) => detail,
+        });
+    }
+    fs::create_dir_all(dst).map_err(|error| format!("{}: {error}", dst.display()))?;
+    let mut stack = vec![(src.to_path_buf(), dst.to_path_buf())];
+    while let Some((cur_src, cur_dst)) = stack.pop() {
+        let entries =
+            fs::read_dir(&cur_src).map_err(|error| format!("{}: {error}", cur_src.display()))?;
+        for entry in entries.flatten() {
+            let child_src = entry.path();
+            let child_dst = cur_dst.join(entry.file_name());
+            if child_src.is_dir() {
+                fs::create_dir_all(&child_dst)
+                    .map_err(|error| format!("{}: {error}", child_dst.display()))?;
+                stack.push((child_src, child_dst));
+            } else {
+                move_file(&child_src, &child_dst, cancel, &mut |_| {}).map_err(
+                    |error| match error {
+                        MoveError::Cancelled => "cancelled".to_owned(),
+                        MoveError::Failed(detail) => detail,
+                    },
+                )?;
+                remove_empty_folders(&child_src, src);
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(src);
+    Ok(())
 }
 
 fn is_relocation_busy(state: &super::Contents, id: i64) -> bool {
@@ -435,6 +660,7 @@ fn is_relocation_busy(state: &super::Contents, id: i64) -> bool {
         || state.moving.contains_key(&id)
         || state.finishing.contains_key(&id)
         || state.unpacking.contains(&id)
+        || state.cleaning.contains_key(&id)
 }
 
 /// Whether a torrent's folder or rule can currently be changed (before or after starting).

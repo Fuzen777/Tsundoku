@@ -216,6 +216,12 @@ pub struct Torrent {
     /// While its files move: how many of their bytes are where they go.
     #[ts(type = "number | null")]
     pub moved: Option<u64>,
+    /// For a pure-archive torrent whose archives stay in the root Download Folder to seed: where its extracted contents
+    /// go or live. `None` for non-extracting or mixed torrents.
+    pub extracted_to: Option<String>,
+    /// Whether the seeding archive file(s) were automatically removed after seeding reached its limit (or right after
+    /// unpacking when seeding is off).
+    pub archives_cleaned: bool,
     /// A magnet link copied in another app and caught by the clipboard watcher.
     pub copied: bool,
 }
@@ -363,6 +369,16 @@ struct Entry {
     /// While its files move to another folder of its own (Apply a Rule… or Choose Folder… once started): the state it
     /// goes back to once they're there. `None` for a move out of the folder apart once complete.
     moving_then: Option<TorrentState>,
+    /// For a pure-archive torrent whose archives stay in the root Download Folder: where extracted contents go/live.
+    extracted_to: Option<String>,
+    /// Top-level entry names placed under `extracted_to` by unpacking, for moving on folder/rule change.
+    extracted_paths: Vec<String>,
+    /// Whether unpacking completed without error into `extracted_to`.
+    archives_unpacked: bool,
+    /// Set when seeding hit its quota (or non-seeding completion happened) with post-seeding cleanup requested.
+    cleanup_pending: bool,
+    /// Whether the seeding archive files were automatically disposed after seeding/unpacking.
+    archives_cleaned: bool,
 }
 
 impl Entry {
@@ -396,6 +412,11 @@ impl Entry {
             seed_past_target: false,
             move_to: None,
             moving_then: None,
+            extracted_to: None,
+            extracted_paths: Vec::new(),
+            archives_unpacked: false,
+            cleanup_pending: false,
+            archives_cleaned: false,
         }
     }
 
@@ -501,6 +522,8 @@ struct Contents {
     finishing: HashMap<i64, CancelToken>,
     /// The finished torrents whose archives are being unpacked.
     unpacking: HashSet<i64>,
+    /// The finished torrents whose seeding archives are being removed after seeding/unpacking.
+    cleaning: HashMap<i64, CancelToken>,
     /// Why a finished torrent's archive couldn't be unpacked, while the app runs.
     unpack_problems: HashMap<i64, DownloadError>,
     /// Why a torrent's files were checked again when it started (`Torrent::files_changed`), while the app runs.
@@ -671,6 +694,22 @@ impl Torrents {
             .collect();
         for id in unrecorded {
             torrents.spawn_finishing(id);
+        }
+        // One whose seeding archive was queued for post-seeding cleanup before the app closed.
+        let pending_cleanups: Vec<i64> = lock(&torrents.state)
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.state == TorrentState::Finished
+                    && entry.extracted_to.is_some()
+                    && entry.archives_unpacked
+                    && entry.cleanup_pending
+                    && !entry.archives_cleaned
+            })
+            .map(|entry| entry.id)
+            .collect();
+        for id in pending_cleanups {
+            torrents.maybe_spawn_cleanup(id);
         }
         Ok(torrents)
     }
@@ -954,6 +993,9 @@ impl Torrents {
                 if let Some(mover) = state.moving.remove(id) {
                     mover.cancel();
                 }
+                if let Some(cleaning) = state.cleaning.remove(id) {
+                    cleaning.cancel();
+                }
                 let Some(entry) = state.entries.iter().find(|entry| entry.id == *id) else {
                     continue;
                 };
@@ -962,6 +1004,7 @@ impl Torrents {
                     if in_engine {
                         deletions.push(Deletion::InEngine(*id));
                     } else if entry.download_folder.is_some()
+                        && !entry.archives_cleaned
                         && let Ok(job) = self.job_for(entry)
                     {
                         // Moving, or stopped partway: those already in its own folder too.
@@ -1615,6 +1658,8 @@ impl Torrents {
             files_changed,
             move_to: entry.move_to,
             moved,
+            extracted_to: entry.extracted_to,
+            archives_cleaned: entry.archives_cleaned,
             copied: entry.origin == Origin::Copied,
         }
     }

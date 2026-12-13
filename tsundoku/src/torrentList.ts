@@ -172,13 +172,13 @@ function knownGroup(
       return { key: `tracker:${name.toLowerCase()}`, label: name, rank: 0 }
     }
     case "destination": {
-      const folder = torrent.moveTo ?? torrentFolder(torrent)
+      const folder = torrent.extractedTo ?? torrent.moveTo ?? torrentFolder(torrent)
       return folder === null ? null : folderGroup(folder)
     }
     case "rule": {
       if (torrent.folder !== null) return chosenFolderGroup(torrent.folder)
       const { destination } = torrent
-      const startedFor = torrent.moveTo ?? torrent.downloadFolder
+      const startedFor = torrent.extractedTo ?? torrent.moveTo ?? torrent.downloadFolder
       if (!destination || !ruleGroupOf) return null
       if (startedFor !== null && !sameFolder(destination.folder, startedFor)) return unknownRuleGroup(startedFor)
       return ruleGroupOf(destination)

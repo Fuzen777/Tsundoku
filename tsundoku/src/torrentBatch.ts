@@ -34,6 +34,7 @@ export function matchesTorrentSearch(torrent: Torrent, query: string): boolean {
     if (tracker.name) candidates.push(tracker.name)
   }
   for (const folder of [
+    torrent.extractedTo,
     torrent.moveTo,
     torrent.downloadFolder,
     torrent.folder,

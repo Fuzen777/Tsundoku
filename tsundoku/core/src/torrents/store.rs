@@ -18,7 +18,9 @@ use crate::downloads::DownloadError;
 
 /// The columns `load` reads, in `entry_of`'s order.
 const COLUMNS: &str = "id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at, \
-    origin, trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id, start_when_read,     seeding_time, seed_past_target, move_to, moving_then";
+    origin, trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id, start_when_read, \
+    seeding_time, seed_past_target, move_to, moving_then, extracted_to, extracted_paths, archives_unpacked, \
+    cleanup_pending, archives_cleaned";
 
 pub(crate) struct TorrentStore {
     database: Arc<Database>,
@@ -70,7 +72,8 @@ impl TorrentStore {
                     rule = ?8, v1_hash = ?9, v2_hash = ?10, trackers = ?11, download_folder = ?12, done = ?13,
                     downloaded = ?14, uploaded = ?15, queued_at = ?16, finished_at = ?17, history_id = ?18,
                     start_when_read = ?19, seeding_time = ?20, seed_past_target = ?21, move_to = ?22,
-                    moving_then = ?23
+                    moving_then = ?23, extracted_to = ?24, extracted_paths = ?25, archives_unpacked = ?26,
+                    cleanup_pending = ?27, archives_cleaned = ?28
                 WHERE id = ?1",
                 params![
                     entry.id,
@@ -96,6 +99,11 @@ impl TorrentStore {
                     entry.seed_past_target,
                     entry.move_to,
                     entry.moving_then.map(state_name),
+                    entry.extracted_to,
+                    to_json(&entry.extracted_paths),
+                    entry.archives_unpacked,
+                    entry.cleanup_pending,
+                    entry.archives_cleaned,
                 ],
             )
             .map_err(storage_error)?;
@@ -233,6 +241,14 @@ fn entry_of(row: &Row<'_>) -> rusqlite::Result<Entry> {
         seed_past_target: row.get(23)?,
         move_to,
         moving_then,
+        extracted_to: row.get(26)?,
+        extracted_paths: row
+            .get::<_, Option<String>>(27)?
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default(),
+        archives_unpacked: row.get(28)?,
+        cleanup_pending: row.get(29)?,
+        archives_cleaned: row.get(30)?,
     })
 }
 
@@ -242,9 +258,10 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
             "INSERT INTO torrents
                 (id, v1_hash, v2_hash, link, name, state, problem, files, private, folder, rule, added_at, origin,
                 trackers, download_folder, done, downloaded, uploaded, queued_at, finished_at, history_id,
-                start_when_read, seeding_time, seed_past_target, move_to, moving_then)
+                start_when_read, seeding_time, seed_past_target, move_to, moving_then, extracted_to, extracted_paths,
+                archives_unpacked, cleanup_pending, archives_cleaned)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                ?23, ?24, ?25, ?26)
+                ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)
             RETURNING id",
             params![
                 (entry.id != 0).then_some(entry.id),
@@ -273,6 +290,11 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
                 entry.seed_past_target,
                 entry.move_to,
                 entry.moving_then.map(state_name),
+                entry.extracted_to,
+                to_json(&entry.extracted_paths),
+                entry.archives_unpacked,
+                entry.cleanup_pending,
+                entry.archives_cleaned,
             ],
             |row| row.get(0),
         )

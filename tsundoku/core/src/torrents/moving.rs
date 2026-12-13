@@ -205,7 +205,7 @@ impl MoveJob {
 }
 
 /// Moves a file: a rename, tried again while the file is in use, else (another drive) copied and renamed.
-fn move_file(
+pub(super) fn move_file(
     source: &Path,
     target: &Path,
     cancel: &CancelToken,
@@ -311,14 +311,17 @@ fn remove_retrying(path: &Path, cancel: &CancelToken) -> Result<(), MoveError> {
 }
 
 /// Why something tried again and again stopped.
-enum Retried {
+pub(super) enum Retried {
     Cancelled,
     Failed(io::Error),
 }
 
 /// Does `act` until it works, it fails for another reason than the file being in use, `IN_USE_WAIT` is over, or
 /// `cancel` is.
-fn retrying(cancel: &CancelToken, mut act: impl FnMut() -> io::Result<()>) -> Result<(), Retried> {
+pub(super) fn retrying(
+    cancel: &CancelToken,
+    mut act: impl FnMut() -> io::Result<()>,
+) -> Result<(), Retried> {
     let started = Instant::now();
     loop {
         match act() {
@@ -359,7 +362,7 @@ fn failed(path: &Path, error: &io::Error) -> MoveError {
 }
 
 /// Deletes the folders a file moved out of while they're empty, up to `top`, which stays.
-fn remove_empty_folders(file: &Path, top: &Path) {
+pub(super) fn remove_empty_folders(file: &Path, top: &Path) {
     let mut folder = file.parent();
     while let Some(current) = folder {
         if !within(current, top) || path_key(current) == path_key(top) {
@@ -491,7 +494,9 @@ impl Torrents {
     /// started torrent whose folder or rule changed (`relocating`) goes back to where it was instead, its history entry
     /// following its files.
     fn move_files(&self, id: i64, cancel: &CancelToken) {
-        let rule = self.settings.get().torrents.seeding;
+        let torrent_settings = self.settings.get().torrents;
+        let rule = torrent_settings.seeding;
+        let after_seeding = torrent_settings.after_seeding_archives;
         let prepared = {
             let state = lock(&self.state);
             state
@@ -618,6 +623,11 @@ impl Torrents {
                         }
                     } else {
                         entry.state = TorrentState::Finished;
+                        if entry.extracted_to.is_some()
+                            && after_seeding != crate::settings::AfterUnpacking::Keep
+                        {
+                            entry.cleanup_pending = true;
+                        }
                         let _ = self.store.update(entry);
                     }
                     self.forget_unfinished_folder(&state, &job.from);

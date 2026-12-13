@@ -103,6 +103,8 @@ function torrent(fields: Partial<Torrent> = {}): Torrent {
     filesChanged: null,
     moveTo: null,
     moved: null,
+    extractedTo: null,
+    archivesCleaned: false,
     copied: false,
     ...fields,
   }
@@ -557,7 +559,22 @@ describe("what Copy copies", () => {
     expect(
       torrentFolder(torrent({ destination, folder: String.raw`D:\Picked`, downloadFolder: String.raw`D:\Started` })),
     ).toBe(String.raw`D:\Started`)
+    expect(
+      torrentFolder(
+        torrent({
+          destination,
+          folder: String.raw`D:\Picked`,
+          downloadFolder: String.raw`D:\Root`,
+          extractedTo: String.raw`D:\Extracted`,
+        }),
+      ),
+    ).toBe(String.raw`D:\Extracted`)
     expect(torrentFolder(torrent())).toBeNull()
+  })
+
+  it("hides Resume Seeding once the seeding archive was cleaned after seeding", () => {
+    expect(canResumeSeeding(started("finished"))).toBe(true)
+    expect(canResumeSeeding(started("finished", { archivesCleaned: true }))).toBe(false)
   })
 
   it("puts a file's path in the torrent after its folder's, with Windows' backslashes", () => {
@@ -929,6 +946,15 @@ describe("the Torrents view's groups", () => {
     const apart = started("downloading", { id: 5, destination, downloadFolder: String.raw`D:\Unfinished\abc`, moveTo: FOLDER })
     expect(torrentGroup(apart, "rule", ruleGroupOf, false).key).toBe(`rule:${FOLDER}`)
     expect(torrentGroup(apart, "destination", ruleGroupOf, false).key).toBe(String.raw`folder:d:\torrents`)
+    // Pure-archive torrent extracting into destination while seeding in root Download Folder.
+    const split = started("seeding", {
+      id: 6,
+      destination,
+      downloadFolder: String.raw`D:\Downloads`,
+      extractedTo: FOLDER,
+    })
+    expect(torrentGroup(split, "rule", ruleGroupOf, false).key).toBe(`rule:${FOLDER}`)
+    expect(torrentGroup(split, "destination", ruleGroupOf, false).key).toBe(String.raw`folder:d:\torrents`)
     expect(torrentStatusGroup(started("moving", { moveTo: FOLDER })).key).toBe("downloading")
     // Until the rules are read, under where it stands.
     expect(torrentGroup(ready, "rule", null, false).key).toBe("ready")

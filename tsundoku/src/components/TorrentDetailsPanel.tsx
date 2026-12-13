@@ -105,8 +105,26 @@ export function TorrentDetailsPanel({
               }
             >
               <p className="font-mono text-xs break-all text-fg-secondary select-text">{folder}</p>
-              {torrent.moveTo && torrent.state !== "moving" && (
-                <p className="text-xs break-all text-fg-muted">{strings.torrents.movesOnceComplete(torrent.moveTo)}</p>
+              {torrent.extractedTo ? (
+                torrent.archivesCleaned ? (
+                  <p className="text-xs text-fg-muted">{strings.torrents.archiveCleanedAfterSeeding}</p>
+                ) : torrent.moveTo && torrent.state !== "moving" ? (
+                  <p className="text-xs break-all text-fg-muted">
+                    {strings.torrents.archiveMovesOnceComplete(torrent.moveTo)}
+                  </p>
+                ) : (
+                  torrent.downloadFolder &&
+                  torrent.downloadFolder.toLowerCase() !== torrent.extractedTo.toLowerCase() && (
+                    <p className="text-xs break-all text-fg-muted">
+                      {strings.torrents.archiveSeedsFrom(torrent.downloadFolder)}
+                    </p>
+                  )
+                )
+              ) : (
+                torrent.moveTo &&
+                torrent.state !== "moving" && (
+                  <p className="text-xs break-all text-fg-muted">{strings.torrents.movesOnceComplete(torrent.moveTo)}</p>
+                )
               )}
               {moveError && <StatusMessage tone="danger" {...moveError} />}
             </Section>

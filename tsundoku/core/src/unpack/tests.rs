@@ -145,6 +145,7 @@ fn run_with(
             set,
             passwords: &passwords,
             place: UnpackPlace::Smart,
+            target_folder: None,
             work_folder: &work_folder,
             disks,
             cancel,
@@ -321,6 +322,7 @@ fn run_placed(set: &ArchiveSet, folder: &Path, place: UnpackPlace) -> Unpacked {
             set,
             passwords: &[],
             place,
+            target_folder: None,
             work_folder: &folder.join(".tsundoku-1").join("unpacking"),
             disks: &ROOMY,
             cancel: &CancelToken::new(),
@@ -726,6 +728,7 @@ fn progress_counts_up_to_the_whole_size() {
             set: &set,
             passwords: &[],
             place: UnpackPlace::Smart,
+            target_folder: None,
             work_folder: &folder.path().join("work"),
             disks: &ROOMY,
             cancel: &CancelToken::new(),
@@ -757,6 +760,60 @@ fn an_archive_is_unpacked_by_one_download_at_a_time() {
     assert!(claim(&set).is_none());
     drop(held);
     assert!(claim(&set).is_some());
+}
+
+#[test]
+fn detects_pure_archive_path_sets() {
+    assert!(paths_are_pure_archives(&["Album.zip"]));
+    assert!(paths_are_pure_archives(&["Album.7z"]));
+    assert!(paths_are_pure_archives(&["Album.rar"]));
+    assert!(paths_are_pure_archives(&[
+        "Album/Album.part1.rar",
+        "Album/Album.part2.rar",
+    ]));
+    assert!(paths_are_pure_archives(&[
+        "Album.rar",
+        "Album.r00",
+        "Album.r01"
+    ]));
+    assert!(paths_are_pure_archives(&["Album.7z.001", "Album.7z.002"]));
+    assert!(paths_are_pure_archives(&["Disc1/A.zip", "Disc2/B.7z",]));
+
+    assert!(!paths_are_pure_archives(&[]));
+    assert!(!paths_are_pure_archives(&["Album.zip", "readme.txt"]));
+    assert!(!paths_are_pure_archives(&["Movie.mkv"]));
+    assert!(!paths_are_pure_archives(&["Album.zip", "Album.z01"]));
+    assert!(!paths_are_pure_archives(&[
+        "Album.part1.rar",
+        "Album.part3.rar",
+    ]));
+    assert!(!paths_are_pure_archives(&["Album.7z.002"]));
+}
+
+#[test]
+fn unpacks_into_separate_target_folder_leaving_archive_untouched() {
+    let source = TempDir::new().unwrap();
+    let target = TempDir::new().unwrap();
+    let zip = source.path().join("Album.zip");
+    make_zip(&zip, &[("one.txt", b"one"), ("two.txt", b"two")], None);
+    let set = the_set(std::slice::from_ref(&zip));
+    let work = target.path().join(".tsundoku-1").join("unpacking");
+    let unpacked = unpack(
+        &Request {
+            set: &set,
+            passwords: &[],
+            place: UnpackPlace::Smart,
+            target_folder: Some(target.path()),
+            work_folder: &work,
+            disks: &ROOMY,
+            cancel: &CancelToken::new(),
+        },
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(unpacked.placed, target.path().join("Album"));
+    assert_eq!(tree(source.path()), ["Album.zip"]);
+    assert_eq!(tree(target.path()), ["Album/one.txt", "Album/two.txt"]);
 }
 
 /// Unpacks every archive in the folder `UNPACK_LIVE` names beside it, trying the passwords in `UNPACK_PASSWORDS` (one
@@ -792,6 +849,7 @@ fn unpack_live() {
                 set: &set,
                 passwords: &passwords,
                 place: UnpackPlace::Smart,
+                target_folder: None,
                 work_folder: &work,
                 disks: &crate::room::SystemDisks,
                 cancel: &CancelToken::new(),

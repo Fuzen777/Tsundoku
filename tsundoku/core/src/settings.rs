@@ -119,6 +119,14 @@ pub struct TorrentSettings {
     pub unfinished: TorrentUnfinishedSettings,
     /// When a downloading torrent turns amber or red (`torrents::TorrentHealth`).
     pub health: TorrentHealthSettings,
+    /// What happens to a pure-archive torrent's archive files once seeding reaches its limit (or right after
+    /// unpacking when seeding is off). Defaults to `AfterUnpacking::Keep`.
+    #[serde(default = "default_after_seeding_archives")]
+    pub after_seeding_archives: AfterUnpacking,
+}
+
+fn default_after_seeding_archives() -> AfterUnpacking {
+    AfterUnpacking::Keep
 }
 
 /// Settings → Torrents → Unfinished Torrents: a torrent downloads into a folder apart and its files move into its own
@@ -236,6 +244,7 @@ impl Default for TorrentSettings {
             handlers: TorrentHandlers::default(),
             unfinished: TorrentUnfinishedSettings::default(),
             health: TorrentHealthSettings::default(),
+            after_seeding_archives: default_after_seeding_archives(),
         }
     }
 }
@@ -289,6 +298,7 @@ impl TorrentSettings {
             handlers: self.handlers,
             unfinished: self.unfinished.clone(),
             health: self.health,
+            after_seeding_archives: self.after_seeding_archives,
             default_unfinished_folder: String::new(),
         }
     }
@@ -373,6 +383,7 @@ impl TorrentSettings {
             folder: unfinished.map(str::to_owned),
         };
         self.health = options.health;
+        self.after_seeding_archives = options.after_seeding_archives;
         Ok(())
     }
 }
@@ -408,6 +419,10 @@ pub struct TorrentOptions {
     pub unfinished: TorrentUnfinishedSettings,
     /// When a downloading torrent turns amber or red.
     pub health: TorrentHealthSettings,
+    /// What happens to a pure-archive torrent's archive files once seeding reaches its limit (or right after
+    /// unpacking when seeding is off).
+    #[serde(default = "default_after_seeding_archives")]
+    pub after_seeding_archives: AfterUnpacking,
     /// Read: the folder apart a torrent bound for the download folder's drive downloads into while no folder is
     /// picked. Ignored when saved.
     #[serde(default)]

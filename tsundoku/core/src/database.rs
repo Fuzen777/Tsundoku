@@ -360,6 +360,12 @@ const MIGRATIONS: &[&str] = &[
     // 42: manual picker tick override on watched_items (`watched::WatchedItem::picked`, TSUN-030): NULL follows the
     // source/Settings default (or unticked for locked/skipped), 1 = Selected, 0 = Discarded.
     "ALTER TABLE watched_items ADD COLUMN picked INTEGER;",
+    // 43: pure-archive split seeding/extraction and post-seeding cleanup state (TSUN-044).
+    "ALTER TABLE torrents ADD COLUMN extracted_to TEXT;
+     ALTER TABLE torrents ADD COLUMN extracted_paths TEXT NOT NULL DEFAULT '[]';
+     ALTER TABLE torrents ADD COLUMN archives_unpacked INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE torrents ADD COLUMN cleanup_pending INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE torrents ADD COLUMN archives_cleaned INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub struct Database {

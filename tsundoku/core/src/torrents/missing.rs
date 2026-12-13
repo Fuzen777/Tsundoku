@@ -230,9 +230,12 @@ impl Torrents {
                             | TorrentState::Stopped
                             | TorrentState::Waiting
                     ) && entry.download_folder.is_some()
+                        && !entry.archives_cleaned
+                        && !entry.cleanup_pending
                         && !state.restarting.contains(&entry.id)
                         && !state.moving.contains_key(&entry.id)
                         && !state.finishing.contains_key(&entry.id)
+                        && !state.cleaning.contains_key(&entry.id)
                 })
                 .map(|entry| entry.id)
                 .collect();
@@ -274,8 +277,11 @@ impl Torrents {
             // Unless it changed meanwhile (started, restarted, moved, removed).
             let unchanged = !state.restarting.contains(&torrent.id)
                 && !state.moving.contains_key(&torrent.id)
+                && !state.cleaning.contains_key(&torrent.id)
                 && state.entries.iter().any(|entry| {
                     entry.id == torrent.id
+                        && !entry.archives_cleaned
+                        && !entry.cleanup_pending
                         && entry.state == torrent.state
                         && entry.done == torrent.done
                         && entry.download_folder.as_deref() == Some(torrent.folder.as_str())

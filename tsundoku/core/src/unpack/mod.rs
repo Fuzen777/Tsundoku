@@ -22,7 +22,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use self::sets::{ArchiveSet, Completeness, Format, sets_among};
+pub use self::sets::{ArchiveSet, Completeness, Format, paths_are_pure_archives, sets_among};
 use crate::cancel::CancelToken;
 use crate::room::{self, DiskSpace};
 use crate::settings::{AfterUnpacking, UnpackPlace};
@@ -114,6 +114,9 @@ pub struct Request<'a> {
     pub passwords: &'a [String],
     /// Where what it holds goes beside it.
     pub place: UnpackPlace,
+    /// Optional destination folder when unpacking into a different folder than the archive's own folder (e.g.
+    /// pure-archive torrents whose archives stay in the Download Folder to seed).
+    pub target_folder: Option<&'a Path>,
     /// Where it's unpacked before being put beside the archive: a folder made and removed here, on the archive's
     /// drive, so putting it beside the archive is a move.
     pub work_folder: &'a Path,
@@ -220,7 +223,11 @@ fn attempt(
         Format::SevenZip => sevenz::list(&leading, password)?,
         Format::Rar => rar::list(first, password)?,
     };
-    if let Some(space) = request.disks.free(set.folder())
+    let target = request.target_folder.unwrap_or_else(|| set.folder());
+    if request.target_folder.is_some() {
+        fs::create_dir_all(target).map_err(|error| Failure::write(target, &error))?;
+    }
+    if let Some(space) = request.disks.free(target)
         && let Some(shortfall) = room::shortfall(&space, listing.bytes, 0)
     {
         return Err(Failure::NoRoom(shortfall));
@@ -238,8 +245,7 @@ fn attempt(
         Format::Rar => rar::unpack(first, password, &mut output),
     };
     let left_out = std::mem::take(&mut output.left_out);
-    let placed =
-        unpacked.and_then(|()| files::put_beside(work, set.folder(), &set.stem, request.place));
+    let placed = unpacked.and_then(|()| files::put_beside(work, target, &set.stem, request.place));
     let _ = fs::remove_dir_all(work);
     let (placed, files) = placed?;
     Ok(Unpacked {

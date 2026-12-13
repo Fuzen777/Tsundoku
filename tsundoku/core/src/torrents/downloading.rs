@@ -36,8 +36,8 @@ use crate::downloads::{DownloadError, Hold};
 use crate::passwords::Password;
 use crate::room;
 use crate::settings::{
-    InvalidTorrentSetting, NO_LIMIT, SeedingSettings, TorrentHealthSettings, TorrentOptions,
-    TorrentSettings,
+    AfterUnpacking, InvalidTorrentSetting, NO_LIMIT, SeedingSettings, TorrentHealthSettings,
+    TorrentOptions, TorrentSettings,
 };
 use crate::sync::lock;
 
@@ -475,20 +475,29 @@ impl Torrents {
             if !entry.files.iter().flatten().any(|file| file.picked) {
                 return Err(DownloadError::NothingPicked);
             }
-            let (download_folder, move_to) = self.placed(entry)?;
+            let (download_folder, move_to, extracted_to) = self.placed(entry)?;
             debug_log::write(
                 Area::Torrents,
                 format_args!(
-                    "#{id} {} started, into {download_folder}{}",
+                    "#{id} {} started, into {download_folder}{}{}",
                     shown_name(entry),
                     match &move_to {
                         Some(folder) => format!(", to move into {folder} once complete"),
+                        None => String::new(),
+                    },
+                    match &extracted_to {
+                        Some(folder) => format!(", extracting contents into {folder}"),
                         None => String::new(),
                     }
                 ),
             );
             entry.download_folder = Some(download_folder);
             entry.move_to = move_to;
+            entry.extracted_to = extracted_to;
+            entry.extracted_paths.clear();
+            entry.archives_unpacked = false;
+            entry.cleanup_pending = false;
+            entry.archives_cleaned = false;
             entry.start_when_read = false;
             entry.state = TorrentState::Waiting;
             entry.queued_at = Some(milliseconds_since_epoch());
@@ -502,12 +511,29 @@ impl Torrents {
         Ok(())
     }
 
-    /// Where a torrent starting now downloads: the folder picked for it, else the one the rules give it now, or a
-    /// folder apart until complete as Settings → Torrents says (`moving`), with the folder it moves into then.
-    fn placed(&self, entry: &Entry) -> Result<(String, Option<String>), DownloadError> {
-        let folder = self.wanted_folder(entry)?;
+    /// Where a torrent starting now downloads: `(download_folder, move_to, extracted_to)`. Pure-archive torrents with
+    /// auto-extract enabled download (via Unfinished Torrents if enabled) into the root Download Folder and seed from
+    /// there, while extracting only their contents into their rule/chosen destination (`extracted_to`). All other
+    /// torrents place directly into their destination (`extracted_to = None`).
+    fn placed(
+        &self,
+        entry: &Entry,
+    ) -> Result<(String, Option<String>, Option<String>), DownloadError> {
+        let wanted = self.wanted_folder(entry)?;
+        if self.is_pure_archive_unpacking(entry) {
+            let root = self
+                .settings
+                .get()
+                .downloads
+                .resolved_folder()
+                .display()
+                .to_string();
+            let (download_folder, move_to) = self.unfinished_for(entry.id, &root);
+            return Ok((download_folder, move_to, Some(wanted)));
+        }
         // Into a folder apart until complete, as Settings → Torrents says, then moved into its own.
-        Ok(self.unfinished_for(entry.id, &folder))
+        let (download_folder, move_to) = self.unfinished_for(entry.id, &wanted);
+        Ok((download_folder, move_to, None))
     }
 
     /// A torrent's own folder: the one picked for it, else the one the rules give it now.
@@ -548,17 +574,21 @@ impl Torrents {
             {
                 return Err(DownloadError::WrongState);
             }
-            let (download_folder, move_to) = self.placed(entry)?;
-            // Its files stop moving, and its archives unpacking: they're about to go.
+            let (download_folder, move_to, extracted_to) = self.placed(entry)?;
+            let archives_cleaned = entry.archives_cleaned;
+            // Its files stop moving, cleaning up, and unpacking: they're about to go.
             if let Some(mover) = state.moving.remove(&id) {
                 mover.cancel();
+            }
+            if let Some(cleaning) = state.cleaning.remove(&id) {
+                cleaning.cancel();
             }
             if let Some(finishing) = state.finishing.get(&id) {
                 finishing.cancel();
             }
             if state.in_engine.remove(&id) {
                 deletions.push(Deletion::InEngine(id));
-            } else if let Ok(job) = self.job_for(&state.entries[index]) {
+            } else if !archives_cleaned && let Ok(job) = self.job_for(&state.entries[index]) {
                 // Moving, or stopped partway through a move: those already in its own folder too. Before it moves,
                 // nothing of it is there.
                 let entry = &state.entries[index];
@@ -597,6 +627,11 @@ impl Torrents {
             );
             entry.download_folder = Some(download_folder);
             entry.move_to = move_to;
+            entry.extracted_to = extracted_to;
+            entry.extracted_paths.clear();
+            entry.archives_unpacked = false;
+            entry.cleanup_pending = false;
+            entry.archives_cleaned = false;
             entry.moving_then = None;
             entry.state = TorrentState::Waiting;
             entry.queued_at = Some(milliseconds_since_epoch());
@@ -1107,6 +1142,9 @@ impl Torrents {
             for mover in state.moving.values() {
                 mover.cancel();
             }
+            for cleaning in state.cleaning.values() {
+                cleaning.cancel();
+            }
             let Contents { entries, live, .. } = &mut *state;
             let now = Instant::now();
             for entry in entries
@@ -1177,9 +1215,16 @@ impl Torrents {
         } else {
             TorrentHealthSettings::default()
         };
+        let after_seeding = if busy {
+            self.settings.get().torrents.after_seeding_archives
+        } else {
+            AfterUnpacking::Keep
+        };
         let mut changed = false;
         // Complete: recorded in the history at once.
         let mut finished = Vec::new();
+        // Finished seeding with an extracted pure archive pending post-seeding cleanup.
+        let mut cleanups = Vec::new();
         // Leaving the engine once their resume data is kept: done seeding, not seeding at all, or moving.
         let mut leaving = Vec::new();
         // Complete in the folder apart: their files move into their own once they've left the engine.
@@ -1243,6 +1288,13 @@ impl Torrents {
                         seeding::Seeds::Done => {
                             entry.state = TorrentState::Finished;
                             entry.seed_past_target = false;
+                            if entry.extracted_to.is_some()
+                                && after_seeding != AfterUnpacking::Keep
+                                && !entry.archives_cleaned
+                            {
+                                entry.cleanup_pending = true;
+                                cleanups.push(entry.id);
+                            }
                             leaving.push(entry.id);
                         }
                         seeding::Seeds::FilesMissing(error) => {
@@ -1300,6 +1352,11 @@ impl Torrents {
                             let rule = seeding_rule.clone().unwrap_or_default();
                             if !self.seeds_once_complete(entry, &rule) {
                                 entry.state = TorrentState::Finished;
+                                if entry.extracted_to.is_some()
+                                    && after_seeding != AfterUnpacking::Keep
+                                {
+                                    entry.cleanup_pending = true;
+                                }
                                 leaving.push(entry.id);
                             } else if seeding_paused {
                                 // A seed, out of the engine like the others until seeding is resumed.
@@ -1426,6 +1483,10 @@ impl Torrents {
         // Out of the engine, which lets go of its files: they move into its folder.
         for id in moves {
             self.spawn_move(id);
+        }
+        // Seeds whose quota was reached: their raw archives are disposed once the engine let go.
+        for id in cleanups {
+            self.maybe_spawn_cleanup(id);
         }
         if changed || due {
             // A torrent that finished or failed frees its turn.
@@ -1871,12 +1932,13 @@ impl std::fmt::Display for SettingsLine<'_> {
             |limit: Option<u64>| limit.map_or("none".to_owned(), |limit| format!("{limit} B/s"));
         write!(
             formatter,
-            "seeding {:?}, ratio {}, {} minutes, download limit {}, upload limit {}, {}, {} peers per \
+            "seeding {:?}, ratio {}, {} minutes, after seeding archives {:?}, download limit {}, upload limit {}, {}, {} peers per \
              torrent, port {}, port forwarding {}, DHT {}, local discovery {}, encryption {}, proxy {}, files from a \
              folder {}, unfinished torrents {}",
             saved.seeding.until,
             f64::from(saved.seeding.ratio_hundredths) / 100.0,
             saved.seeding.minutes,
+            saved.after_seeding_archives,
             shown_limit(saved.download_limit),
             shown_limit(saved.upload_limit),
             if saved.downloads_at_once == NO_LIMIT {

@@ -2,7 +2,7 @@
 //! folder as its first, named after it ("Album.part1.rar", "Album.part2.rar"; "Album.rar", "Album.r00"; "Album.7z.001",
 //! "Album.7z.002"), and may come from several downloads.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -204,6 +204,46 @@ pub fn sets_among(files: &[PathBuf]) -> Vec<ArchiveSet> {
         });
     }
     sets
+}
+
+/// Whether every picked path in a torrent belongs to one or more supported, complete archive sets (`.zip`, `.7z`,
+/// `.rar`, including multi-part sets; never spanned `.z01` zips or incomplete/missing gaps), without touching disk.
+pub fn paths_are_pure_archives(paths: &[&str]) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    type GroupKey = (String, Format, String, Naming);
+    let mut groups: HashMap<GroupKey, Vec<u32>> = HashMap::new();
+    for raw in paths {
+        let normalized = raw.trim().replace('\\', "/");
+        let Some((folder, name)) = normalized
+            .rsplit_once('/')
+            .map(|(dir, file)| (dir.to_ascii_lowercase(), file))
+            .or_else(|| Some((String::new(), normalized.as_str())))
+            .filter(|(_, file)| !file.is_empty())
+        else {
+            return false;
+        };
+        let Some(part) = part_of(name) else {
+            return false;
+        };
+        if part.naming == Naming::ZipSpanned {
+            return false;
+        }
+        groups
+            .entry((folder, part.format, part.stem.to_lowercase(), part.naming))
+            .or_default()
+            .push(part.number);
+    }
+    !groups.is_empty()
+        && groups.into_values().all(|mut numbers| {
+            numbers.sort_unstable();
+            numbers.dedup();
+            numbers
+                .iter()
+                .enumerate()
+                .all(|(index, number)| usize::try_from(*number).ok() == Some(index + 1))
+        })
 }
 
 /// Windows doesn't tell names apart by case.

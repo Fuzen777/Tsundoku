@@ -618,7 +618,10 @@ function TorrentRow({
     if (confirmed) await restartTorrent(torrent.id)
   }
   const locateFiles = async () => {
-    const folder = await pickFolder(strings.torrents.locateFilesTitle, torrentFolder(torrent) ?? undefined)
+    const folder = await pickFolder(
+      strings.torrents.locateFilesTitle,
+      torrent.downloadFolder ?? torrentFolder(torrent) ?? undefined,
+    )
     if (folder) await locateTorrentFiles(torrent.id, folder)
   }
   const moves = useTorrentMoves(torrent, act)

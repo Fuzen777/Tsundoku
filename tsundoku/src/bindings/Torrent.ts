@@ -121,6 +121,16 @@ moveTo: string | null,
  */
 moved: number | null, 
 /**
+ * For a pure-archive torrent whose archives stay in the root Download Folder to seed: where its extracted contents
+ * go or live. `None` for non-extracting or mixed torrents.
+ */
+extractedTo: string | null, 
+/**
+ * Whether the seeding archive file(s) were automatically removed after seeding reached its limit (or right after
+ * unpacking when seeding is off).
+ */
+archivesCleaned: boolean, 
+/**
  * A magnet link copied in another app and caught by the clipboard watcher.
  */
 copied: boolean, };

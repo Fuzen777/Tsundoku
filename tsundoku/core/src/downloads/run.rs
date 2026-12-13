@@ -595,6 +595,8 @@ mod tests {
             files_changed: None,
             move_to: None,
             moved: None,
+            extracted_to: None,
+            archives_cleaned: false,
             copied: false,
         }
     }

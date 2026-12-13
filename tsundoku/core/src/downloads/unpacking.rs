@@ -237,6 +237,7 @@ fn unpack_one(
             set,
             passwords: &settings.passwords,
             place: settings.place,
+            target_folder: None,
             work_folder,
             disks,
             cancel,

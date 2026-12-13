@@ -274,7 +274,11 @@ impl Torrents {
                 .position(|entry| entry.id == id)
                 .ok_or(DownloadError::NotFound)?;
             let entry = &mut state.entries[index];
-            if entry.state != from || entry.download_folder.is_none() {
+            if entry.state != from
+                || entry.download_folder.is_none()
+                || entry.archives_cleaned
+                || entry.cleanup_pending
+            {
                 return Err(DownloadError::WrongState);
             }
             entry.problem = None;

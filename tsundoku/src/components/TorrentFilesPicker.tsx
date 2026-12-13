@@ -185,7 +185,7 @@ function PickedFiles({ torrent, view, size, controls, onClose }: FilesProps & { 
 function StartedFiles({ torrent, files, view, size, controls }: FilesProps & { files: readonly TorrentFileProgress[] }) {
   const listed = useListedFiles(files)
   const picked = useMemo(() => new Set(files.flatMap((file, index) => (file.picked ? [index] : []))), [files])
-  const folder = torrentFolder(torrent)
+  const folder = torrent.downloadFolder ?? torrentFolder(torrent)
   const copy = useCopy()
   const menu = useContextMenu()
   const [menuPath, setMenuPath] = useState<string | null>(null)

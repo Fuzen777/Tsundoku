@@ -327,6 +327,10 @@ export const strings = {
     moveTitle: "Move This Torrent's Files To",
     /** While it downloads apart (Settings → Torrents → Unfinished Torrents), where its files go once complete. */
     movesOnceComplete: (folder: string) => `Moves to ${folder} once complete`,
+    /** Pure-archive torrent whose extracted files go to its destination while the archive seeds from the Download Folder. */
+    archiveSeedsFrom: (folder: string) => `Archive seeds from ${folder}`,
+    archiveMovesOnceComplete: (folder: string) => `Archive moves to ${folder} once complete to seed`,
+    archiveCleanedAfterSeeding: "Archive removed after seeding.",
     /** Copy: a torrent's Copy submenu in its right-click menu, and the Copy button on its row and in the details panel,
      * which opens the same list; a file's, a tracker's and a peer's right-click menus in the details panel. Each with
      * what the toast says once copied, or once copying failed (copyLink.ts). */
@@ -2540,6 +2544,9 @@ export const strings = {
     seedRatio: "Ratio",
     seedHours: "Hours",
     seedingHint: "The ratio is what a torrent uploaded over the size of its files. A change applies to the torrents seeding now.",
+    afterSeedingArchives: "After Seeding Extracted Archives",
+    afterSeedingArchivesHint:
+      "What happens to a pure-archive torrent's archive files once seeding reaches its limit (or right after unpacking if seeding is off). Stopping seeding by hand, or an archive that couldn't be unpacked, always keeps them.",
     speedLimits: "Speed Limits",
     downloadLimit: "Download Speed Limit",
     uploadLimit: "Upload Speed Limit",

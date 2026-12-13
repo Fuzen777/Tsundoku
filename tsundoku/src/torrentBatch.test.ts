@@ -34,6 +34,7 @@ describe("matchesTorrentSearch", () => {
     expect(matchesTorrentSearch(magnetReading, "dd8255ec")).toBe(true)
     const sintel = byId(9)
     expect(matchesTorrentSearch(sintel, "Torrent")).toBe(true)
+    expect(matchesTorrentSearch({ ...sintel, extractedTo: "D:\\ExtractedArchive" }, "ExtractedArchive")).toBe(true)
   })
 })
 

@@ -1,5 +1,6 @@
 import { useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react"
 import { openDefaultApps, pickFolder } from "../../api"
+import type { AfterUnpacking } from "../../bindings/AfterUnpacking"
 import type { SeedUntil } from "../../bindings/SeedUntil"
 import type { TorrentOptions } from "../../bindings/TorrentOptions"
 import { AtOnceSelect } from "../../components/AtOnceSelect"
@@ -8,6 +9,7 @@ import { Card } from "../../components/Card"
 import { ChoiceOption } from "../../components/ChoiceOption"
 import { Checkbox, Field, SelectInput, TextInput } from "../../components/Field"
 import { Section } from "../../components/Section"
+import { SegmentedControl } from "../../components/SegmentedControl"
 import { SpeedLimitField } from "../../components/SpeedLimitInput"
 import { StatusMessage } from "../../components/StatusMessage"
 import { useFieldDraft } from "../../fieldDraft"
@@ -44,6 +46,11 @@ const text = strings.settings
 
 /** The seeding choices, in the order shown. */
 const SEED_UNTIL: readonly SeedUntil[] = ["ratioOrTime", "stopped", "notAtAll"]
+
+/** What happens to a pure-archive torrent's archive files once seeding finishes or unpack completes without seeding. */
+const AFTER_SEEDING_CHOICES: readonly { value: AfterUnpacking; label: string }[] = (
+  ["keep", "recycleBin", "delete"] as const
+).map((after) => ({ value: after, label: text.afterUnpackingChoices[after] }))
 
 /** Which of the fields says it was typed wrong. */
 type WrongField = "ratio" | "hours" | "port" | "peers"
@@ -128,6 +135,17 @@ export function TorrentsSection() {
             </div>
           ))}
           <p className="mt-0.5 text-xs text-fg-muted">{text.seedingHint}</p>
+          <div className="pt-2">
+            <Field label={text.afterSeedingArchives} hint={text.afterSeedingArchivesHint}>
+              <SegmentedControl
+                label={text.afterSeedingArchives}
+                options={AFTER_SEEDING_CHOICES}
+                value={options?.afterSeedingArchives ?? "keep"}
+                disabled={!options}
+                onChange={(afterSeedingArchives) => void save({ afterSeedingArchives })}
+              />
+            </Field>
+          </div>
         </fieldset>
         <Group title={text.speedLimits}>
           <div className="flex flex-wrap items-start gap-x-8 gap-y-4">

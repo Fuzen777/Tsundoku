@@ -83,9 +83,9 @@ export function filesChangedNotice(torrent: Torrent): string | null {
   return torrent.filesChanged
 }
 
-/** Whether Resume Seeding applies: a finished torrent, whose files are in its folder. */
+/** Whether Resume Seeding applies: a finished torrent whose archive/files are still on disk. */
 export function canResumeSeeding(torrent: Torrent): boolean {
-  return torrent.state === "finished" && hasStarted(torrent)
+  return torrent.state === "finished" && hasStarted(torrent) && !torrent.archivesCleaned
 }
 
 /** Whether Stop applies: a torrent running, or waiting in line. */
@@ -574,10 +574,10 @@ export function trackerName(trackers: readonly TorrentTracker[], url: string): s
   return trackers.find((tracker) => tracker.url === url)?.name ?? url
 }
 
-/** The folder a torrent downloads into, as the details panel shows it: the one it started in, else the one picked for
- * it, else the rules'. */
+/** The folder a torrent's content ends up in, as the details panel shows it: extracted destination for split pure-archive
+ * torrents, else the one it started in, else the one picked for it, else the rules'. */
 export function torrentFolder(torrent: Torrent): string | null {
-  return torrent.downloadFolder ?? torrent.folder ?? torrent.destination?.folder ?? null
+  return torrent.extractedTo ?? torrent.downloadFolder ?? torrent.folder ?? torrent.destination?.folder ?? null
 }
 
 /** A torrent's file's full path: its folder's, then its path in the torrent ("/" between its parts). */

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.133 · 2026-12-13
+
+### Added
+
+- **Separate Seeding Archives and Post-Seeding Cleanup (TSUN-044)**: pure-archive torrents with auto-extract enabled (every picked file belonging to complete `.zip`/`.7z`/`.rar` sets) now keep their raw archive files in Tsundoku's root Download Folder to seed (moving there from **Unfinished Torrents** if enabled) while extracting only their contents into the torrent's rule or chosen destination folder (or beside them when that folder equals the root Download Folder), with History recording the extracted paths while keeping `share_paths` for **Already Downloaded** checks and live relocation moving only the extracted files while keeping seeding uninterrupted. Added **Settings → Torrents → After Seeding Extracted Archives** (`Keep` default / `Recycle Bin` / `Delete`) to automatically clean up the seeding archive once seeding hits its limit or right after unpacking when seeding is off, while keeping archives intact on manual **Stop Seeding** and failed/cancelled unpacks, preventing false **Files Missing** flags, hiding **Resume Seeding** after cleanup, and showing seeding/cleanup folder details in `TorrentDetailsPanel`. Non-extracting and mixed torrents continue moving intact as before.
+
 ## 0.2.132 · 2026-12-13
 
 ### Added
