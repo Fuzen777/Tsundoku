@@ -116,6 +116,8 @@ interface VirtualRowsOptions {
 export interface VirtualRows extends RowRange {
   /** Where each row starts, from the list's top, measured or estimated: where a row not drawn would be. */
   layout: RowLayout
+  /** Current `scrollTop` of `scroller` inside `useVirtualRows`. */
+  scrollTop: number
   /** The ref of each row drawn, which also needs its key in `data-row-key`: it measures the row whenever its size
    * changes. The space between rows belongs inside it, as padding, so it's measured too. */
   measure: (element: HTMLElement | null) => (() => void) | undefined
@@ -198,14 +200,14 @@ export function useVirtualRows({
     },
     [enabled, rowObserver],
   )
-  return { ...range, layout, measure }
+  return { ...range, layout, scrollTop: view.top, measure }
 }
 
 /**
  * Tracks a conditionally mounted virtual list's top offset inside `scroller` and its width, re-measuring whenever the
- * header above it or the list itself resizes.
+ * header above it, the list itself, or `measureKey` changes.
  */
-export function useListBox(scroller: RefObject<HTMLElement | null>, enabled = true) {
+export function useListBox(scroller: RefObject<HTMLElement | null>, enabled = true, measureKey?: string | number) {
   const [headEl, setHeadEl] = useState<HTMLElement | null>(null)
   const [listEl, setListEl] = useState<HTMLElement | null>(null)
   const [listBox, setListBox] = useState({ top: 0, width: 0 })
@@ -224,7 +226,7 @@ export function useListBox(scroller: RefObject<HTMLElement | null>, enabled = tr
     if (headEl) observer.observe(headEl)
     observer.observe(listEl)
     return () => observer.disconnect()
-  }, [scroller, headEl, listEl, enabled])
+  }, [scroller, headEl, listEl, enabled, measureKey])
 
   const bindHead = useCallback((node: HTMLElement | null) => {
     setHeadEl((current) => (current === node ? current : node))

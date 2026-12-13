@@ -13,6 +13,8 @@ export const DEFAULT_VIRTUALIZE_ABOVE = 300
 export const LINES_PER_BLOCK = 4
 export const TILES_PADDING = 8
 export const DEFAULT_OVERSCAN = 600
+export const STICKY_HEADING_HEIGHT = 32
+export const STICKY_NESTED_HEADING_HEIGHT = 28
 
 export interface VirtualGroupSection<Item> {
   groups: readonly ItemGroup<Item>[]
@@ -182,16 +184,111 @@ export function flattenGroupedSections<Item>({
   return entries
 }
 
+/** A flattened heading entry in `entries`. */
+export type HeadingEntry<Item> = Extract<VirtualGroupEntry<Item>, { kind: "heading" }>
+
+/** Pinned top-level and optional nested heading above a virtualized grouped list, with push offsets as the next
+ * heading slides underneath. */
+export interface ActiveStickyHeadings<Item> {
+  top: HeadingEntry<Item> | null
+  topPush: number
+  nested: HeadingEntry<Item> | null
+  nestedPush: number
+}
+
+/** Top padding in px applied above a virtualized heading entry (`pt-2` top-level, `pt-1` nested, `0` at index 0). */
+export function virtualHeadingTopPadding(nested: boolean, index: number): number {
+  if (index === 0) return 0
+  return nested ? 4 : 8
+}
+
+/** Determines which top-level and optional nested group headings are pinned at `scrollTop`, plus push-up offsets. */
+export function activeStickyHeadings<Item>(
+  entries: readonly VirtualGroupEntry<Item>[],
+  starts: readonly number[],
+  total: number,
+  listTop: number,
+  scrollTop: number,
+  stickyTop: number,
+  topHeight = STICKY_HEADING_HEIGHT,
+  nestedHeight = STICKY_NESTED_HEADING_HEIGHT,
+): ActiveStickyHeadings<Item> {
+  const none: ActiveStickyHeadings<Item> = { top: null, topPush: 0, nested: null, nestedPush: 0 }
+  const probeTop = scrollTop - listTop + stickyTop
+  if (entries.length === 0 || starts.length !== entries.length || probeTop <= 0) return none
+
+  let topIndex = -1
+  let nextTopIndex = -1
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]
+    if (entry.kind !== "heading" || entry.nested) continue
+    const visualTop = starts[i] + virtualHeadingTopPadding(false, i)
+    if (visualTop < probeTop) {
+      topIndex = i
+    } else {
+      nextTopIndex = i
+      break
+    }
+  }
+  const endIndex = nextTopIndex === -1 ? entries.length : nextTopIndex
+  if (topIndex === -1 || topIndex + 1 >= endIndex) return none
+
+  const nextTopVisual = nextTopIndex === -1 ? total : starts[nextTopIndex] + virtualHeadingTopPadding(false, nextTopIndex)
+  const nextTopDist = nextTopVisual - probeTop
+  if (nextTopDist <= 0) return none
+  const topPush = nextTopDist < topHeight ? nextTopDist - topHeight : 0
+
+  const probeNested = probeTop + topHeight
+  let nestedIndex = -1
+  let nextNestedIndex = -1
+  for (let j = topIndex + 1; j < endIndex; j += 1) {
+    const entry = entries[j]
+    if (entry.kind !== "heading" || !entry.nested) continue
+    const visualTop = starts[j] + virtualHeadingTopPadding(true, j)
+    if (visualTop < probeNested) {
+      nestedIndex = j
+    } else {
+      nextNestedIndex = j
+      break
+    }
+  }
+  const nestedLimit = nextNestedIndex === -1 ? endIndex : nextNestedIndex
+  let nested: HeadingEntry<Item> | null = null
+  let nestedPush = 0
+  if (nestedIndex !== -1 && nestedIndex + 1 < nestedLimit) {
+    const nestedEndVisual =
+      nextNestedIndex === -1 ? nextTopVisual : starts[nextNestedIndex] + virtualHeadingTopPadding(true, nextNestedIndex)
+    const nestedEndDist = nestedEndVisual - probeNested
+    if (nestedEndDist > 0) {
+      nested = entries[nestedIndex] as HeadingEntry<Item>
+      nestedPush = nestedEndDist < nestedHeight ? nestedEndDist - nestedHeight : 0
+    }
+  }
+
+  return {
+    top: entries[topIndex] as HeadingEntry<Item>,
+    topPush,
+    nested,
+    nestedPush,
+  }
+}
+
 /** Returns the pixel y-position of a heading chapter inside `scroller` (or null when absent). */
 export function chapterPlaceOf<Item>(
   entries: readonly VirtualGroupEntry<Item>[],
   starts: readonly number[],
   listTop: number,
   id: string,
+  stickyOffset = 0,
+  stickyHeaders = false,
 ): number | null {
   const index = entries.findIndex((entry) => entry.kind === "heading" && entry.path === id)
   const start = index === -1 ? undefined : starts[index]
-  return start === undefined ? null : start + listTop
+  if (start === undefined) return null
+  if (stickyOffset === 0 && !stickyHeaders) return start + listTop
+  const entry = entries[index] as HeadingEntry<Item>
+  const topPad = stickyHeaders ? virtualHeadingTopPadding(entry.nested, index) : 0
+  return Math.max(0, start + listTop + topPad - stickyOffset)
 }
 
 /** Outer padding class for a virtualized entry, matching GroupedList's section/group spacing. */
@@ -219,6 +316,9 @@ interface UseVirtualGroupedListOptions<Item> {
   headingEstimate?: number
   bundleHeaderEstimate?: number
   overscan?: number
+  stickyHeaders?: boolean
+  stickyTop?: number
+  measureKey?: string | number
 }
 
 /** Manages measurement, flattening, virtual windowing, and chapter placement for grouped lists above threshold. */
@@ -233,11 +333,15 @@ export function useVirtualGroupedList<Item>({
   tileSize,
   galleryRatio,
   rowEstimate,
-  headingEstimate = 38,
+  headingEstimate,
   bundleHeaderEstimate = 96,
   overscan = DEFAULT_OVERSCAN,
+  stickyHeaders = false,
+  stickyTop = 0,
+  measureKey,
 }: UseVirtualGroupedListOptions<Item>) {
-  const { bindHead, bindList, listBox } = useListBox(scroller, enabled)
+  const resolvedHeadingEstimate = headingEstimate ?? (stickyHeaders ? 48 : 38)
+  const { bindHead, bindList, listBox } = useListBox(scroller, enabled, measureKey)
   const innerWidth = listBox.width - TILES_PADDING
   const tileColumns = columnsFor(Math.max(0, innerWidth), tileSize)
   const perBlock = tiles ? tileColumns * LINES_PER_BLOCK : null
@@ -253,12 +357,12 @@ export function useVirtualGroupedList<Item>({
     (index: number) => {
       const entry = entries[index]
       if (!entry) return rowEstimate
-      if (entry.kind === "heading") return headingEstimate
+      if (entry.kind === "heading") return resolvedHeadingEstimate
       if (entry.kind === "bundleHeader") return bundleHeaderEstimate
       if (entry.kind === "row") return rowEstimate
       return Math.ceil(entry.items.length / tileColumns) * lineHeight + TILES_PADDING
     },
-    [entries, rowEstimate, headingEstimate, bundleHeaderEstimate, tileColumns, lineHeight],
+    [entries, rowEstimate, resolvedHeadingEstimate, bundleHeaderEstimate, tileColumns, lineHeight],
   )
 
   const rows = useVirtualRows({
@@ -271,8 +375,8 @@ export function useVirtualGroupedList<Item>({
   })
 
   const place = useCallback(
-    (id: string) => chapterPlaceOf(entries, rows.layout.starts, listBox.top, id),
-    [entries, rows.layout.starts, listBox.top],
+    (id: string) => chapterPlaceOf(entries, rows.layout.starts, listBox.top, id, stickyTop, stickyHeaders),
+    [entries, rows.layout.starts, listBox.top, stickyTop, stickyHeaders],
   )
 
   return { entries, rows, listBox, bindHead, bindList, place }

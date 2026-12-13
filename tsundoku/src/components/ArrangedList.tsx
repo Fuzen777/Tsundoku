@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, type ReactNode } from "react"
+import { Fragment, useEffect, useRef, type CSSProperties, type ReactNode } from "react"
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -23,6 +23,7 @@ import { Collapsible } from "./Collapsible"
 import { PresentItem } from "./PresentItem"
 import { classes, DANGER_ARMED_CLASSES } from "./styles"
 import { Tooltip } from "./Tooltip"
+import { STICKY_HEADING_HEIGHT } from "../virtualGroups"
 
 const text = strings.lists
 
@@ -128,6 +129,10 @@ interface GroupedListProps<Item> {
   /** With it, the items from one source sit together under a heading of their own wherever they fall (the Queue's
    * downloads picked from one channel). */
   bundles?: Bundling<Item>
+  /** Pins group and nested subgroup headings under `stickyTop` while scrolling through their items (Torrents). */
+  stickyHeaders?: boolean
+  /** Sticky `top` offset in pixels for top-level headings (e.g. `COMPACT_COLUMNS_HEIGHT` in Compact). */
+  stickyTop?: number
 }
 
 /** How a list keeps the items from one source together. */
@@ -210,6 +215,8 @@ export function GroupedList<Item>({
   groupActions,
   folds,
   bundles,
+  stickyHeaders = false,
+  stickyTop = 0,
 }: GroupedListProps<Item>) {
   const ownFolds = useFoldedGroups(view)
   const { collapsed, toggle } = folds ?? ownFolds
@@ -273,14 +280,22 @@ export function GroupedList<Item>({
     // Items in no group of the second grouping sit under their status's heading without one of their own.
     if (nested && group.key === "") return <Fragment key={key}>{rows(group.items, key)}</Fragment>
     const isCollapsed = collapsed.has(key)
+    const headingTop = nested ? stickyTop + STICKY_HEADING_HEIGHT : stickyTop
     return (
-      <section key={key} data-chapter={key} className={`flex scroll-mt-2 flex-col ${nested ? "gap-2" : "gap-3"}`}>
+      <section
+        key={key}
+        data-chapter={key}
+        style={stickyHeaders ? { scrollMarginTop: headingTop } : undefined}
+        className={classes("flex flex-col", !stickyHeaders && "scroll-mt-2", nested ? "gap-2" : "gap-3")}
+      >
         <GroupHeading
           group={group}
           count={group.items.length}
           folded={isCollapsed}
           onFold={() => toggle(key)}
           nested={nested}
+          surface={stickyHeaders ? "sticky" : "plain"}
+          style={stickyHeaders ? { top: headingTop } : undefined}
           before={selection && <GroupCheckbox items={group.items} selection={selection} label={group.label} />}
           after={headingExtra?.(group)}
           actions={groupActions?.(group, key)}
@@ -318,6 +333,10 @@ interface GroupHeadingProps {
   /** What can be done to the group's items: its right-click menu (or the menu key's on the heading), the `inline`
    * ones also as small icons after it, after `after`. */
   actions?: readonly HeadingAction[]
+  /** `"plain"` keeps transparent heading flow; `"sticky"` pins in `GroupedList`; `"bar"` draws an opaque bar for
+   * virtualized lists and overlays. */
+  surface?: "plain" | "sticky" | "bar"
+  style?: CSSProperties
   className?: string
 }
 
@@ -333,6 +352,8 @@ export function GroupHeading({
   before,
   after,
   actions = [],
+  surface = "plain",
+  style,
   className,
 }: GroupHeadingProps) {
   const Chevron = folded ? ChevronRight : ChevronDown
@@ -340,9 +361,19 @@ export function GroupHeading({
   const menu = useContextMenu(foldButton)
   const menuItems = actions.filter((action) => !action.disabled)
   const inline = actions.filter(isInlineAction)
+  const surfaceClass =
+    surface === "sticky"
+      ? classes("sticky -mx-1 border-b border-line bg-bg", nested ? "z-10 h-7 pr-1 pl-5" : "z-20 h-8 px-1")
+      : surface === "bar"
+        ? classes("-mx-1 border-b border-line bg-bg", nested ? "h-7 pr-1 pl-5" : "h-8 px-1")
+        : nested
+          ? "pl-4"
+          : undefined
   return (
     <div
-      className={classes("flex min-w-0 items-center gap-2", nested && "pl-4", className)}
+      style={style}
+      data-sticky-heading={surface !== "plain" ? (nested ? "nested" : "top") : undefined}
+      className={classes("flex min-w-0 items-center gap-2", surfaceClass, className)}
       onContextMenu={menuItems.length > 0 ? menu.onContextMenu : undefined}
     >
       {before}

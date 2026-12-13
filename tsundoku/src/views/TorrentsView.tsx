@@ -76,6 +76,7 @@ import { TorrentBatchPanel } from "../components/TorrentBatchPanel"
 import { TorrentDetailsPanel } from "../components/TorrentDetailsPanel"
 import { TorrentFilesPicker } from "../components/TorrentFilesPicker"
 import {
+  COMPACT_COLUMNS_HEIGHT,
   TORRENT_COLUMNS,
   TorrentChips,
   TorrentColumnCells,
@@ -225,6 +226,7 @@ export function TorrentsView() {
   }, [searchedTorrents, ordered])
   const grouped = group !== "none" || byStatus
   const virtualized = shown.length > virtualizeAbove
+  const stickyTop = layout === "compact" ? COMPACT_COLUMNS_HEIGHT : 0
   const groups = groupSortedNested(
     shown,
     byStatus ? torrentStatusGroup : null,
@@ -246,9 +248,10 @@ export function TorrentsView() {
       if (holder !== id && folds.collapsed.has(holder)) folds.toggle(holder)
     },
     place: virtualized ? (id) => place(id) : undefined,
+    topOffset: stickyTop,
   })
   const sections: VirtualGroupSection<Torrent>[] = groups.length > 0 ? [{ groups, grouped }] : []
-  const { entries: virtualEntries, rows: virtualRows, bindHead, bindList, place } = useVirtualGroupedList({
+  const { entries: virtualEntries, rows: virtualRows, listBox, bindHead, bindList, place } = useVirtualGroupedList({
     enabled: virtualized && shown.length > 0,
     scroller: scrollRef,
     sections,
@@ -258,6 +261,9 @@ export function TorrentsView() {
     tileSize: 0,
     galleryRatio: 16 / 9,
     rowEstimate: TORRENT_ROW_ESTIMATES[layout],
+    stickyHeaders: true,
+    stickyTop,
+    measureKey: layout,
   })
 
   // Changing search or filter drops hidden torrents from the active selection so off-screen items aren't acted on.
@@ -543,7 +549,7 @@ export function TorrentsView() {
             // where the list is narrow (a container query on it), and its header names them.
             <>
               <div ref={bindContainer} className="flex flex-col gap-1.5 pt-0.5 @container">
-                {layout === "compact" && <TorrentColumnsHeader />}
+                {layout === "compact" && <TorrentColumnsHeader sticky />}
                 <div ref={bindList}>
                   {virtualized ? (
                     <VirtualGroupedListBody
@@ -553,6 +559,9 @@ export function TorrentsView() {
                       selection={{ isSelected: (torrent) => selection.has(torrent.id), onSelect: selectAllOf }}
                       groupActions={(groupItems) => batchMenuFor(groupItems.items)}
                       renderItem={renderTorrentRow}
+                      stickyHeaders
+                      stickyTop={stickyTop}
+                      listTop={listBox.top}
                     />
                   ) : (
                     <GroupedList
@@ -564,6 +573,8 @@ export function TorrentsView() {
                       selection={{ isSelected: (torrent) => selection.has(torrent.id), onSelect: selectAllOf }}
                       groupActions={(groupItems) => batchMenuFor(groupItems.items)}
                       renderItem={renderTorrentRow}
+                      stickyHeaders
+                      stickyTop={stickyTop}
                     />
                   )}
                 </div>

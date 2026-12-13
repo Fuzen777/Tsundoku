@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { NO_GROUP, type ItemGroup } from "./arrange"
-import { chapterPlaceOf, flattenGroupedSections, virtualEntrySpacing } from "./virtualGroups"
+import {
+  activeStickyHeadings,
+  chapterPlaceOf,
+  flattenGroupedSections,
+  virtualEntrySpacing,
+} from "./virtualGroups"
 
 interface SampleItem {
   id: number
@@ -122,8 +127,96 @@ describe("flattenGroupedSections", () => {
     })
     const starts = [0, 40, 140, 180]
     expect(chapterPlaceOf(entries, starts, 50, "/b")).toBe(190)
+    expect(chapterPlaceOf(entries, starts, 50, "/b", 32, true)).toBe(166)
     expect(chapterPlaceOf(entries, starts, 50, "/missing")).toBeNull()
     expect(virtualEntrySpacing(entries[0], 0)).toBe("pb-3")
     expect(virtualEntrySpacing(entries[2], 2)).toBe("pt-2 pb-3")
+  })
+})
+
+describe("activeStickyHeadings", () => {
+  it("tracks pinned top-level and nested headings with push offsets and respects folded groups", () => {
+    const groups: ItemGroup<SampleItem>[] = [
+      {
+        key: "downloading",
+        label: "Downloading",
+        rank: 0,
+        items: [item(1), item(2)],
+        subgroups: [
+          { key: "t1", label: "Tracker 1", rank: 0, items: [item(1)] },
+          { key: "t2", label: "Tracker 2", rank: 1, items: [item(2)] },
+        ],
+      },
+      {
+        key: "seeding",
+        label: "Seeding",
+        rank: 1,
+        items: [item(3)],
+      },
+      {
+        key: "finished",
+        label: "Finished",
+        rank: 2,
+        items: [item(4)],
+      },
+    ]
+
+    const entries = flattenGroupedSections({
+      sections: [{ groups, grouped: true }],
+      collapsed: new Set(["/seeding"]),
+      keyOf: (entry) => entry.id,
+      perBlock: null,
+    })
+    // Entries:
+    // 0: h:/downloading (start 0, pad 0)
+    // 1: h:/downloading/t1 (start 44, pad 4 -> visual 48)
+    // 2: r:1 (start 80)
+    // 3: h:/downloading/t2 (start 160, pad 4 -> visual 164)
+    // 4: r:2 (start 196)
+    // 5: h:/seeding (start 280, pad 8 -> visual 288; folded!)
+    // 6: h:/finished (start 328, pad 8 -> visual 336)
+    // 7: r:4 (start 372)
+    const starts = [0, 44, 80, 160, 196, 280, 328, 372]
+    const total = 460
+    const listTop = 50
+
+    // Unscrolled: nothing pinned
+    expect(activeStickyHeadings(entries, starts, total, listTop, 50, 0)).toEqual({
+      top: null,
+      topPush: 0,
+      nested: null,
+      nestedPush: 0,
+    })
+
+    // Scrolled into /downloading before /downloading/t1 reaches probeNested:
+    const early = activeStickyHeadings(entries, starts, total, listTop, 60, 0)
+    expect(early.top?.path).toBe("/downloading")
+    expect(early.topPush).toBe(0)
+    expect(early.nested).toBeNull()
+
+    // Scrolled past /downloading/t1 (visual 48): probeTop = 50, probeNested = 82
+    const insideT1 = activeStickyHeadings(entries, starts, total, listTop, 100, 0)
+    expect(insideT1.top?.path).toBe("/downloading")
+    expect(insideT1.nested?.path).toBe("/downloading/t1")
+    expect(insideT1.nestedPush).toBe(0)
+
+    // Nested push as /downloading/t2 (visual 164) approaches probeNested: scrollTop=198 -> probeTop=148, probeNested=180 -> wait test scrollTop=168 -> probeTop=118, probeNested=150 (dist = 14 < 28 -> push -14)
+    const pushingNested = activeStickyHeadings(entries, starts, total, listTop, 168, 0)
+    expect(pushingNested.nested?.path).toBe("/downloading/t1")
+    expect(pushingNested.nestedPush).toBe(-14)
+
+    // Compact stickyTop = 32: probeTop = 272 - 50 + 32 = 254 -> nextTopVisual = 288 -> dist=34 -> no push; at scrollTop=290 -> probeTop=272 -> dist=16 < 32 -> topPush=-16
+    const pushingTopCompact = activeStickyHeadings(entries, starts, total, listTop, 290, 32)
+    expect(pushingTopCompact.top?.path).toBe("/downloading")
+    expect(pushingTopCompact.topPush).toBe(-16)
+
+    // Over folded /seeding (visual 288..336): folded group never pins
+    const overFolded = activeStickyHeadings(entries, starts, total, listTop, 350, 0)
+    expect(overFolded.top).toBeNull()
+
+    // Inside /finished (visual 336..460)
+    const insideFinished = activeStickyHeadings(entries, starts, total, listTop, 400, 0)
+    expect(insideFinished.top?.path).toBe("/finished")
+    expect(insideFinished.nested).toBeNull()
   })
 })

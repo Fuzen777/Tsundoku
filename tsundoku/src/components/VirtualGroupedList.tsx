@@ -3,7 +3,14 @@ import type { ItemGroup } from "../arrange"
 import type { FoldedGroups } from "../foldedGroups"
 import { classes } from "./styles"
 import { GroupCheckbox, GroupHeading, type GroupSelection, type HeadingAction } from "./ArrangedList"
-import { virtualEntrySpacing, type VirtualGroupEntry } from "../virtualGroups"
+import {
+  STICKY_HEADING_HEIGHT,
+  STICKY_NESTED_HEADING_HEIGHT,
+  activeStickyHeadings,
+  virtualEntrySpacing,
+  type HeadingEntry,
+  type VirtualGroupEntry,
+} from "../virtualGroups"
 import type { VirtualRows } from "../virtualRows"
 
 interface VirtualGroupedListBodyProps<Item> {
@@ -20,6 +27,9 @@ interface VirtualGroupedListBodyProps<Item> {
   }) => ReactNode
   renderItem: (item: Item) => ReactNode
   renderTiles?: (items: readonly Item[]) => ReactNode
+  stickyHeaders?: boolean
+  stickyTop?: number
+  listTop?: number
 }
 
 /** Renders the visible window of a flattened `GroupedList` inside two virtualizer spacers. */
@@ -33,32 +43,64 @@ export function VirtualGroupedListBody<Item>({
   renderBundleHeader,
   renderItem,
   renderTiles,
+  stickyHeaders = false,
+  stickyTop = 0,
+  listTop = 0,
 }: VirtualGroupedListBodyProps<Item>) {
+  const renderHeading = (entry: HeadingEntry<Item>, surface: "plain" | "bar", extraClassName?: string) => (
+    <GroupHeading
+      group={entry.group}
+      count={entry.group.items.length}
+      folded={folds.collapsed.has(entry.path)}
+      onFold={() => folds.toggle(entry.path)}
+      nested={entry.nested}
+      surface={surface}
+      className={extraClassName}
+      before={selection && <GroupCheckbox items={entry.group.items} selection={selection} label={entry.group.label} />}
+      after={headingExtra?.(entry.group)}
+      actions={groupActions?.(entry.group, entry.path)}
+    />
+  )
+
+  const pinned = stickyHeaders
+    ? activeStickyHeadings(entries, rows.layout.starts, rows.layout.total, listTop, rows.scrollTop, stickyTop)
+    : null
+
   return (
     <div>
+      {pinned && (pinned.top || pinned.nested) && (
+        <div className="sticky z-20 h-0 overflow-visible" style={{ top: stickyTop }} data-sticky-overlay>
+          {pinned.nested && (
+            <div
+              className="pointer-events-none absolute -inset-x-1 z-10 overflow-hidden"
+              style={{ top: STICKY_HEADING_HEIGHT, height: STICKY_NESTED_HEADING_HEIGHT }}
+            >
+              <div className="pointer-events-auto px-1" style={{ transform: `translateY(${pinned.nestedPush}px)` }}>
+                {renderHeading(pinned.nested, "bar")}
+              </div>
+            </div>
+          )}
+          {pinned.top && (
+            <div
+              className="pointer-events-none absolute -inset-x-1 top-0 z-20 overflow-hidden"
+              style={{ height: STICKY_HEADING_HEIGHT }}
+            >
+              <div className="pointer-events-auto px-1" style={{ transform: `translateY(${pinned.topPush}px)` }}>
+                {renderHeading(pinned.top, "bar")}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       {rows.before > 0 && <div style={{ height: rows.before }} />}
       {entries.slice(rows.first, rows.last + 1).map((entry, offset) => {
         const index = rows.first + offset
         let content: ReactNode
         switch (entry.kind) {
           case "heading": {
-            const folded = folds.collapsed.has(entry.path)
-            content = (
-              <GroupHeading
-                group={entry.group}
-                count={entry.group.items.length}
-                folded={folded}
-                onFold={() => folds.toggle(entry.path)}
-                nested={entry.nested}
-                before={
-                  selection && (
-                    <GroupCheckbox items={entry.group.items} selection={selection} label={entry.group.label} />
-                  )
-                }
-                after={headingExtra?.(entry.group)}
-                actions={groupActions?.(entry.group, entry.path)}
-              />
-            )
+            const hiddenBehindSticky =
+              pinned !== null && (entry.key === pinned.top?.key || entry.key === pinned.nested?.key)
+            content = renderHeading(entry, stickyHeaders ? "bar" : "plain", hiddenBehindSticky ? "invisible" : undefined)
             break
           }
           case "bundleHeader":

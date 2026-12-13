@@ -472,16 +472,21 @@ export const TORRENT_COLUMNS =
 /** A column only shown where the list is wide enough. */
 const WIDE_ONLY = "hidden @6xl:block"
 
+/** Height in pixels of Compact's sticky column header bar (`h-8`). */
+export const COMPACT_COLUMNS_HEIGHT = 32
+
 /** Compact's header, naming the columns over the list in 12 px medium muted text. */
-export function TorrentColumnsHeader() {
+export function TorrentColumnsHeader({ sticky = false }: { sticky?: boolean }) {
   const text = strings.torrents.columns
-  return (
+  const grid = (
     <div
       className={classes(
         TORRENT_COLUMNS,
-        "border border-transparent pr-3 pl-4 text-xs font-medium whitespace-nowrap text-fg-muted",
+        sticky
+          ? "h-8 border-x border-transparent pr-3 pl-4 text-xs font-medium whitespace-nowrap text-fg-muted"
+          : "border border-transparent pr-3 pl-4 text-xs font-medium whitespace-nowrap text-fg-muted",
       )}
-      aria-hidden
+      aria-hidden={!sticky}
     >
       <span />
       <span />
@@ -496,6 +501,12 @@ export function TorrentColumnsHeader() {
       <span className={classes(WIDE_ONLY, "text-right")}>{text.ratio}</span>
       <span className="text-right">{text.timeLeft}</span>
       <span />
+    </div>
+  )
+  if (!sticky) return grid
+  return (
+    <div data-sticky-columns className="sticky top-0 z-30 -mx-1 border-b border-line bg-bg px-1" aria-hidden>
+      {grid}
     </div>
   )
 }

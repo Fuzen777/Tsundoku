@@ -2,6 +2,14 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.141 · 2026-12-13
+
+### Added
+
+- **Sticky Column & Category Headers in Torrents (TSUN-058)**:
+  - Pinned Compact's `TorrentColumnsHeader` (`COMPACT_COLUMNS_HEIGHT = 32 px`) over an opaque `--color-bg` bar with a bottom border so column names stay aligned and legible while scrolling.
+  - Added opt-in sticky category headings (`Status` + secondary nested group such as `Tracker`, `Folder`, `Rule`, `Type`) stacking cleanly below Compact's header across **Slots**, **Rings**, and **Compact** in both animated `GroupedList` and virtualized `VirtualGroupedListBody` (via scroll-tracked `[data-sticky-overlay]` headers with smooth push-out transitions, preserved fold/checkbox/batch controls, and offset sidebar chapter detection & jump targets), without altering **Pending**, **Downloads**, or **Watched**.
+
 ## 0.2.140 · 2026-12-13
 
 ### Changed

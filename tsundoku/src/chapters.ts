@@ -195,6 +195,8 @@ interface FilterChaptersOptions {
   reveal?: (id: string) => void
   /** For virtualized grouped lists: pixel top of a group heading inside `scrollRef`, or null if absent. */
   place?: (id: string) => number | null
+  /** Height in pixels of sticky bars pinned at the top of `scrollRef` (e.g. Compact's column header). */
+  topOffset?: number
 }
 
 const NO_GROUPS: readonly Chapter[] = []
@@ -215,11 +217,12 @@ export function useFilterChapters({
   groups = NO_GROUPS,
   reveal,
   place,
+  topOffset = 0,
 }: FilterChaptersOptions) {
   const { publish, withdraw, target } = useContext(ChaptersContext)
-  const latest = useRef({ filters, groups, picked, onPick, reveal, place })
+  const latest = useRef({ filters, groups, picked, onPick, reveal, place, topOffset })
   useLayoutEffect(() => {
-    latest.current = { filters, groups, picked, onPick, reveal, place }
+    latest.current = { filters, groups, picked, onPick, reveal, place, topOffset }
   })
   // The group at the top of the view, null when the list isn't grouped.
   const shown = useRef<string | null>(null)
@@ -244,7 +247,7 @@ export function useFilterChapters({
     const ids = latest.current.groups.map((group) => group.id)
     const placed = latest.current.place
     if (placed) return placedChapterAtTop(area, ids, placed)
-    return chapterAtTop(area, ids)
+    return chapterAtTop(area, ids, latest.current.topOffset)
   }, [scrollRef])
   const markShown = useCallback(() => {
     const now = groupAtTop()
@@ -331,8 +334,8 @@ function everyId(chapters: readonly Chapter[]): string[] {
 
 /** Of these chapters, the last whose heading has reached the top of the scrolling area, else the first; null for
  * none. */
-function chapterAtTop(area: HTMLElement, ids: readonly string[]): string | null {
-  const reached = area.getBoundingClientRect().top + REACHED_TOP
+function chapterAtTop(area: HTMLElement, ids: readonly string[], topOffset = 0): string | null {
+  const reached = area.getBoundingClientRect().top + topOffset + REACHED_TOP
   let found = ids[0] ?? null
   for (const id of ids) {
     const element = chapterElement(area, id)
