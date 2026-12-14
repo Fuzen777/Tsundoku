@@ -45,7 +45,7 @@ describe("watchedSchedule helpers", () => {
     })
 
     expect(describeWatchedSchedule({ kind: "every", hours: 3 }, [], false, now)).toEqual({
-      text: "Starts once you watch a source.",
+      text: "Starts once you follow a source.",
       paused: false,
     })
 

@@ -109,7 +109,7 @@ mod text {
     pub const PIXIV_WARNED: &str = "Pixiv Warned Your Account";
     pub const PIXIV_WARNED_BODY: &str = "Pixiv sent your account a warning about downloading too much. Tsundoku paused its Pixiv \
         downloads until you go on.";
-    pub const WATCHED: &str = "Watched";
+    pub const WATCHED: &str = "Feeds";
 
     pub fn watched_new_items(items: usize, sources: usize) -> String {
         if sources == 1 {

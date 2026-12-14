@@ -41,6 +41,6 @@ describe("toastOverlay state helpers", () => {
     expect(notificationTargetLabel("pending")).toBe("Pending")
     expect(notificationTargetLabel("queue")).toBe("Downloads")
     expect(notificationTargetLabel("torrents")).toBe("Torrents")
-    expect(notificationTargetLabel("watched")).toBe("Watched")
+    expect(notificationTargetLabel("watched")).toBe("Feeds")
   })
 })

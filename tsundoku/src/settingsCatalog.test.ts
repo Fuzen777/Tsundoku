@@ -65,6 +65,9 @@ describe("settingsCatalog", () => {
       elementId: "virtualize-above",
     })
 
+    const feedsHits = searchSettings("feeds")
+    expect(feedsHits.some((hit) => hit.tab === "downloads" && hit.sectionId === "settings-watched")).toBe(true)
+
     expect(searchSettings("   ")).toEqual([])
     expect(searchSettings("nonexistent-xyz-option")).toEqual([])
   })

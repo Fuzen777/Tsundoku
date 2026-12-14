@@ -15,6 +15,7 @@ import {
   Pencil,
   Play,
   RefreshCw,
+  Rss,
   Trash2,
 } from "lucide-react"
 import {
@@ -258,7 +259,7 @@ export function WatchedView() {
       }
     >
       {sources.length === 0 ? (
-        <EmptyState icon={Eye} title={text.emptyTitle} body={text.emptyBody} />
+        <EmptyState icon={Rss} title={text.emptyTitle} body={text.emptyBody} />
       ) : (
         // All New Items fits the view's height, its card shrinking to it, so its list scrolls with its buttons in sight;
         // where the view is shorter than 20 rem (the What's New card above it), the list keeps about 10 rem and the

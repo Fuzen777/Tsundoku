@@ -2,6 +2,14 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.162 · 2026-12-14
+
+### Changed
+
+- **Feeds View & Follow Vocabulary (TSUN-080)**:
+  - Renamed the user-facing **Watched** tab, **Settings → Downloads → Watched**, notification targets, and native notification title to **Feeds** with an `Rss` icon on the navigation tab and empty state (keeping `Eye` / `EyeOff` for source Enable/Disable controls and built-in Preview).
+  - Updated action and filter labels to **Follow**, **Follow & Keep Picking**, **Following**, **Follow This Source**, **Unfollow**, **Date Followed**, **All Followed Sources**, **No Followed Sources**, and `"Added to Feeds"` (**Go There**), while keeping **Sources** / **All New Items** and **Watch Clipboard** unchanged.
+
 ## 0.2.161 · 2026-12-14
 
 ### Changed

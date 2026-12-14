@@ -208,7 +208,7 @@ export const strings = {
     pending: "Pending",
     /** Magnet links and .torrent files, from the moment they're added until they're removed (`TorrentsView`). */
     torrents: "Torrents",
-    watched: "Watched",
+    watched: "Feeds",
     history: "History",
     presets: "Presets",
     rules: "Rules",
@@ -921,7 +921,7 @@ export const strings = {
     allSites: "All Sites",
     allPresets: "All Presets",
     /** The filter of a watched source's items, which Show Downloads in History on its card picks. */
-    allSources: "All Watched Sources",
+    allSources: "All Followed Sources",
     sortBy: "Sort By",
     sorts: {
       downloaded: "Date Downloaded",
@@ -1377,7 +1377,7 @@ export const strings = {
         : "For supporters of a plan your account doesn't support.",
     videosStartAs: "Videos Start As",
     videosStartAsHint: "For videos no rule picks a preset for.",
-    videosStartAsWatchedHint: "From this watched source. Change it here to override for this download.",
+    videosStartAsWatchedHint: "From this followed source. Change it here to override for this download.",
     /** The buttons side by side under the list: what's ticked into Downloads, then the next ones listed, or alone. */
     download: (count: number) => (count === 0 ? "Download" : `Download (${count.toLocaleString()})`),
     downloadAndLoadMore: (count: number) =>
@@ -1445,12 +1445,12 @@ export const strings = {
   },
   /** The Watched view: channels, playlists and accounts checked for what's new, and Watch on the picker. */
   watched: {
-    watch: "Watch",
-    watchAndKeepPicking: "Watch & Keep Picking",
-    watched: "Watched",
-    watchTitle: "Watch This Source",
-    watchHint: "Keeps it in Watched, where Check Now lists what's new on it, and can download some of it now.",
-    watchedHint: "Already watched. Open in Watched to check for new items or edit its settings.",
+    watch: "Follow",
+    watchAndKeepPicking: "Follow & Keep Picking",
+    watched: "Following",
+    watchTitle: "Follow This Source",
+    watchHint: "Keeps it in Feeds, where Check Now lists what's new on it, and can download some of it now.",
+    watchedHint: "Already following. Open in Feeds to check for new items or edit its settings.",
     firstItems: "Tsundoku will download…",
     /** What a source lists, in the choices of what to download now. */
     firstNouns: { post: "Posts", video: "Videos", item: "Items" },
@@ -1493,7 +1493,7 @@ export const strings = {
     newItemsStarts: { unticked: "Unticked", ticked: "Ticked" },
     /** Edit's choice that takes Settings → Watched's. */
     newItemsStartDefault: "Default",
-    newItemsStartDefaultHint: (current: string) => `Default is Settings → Watched's choice: ${current}.`,
+    newItemsStartDefaultHint: (current: string) => `Default is Settings → Feeds' choice: ${current}.`,
     /** On an open card, when the source has a choice of its own. */
     newItemsStartLine: { unticked: "New items start unticked", ticked: "New items start ticked" },
     /** Whether the archives its downloads bring are unpacked, and where (Default, Skip, then the places). */
@@ -1508,11 +1508,11 @@ export const strings = {
       ],
     },
     cancel: "Cancel",
-    added: "Added to Watched",
+    added: "Added to Feeds",
     open: "Go There",
-    emptyTitle: "Nothing Watched",
+    emptyTitle: "No Followed Sources",
     emptyBody:
-      "Paste a channel, playlist or account link, then Watch on its list. Watched sources stay here, and Check Now lists what's new on them.",
+      "Paste a channel, playlist or account link, then Follow on its list. Followed sources stay here, and Check Now lists what's new on them.",
     checkAll: "Check All",
     checkAllHint: "Checks every source, one after the other",
     checkGroup: (group: string) => `Check All Under ${group}`,
@@ -1532,7 +1532,7 @@ export const strings = {
       name: "Name",
       lastChecked: "Last Checked",
       latestPost: "Latest Post",
-      added: "Date Watched",
+      added: "Date Followed",
     },
     ascending: "Ascending",
     descending: "Descending",
@@ -1558,7 +1558,7 @@ export const strings = {
     disabledBadge: "Disabled",
     siteDisabledBadge: "Site Disabled",
     bothDisabledBadge: "Disabled · Site Off",
-    checkAllDisabledHint: "Every watched source is disabled.",
+    checkAllDisabledHint: "Every followed source is disabled.",
     groupNew: (count: number) => `${count} new`,
     downloadedCount: (count: number) => `${count} downloaded`,
     skippedCount: (count: number) => `${count} skipped`,
@@ -1576,11 +1576,11 @@ export const strings = {
     rename: "Rename",
     name: "Name",
     nameHint: "Shown instead of the site's name. Leave it empty to use the site's.",
-    remove: "Stop Watching",
-    removeTitle: "Stop Watching?",
+    remove: "Unfollow",
+    removeTitle: "Unfollow?",
     removeMessage: (name: string) =>
-      `${name} leaves Watched, with what it found. Its downloads stay in Downloads and the history.`,
-    removeConfirm: "Stop Watching",
+      `${name} leaves Feeds, with what it found. Its downloads stay in Downloads and the history.`,
+    removeConfirm: "Unfollow",
     moreActions: "More Actions",
     checked: (ago: string) => `Checked ${ago}`,
     neverChecked: "Not checked yet",
@@ -1652,9 +1652,9 @@ export const strings = {
       none: "It has no pictures yet. A check may find some.",
     },
     errors: {
-      notFound: "This source isn't watched anymore.",
-      alreadyWatched: "This source is watched already.",
-      storage: "Couldn't save the watched sources.",
+      notFound: "This source isn't followed anymore.",
+      alreadyWatched: "This source is followed already.",
+      storage: "Couldn't save the followed sources.",
       pictureUnavailable: "Couldn't get this picture from its site. Pick another one, or try again.",
       unknownPicture: "This picture isn't one of the source's anymore. Pick another one.",
     },
@@ -1663,7 +1663,7 @@ export const strings = {
       nextCheckSoon: "Next check soon",
       paused: "Scheduled checks paused",
       pausedHint: "Scheduled checks are paused. Resume them from the Pause button in the title bar.",
-      noSources: "Starts once you watch a source.",
+      noSources: "Starts once you follow a source.",
     },
   },
   /** Granular progress messages while reading channels, playlists, accounts, and watched sources. */
@@ -2030,7 +2030,7 @@ export const strings = {
       unpackArchives: [
         "Whether the zip, 7z and rar archives that matching downloads bring are unpacked, and where. Default follows Settings → Archives. Skip leaves them as they're downloaded, even while Settings unpacks.",
         "Smart puts an archive's one file or folder beside it as it is, and several in a folder named after the archive. In Place puts everything beside the archive as it is, with no folder made for it. Folder puts everything in a folder named after the archive, even a single file.",
-        "The passwords, and what becomes of the archive once unpacked, are Settings'. A watched source's own Unpack Archives, in its Edit, beats every rule for its downloads.",
+        "The passwords, and what becomes of the archive once unpacked, are Settings'. A followed source's own Unpack Archives, in its Edit, beats every rule for its downloads.",
       ],
       skipClipboard:
         "Links matching Skip from Clipboard are ignored when Watch Clipboard reads copied text automatically. Manual Paste, the clipboard shortcut and browser Send still add them. Without conditions, it matches nothing.",
@@ -2635,19 +2635,19 @@ export const strings = {
     customNotifications: "Use Custom Stacking Notifications",
     customNotificationsHint:
       "Show Tsundoku's own stacking toast cards above the taskbar instead of Windows notifications, so bursts stack and group together without stealing focus. Stays hidden over full-screen apps.",
-    /** Settings → Watched: what every watched source does unless it has its own choice (Edit). */
-    watched: "Watched",
-    newItemsStartHint: "For what checks find on every watched source. A source can pick its own under Edit.",
+    /** Settings → Feeds: what every followed source does unless it has its own choice (Edit). */
+    watched: "Feeds",
+    newItemsStartHint: "For what checks find on every followed source. A source can pick its own under Edit.",
     watchedSchedule: {
       label: "Check Automatically",
-      hint: "Checks watched sources on a schedule while Tsundoku runs, including in the tray. Failed checks wait for the next cycle.",
+      hint: "Checks followed sources on a schedule while Tsundoku runs, including in the tray. Failed checks wait for the next cycle.",
       off: "Off",
       every: (hours: number) => (hours === 1 ? "Every Hour" : `Every ${hours} Hours`),
       daily: "Daily at a Time",
       timeLabel: "Check Time",
       notifyNew: "Notify When Scheduled Checks Find New Items",
       notifyNewHint: "Shows one summary notification per scheduled run while Tsundoku's window isn't in front.",
-      notifyNewNeedsSchedule: "Turn on Check Automatically under Downloads → Watched to enable this.",
+      notifyNewNeedsSchedule: "Turn on Check Automatically under Downloads → Feeds to enable this.",
     },
     background: "Running in the Background",
     /** Its name in the sidebar's list of sections, where the full one doesn't fit. */
@@ -2936,7 +2936,7 @@ export const strings = {
     fileTypes: "File Types",
     unpackArchives: "Unpack Archives After Downloading",
     unpackArchivesHint:
-      "Zip, 7z and rar archives, in one file or split into parts, are unpacked beside them. An archive split over several links is unpacked once its last part is downloaded. A rule can say otherwise for the downloads it matches, and a watched source for its own.",
+      "Zip, 7z and rar archives, in one file or split into parts, are unpacked beside them. An archive split over several links is unpacked once its last part is downloaded. A rule can say otherwise for the downloads it matches, and a followed source for its own.",
     unpackPlace: "Where to Unpack",
     /** The places as the toggles name them, in Settings → Archives and a rule's editor. */
     unpackPlaceChoices: { smart: "Smart", inPlace: "In Place", archiveFolder: "Folder" },
@@ -2959,7 +2959,7 @@ export const strings = {
       unpackPlace: [
         "Smart puts an archive's one file or folder beside it as it is, and several in a folder named after the archive, so there's never a folder in a folder or a pile of loose files.",
         "In Place puts everything beside the archive as it is, with no folder made for it. Folder puts everything in a folder named after the archive, even a single file.",
-        "A name already taken gets “(2)”, so nothing is replaced. A rule can pick another way, or none, for the downloads it matches, and a watched source for its own, over the rules.",
+        "A name already taken gets “(2)”, so nothing is replaced. A rule can pick another way, or none, for the downloads it matches, and a followed source for its own, over the rules.",
       ],
       afterUnpacking: [
         "What happens to the archive, all its parts, once what it holds is beside it. Recycle Bin moves them there, where they can be put back from; Delete deletes them for good; Keep leaves them where they are.",
@@ -3236,7 +3236,7 @@ export const strings = {
       pending: "Pending",
       queue: "Downloads",
       torrents: "Torrents",
-      watched: "Watched",
+      watched: "Feeds",
     },
   },
   packages: {

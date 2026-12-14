@@ -119,7 +119,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     "notifications-watched",
     "settings-notifications",
     text.watchedSchedule.notifyNew,
-    ["notifications", "watched", "schedule", "new items", "check"],
+    ["notifications", "feeds", "follow", "watched", "schedule", "new items", "check"],
     { elementId: "settings-notifications-watched" },
   ),
   entry(
@@ -185,7 +185,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   entry("download-rate-limit", "settings-downloads", text.rateLimit, ["speed limit", "bandwidth", "throttle", "rate", "kb", "mb"]),
   entry("posts-file-name", "settings-posts", text.posts, ["post", "file name", "template", "placeholder", "account", "date", "tags", "images"]),
   entry("archives", "settings-archives", text.archives, ["archive", "unpack", "extract", "zip", "rar", "7z", "recycle bin"]),
-  entry("watched", "settings-watched", text.watched, ["watched", "schedule", "check automatically", "new items start", "unticked", "ticked", "daily"]),
+  entry("watched", "settings-watched", text.watched, ["feeds", "follow", "rss", "watched", "schedule", "check automatically", "new items start", "unticked", "ticked", "daily"]),
 
   // Torrents
   entry("torrents-seeding", "settings-torrents", text.torrentsSeeding, ["seed", "seeding", "ratio", "hours", "extracted archives", "cleanup"]),
