@@ -1581,6 +1581,13 @@ export const strings = {
     sourceOnSite: (name: string, site: string) => `${name} on ${site}`,
     checkNow: "Check Now",
     checking: "Checking…",
+    checkingWave: {
+      single: (name: string) => `Checking ${name}…`,
+      many: (current: number, total: number) => `Checking ${current.toLocaleString()} of ${total.toLocaleString()}…`,
+      tabTooltip: (tab: string, status: string) => `${tab} — ${status}`,
+      tooltipHeader: (count: number) => `Checking ${count.toLocaleString()} sources:`,
+      andMore: (count: number) => `and ${count.toLocaleString()} more`,
+    },
     edit: "Edit",
     rename: "Rename",
     name: "Name",

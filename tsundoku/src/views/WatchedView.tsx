@@ -12,6 +12,7 @@ import {
   Globe,
   History,
   Link,
+  Loader2,
   Pencil,
   Play,
   RefreshCw,
@@ -112,6 +113,7 @@ import { strings } from "../strings"
 import { useContextMenu } from "../useContextMenu"
 import { useTypeFilter } from "../useTypeFilter"
 import { useWatchedScheduleStatus } from "../watchedSchedule"
+import { useWatchedCheckWave } from "../watchedCheckWave"
 import {
   allLockedItems,
   allNewItems,
@@ -166,6 +168,7 @@ export function WatchedView() {
   const waiting = allNewItems(sources, disabledSites).length
   const showingAll = arrangement.show === "allNew"
   const scheduleStatus = useWatchedScheduleStatus(watchedOptions?.schedule, enabledShown, paused.watched)
+  const checkWave = useWatchedCheckWave(sources)
 
   useEffect(() => {
     setViewingWatchedSources(!showingAll)
@@ -212,13 +215,23 @@ export function WatchedView() {
 
   const actions = sources.length > 0 && (
     <>
-      {scheduleStatus && (
+      {checkWave ? (
         <span
-          className={classes("text-xs tabular-nums", scheduleStatus.paused ? "text-warning" : "text-fg-muted")}
-          data-tooltip={scheduleStatus.paused ? text.schedule.pausedHint : undefined}
+          className="inline-flex items-center gap-1.5 text-xs text-fg-secondary tabular-nums"
+          data-tooltip={checkWave.tooltip}
         >
-          {scheduleStatus.text}
+          <Loader2 size={13} className="shrink-0 motion-safe:animate-spin" aria-hidden />
+          <span className="max-w-52 truncate">{checkWave.label}</span>
         </span>
+      ) : (
+        scheduleStatus && (
+          <span
+            className={classes("text-xs tabular-nums", scheduleStatus.paused ? "text-warning" : "text-fg-muted")}
+            data-tooltip={scheduleStatus.paused ? text.schedule.pausedHint : undefined}
+          >
+            {scheduleStatus.text}
+          </span>
+        )
       )}
       <Button
         size="sm"

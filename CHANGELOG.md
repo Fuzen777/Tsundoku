@@ -2,6 +2,14 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.167 · 2026-12-14
+
+### Added
+
+- **Running Check Indicator in Top Bar and Feeds Header (TSUN-077)**:
+  - Replaced the top-bar **Feeds** tab's `Rss` icon in-place with a spinning `Loader2` indicator while any followed source check runs (keeping the accent new-items count badge and tab layout stable), and updated its tooltip to `"Feeds — Checking <Name>…"` or `"Feeds — Checking X of Y…"`.
+  - Added a live inline `Loader2` spinner and wave status indicator (`Checking <Name>…` or `Checking X of Y…` with remaining sources listed on hover) beside **Check All** in the **Feeds** header across both **Sources** and **All New Items**, tracked app-wide across view switches via `watchedCheckWave.ts`.
+
 ## 0.2.166 · 2026-12-14
 
 ### Added

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react"
+import { Loader2 } from "lucide-react"
 import { mainNavItems, settingsNavItem, type NavItem, type ViewId } from "../navigation"
 import { viewKeys } from "../shortcuts"
 import { strings } from "../strings"
@@ -12,6 +13,10 @@ interface ViewTabsProps {
   counts?: Partial<Record<ViewId, number>>
   /** Optional subtle amber attention indicator (and tooltip detail) on a view tab. */
   attention?: Partial<Record<ViewId, string>>
+  /** Replaces a view's tab icon with an inline spinner while keeping width and count badges stable. */
+  busy?: Partial<Record<ViewId, boolean>>
+  /** Live override for a tab's tooltip text (e.g. active Feeds check progress). */
+  tooltips?: Partial<Record<ViewId, string>>
   /** What stands just before Settings: the speeds and the Pause button. */
   beforeSettings?: ReactNode
 }
@@ -28,7 +33,15 @@ const UNDERLINE_WIDTH = 100
  * opened (DESIGN.md → Motion). When they don't fit with their names (a narrow window), only their icons and counts
  * show, each name staying in its hover text and for screen readers.
  */
-export function ViewTabs({ current, onSelect, counts = {}, attention = {}, beforeSettings }: ViewTabsProps) {
+export function ViewTabs({
+  current,
+  onSelect,
+  counts = {},
+  attention = {},
+  busy = {},
+  tooltips = {},
+  beforeSettings,
+}: ViewTabsProps) {
   const nav = useRef<HTMLElement>(null)
   const line = useRef<HTMLSpanElement>(null)
   // The tab the line was last placed under, and where.
@@ -65,6 +78,8 @@ export function ViewTabs({ current, onSelect, counts = {}, attention = {}, befor
       selected={item.id === current}
       count={counts[item.id]}
       attention={attention[item.id]}
+      busy={busy[item.id]}
+      tooltip={tooltips[item.id]}
       onSelect={onSelect}
     />
   )
@@ -89,18 +104,21 @@ interface ViewTabProps {
   selected: boolean
   count?: number
   attention?: string
+  busy?: boolean
+  tooltip?: string
   onSelect: (view: ViewId) => void
 }
 
 /** A tab, its icon then its name: a plain button rather than a `<Button>`, like the sidebar's chapters (DESIGN.md →
  * Buttons). */
-function ViewTab({ item, selected, count, attention, onSelect }: ViewTabProps) {
+function ViewTab({ item, selected, count, attention, busy, tooltip, onSelect }: ViewTabProps) {
   const Icon = item.icon
+  const baseTooltip = tooltip ?? item.label
   return (
     <button
       type="button"
       aria-current={selected ? "page" : undefined}
-      data-tooltip={attention ? `${item.label}\n${attention}` : item.label}
+      data-tooltip={attention ? `${baseTooltip}\n${attention}` : baseTooltip}
       data-tooltip-keys={viewKeys(item.id)}
       onClick={() => onSelect(item.id)}
       className={classes(
@@ -109,7 +127,7 @@ function ViewTab({ item, selected, count, attention, onSelect }: ViewTabProps) {
       )}
     >
       <span className="relative inline-flex shrink-0">
-        <Icon size={16} />
+        {busy ? <Loader2 size={16} className="motion-safe:animate-spin" aria-hidden /> : <Icon size={16} />}
         {attention && <span aria-hidden className="absolute -top-1 -right-1 size-2 rounded-full bg-warning" />}
       </span>
       {/* Every tab's name fits from about 66 rem, with two-digit counts and the speeds and Pause button before Settings;

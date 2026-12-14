@@ -1812,9 +1812,21 @@ function pickColorInBrowser(initial: string): Promise<string | null> {
   })
 }
 
-/** The watched channels, playlists and accounts, with their new and skipped items. `?empty` shows none. */
+/** The watched channels, playlists and accounts, with their new and skipped items. `?empty` shows none; `?checkingFeeds=N`
+ * marks the first `N` sources as actively checking. */
 export function getWatchedSources(): Promise<WatchedSource[]> {
-  if (!isTauri()) return Promise.resolve(addressHas("empty") ? [] : standIns.watchedSources())
+  if (!isTauri()) {
+    if (addressHas("empty")) return Promise.resolve([])
+    const sources = standIns.watchedSources()
+    const checkingParam = new URLSearchParams(window.location.search).get("checkingFeeds")
+    const checkingCount = checkingParam === null ? 0 : Number.parseInt(checkingParam, 10)
+    if (Number.isFinite(checkingCount) && checkingCount > 0) {
+      return Promise.resolve(
+        sources.map((source, index) => (index < checkingCount ? { ...source, checking: true } : source)),
+      )
+    }
+    return Promise.resolve(sources)
+  }
   return invoke<WatchedSource[]>("watched_sources")
 }
 

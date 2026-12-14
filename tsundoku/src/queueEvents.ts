@@ -26,6 +26,7 @@ import type { WatchedSource } from "./bindings/WatchedSource"
 import { forgetPickersBut } from "./keptPickers"
 import { createLiveStore } from "./liveStore"
 import { changeListArrangements } from "./queries"
+import { syncCheckWave } from "./watchedCheckWave"
 import { combinedFraction } from "./queueSources"
 import { strings } from "./strings"
 import { torrentRuns, torrentStreams } from "./torrents"
@@ -132,6 +133,7 @@ export function trackQueue(queryClient: QueryClient): void {
   }
   void onWatchedChanged((sources, scheduled) => {
     lastWatchedScheduled = scheduled
+    syncCheckWave(sources)
     queryClient.setQueryData(queryKeys.watched, sources)
     for (const source of sources) {
       if (!source.checking) watchedProgress.delete(source.id)

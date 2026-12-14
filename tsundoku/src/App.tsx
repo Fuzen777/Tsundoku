@@ -78,6 +78,7 @@ import { useLibtorrentAnnouncement } from "./libtorrentRelease"
 import type { MultiImageRequest } from "./multiImagePreview"
 import { addedMessage, addedTogether, NOTHING_ADDED, unfinishedTorrentCount } from "./torrents"
 import { newCount } from "./watchedSources"
+import { useWatchedCheckWave } from "./watchedCheckWave"
 import { DetailsDockContext } from "./tileRows"
 import { OfferToastContext, useToasts } from "./undo"
 import { type Drop, useLinkDrop, usePreview } from "./usePreview"
@@ -140,6 +141,7 @@ export function App() {
   const { data: watched = [] } = useWatchedSources()
   const { data: watchedOptions } = useWatchedOptions()
   const newlyWatched = newCount(watched, watchedOptions?.disabledSites ?? [])
+  const feedsCheckWave = useWatchedCheckWave(watched)
   const unfinished = queue.filter((item) => item.state !== "done").length
 
   const { data: appInfo } = useAppInfo()
@@ -593,6 +595,8 @@ export function App() {
                   watched: newlyWatched,
                 }}
                 attention={browserStatus?.extensionOutdated ? { settings: strings.extensionUpdate.tabTooltip } : undefined}
+                busy={feedsCheckWave ? { watched: true } : undefined}
+                tooltips={feedsCheckWave ? { watched: feedsCheckWave.tabTooltip } : undefined}
                 // The open view clicked again goes back to its top.
                 onSelect={(to) => (to === view ? setChapterTarget({ view, id: null }) : setView(to))}
                 beforeSettings={
