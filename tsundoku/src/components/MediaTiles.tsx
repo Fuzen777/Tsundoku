@@ -15,19 +15,19 @@ import {
   intoColumns,
   ownShape,
   sizeStep,
-  SMALL_TILE,
   TILE_GAP,
   TILE_WIDTHS,
-  TINY_TILE,
   tileWidthIn,
 } from "../pickerLayout"
 import { useContextMenu } from "../useContextMenu"
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu"
 import { classes, LIFTED_SHADOW, LIFTS_ON_HOVER } from "./styles"
 import { sitePictureUrl } from "../api"
+import { knownTileShapes, tileLabelsFor, type MasonryLayout, type TileLabels } from "../masonryLayout"
 import { useImageSource } from "../previewThumbnails"
 import { DEFAULT_OVERSCAN, LINES_PER_BLOCK, TILES_PADDING } from "../virtualGroups"
 import { assignRef, useVirtualRows } from "../virtualRows"
+import { VirtualMasonry } from "./VirtualMasonry"
 
 /** What a tile says under its picture, as the post strip's marks do. */
 export interface TileMark {
@@ -81,17 +81,13 @@ interface MediaTilesProps {
   className?: string
 }
 
-/** Module-level aspect-ratio cache so virtualized tiles keep their loaded aspect ratios when re-mounted. */
-const knownShapes = new Map<string, number>()
-
 const BLOCK_PAD_PX = 8
 const MARK_LINE_PX = 20
 
 /**
- * Pictures to tick, in as many columns as fit at the size picked: in Gallery, a grid of pictures cut to one shape; in
- * Masonry, columns of pictures in their own shapes, dealt left to right so the first ones stay at the top. The whole
- * tile ticks it; Tab and Space work. Virtualized in `LINES_PER_BLOCK`-row blocks so large listings render only visible
- * tiles.
+ * Pictures to tick, in as many columns as fit at the size picked: in Gallery, a grid of pictures cut to one shape
+ * virtualized in `LINES_PER_BLOCK`-row blocks; in Masonry, continuous shortest-column virtualized layout. The whole tile
+ * ticks it; Tab and Space work.
  */
 export function MediaTiles({
   tiles,
@@ -105,6 +101,7 @@ export function MediaTiles({
 }: MediaTilesProps) {
   const [scrollerEl, setScrollerEl] = useState<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(0)
+  const masonryLayoutRef = useRef<MasonryLayout<string> | null>(null)
 
   const bindScroller = useCallback(
     (node: HTMLDivElement | null) => {
@@ -128,12 +125,13 @@ export function MediaTiles({
   const columns = columnsFor(width, size)
   const perBlock = columns * LINES_PER_BLOCK
   const blocks = useMemo(() => {
+    if (view !== "gallery") return []
     const out: { key: string; items: MediaTile[] }[] = []
     for (let at = 0; at < tiles.length; at += perBlock) {
       out.push({ key: `block:${at / perBlock}:${perBlock}`, items: tiles.slice(at, at + perBlock) })
     }
     return out
-  }, [tiles, perBlock])
+  }, [view, tiles, perBlock])
   const keys = useMemo(() => blocks.map((block) => block.key), [blocks])
   const tileWidth = width > 0 ? tileWidthIn(width, columns) : TILE_WIDTHS[sizeStep(size)]
   const lineHeight = tileWidth / galleryRatio + TILE_GAP
@@ -154,12 +152,28 @@ export function MediaTiles({
     offset: 0,
     estimate,
     overscan: DEFAULT_OVERSCAN,
+    enabled: view === "gallery",
   })
+
+  const estimateMasonryHeight = useCallback(
+    (tile: MediaTile, columnWidth: number) => {
+      const shape =
+        tile.thumbnailUrl !== null ? (knownTileShapes.get(tile.thumbnailUrl) ?? tile.ratio) : 1
+      return columnWidth / shape + (tile.mark ? MARK_LINE_PX : 0)
+    },
+    [],
+  )
 
   useLayoutEffect(() => {
     if (!scrollToKeyRef) return
     scrollToKeyRef.current = (key: string) => {
       if (!scrollerEl) return false
+      if (view === "masonry") {
+        const placement = masonryLayoutRef.current?.byKey.get(key)
+        if (!placement) return false
+        scrollerEl.scrollTo({ top: placement.top, behavior: "smooth" })
+        return true
+      }
       const index = tiles.findIndex((item) => item.key === key)
       if (index === -1) return false
       const blockIndex = Math.floor(index / perBlock)
@@ -172,34 +186,53 @@ export function MediaTiles({
     return () => {
       scrollToKeyRef.current = null
     }
-  }, [scrollToKeyRef, scrollerEl, tiles, perBlock, columns, lineHeight, rows.layout.starts])
+  }, [scrollToKeyRef, scrollerEl, view, tiles, perBlock, columns, lineHeight, rows.layout.starts])
 
   return (
     // The scrollbar's room is kept, so its coming and going never changes how many columns fit.
     <div ref={bindScroller} className={classes("overflow-y-auto [scrollbar-gutter:stable]", className)}>
       {/* Padded for the focus outline. */}
       <div className="p-1">
-        {rows.before > 0 && <div style={{ height: rows.before }} />}
-        {blocks.slice(rows.first, rows.last + 1).map((block) => (
-          <div key={block.key} data-row-key={block.key} ref={rows.measure} className="pb-2 last:pb-0">
-            <TiledItems
-              items={block.items}
-              view={view}
-              size={size}
-              width={width}
-              render={(spec, labels) => (
-                <Tile
-                  key={spec.key}
-                  spec={spec}
-                  ratio={view === "gallery" ? galleryRatio : null}
-                  labels={labels}
-                  disabled={disabled}
+        {view === "masonry" ? (
+          <VirtualMasonry
+            items={tiles}
+            size={size}
+            width={width}
+            scrollElement={scrollerEl}
+            keyOf={(tile) => tile.key}
+            estimateHeight={estimateMasonryHeight}
+            onLayout={(layout) => {
+              masonryLayoutRef.current = layout
+            }}
+            render={(spec, labels) => (
+              <Tile as="div" spec={spec} ratio={null} labels={labels} disabled={disabled} />
+            )}
+          />
+        ) : (
+          <>
+            {rows.before > 0 && <div style={{ height: rows.before }} />}
+            {blocks.slice(rows.first, rows.last + 1).map((block) => (
+              <div key={block.key} data-row-key={block.key} ref={rows.measure} className="pb-2 last:pb-0">
+                <TiledItems
+                  items={block.items}
+                  view="gallery"
+                  size={size}
+                  width={width}
+                  render={(spec, labels) => (
+                    <Tile
+                      key={spec.key}
+                      spec={spec}
+                      ratio={galleryRatio}
+                      labels={labels}
+                      disabled={disabled}
+                    />
+                  )}
                 />
-              )}
-            />
-          </div>
-        ))}
-        {rows.after > 0 && <div style={{ height: rows.after }} />}
+              </div>
+            ))}
+            {rows.after > 0 && <div style={{ height: rows.after }} />}
+          </>
+        )}
       </div>
     </div>
   )
@@ -239,7 +272,7 @@ export function TiledItems<Item>({ items, view, size, width: providedWidth, rend
   const width = !usesOwnObserver ? providedWidth : measuredWidth
   const columns = columnsFor(width, size)
   const tileWidth = width > 0 ? tileWidthIn(width, columns) : TILE_WIDTHS[sizeStep(size)]
-  const labels: TileLabels = tileWidth < TINY_TILE ? "hidden" : tileWidth < SMALL_TILE ? "small" : "full"
+  const labels: TileLabels = tileLabelsFor(tileWidth)
   return (
     <div ref={inner}>
       {view === "gallery" ? (
@@ -259,12 +292,10 @@ export function TiledItems<Item>({ items, view, size, width: providedWidth, rend
   )
 }
 
-/** How a picture's corner labels show: as they are, shrunk on a small picture, or left out on a tiny one, where they
- * would cover it. */
-export type TileLabels = "full" | "small" | "hidden"
-
+export type { TileLabels }
 
 interface TileProps {
+  as?: "li" | "div"
   spec: MediaTile
   /** Gallery's shape, or null for the picture's own (Masonry). */
   ratio: number | null
@@ -274,20 +305,23 @@ interface TileProps {
 
 /** One picture, with its box at the top left, dimmed while unticked, and its mark under it. In Masonry, one without a
  * picture is square. */
-function Tile({ spec, ratio, labels, disabled }: TileProps) {
+function Tile({ as = "li", spec, ratio, labels, disabled }: TileProps) {
   const [ownRatio, setOwnRatio] = useState<number | null>(() =>
-    spec.thumbnailUrl === null ? null : (knownShapes.get(spec.thumbnailUrl) ?? null),
+    spec.thumbnailUrl === null ? null : (knownTileShapes.get(spec.thumbnailUrl) ?? null),
   )
-  const tile = useRef<HTMLLIElement>(null)
+  const tile = useRef<HTMLElement | null>(null)
   const menu = useContextMenu(tile)
   const { thumbnailUrl, fallbackThumbnailUrl = null, fallbackIcon: FallbackIcon, picked, locked, mark, menuLabel, menuItems, onPreview } = spec
   const { source, advance } = useImageSource(thumbnailUrl, fallbackThumbnailUrl)
   const pictured = source !== null
   const shown = picked && !locked
   const inactive = disabled || locked
+  const Tag = as
   return (
-    <li
-      ref={tile}
+    <Tag
+      ref={(node: HTMLElement | null) => {
+        tile.current = node
+      }}
       data-item={spec.key}
       data-select-key={spec.key}
       data-select-disabled={inactive ? "true" : undefined}
@@ -330,7 +364,7 @@ function Tile({ spec, ratio, labels, disabled }: TileProps) {
                 const shape = ownShape(event.currentTarget)
                 if (shape !== null) {
                   setOwnRatio(shape)
-                  if (thumbnailUrl !== null) knownShapes.set(thumbnailUrl, shape)
+                  if (thumbnailUrl !== null) knownTileShapes.set(thumbnailUrl, shape)
                 }
               }}
               onError={advance}
@@ -380,7 +414,7 @@ function Tile({ spec, ratio, labels, disabled }: TileProps) {
       {menu.at && menuItems && (
         <ContextMenu label={menuLabel ?? spec.label} items={menuItems()} at={menu.at} onClose={menu.close} />
       )}
-    </li>
+    </Tag>
   )
 }
 

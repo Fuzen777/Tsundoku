@@ -1,5 +1,7 @@
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -8,6 +10,13 @@ import {
   type Ref,
   type RefObject,
 } from "react"
+
+export const PageScrollContext = createContext<HTMLElement | null>(null)
+
+/** Returns the enclosing `Page`'s scrollable element once mounted, or `null` outside `Page`. */
+export function usePageScrollElement(): HTMLElement | null {
+  return useContext(PageScrollContext)
+}
 
 /*
   A long list that draws only the rows on screen and a few around them. The rows not drawn are stood in for by two
@@ -118,6 +127,8 @@ export interface VirtualRows extends RowRange {
   layout: RowLayout
   /** Current `scrollTop` of `scroller` inside `useVirtualRows`. */
   scrollTop: number
+  /** Current `clientHeight` of `scroller` inside `useVirtualRows`. */
+  viewportHeight: number
   /** The ref of each row drawn, which also needs its key in `data-row-key`: it measures the row whenever its size
    * changes. The space between rows belongs inside it, as padding, so it's measured too. */
   measure: (element: HTMLElement | null) => (() => void) | undefined
@@ -200,7 +211,7 @@ export function useVirtualRows({
     },
     [enabled, rowObserver],
   )
-  return { ...range, layout, scrollTop: view.top, measure }
+  return { ...range, layout, scrollTop: view.top, viewportHeight: view.height, measure }
 }
 
 /**

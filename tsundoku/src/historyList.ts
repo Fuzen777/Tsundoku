@@ -99,6 +99,12 @@ export function historyEntries({ videos, groups, folded, perBlock }: EntriesOpti
       for (const video of part) entries.push({ kind: "row", key: `video:${video.id}`, video })
       return
     }
+    if (perBlock === Number.POSITIVE_INFINITY) {
+      if (part.length > 0) {
+        entries.push({ kind: "tiles", key: `tiles:${groupKey}:masonry`, videos: [...part] })
+      }
+      return
+    }
     for (let at = 0; at < part.length; at += perBlock) {
       // Named by its place, so the last block keeps its key (and its height) as it fills.
       const key = `tiles:${groupKey}:${at / perBlock}:${perBlock}`

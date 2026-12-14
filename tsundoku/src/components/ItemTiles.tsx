@@ -7,7 +7,9 @@ import { PresentItem } from "./PresentItem"
 import { classes, LIFTED_SHADOW, LIFTS_ON_HOVER } from "./styles"
 import { useContextMenu } from "../useContextMenu"
 import { sitePictureUrl } from "../api"
+import { knownTileShapes } from "../masonryLayout"
 import { useImageSource } from "../previewThumbnails"
+import { VirtualMasonry } from "./VirtualMasonry"
 
 /*
   A list's items as pictures, in Masonry or Gallery, a click opening an item's full row in the details panel along the
@@ -35,35 +37,62 @@ interface ItemTilesProps<Item> {
   galleryRatio: number
   /** The item whose row the details panel shows, if any. */
   shownId: number | null
+  /** Optional height estimate for continuous virtualized Masonry before each tile is measured. */
+  estimateHeight?: (item: Item, tileWidth: number) => number
   renderTile: (item: Item, place: TilePlace) => ReactNode
 }
 
 /** A run of items as pictures, the one whose row the details panel shows ringed. */
-export function ItemTiles<Item>({ items, view, size, keyOf, galleryRatio, shownId, renderTile }: ItemTilesProps<Item>) {
+export function ItemTiles<Item>({
+  items,
+  view,
+  size,
+  keyOf,
+  galleryRatio,
+  shownId,
+  estimateHeight,
+  renderTile,
+}: ItemTilesProps<Item>) {
+  const fallbackEstimate = (item: Item, tileWidth: number) => (estimateHeight ? estimateHeight(item, tileWidth) : tileWidth / galleryRatio)
+
   return (
     // Padded for the focus outline.
     <div className="p-1">
-      <TiledItems
-        items={items}
-        view={view}
-        size={size}
-        render={(item, labels) => (
-          <PresentItem key={keyOf(item)} itemKey={keyOf(item)} as="li" className="min-w-0">
-            {renderTile(item, {
-              ratio: view === "gallery" ? galleryRatio : null,
-              labels,
-              shown: keyOf(item) === shownId,
-            })}
-          </PresentItem>
-        )}
-      />
+      {view === "masonry" ? (
+        <VirtualMasonry
+          items={items}
+          size={size}
+          keyOf={keyOf}
+          estimateHeight={fallbackEstimate}
+          render={(item, labels) => (
+            <PresentItem itemKey={keyOf(item)} as="div" className="min-w-0">
+              {renderTile(item, {
+                ratio: null,
+                labels,
+                shown: keyOf(item) === shownId,
+              })}
+            </PresentItem>
+          )}
+        />
+      ) : (
+        <TiledItems
+          items={items}
+          view={view}
+          size={size}
+          render={(item, labels) => (
+            <PresentItem key={keyOf(item)} itemKey={keyOf(item)} as="li" className="min-w-0">
+              {renderTile(item, {
+                ratio: galleryRatio,
+                labels,
+                shown: keyOf(item) === shownId,
+              })}
+            </PresentItem>
+          )}
+        />
+      )}
     </div>
   )
 }
-
-/** Pictures' own shapes once loaded, by address: a picture drawn anew (a view switched, a group unfolded) has its size
- * from its first frame, so nothing above or beside it moves. */
-const knownShapes = new Map<string, number>()
 
 interface ItemTileProps {
   /** Its item's ID, which `useShownRow` finds it by. */
@@ -146,7 +175,7 @@ export function ItemTile({
   const menu = useContextMenu(tile)
   const { source, advance } = useImageSource(thumbnailUrl, fallbackThumbnailUrl)
   const [ownRatio, setOwnRatio] = useState<number | null>(() =>
-    thumbnailUrl === null ? null : (knownShapes.get(thumbnailUrl) ?? null),
+    thumbnailUrl === null ? null : (knownTileShapes.get(thumbnailUrl) ?? null),
   )
   const pictured = !picture && source !== null
   const aspectRatio = tileAspectRatio({ pictured, galleryRatio: ratio, ownRatio, fallbackShape: shape })
@@ -218,7 +247,7 @@ export function ItemTile({
             onLoad={(event) => {
               const loaded = ownShape(event.currentTarget)
               setOwnRatio(loaded)
-              if (loaded !== null && thumbnailUrl !== null) knownShapes.set(thumbnailUrl, loaded)
+              if (loaded !== null && thumbnailUrl !== null) knownTileShapes.set(thumbnailUrl, loaded)
             }}
             onError={advance}
           />

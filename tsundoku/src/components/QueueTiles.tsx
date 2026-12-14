@@ -47,6 +47,7 @@ import { describeHold } from "../holds"
 import { videoGalleryInfo } from "../multiImagePreview"
 import { useAppActions } from "../navigation"
 import { cachedPreviewSource } from "../previewThumbnails"
+import { knownTileShapes } from "../masonryLayout"
 import { useDoubleClickPreviews, usePackages } from "../queries"
 import { useDownloadProgress } from "../queueEvents"
 import {
@@ -107,6 +108,12 @@ export function QueueTiles({ items, view, size, rows }: QueueTilesProps) {
         keyOf={(item) => item.id}
         galleryRatio={galleryRatio}
         shownId={rows.shown?.id ?? null}
+        estimateHeight={(item, tileWidth) => {
+          const thumbUrl = cachedPreviewSource(item.video.thumbnailUrl).url
+          if (!thumbUrl) return 96
+          const shape = knownTileShapes.get(thumbUrl) ?? (item.video.post !== null ? 4 / 5 : 16 / 9)
+          return tileWidth / shape
+        }}
         renderTile={(item, place) => (
           <QueueTile item={item} place={place} onShow={rows.show} onHide={rows.hide} onError={setError} />
         )}

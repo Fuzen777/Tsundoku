@@ -91,4 +91,16 @@ describe("the history's entries", () => {
     const last = entries.at(-1)
     expect(last?.kind === "tiles" && last.videos.map((video) => video.id)).toEqual([8, 9])
   })
+
+  it("emits a single continuous tile run per group for Masonry", () => {
+    const entries = historyEntries({ videos: videos(9), groups, folded: new Set(), perBlock: Number.POSITIVE_INFINITY })
+    expect(kinds(entries)).toEqual([
+      "/site:youtube",
+      "tiles:site:youtube:masonry",
+      "/site:vimeo",
+      "tiles:site:vimeo:masonry",
+      "/site:x",
+      "tiles:site:x:masonry",
+    ])
+  })
 })

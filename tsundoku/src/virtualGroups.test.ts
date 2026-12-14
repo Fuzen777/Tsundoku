@@ -49,6 +49,19 @@ describe("flattenGroupedSections", () => {
       perBlock: 2,
     })
     expect(tileEntries2[0].key).not.toBe(tileEntries4[0].key)
+
+    const continuousMasonry = flattenGroupedSections({
+      sections: [{ groups, grouped: false }],
+      collapsed: new Set(),
+      keyOf: (entry) => entry.id,
+      perBlock: Number.POSITIVE_INFINITY,
+    })
+    expect(continuousMasonry).toHaveLength(1)
+    expect(continuousMasonry[0]).toMatchObject({
+      kind: "tiles",
+      key: "tiles:s0:r0:masonry",
+      items: [item(1), item(2), item(3), item(4), item(5)],
+    })
   })
 
   it("handles 2-level nested groups, NO_GROUP, and folded groups", () => {

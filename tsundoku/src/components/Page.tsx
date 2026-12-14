@@ -1,4 +1,5 @@
-import type { ReactNode, Ref, UIEventHandler } from "react"
+import { useCallback, useState, type ReactNode, type Ref, type UIEventHandler } from "react"
+import { assignRef, PageScrollContext } from "../virtualRows"
 import { classes } from "./styles"
 
 interface PageProps {
@@ -20,6 +21,15 @@ interface PageProps {
 
 /** A view's frame: its title, then content that scrolls on its own. */
 export function Page({ title, actions, viewControls, top, scrollRef, onScroll, children }: PageProps) {
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null)
+  const bindScroll = useCallback(
+    (node: HTMLDivElement | null) => {
+      setScrollEl((current) => (current === node ? current : node))
+      return assignRef(scrollRef, node)
+    },
+    [scrollRef],
+  )
+
   return (
     <section className="flex h-full flex-col">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-6 pt-5 pb-3">
@@ -38,14 +48,14 @@ export function Page({ title, actions, viewControls, top, scrollRef, onScroll, c
       {/* The scrollbar's room is kept while there's nothing to scroll, so nothing moves sideways when it comes: a list
           growing longer, or the details panel taking room from it. */}
       <div
-        ref={scrollRef}
+        ref={bindScroll}
         onScroll={onScroll}
         className={classes(
           "flex-1 overflow-auto px-6 pb-6 [scrollbar-gutter:stable]",
           top ? "min-h-40" : "min-h-0",
         )}
       >
-        {children}
+        <PageScrollContext value={scrollEl}>{children}</PageScrollContext>
       </div>
     </section>
   )

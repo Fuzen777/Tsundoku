@@ -109,6 +109,7 @@ import { Thumbnail } from "../components/Thumbnail"
 import { CreatorThumbnail } from "../components/CreatorThumbnail"
 import { pendingPicture } from "../creatorPictures"
 import { cachedPreviewSource } from "../previewThumbnails"
+import { knownTileShapes } from "../masonryLayout"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
 import { describeDownloadError, describePreviewError, fixFor, needsPassword, type ErrorDescription } from "../errors"
 import { useFoldedGroups } from "../foldedGroups"
@@ -300,7 +301,7 @@ export function PendingView() {
     keyOf: (link) => link.id,
     bundleKeyOf: pendingBundleKey,
     keepSingle: isPackageBundleKey,
-    tiles: tiles !== null,
+    tileView: tiles,
     tileSize: layout.size,
     galleryRatio: links.every((link) => link.preview?.video.post) ? 1 : 16 / 9,
     rowEstimate: 108,
@@ -1370,6 +1371,14 @@ function PendingTiles({ links, view, size, rows, packages, onRename, onNewPackag
         keyOf={(link) => link.id}
         galleryRatio={galleryRatio}
         shownId={rows.shown?.id ?? null}
+        estimateHeight={(link, tileWidth) => {
+          const picture = pendingPicture(link)
+          if (picture?.kind !== "thumbnail") return 96
+          const thumbUrl = cachedPreviewSource(picture.url).url
+          if (!thumbUrl) return 96
+          const shape = knownTileShapes.get(thumbUrl) ?? (link.preview?.video.post != null ? 4 / 5 : 16 / 9)
+          return tileWidth / shape
+        }}
         renderTile={(link, place) => (
           <PendingTile
             link={link}

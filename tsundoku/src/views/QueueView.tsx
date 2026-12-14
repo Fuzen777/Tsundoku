@@ -201,7 +201,7 @@ export function QueueView() {
     keyOf: (item) => item.id,
     bundleKeyOf: queueBundleKey,
     keepSingle: isPackageBundleKey,
-    tiles: tiles !== null,
+    tileView: tiles,
     tileSize: layout.size,
     galleryRatio: items.every((item) => item.video.post !== null) ? 1 : 16 / 9,
     rowEstimate: 102,

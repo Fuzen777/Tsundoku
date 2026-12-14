@@ -257,7 +257,7 @@ export function TorrentsView() {
     sections,
     collapsed: folds.collapsed,
     keyOf: (torrent) => `${layout}:${torrent.id}`,
-    tiles: false,
+    tileView: null,
     tileSize: 0,
     galleryRatio: 16 / 9,
     rowEstimate: TORRENT_ROW_ESTIMATES[layout],

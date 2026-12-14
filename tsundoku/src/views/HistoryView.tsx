@@ -67,6 +67,7 @@ import { Thumbnail } from "../components/Thumbnail"
 import { CreatorThumbnail } from "../components/CreatorThumbnail"
 import { ListingPicture } from "../components/ListingPicker"
 import { historyCreatorPicture } from "../creatorPictures"
+import { knownTileShapes } from "../masonryLayout"
 import { historyGalleryInfo } from "../multiImagePreview"
 import { onAControl } from "../queueItems"
 import { historyRenameTarget } from "../rename"
@@ -216,7 +217,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
     (groupsShown !== null && !pagesAreOld && groupsShown.reduce((sum, shown) => sum + shown.count, 0) === total)
   const folds = useFoldedGroups("history")
   const tileColumns = columnsFor(listBox.width - TILES_PADDING, layout.size)
-  const perBlock = tiles ? tileColumns * LINES_PER_BLOCK : null
+  const perBlock = tiles === "gallery" ? tileColumns * LINES_PER_BLOCK : tiles === "masonry" ? Number.POSITIVE_INFINITY : null
   const builtEntries = useMemo(
     () => (inStep ? historyEntries({ videos, groups: groupsShown, folded: folds.collapsed, perBlock }) : null),
     [inStep, videos, groupsShown, folds.collapsed, perBlock],
@@ -278,11 +279,15 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
     estimate,
     overscan: OVERSCAN,
   })
+  const distanceToBottom = Math.max(
+    0,
+    rows.layout.total - (rows.scrollTop - listBox.top + rows.viewportHeight),
+  )
   useEffect(() => {
-    if (hasNextPage && !isFetchingNextPage && (rows.after < LOAD_AHEAD || videos.length < readUpTo)) {
+    if (hasNextPage && !isFetchingNextPage && (distanceToBottom < LOAD_AHEAD || videos.length < readUpTo)) {
       void fetchNextPage()
     }
-  }, [hasNextPage, isFetchingNextPage, rows.after, videos.length, readUpTo, fetchNextPage])
+  }, [hasNextPage, isFetchingNextPage, distanceToBottom, videos.length, readUpTo, fetchNextPage])
 
   // A new search, filter, grouping or sort starts from the top of its results, with nothing ticked: ticked rows the
   // new results don't show could otherwise be forgotten unseen.
@@ -461,6 +466,13 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
               keyOf={(video) => video.id}
               galleryRatio={galleryRatio}
               shownId={tileRows.shown?.id ?? null}
+              estimateHeight={(video, tileWidth) => {
+                if (historyCreatorPicture(video)) return 96
+                const thumbUrl = (video.thumbnailFile && keptThumbnailUrl(video.thumbnailFile)) || video.thumbnailUrl
+                if (!thumbUrl) return 96
+                const shape = knownTileShapes.get(thumbUrl) ?? (video.post !== null ? 4 / 5 : 16 / 9)
+                return tileWidth / shape
+              }}
               renderTile={(video, place) => (
                 <HistoryTile
                   video={video}

@@ -95,6 +95,18 @@ export function flattenGroupedSections<Item>({
       })
       return
     }
+    if (perBlock === Number.POSITIVE_INFINITY) {
+      if (items.length > 0) {
+        entries.push({
+          kind: "tiles",
+          key: `tiles:${scopeKey}:masonry`,
+          items: [...items],
+          inBundle,
+          bundleLast: finalBundle,
+        })
+      }
+      return
+    }
     for (let at = 0; at < items.length; at += perBlock) {
       entries.push({
         kind: "tiles",
@@ -312,7 +324,7 @@ interface UseVirtualGroupedListOptions<Item> {
   keyOf: (item: Item) => RowKey
   bundleKeyOf?: (item: Item) => string | null
   keepSingle?: (key: string) => boolean
-  tiles: boolean
+  tileView?: "masonry" | "gallery" | null
   tileSize: number
   galleryRatio: number
   rowEstimate: number
@@ -333,7 +345,7 @@ export function useVirtualGroupedList<Item>({
   keyOf,
   bundleKeyOf,
   keepSingle,
-  tiles,
+  tileView = null,
   tileSize,
   galleryRatio,
   rowEstimate,
@@ -348,7 +360,12 @@ export function useVirtualGroupedList<Item>({
   const { bindHead, bindList, listBox } = useListBox(scroller, enabled, measureKey)
   const innerWidth = listBox.width - TILES_PADDING
   const tileColumns = columnsFor(Math.max(0, innerWidth), tileSize)
-  const perBlock = tiles ? tileColumns * LINES_PER_BLOCK : null
+  const perBlock =
+    tileView === "gallery"
+      ? tileColumns * LINES_PER_BLOCK
+      : tileView === "masonry"
+        ? Number.POSITIVE_INFINITY
+        : null
 
   const entries = useMemo(
     () => (enabled ? flattenGroupedSections({ sections, collapsed, keyOf, bundleKeyOf, keepSingle, perBlock }) : []),

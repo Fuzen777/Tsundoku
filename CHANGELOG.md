@@ -2,6 +2,14 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.158 · 2026-12-14
+
+### Fixed
+
+- **Virtualized Masonry Column Seams in Picker and Views (TSUN-072)**:
+  - Replaced 4-row block-chunked Masonry virtualization (`LINES_PER_BLOCK = 4`) with a continuous shortest-column virtualized layout (`VirtualMasonry` + `masonryLayout.ts`) shared across **Listing Picker**, **Watched**, **Post Files**, **Pending**, **Downloads**, and **History**, eliminating horizontal alignment seams and blank vertical column gaps while keeping smooth scrolling, `ResizeObserver` height tracking, marquee selection, `+`/`−` resizing, and `scrollToKeyRef` jumps.
+  - Updated History infinite scroll lookahead (`distanceToBottom`) so continuous ungrouped Masonry loads pages progressively on scroll rather than eagerly fetching every page.
+
 ## 0.2.157 · 2026-12-14
 
 ### Fixed
