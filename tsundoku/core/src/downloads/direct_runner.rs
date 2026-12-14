@@ -494,6 +494,7 @@ mod tests {
             stream_referer: None,
             stream_title: None,
             browser_cookies: None,
+            cookie_container: None,
         }
     }
 

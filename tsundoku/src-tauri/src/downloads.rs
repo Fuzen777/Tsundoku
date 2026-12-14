@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, State};
+use tsundoku_core::browsers::BrowserContainer;
 use tsundoku_core::database::Database;
 use tsundoku_core::downloads::{
     DownloadError, DownloadLog, DownloadProgress, DownloadProgressEvent, DownloadQueue,
@@ -552,6 +553,12 @@ pub fn save_download_options(
     let saved = queue.set_options(options)?;
     pending.wake_reader();
     Ok(saved)
+}
+
+/// Firefox/Zen containers discovered in the active browser setting's profile (`containers.json`).
+#[tauri::command]
+pub fn browser_containers(queue: Queue<'_>) -> Vec<BrowserContainer> {
+    tsundoku_core::browsers::available_containers(queue.options().cookies_browser)
 }
 
 /// How the Pending and Queue views group and sort their lists.

@@ -389,6 +389,41 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX idx_packages_last_used_at ON packages (last_used_at DESC, id DESC);
     ALTER TABLE pending_links ADD COLUMN package_id INTEGER REFERENCES packages (id) ON DELETE SET NULL;
     ALTER TABLE queue_items ADD COLUMN package_id INTEGER REFERENCES packages (id) ON DELETE SET NULL;",
+    // 48: optional Firefox/Zen cookie container override (`firefox-default` or `firefox-container-<id>`) on pending
+    // links, queued downloads, and watched sources; `watched_sources` allows the same URL across distinct containers.
+    "ALTER TABLE pending_links ADD COLUMN cookie_container TEXT;
+    ALTER TABLE queue_items ADD COLUMN cookie_container TEXT;
+    CREATE TABLE watched_sources_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        url TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        site_name TEXT NOT NULL,
+        thumbnail_url TEXT,
+        folder TEXT,
+        preset TEXT,
+        added_at INTEGER NOT NULL,
+        last_checked_at INTEGER,
+        last_error TEXT,
+        picture TEXT,
+        new_items_start TEXT,
+        unpack TEXT,
+        custom_name TEXT,
+        disabled INTEGER NOT NULL DEFAULT 0,
+        cookie_container TEXT
+    );
+    INSERT INTO watched_sources_new (
+        id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error,
+        picture, new_items_start, unpack, custom_name, disabled, cookie_container
+    )
+    SELECT
+        id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error,
+        picture, new_items_start, unpack, custom_name, disabled, NULL
+    FROM watched_sources;
+    DROP TABLE watched_sources;
+    ALTER TABLE watched_sources_new RENAME TO watched_sources;
+    CREATE UNIQUE INDEX watched_sources_url_container
+        ON watched_sources (url, COALESCE(cookie_container, ''));",
 ];
 
 pub struct Database {
@@ -430,12 +465,44 @@ fn migrate(connection: &mut Connection) -> Result<(), HistoryError> {
         return Err(HistoryError::NewerVersion { version });
     }
     for (index, migration) in MIGRATIONS.iter().enumerate().skip(version as usize) {
-        let transaction = connection.transaction()?;
-        transaction.execute_batch(migration)?;
-        transaction.pragma_update(None, "user_version", index as i64 + 1)?;
-        transaction.commit()?;
+        run_migration(connection, index, migration)?;
     }
     Ok(())
+}
+
+fn run_migration(
+    connection: &mut Connection,
+    index: usize,
+    migration: &str,
+) -> Result<(), HistoryError> {
+    let rebuilds_fk_parent = migration.contains("DROP TABLE watched_sources");
+    if rebuilds_fk_parent {
+        // SQLite ignores PRAGMA foreign_keys inside a transaction, and dropping a parent with foreign_keys ON would
+        // cascade-delete child rows (`watched_items`).
+        connection.pragma_update(None, "foreign_keys", false)?;
+    }
+    let outcome = (|| -> Result<(), HistoryError> {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(migration)?;
+        if rebuilds_fk_parent {
+            let mut check = transaction.prepare("PRAGMA foreign_key_check")?;
+            if check.query([])?.next()?.is_some() {
+                return Err(HistoryError::Database {
+                    detail: "foreign key check failed after watched_sources migration".to_owned(),
+                });
+            }
+        }
+        transaction.pragma_update(None, "user_version", index as i64 + 1)?;
+        transaction.commit()?;
+        Ok(())
+    })();
+    if rebuilds_fk_parent {
+        let restore = connection.pragma_update(None, "foreign_keys", true);
+        if outcome.is_ok() {
+            restore?;
+        }
+    }
+    outcome
 }
 
 #[cfg(test)]
@@ -816,6 +883,73 @@ mod tests {
                 ("6".to_owned(), "skipped".to_owned()),
                 ("7".to_owned(), "new".to_owned()),
             ]
+        );
+    }
+
+    #[test]
+    fn migration_48_preserves_watched_items_and_allows_distinct_containers_per_url() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tsundoku.db");
+        let target_migration = MIGRATIONS.len() - 1;
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .pragma_update(None, "foreign_keys", true)
+                .unwrap();
+            for migration in &MIGRATIONS[..target_migration] {
+                connection.execute_batch(migration).unwrap();
+            }
+            connection
+                .pragma_update(None, "user_version", target_migration as i64)
+                .unwrap();
+            connection
+                .execute_batch(
+                    "INSERT INTO watched_sources (id, url, kind, name, site_name, added_at)
+                     VALUES (1, 'https://x.com/i/history/likes', 'account', 'X Likes', 'x.com', 100);
+                     INSERT INTO watched_items (source, site, item_id, video, state, first_seen_at, position)
+                     VALUES (1, 'twitter', '42', '{\"site\":\"twitter\",\"videoId\":\"42\",\"url\":\"https://x.com/u/status/42\",\"title\":\"T\"}', 'seen', 100, 0);",
+                )
+                .unwrap();
+        }
+
+        let database = Database::open(&path).unwrap();
+        let connection = database.lock();
+        let items: Vec<(i64, String, String)> = connection
+            .prepare("SELECT source, item_id, state FROM watched_items")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(items, [(1, "42".to_owned(), "seen".to_owned())]);
+
+        // Second watched source with same URL in another container succeeds; duplicate (url, container) fails.
+        connection
+            .execute(
+                "INSERT INTO watched_sources (url, kind, name, site_name, added_at, cookie_container)
+                 VALUES ('https://x.com/i/history/likes', 'account', 'X Likes', 'x.com', 200, 'firefox-container-6')",
+                [],
+            )
+            .unwrap();
+        assert!(
+            connection
+                .execute(
+                    "INSERT INTO watched_sources (url, kind, name, site_name, added_at, cookie_container)
+                     VALUES ('https://x.com/i/history/likes', 'account', 'X Likes', 'x.com', 201, NULL)",
+                    [],
+                )
+                .is_err(),
+            "duplicate (url, default/NULL) must be rejected"
+        );
+        assert!(
+            connection
+                .execute(
+                    "INSERT INTO watched_sources (url, kind, name, site_name, added_at, cookie_container)
+                     VALUES ('https://x.com/i/history/likes', 'account', 'X Likes', 'x.com', 202, 'firefox-container-6')",
+                    [],
+                )
+                .is_err(),
+            "duplicate (url, container) must be rejected"
         );
     }
 

@@ -181,7 +181,7 @@ pub trait TakeSink: Send + Sync {
         link: &str,
         page: Option<&str>,
     ) -> Option<TakeBrowserRule>;
-    fn send_browser_link(&self, url: &str) -> SentLinkOutcome;
+    fn send_browser_link(&self, url: &str, cookie_container: Option<&str>) -> SentLinkOutcome;
     fn send_browser_stream(
         &self,
         _stream: BrowserStream,
@@ -657,10 +657,11 @@ impl Bridge {
             }
             "sendLink" => {
                 let url = text("url").unwrap_or_default();
+                let store_id = text("storeId");
                 let bridge = Arc::clone(self);
                 let connection = Arc::clone(connection);
                 thread::spawn(move || {
-                    let outcome = bridge.handle_send_link(&url);
+                    let outcome = bridge.handle_send_link(&url, store_id.as_deref());
                     reply(&connection, id, json!({ "outcome": outcome }));
                 });
             }
@@ -1104,9 +1105,10 @@ impl Bridge {
         }
     }
 
-    fn handle_send_link(&self, url: &str) -> SentLinkOutcome {
+    fn handle_send_link(&self, url: &str, store_id: Option<&str>) -> SentLinkOutcome {
         let trimmed = url.trim();
-        let outcome = self.sink.send_browser_link(trimmed);
+        let container = crate::browsers::normalize_container_id(store_id);
+        let outcome = self.sink.send_browser_link(trimmed, container.as_deref());
         if matches!(
             outcome,
             SentLinkOutcome::Torrents | SentLinkOutcome::Pending
@@ -1640,7 +1642,7 @@ mod tests {
         rule_decision_for_size: Mutex<Option<(u64, TakeBrowserRule)>>,
         depends_on_size: AtomicBool,
         magnet_rule: Mutex<Option<TakeBrowserRule>>,
-        sent_links: Mutex<Vec<String>>,
+        sent_links: Mutex<Vec<(String, Option<String>)>>,
         sent_streams: Mutex<Vec<(BrowserStream, Option<String>)>>,
         send_outcome: Mutex<Option<SentLinkOutcome>>,
         url_statuses: Mutex<HashMap<String, super::super::UrlStatus>>,
@@ -1717,8 +1719,11 @@ mod tests {
         ) -> Option<TakeBrowserRule> {
             self.magnet_rule.lock().unwrap().clone()
         }
-        fn send_browser_link(&self, url: &str) -> SentLinkOutcome {
-            self.sent_links.lock().unwrap().push(url.to_owned());
+        fn send_browser_link(&self, url: &str, cookie_container: Option<&str>) -> SentLinkOutcome {
+            self.sent_links
+                .lock()
+                .unwrap()
+                .push((url.to_owned(), cookie_container.map(str::to_owned)));
             self.send_outcome
                 .lock()
                 .unwrap()
@@ -2208,12 +2213,24 @@ mod tests {
         );
         wait_for(|| sink.taken.lock().unwrap().len() == 2);
 
-        // 5. sendLink records SeenVerdict::Sent; bypassed event records LeftReason::Bypassed; clear_seen clears.
+        // 5. sendLink records SeenVerdict::Sent and forwards normalized storeId; bypassed event records LeftReason::Bypassed.
         send(
             &helper,
-            json!({ "id": "s1", "type": "sendLink", "url": "https://www.youtube.com/watch?v=abc" }),
+            json!({
+                "id": "s1",
+                "type": "sendLink",
+                "url": "https://x.com/i/history/likes",
+                "storeId": "firefox-container-6"
+            }),
         );
         assert_eq!(answer(&helper)["outcome"], "pending");
+        assert_eq!(
+            sink.sent_links.lock().unwrap().as_slice(),
+            [(
+                "https://x.com/i/history/likes".to_owned(),
+                Some("firefox-container-6".to_owned())
+            )]
+        );
         send(
             &helper,
             json!({ "type": "event", "name": "bypassed", "data": { "id": "b1", "url": "https://example.com/a.zip", "name": "a.zip" } }),

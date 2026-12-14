@@ -221,6 +221,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         Arc::new(FfmpegMaker {
             tools: Arc::clone(&tools),
             work_folder: thumbnails_folder.clone(),
+            preview_thumbnails_folder: Some(preview_thumbnails_folder.clone()),
         }),
     )
     .start();
@@ -241,14 +242,19 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     creator_pictures.prune_site_icons(site_icons);
     creator_pictures.start();
     app.manage(history::CreatorPicturesFolder(creator_pictures_folder));
-    // Preview thumbnails for Pending links and queued downloads, persisted on disk until removed.
+    // Preview thumbnails for Pending links, saved Pending listings, and queued downloads, persisted on disk until
+    // removed.
+    let settings_for_previews = Arc::clone(&settings);
     let preview_thumbnails = PreviewThumbnails::new(
         Arc::clone(&database),
         preview_thumbnails_folder,
         Arc::new(FfmpegPreviewMaker {
             tools: Arc::clone(&tools),
         }),
-    );
+    )
+    .with_pause_check(Arc::new(move || {
+        settings_for_previews.get().paused.downloads
+    }));
     preview_thumbnails::start(Arc::clone(&preview_thumbnails));
     preview_thumbnails.start();
     app.manage(preview_thumbnails);
@@ -738,6 +744,7 @@ pub fn run() {
             pending::set_pending_folder,
             pending::set_pending_rule,
             pending::set_pending_presets,
+            pending::set_pending_cookie_container,
             pending::set_pending_folders,
             pending::set_pending_rules,
             pending::rename_pending_link,
@@ -797,6 +804,7 @@ pub fn run() {
             title_bar::place_maximize_button,
             downloads::download_options,
             downloads::save_download_options,
+            downloads::browser_containers,
             toast_overlay::get_toast_notifications,
             toast_overlay::dismiss_toast_notification,
             toast_overlay::open_toast_notification,

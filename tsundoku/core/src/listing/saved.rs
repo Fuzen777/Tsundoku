@@ -303,6 +303,22 @@ impl PendingListings {
         Ok(())
     }
 
+    /// Removes a cached Pending listing and its saved items (e.g. when its cookie container changes).
+    pub fn remove(&self, pending_id: i64) -> Result<(), HistoryError> {
+        let mut connection = self.database.lock();
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "DELETE FROM pending_listing_items WHERE pending_id = ?1",
+            [pending_id],
+        )?;
+        transaction.execute(
+            "DELETE FROM pending_listings WHERE pending_id = ?1",
+            [pending_id],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// Loads a saved Pending listing and its manual ticks without expiration.
     pub fn load(
         &self,
@@ -739,6 +755,7 @@ mod tests {
             cursor: Some(format!("page-after-{read}")),
             channel_id: None,
             media: None,
+            cookie_container: None,
         }
     }
 

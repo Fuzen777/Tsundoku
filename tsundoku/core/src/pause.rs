@@ -84,6 +84,9 @@ pub fn apply(
     };
     queue.set_paused(wanted.downloads)?;
     pending.wake_reader();
+    if let Some(previews) = crate::preview_thumbnails::previews() {
+        previews.wake();
+    }
     torrents.set_paused(wanted.torrents)?;
     torrents.set_seeding_paused(wanted.seeding)?;
     pending.set_clipboard_paused(wanted.clipboard)?;

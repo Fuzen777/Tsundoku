@@ -20,6 +20,17 @@ export function cachedPreviewSource(
   }
 }
 
+/** Resolves a preview image URL through `previewthumbnail` when `cacheOnDisk` is enabled, or returns the raw URL
+ * unchanged when live-only. */
+export function previewImageSource(
+  rawUrl: string | null | undefined,
+  cacheOnDisk: boolean,
+  toCached: (url: string) => string = previewThumbnailUrl,
+): PreviewImageSource {
+  if (!rawUrl) return { url: null, fallbackUrl: null }
+  return cacheOnDisk ? cachedPreviewSource(rawUrl, toCached) : { url: rawUrl, fallbackUrl: null }
+}
+
 /** Deduplicated non-empty image URLs in fallback order. */
 export function imageSources(primary: string | null | undefined, fallback?: string | null): string[] {
   const list: string[] = []

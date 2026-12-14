@@ -140,7 +140,7 @@ pub(crate) fn arguments(
         args.extend(["--range".to_owned(), numbers.join(",")]);
     }
     if let Some(cookies) = &job.cookies {
-        args.extend(["--cookies-from-browser".to_owned(), cookies.clone()]);
+        args.extend(cookies.args());
     }
     if let Some(caches) = &job.caches {
         args.extend(caches.gallery_dl_args());
@@ -197,7 +197,9 @@ mod tests {
             deno: None,
             caches: None,
             rate_limit: Some("2M".to_owned()),
-            cookies: Some("firefox:C:\\Profiles\\main".to_owned()),
+            cookies: Some(crate::browsers::CookieAuth::from_browser(
+                "firefox:C:\\Profiles\\main",
+            )),
             post: None,
             files: None,
             files_pause: None,
@@ -215,6 +217,7 @@ mod tests {
             stream_referer: None,
             stream_title: None,
             browser_cookies: None,
+            cookie_container: None,
         };
         let post = PostJob {
             gallery_dl: Some(PathBuf::from("gallery-dl.exe")),

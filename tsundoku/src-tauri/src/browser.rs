@@ -276,8 +276,8 @@ impl TakeSink for QueueTakeSink {
         rules::take_browser_rule_with_links(rules, &subject, &[])
     }
 
-    fn send_browser_link(&self, url: &str) -> SentLinkOutcome {
-        crate::background::send_from_extension(&self.app, url)
+    fn send_browser_link(&self, url: &str, cookie_container: Option<&str>) -> SentLinkOutcome {
+        crate::background::send_from_extension(&self.app, url, cookie_container)
     }
 
     fn send_browser_stream(

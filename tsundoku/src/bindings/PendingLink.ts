@@ -89,4 +89,8 @@ prefetchError?: PreviewError,
 /**
  * Named package this link belongs to, if any (`packages`).
  */
-packageId: number | null, };
+packageId: number | null, 
+/**
+ * Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
+ */
+cookieContainer: string | null, };

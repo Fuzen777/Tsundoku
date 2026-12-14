@@ -1,15 +1,16 @@
-//! Preview thumbnails kept in the data folder's `preview-thumbnails\`, for Pending links and queued downloads
-//! (TSUN-022): each link's primary thumbnail (and locked Fanbox post cover) is downloaded and kept on disk as soon
-//! as it's read, and a multi-image post's extra `postFiles` thumbnails are saved on disk lazily when first previewed.
-//! Pictures preserve their original aspect ratio for Masonry tiles (scaled down only when larger than `MAX_EDGE` and
-//! `RAW_KEEP_LIMIT`), handle Pixiv and Fanbox `Referer` headers, and are deleted automatically once no pending link or
+//! Preview thumbnails kept in the data folder's `preview-thumbnails\`, for Pending links, saved Pending profile
+//! listings, and queued downloads (TSUN-022, TSUN-074): each link's primary thumbnail (and locked Fanbox post cover /
+//! Pending listing avatar) is downloaded and kept on disk as soon as it's read; pre-fetched Pending profiles also
+//! queue up to `PREFETCH_THUMBNAIL_CAP` initial item thumbnails gently at low priority; and Pending picker items,
+//! extra pages, and multi-image `postFiles` thumbnails are saved on disk lazily when first viewed. Pictures preserve
+//! their original aspect ratio for Masonry tiles (scaled down only when larger than `MAX_EDGE` and `RAW_KEEP_LIMIT`),
+//! handle Pixiv and Fanbox `Referer` headers, and are deleted automatically once no pending link, saved listing, or
 //! download refers to them any more.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -42,6 +43,8 @@ const STARTUP_DELAY: Duration = Duration::from_secs(8);
 const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 /// Longest URL accepted in base64url.
 const MAX_URL_LEN: usize = 4096;
+/// Maximum initial item thumbnails cached eagerly in the background for a pre-fetched Pending profile.
+pub const PREFETCH_THUMBNAIL_CAP: usize = 60;
 /// Image extensions kept in `preview-thumbnails\`.
 const EXTENSIONS: [&str; 4] = ["jpg", "png", "webp", "gif"];
 
@@ -75,6 +78,18 @@ pub fn is_key(key: &str) -> bool {
         && key
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Returns the cached image file inside `folder` for `url`, if one is already saved on disk.
+pub fn cached_file_in(folder: &Path, url: &str) -> Option<PathBuf> {
+    if url.is_empty() || validate_url(url).is_err() {
+        return None;
+    }
+    let key = key_for(url);
+    EXTENSIONS
+        .iter()
+        .map(|extension| folder.join(format!("{key}.{extension}")))
+        .find(|path| path.is_file())
 }
 
 /// Decodes a base64url-encoded HTTPS URL, rejecting malformed, oversized, non-HTTPS, or hostless addresses.
@@ -256,9 +271,21 @@ impl PreviewImageMaker for FfmpegPreviewMaker {
     }
 }
 
-enum Work {
-    Cache(String),
+type PauseCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+
+#[derive(Default)]
+struct SchedulerState {
+    started: bool,
+    stopped: bool,
+    high: VecDeque<String>,
+    low: VecDeque<(i64, String)>,
+    prune_at: Option<Instant>,
+}
+
+enum NextTask {
+    High(String),
     Prune,
+    Low(String),
 }
 
 struct InFlight {
@@ -324,14 +351,22 @@ enum Slot {
     Waiter(Arc<InFlight>),
 }
 
-/// Disk cache for Pending and Queue preview images in `<data>\preview-thumbnails\`.
+/// Disk cache for Pending, saved listing, and Queue preview images in `<data>\preview-thumbnails\`.
 pub struct PreviewThumbnails {
     database: Arc<Database>,
     folder: PathBuf,
     maker: Arc<dyn PreviewImageMaker>,
-    work: Mutex<Option<Sender<Work>>>,
+    scheduler: Mutex<SchedulerState>,
+    wake: Condvar,
+    pause_check: Mutex<Option<PauseCheck>>,
     in_flight: Mutex<HashMap<String, Arc<InFlight>>>,
     failed: Mutex<HashMap<String, Instant>>,
+}
+
+impl Drop for PreviewThumbnails {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 impl PreviewThumbnails {
@@ -344,44 +379,126 @@ impl PreviewThumbnails {
             database,
             folder,
             maker,
-            work: Mutex::new(None),
+            scheduler: Mutex::new(SchedulerState::default()),
+            wake: Condvar::new(),
+            pause_check: Mutex::new(None),
             in_flight: Mutex::new(HashMap::new()),
             failed: Mutex::new(HashMap::new()),
         })
     }
 
+    /// Configures a predicate telling the background worker whether low-priority listing thumbnail caching should pause
+    /// (e.g. while `Pause Everything` pauses Downloads).
+    pub fn with_pause_check(self: Arc<Self>, check: PauseCheck) -> Arc<Self> {
+        *lock(&self.pause_check) = Some(check);
+        self
+    }
+
+    fn is_low_priority_paused(&self) -> bool {
+        let check = lock(&self.pause_check).clone();
+        check.is_some_and(|check| check())
+    }
+
     /// Starts the background worker: after startup settles, cleans stale temp files, prunes unreferenced files,
-    /// backfills any uncached primary previews, then processes queued cache and prune requests.
+    /// backfills any uncached primary previews, then processes prioritized cache and prune requests.
     pub fn start(self: &Arc<Self>) {
-        let (sender, receiver) = mpsc::channel();
-        *lock(&self.work) = Some(sender);
+        self.start_with_delay(STARTUP_DELAY);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_immediately(self: &Arc<Self>) {
+        self.start_with_delay(Duration::ZERO);
+    }
+
+    fn start_with_delay(self: &Arc<Self>, delay: Duration) {
+        {
+            let mut scheduler = lock(&self.scheduler);
+            if scheduler.started {
+                return;
+            }
+            scheduler.started = true;
+            scheduler.stopped = false;
+        }
         let previews = Arc::downgrade(self);
         thread::spawn(move || {
-            thread::sleep(STARTUP_DELAY);
+            if !delay.is_zero() {
+                thread::sleep(delay);
+            }
             if let Some(previews) = previews.upgrade() {
                 previews.settle();
                 previews.prune();
                 previews.backfill_primary();
+            } else {
+                return;
             }
-            work(&previews, &receiver);
+            work(&previews);
         });
     }
 
-    /// Enqueues caching `url` in the background. Without a running worker (tests), nothing happens.
+    /// Stops the background worker if running.
+    pub fn stop(&self) {
+        let mut scheduler = lock(&self.scheduler);
+        scheduler.stopped = true;
+        self.wake.notify_all();
+    }
+
+    /// Wakes the background worker (for instance after `Pause Everything` unpauses Downloads).
+    pub fn wake(&self) {
+        self.wake.notify_all();
+    }
+
+    /// Enqueues caching `url` at high priority in the background. Without a running worker (tests), nothing happens.
     pub fn cache_soon(&self, url: &str) {
         if url.is_empty() || validate_url(url).is_err() {
             return;
         }
-        if let Some(sender) = lock(&self.work).as_ref() {
-            let _ = sender.send(Work::Cache(url.to_owned()));
+        let mut scheduler = lock(&self.scheduler);
+        if !scheduler.started || scheduler.stopped {
+            return;
         }
+        if !scheduler.high.iter().any(|queued| queued == url) {
+            scheduler.high.push_back(url.to_owned());
+            self.wake.notify_all();
+        }
+    }
+
+    /// Enqueues up to `PREFETCH_THUMBNAIL_CAP` item thumbnails for a pre-fetched Pending listing at low priority,
+    /// replacing any earlier queued batch for `pending_id`. Without a running worker (tests), nothing happens.
+    pub fn cache_listing_soon(&self, pending_id: i64, urls: &[String]) {
+        let mut seen = HashSet::new();
+        let batch: Vec<String> = urls
+            .iter()
+            .filter(|url| {
+                !url.is_empty() && validate_url(url).is_ok() && seen.insert((*url).clone())
+            })
+            .take(PREFETCH_THUMBNAIL_CAP)
+            .cloned()
+            .collect();
+        let mut scheduler = lock(&self.scheduler);
+        if !scheduler.started || scheduler.stopped {
+            return;
+        }
+        scheduler.low.retain(|(id, _)| *id != pending_id);
+        for url in batch {
+            scheduler.low.push_back((pending_id, url));
+        }
+        self.wake.notify_all();
+    }
+
+    /// Drops any queued low-priority listing thumbnails for `pending_id`.
+    pub fn cancel_listing(&self, pending_id: i64) {
+        let mut scheduler = lock(&self.scheduler);
+        scheduler.low.retain(|(id, _)| *id != pending_id);
     }
 
     /// Schedules a debounced prune in the background. Without a running worker (tests), nothing happens.
     pub fn prune_soon(&self) {
-        if let Some(sender) = lock(&self.work).as_ref() {
-            let _ = sender.send(Work::Prune);
+        let mut scheduler = lock(&self.scheduler);
+        if !scheduler.started || scheduler.stopped {
+            return;
         }
+        scheduler.prune_at = Some(Instant::now() + PRUNE_DELAY);
+        self.wake.notify_all();
     }
 
     /// Serves a preview thumbnail from disk, or lazily fetches and caches it if currently referenced in Pending or the
@@ -535,7 +652,7 @@ impl PreviewThumbnails {
     }
 
     /// Whether `url` appears as a primary thumbnail, locked cover, `postFiles[].thumbnailUrl`, or
-    /// `sharedFiles[].thumbnailUrl` in `pending_links` or `queue_items`.
+    /// `sharedFiles[].thumbnailUrl` in `pending_links`, `pending_listings` / `pending_listing_items`, or `queue_items`.
     pub fn is_referenced(&self, url: &str) -> bool {
         let connection = self.database.lock();
         let in_pending: bool = connection
@@ -564,6 +681,42 @@ impl PreviewThumbnails {
         if in_pending {
             return true;
         }
+        let in_pending_listings: bool = connection
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM pending_listings
+                    WHERE json_extract(listing, '$.thumbnailUrl') = ?1
+                )",
+                [url],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        if in_pending_listings {
+            return true;
+        }
+        let in_listing_items: bool = connection
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM pending_listing_items
+                    WHERE json_extract(item, '$.video.thumbnailUrl') = ?1
+                       OR (json_type(item, '$.video.postFiles') = 'array'
+                           AND EXISTS (
+                               SELECT 1 FROM json_each(pending_listing_items.item, '$.video.postFiles') AS pf
+                               WHERE json_extract(pf.value, '$.thumbnailUrl') = ?1
+                           ))
+                       OR (json_type(item, '$.video.sharedFiles') = 'array'
+                           AND EXISTS (
+                               SELECT 1 FROM json_each(pending_listing_items.item, '$.video.sharedFiles') AS sf
+                               WHERE json_extract(sf.value, '$.thumbnailUrl') = ?1
+                           ))
+                )",
+                [url],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+        if in_listing_items {
+            return true;
+        }
         connection
             .query_row(
                 "SELECT EXISTS(
@@ -586,13 +739,15 @@ impl PreviewThumbnails {
             .unwrap_or(false)
     }
 
-    /// Deduplicated primary thumbnail URLs (plus locked Fanbox covers) currently referenced by `pending_links` and
-    /// `queue_items`. Intentionally excludes `postFiles` so extra multi-image thumbnails stay lazy.
+    /// Deduplicated primary thumbnail URLs (plus locked Fanbox covers and saved Pending listing avatars) currently
+    /// referenced by `pending_links`, `pending_listings`, and `queue_items`. Intentionally excludes `postFiles` and
+    /// `pending_listing_items` so extra multi-image and picker thumbnails never mass-download on startup.
     pub fn primary_urls(&self) -> Vec<String> {
         let connection = self.database.lock();
         let queries = [
             "SELECT json_extract(video, '$.thumbnailUrl') FROM pending_links WHERE video IS NOT NULL",
             "SELECT json_extract(creator, '$.coverUrl') FROM pending_links WHERE creator IS NOT NULL",
+            "SELECT json_extract(listing, '$.thumbnailUrl') FROM pending_listings",
             "SELECT json_extract(video, '$.thumbnailUrl') FROM queue_items",
         ];
         let mut seen = HashSet::new();
@@ -624,6 +779,14 @@ impl PreviewThumbnails {
             "SELECT json_extract(sf.value, '$.thumbnailUrl')
              FROM pending_links, json_each(pending_links.video, '$.sharedFiles') AS sf
              WHERE pending_links.video IS NOT NULL AND json_type(pending_links.video, '$.sharedFiles') = 'array'",
+            "SELECT json_extract(listing, '$.thumbnailUrl') FROM pending_listings",
+            "SELECT json_extract(item, '$.video.thumbnailUrl') FROM pending_listing_items",
+            "SELECT json_extract(pf.value, '$.thumbnailUrl')
+             FROM pending_listing_items, json_each(pending_listing_items.item, '$.video.postFiles') AS pf
+             WHERE json_type(pending_listing_items.item, '$.video.postFiles') = 'array'",
+            "SELECT json_extract(sf.value, '$.thumbnailUrl')
+             FROM pending_listing_items, json_each(pending_listing_items.item, '$.video.sharedFiles') AS sf
+             WHERE json_type(pending_listing_items.item, '$.video.sharedFiles') = 'array'",
             "SELECT json_extract(video, '$.thumbnailUrl') FROM queue_items",
             "SELECT json_extract(pf.value, '$.thumbnailUrl')
              FROM queue_items, json_each(queue_items.video, '$.postFiles') AS pf
@@ -712,32 +875,60 @@ impl PreviewThumbnails {
     }
 }
 
-fn work(previews: &Weak<PreviewThumbnails>, receiver: &Receiver<Work>) {
-    let mut prune_due = false;
+fn work(previews: &Weak<PreviewThumbnails>) {
     loop {
-        let next = if prune_due {
-            receiver.recv_timeout(PRUNE_DELAY)
-        } else {
-            receiver.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        };
-        let Some(previews) = previews.upgrade() else {
+        let Some(instance) = previews.upgrade() else {
             return;
         };
+        let paused = instance.is_low_priority_paused();
+        let next = {
+            let mut scheduler = lock(&instance.scheduler);
+            if scheduler.stopped {
+                return;
+            }
+            if let Some(url) = scheduler.high.pop_front() {
+                Some(NextTask::High(url))
+            } else if scheduler
+                .prune_at
+                .is_some_and(|deadline| Instant::now() >= deadline)
+            {
+                scheduler.prune_at = None;
+                Some(NextTask::Prune)
+            } else if !paused && let Some((_, url)) = scheduler.low.pop_front() {
+                Some(NextTask::Low(url))
+            } else {
+                if let Some(deadline) = scheduler.prune_at {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    drop(
+                        instance
+                            .wake
+                            .wait_timeout(scheduler, remaining)
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                    );
+                } else {
+                    drop(
+                        instance
+                            .wake
+                            .wait(scheduler)
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                    );
+                }
+                None
+            }
+        };
         match next {
-            Ok(Work::Cache(url)) => {
-                if let Err(reason) = previews.cache_now(&url) {
+            Some(NextTask::High(url) | NextTask::Low(url)) => {
+                if let Err(reason) = instance.cache_now(&url) {
                     debug_log::write(
                         Area::Web,
                         format_args!("Preview thumbnail for {url} couldn't be kept: {reason}"),
                     );
                 }
             }
-            Ok(Work::Prune) => prune_due = true,
-            Err(RecvTimeoutError::Timeout) => {
-                prune_due = false;
-                previews.prune();
+            Some(NextTask::Prune) => {
+                instance.prune();
             }
-            Err(RecvTimeoutError::Disconnected) => return,
+            None => {}
         }
     }
 }
@@ -745,6 +936,7 @@ fn work(previews: &Weak<PreviewThumbnails>, receiver: &Receiver<Work>) {
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::mpsc::{self, Receiver, Sender};
 
     use rusqlite::params;
 
@@ -761,6 +953,7 @@ mod tests {
         fail_fetch: AtomicBool,
         shrink_mode: Mutex<ShrinkMode>,
         payload: Mutex<Vec<u8>>,
+        fetched_urls: Mutex<Vec<String>>,
         fetch_gate: Option<FetchGate>,
     }
 
@@ -779,6 +972,7 @@ mod tests {
                 fail_fetch: AtomicBool::new(false),
                 shrink_mode: Mutex::new(ShrinkMode::Succeed),
                 payload: Mutex::new(payload),
+                fetched_urls: Mutex::new(Vec::new()),
                 fetch_gate: None,
             })
         }
@@ -790,6 +984,7 @@ mod tests {
                 fail_fetch: AtomicBool::new(false),
                 shrink_mode: Mutex::new(ShrinkMode::Succeed),
                 payload: Mutex::new(payload),
+                fetched_urls: Mutex::new(Vec::new()),
                 fetch_gate: Some(FetchGate {
                     started: Mutex::new(Some(started)),
                     release: Mutex::new(Some(release)),
@@ -809,6 +1004,7 @@ mod tests {
                 }
             }
             self.fetches.fetch_add(1, Ordering::SeqCst);
+            lock(&self.fetched_urls).push(url.to_owned());
             if self.fail_fetch.load(Ordering::SeqCst) || url.contains("broken") {
                 return Err("the site answered 404".to_owned());
             }
@@ -837,6 +1033,12 @@ mod tests {
         database: Arc<Database>,
         maker: Arc<FakeMaker>,
         previews: Arc<PreviewThumbnails>,
+    }
+
+    impl Drop for Setup {
+        fn drop(&mut self) {
+            self.previews.stop();
+        }
     }
 
     fn setup(payload: Vec<u8>) -> Setup {
@@ -1255,5 +1457,293 @@ mod tests {
             .execute("DELETE FROM pending_links WHERE id = 50", [])
             .unwrap();
         assert_eq!(setup.previews.prune(), 1);
+    }
+
+    type ListingPreviewFixture<'a> = (&'a str, Option<&'a str>, &'a [&'a str], &'a [&'a str]);
+
+    fn insert_pending_listing(
+        db: &Database,
+        pending_id: i64,
+        avatar: Option<&str>,
+        items: &[ListingPreviewFixture<'_>],
+    ) {
+        let connection = db.lock();
+        connection
+            .execute(
+                "INSERT INTO pending_links (id, link, state, video, missing_js_runtime, start_when_read, added_at, caught, creator)
+                 VALUES (?1, ?2, 'needsPicking', NULL, 0, 0, 1, 0, NULL)",
+                params![pending_id, format!("https://example.com/u/{pending_id}")],
+            )
+            .unwrap();
+        let header = serde_json::json!({
+            "kind": "account",
+            "title": format!("Account {pending_id}"),
+            "uploader": "Creator",
+            "siteName": "example.com",
+            "url": format!("https://example.com/u/{pending_id}"),
+            "thumbnailUrl": avatar,
+            "mediaTotal": null,
+            "pace": null,
+            "newestOnly": true,
+        })
+        .to_string();
+        connection
+            .execute(
+                "INSERT INTO pending_listings (pending_id, listing, item_count, saved_at)
+                 VALUES (?1, ?2, ?3, 1)",
+                params![pending_id, header, items.len() as i64],
+            )
+            .unwrap();
+        for (idx, (video_id, thumb, post_files, shared_files)) in items.iter().enumerate() {
+            let pf: Vec<serde_json::Value> = post_files
+                .iter()
+                .enumerate()
+                .map(|(n, url)| {
+                    serde_json::json!({
+                        "number": n + 1,
+                        "name": format!("{n}.jpg"),
+                        "video": false,
+                        "picked": true,
+                        "thumbnailUrl": url,
+                    })
+                })
+                .collect();
+            let sf: Vec<serde_json::Value> = shared_files
+                .iter()
+                .enumerate()
+                .map(|(n, url)| {
+                    serde_json::json!({
+                        "path": format!("{n}.jpg"),
+                        "size": 100,
+                        "picked": true,
+                        "thumbnailUrl": url,
+                    })
+                })
+                .collect();
+            let saved_item = serde_json::json!({
+                "video": {
+                    "site": "instagram",
+                    "siteName": "instagram.com",
+                    "videoId": video_id,
+                    "url": format!("https://instagram.com/p/{video_id}"),
+                    "title": format!("Item {idx}"),
+                    "thumbnailUrl": thumb,
+                    "postFiles": pf,
+                    "sharedFiles": sf,
+                },
+                "approximateDate": null,
+            })
+            .to_string();
+            connection
+                .execute(
+                    "INSERT INTO pending_listing_items (pending_id, site, video_id, item)
+                     VALUES (?1, 'instagram', ?2, ?3)",
+                    params![pending_id, video_id, saved_item],
+                )
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn pending_listing_references_backfill_and_pruning_hand_off_to_queue() {
+        let setup = setup(b"\x89PNG\r\n\x1a\nfake-png".to_vec());
+        let avatar = "https://cdn.example.com/avatar.png";
+        let picked_thumb = "https://cdn.example.com/item-picked.png";
+        let unpicked_thumb = "https://cdn.example.com/item-unpicked.png";
+        let post_extra = "https://cdn.example.com/item-extra.png";
+        let shared_extra = "https://cdn.example.com/item-shared.png";
+        insert_pending_listing(
+            &setup.database,
+            7,
+            Some(avatar),
+            &[
+                ("p1", Some(picked_thumb), &[post_extra], &[]),
+                ("p2", Some(unpicked_thumb), &[], &[shared_extra]),
+            ],
+        );
+
+        assert_eq!(
+            setup.previews.primary_urls(),
+            vec![avatar.to_owned()],
+            "startup backfill includes listing avatar only, never listing items"
+        );
+        for url in [
+            avatar,
+            picked_thumb,
+            unpicked_thumb,
+            post_extra,
+            shared_extra,
+        ] {
+            assert!(
+                setup.previews.is_referenced(url),
+                "{url} should be referenced"
+            );
+        }
+
+        setup.previews.backfill_primary();
+        assert_eq!(setup.maker.fetches.load(Ordering::SeqCst), 1);
+
+        // Lazily fetch item and gallery thumbnails via the protocol.
+        for url in [picked_thumb, unpicked_thumb, post_extra, shared_extra] {
+            assert!(setup.previews.get(&encode(url)).is_ok());
+        }
+        assert_eq!(setup.maker.fetches.load(Ordering::SeqCst), 5);
+        assert_eq!(setup.previews.prune(), 0);
+
+        // Pick item p1 into Downloads and forget the Pending listing: only p1's thumbnail survives prune.
+        insert_queue(&setup.database, 99, picked_thumb, &[]);
+        setup
+            .database
+            .lock()
+            .execute("DELETE FROM pending_listings WHERE pending_id = 7", [])
+            .unwrap();
+        assert_eq!(setup.previews.prune(), 4);
+        assert!(
+            setup
+                .folder
+                .join(format!("{}.png", key_for(picked_thumb)))
+                .is_file()
+        );
+        for gone in [avatar, unpicked_thumb, post_extra, shared_extra] {
+            assert!(
+                !setup.folder.join(format!("{}.png", key_for(gone))).exists(),
+                "{gone} should be pruned once unpicked and removed from Pending"
+            );
+        }
+    }
+
+    #[test]
+    fn cached_file_in_resolves_disk_files_and_ignores_invalid_urls() {
+        let setup = setup(b"\x89PNG\r\n\x1a\nfake-png".to_vec());
+        fs::create_dir_all(&setup.folder).unwrap();
+        let url = "https://cdn.example.com/video-thumb.jpg";
+        assert_eq!(cached_file_in(&setup.folder, url), None);
+        assert_eq!(cached_file_in(&setup.folder, ""), None);
+        assert_eq!(
+            cached_file_in(&setup.folder, "http://cdn.example.com/a.jpg"),
+            None
+        );
+
+        let expected = setup.folder.join(format!("{}.webp", key_for(url)));
+        fs::write(&expected, b"RIFF1234WEBP").unwrap();
+        assert_eq!(cached_file_in(&setup.folder, url), Some(expected));
+    }
+
+    #[test]
+    fn worker_caps_listing_prioritizes_high_pauses_and_cancels() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("preview-thumbnails");
+        let database = Arc::new(Database::open_in_memory().unwrap());
+        let maker = FakeMaker::new(b"\x89PNG\r\n\x1a\nfake-png".to_vec());
+        let paused = Arc::new(AtomicBool::new(true));
+        let paused_flag = Arc::clone(&paused);
+        let previews = PreviewThumbnails::new(
+            Arc::clone(&database),
+            folder.clone(),
+            Arc::clone(&maker) as Arc<dyn PreviewImageMaker>,
+        )
+        .with_pause_check(Arc::new(move || paused_flag.load(Ordering::SeqCst)));
+
+        let high_url = "https://cdn.example.com/high.png";
+        insert_pending(&database, 1, Some(high_url), None, &[]);
+
+        // Build 75 unique URLs (plus a duplicate) for listing 10, and 2 URLs for listing 11.
+        let mut urls_10: Vec<String> = (0..75)
+            .map(|i| format!("https://cdn.example.com/list10-{i}.png"))
+            .collect();
+        urls_10.insert(1, urls_10[0].clone());
+        let items_10: Vec<ListingPreviewFixture<'_>> = urls_10
+            .iter()
+            .enumerate()
+            .map(|(i, url)| {
+                let id: &'static str = Box::leak(format!("v10-{i}").into_boxed_str());
+                (id, Some(url.as_str()), &[][..], &[][..])
+            })
+            .collect();
+        insert_pending_listing(&database, 10, None, &items_10);
+
+        let urls_11 = vec![
+            "https://cdn.example.com/list11-0.png".to_owned(),
+            "https://cdn.example.com/list11-1.png".to_owned(),
+        ];
+        insert_pending_listing(
+            &database,
+            11,
+            None,
+            &[
+                ("v11-0", Some(&urls_11[0]), &[], &[]),
+                ("v11-1", Some(&urls_11[1]), &[], &[]),
+            ],
+        );
+
+        previews.start_immediately();
+        // Wait for startup backfill to cache high_url while paused = true.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if folder.join(format!("{}.png", key_for(high_url))).is_file() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+        assert!(folder.join(format!("{}.png", key_for(high_url))).is_file());
+
+        // Queue low-priority batches while paused = true: nothing from low queue should run yet.
+        previews.cache_listing_soon(10, &urls_10);
+        previews.cache_listing_soon(11, &urls_11);
+        thread::sleep(Duration::from_millis(60));
+        assert_eq!(maker.fetches.load(Ordering::SeqCst), 1);
+
+        // High-priority cache_soon still runs while paused.
+        let urgent_url = "https://cdn.example.com/urgent.png";
+        insert_pending(&database, 2, Some(urgent_url), None, &[]);
+        previews.cache_soon(urgent_url);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if folder
+                .join(format!("{}.png", key_for(urgent_url)))
+                .is_file()
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+        assert!(
+            folder
+                .join(format!("{}.png", key_for(urgent_url)))
+                .is_file()
+        );
+        assert_eq!(maker.fetches.load(Ordering::SeqCst), 2);
+
+        // Cancel listing 11 before unpausing: only listing 10 (capped at 60) should run once woken.
+        previews.cancel_listing(11);
+        paused.store(false, Ordering::SeqCst);
+        previews.wake();
+
+        let expected_total = 2 + PREFETCH_THUMBNAIL_CAP;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if maker.fetches.load(Ordering::SeqCst) >= expected_total {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        thread::sleep(Duration::from_millis(40));
+        assert_eq!(maker.fetches.load(Ordering::SeqCst), expected_total);
+        assert!(
+            !folder
+                .join(format!("{}.png", key_for(&urls_11[0])))
+                .exists(),
+            "cancelled listing thumbnails must not be fetched"
+        );
+        assert!(
+            !folder
+                .join(format!(
+                    "{}.png",
+                    key_for("https://cdn.example.com/list10-65.png")
+                ))
+                .exists(),
+            "items beyond PREFETCH_THUMBNAIL_CAP must stay lazy"
+        );
+        previews.stop();
     }
 }

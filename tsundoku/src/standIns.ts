@@ -9,6 +9,8 @@ import type { BackgroundSettings } from "./bindings/BackgroundSettings"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
 import type { LibtorrentNotice } from "./bindings/LibtorrentNotice"
 import type { BrowserStatus } from "./bindings/BrowserStatus"
+import type { BrowserContainer } from "./bindings/BrowserContainer"
+import { DEFAULT_CONTAINER_STORE_ID } from "./containers"
 import type { SeenDownload } from "./bindings/SeenDownload"
 import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
 import type { Destination } from "./bindings/Destination"
@@ -138,6 +140,7 @@ const channelSourceStandIn: QueueSource = {
   name: "jawed",
   siteName: "youtube.com",
   thumbnailUrl: "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg",
+  cookieContainer: null,
 }
 const accountSourceStandIn: QueueSource = {
   url: "https://www.instagram.com/someaccount/",
@@ -145,6 +148,7 @@ const accountSourceStandIn: QueueSource = {
   name: "Some Account",
   siteName: "instagram.com",
   thumbnailUrl: null,
+  cookieContainer: null,
 }
 
 /** A stand-in download's result, its file named after it. */
@@ -188,6 +192,7 @@ function queueStandIn(id: number, state: QueueItem["state"], title: string, extr
     progress: null,
     hold: null,
     packageId: null,
+    cookieContainer: null,
     ...extra,
   }
 }
@@ -628,6 +633,7 @@ function pendingStandIn(id: number, link: string, fields: Partial<PendingLink> =
     creatorPicture: null,
     savedListing: null,
     packageId: null,
+    cookieContainer: null,
     ...fields,
   }
 }
@@ -1022,6 +1028,7 @@ export const standIns = {
     siteAtOnce: 0,
     rateLimit: null,
     cookiesBrowser: "automatic",
+    siteContainers: {},
     postFileName: "{account} {date} {post} {number}",
     pacing: {
       instagram: { atOnce: 1, pause: { min: 3, max: 5 } },
@@ -1851,7 +1858,7 @@ export const standIns = {
       error: { kind: "passwordNeeded", wrong: true, tried: 0 },
     }),
     pendingStandIn(16, "https://www.youtube.com/@NASA", { state: "needsPicking", caught: true, listing: "channel" }),
-    pendingStandIn(17, "https://x.com/NASA", { state: "needsPicking", caught: true, listing: "account" }),
+    pendingStandIn(17, "https://x.com/i/history/likes", { state: "needsPicking", caught: true, listing: "account", cookieContainer: "firefox-container-6" }),
     pendingStandIn(18, "https://soundcloud.com/someone/sets/an-album", { state: "needsPicking" }),
     pendingStandIn(15, "https://www.instagram.com/p/Copied1/", { state: "reading", caught: true }),
     pendingStandIn(9, "https://github.com/Fuzen777/Tsundoku", { state: "waiting", caught: true }),
@@ -2301,7 +2308,7 @@ export const standIns = {
       return "account"
     if (
       isOnX(link) &&
-      (/\.com\/i\/bookmarks(\/[\w-]+)?\/?([?#]|$)/i.test(link) ||
+      (/\.com\/i\/(bookmarks(\/[\w-]+)?|history(\/(likes|bookmarks(\/[\w-]+)?))?)\/?([?#]|$)/i.test(link) ||
         /\.com\/(?!i\/|home\b|explore\b|search\b)\w{1,15}\/(likes|media|with_replies|highlights)\/?([?#]|$)/i.test(link) ||
         /\.com\/(?!i\/|home\b|explore\b|search\b)\w{1,15}\/?([?#]|$)/.test(link))
     )
@@ -2309,6 +2316,26 @@ export const standIns = {
     if (/pixiv\.net\/(?:[a-z]{2}\/)?(users\/\d+(?:\/(?:artworks|illustrations|manga|bookmarks\/artworks(?:\/[^/?#]+)?))?|bookmark_new_illust\.php|bookmark\.php|tags\/[^/?#]+)/i.test(link))
       return /pixiv\.net\/.*type=novel/i.test(link) ? null : "account"
     return null
+  },
+  browserContainers(): BrowserContainer[] {
+    const browser = standIns.downloadOptions.cookiesBrowser
+    if (browser !== "automatic" && browser !== "firefox" && browser !== "zen" && browser !== "libreWolf" && browser !== "floorp" && browser !== "waterfox") {
+      return []
+    }
+    return [
+      { storeId: DEFAULT_CONTAINER_STORE_ID, name: "No Container", color: null },
+      { storeId: "firefox-container-6", name: "Personal", color: "blue" },
+      { storeId: "firefox-container-7", name: "R-18", color: "pink" },
+    ]
+  },
+  setPendingCookieContainer(id: number, cookieContainer: string | null): void {
+    let changed = false
+    standIns.pendingLinks = standIns.pendingLinks.map((item) => {
+      if (item.id !== id) return item
+      changed = true
+      return { ...item, cookieContainer }
+    })
+    if (changed) notifyStandInPending()
   },
 }
 
@@ -2372,6 +2399,7 @@ function watchedStandIns(): WatchedSource[] {
       lockedItems: [],
       skippedItems: channel.items.slice(5, 7).map(toItem),
       disabled: false,
+      cookieContainer: null,
     },
     {
       id: 3,
@@ -2396,6 +2424,7 @@ function watchedStandIns(): WatchedSource[] {
       lockedItems: [],
       skippedItems: [],
       disabled: false,
+      cookieContainer: null,
     },
     {
       id: 4,
@@ -2420,6 +2449,7 @@ function watchedStandIns(): WatchedSource[] {
       lockedItems: [],
       skippedItems: [],
       disabled: false,
+      cookieContainer: null,
     },
     {
       id: 5,
@@ -2444,6 +2474,7 @@ function watchedStandIns(): WatchedSource[] {
       lockedItems: [],
       skippedItems: [],
       disabled: false,
+      cookieContainer: "firefox-container-6",
     },
     {
       id: 6,
@@ -2525,6 +2556,7 @@ function watchedStandIns(): WatchedSource[] {
       ],
       skippedItems: [],
       disabled: false,
+      cookieContainer: null,
     },
     {
       id: 2,
@@ -2549,6 +2581,7 @@ function watchedStandIns(): WatchedSource[] {
       lockedItems: [],
       skippedItems: [],
       disabled: false,
+      cookieContainer: null,
     },
   ]
   return sources.map((source) => (standInDisabledSources.has(source.id) ? { ...source, disabled: true } : source))
@@ -2585,6 +2618,7 @@ function listingStandIn(kind: ListingKind, onX = false, big = false, customCount
         cursor: null,
         channelId: null,
         media: { photos: place(40), videos: place(10), handedDownTo: null },
+        cookieContainer: null,
       },
     }
   }
@@ -2605,7 +2639,7 @@ function listingStandIn(kind: ListingKind, onX = false, big = false, customCount
     more:
       kind === "playlist" && customCount === null
         ? null
-        : { link, title, read: count, cursor: null, channelId: posts ? null : "UC4QobU6STFB0P71PMvOGN5A", media: null },
+        : { link, title, read: count, cursor: null, channelId: posts ? null : "UC4QobU6STFB0P71PMvOGN5A", media: null, cookieContainer: null },
   }
 }
 
@@ -2902,6 +2936,7 @@ export const standInPackageActions = {
     folder: string | null,
     ruleId: string | null,
     packageId: number | null,
+    cookieContainer: string | null = null,
   ): QueueItem {
     const pkg = packageId === null ? null : standInPackagesList.find((candidate) => candidate.id === packageId) ?? null
     const preset = presetStandIns.find((candidate) => candidate.id === presetId) ?? presetStandIns[0]
@@ -2915,6 +2950,7 @@ export const standInPackageActions = {
       folderChosen: Boolean(folder),
       folderFrom: folder ? null : pkg ? { kind: "package", id: pkg.id, name: pkg.name } : { kind: "downloadFolder" },
       packageId: folder ? null : pkg ? pkg.id : null,
+      cookieContainer,
     })
     standIns.queueItems = [...standIns.queueItems, item]
     notifyStandInQueue()
@@ -2936,6 +2972,7 @@ export const standInPackageActions = {
           folderChosen: Boolean(pick.folder),
           folderFrom: pick.folder ? null : pkg ? { kind: "package", id: pkg.id, name: pkg.name } : { kind: "downloadFolder" },
           packageId: pick.folder ? null : pkg ? pkg.id : null,
+          cookieContainer: source?.cookieContainer ?? null,
         }),
       ]
     }

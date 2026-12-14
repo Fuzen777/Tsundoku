@@ -23,7 +23,8 @@ impl QueueStore {
         let mut statement = connection
             .prepare(
                 "SELECT id, video, preset, folder, state, overwrite, added_at, result, error, folder_chosen, file_name,
-                    rule, password, source, folder_from, direct, previous_download, custom_name, original_title, package_id
+                    rule, password, source, folder_from, direct, previous_download, custom_name, original_title, package_id,
+                    cookie_container
                 FROM queue_items ORDER BY position, id",
             )
             .map_err(storage_error)?;
@@ -50,6 +51,7 @@ impl QueueStore {
                     row.get::<_, Option<String>>(17)?,
                     row.get::<_, Option<String>>(18)?,
                     row.get::<_, Option<i64>>(19)?,
+                    row.get::<_, Option<String>>(20)?,
                 ))
             })
             .map_err(storage_error)?;
@@ -77,6 +79,7 @@ impl QueueStore {
                 custom_name,
                 original_title,
                 package_id,
+                cookie_container,
             ) = row.map_err(storage_error)?;
             // An item that can't be read (from a newer version, say) is skipped rather than blocking the queue.
             let (Ok(video), Ok(preset), Some(state)) = (
@@ -116,6 +119,7 @@ impl QueueStore {
                 previous_download: previous_download
                     .and_then(|json| serde_json::from_str(&json).ok()),
                 package_id,
+                cookie_container,
             });
         }
         Ok(items)
@@ -138,8 +142,9 @@ impl QueueStore {
             .query_row(
                 "INSERT INTO queue_items
                     (id, video, preset, folder, state, overwrite, added_at, result, error, position, folder_chosen,
-                    file_name, rule, password, source, folder_from, direct, previous_download, custom_name, original_title, package_id)
-                VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21) RETURNING id",
+                    file_name, rule, password, source, folder_from, direct, previous_download, custom_name, original_title,
+                    package_id, cookie_container)
+                VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22) RETURNING id",
                 params![
                     to_json(&item.video),
                     to_json(&item.preset),
@@ -162,6 +167,7 @@ impl QueueStore {
                     item.custom_name,
                     item.original_title,
                     item.package_id,
+                    item.cookie_container,
                 ],
                 |row| row.get(0),
             )

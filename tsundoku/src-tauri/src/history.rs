@@ -19,7 +19,7 @@ use tsundoku_core::listing::{self, ListingKind, ListingMore, ListingProgress, Mo
 use tsundoku_core::metadata::PreviewError;
 use tsundoku_core::passwords::Password;
 use tsundoku_core::pending::PendingLinks;
-use tsundoku_core::preview::{LinkPreview, MoreEvent, PreviewDeps, PreviewService};
+use tsundoku_core::preview::{LinkPreview, MoreEvent, PreviewDeps, PreviewParams, PreviewService};
 use tsundoku_core::preview_thumbnails::PreviewThumbnails;
 use tsundoku_core::relocate::MovedFiles;
 use tsundoku_core::settings::{Settings, SettingsStore};
@@ -35,12 +35,14 @@ use crate::{DataFolder, shell};
 pub async fn fetch_preview(
     app: AppHandle,
     link: String,
-    password: Option<String>,
-    pending_id: Option<i64>,
+    params: Option<PreviewParams>,
     on_progress: Channel<ListingProgress>,
 ) -> Result<LinkPreview, PreviewError> {
+    let params = params.unwrap_or_default();
     // yt-dlp takes seconds to answer: off the async runtime's threads, which must never block.
-    let password = password.and_then(Password::new);
+    let password = params.password.and_then(Password::new);
+    let pending_id = params.pending_id;
+    let cookie_container = params.cookie_container;
     tauri::async_runtime::spawn_blocking(move || {
         let tools = app.state::<Arc<ToolManager>>();
         let history = app.state::<Arc<History>>();
@@ -60,13 +62,14 @@ pub async fn fetch_preview(
             &link,
             password,
             pending_id,
+            cookie_container.as_deref(),
             &|progress| {
                 let _ = on_progress.send(progress);
             },
         )?;
         // A watched listing's Skipped Before starts unticked in its picker too.
         if let LinkPreview::Listing { listing, skipped } = &mut preview {
-            append_watched_skipped(&watched, skipped, &listing.url);
+            append_watched_skipped(&watched, skipped, &listing.url, cookie_container.as_deref());
             if pending_id.is_some() {
                 pending.listings_changed();
             }
@@ -98,7 +101,13 @@ pub async fn open_pending_listing(
         let Some(mut saved) = previews.open_pending_listing(&history, &queue, id)? else {
             return Ok(None);
         };
-        append_watched_skipped(&watched, &mut saved.skipped, &saved.listing.url);
+        let container = pending.cookie_container_of(id);
+        append_watched_skipped(
+            &watched,
+            &mut saved.skipped,
+            &saved.listing.url,
+            container.as_deref(),
+        );
         Ok(Some(saved))
     })
     .await
@@ -116,6 +125,7 @@ pub async fn refresh_pending_listing(
     app: AppHandle,
     id: i64,
     link: String,
+    cookie_container: Option<String>,
     on_progress: Channel<ListingProgress>,
 ) -> Result<SavedPendingListing, PreviewError> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -126,6 +136,7 @@ pub async fn refresh_pending_listing(
         let watched = app.state::<Arc<WatchedSources>>();
         let pending = app.state::<Arc<PendingLinks>>();
         pending.cancel_prefetch(&[id]);
+        let container = cookie_container.or_else(|| pending.cookie_container_of(id));
         let mut saved = previews.refresh_pending_listing_with_progress(
             PreviewDeps {
                 tools: &tools,
@@ -134,11 +145,17 @@ pub async fn refresh_pending_listing(
             },
             id,
             &link,
+            container.as_deref(),
             &|progress| {
                 let _ = on_progress.send(progress);
             },
         )?;
-        append_watched_skipped(&watched, &mut saved.skipped, &saved.listing.url);
+        append_watched_skipped(
+            &watched,
+            &mut saved.skipped,
+            &saved.listing.url,
+            container.as_deref(),
+        );
         pending.listings_changed();
         Ok(saved)
     })
@@ -177,8 +194,16 @@ pub fn save_pending_listing_ticks(
     Ok(())
 }
 
-fn append_watched_skipped(watched: &WatchedSources, skipped: &mut Vec<ItemKey>, url: &str) {
-    for key in watched.skipped_at(url).unwrap_or_default() {
+fn append_watched_skipped(
+    watched: &WatchedSources,
+    skipped: &mut Vec<ItemKey>,
+    url: &str,
+    cookie_container: Option<&str>,
+) {
+    for key in watched
+        .skipped_at_in(url, cookie_container)
+        .unwrap_or_default()
+    {
         if !skipped.contains(&key) {
             skipped.push(key);
         }
@@ -194,10 +219,11 @@ pub fn skip_listing_items(
     listing: String,
     skipped: Vec<ItemKey>,
     picked: Vec<ItemKey>,
+    cookie_container: Option<String>,
 ) -> Result<(), PreviewError> {
     previews.record_skipped(&listing, &skipped, &picked)?;
     watched
-        .skip_at(&listing, &skipped)
+        .skip_at_in(&listing, cookie_container.as_deref(), &skipped)
         .map_err(|error| PreviewError::Failed {
             detail: error.to_string(),
         })

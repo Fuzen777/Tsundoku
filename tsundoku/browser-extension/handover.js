@@ -421,11 +421,15 @@ async function notifyConfirmation(preferredTabId, toast, options = {}) {
 }
 
 /** Answers Tsundoku with a link sent from context menu or popup. */
-async function sendLink(address, page) {
+async function sendLink(address, page, storeId = null) {
   if (!/^(https?|magnet):/i.test(address)) {
     return { ok: false, error: "This page can't be sent to Tsundoku." }
   }
-      const reply = await ask('sendLink', { url: address, page: page ?? null }, 10_000)
+  const reply = await ask(
+    'sendLink',
+    { url: address, page: page ?? null, storeId: storeId ?? null },
+    10_000,
+  )
   const outcome = reply?.outcome ?? null
   if (outcome === 'torrents' || outcome === 'pending') {
     const name = /^magnet:/i.test(address) ? magnetDisplayName(address) : lastPart(address)
@@ -534,7 +538,7 @@ browser.contextMenus?.onClicked.addListener((info, tab) => {
         : info.pageUrl || tab?.url
   if (!target || !/^(https?|magnet):/i.test(target)) return
   const name = /^magnet:/i.test(target) ? magnetDisplayName(target) : lastPart(target)
-  void sendLink(target, info.pageUrl || tab?.url || null).then((reply) => {
+  void sendLink(target, info.pageUrl || tab?.url || null, tab?.cookieStoreId ?? null).then((reply) => {
     void pushSentUrlRestyle(tab?.id ?? -1, target, reply)
     return notifyConfirmation(tab?.id ?? -1, sendLinkToast({ name, ...reply }))
   })
@@ -1604,7 +1608,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
       if (!tab || tab.incognito || !/^https?:/i.test(tab.url ?? '')) {
         return { ok: false, error: "This page can't be sent to Tsundoku." }
       }
-      const reply = await sendLink(tab.url, tab.url)
+      const reply = await sendLink(tab.url, tab.url, tab.cookieStoreId ?? null)
       void pushSentUrlRestyle(tab.id ?? -1, tab.url, reply)
       return reply
     })()

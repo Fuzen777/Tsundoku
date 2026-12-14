@@ -7,14 +7,29 @@ import type { SitePacing } from "../../bindings/SitePacing"
 import { AtOnceSelect } from "../../components/AtOnceSelect"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
+import { ContainerSelect } from "../../components/ContainerSelect"
 import { Field, SelectInput, TextInput } from "../../components/Field"
 import { HelpMenu } from "../../components/HelpMenu"
+import { IconButton } from "../../components/IconButton"
 import { DEFAULT_POST_FILE_NAME, PostNameInput } from "../../components/PostNameInput"
 import { Section } from "../../components/Section"
 import { SpeedLimitField } from "../../components/SpeedLimitInput"
 import { StatusMessage } from "../../components/StatusMessage"
+import { Trash2 } from "lucide-react"
+import {
+  COMMON_CONTAINER_SITES,
+  DEFAULT_CONTAINER_STORE_ID,
+  normalizeSiteContainerKey,
+} from "../../containers"
 import { describePresetError, type ErrorDescription } from "../../errors"
-import { refreshDestinations, useDefaultDownloadFolder, usePresets, useSaveDownloadOptions, useStorePresets } from "../../queries"
+import {
+  refreshDestinations,
+  useBrowserContainers,
+  useDefaultDownloadFolder,
+  usePresets,
+  useSaveDownloadOptions,
+  useStorePresets,
+} from "../../queries"
 import { AT_ONCE_CHOICES, NO_LIMIT } from "../../speedLimits"
 import { strings } from "../../strings"
 import { useOpenDownloadFolder } from "../../useOpenDownloadFolder"
@@ -377,7 +392,46 @@ function PaceLine({
 /** Settings → Cookies: where cookies are read from, for links that need a signed-in account. */
 export function CookiesSection() {
   const { options, save, error } = useSaveDownloadOptions()
+  const { data: containers = [] } = useBrowserContainers()
   const browser = options?.cookiesBrowser ?? null
+  const siteContainers = options?.siteContainers ?? {}
+  const entries = Object.entries(siteContainers).sort(([a], [b]) => a.localeCompare(b))
+  const defaultNewContainer =
+    containers.find((candidate) => candidate.storeId !== DEFAULT_CONTAINER_STORE_ID)?.storeId ??
+    containers[0]?.storeId ??
+    DEFAULT_CONTAINER_STORE_ID
+
+  const [siteInput, setSiteInput] = useState("")
+  const [chosenNewContainer, setChosenNewContainer] = useState<string | null>(null)
+  const [siteError, setSiteError] = useState<string | null>(null)
+  const newContainer = chosenNewContainer ?? defaultNewContainer
+
+  async function addSiteRule() {
+    const key = normalizeSiteContainerKey(siteInput)
+    if (!key) {
+      setSiteError(strings.containers.invalidSite)
+      return
+    }
+    if (key in siteContainers) {
+      setSiteError(strings.containers.alreadyAdded)
+      return
+    }
+    setSiteError(null)
+    const ok = await save({ siteContainers: { ...siteContainers, [key]: newContainer } })
+    if (ok) setSiteInput("")
+  }
+
+  function updateSiteRule(site: string, container: string | null) {
+    if (!container) return
+    void save({ siteContainers: { ...siteContainers, [site]: container } })
+  }
+
+  function removeSiteRule(site: string) {
+    const next = { ...siteContainers }
+    delete next[site]
+    void save({ siteContainers: next })
+  }
+
   return (
     <Section title={text.cookies}>
       <Card className="flex flex-col gap-3 p-4">
@@ -403,6 +457,82 @@ export function CookiesSection() {
           </div>
           <p className="text-xs text-fg-muted">{text.cookiesHint}</p>
         </div>
+        {(containers.length > 0 || entries.length > 0) && (
+          <div className="flex flex-col gap-2 border-t border-line pt-3">
+            <p className="font-medium">{strings.containers.perSiteHeading}</p>
+            <p className="text-xs text-fg-muted">{strings.containers.perSiteHint}</p>
+            {entries.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                {entries.map(([site, storeId]) => (
+                  <div key={site} className="flex items-center gap-2">
+                    <span className="min-w-36 truncate font-mono text-xs text-fg">{site}</span>
+                    <ContainerSelect
+                      aria-label={`${strings.containers.label}: ${site}`}
+                      className="w-48"
+                      value={storeId}
+                      containers={containers}
+                      includeDefaultOption={false}
+                      disabled={!options}
+                      onChange={(next) => updateSiteRule(site, next)}
+                    />
+                    <IconButton
+                      label={strings.containers.removeSite}
+                      icon={Trash2}
+                      disabled={!options}
+                      onClick={() => removeSiteRule(site)}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <TextInput
+                aria-label={strings.containers.sitePlaceholder}
+                list="container-common-sites"
+                placeholder={strings.containers.sitePlaceholder}
+                className="w-60 font-mono"
+                value={siteInput}
+                disabled={!options}
+                onChange={(event) => {
+                  setSiteInput(event.target.value)
+                  if (siteError) setSiteError(null)
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault()
+                    void addSiteRule()
+                  }
+                }}
+              />
+              <datalist id="container-common-sites">
+                {COMMON_CONTAINER_SITES.map((site) => (
+                  <option key={site} value={site} />
+                ))}
+              </datalist>
+              <ContainerSelect
+                aria-label={strings.containers.label}
+                className="w-44"
+                value={newContainer}
+                containers={containers}
+                includeDefaultOption={false}
+                disabled={!options || containers.length === 0}
+                onChange={(next) => setChosenNewContainer(next)}
+              />
+              <Button
+                variant="secondary"
+                disabled={!options || containers.length === 0 || !siteInput.trim()}
+                onClick={() => void addSiteRule()}
+              >
+                {strings.containers.addSite}
+              </Button>
+            </div>
+            {siteError && (
+              <p role="alert" className="text-xs text-danger">
+                {siteError}
+              </p>
+            )}
+          </div>
+        )}
         {browser !== null && !FIREFOX_FAMILY.includes(browser) && <StatusMessage tone="warning" message={text.chromiumWarning} />}
         {error && <StatusMessage tone="danger" {...error} />}
       </Card>

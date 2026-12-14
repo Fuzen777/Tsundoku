@@ -13,6 +13,7 @@ use tsundoku_core::metadata::VideoInfo;
 use tsundoku_core::passwords::Password;
 use tsundoku_core::pending::files::{self, LinkFileError, LinkFileKind};
 use tsundoku_core::pending::{AddedLinks, PendingLink, PendingLinks, PendingListener};
+use tsundoku_core::preview::PreviewService;
 use tsundoku_core::settings::AddingSettings;
 
 use crate::{background, click_n_load, pause};
@@ -168,8 +169,31 @@ pub fn unlock_pending_link(
 /// A channel, playlist or account pasted or dropped in the window: it waits in Pending's Needs Attention to be picked
 /// from, and the answer is its ID there, for the picker.
 #[tauri::command]
-pub fn add_link_to_pick(pending: Pending<'_>, link: String) -> Result<i64, DownloadError> {
-    pending.add_to_pick(&link)
+pub fn add_link_to_pick(
+    pending: Pending<'_>,
+    link: String,
+    cookie_container: Option<String>,
+) -> Result<i64, DownloadError> {
+    pending.add_to_pick_with_container(&link, cookie_container.as_deref())
+}
+
+/// Picks the browser cookie container for a Pending link, forgetting any stale cached listing if it changed.
+#[tauri::command]
+pub fn set_pending_cookie_container(
+    pending: Pending<'_>,
+    previews: State<'_, Arc<PreviewService>>,
+    id: i64,
+    cookie_container: Option<String>,
+) -> Result<(), DownloadError> {
+    if pending.set_cookie_container(id, cookie_container)? {
+        previews
+            .forget_pending_listing(id)
+            .map_err(|error| DownloadError::Storage {
+                detail: error.to_string(),
+            })?;
+        pending.listings_changed();
+    }
+    Ok(())
 }
 
 /// A link that needs picking was dealt with in the preview card's picker (items picked from it joined the queue, or

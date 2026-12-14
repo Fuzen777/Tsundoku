@@ -24,6 +24,7 @@ describe("sourceKey", () => {
       name: "NASA",
       siteName: "youtube.com",
       thumbnailUrl: null,
+      cookieContainer: null,
     } as const
     expect(sourceKey({ ...item(1, "waiting"), source: nasa })).toBe("https://www.youtube.com/@NASA/videos")
     expect(sourceKey(item(2, "waiting"))).toBeNull()

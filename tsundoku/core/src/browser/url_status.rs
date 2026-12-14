@@ -1000,6 +1000,7 @@ mod tests {
                 prefetch_state: None,
                 prefetch_error: None,
                 package_id: None,
+                cookie_container: None,
             },
             // Unread X link in Pending: Queued.
             PendingLink {
@@ -1025,6 +1026,7 @@ mod tests {
                 prefetch_state: None,
                 prefetch_error: None,
                 package_id: None,
+                cookie_container: None,
             },
         ];
 
@@ -1063,6 +1065,7 @@ mod tests {
                 }),
                 previous_download: None,
                 package_id: None,
+                cookie_container: None,
             },
             // Done queue item must NOT be marked Queued if not in History.
             QueueItem {
@@ -1092,6 +1095,7 @@ mod tests {
                 direct: None,
                 previous_download: None,
                 package_id: None,
+                cookie_container: None,
             },
         ];
 

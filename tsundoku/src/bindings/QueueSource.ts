@@ -22,4 +22,8 @@ siteName: string,
 /**
  * The channel's or account's picture, or a playlist's first thumbnail.
  */
-thumbnailUrl: string | null, };
+thumbnailUrl: string | null, 
+/**
+ * Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
+ */
+cookieContainer: string | null, };

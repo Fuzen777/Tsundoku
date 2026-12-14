@@ -1484,6 +1484,7 @@ mod onedrive_live {
             stream_referer: None,
             stream_title: None,
             browser_cookies: None,
+            cookie_container: None,
         };
         let outcome = run(&job, &CancelToken::new(), &mut |_| {});
         println!("{outcome:?}");
@@ -1639,6 +1640,7 @@ mod host_live {
             stream_referer: None,
             stream_title: None,
             browser_cookies: None,
+            cookie_container: None,
         };
         let outcome = run(&job, &CancelToken::new(), &mut |_| {});
         println!("{}", fs::read_to_string(&job.log_path).unwrap_or_default());

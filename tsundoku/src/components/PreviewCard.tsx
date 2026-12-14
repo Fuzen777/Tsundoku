@@ -13,6 +13,7 @@ import { formatCalendarDate, formatContents, formatDuration, joinDetails } from 
 import { defaultPick, listsPostFiles, postLeftOutMessage, withPicked } from "../postFiles"
 import { packageMap } from "../packages"
 import {
+  useBrowserContainers,
   useDownloadDestination,
   useLeftOutFiles,
   useLeftOutSharedFiles,
@@ -27,6 +28,7 @@ import type { PreviewState } from "../usePreview"
 import { AlreadyDownloaded } from "./AlreadyDownloaded"
 import { Button } from "./Button"
 import { Card } from "./Card"
+import { ContainerSelect } from "./ContainerSelect"
 import { DestinationLine, PickedRuleWarning } from "./DestinationLine"
 import { FailureFixes, InstallTool } from "./FailureFixes"
 import { SelectInput } from "./Field"
@@ -60,8 +62,8 @@ interface PreviewCardProps {
   onSkipped: () => void
   /** The listing is watched now. */
   onWatched: () => void
-  /** Fetch the link again, after a fix such as setting up gallery-dl, with the password that opened it. */
-  onRetry: (link: string, password: string | null) => void
+  /** Fetch the link again, after a fix such as setting up gallery-dl or changing container. */
+  onRetry: (link: string, password: string | null, cookieContainer: string | null) => void
   /** Read a link that needs a password again with the one typed. */
   onUnlock: (password: string) => void
 }
@@ -82,6 +84,7 @@ export function PreviewCard({
   onRetry,
   onUnlock,
 }: PreviewCardProps) {
+  const { data: containers = [] } = useBrowserContainers()
   const picking = state.stage === "ready" && state.preview.kind === "listing"
   return (
     // A picker's items scroll in their own column, so the card stays within 60% of the window; with notices above it
@@ -105,12 +108,25 @@ export function PreviewCard({
           </div>
         ) : (
           <div className="flex items-start gap-3">
-            <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
               <StatusMessage tone="danger" {...describePreviewError(state.error)}>
                 {fixFor(state.error) && (
-                  <FailureFixes error={state.error} onRetry={() => onRetry(state.link, null)} />
+                  <FailureFixes
+                    error={state.error}
+                    onRetry={() => onRetry(state.link, null, state.cookieContainer)}
+                  />
                 )}
               </StatusMessage>
+              {(containers.length > 0 || state.cookieContainer !== null) && (
+                <div className="flex items-center gap-2">
+                  <ContainerSelect
+                    className="w-48"
+                    value={state.cookieContainer}
+                    containers={containers}
+                    onChange={(next) => onRetry(state.link, null, next)}
+                  />
+                </div>
+              )}
             </div>
             <IconButton label={strings.preview.dismiss} icon={X} onClick={onClose} />
           </div>
@@ -126,17 +142,22 @@ export function PreviewCard({
             savedTicks={state.savedTicks ?? null}
             pendingId={pendingId}
             pendingLink={pendingLink}
+            cookieContainer={state.cookieContainer}
             startFullPage={startFullPage}
             hidden={hidden}
             onClose={onClose}
             onAdded={onAdded}
             onSkipped={onSkipped}
             onWatched={onWatched}
+            onChangeContainer={(next) => {
+              if (state.preview.kind === "listing") onRetry(pendingLink || state.preview.listing.url, null, next)
+            }}
           />
         ) : (
           <VideoDetails
             preview={state.preview}
             password={state.password}
+            cookieContainer={state.cookieContainer}
             onClose={onClose}
             onAdded={onAdded}
             onRetry={onRetry}
@@ -175,13 +196,21 @@ interface VideoDetailsProps {
   preview: VideoPreview
   /** The password typed that opened the link, which its download takes too. */
   password: string | null
+  cookieContainer: string | null
   onClose: () => void
   onAdded: () => void
-  /** Read the link again, once Deno is set up. */
-  onRetry: (link: string, password: string | null) => void
+  /** Read the link again, once Deno is set up or the container changes. */
+  onRetry: (link: string, password: string | null, cookieContainer: string | null) => void
 }
 
-function VideoDetails({ preview, password, onClose, onAdded, onRetry }: VideoDetailsProps) {
+function VideoDetails({
+  preview,
+  password,
+  cookieContainer,
+  onClose,
+  onAdded,
+  onRetry,
+}: VideoDetailsProps) {
   const { video, lastDownload, missingJsRuntime } = preview
   return (
     <>
@@ -206,15 +235,31 @@ function VideoDetails({ preview, password, onClose, onAdded, onRetry }: VideoDet
       {lastDownload && <AlreadyDownloaded download={lastDownload} />}
       {missingJsRuntime && (
         <StatusMessage tone="warning" message={strings.preview.missingDeno}>
-          <InstallTool tool="deno" label={strings.preview.setUpDeno} onDone={() => onRetry(video.url, password)} />
+          <InstallTool
+            tool="deno"
+            label={strings.preview.setUpDeno}
+            onDone={() => onRetry(video.url, password, cookieContainer)}
+          />
         </StatusMessage>
       )}
       {preview.inQueue ? (
         <p className="text-right text-fg-secondary">{strings.preview.inQueue}</p>
       ) : video.post || video.files ? (
-        <PostDownloadControls preview={preview} password={password} onAdded={onAdded} />
+        <PostDownloadControls
+          preview={preview}
+          password={password}
+          cookieContainer={cookieContainer}
+          onChangeContainer={(next) => onRetry(video.url, password, next)}
+          onAdded={onAdded}
+        />
       ) : (
-        <DownloadControls preview={preview} password={password} onAdded={onAdded} />
+        <DownloadControls
+          preview={preview}
+          password={password}
+          cookieContainer={cookieContainer}
+          onChangeContainer={(next) => onRetry(video.url, password, next)}
+          onAdded={onAdded}
+        />
       )}
     </>
   )
@@ -224,15 +269,24 @@ interface DownloadControlsProps {
   preview: VideoPreview
   /** The password typed that opened the link: the download keeps it. */
   password: string | null
+  cookieContainer: string | null
+  onChangeContainer: (next: string | null) => void
   onAdded: () => void
 }
 
 /** The preset picker and Download. The preset a rule picks comes first, with the rule beside it, else the default one.
  * Downloading again with the preset used before asks first, since the new file replaces the old one. Apply a Rule…,
  * beside the folder, picks a rule for this download, a manual one too. */
-function DownloadControls({ preview, password, onAdded }: DownloadControlsProps) {
+function DownloadControls({
+  preview,
+  password,
+  cookieContainer,
+  onChangeContainer,
+  onAdded,
+}: DownloadControlsProps) {
   const { data: presets } = usePresets()
   const { data: packages } = usePackages()
+  const { data: containers = [] } = useBrowserContainers()
   // A rule picked for this download, which decides what it sets before the matching rules.
   const [chosenRuleId, setChosenRuleId] = useState<string | null>(null)
   const { data: rulePreset, isPending: pickingPreset } = useRulePreset(preview.video, chosenRuleId)
@@ -267,7 +321,16 @@ function DownloadControls({ preview, password, onAdded }: DownloadControlsProps)
     setAdding(true)
     setError(null)
     try {
-      await addToQueue(preview.video, preset.id, sameAsBefore, chosenFolder, chosenRuleId, password, chosenFolder ? null : chosenPackageId)
+      await addToQueue(
+        preview.video,
+        preset.id,
+        sameAsBefore,
+        chosenFolder,
+        chosenRuleId,
+        password,
+        chosenFolder ? null : chosenPackageId,
+        cookieContainer,
+      )
       onAdded()
     } catch (caught) {
       setError(describeDownloadError(caught))
@@ -278,7 +341,7 @@ function DownloadControls({ preview, password, onAdded }: DownloadControlsProps)
   return (
     <div className="flex flex-col items-end gap-2">
       {error && <StatusMessage tone="danger" {...error} />}
-      <div className="flex w-full items-center gap-2">
+      <div className="flex w-full flex-wrap items-center gap-2">
         <DestinationLine
           destination={destination}
           chosenFolder={chosenFolder}
@@ -298,6 +361,15 @@ function DownloadControls({ preview, password, onAdded }: DownloadControlsProps)
           disabled={adding}
           className="flex-1"
         />
+        {(containers.length > 0 || cookieContainer !== null) && (
+          <ContainerSelect
+            className="w-36"
+            value={cookieContainer}
+            containers={containers}
+            disabled={adding}
+            onChange={onChangeContainer}
+          />
+        )}
         <PresetRuleLink rule={pickedByRule} />
         <SelectInput
           aria-label={strings.preview.preset}
@@ -335,10 +407,17 @@ function DownloadControls({ preview, password, onAdded }: DownloadControlsProps)
 /** Download for a post of images or a file host's link: every file as the site gives it, so there's no preset to
  * pick, unless some are unticked in the post's strip or the shared folder's list. Downloading again only fetches the
  * files that aren't in the folder any more. */
-function PostDownloadControls({ preview, password, onAdded }: DownloadControlsProps) {
+function PostDownloadControls({
+  preview,
+  password,
+  cookieContainer,
+  onChangeContainer,
+  onAdded,
+}: DownloadControlsProps) {
   const { video, lastDownload } = preview
   const { data: presets } = usePresets()
   const { data: packages } = usePackages()
+  const { data: containers = [] } = useBrowserContainers()
   const files = video.postFiles ?? []
   const sharedFiles = video.sharedFiles ?? []
   // A post of one file has nothing to pick; a file host's link lists its files only when it holds several.
@@ -367,7 +446,14 @@ function PostDownloadControls({ preview, password, onAdded }: DownloadControlsPr
     setError(null)
     try {
       const picks = picksSharedFiles ? withSharedPicked(video, picked) : picksFiles ? withPicked(video, picked) : video
-      await addPostToQueue(picks, chosenFolder, chosenRuleId, password, chosenFolder ? null : chosenPackageId)
+      await addPostToQueue(
+        picks,
+        chosenFolder,
+        chosenRuleId,
+        password,
+        chosenFolder ? null : chosenPackageId,
+        cookieContainer,
+      )
       onAdded()
     } catch (caught) {
       setError(describeDownloadError(caught))
@@ -406,7 +492,7 @@ function PostDownloadControls({ preview, password, onAdded }: DownloadControlsPr
       )}
       <div className="flex flex-col items-end gap-2">
         {error && <StatusMessage tone="danger" {...error} />}
-        <div className="flex w-full items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2">
           <DestinationLine
             destination={destination}
             chosenFolder={chosenFolder}
@@ -426,6 +512,15 @@ function PostDownloadControls({ preview, password, onAdded }: DownloadControlsPr
             disabled={adding}
             className="flex-1"
           />
+          {(containers.length > 0 || cookieContainer !== null) && (
+            <ContainerSelect
+              className="w-36"
+              value={cookieContainer}
+              containers={containers}
+              disabled={adding}
+              onChange={onChangeContainer}
+            />
+          )}
           <Button
             variant="primary"
             loading={adding}

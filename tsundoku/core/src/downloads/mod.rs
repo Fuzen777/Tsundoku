@@ -176,6 +176,9 @@ pub struct QueueItem {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub package_id: Option<i64>,
+    /// Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
+    #[serde(default)]
+    pub cookie_container: Option<String>,
 }
 
 /// What gave a download its folder (`QueueItem::folder_from`), as the rules decided when it was added.
@@ -294,6 +297,9 @@ pub struct QueueSource {
     pub site_name: String,
     /// The channel's or account's picture, or a playlist's first thumbnail.
     pub thumbnail_url: Option<String>,
+    /// Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
+    #[serde(default)]
+    pub cookie_container: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -435,18 +441,23 @@ pub struct QueueAddOptions {
     pub custom_name: Option<String>,
     /// Named package ID (`packages.id`), overriding automatic rules' folder when no one-off `folder` is given.
     pub package_id: Option<i64>,
+    /// Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
+    pub cookie_container: Option<String>,
     /// In-memory browser stream headers (`Cookie`, `Referer`, …).
     pub headers: Vec<SentHeader>,
 }
 
 /// IPC options for adding a single video or post to the queue.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct QueueAddParams {
     pub folder: Option<String>,
     pub rule_id: Option<String>,
     pub password: Option<String>,
+    #[ts(type = "number | null")]
     pub package_id: Option<i64>,
+    pub cookie_container: Option<String>,
 }
 
 impl From<QueueAddParams> for QueueAddOptions {
@@ -456,6 +467,7 @@ impl From<QueueAddParams> for QueueAddOptions {
             rule_id: params.rule_id,
             password: params.password.and_then(Password::new),
             package_id: params.package_id,
+            cookie_container: browsers::normalize_container_id(params.cookie_container.as_deref()),
             ..Self::default()
         }
     }
@@ -743,6 +755,7 @@ impl DownloadQueue {
                 source: None,
                 custom_name,
                 package_id: None,
+                cookie_container: None,
                 headers,
             },
         )
@@ -787,8 +800,10 @@ impl DownloadQueue {
             source,
             custom_name,
             package_id,
+            cookie_container,
             ..
         } = choices;
+        let cookie_container = browsers::normalize_container_id(cookie_container.as_deref());
         let preset = self.presets.get(preset_id).ok_or(DownloadError::Preset {
             error: PresetError::NotFound,
         })?;
@@ -838,6 +853,7 @@ impl DownloadQueue {
             direct: None,
             previous_download: None,
             package_id,
+            cookie_container,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -883,6 +899,7 @@ impl DownloadQueue {
                 source: None,
                 custom_name,
                 package_id: None,
+                cookie_container: None,
                 headers: Vec::new(),
             },
         )
@@ -920,6 +937,7 @@ impl DownloadQueue {
                 source: None,
                 custom_name,
                 package_id: None,
+                cookie_container: None,
                 headers,
             },
         )
@@ -940,9 +958,12 @@ impl DownloadQueue {
             rule_id,
             custom_name,
             package_id,
+            cookie_container,
             headers,
             ..
         } = choices;
+        let cookie_container = browsers::normalize_container_id(cookie_container.as_deref())
+            .or_else(|| browsers::normalize_container_id(direct.store_id.as_deref()));
         let original_title = custom_name.as_ref().map(|_| video.title.clone());
         if let Some(name) = &custom_name {
             video.title = name.clone();
@@ -978,6 +999,7 @@ impl DownloadQueue {
             direct: Some(direct),
             previous_download: None,
             package_id,
+            cookie_container,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1013,9 +1035,14 @@ impl DownloadQueue {
     pub fn add_many_with(
         &self,
         picks: Vec<QueuePick>,
-        source: Option<QueueSource>,
+        mut source: Option<QueueSource>,
         package_id: Option<i64>,
     ) -> Result<usize, DownloadError> {
+        if let Some(src) = &mut source {
+            src.cookie_container =
+                browsers::normalize_container_id(src.cookie_container.as_deref());
+        }
+        let cookie_container = source.as_ref().and_then(|src| src.cookie_container.clone());
         let mut added = 0;
         let mut first_error = None;
         for QueuePick {
@@ -1029,6 +1056,7 @@ impl DownloadQueue {
                 folder,
                 source: source.clone(),
                 package_id,
+                cookie_container: cookie_container.clone(),
                 ..QueueAddOptions::default()
             };
             let inserted = match preset_id {
@@ -1062,8 +1090,10 @@ impl DownloadQueue {
             source,
             custom_name,
             package_id,
+            cookie_container,
             ..
         } = choices;
+        let cookie_container = browsers::normalize_container_id(cookie_container.as_deref());
         if video.post.is_none() && video.files.is_none() {
             return Err(DownloadError::WrongState);
         }
@@ -1133,6 +1163,7 @@ impl DownloadQueue {
             direct,
             previous_download: None,
             package_id,
+            cookie_container,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1189,6 +1220,7 @@ impl DownloadQueue {
             browser,
             store_id: offer.store_id,
         };
+        let cookie_container = browsers::normalize_container_id(direct.store_id.as_deref());
         let mut item = QueueItem {
             id: 0,
             folder,
@@ -1216,6 +1248,7 @@ impl DownloadQueue {
             direct: Some(direct),
             previous_download: None,
             package_id: None,
+            cookie_container,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1261,6 +1294,7 @@ impl DownloadQueue {
             browser,
             store_id: offer.store_id,
         };
+        let cookie_container = browsers::normalize_container_id(direct.store_id.as_deref());
         let mut item = QueueItem {
             id: 0,
             folder,
@@ -1288,6 +1322,7 @@ impl DownloadQueue {
             direct: Some(direct),
             previous_download: Some(previous),
             package_id: None,
+            cookie_container,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1332,6 +1367,7 @@ impl DownloadQueue {
             browser,
             store_id: offer.store_id,
         };
+        let cookie_container = browsers::normalize_container_id(direct.store_id.as_deref());
         let mut item = QueueItem {
             id: 0,
             folder,
@@ -1359,6 +1395,7 @@ impl DownloadQueue {
             direct: Some(direct),
             previous_download: None,
             package_id: None,
+            cookie_container,
         };
 
         let options = self.options();
@@ -2383,6 +2420,7 @@ impl DownloadQueue {
             site_at_once: at_once_within(options.site_at_once),
             rate_limit: normalize_rate_limit(options.rate_limit.as_deref())?,
             cookies_browser: options.cookies_browser,
+            site_containers: crate::browsers::normalize_site_containers(options.site_containers),
             post_file_name: post_names::check(&options.post_file_name)
                 .map_err(|error| DownloadError::PostFileName { error })?,
             pacing: options.pacing.normalized(MAX_AT_ONCE),
@@ -2552,7 +2590,12 @@ impl DownloadQueue {
             deno: self.tools.executable(ToolId::Deno),
             caches: self.tools.cache_folder(),
             rate_limit: options.rate_limit,
-            cookies: browsers::cookies_for(options.cookies_browser, &item.video.url),
+            cookies: browsers::cookies_for_with_container(
+                options.cookies_browser,
+                &options.site_containers,
+                &item.video.url,
+                item.cookie_container.as_deref(),
+            ),
             post: item.video.post.map(|contents| PostJob {
                 gallery_dl: self.tools.executable(ToolId::GalleryDl),
                 pause,
@@ -2591,8 +2634,12 @@ impl DownloadQueue {
                     ),
                     None => (Vec::new(), None, None),
                 };
+                let mut file = file.clone();
+                if file.store_id.is_none() {
+                    file.store_id = item.cookie_container.clone();
+                }
                 DirectJob {
-                    file: file.clone(),
+                    file,
                     headers,
                     opened,
                     opened_total,
@@ -2665,6 +2712,7 @@ impl DownloadQueue {
             } else {
                 None
             },
+            cookie_container: item.cookie_container.clone(),
         }
     }
 
@@ -2746,9 +2794,15 @@ impl DownloadQueue {
             // browsers are read here, outside the queue's lock.
             let outcome = match outcome {
                 JobOutcome::Failed(DownloadError::YtDlp { error }) if error.may_be_slow_down() => {
-                    let choice = queue.options().cookies_browser;
+                    let options = queue.options();
                     JobOutcome::Failed(DownloadError::YtDlp {
-                        error: browsers::slow_down_if_signed_in(error, choice, &job.url),
+                        error: browsers::slow_down_if_signed_in_with_container(
+                            error,
+                            options.cookies_browser,
+                            &options.site_containers,
+                            &job.url,
+                            job.cookie_container.as_deref(),
+                        ),
                     })
                 }
                 // Pixiv's sign-in is Tsundoku's own, which Settings → Sign-Ins fixes.

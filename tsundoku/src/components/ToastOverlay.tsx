@@ -105,11 +105,12 @@ export function ToastOverlay() {
   }, [visibleEntries.length])
 
   useEffect(() => {
+    if (visibleEntries.length === 0) return
     const node = containerRef.current
     if (!node) return
     const measure = () => {
       const height = Math.ceil(node.getBoundingClientRect().height)
-      void resizeToastOverlay(height)
+      if (height > 0) void resizeToastOverlay(height)
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -132,7 +133,11 @@ export function ToastOverlay() {
       ref={containerRef}
       role="region"
       aria-label={strings.notifications.region}
-      className="flex w-full flex-col justify-end gap-2 p-3 select-none"
+      className={
+        visibleEntries.length > 0
+          ? "flex w-full flex-col justify-end gap-2 p-3 select-none"
+          : "w-full select-none"
+      }
     >
       {visibleEntries.map(({ toast, exiting }) => (
         <ToastCard key={toast.id} toast={toast} exiting={exiting} onDismiss={dismiss} onOpen={open} />

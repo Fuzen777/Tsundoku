@@ -346,6 +346,7 @@ mod tests {
             host: host.to_owned(),
             name: name.to_owned(),
             last_used,
+            context_id: None,
         }
     }
 

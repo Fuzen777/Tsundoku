@@ -13,6 +13,7 @@ import {
   dismissWhatsNew,
   getAddingOptions,
   getClickNLoadStatus,
+  getBrowserContainers,
   getBrowserSeen,
   getBrowserStatus,
   getFanboxSignIn,
@@ -106,6 +107,7 @@ import type { BrowserSettings } from "./bindings/BrowserSettings"
 import type { DebugLogMode } from "./bindings/DebugLogMode"
 import type { Destination } from "./bindings/Destination"
 import type { DestinationQuery } from "./bindings/DestinationQuery"
+import type { DownloadSettings } from "./bindings/DownloadSettings"
 import type { FolderFrom } from "./bindings/FolderFrom"
 import type { HistoryArrangement } from "./bindings/HistoryArrangement"
 import type { HistoryQuery } from "./bindings/HistoryQuery"
@@ -752,6 +754,10 @@ export function useDownloadOptions() {
   return useQuery({ queryKey: queryKeys.downloadOptions, queryFn: getDownloadOptions, staleTime: Infinity })
 }
 
+export function useBrowserContainers() {
+  return useQuery({ queryKey: queryKeys.browserContainers, queryFn: getBrowserContainers, staleTime: Infinity })
+}
+
 /** Whether double-clicking finished files opens Tsundoku's built-in previewer instead of the OS default app. */
 export function useDoubleClickPreviews(): boolean {
   return useDownloadOptions().data?.doubleClickPreview ?? false
@@ -769,8 +775,20 @@ export function usePastPasswordCount() {
 /** Saves download options as they change (Settings → Downloads, Archives, Passwords, Posts of Images, Pacing,
  * Cookies), with the error if it failed. Each place shows its own error. `save` answers whether it saved. */
 export function useSaveDownloadOptions() {
+  const queryClient = useQueryClient()
   const { data: options } = useDownloadOptions()
-  return useSavedOptions(queryKeys.downloadOptions, options, saveDownloadOptions)
+  const saved = useSavedOptions(queryKeys.downloadOptions, options, saveDownloadOptions)
+  const save = useCallback(
+    async (patch: Partial<DownloadSettings>) => {
+      const ok = await saved.save(patch)
+      if (ok && "cookiesBrowser" in patch) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.browserContainers })
+      }
+      return ok
+    },
+    [saved, queryClient],
+  )
+  return { ...saved, save }
 }
 
 /** Settings → Torrents, saved as it changes, as Settings → Downloads' options are. */

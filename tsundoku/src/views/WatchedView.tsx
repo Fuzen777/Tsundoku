@@ -49,6 +49,7 @@ import { GroupedList } from "../components/ArrangedList"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
 import { Collapsible } from "../components/Collapsible"
+import { ContainerBadge, ContainerSelect } from "../components/ContainerSelect"
 import { ContextMenu } from "../components/ContextMenu"
 import { EmptyState } from "../components/EmptyState"
 import { FailureFixes } from "../components/FailureFixes"
@@ -103,6 +104,7 @@ import {
   useWatchedArrangement,
   useWatchedOptions,
   useWatchedSources,
+  useBrowserContainers,
 } from "../queries"
 import { setViewingWatchedSources, useWatchedProgress } from "../queueEvents"
 import { strings } from "../strings"
@@ -610,6 +612,7 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
                   {disableBadge}
                 </span>
               )}
+              <ContainerBadge storeId={source.cookieContainer} />
             </span>
             <span className="truncate text-xs text-fg-secondary">
               {joinDetails([strings.picker.kinds[source.kind], source.siteName])}
@@ -821,13 +824,15 @@ function SourceEditor({
 }) {
   const { data: presets } = usePresets()
   const { data: watchedOptions } = useWatchedOptions()
+  const { data: containers = [] } = useBrowserContainers()
   const nameInput = useRef<HTMLInputElement>(null)
   const [customName, setCustomName] = useState(source.customName ?? "")
   const [picture, setPicture] = useState(() => pictureDraftOf(source))
   const [folder, setFolder] = useState(source.folder ?? "")
   const [presetId, setPresetId] = useState(source.presetId ?? "")
-  const [newItemsStart, setNewItemsStart] = useState<NewItemsChoice>(source.newItemsStart ?? "default")
+  const [newItemsStart, setNewItemsStart] = useState<NewItemsStart | "default">(source.newItemsStart ?? "default")
   const [unpack, setUnpack] = useState<UnpackingChoice>(source.unpack ?? "default")
+  const [cookieContainer, setCookieContainer] = useState<string | null>(source.cookieContainer ?? null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
 
@@ -848,14 +853,14 @@ function SourceEditor({
     try {
       // The picture first: reading it from its site is what may fail.
       await savePictureDraft(source, picture)
-      await editWatchedSource(
-        source.id,
-        customName.trim() || null,
-        folder.trim() || null,
-        presetId || null,
-        newItemsStart === "default" ? null : newItemsStart,
-        unpack === "default" ? null : unpack,
-      )
+      await editWatchedSource(source.id, {
+        customName: customName.trim() || null,
+        folder: folder.trim() || null,
+        presetId: presetId || null,
+        newItemsStart: newItemsStart === "default" ? null : newItemsStart,
+        unpack: unpack === "default" ? null : unpack,
+        cookieContainer,
+      })
       onDone()
     } catch (caught) {
       setError(describeWatchedError(caught))
@@ -906,6 +911,17 @@ function SourceEditor({
               </option>
             ))}
           </SelectInput>
+        </Field>
+      )}
+      {(containers.length > 0 || cookieContainer !== null) && (
+        <Field label={strings.containers.label} htmlFor={`watched-container-${source.id}`}>
+          <ContainerSelect
+            id={`watched-container-${source.id}`}
+            value={cookieContainer}
+            containers={containers}
+            disabled={saving}
+            onChange={setCookieContainer}
+          />
         </Field>
       )}
       <Field

@@ -79,15 +79,17 @@ impl ListingReader for FakeReader {
     fn read(
         &self,
         url: &str,
+        cookie_container: Option<&str>,
         _cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
     ) -> Result<Listing, PreviewError> {
-        self.read_with_progress(url, _cancel, reached, &|_| {})
+        self.read_with_progress(url, cookie_container, _cancel, reached, &|_| {})
     }
 
     fn read_with_progress(
         &self,
         url: &str,
+        _cookie_container: Option<&str>,
         _cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
         on_progress: &(dyn Fn(ListingProgress) + Sync),
@@ -303,6 +305,7 @@ impl Test {
                 first,
                 folder: None,
                 preset_id: None,
+                cookie_container: None,
             })
             .unwrap()
     }
@@ -492,6 +495,7 @@ fn adding_downloads_what_was_asked_and_knows_the_rest() {
             first: FirstItems::All,
             folder: None,
             preset_id: None,
+            cookie_container: None,
         }),
         Err(WatchedError::AlreadyWatched)
     ));
@@ -539,6 +543,7 @@ fn adding_downloads_the_items_ticked_with_the_sources_choices() {
             },
             folder: Some("Channels\\{uploader}".to_owned()),
             preset_id: None,
+            cookie_container: None,
         })
         .unwrap();
     let queued: Vec<(String, bool, bool)> = test
@@ -713,6 +718,7 @@ fn downloading_queues_the_picked_and_skips_the_rest() {
             name: "Someone".to_owned(),
             site_name: "youtube.com".to_owned(),
             thumbnail_url: None,
+            cookie_container: None,
         }),
         "the Queue shows it under the source"
     );
@@ -798,6 +804,7 @@ fn a_source_says_how_many_of_its_items_were_downloaded_and_when_it_last_posted()
             first: FirstItems::FromNow,
             folder: None,
             preset_id: None,
+            cookie_container: None,
         })
         .unwrap();
     let source = test.source(id);
@@ -1114,6 +1121,7 @@ impl Test {
                 first: FirstItems::All,
                 folder: None,
                 preset_id: None,
+                cookie_container: None,
             })
             .unwrap()
     }
@@ -1490,6 +1498,7 @@ fn a_custom_name_survives_checks_and_clears_back_to_the_sites_name() {
             first: FirstItems::All,
             folder: None,
             preset_id: None,
+            cookie_container: None,
         })
         .unwrap();
     let source = test.source(id);
@@ -1683,6 +1692,7 @@ fn adding_source_with_latest_or_all_keeps_locked_posts_out_of_queue() {
             first: FirstItems::Latest { count: 2 },
             folder: None,
             preset_id: None,
+            cookie_container: None,
         })
         .unwrap();
     assert_eq!(test.queued_ids(), ["open1"]);
@@ -1710,6 +1720,7 @@ fn adding_source_with_latest_or_all_keeps_locked_posts_out_of_queue() {
             first: FirstItems::All,
             folder: None,
             preset_id: None,
+            cookie_container: None,
         })
         .unwrap();
     assert_eq!(test.queued_ids(), ["open1", "open2"]);
@@ -1731,6 +1742,7 @@ fn adding_source_with_latest_or_all_keeps_locked_posts_out_of_queue() {
             first: FirstItems::FromNow,
             folder: None,
             preset_id: None,
+            cookie_container: None,
         })
         .unwrap();
     assert!(test.locked_ids(from_now_id).is_empty());
@@ -1834,6 +1846,7 @@ fn persisted_ticks_survive_reopen_and_sync_across_sources_in_same_bucket() {
                 first: FirstItems::FromNow,
                 folder: None,
                 preset_id: None,
+                cookie_container: None,
             })
             .unwrap();
         let second_id = sources
@@ -1851,6 +1864,7 @@ fn persisted_ticks_survive_reopen_and_sync_across_sources_in_same_bucket() {
                 first: FirstItems::FromNow,
                 folder: None,
                 preset_id: None,
+                cookie_container: None,
             })
             .unwrap();
         sources
@@ -2422,6 +2436,7 @@ fn disabling_sources_and_sites_independently_skips_batch_and_scheduled_checks() 
                 approximate_date: None,
             }],
             first: FirstItems::FromNow,
+            cookie_container: None,
         })
         .unwrap();
     let id_c = test
@@ -2440,6 +2455,7 @@ fn disabling_sources_and_sites_independently_skips_batch_and_scheduled_checks() 
                 approximate_date: None,
             }],
             first: FirstItems::FromNow,
+            cookie_container: None,
         })
         .unwrap();
 
@@ -2520,4 +2536,74 @@ fn disabling_sources_and_sites_independently_skips_batch_and_scheduled_checks() 
     // Turning A back on makes its new item count immediately without losing it.
     test.sources.set_disabled(id_a, false).unwrap();
     assert_eq!(test.sources.new_count(), 2);
+}
+
+#[test]
+fn allows_watching_same_listing_in_distinct_containers_and_forwards_container_to_queue() {
+    let test = Test::new();
+    let likes = "https://x.com/i/history/likes";
+    let default_id = test
+        .sources
+        .add(NewWatchedSource {
+            url: likes.to_owned(),
+            kind: ListingKind::Account,
+            name: "X Likes".to_owned(),
+            custom_name: None,
+            site_name: "x.com".to_owned(),
+            thumbnail_url: None,
+            items: vec![ListedVideo {
+                video: video("main1"),
+                approximate_date: None,
+            }],
+            first: FirstItems::All,
+            folder: None,
+            preset_id: None,
+            cookie_container: None,
+        })
+        .unwrap();
+    let alt_id = test
+        .sources
+        .add(NewWatchedSource {
+            url: likes.to_owned(),
+            kind: ListingKind::Account,
+            name: "X Likes".to_owned(),
+            custom_name: Some("Alt X Likes".to_owned()),
+            site_name: "x.com".to_owned(),
+            thumbnail_url: None,
+            items: vec![ListedVideo {
+                video: video("alt1"),
+                approximate_date: None,
+            }],
+            first: FirstItems::All,
+            folder: None,
+            preset_id: None,
+            cookie_container: Some("firefox-container-6".to_owned()),
+        })
+        .unwrap();
+    assert_ne!(default_id, alt_id);
+    assert_eq!(
+        test.source(alt_id).cookie_container.as_deref(),
+        Some("firefox-container-6")
+    );
+    let queued = test.queue.items();
+    assert_eq!(
+        queued
+            .iter()
+            .find(|item| item.video.video_id == "alt1")
+            .and_then(|item| item.cookie_container.as_deref()),
+        Some("firefox-container-6")
+    );
+    // Changing container via edit_source to an existing (url, container) conflicts cleanly.
+    assert_eq!(
+        test.sources
+            .edit_source(
+                alt_id,
+                WatchedEditParams {
+                    cookie_container: None,
+                    ..WatchedEditParams::default()
+                }
+            )
+            .unwrap_err(),
+        WatchedError::AlreadyWatched
+    );
 }

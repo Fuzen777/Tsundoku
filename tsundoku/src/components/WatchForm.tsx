@@ -6,9 +6,10 @@ import type { Listing } from "../bindings/Listing"
 import { describeWatchedError, type ErrorDescription } from "../errors"
 import { isKnown, isLocked, nounOf, takesPreset } from "../listingPicker"
 import { useAppActions } from "../navigation"
-import { usePresets, useRulePresets } from "../queries"
+import { useBrowserContainers, usePresets, useRulePresets } from "../queries"
 import { strings } from "../strings"
 import { Button } from "./Button"
+import { ContainerSelect } from "./ContainerSelect"
 import { Field, SelectInput, TextInput } from "./Field"
 import { StatusMessage } from "./StatusMessage"
 
@@ -24,6 +25,7 @@ interface WatchFormProps {
   listing: Listing
   /** The items ticked in the picker, among those it shows: what Selected downloads. */
   selected: readonly ListedItem[]
+  cookieContainer?: string | null
   onCancel: () => void
   /** It's watched now: the card closes, and the Watched view opens. */
   onWatched: () => void
@@ -34,15 +36,17 @@ interface WatchFormProps {
  * everything listed, asked each time), Save In, which beats every rule, and Videos Start As for a channel or a
  * playlist, which both apply to what's downloaded now as to what's picked later.
  */
-export function WatchForm({ listing, selected, onCancel, onWatched }: WatchFormProps) {
+export function WatchForm({ listing, selected, cookieContainer = null, onCancel, onWatched }: WatchFormProps) {
   const { navigate } = useAppActions()
   const { data: presets } = usePresets()
+  const { data: containers = [] } = useBrowserContainers()
   const rulePresets = useRulePresets(selected.map((item) => item.video))
   const [first, setFirst] = useState<FirstChoice>("fromNow")
   const [latest, setLatest] = useState(String(LATEST_TO_START))
   const [customName, setCustomName] = useState("")
   const [folder, setFolder] = useState("")
   const [presetId, setPresetId] = useState("")
+  const [selectedContainer, setSelectedContainer] = useState<string | null>(cookieContainer)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
   const kind = nounOf(listing)
@@ -115,6 +119,7 @@ export function WatchForm({ listing, selected, onCancel, onWatched }: WatchFormP
         first: downloaded,
         folder: folder.trim() || null,
         presetId: presetId || null,
+        cookieContainer: selectedContainer,
       })
       onWatched()
       navigate("watched")
@@ -208,6 +213,17 @@ export function WatchForm({ listing, selected, onCancel, onWatched }: WatchFormP
               </option>
             ))}
           </SelectInput>
+        </Field>
+      )}
+      {(containers.length > 0 || selectedContainer !== null) && (
+        <Field label={strings.containers.label} htmlFor="watch-container">
+          <ContainerSelect
+            id="watch-container"
+            value={selectedContainer}
+            containers={containers}
+            disabled={saving}
+            onChange={setSelectedContainer}
+          />
         </Field>
       )}
       {error && <StatusMessage tone="danger" {...error} />}

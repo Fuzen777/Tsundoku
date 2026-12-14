@@ -143,6 +143,7 @@ pub(super) fn read_with_progress(
         cursor: Some(cursor),
         channel_id: None,
         media: None,
+        cookie_container: None,
     });
     Ok(Listing {
         kind: ListingKind::Account,

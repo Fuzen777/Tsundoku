@@ -78,4 +78,8 @@ previousDownload?: PastDownload,
 /**
  * Named package ID (`packages.id`), if assigned.
  */
-packageId: number | null, };
+packageId: number | null, 
+/**
+ * Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
+ */
+cookieContainer: string | null, };

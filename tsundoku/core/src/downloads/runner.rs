@@ -51,8 +51,8 @@ pub struct JobSpec {
     pub caches: Option<ToolCacheFolder>,
     /// yt-dlp's `--limit-rate`, such as "2M".
     pub rate_limit: Option<String>,
-    /// The `--cookies-from-browser` value (`browsers::cookies_for`), or `None` for no cookies.
-    pub cookies: Option<String>,
+    /// How tools receive browser cookies (`--cookies-from-browser` or ephemeral `--cookies` file), or `None`.
+    pub cookies: Option<crate::browsers::CookieAuth>,
     /// Set for a post of images, which gallery-dl downloads.
     pub post: Option<PostJob>,
     /// Set for a file host's link (`hosts`), which Tsundoku downloads itself.
@@ -91,6 +91,8 @@ pub struct JobSpec {
     pub stream_title: Option<String>,
     /// Live bridge to fetch fresh container cookies before launching yt-dlp on a browser stream.
     pub browser_cookies: Option<Arc<dyn BrowserCookies>>,
+    /// Explicit or inherited Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
+    pub cookie_container: Option<String>,
 }
 
 impl fmt::Debug for JobSpec {
@@ -448,7 +450,7 @@ fn arguments_with_headers(
         .iter()
         .any(|header| header.name.eq_ignore_ascii_case("cookie"));
     if !has_cookie_header && let Some(cookies) = &job.cookies {
-        args.extend(["--cookies-from-browser".to_owned(), cookies.clone()]);
+        args.extend(cookies.args());
     }
     for header in stream_headers {
         args.extend([
@@ -607,6 +609,7 @@ mod tests {
             stream_referer: None,
             stream_title: None,
             browser_cookies: None,
+            cookie_container: None,
         }
     }
 
@@ -662,7 +665,7 @@ mod tests {
     #[test]
     fn adds_the_cookies_browser_and_speed_limit_before_the_preset() {
         let mut job = job("best-video", false);
-        job.cookies = Some("firefox".to_owned());
+        job.cookies = Some(crate::browsers::CookieAuth::from_browser("firefox"));
         job.rate_limit = Some("2M".to_owned());
         let args = arguments(&job, Path::new("result.json")).unwrap();
         let cookies = args
@@ -805,7 +808,7 @@ mod tests {
 
         let mut spec = job("best-video", false);
         spec.url = "https://cdn.example.com/v1/master.m3u8".to_owned();
-        spec.cookies = Some("firefox:profile".to_owned());
+        spec.cookies = Some(crate::browsers::CookieAuth::from_browser("firefox:profile"));
         spec.stream_store_id = Some("firefox-container-2".to_owned());
         spec.stream_referer = Some("https://vod.example.org/watch/1".to_owned());
         spec.stream_title = Some("Great Video 100%".to_owned());

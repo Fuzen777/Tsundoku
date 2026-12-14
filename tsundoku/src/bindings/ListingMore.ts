@@ -31,4 +31,8 @@ channelId: string | null,
  * Where an X account's two lists of posts, with photos and with videos, were read up to (`x_media`): its next
  * posts are read from there rather than from `read`.
  */
-media: MediaPlaces | null, };
+media: MediaPlaces | null, 
+/**
+ * Browser cookie container used to read this listing, kept for Load More / Load New / Load All.
+ */
+cookieContainer: string | null, };

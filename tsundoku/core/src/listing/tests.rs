@@ -220,6 +220,7 @@ fn reads_a_youtube_channels_newest_videos() {
             cursor: None,
             channel_id: Some("UCLA_DiR1FfKNvjuUpBHmylQ".to_owned()),
             media: None,
+            cookie_container: None,
         }),
         "50 answered of the 50 asked: there may be more, which the channel's ID can count"
     );
@@ -893,6 +894,7 @@ fn a_check_of_an_account_reads_its_first_answer_then_the_newest_only_when_it_mus
             cursor: None,
             channel_id: None,
             media: None,
+            cookie_container: None,
         }),
         also_read: Vec::new(),
     };
@@ -987,7 +989,7 @@ fn x_live_lists_an_account() {
     let gallery_dl = variable("X_LIVE_GALLERY_DL").map(std::path::PathBuf::from);
     let images = GalleryTools {
         gallery_dl: gallery_dl.as_deref(),
-        cookies: variable("X_LIVE_COOKIES"),
+        cookies: variable("X_LIVE_COOKIES").map(crate::browsers::CookieAuth::from),
         caches: None,
     };
     let videos = FetchTools::default();
@@ -1080,7 +1082,24 @@ fn lists_x_bookmarks_likes_instagram_saved_and_pixiv_bookmarks() {
         ),
         (
             "https://mobile.x.com/i/bookmarks/12345?s=20",
-            "https://x.com/i/bookmarks/12345",
+            "https://x.com/i/history/bookmarks/12345",
+        ),
+        ("https://x.com/i/history", "https://x.com/i/history"),
+        (
+            "https://x.com/i/history/bookmarks",
+            "https://x.com/i/history",
+        ),
+        (
+            "https://twitter.com/i/history/bookmarks/12345",
+            "https://x.com/i/history/bookmarks/12345",
+        ),
+        (
+            "https://x.com/i/history/likes",
+            "https://x.com/i/history/likes",
+        ),
+        (
+            "https://mobile.twitter.com/i/history/likes/?s=20",
+            "https://x.com/i/history/likes",
         ),
         ("https://x.com/NASA/likes", "https://x.com/NASA/likes"),
         (
@@ -1154,6 +1173,10 @@ fn x_media_tab_split_from_bookmarks_and_likes() {
     assert!(!is_x_media_tab("https://x.com/i/bookmarks"));
     assert!(is_on_x("https://x.com/i/bookmarks"));
     assert!(!is_x_media_tab("https://x.com/i/bookmarks/12345"));
+    assert!(!is_x_media_tab("https://x.com/i/history"));
+    assert!(!is_x_media_tab("https://x.com/i/history/likes"));
+    assert!(preserves_collection_order("https://x.com/i/history"));
+    assert!(preserves_collection_order("https://x.com/i/history/likes"));
     assert!(!is_x_media_tab("https://x.com/NASA/likes"));
     assert!(is_on_x("https://x.com/NASA/likes"));
 }
@@ -1167,6 +1190,18 @@ fn collection_titles_cover_all_collection_variants() {
     assert_eq!(
         collection_title("https://x.com/i/bookmarks/folder42").as_deref(),
         Some("X Bookmarks (folder42)")
+    );
+    assert_eq!(
+        collection_title("https://x.com/i/history").as_deref(),
+        Some("X Bookmarks")
+    );
+    assert_eq!(
+        collection_title("https://x.com/i/history/bookmarks/folder42").as_deref(),
+        Some("X Bookmarks (folder42)")
+    );
+    assert_eq!(
+        collection_title("https://x.com/i/history/likes").as_deref(),
+        Some("X Likes")
     );
     assert_eq!(
         collection_title("https://x.com/NASA/likes").as_deref(),

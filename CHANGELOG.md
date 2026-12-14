@@ -2,6 +2,24 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.154 · 2026-12-14
+
+### Added
+
+- **Hybrid Firefox/Zen Container Support & X Likes/Bookmarks (`/i/history/*`)**:
+  - Added listing extraction support for X's `/i/history/likes`, `/i/history`, and `/i/history/bookmarks` (including bookmark folders `/i/history/bookmarks/<folder_id>`) alongside `/<handle>/likes`.
+  - Added Firefox-family container discovery (`containers.json` + `originAttributes` `userContextId`), container-aware **Automatic** cookie selection across `(profile, container)` pairs, **Per-Site Containers** overrides under **Settings → Accounts → Cookies** (with domain/subdomain matching and `x.com`/`twitter.com` equivalence), and ephemeral Netscape cookie-jar export supporting both named containers and Zen's built-in containers as well as **No Container** (`::none`) isolation.
+  - Persisted optional `cookie_container` across `pending_links`, `queue_items`, and `watched_sources` via SQLite migration #48, allowing the same listing URL (such as `x.com/i/history/likes`) to be watched independently in multiple containers and keeping Pending links deduplicated per `(link, cookie_container)`.
+  - Updated Tsundoku's browser extension to `0.5.4` so **Send Link**, **Send Media**, **Send Page**, and **Send This Page** capture and forward the active tab's `cookieStoreId` container, and added **Container** selectors and badges across the Preview Card, Listing Picker, Pending, Watch Form, and Watched.
+- **Pending Profile Picker Thumbnail Disk Caching & History Reuse (TSUN-074)**:
+  - Added background disk caching (`preview-thumbnails\`) for profile avatars and up to the first 60 item thumbnails when pre-fetching Pending profiles (pausing with **Pause Everything** and cleaning up on removal), lazy caching on further pages and multi-image previews, and reuse for Downloads and History thumbnails.
+
+### Fixed
+
+- **Full-Page Picker Bottom-Right Clicks Blocked After Custom Notifications (TSUN-070)**:
+  - Fixed `toast-overlay` (`ToastOverlay.tsx` + `toast_overlay.rs`) re-showing invisibly at `384 × 64` in the bottom-right corner after all custom notification toasts dismissed (`p-3` padding kept the empty container at `24 px` so `resize_toast_overlay` passed `SWP_SHOWWINDOW` again), which had silently swallowed clicks over **Download (N)**, **Download (N) and Load More**, and **Watch**/**Cancel** in the full-page picker.
+  - Unified overlay visibility/height state under `OverlayState` with main-thread reconciliation (`sync_window`) and immediate hide on empty stack in `dismiss_toast_notification`, `open_toast_notification`, and `resize_toast_overlay`, while skipping empty measurements and padding in `ToastOverlay.tsx`.
+
 ## 0.2.153 · 2026-12-14
 
 ### Fixed

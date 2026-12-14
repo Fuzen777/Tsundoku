@@ -1844,6 +1844,21 @@ export const strings = {
       failed: "Couldn't read this link.",
     },
   },
+  containers: {
+    label: "Container",
+    useSetting: "Use Setting",
+    noContainer: "No Container",
+    fallback: (id: number) => `Container ${id}`,
+    badgeHint: (name: string) => `Uses ${name} container cookies`,
+    perSiteHeading: "Per-Site Containers",
+    perSiteHint:
+      "Always use a specific container for links on these sites unless a download or source overrides it.",
+    sitePlaceholder: "Site Domain (e.g. x.com)",
+    addSite: "Add",
+    removeSite: "Remove Container Rule",
+    alreadyAdded: "That site already has a container rule above — change it directly in the list.",
+    invalidSite: "Enter a site domain, such as x.com or bsky.app.",
+  },
   presets: {
     defaultBadge: "Default",
     builtIn: "Built-In",

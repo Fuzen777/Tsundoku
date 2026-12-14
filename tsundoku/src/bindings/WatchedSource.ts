@@ -79,4 +79,8 @@ skippedItems: Array<WatchedItem>,
 /**
  * Disabled by the user: skipped by Check All, site bulk checks, scheduled checks, All New Items, and the tab badge.
  */
-disabled: boolean, };
+disabled: boolean, 
+/**
+ * Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
+ */
+cookieContainer: string | null, };

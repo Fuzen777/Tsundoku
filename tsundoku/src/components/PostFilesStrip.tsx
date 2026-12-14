@@ -10,7 +10,7 @@ import { MediaTiles, TileLabel, type MediaTile } from "./MediaTiles"
 import { PickerViewControls } from "./PickerViewControls"
 import { classes } from "./styles"
 import { sitePictureUrl } from "../api"
-import { cachedPreviewSource, useImageSource } from "../previewThumbnails"
+import { previewImageSource, useImageSource } from "../previewThumbnails"
 
 const text = strings.postFiles
 
@@ -140,9 +140,7 @@ function fileTile(
   onToggle: (picked: boolean) => void,
 ): MediaTile {
   const name = text.file(file.number, file.video)
-  const { url, fallbackUrl } = cacheThumbnails
-    ? cachedPreviewSource(file.thumbnailUrl)
-    : { url: file.thumbnailUrl, fallbackUrl: null }
+  const { url, fallbackUrl } = previewImageSource(file.thumbnailUrl, cacheThumbnails)
   return {
     key: String(file.number),
     thumbnailUrl: url,
@@ -180,9 +178,7 @@ interface PostFileRowProps {
 /** A file as a row: its box, a small square of its picture, "Image 3" (its file name as the hover text), its mark and
  * its size. */
 function PostFileRow({ file, picked, mark, disabled, cacheThumbnails = false, onToggle }: PostFileRowProps) {
-  const { url, fallbackUrl } = cacheThumbnails
-    ? cachedPreviewSource(file.thumbnailUrl)
-    : { url: file.thumbnailUrl, fallbackUrl: null }
+  const { url, fallbackUrl } = previewImageSource(file.thumbnailUrl, cacheThumbnails)
   const { source, advance } = useImageSource(url, fallbackUrl)
   const label = text.file(file.number, file.video)
   const FallbackIcon = file.video ? Film : ImageIcon

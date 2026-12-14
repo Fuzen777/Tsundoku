@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::browsers::CookieAuth;
 use crate::cancel::CancelToken;
 use crate::passwords::{Password, VIDEO_PASSWORD_OPTION};
 use crate::process::{self, OutputLine, ProgramCommand, RunError};
@@ -653,8 +654,8 @@ pub struct FetchTools<'a> {
     pub yt_dlp: Option<&'a Path>,
     pub deno: Option<&'a Path>,
     pub ffmpeg: Option<&'a Path>,
-    /// The `--cookies-from-browser` value (`browsers::cookies_for`), or `None` for no cookies.
-    pub cookies: Option<String>,
+    /// How tools receive browser cookies (`--cookies-from-browser` or ephemeral `--cookies` file), or `None`.
+    pub cookies: Option<CookieAuth>,
     /// Whether yt-dlp may look for a video on any web page (its generic extractor). Off for links copied in other
     /// apps, so a link to a site yt-dlp doesn't know is turned down at once, without visiting it.
     pub any_page: bool,
@@ -879,7 +880,7 @@ fn command(
         command = command.arg("--ffmpeg-location").arg(ffmpeg);
     }
     if let Some(cookies) = &tools.cookies {
-        command = command.arg("--cookies-from-browser").arg(cookies);
+        command = cookies.apply(command);
     }
     command = command.args(crate::patreon::yt_dlp_args(link));
     if !tools.any_page {
@@ -1569,7 +1570,7 @@ mod tests {
             yt_dlp: Some(Path::new("yt-dlp.exe")),
             deno: None,
             ffmpeg: Some(Path::new(r"C:\tools\ffmpeg.exe")),
-            cookies: Some("firefox".to_owned()),
+            cookies: Some(CookieAuth::from_browser("firefox")),
             any_page: true,
             caches: None,
             password: None,

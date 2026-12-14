@@ -186,16 +186,16 @@ export function App() {
   // with its ticks (`keptPickers` in memory and `pending_listings` in SQLite), so opening it again shows it at once,
   // without reading it again.
   const pickFromPending = useCallback(
-    (id: number, shown: string) => {
+    (id: number, shown: string, cookieContainer: string | null = null) => {
       shownCount.current += 1
       pickingFor.current = id
       setPickingId(id)
       setLink(shown)
-      void openPending(id).then((opened) => {
+      void openPending(id, cookieContainer).then((opened) => {
         if (opened || pickingFor.current !== id) return
         const kept = keptPicker(id)
-        if (kept?.listing) showListing(kept.listing, [...kept.skipped])
-        else void showPreview(shown, null, id)
+        if (kept?.listing) showListing(kept.listing, [...kept.skipped], cookieContainer)
+        else void showPreview(shown, null, id, cookieContainer)
       })
     },
     [openPending, showPreview, showListing],
@@ -213,12 +213,18 @@ export function App() {
    * view stays as it was. So does a link shown before a newer one (`current` false).
    */
   const addToPick = useCallback(
-    async (added: string, kind: ListingKind | null, shown: boolean, current = true) => {
+    async (
+      added: string,
+      kind: ListingKind | null,
+      shown: boolean,
+      current = true,
+      cookieContainer: string | null = null,
+    ) => {
       try {
-        const id = await addLinkToPick(added)
+        const id = await addLinkToPick(added, cookieContainer)
         if (current && viewNow.current === "pending") {
           if (!shown) {
-            pickFromPending(id, added)
+            pickFromPending(id, added, cookieContainer)
             return
           }
           pickingFor.current = id
@@ -236,7 +242,7 @@ export function App() {
             label: strings.addBar.openInPending,
             run: () => {
               setView("pending")
-              pickFromPending(id, added)
+              pickFromPending(id, added, cookieContainer)
             },
           },
         })
@@ -270,7 +276,7 @@ export function App() {
   useEffect(() => {
     if (shownState.stage !== "ready" || shownState.preview.kind !== "listing" || pickingFor.current !== null) return
     const { listing } = shownState.preview
-    void addToPick(listing.url, listing.kind, true)
+    void addToPick(listing.url, listing.kind, true, true, shownState.cookieContainer)
   }, [shownState, addToPick])
   // A picker shows above Pending only; elsewhere it stays as it is, out of sight.
   const picking = pickingId !== null || (shownState.stage === "ready" && shownState.preview.kind === "listing")
@@ -633,7 +639,9 @@ export function App() {
                   startFullPage={addingOptions?.pickInFullPage ?? true}
                   hidden={previewHidden}
                   onClose={closeCard}
-                  onRetry={(retryLink, password) => void preview.show(retryLink, password, pickingFor.current)}
+                  onRetry={(retryLink, password, cookieContainer) =>
+                    void preview.show(retryLink, password, pickingFor.current, cookieContainer)
+                  }
                   onUnlock={(password) => void preview.unlock(password)}
                   onAdded={() => {
                     donePicking()

@@ -82,6 +82,7 @@ import { ArrangeControls, GroupedList, type Bundling, type HeadingAction } from 
 import { VirtualGroupedListBody } from "../components/VirtualGroupedList"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
+import { ContainerBadge } from "../components/ContainerSelect"
 import { ContextMenu, type ContextMenuItem } from "../components/ContextMenu"
 import { DestinationLine, PickedRuleWarning } from "../components/DestinationLine"
 import { DetailsDock } from "../components/DetailsDock"
@@ -931,7 +932,7 @@ function PendingRow({
   const renameTarget = pendingRenameTarget(link)
   const rowMenuItems = (): ContextMenuItem[] => [
     ...(link.state === "needsPicking"
-      ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link) }]
+      ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link, link.cookieContainer) }]
       : []),
     ...singlePendingPrefetchMenu(link, act),
     ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
@@ -991,7 +992,7 @@ function PendingRow({
         menu.openFromKey(event)
       }}
       onDoubleClick={(event) => {
-        if (opensPicker && !onAControl(event.target)) pickFromPending(link.id, link.link)
+        if (opensPicker && !onAControl(event.target)) pickFromPending(link.id, link.link, link.cookieContainer)
       }}
       // Its double-click opens the picker rather than selecting a word of its title.
       onMouseDown={(event) => {
@@ -1008,7 +1009,7 @@ function PendingRow({
       />
       {listed ? (
         <div className="flex aspect-video w-24 shrink-0 items-center justify-center">
-          <ListingPicture listing={listed.listing} size="row" />
+          <ListingPicture listing={listed.listing} size="row" cacheOnDisk={Boolean(link.savedListing)} />
         </div>
       ) : picture?.kind === "creator" ? (
         <CreatorThumbnail url={picture.url} className="w-24" />
@@ -1024,9 +1025,12 @@ function PendingRow({
         />
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <p className="truncate font-medium" data-tooltip={listed ? link.link : (video?.title ?? link.link)}>
-          {listed?.listing.title ?? video?.title ?? linkLabel(link.link)}
-        </p>
+        <div className="flex min-w-0 items-center gap-2">
+          <p className="min-w-0 truncate font-medium" data-tooltip={listed ? link.link : (video?.title ?? link.link)}>
+            {listed?.listing.title ?? video?.title ?? linkLabel(link.link)}
+          </p>
+          <ContainerBadge storeId={link.cookieContainer} />
+        </div>
         {listed ? (
           <p className="truncate text-xs text-fg-secondary tabular-nums">{listed.details}</p>
         ) : video ? (
@@ -1190,7 +1194,7 @@ function PendingRow({
             label={strings.pending.pick}
             icon={ListChecks}
             variant="secondary"
-            onClick={() => pickFromPending(link.id, link.link)}
+            onClick={() => pickFromPending(link.id, link.link, link.cookieContainer)}
           />
         ) : link.state === "failed" ? (
           <IconButton
@@ -1492,7 +1496,7 @@ function PendingTile({
   const tileRename = pendingRenameTarget(link)
   const menuItems = (): ContextMenuItem[] => [
     ...(link.state === "needsPicking"
-      ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link) }]
+      ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link, link.cookieContainer) }]
       : []),
     ...singlePendingPrefetchMenu(link, act),
     ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
@@ -1541,7 +1545,7 @@ function PendingTile({
       // creator's, round, for a post without a picture of its own.
       picture={
         listed ? (
-          <ListingPicture listing={listed.listing} size="small" />
+          <ListingPicture listing={listed.listing} size="small" cacheOnDisk={Boolean(link.savedListing)} />
         ) : (
           picture?.kind === "creator" && (
             <ListingPicture listing={{ kind: "channel", thumbnailUrl: picture.url }} size="small" />
@@ -1574,7 +1578,7 @@ function PendingTile({
       menuLabel={strings.tiles.menu(title)}
       menuItems={menuItems}
       onToggle={place.shown ? onHide : () => onShow(null)}
-      onOpen={opensPicker ? () => pickFromPending(link.id, link.link) : undefined}
+      onOpen={opensPicker ? () => pickFromPending(link.id, link.link, link.cookieContainer) : undefined}
       onPreview={openGallery}
     />
   )

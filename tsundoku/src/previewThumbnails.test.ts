@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { previewThumbnailUrl } from "./api"
-import { cachedPreviewSource, imageSources } from "./previewThumbnails"
+import { cachedPreviewSource, imageSources, previewImageSource } from "./previewThumbnails"
 
 describe("cachedPreviewSource", () => {
   it("returns null pair for empty or nullish URLs", () => {
@@ -22,6 +22,30 @@ describe("cachedPreviewSource", () => {
     ).toEqual({
       url: "http://previewthumbnail.localhost/abc",
       fallbackUrl: "https://i.pximg.net/img-master/a.jpg",
+    })
+  })
+})
+
+describe("previewImageSource", () => {
+  const toCached = (url: string) => `http://previewthumbnail.localhost/${encodeURIComponent(url)}`
+
+  it("returns null pair for empty or nullish URLs regardless of cacheOnDisk", () => {
+    expect(previewImageSource(null, false, toCached)).toEqual({ url: null, fallbackUrl: null })
+    expect(previewImageSource(undefined, true, toCached)).toEqual({ url: null, fallbackUrl: null })
+    expect(previewImageSource("", true, toCached)).toEqual({ url: null, fallbackUrl: null })
+  })
+
+  it("keeps live URLs untouched when cacheOnDisk is false (add-bar & Watched pickers)", () => {
+    expect(previewImageSource("https://cdn.example.com/a.jpg", false, toCached)).toEqual({
+      url: "https://cdn.example.com/a.jpg",
+      fallbackUrl: null,
+    })
+  })
+
+  it("maps through previewthumbnail with live fallback when cacheOnDisk is true (Pending pickers)", () => {
+    expect(previewImageSource("https://cdn.example.com/a.jpg", true, toCached)).toEqual({
+      url: "http://previewthumbnail.localhost/https%3A%2F%2Fcdn.example.com%2Fa.jpg",
+      fallbackUrl: "https://cdn.example.com/a.jpg",
     })
   })
 })

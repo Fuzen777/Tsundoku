@@ -155,11 +155,23 @@ pub fn ffmpeg_args(input: &Path, output: &Path) -> Vec<String> {
     .collect()
 }
 
-/// Makes thumbnails with Tsundoku's ffmpeg, reading a site's picture with `reqwest` first.
+/// Makes thumbnails with Tsundoku's ffmpeg, reading a site's picture with `reqwest` first (or reusing a cached
+/// preview thumbnail from `preview_thumbnails_folder` when already kept on disk).
 pub struct FfmpegMaker {
     pub tools: Arc<ToolManager>,
     /// Where pictures from sites are saved while ffmpeg reads them.
     pub work_folder: PathBuf,
+    /// Optional `preview-thumbnails\` folder checked before fetching a `ThumbnailSource::Link` over HTTP.
+    pub preview_thumbnails_folder: Option<PathBuf>,
+}
+
+impl FfmpegMaker {
+    /// Returns the local cached preview file for `url`, if one exists in `preview_thumbnails_folder`.
+    pub fn cached_source_path(&self, url: &str) -> Option<PathBuf> {
+        self.preview_thumbnails_folder
+            .as_deref()
+            .and_then(|folder| crate::preview_thumbnails::cached_file_in(folder, url))
+    }
 }
 
 impl ThumbnailMaker for FfmpegMaker {
@@ -176,6 +188,11 @@ impl ThumbnailMaker for FfmpegMaker {
                 render(&ffmpeg, path, output)
             }
             ThumbnailSource::Link(url) => {
+                if let Some(cached) = self.cached_source_path(url)
+                    && render(&ffmpeg, &cached, output).is_ok()
+                {
+                    return Ok(());
+                }
                 fs::create_dir_all(&self.work_folder).map_err(|_| MakeError::Unavailable)?;
                 let picture = self
                     .work_folder
@@ -644,5 +661,34 @@ mod tests {
             "thumbnail=30,scale=224:126:force_original_aspect_ratio=increase,crop=224:126"
         ));
         assert_eq!(args.last().unwrap(), r"C:\out.part.jpg");
+    }
+
+    #[test]
+    fn reuses_cached_preview_thumbnail_before_network_download() {
+        let temp = tempfile::tempdir().unwrap();
+        let preview_folder = temp.path().join("preview-thumbnails");
+        fs::create_dir_all(&preview_folder).unwrap();
+        let url = "https://cdn.example.com/video-cover.jpg";
+        let cached =
+            preview_folder.join(format!("{}.jpg", crate::preview_thumbnails::key_for(url)));
+        fs::write(&cached, b"\xff\xd8\xff\xe0cached").unwrap();
+
+        let tools = Arc::new(ToolManager::new(
+            crate::data_folder::DataPaths::new(temp.path().to_path_buf()),
+            Arc::new(
+                crate::settings::SettingsStore::open(temp.path().join("settings.json")).unwrap(),
+            ),
+            "0.2.154".to_owned(),
+        ));
+        let maker = FfmpegMaker {
+            tools,
+            work_folder: temp.path().join("thumbnails"),
+            preview_thumbnails_folder: Some(preview_folder),
+        };
+        assert_eq!(maker.cached_source_path(url), Some(cached));
+        assert_eq!(
+            maker.cached_source_path("https://cdn.example.com/uncached.jpg"),
+            None
+        );
     }
 }

@@ -11,11 +11,30 @@ import { isCancelled, needsPassword } from "./errors"
 export type PreviewState =
   | { stage: "idle" }
   /** `listing` is what the link is when its address says so (a channel, playlist or account), for the waiting text. */
-  | { stage: "loading"; link: string; listing: ListingKind | null; progress: ListingProgress | null }
+  | {
+      stage: "loading"
+      link: string
+      listing: ListingKind | null
+      progress: ListingProgress | null
+      cookieContainer: string | null
+    }
   /** `password` is the one typed that opened the link, which its download takes too. */
-  | { stage: "ready"; preview: LinkPreview; password: string | null; savedTicks?: SavedTicks | null }
+  | {
+      stage: "ready"
+      preview: LinkPreview
+      password: string | null
+      savedTicks?: SavedTicks | null
+      cookieContainer: string | null
+    }
   /** For a link that needs a password: `unlocking` while a typed one is tried, and `tries` counts the wrong ones. */
-  | { stage: "failed"; link: string; error: unknown; unlocking: boolean; tries: number }
+  | {
+      stage: "failed"
+      link: string
+      error: unknown
+      unlocking: boolean
+      tries: number
+      cookieContainer: string | null
+    }
 
 /**
  * The preview card's state. Showing a link replaces whatever was shown, and only the latest link's answer is kept:
@@ -25,35 +44,55 @@ export function usePreview() {
   const [state, setState] = useState<PreviewState>({ stage: "idle" })
   const latestRequest = useRef(0)
 
-  const show = useCallback(async (link: string, password: string | null = null, pendingId: number | null = null) => {
-    latestRequest.current += 1
-    const request = latestRequest.current
-    setState({ stage: "loading", link, listing: null, progress: null })
-    listingKind(link)
-      .then((listing) => {
-        if (listing && request === latestRequest.current) {
-          setState((current) => (current.stage === "loading" ? { ...current, listing } : current))
-        }
-      })
-      .catch(() => {
-        // Only the waiting text would have said more.
-      })
-    try {
-      const preview = await fetchPreview(link, password, pendingId, (progress) => {
+  const show = useCallback(
+    async (
+      link: string,
+      password: string | null = null,
+      pendingId: number | null = null,
+      cookieContainer: string | null = null,
+    ) => {
+      latestRequest.current += 1
+      const request = latestRequest.current
+      setState({ stage: "loading", link, listing: null, progress: null, cookieContainer })
+      listingKind(link)
+        .then((listing) => {
+          if (listing && request === latestRequest.current) {
+            setState((current) => (current.stage === "loading" ? { ...current, listing } : current))
+          }
+        })
+        .catch(() => {
+          // Only the waiting text would have said more.
+        })
+      try {
+        const preview = await fetchPreview(
+          link,
+          password,
+          pendingId,
+          (progress) => {
+            if (request === latestRequest.current) {
+              setState((current) => (current.stage === "loading" ? { ...current, progress } : current))
+            }
+          },
+          cookieContainer,
+        )
         if (request === latestRequest.current) {
-          setState((current) => (current.stage === "loading" ? { ...current, progress } : current))
+          setState({ stage: "ready", preview, password, savedTicks: null, cookieContainer })
         }
-      })
-      if (request === latestRequest.current) setState({ stage: "ready", preview, password, savedTicks: null })
-    } catch (error) {
-      if (request !== latestRequest.current) return
-      setState(isCancelled(error) ? { stage: "idle" } : { stage: "failed", link, error, unlocking: false, tries: 0 })
-    }
-  }, [])
+      } catch (error) {
+        if (request !== latestRequest.current) return
+        setState(
+          isCancelled(error)
+            ? { stage: "idle" }
+            : { stage: "failed", link, error, unlocking: false, tries: 0, cookieContainer },
+        )
+      }
+    },
+    [],
+  )
 
   /** Opens a Pending link's saved listing from disk without flashing the loading state. Returns `true` if opened
    * or superseded by a newer request, `false` when nothing is saved yet so the caller can fall back to fetching. */
-  const openPending = useCallback(async (id: number): Promise<boolean> => {
+  const openPending = useCallback(async (id: number, cookieContainer: string | null = null): Promise<boolean> => {
     latestRequest.current += 1
     const request = latestRequest.current
     void cancelPreview()
@@ -66,6 +105,7 @@ export function usePreview() {
           preview: { kind: "listing", listing: saved.listing, skipped: saved.skipped },
           password: null,
           savedTicks: saved.ticks,
+          cookieContainer: saved.listing.more?.cookieContainer ?? cookieContainer,
         })
         return true
       }
@@ -80,16 +120,22 @@ export function usePreview() {
   const unlock = useCallback(
     async (password: string) => {
       if (state.stage !== "failed" || !needsPassword(state.error)) return
-      const { link, tries } = state
+      const { link, tries, cookieContainer } = state
       latestRequest.current += 1
       const request = latestRequest.current
       setState({ ...state, unlocking: true })
       try {
-        const preview = await fetchPreview(link, password)
-        if (request === latestRequest.current) setState({ stage: "ready", preview, password })
+        const preview = await fetchPreview(link, password, null, () => {}, cookieContainer)
+        if (request === latestRequest.current) {
+          setState({ stage: "ready", preview, password, cookieContainer })
+        }
       } catch (error) {
         if (request !== latestRequest.current) return
-        setState(isCancelled(error) ? { stage: "idle" } : { stage: "failed", link, error, unlocking: false, tries: tries + 1 })
+        setState(
+          isCancelled(error)
+            ? { stage: "idle" }
+            : { stage: "failed", link, error, unlocking: false, tries: tries + 1, cookieContainer },
+        )
       }
     },
     [state],
@@ -97,10 +143,15 @@ export function usePreview() {
 
   /** Shows a listing as it was kept (`keptPickers`), loaded items and all, without reading it again; a fetch in
    * progress stops. */
-  const showListing = useCallback((listing: Listing, skipped: ItemKey[]) => {
+  const showListing = useCallback((listing: Listing, skipped: ItemKey[], cookieContainer: string | null = null) => {
     latestRequest.current += 1
     void cancelPreview()
-    setState({ stage: "ready", preview: { kind: "listing", listing, skipped }, password: null })
+    setState({
+      stage: "ready",
+      preview: { kind: "listing", listing, skipped },
+      password: null,
+      cookieContainer: listing.more?.cookieContainer ?? cookieContainer,
+    })
   }, [])
 
   /** Closes the card, cancelling a fetch in progress. */

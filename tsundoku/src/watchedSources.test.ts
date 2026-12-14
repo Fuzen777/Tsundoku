@@ -70,6 +70,7 @@ function source(id: number, facts: Partial<WatchedSource> = {}): WatchedSource {
     lockedItems: [],
     skippedItems: [],
     disabled: false,
+    cookieContainer: null,
     ...facts,
   }
 }

@@ -348,6 +348,7 @@ pub fn is_sent_link(args: &[String]) -> bool {
 pub(crate) fn send_from_extension(
     app: &AppHandle,
     url: &str,
+    cookie_container: Option<&str>,
 ) -> tsundoku_core::browser::SentLinkOutcome {
     use tsundoku_core::browser::SentLinkOutcome;
 
@@ -381,7 +382,8 @@ pub(crate) fn send_from_extension(
     let Some(pending) = app.try_state::<Arc<PendingLinks>>() else {
         return SentLinkOutcome::Nothing;
     };
-    match pending.add_sent(&web_links) {
+    let container = tsundoku_core::browsers::normalize_container_id(cookie_container);
+    match pending.add_sent_with_container(&web_links, container) {
         Ok(added) if added.added > 0 => SentLinkOutcome::Pending,
         Ok(added) if added.already_pending > 0 => SentLinkOutcome::AlreadyHere,
         _ => SentLinkOutcome::Nothing,

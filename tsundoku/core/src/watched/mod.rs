@@ -65,6 +65,7 @@ pub trait ListingReader: Send + Sync {
     fn read(
         &self,
         url: &str,
+        cookie_container: Option<&str>,
         cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
     ) -> Result<Listing, PreviewError>;
@@ -73,11 +74,12 @@ pub trait ListingReader: Send + Sync {
     fn read_with_progress(
         &self,
         url: &str,
+        cookie_container: Option<&str>,
         cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
         _on_progress: &(dyn Fn(ListingProgress) + Sync),
     ) -> Result<Listing, PreviewError> {
-        self.read(url, cancel, reached)
+        self.read(url, cookie_container, cancel, reached)
     }
 }
 
@@ -231,6 +233,9 @@ pub struct WatchedSource {
     pub skipped_items: Vec<WatchedItem>,
     /// Disabled by the user: skipped by Check All, site bulk checks, scheduled checks, All New Items, and the tab badge.
     pub disabled: bool,
+    /// Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
+    #[serde(default)]
+    pub cookie_container: Option<String>,
 }
 
 /// An item of a watched source, with what the history and the queue say about it now.
@@ -342,6 +347,21 @@ pub struct NewWatchedSource {
     pub first: FirstItems,
     pub folder: Option<String>,
     pub preset_id: Option<String>,
+    #[serde(default)]
+    pub cookie_container: Option<String>,
+}
+
+/// Editable fields for an existing watched source (`edit_watched_source`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WatchedEditParams {
+    pub custom_name: Option<String>,
+    pub folder: Option<String>,
+    pub preset_id: Option<String>,
+    pub new_items_start: Option<NewItemsStart>,
+    pub unpack: Option<RuleUnpacking>,
+    pub cookie_container: Option<String>,
 }
 
 #[derive(Default)]
@@ -423,7 +443,13 @@ impl WatchedSources {
     /// Selected on its card would. Every item listed is known from then on: those queued as queued, the rest as seen.
     /// The items are queued before the source is kept, so one that can't be queued leaves nothing watched.
     pub fn add(&self, new: NewWatchedSource) -> Result<i64, WatchedError> {
-        if self.store.find_by_url(&new.url)?.is_some() {
+        let cookie_container =
+            crate::browsers::normalize_container_id(new.cookie_container.as_deref());
+        if self
+            .store
+            .find_by_url_and_container(&new.url, cookie_container.as_deref())?
+            .is_some()
+        {
             return Err(WatchedError::AlreadyWatched);
         }
         let now = now_seconds();
@@ -500,6 +526,7 @@ impl WatchedSources {
             last_checked_at: Some(now),
             last_error: None,
             disabled: false,
+            cookie_container,
         };
         let download_folder = self.settings.get().downloads.resolved_folder();
         let picks: Vec<QueuePick> = items
@@ -536,11 +563,41 @@ impl WatchedSources {
     ) -> Result<(), WatchedError> {
         self.store.set_choices(
             id,
-            blank_to_none(custom_name),
-            blank_to_none(folder),
-            blank_to_none(preset_id),
-            new_items_start,
-            unpack,
+            store::StoredChoices {
+                custom_name: blank_to_none(custom_name),
+                folder: blank_to_none(folder),
+                preset_id: blank_to_none(preset_id),
+                new_items_start,
+                unpack,
+                cookie_container: None,
+            },
+        )?;
+        self.notify();
+        Ok(())
+    }
+
+    /// Updates editable settings of an existing watched source, including its cookie container override.
+    pub fn edit_source(&self, id: i64, params: WatchedEditParams) -> Result<(), WatchedError> {
+        let current = self.store.source(id)?.ok_or(WatchedError::NotFound)?;
+        let cookie_container =
+            crate::browsers::normalize_container_id(params.cookie_container.as_deref());
+        if let Some(other) = self
+            .store
+            .find_by_url_and_container(&current.url, cookie_container.as_deref())?
+            && other != id
+        {
+            return Err(WatchedError::AlreadyWatched);
+        }
+        self.store.set_choices(
+            id,
+            store::StoredChoices {
+                custom_name: blank_to_none(params.custom_name),
+                folder: blank_to_none(params.folder),
+                preset_id: blank_to_none(params.preset_id),
+                new_items_start: params.new_items_start,
+                unpack: params.unpack,
+                cookie_container: Some(cookie_container),
+            },
         )?;
         self.notify();
         Ok(())
@@ -1141,7 +1198,24 @@ impl WatchedSources {
     /// The items the source watching the listing at `page` keeps as skipped, for that listing's picker in Pending,
     /// which starts them unticked as its own Skipped Before does. None when no source watches it.
     pub fn skipped_at(&self, page: &str) -> Result<Vec<ItemKey>, WatchedError> {
-        let Some(id) = self.store.find_by_url(page)? else {
+        self.skipped_at_in(page, None)
+    }
+
+    /// Like `skipped_at`, matching a specific `(page, cookie_container)` watched source when `cookie_container` is
+    /// given.
+    pub fn skipped_at_in(
+        &self,
+        page: &str,
+        cookie_container: Option<&str>,
+    ) -> Result<Vec<ItemKey>, WatchedError> {
+        let container = crate::browsers::normalize_container_id(cookie_container);
+        let found = if container.is_some() {
+            self.store
+                .find_by_url_and_container(page, container.as_deref())?
+        } else {
+            self.store.find_by_url(page)?
+        };
+        let Some(id) = found else {
             return Ok(Vec::new());
         };
         Ok(self
@@ -1156,7 +1230,24 @@ impl WatchedSources {
     /// The listing at `page` was downloaded from in Pending's picker, these items left unticked: those still new
     /// become skipped in the source watching it, as Download in its own picker does. Nothing when no source watches it.
     pub fn skip_at(&self, page: &str, keys: &[ItemKey]) -> Result<(), WatchedError> {
-        match self.store.find_by_url(page)? {
+        self.skip_at_in(page, None, keys)
+    }
+
+    /// Like `skip_at`, matching a specific `(page, cookie_container)` watched source when `cookie_container` is given.
+    pub fn skip_at_in(
+        &self,
+        page: &str,
+        cookie_container: Option<&str>,
+        keys: &[ItemKey],
+    ) -> Result<(), WatchedError> {
+        let container = crate::browsers::normalize_container_id(cookie_container);
+        let found = if container.is_some() {
+            self.store
+                .find_by_url_and_container(page, container.as_deref())?
+        } else {
+            self.store.find_by_url(page)?
+        };
+        match found {
             Some(id) => self.skip(id, keys),
             None => Ok(()),
         }
@@ -1289,6 +1380,7 @@ impl WatchedSources {
                 }),
                 None => self.reader.read_with_progress(
                     &source.url,
+                    source.cookie_container.as_deref(),
                     &CancelToken::new(),
                     &reached,
                     &|progress| {
@@ -1551,6 +1643,7 @@ impl WatchedSources {
             locked_items,
             skipped_items,
             disabled: source.disabled,
+            cookie_container: source.cookie_container,
         }
     }
 
@@ -1585,7 +1678,10 @@ impl SourceChoices for WatchedChoices {
     /// The Unpack Archives of the watched source whose page the download was picked from: from its card, from All New
     /// Items, or from its list in the preview card. `None` once it's no longer watched, or when it can't be read.
     fn unpacking(&self, source: &QueueSource) -> Option<RuleUnpacking> {
-        self.store.unpacking_of(&source.url).ok().flatten()
+        self.store
+            .unpacking_of_in(&source.url, source.cookie_container.as_deref())
+            .ok()
+            .flatten()
     }
 }
 
@@ -1654,6 +1750,7 @@ fn queue_source(source: &StoredSource) -> QueueSource {
         name: source.shown_name().to_owned(),
         site_name: source.site_name.clone(),
         thumbnail_url: source.thumbnail_url.clone(),
+        cookie_container: source.cookie_container.clone(),
     }
 }
 

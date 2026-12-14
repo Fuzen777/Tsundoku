@@ -143,6 +143,9 @@ pub struct PendingLink {
     #[serde(default)]
     #[ts(type = "number | null")]
     pub package_id: Option<i64>,
+    /// Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
+    #[serde(default)]
+    pub cookie_container: Option<String>,
 }
 
 /// What adding links did.
@@ -218,11 +221,17 @@ pub trait LinkReader: Send + Sync {
         link: &str,
         any_page: bool,
         password: Option<&Password>,
+        cookie_container: Option<&str>,
         cancel: &CancelToken,
     ) -> Result<Fetched, PreviewError>;
 
     /// Reads a channel, playlist, or account's initial listing page without touching `PreviewService` state.
-    fn read_listing(&self, link: &str, _cancel: &CancelToken) -> Result<Listing, PreviewError> {
+    fn read_listing(
+        &self,
+        link: &str,
+        _cookie_container: Option<&str>,
+        _cancel: &CancelToken,
+    ) -> Result<Listing, PreviewError> {
         Err(listing::not_listable(link))
     }
 }
@@ -285,6 +294,8 @@ struct Entry {
     direct: Option<DirectFile>,
     /// Named package ID (`packages.id`), if assigned.
     package_id: Option<i64>,
+    /// Optional Firefox/Zen cookie container override (`firefox-default` or `firefox-container-<id>`).
+    cookie_container: Option<String>,
 }
 
 /// Where a link came from, which decides how it's read and whether it stays once read (`leaves_once_read`). Kept in
@@ -523,14 +534,29 @@ impl PendingLinks {
             })
             .cloned()
             .collect();
-        self.insert(&new, LinkOrigin::Copied, StartWhenRead::No)
+        self.insert_with_container(&new, LinkOrigin::Copied, StartWhenRead::No, None)
     }
 
     /// Adds links sent from outside the window: the clipboard shortcut's, and the page a browser sends
     /// (`links_in_sent_link`). As if pasted, so each shows even when nothing can download it, but started once read
     /// when Download Right Away is on for it (by a rule or Settings), unless it was downloaded before.
     pub fn add_sent(&self, links: &[String]) -> Result<AddedLinks, DownloadError> {
-        self.insert(links, LinkOrigin::Added, StartWhenRead::IfRightAway)
+        self.add_sent_with_container(links, None)
+    }
+
+    /// Like `add_sent`, attaching an optional browser cookie container ID (`store_id`).
+    pub fn add_sent_with_container(
+        &self,
+        links: &[String],
+        cookie_container: Option<String>,
+    ) -> Result<AddedLinks, DownloadError> {
+        let cookie_container = crate::browsers::normalize_container_id(cookie_container.as_deref());
+        self.insert_with_container(
+            links,
+            LinkOrigin::Added,
+            StartWhenRead::IfRightAway,
+            cookie_container,
+        )
     }
 
     /// Sends a browser-intercepted direct file download that matched Downloaded Before to Pending as `Ready`, keeping
@@ -612,8 +638,12 @@ impl PendingLinks {
                     password: None,
                     creator: None,
                     custom_name: None,
-                    direct: Some(direct),
+                    direct: Some(direct.clone()),
                     package_id: None,
+                    cookie_container: direct
+                        .store_id
+                        .as_deref()
+                        .and_then(|id| crate::browsers::normalize_container_id(Some(id))),
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -710,6 +740,10 @@ impl PendingLinks {
                     custom_name: None,
                     direct: direct_file,
                     package_id: None,
+                    cookie_container: stream
+                        .store_id
+                        .as_deref()
+                        .and_then(|id| crate::browsers::normalize_container_id(Some(id))),
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -736,13 +770,26 @@ impl PendingLinks {
     /// once read), and a second link to a listing waiting already (`listing_here_already`) isn't added. Answers the ID
     /// of the link that waits, for the picker to keep its ticks for.
     pub fn add_to_pick(&self, link: &str) -> Result<i64, DownloadError> {
+        self.add_to_pick_with_container(link, None)
+    }
+
+    /// Like `add_to_pick`, attaching an optional Firefox/Zen cookie container ID (`cookie_container`).
+    pub fn add_to_pick_with_container(
+        &self,
+        link: &str,
+        cookie_container: Option<&str>,
+    ) -> Result<i64, DownloadError> {
         let link = metadata::normalize_link(link).ok_or(DownloadError::NotFound)?;
+        let cookie_container = crate::browsers::normalize_container_id(cookie_container);
         let auto_prefetch = self.settings.get().adding.prefetch_profiles;
         let mut queued_prefetch = false;
         let id = {
             let mut state = lock(&self.state);
             let mut became_picking = false;
-            let id = if let Some(entry) = state.entries.iter_mut().find(|entry| entry.link == link)
+            let id = if let Some(entry) = state
+                .entries
+                .iter_mut()
+                .find(|entry| entry.link == link && entry.cookie_container == cookie_container)
             {
                 if !matches!(
                     entry.state,
@@ -758,6 +805,7 @@ impl PendingLinks {
             } else if let Some(page) = listing::listing_link(&link).map(|listing| listing.link)
                 && let Some(entry) = state.entries.iter().find(|entry| {
                     entry.state == PendingState::NeedsPicking
+                        && entry.cookie_container == cookie_container
                         && listing::listing_link(&entry.link)
                             .is_some_and(|listing| listing.link == page)
                 })
@@ -781,6 +829,7 @@ impl PendingLinks {
                     custom_name: None,
                     direct: None,
                     package_id: None,
+                    cookie_container,
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -834,6 +883,11 @@ impl PendingLinks {
             self.drop_prefetch_for(&mut state, ids)
         };
         if changed {
+            if let Some(previews) = crate::preview_thumbnails::previews() {
+                for &id in ids {
+                    previews.cancel_listing(id);
+                }
+            }
             self.wake.notify_all();
             self.notify();
         }
@@ -987,16 +1041,26 @@ impl PendingLinks {
         origin: LinkOrigin,
         start_when_read: StartWhenRead,
     ) -> Result<AddedLinks, DownloadError> {
+        self.insert_with_container(links, origin, start_when_read, None)
+    }
+
+    fn insert_with_container(
+        &self,
+        links: &[String],
+        origin: LinkOrigin,
+        start_when_read: StartWhenRead,
+        cookie_container: Option<String>,
+    ) -> Result<AddedLinks, DownloadError> {
         let mut outcome = AddedLinks {
             added: 0,
             already_pending: 0,
         };
         {
             let mut state = lock(&self.state);
-            let mut here: HashSet<String> = state
+            let mut here: HashSet<(String, Option<String>)> = state
                 .entries
                 .iter()
-                .map(|entry| entry.link.clone())
+                .map(|entry| (entry.link.clone(), entry.cookie_container.clone()))
                 .collect();
             let added_at = seconds_since_epoch();
             let mut new = Vec::new();
@@ -1009,7 +1073,7 @@ impl PendingLinks {
                     );
                     continue;
                 };
-                if !here.insert(link.clone()) {
+                if !here.insert((link.clone(), cookie_container.clone())) {
                     outcome.already_pending += 1;
                     debug_log::write(
                         Area::Pending,
@@ -1034,6 +1098,7 @@ impl PendingLinks {
                     custom_name: None,
                     direct: None,
                     package_id: None,
+                    cookie_container: cookie_container.clone(),
                 });
             }
             self.store.insert_all(&mut new)?;
@@ -1098,6 +1163,11 @@ impl PendingLinks {
                 );
             }
         }
+        if let Some(previews) = crate::preview_thumbnails::previews() {
+            for &id in ids {
+                previews.cancel_listing(id);
+            }
+        }
         self.notify();
         Ok(count)
     }
@@ -1158,6 +1228,16 @@ impl PendingLinks {
                         .and_then(|creator| creator.cover_url.as_deref())
                     {
                         previews.cache_soon(url);
+                    }
+                    if entry.state == PendingState::NeedsPicking
+                        && let Some(url) = self
+                            .listings
+                            .summaries()
+                            .ok()
+                            .and_then(|mut all| all.remove(&entry.id))
+                            .and_then(|summary| summary.thumbnail_url)
+                    {
+                        previews.cache_soon(&url);
                     }
                 }
                 let index = state.entries.partition_point(|other| other.id < entry.id);
@@ -1240,6 +1320,9 @@ impl PendingLinks {
                 Area::Pending,
                 format_args!("#{id} {} picked from, leaves Pending", entry.link),
             );
+        }
+        if let Some(previews) = crate::preview_thumbnails::previews() {
+            previews.cancel_listing(id);
         }
         self.notify();
         Ok(())
@@ -1333,6 +1416,46 @@ impl PendingLinks {
         }
         self.notify();
         Ok(())
+    }
+
+    /// Picks the browser cookie container for one link, or `None` to follow Settings. Returns `true` when changed.
+    pub fn set_cookie_container(
+        &self,
+        id: i64,
+        cookie_container: Option<String>,
+    ) -> Result<bool, DownloadError> {
+        let cookie_container = crate::browsers::normalize_container_id(cookie_container.as_deref());
+        let changed = {
+            let mut state = lock(&self.state);
+            let changed = {
+                let entry = find(&mut state.entries, id)?;
+                if entry.cookie_container == cookie_container {
+                    false
+                } else {
+                    entry.cookie_container = cookie_container;
+                    self.store.update(entry)?;
+                    true
+                }
+            };
+            if changed {
+                self.drop_prefetch_for(&mut state, &[id]);
+            }
+            changed
+        };
+        if changed {
+            self.notify();
+        }
+        Ok(changed)
+    }
+
+    /// Returns the stored cookie container override for `id`, if it exists.
+    pub fn cookie_container_of(&self, id: i64) -> Option<String> {
+        let state = lock(&self.state);
+        state
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(|entry| entry.cookie_container.clone())
     }
 
     /// Assigns `package_id` (or removes from any package when `None`) for every eligible link in `ids`.
@@ -1676,6 +1799,7 @@ impl PendingLinks {
         let password = entry.password.clone();
         let custom_name = entry.custom_name.clone();
         let package_id = entry.package_id;
+        let cookie_container = entry.cookie_container.clone();
         let options = crate::downloads::QueueAddOptions {
             folder,
             rule_id,
@@ -1683,6 +1807,7 @@ impl PendingLinks {
             source: None,
             custom_name,
             package_id,
+            cookie_container,
             headers,
         };
         let added = if let Some(direct) = entry.direct.clone() {
@@ -1829,6 +1954,7 @@ impl PendingLinks {
                         origin: entry.origin,
                         password,
                         typed,
+                        cookie_container: entry.cookie_container.clone(),
                         cancel: cancel.clone(),
                     };
                     state.reading.insert(turn.id, ActiveRead { site, cancel });
@@ -1927,6 +2053,7 @@ impl PendingLinks {
                         &turn.link,
                         turn.origin == LinkOrigin::Added,
                         password,
+                        turn.cookie_container.as_deref(),
                         &turn.cancel,
                     )
                 },
@@ -2015,11 +2142,13 @@ impl PendingLinks {
                             .then(|| "in Downloads or the history already".to_owned()),
                     }
                 }
-                Err(PreviewError::Playlist) => {
-                    listing_here_already(&state.entries, turn.id, &turn.link).then(|| {
-                        "its channel, playlist or account is in Pending already".to_owned()
-                    })
-                }
+                Err(PreviewError::Playlist) => listing_here_already(
+                    &state.entries,
+                    turn.id,
+                    &turn.link,
+                    turn.cookie_container.as_deref(),
+                )
+                .then(|| "its channel, playlist or account is in Pending already".to_owned()),
                 Err(_) => self
                     .leaves_once_read(turn.origin, &outcome, &turn.link)
                     .then(|| "nothing to download".to_owned()),
@@ -2183,7 +2312,9 @@ impl PendingLinks {
                 if turn.force_refresh { " (refresh)" } else { "" }
             ),
         );
-        let outcome = self.reader.read_listing(&turn.link, &turn.cancel);
+        let outcome =
+            self.reader
+                .read_listing(&turn.link, turn.cookie_container.as_deref(), &turn.cancel);
         match &outcome {
             Err(PreviewError::TooManyRequests { .. }) => {
                 self.queue.slow_down(&turn.link);
@@ -2193,6 +2324,8 @@ impl PendingLinks {
         }
         let settings = self.settings.get();
         let mut preview_thumbnail = None;
+        let mut listing_thumbnails: Vec<String> = Vec::new();
+        let mut saved_listing = false;
         let mut should_wake = false;
         {
             let mut state = lock(&self.state);
@@ -2242,7 +2375,13 @@ impl PendingLinks {
                                 },
                             );
                         } else {
+                            saved_listing = true;
                             preview_thumbnail = listing.thumbnail_url;
+                            listing_thumbnails = listing
+                                .items
+                                .iter()
+                                .filter_map(|item| item.video.thumbnail_url.clone())
+                                .collect();
                             state.prefetch_errors.remove(&turn.id);
                             debug_log::write(
                                 Area::Pending,
@@ -2281,10 +2420,20 @@ impl PendingLinks {
                 }
             }
         }
-        if let (Some(url), Some(previews)) =
-            (preview_thumbnail, crate::preview_thumbnails::previews())
-        {
-            previews.cache_soon(&url);
+        if let Some(previews) = crate::preview_thumbnails::previews() {
+            if let Some(url) = preview_thumbnail {
+                previews.cache_soon(&url);
+            }
+            if saved_listing {
+                if !listing_thumbnails.is_empty() {
+                    previews.cache_listing_soon(turn.id, &listing_thumbnails);
+                } else {
+                    previews.cancel_listing(turn.id);
+                }
+                if turn.force_refresh {
+                    previews.prune_soon();
+                }
+            }
         }
         if should_wake {
             self.wake.notify_all();
@@ -2380,6 +2529,7 @@ impl PendingLinks {
         let creator_picture = entry.creator.as_ref().and_then(|creator| {
             crate::creator_pictures::pictures()?.file_of(&creator.site, &creator.id)
         });
+        let cookie_container = entry.cookie_container;
         PendingLink {
             id: entry.id,
             link: entry.link,
@@ -2403,6 +2553,7 @@ impl PendingLinks {
             prefetch_state,
             prefetch_error,
             package_id: entry.package_id,
+            cookie_container,
         }
     }
 
@@ -2509,6 +2660,7 @@ struct Turn {
     password: Option<Password>,
     /// `password` was typed on its row, so it's wrong if the link still needs one, and no other is tried.
     typed: bool,
+    cookie_container: Option<String>,
     cancel: CancelToken,
 }
 
@@ -2540,6 +2692,7 @@ fn site_key(link: &str) -> String {
 struct PrefetchTurn {
     id: i64,
     link: String,
+    cookie_container: Option<String>,
     force_refresh: bool,
     manual: bool,
     cancel: CancelToken,
@@ -2628,6 +2781,7 @@ fn next_prefetch(
     let job = state.prefetch_queue.remove(position)?;
     let entry = state.entries.iter().find(|entry| entry.id == job.id)?;
     let link = entry.link.clone();
+    let cookie_container = entry.cookie_container.clone();
     let cancel = CancelToken::new();
     let site = site_key(&link);
     state.prefetching.insert(
@@ -2640,6 +2794,7 @@ fn next_prefetch(
     Some(PrefetchTurn {
         id: job.id,
         link,
+        cookie_container,
         force_refresh: job.force_refresh,
         manual: job.manual,
         cancel,
@@ -2653,13 +2808,19 @@ fn listing_kind_of(link: &str) -> Option<ListingKind> {
 
 /// Whether another link here needs picking from the same channel, playlist or account as `link`, told by the page
 /// their addresses list (`youtube.com/@name` and `youtube.com/@name/shorts` both list its Videos tab).
-fn listing_here_already(entries: &[Entry], id: i64, link: &str) -> bool {
+fn listing_here_already(
+    entries: &[Entry],
+    id: i64,
+    link: &str,
+    cookie_container: Option<&str>,
+) -> bool {
     let Some(page) = listing::listing_link(link).map(|listing| listing.link) else {
         return false;
     };
     entries.iter().any(|other| {
         other.id != id
             && other.state == PendingState::NeedsPicking
+            && other.cookie_container.as_deref() == cookie_container
             && listing::listing_link(&other.link).is_some_and(|listing| listing.link == page)
     })
 }

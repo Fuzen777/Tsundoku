@@ -456,12 +456,13 @@ export function listedDetails(
 }
 
 /** What Download Selected's picks come from, which the Queue shows them together under. */
-export function sourceOf(listing: Listing): QueueSource {
+export function sourceOf(listing: Listing, cookieContainer: string | null = null): QueueSource {
   return {
     url: listing.url,
     kind: listing.kind,
     name: listing.title,
     siteName: listing.siteName,
     thumbnailUrl: listing.thumbnailUrl,
+    cookieContainer,
   }
 }

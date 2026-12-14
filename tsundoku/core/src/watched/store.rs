@@ -14,6 +14,16 @@ use crate::listing::ListingKind;
 use crate::metadata::{PreviewError, VideoInfo};
 use crate::rules::RuleUnpacking;
 
+/// Editable fields written to `watched_sources` in one update.
+pub(super) struct StoredChoices {
+    pub custom_name: Option<String>,
+    pub folder: Option<String>,
+    pub preset_id: Option<String>,
+    pub new_items_start: Option<NewItemsStart>,
+    pub unpack: Option<RuleUnpacking>,
+    pub cookie_container: Option<Option<String>>,
+}
+
 /// Where an item of a source stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ItemState {
@@ -72,6 +82,7 @@ pub(super) struct StoredSource {
     pub last_checked_at: Option<i64>,
     pub last_error: Option<PreviewError>,
     pub disabled: bool,
+    pub cookie_container: Option<String>,
 }
 
 impl StoredSource {
@@ -98,7 +109,7 @@ pub(super) struct WatchedStore {
     database: Arc<Database>,
 }
 
-const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack, custom_name, disabled";
+const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack, custom_name, disabled, cookie_container";
 
 impl WatchedStore {
     pub fn new(database: Arc<Database>) -> Self {
@@ -135,7 +146,7 @@ impl WatchedStore {
         let connection = self.database.lock();
         connection
             .query_row(
-                "SELECT id FROM watched_sources WHERE url = ?1",
+                "SELECT id FROM watched_sources WHERE url = ?1 ORDER BY id LIMIT 1",
                 [url],
                 |row| row.get(0),
             )
@@ -143,18 +154,53 @@ impl WatchedStore {
             .map_err(storage_error)
     }
 
-    /// The Unpack Archives of the source whose listing's page is `url`, or `None` when it has none or no source has
-    /// that page.
-    pub fn unpacking_of(&self, url: &str) -> Result<Option<RuleUnpacking>, WatchedError> {
+    pub fn find_by_url_and_container(
+        &self,
+        url: &str,
+        cookie_container: Option<&str>,
+    ) -> Result<Option<i64>, WatchedError> {
         let connection = self.database.lock();
-        let name: Option<Option<String>> = connection
+        connection
             .query_row(
-                "SELECT unpack FROM watched_sources WHERE url = ?1",
-                [url],
+                "SELECT id FROM watched_sources WHERE url = ?1 AND COALESCE(cookie_container, '') = COALESCE(?2, '')",
+                params![url, cookie_container],
                 |row| row.get(0),
             )
             .optional()
-            .map_err(storage_error)?;
+            .map_err(storage_error)
+    }
+
+    /// The Unpack Archives of the source whose listing's page is `url` (and optional `cookie_container`), or `None`
+    /// when it has none or no source matches.
+    pub fn unpacking_of_in(
+        &self,
+        url: &str,
+        cookie_container: Option<&str>,
+    ) -> Result<Option<RuleUnpacking>, WatchedError> {
+        let connection = self.database.lock();
+        let exact: Option<Option<String>> = if cookie_container.is_some() {
+            connection
+                .query_row(
+                    "SELECT unpack FROM watched_sources WHERE url = ?1 AND COALESCE(cookie_container, '') = COALESCE(?2, '')",
+                    params![url, cookie_container],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(storage_error)?
+        } else {
+            None
+        };
+        let name: Option<Option<String>> = match exact {
+            Some(found) => Some(found),
+            None => connection
+                .query_row(
+                    "SELECT unpack FROM watched_sources WHERE url = ?1 ORDER BY id LIMIT 1",
+                    [url],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(storage_error)?,
+        };
         Ok(name.flatten().as_deref().and_then(unpacking_from_name))
     }
 
@@ -228,8 +274,8 @@ impl WatchedStore {
         transaction
             .execute(
                 "INSERT INTO watched_sources (url, kind, name, custom_name, site_name, thumbnail_url, folder, preset,
-                    added_at, last_checked_at, last_error, new_items_start, unpack)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12)",
+                    added_at, last_checked_at, last_error, new_items_start, unpack, cookie_container)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, ?13)",
                 params![
                     source.url,
                     kind_name(source.kind),
@@ -243,6 +289,7 @@ impl WatchedStore {
                     source.last_checked_at,
                     source.new_items_start.map(NewItemsStart::name),
                     source.unpack.map(unpacking_name),
+                    source.cookie_container,
                 ],
             )
             .map_err(storage_error)?;
@@ -319,18 +366,34 @@ impl WatchedStore {
         Ok(())
     }
 
-    pub fn set_choices(
+    pub(super) fn set_choices(
         &self,
         source: i64,
-        custom_name: Option<String>,
-        folder: Option<String>,
-        preset_id: Option<String>,
-        new_items_start: Option<NewItemsStart>,
-        unpack: Option<RuleUnpacking>,
+        choices: StoredChoices,
     ) -> Result<(), WatchedError> {
+        let StoredChoices {
+            custom_name,
+            folder,
+            preset_id,
+            new_items_start,
+            unpack,
+            cookie_container,
+        } = choices;
         let connection = self.database.lock();
-        let changed = connection
-            .execute(
+        let changed = match cookie_container {
+            Some(container) => connection.execute(
+                "UPDATE watched_sources SET custom_name = ?2, folder = ?3, preset = ?4, new_items_start = ?5, unpack = ?6, cookie_container = ?7 WHERE id = ?1",
+                params![
+                    source,
+                    custom_name,
+                    folder,
+                    preset_id,
+                    new_items_start.map(NewItemsStart::name),
+                    unpack.map(unpacking_name),
+                    container,
+                ],
+            ),
+            None => connection.execute(
                 "UPDATE watched_sources SET custom_name = ?2, folder = ?3, preset = ?4, new_items_start = ?5, unpack = ?6 WHERE id = ?1",
                 params![
                     source,
@@ -340,8 +403,9 @@ impl WatchedStore {
                     new_items_start.map(NewItemsStart::name),
                     unpack.map(unpacking_name),
                 ],
-            )
-            .map_err(storage_error)?;
+            ),
+        }
+        .map_err(storage_error)?;
         if changed == 0 {
             return Err(WatchedError::NotFound);
         }
@@ -567,6 +631,7 @@ fn source_from_row(row: &Row<'_>) -> rusqlite::Result<StoredSource> {
             .and_then(unpacking_from_name),
         custom_name: row.get(14)?,
         disabled: row.get::<_, i64>(15)? != 0,
+        cookie_container: row.get(16)?,
     })
 }
 

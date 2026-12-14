@@ -26,22 +26,88 @@ const NAVIGATE_VIEW_EVENT: &str = "navigate-to-view";
 /// Logical dimensions of the overlay window (card width + horizontal shadow gutter).
 const OVERLAY_WIDTH_LOGICAL: f64 = 384.0;
 const DEFAULT_HEIGHT_LOGICAL: f64 = 120.0;
+const MIN_HEIGHT_LOGICAL: f64 = 64.0;
 const MAX_HEIGHT_LOGICAL: f64 = 640.0;
 const EDGE_MARGIN_LOGICAL: f64 = 12.0;
 
-/// Managed state for the active toast stack and the last measured logical overlay height.
-pub struct ToastOverlayState {
-    stack: Mutex<ToastStack>,
-    height_logical: Mutex<f64>,
+/// Authoritative overlay display decision derived from the current stack and logical height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum OverlayDisplay {
+    Hide,
+    Show { height_logical: f64 },
 }
 
-impl Default for ToastOverlayState {
+struct OverlayState {
+    stack: ToastStack,
+    height_logical: f64,
+}
+
+impl Default for OverlayState {
     fn default() -> Self {
         Self {
-            stack: Mutex::new(ToastStack::default()),
-            height_logical: Mutex::new(DEFAULT_HEIGHT_LOGICAL),
+            stack: ToastStack::default(),
+            height_logical: DEFAULT_HEIGHT_LOGICAL,
         }
     }
+}
+
+impl OverlayState {
+    fn display(&self) -> OverlayDisplay {
+        if self.stack.is_empty() {
+            OverlayDisplay::Hide
+        } else {
+            OverlayDisplay::Show {
+                height_logical: self.height_logical,
+            }
+        }
+    }
+
+    fn push(
+        &mut self,
+        now: Instant,
+        input: NotificationInput,
+    ) -> (Vec<NotificationToast>, OverlayDisplay) {
+        let toasts = self.stack.push(now, input);
+        (toasts, self.display())
+    }
+
+    fn dismiss(&mut self, id: u64) -> (Vec<NotificationToast>, OverlayDisplay) {
+        let toasts = self.stack.dismiss(id);
+        if self.stack.is_empty() {
+            self.height_logical = DEFAULT_HEIGHT_LOGICAL;
+        }
+        (toasts, self.display())
+    }
+
+    fn resize(&mut self, height: f64) -> OverlayDisplay {
+        let clamped = if height.is_finite() {
+            height.clamp(0.0, MAX_HEIGHT_LOGICAL)
+        } else {
+            DEFAULT_HEIGHT_LOGICAL
+        };
+        if self.stack.is_empty() {
+            self.height_logical = DEFAULT_HEIGHT_LOGICAL;
+            return OverlayDisplay::Hide;
+        }
+        if clamped <= 1.0 {
+            return OverlayDisplay::Hide;
+        }
+        self.height_logical = clamped.max(MIN_HEIGHT_LOGICAL);
+        OverlayDisplay::Show {
+            height_logical: self.height_logical,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.stack.clear();
+        self.height_logical = DEFAULT_HEIGHT_LOGICAL;
+    }
+}
+
+/// Managed state for the active toast stack and the last measured logical overlay height.
+#[derive(Default)]
+pub struct ToastOverlayState {
+    inner: Mutex<OverlayState>,
 }
 
 /// Returns whether Windows allows showing non-intrusive notifications right now (suppressing over full-screen D3D
@@ -72,37 +138,22 @@ pub fn push(app: &AppHandle, input: NotificationInput) {
     let Some(state) = app.try_state::<ToastOverlayState>() else {
         return;
     };
-    let toasts = state
-        .stack
+    let _ = state
+        .inner
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .push(Instant::now(), input);
-    let height = *state
-        .height_logical
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        let Some(window) = ensure_window(&handle, height) else {
-            return;
-        };
-        position_and_show(&window, height);
-        let _ = handle.emit_to(OVERLAY_LABEL, TOASTS_CHANGED_EVENT, &toasts);
-    });
+    sync_window(app, true, true);
 }
 
 /// Clears all queued custom toasts and destroys the overlay window (called when turning off the setting or on exit).
 pub fn clear_and_destroy(app: &AppHandle) {
     if let Some(state) = app.try_state::<ToastOverlayState>() {
         state
-            .stack
+            .inner
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
-        *state
-            .height_logical
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = DEFAULT_HEIGHT_LOGICAL;
     }
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -116,21 +167,25 @@ pub fn clear_and_destroy(app: &AppHandle) {
 #[tauri::command]
 pub fn get_toast_notifications(state: State<'_, ToastOverlayState>) -> Vec<NotificationToast> {
     state
-        .stack
+        .inner
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
+        .stack
         .snapshot()
 }
 
 /// Dismisses one toast card without focusing Tsundoku.
 #[tauri::command]
 pub fn dismiss_toast_notification(app: AppHandle, state: State<'_, ToastOverlayState>, id: u64) {
-    let toasts = state
-        .stack
+    let (toasts, display) = state
+        .inner
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .dismiss(id);
     let _ = app.emit_to(OVERLAY_LABEL, TOASTS_CHANGED_EVENT, &toasts);
+    if matches!(display, OverlayDisplay::Hide) {
+        sync_window(&app, false, false);
+    }
 }
 
 /// Dismisses a toast, brings Tsundoku's main window to the front, and navigates to its target view.
@@ -141,14 +196,14 @@ pub fn open_toast_notification(
     id: u64,
     target: NotificationTarget,
 ) {
-    let toasts = state
-        .stack
+    let (toasts, display) = state
+        .inner
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .dismiss(id);
     let _ = app.emit_to(OVERLAY_LABEL, TOASTS_CHANGED_EVENT, &toasts);
-    if toasts.is_empty() {
-        hide_window(&app);
+    if matches!(display, OverlayDisplay::Hide) {
+        sync_window(&app, false, false);
     }
     crate::focus_main_window(&app);
     let _ = app.emit_to("main", NAVIGATE_VIEW_EVENT, target);
@@ -157,55 +212,54 @@ pub fn open_toast_notification(
 /// Updates the overlay height from its rendered stack container (`ResizeObserver`) and keeps it anchored bottom-right.
 #[tauri::command]
 pub fn resize_toast_overlay(app: AppHandle, state: State<'_, ToastOverlayState>, height: f64) {
-    let clamped = if height.is_finite() {
-        height.clamp(0.0, MAX_HEIGHT_LOGICAL)
-    } else {
-        DEFAULT_HEIGHT_LOGICAL
-    };
-    let is_empty = state
-        .stack
+    let _ = state
+        .inner
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .is_empty();
-    if clamped <= 1.0 && is_empty {
-        *state
-            .height_logical
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = DEFAULT_HEIGHT_LOGICAL;
-        hide_window(&app);
-        return;
-    }
-    let next_height = clamped.max(64.0);
-    *state
-        .height_logical
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = next_height;
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(window) = handle.get_webview_window(OVERLAY_LABEL) {
-            position_and_show(&window, next_height);
-        }
-    });
+        .resize(height);
+    sync_window(&app, false, false);
 }
 
 /// Hides the overlay once all exit animations complete and no active toasts remain.
 #[tauri::command]
-pub fn hide_toast_overlay(app: AppHandle, state: State<'_, ToastOverlayState>) {
-    let empty = state
-        .stack
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_empty();
-    if empty {
-        hide_window(&app);
-    }
+pub fn hide_toast_overlay(app: AppHandle, _state: State<'_, ToastOverlayState>) {
+    sync_window(&app, false, false);
 }
 
-fn hide_window(app: &AppHandle) {
+/// Reconciles the native overlay window on the main thread against the current authoritative `OverlayState`, so an
+/// older queued `push` or `resize_toast_overlay` callback can never re-show the window once the stack is empty.
+fn sync_window(app: &AppHandle, create_if_needed: bool, emit_snapshot: bool) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if let Some(window) = handle.get_webview_window(OVERLAY_LABEL) {
-            let _ = window.hide();
+        let Some(state) = handle.try_state::<ToastOverlayState>() else {
+            return;
+        };
+        let (display, snapshot) = {
+            let guard = state.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            (
+                guard.display(),
+                emit_snapshot.then(|| guard.stack.snapshot()),
+            )
+        };
+        match display {
+            OverlayDisplay::Hide => {
+                if let Some(window) = handle.get_webview_window(OVERLAY_LABEL) {
+                    let _ = window.hide();
+                }
+            }
+            OverlayDisplay::Show { height_logical } => {
+                let window = if create_if_needed {
+                    ensure_window(&handle, height_logical)
+                } else {
+                    handle.get_webview_window(OVERLAY_LABEL)
+                };
+                if let Some(window) = window {
+                    position_and_show(&window, height_logical);
+                }
+            }
+        }
+        if let Some(toasts) = snapshot {
+            let _ = handle.emit_to(OVERLAY_LABEL, TOASTS_CHANGED_EVENT, &toasts);
         }
     });
 }
@@ -351,6 +405,16 @@ fn compute_overlay_rect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tsundoku_core::toast_stack::{NotificationKind, NotificationTarget};
+
+    fn sample_notification(body: &str) -> NotificationInput {
+        NotificationInput::info(
+            NotificationKind::AddedToPending,
+            NotificationTarget::Pending,
+            "Added to Pending",
+            body,
+        )
+    }
 
     #[test]
     fn anchors_bottom_right_inside_work_area_and_clamps_to_small_screens() {
@@ -372,5 +436,88 @@ mod tests {
             bottom: 240,
         };
         assert_eq!(compute_overlay_rect(tiny, 384, 600, 12), (12, 12, 296, 216));
+    }
+
+    #[test]
+    fn empty_stack_resize_hides_even_with_non_zero_height() {
+        let mut state = OverlayState::default();
+        assert_eq!(state.display(), OverlayDisplay::Hide);
+
+        assert_eq!(state.resize(24.0), OverlayDisplay::Hide);
+        assert_eq!(state.display(), OverlayDisplay::Hide);
+        assert_eq!(state.height_logical, DEFAULT_HEIGHT_LOGICAL);
+    }
+
+    #[test]
+    fn dismiss_last_toast_hides_and_resets_height_and_rejects_stale_resizes() {
+        let mut state = OverlayState::default();
+        let (toasts, display) = state.push(Instant::now(), sample_notification("First"));
+        assert_eq!(toasts.len(), 1);
+        assert_eq!(
+            display,
+            OverlayDisplay::Show {
+                height_logical: DEFAULT_HEIGHT_LOGICAL,
+            }
+        );
+
+        assert_eq!(
+            state.resize(112.0),
+            OverlayDisplay::Show {
+                height_logical: 112.0,
+            }
+        );
+
+        let (remaining, after_dismiss) = state.dismiss(toasts[0].id);
+        assert!(remaining.is_empty());
+        assert_eq!(after_dismiss, OverlayDisplay::Hide);
+        assert_eq!(state.display(), OverlayDisplay::Hide);
+        assert_eq!(state.height_logical, DEFAULT_HEIGHT_LOGICAL);
+
+        assert_eq!(state.resize(24.0), OverlayDisplay::Hide);
+        assert_eq!(state.resize(112.0), OverlayDisplay::Hide);
+        assert_eq!(state.display(), OverlayDisplay::Hide);
+    }
+
+    #[test]
+    fn non_empty_resize_clamps_height_and_hides_zero_height() {
+        let mut state = OverlayState::default();
+        let _ = state.push(Instant::now(), sample_notification("First"));
+
+        assert_eq!(
+            state.resize(40.0),
+            OverlayDisplay::Show {
+                height_logical: MIN_HEIGHT_LOGICAL,
+            }
+        );
+        assert_eq!(
+            state.resize(200.0),
+            OverlayDisplay::Show {
+                height_logical: 200.0,
+            }
+        );
+        assert_eq!(
+            state.resize(9999.0),
+            OverlayDisplay::Show {
+                height_logical: MAX_HEIGHT_LOGICAL,
+            }
+        );
+        assert_eq!(state.resize(0.0), OverlayDisplay::Hide);
+    }
+
+    #[test]
+    fn push_after_dismiss_starts_from_default_height() {
+        let mut state = OverlayState::default();
+        let (first, _) = state.push(Instant::now(), sample_notification("First"));
+        let _ = state.resize(260.0);
+        let _ = state.dismiss(first[0].id);
+
+        let (second, display) = state.push(Instant::now(), sample_notification("Second"));
+        assert_eq!(second.len(), 1);
+        assert_eq!(
+            display,
+            OverlayDisplay::Show {
+                height_logical: DEFAULT_HEIGHT_LOGICAL,
+            }
+        );
     }
 }

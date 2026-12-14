@@ -2,16 +2,17 @@
 //! hosts Tsundoku reads itself, listing.rs for a channel, playlist or account) and when it was last downloaded
 //! (history.rs).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE, LOCATION};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::browsers;
+use crate::browsers::{self, CookieAuth};
 use crate::cancel::CancelToken;
 use crate::database::Database;
 use crate::debug_log::{self, Area};
@@ -72,7 +73,7 @@ pub struct VideoPreview {
 #[ts(export)]
 pub enum MoreEvent {
     /// The next items read, marked as a listing's are.
-    Items { batch: MoreItems },
+    Items { batch: Box<MoreItems> },
     /// The site lists no more for now (X's limit on an account's lists): the read waits until the site answers again,
     /// then goes on by itself. What was listed stays.
     Paused {
@@ -92,6 +93,17 @@ pub struct PreviewDeps<'a> {
     pub tools: &'a ToolManager,
     pub history: &'a History,
     pub queue: &'a DownloadQueue,
+}
+
+/// Optional parameters accepted by the `preview_link` Tauri command.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PreviewParams {
+    pub password: Option<String>,
+    #[ts(type = "number | null")]
+    pub pending_id: Option<i64>,
+    pub cookie_container: Option<String>,
 }
 
 /// Fetches previews one at a time: starting one cancels the one before, so only the latest link is ever shown. A
@@ -162,16 +174,18 @@ impl PreviewService {
         password: Option<Password>,
         pending_id: Option<i64>,
     ) -> Result<LinkPreview, PreviewError> {
-        self.fetch_with_progress(deps, text, password, pending_id, &|_| {})
+        self.fetch_with_progress(deps, text, password, pending_id, None, &|_| {})
     }
 
-    /// As `fetch`, streaming granular listing progress via `on_progress`.
+    /// As `fetch`, streaming granular listing progress via `on_progress` and optionally overriding the browser
+    /// container (`cookie_container`).
     pub fn fetch_with_progress(
         &self,
         deps: PreviewDeps<'_>,
         text: &str,
         password: Option<Password>,
         pending_id: Option<i64>,
+        cookie_container: Option<&str>,
         on_progress: &(dyn Fn(ListingProgress) + Sync),
     ) -> Result<LinkPreview, PreviewError> {
         let PreviewDeps {
@@ -182,6 +196,7 @@ impl PreviewService {
         let link = metadata::normalize_link(text).ok_or(PreviewError::InvalidLink)?;
         let typed = password.is_some();
         let own = password.or_else(|| history.password_for_link(&link).ok().flatten());
+        let cookie_container = browsers::normalize_container_id(cookie_container);
         let cancel = self.begin_fetch();
         debug_log::write(
             Area::Preview,
@@ -197,7 +212,7 @@ impl PreviewService {
         let fetched = match queue.site_wait(&link) {
             Some(_) => Err(PreviewError::too_many_requests(String::new())),
             None => {
-                let cookies_choice = queue.options().cookies_browser;
+                let options = queue.options();
                 passwords::read_trying(
                     own,
                     typed,
@@ -206,7 +221,11 @@ impl PreviewService {
                     |password| {
                         read_for_preview(
                             tools,
-                            cookies_choice,
+                            CookieContext {
+                                choice: options.cookies_browser,
+                                site_containers: &options.site_containers,
+                                container: cookie_container.as_deref(),
+                            },
                             &link,
                             password,
                             None,
@@ -233,8 +252,10 @@ impl PreviewService {
         };
         let fetched = match fetched {
             Ok(Found::Listing(listing)) => {
-                if let (Some(store), Some(id)) = (&self.pending_listings, pending_id) {
-                    let _ = store.save(id, &listing, now_seconds());
+                if let (Some(store), Some(id)) = (&self.pending_listings, pending_id)
+                    && store.save(id, &listing, now_seconds()).is_ok()
+                {
+                    cache_listing_avatar(&listing, false);
                 }
                 Ok(Found::Listing(listing))
             }
@@ -294,6 +315,7 @@ impl PreviewService {
         store
             .save(pending_id, &listing, now_seconds())
             .map_err(preview_failed)?;
+        cache_listing_avatar(&listing, false);
         Ok(true)
     }
 
@@ -337,7 +359,7 @@ impl PreviewService {
         pending_id: i64,
         text: &str,
     ) -> Result<SavedPendingListing, PreviewError> {
-        self.refresh_pending_listing_with_progress(deps, pending_id, text, &|_| {})
+        self.refresh_pending_listing_with_progress(deps, pending_id, text, None, &|_| {})
     }
 
     /// As `refresh_pending_listing`, streaming granular listing progress via `on_progress`.
@@ -346,6 +368,7 @@ impl PreviewService {
         deps: PreviewDeps<'_>,
         pending_id: i64,
         text: &str,
+        cookie_container: Option<&str>,
         on_progress: &(dyn Fn(ListingProgress) + Sync),
     ) -> Result<SavedPendingListing, PreviewError> {
         let PreviewDeps {
@@ -354,15 +377,20 @@ impl PreviewService {
             queue,
         } = deps;
         let link = metadata::normalize_link(text).ok_or(PreviewError::InvalidLink)?;
+        let cookie_container = browsers::normalize_container_id(cookie_container);
         let cancel = self.begin_fetch();
         debug_log::write(Area::Preview, format_args!("{link} refreshing listing"));
         let found = match queue.site_wait(&link) {
             Some(_) => Err(PreviewError::too_many_requests(String::new())),
             None => {
-                let cookies_choice = queue.options().cookies_browser;
+                let options = queue.options();
                 read_for_preview(
                     tools,
-                    cookies_choice,
+                    CookieContext {
+                        choice: options.cookies_browser,
+                        site_containers: &options.site_containers,
+                        container: cookie_container.as_deref(),
+                    },
                     &link,
                     None,
                     None,
@@ -386,6 +414,10 @@ impl PreviewService {
             store
                 .save(pending_id, &merged, now_seconds())
                 .map_err(preview_failed)?;
+            if let Some(previews) = crate::preview_thumbnails::previews() {
+                previews.cancel_listing(pending_id);
+            }
+            cache_listing_avatar(&merged, true);
             (merged, ticks)
         } else {
             (fresh, None)
@@ -420,6 +452,14 @@ impl PreviewService {
         store.save_ticks(pending_id, ticks).map_err(preview_failed)
     }
 
+    /// Drops any saved listing for `pending_id` so the next preview fetches cleanly under its current container.
+    pub fn forget_pending_listing(&self, pending_id: i64) -> Result<(), PreviewError> {
+        let Some(store) = &self.pending_listings else {
+            return Ok(());
+        };
+        store.remove(pending_id).map_err(preview_failed)
+    }
+
     /// Reads the items after those a listing on the preview card has (`more`): the next ones for Load More, on until
     /// enough new ones for Load New, or all the rest for Load All (`read`), handing each batch to `on_event` with its
     /// items marked as `fetch` marks a listing's, and keeping them on disk for Pending links (`pending_id`).
@@ -445,11 +485,16 @@ impl PreviewService {
             previous.cancel();
         }
         let site = listing::shown_site(link);
-        let cookies_choice = queue.options().cookies_browser;
+        let options = queue.options();
+        let cookies = CookieContext {
+            choice: options.cookies_browser,
+            site_containers: &options.site_containers,
+            container: more.cookie_container.as_deref(),
+        };
         let answer = match queue.site_wait(link) {
             Some(_) => Err(PreviewError::too_many_requests(String::new())),
             None => {
-                let set = LinkTools::new(tools, cookies_choice, link);
+                let set = LinkTools::new(tools, cookies, link);
                 listing::read_more(
                     &set.videos(true, None),
                     &set.images(),
@@ -473,7 +518,9 @@ impl PreviewService {
                             // Not kept if it fails: the picker has the batch all the same.
                             let _ = store.add_batch(id, &batch, now_seconds());
                         }
-                        on_event(MoreEvent::Items { batch });
+                        on_event(MoreEvent::Items {
+                            batch: Box::new(batch),
+                        });
                         match queue.site_wait(link) {
                             Some(_) if more_to_come => {
                                 Err(PreviewError::too_many_requests(String::new()))
@@ -491,7 +538,7 @@ impl PreviewService {
                         });
                     },
                 )
-                .map_err(|error| with_sign_in_state(error, cookies_choice, link))
+                .map_err(|error| with_sign_in_state(error, cookies, link))
             }
         };
         {
@@ -523,8 +570,16 @@ impl PreviewService {
         let answer = match queue.site_wait(link) {
             Some(_) => Err(PreviewError::too_many_requests(String::new())),
             None => {
-                let cookies_choice = queue.options().cookies_browser;
-                let set = LinkTools::new(tools, cookies_choice, link);
+                let options = queue.options();
+                let set = LinkTools::new(
+                    tools,
+                    CookieContext {
+                        choice: options.cookies_browser,
+                        site_containers: &options.site_containers,
+                        container: more.cookie_container.as_deref(),
+                    },
+                    link,
+                );
                 listing::count_more(&set.videos(true, None), more, &cancel)
             }
         };
@@ -629,12 +684,18 @@ impl LinkReader for ToolReader {
         link: &str,
         any_page: bool,
         password: Option<&Password>,
+        cookie_container: Option<&str>,
         cancel: &CancelToken,
     ) -> Result<Fetched, PreviewError> {
-        let cookies_choice = self.settings.get().downloads.cookies_browser;
+        let settings = self.settings.get();
+        let container = browsers::normalize_container_id(cookie_container);
         read_with_tools(
             &self.tools,
-            cookies_choice,
+            CookieContext {
+                choice: settings.downloads.cookies_browser,
+                site_containers: &settings.downloads.site_containers,
+                container: container.as_deref(),
+            },
             link,
             any_page,
             password,
@@ -642,11 +703,21 @@ impl LinkReader for ToolReader {
         )
     }
 
-    fn read_listing(&self, link: &str, cancel: &CancelToken) -> Result<Listing, PreviewError> {
-        let cookies_choice = self.settings.get().downloads.cookies_browser;
+    fn read_listing(
+        &self,
+        link: &str,
+        cookie_container: Option<&str>,
+        cancel: &CancelToken,
+    ) -> Result<Listing, PreviewError> {
+        let settings = self.settings.get();
+        let container = browsers::normalize_container_id(cookie_container);
         match read_for_preview(
             &self.tools,
-            cookies_choice,
+            CookieContext {
+                choice: settings.downloads.cookies_browser,
+                site_containers: &settings.downloads.site_containers,
+                container: container.as_deref(),
+            },
             link,
             None,
             None,
@@ -665,23 +736,30 @@ impl crate::watched::ListingReader for ToolReader {
     fn read(
         &self,
         url: &str,
+        cookie_container: Option<&str>,
         cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
     ) -> Result<Listing, PreviewError> {
-        self.read_with_progress(url, cancel, reached, &|_| {})
+        self.read_with_progress(url, cookie_container, cancel, reached, &|_| {})
     }
 
     fn read_with_progress(
         &self,
         url: &str,
+        cookie_container: Option<&str>,
         cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
         on_progress: &(dyn Fn(ListingProgress) + Sync),
     ) -> Result<Listing, PreviewError> {
-        let cookies_choice = self.settings.get().downloads.cookies_browser;
+        let settings = self.settings.get();
+        let container = browsers::normalize_container_id(cookie_container);
         match read_for_preview(
             &self.tools,
-            cookies_choice,
+            CookieContext {
+                choice: settings.downloads.cookies_browser,
+                site_containers: &settings.downloads.site_containers,
+                container: container.as_deref(),
+            },
             url,
             None,
             Some(reached),
@@ -691,6 +769,19 @@ impl crate::watched::ListingReader for ToolReader {
             Found::Listing(listing) => Ok(listing),
             Found::One(_) => Err(listing::not_listable(url)),
         }
+    }
+}
+
+/// Queues a saved Pending listing's avatar for disk caching and optionally schedules a prune after refresh.
+fn cache_listing_avatar(listing: &Listing, prune: bool) {
+    let Some(previews) = crate::preview_thumbnails::previews() else {
+        return;
+    };
+    if let Some(url) = listing.thumbnail_url.as_deref() {
+        previews.cache_soon(url);
+    }
+    if prune {
+        previews.prune_soon();
     }
 }
 
@@ -731,24 +822,37 @@ fn preview_of(
     }
 }
 
+/// Cookie settings and per-item override resolved together when running yt-dlp / gallery-dl for a link.
+#[derive(Clone, Copy)]
+struct CookieContext<'a> {
+    choice: Option<CookiesBrowser>,
+    site_containers: &'a HashMap<String, String>,
+    container: Option<&'a str>,
+}
+
 /// The tools set up, and the cookies for one link, as the readers take them.
 struct LinkTools {
     yt_dlp: Option<PathBuf>,
     deno: Option<PathBuf>,
     ffmpeg: Option<PathBuf>,
     gallery_dl: Option<PathBuf>,
-    cookies: Option<String>,
+    cookies: Option<CookieAuth>,
     caches: Option<ToolCacheFolder>,
 }
 
 impl LinkTools {
-    fn new(tools: &ToolManager, cookies_choice: Option<CookiesBrowser>, link: &str) -> Self {
+    fn new(tools: &ToolManager, cookies: CookieContext<'_>, link: &str) -> Self {
         Self {
             yt_dlp: tools.executable(ToolId::YtDlp),
             deno: tools.executable(ToolId::Deno),
             ffmpeg: tools.executable(ToolId::Ffmpeg),
             gallery_dl: tools.executable(ToolId::GalleryDl),
-            cookies: browsers::cookies_for(cookies_choice, link),
+            cookies: browsers::cookies_for_with_container(
+                cookies.choice,
+                cookies.site_containers,
+                link,
+                cookies.container,
+            ),
             caches: tools.cache_folder(),
         }
     }
@@ -784,7 +888,7 @@ impl LinkTools {
 /// a link that needs one, a file host's or a video's.
 fn read_with_tools(
     tools: &ToolManager,
-    cookies_choice: Option<CookiesBrowser>,
+    cookies: CookieContext<'_>,
     link: &str,
     any_page: bool,
     password: Option<&Password>,
@@ -795,7 +899,7 @@ fn read_with_tools(
     if listing::listing_link(link).is_some() {
         return Err(PreviewError::Playlist);
     }
-    let set = LinkTools::new(tools, cookies_choice, link);
+    let set = LinkTools::new(tools, cookies, link);
     // A file host Tsundoku reads itself goes there first, since its domains are exact, unless it leaves the link to
     // the tools.
     // A Patreon post is read through Tsundoku's window first, which says whether it's yt-dlp's.
@@ -842,7 +946,7 @@ fn read_with_tools(
     } else {
         fetched
     };
-    fetched.map_err(|error| followed.explain(with_sign_in_state(error, cookies_choice, link)))
+    fetched.map_err(|error| followed.explain(with_sign_in_state(error, cookies, link)))
 }
 
 /// Reads `link` (from `normalize_link`) for the preview card: as `read_with_tools` does, except that a channel,
@@ -850,7 +954,7 @@ fn read_with_tools(
 /// watched source's check, `reached` says when the items read reach what it saw before (`listing::read_for_check`).
 fn read_for_preview(
     tools: &ToolManager,
-    cookies_choice: Option<CookiesBrowser>,
+    cookies: CookieContext<'_>,
     link: &str,
     password: Option<&Password>,
     reached: Option<&dyn Fn(&Listing) -> bool>,
@@ -859,7 +963,7 @@ fn read_for_preview(
 ) -> Result<Found, PreviewError> {
     let followed = follow(link, cancel)?;
     let link = followed.link.as_str();
-    let set = LinkTools::new(tools, cookies_choice, link);
+    let set = LinkTools::new(tools, cookies, link);
     let host_read = if listing::listing_link(link).is_some() || patreon::post_id(link).is_some() {
         None
     } else {
@@ -944,7 +1048,15 @@ fn read_for_preview(
     } else {
         found
     };
-    found.map_err(|error| followed.explain(with_sign_in_state(error, cookies_choice, link)))
+    let mut found =
+        found.map_err(|error| followed.explain(with_sign_in_state(error, cookies, link)))?;
+    if let Found::Listing(listing) = &mut found
+        && let Some(more) = &mut listing.more
+        && more.cookie_container.is_none()
+    {
+        more.cookie_container = cookies.container.map(str::to_owned);
+    }
+    Ok(found)
 }
 
 /// Returns `Some(skip_media)` when a tool result came from an unspecific direct extractor that should be upgraded
@@ -1172,19 +1284,26 @@ fn read_host(
 
 /// A sign-in error says which site and whether a browser is signed in to it, for the hint on the card; Instagram's
 /// "rate-limit reached or login required" is a slow-down instead while a browser is signed in to it.
-fn with_sign_in_state(
-    error: PreviewError,
-    cookies_choice: Option<CookiesBrowser>,
-    link: &str,
-) -> PreviewError {
+fn with_sign_in_state(error: PreviewError, cookies: CookieContext<'_>, link: &str) -> PreviewError {
     match pixiv_account::explain(
-        browsers::slow_down_if_signed_in(error, cookies_choice, link),
+        browsers::slow_down_if_signed_in_with_container(
+            error,
+            cookies.choice,
+            cookies.site_containers,
+            link,
+            cookies.container,
+        ),
         link,
     ) {
         PreviewError::SignInRequired { detail, .. } => PreviewError::SignInRequired {
             detail,
             site: sites::sign_in_site(link).map(|site| site.name.to_owned()),
-            cookies: browsers::sign_in_state(cookies_choice, link),
+            cookies: browsers::sign_in_state_with_container(
+                cookies.choice,
+                cookies.site_containers,
+                link,
+                cookies.container,
+            ),
         },
         other => other,
     }

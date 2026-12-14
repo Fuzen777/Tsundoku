@@ -33,6 +33,11 @@ rateLimit: string | null,
  */
 cookiesBrowser: CookiesBrowser | null, 
 /**
+ * Optional per-site Firefox/Zen container overrides (`SignInSite::extractor -> cookieStoreId`), overriding
+ * automatic container selection unless a specific link/source sets its own container.
+ */
+siteContainers: { [key in string]: string }, 
+/**
  * How the files of a post are named, with placeholders such as `{account}` and `{number}` (`post_names`).
  * The extension is added to it.
  */

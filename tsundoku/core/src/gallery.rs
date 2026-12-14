@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::browsers::CookieAuth;
 use crate::cancel::CancelToken;
 use crate::metadata::{
     PixivDetails, PixivWorkType, PostContents, PreviewError, TOO_MANY_REQUESTS_PHRASES, VideoInfo,
@@ -57,8 +58,8 @@ enum FileKind {
 #[derive(Debug, Clone, Default)]
 pub struct GalleryTools<'a> {
     pub gallery_dl: Option<&'a Path>,
-    /// The `--cookies-from-browser` value (`browsers::cookies_for`), or `None` for no cookies.
-    pub cookies: Option<String>,
+    /// How tools receive browser cookies (`--cookies-from-browser` or ephemeral `--cookies` file), or `None`.
+    pub cookies: Option<CookieAuth>,
     /// Where gallery-dl keeps its cache, or `None` for its usual folder.
     pub caches: Option<&'a ToolCacheFolder>,
 }
@@ -269,7 +270,7 @@ fn command(
         X_COVERS,
     ]);
     if let Some(cookies) = &tools.cookies {
-        command = command.arg("--cookies-from-browser").arg(cookies);
+        command = cookies.apply(command);
     }
     if let Some(caches) = tools.caches {
         command = command.args(caches.gallery_dl_args());
@@ -1932,7 +1933,7 @@ mod tests {
     fn puts_the_link_after_the_options() {
         let tools = GalleryTools {
             gallery_dl: Some(Path::new("gallery-dl.exe")),
-            cookies: Some("firefox".to_owned()),
+            cookies: Some(CookieAuth::from_browser("firefox")),
             caches: None,
         };
         let args: Vec<String> = command(&tools, Path::new("gallery-dl.exe"), &[], "-x", None)

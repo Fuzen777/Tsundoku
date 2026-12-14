@@ -303,6 +303,9 @@ pub struct ListingMore {
     /// Where an X account's two lists of posts, with photos and with videos, were read up to (`x_media`): its next
     /// posts are read from there rather than from `read`.
     pub media: Option<MediaPlaces>,
+    /// Browser cookie container used to read this listing, kept for Load More / Load New / Load All.
+    #[serde(default)]
+    pub cookie_container: Option<String>,
 }
 
 /// Where an X account's posts with photos and its posts with videos were read up to, each list on its own
@@ -456,21 +459,51 @@ pub fn listing_link(link: &str) -> Option<ListingLink> {
     }
 
     if on_x(&host) {
+        let valid_folder = |folder_id: &str| {
+            !folder_id.is_empty()
+                && folder_id
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || "_-".contains(character))
+        };
         let canonical = match segments.as_slice() {
+            [first, second, third]
+                if first.eq_ignore_ascii_case("i")
+                    && second.eq_ignore_ascii_case("history")
+                    && third.eq_ignore_ascii_case("likes") =>
+            {
+                Some("https://x.com/i/history/likes".to_owned())
+            }
+            [first, second]
+                if first.eq_ignore_ascii_case("i") && second.eq_ignore_ascii_case("history") =>
+            {
+                Some("https://x.com/i/history".to_owned())
+            }
+            [first, second, third]
+                if first.eq_ignore_ascii_case("i")
+                    && second.eq_ignore_ascii_case("history")
+                    && third.eq_ignore_ascii_case("bookmarks") =>
+            {
+                Some("https://x.com/i/history".to_owned())
+            }
             [first, second]
                 if first.eq_ignore_ascii_case("i") && second.eq_ignore_ascii_case("bookmarks") =>
             {
                 Some("https://x.com/i/bookmarks".to_owned())
             }
+            [first, second, third, folder_id]
+                if first.eq_ignore_ascii_case("i")
+                    && second.eq_ignore_ascii_case("history")
+                    && third.eq_ignore_ascii_case("bookmarks")
+                    && valid_folder(folder_id) =>
+            {
+                Some(format!("https://x.com/i/history/bookmarks/{folder_id}"))
+            }
             [first, second, folder_id]
                 if first.eq_ignore_ascii_case("i")
                     && second.eq_ignore_ascii_case("bookmarks")
-                    && !folder_id.is_empty()
-                    && folder_id.chars().all(|character| {
-                        character.is_ascii_alphanumeric() || "_-".contains(character)
-                    }) =>
+                    && valid_folder(folder_id) =>
             {
-                Some(format!("https://x.com/i/bookmarks/{folder_id}"))
+                Some(format!("https://x.com/i/history/bookmarks/{folder_id}"))
             }
             [name, tab] if tab.eq_ignore_ascii_case("likes") && is_x_handle(name) => {
                 Some(format!("https://x.com/{name}/likes"))
@@ -575,7 +608,9 @@ pub(super) fn preserves_collection_order(link: &str) -> bool {
     if is_on_x(link) {
         return match segments.as_slice() {
             [first, second, ..]
-                if first.eq_ignore_ascii_case("i") && second.eq_ignore_ascii_case("bookmarks") =>
+                if first.eq_ignore_ascii_case("i")
+                    && (second.eq_ignore_ascii_case("bookmarks")
+                        || second.eq_ignore_ascii_case("history")) =>
             {
                 true
             }
@@ -626,10 +661,33 @@ fn collection_title(link: &str) -> Option<String> {
     }
     if is_on_x(link) {
         return match segments.as_slice() {
+            [first, second, third]
+                if first.eq_ignore_ascii_case("i")
+                    && second.eq_ignore_ascii_case("history")
+                    && third.eq_ignore_ascii_case("likes") =>
+            {
+                Some("X Likes".to_owned())
+            }
             [first, second]
-                if first.eq_ignore_ascii_case("i") && second.eq_ignore_ascii_case("bookmarks") =>
+                if first.eq_ignore_ascii_case("i")
+                    && (second.eq_ignore_ascii_case("bookmarks")
+                        || second.eq_ignore_ascii_case("history")) =>
             {
                 Some("X Bookmarks".to_owned())
+            }
+            [first, second, third]
+                if first.eq_ignore_ascii_case("i")
+                    && second.eq_ignore_ascii_case("history")
+                    && third.eq_ignore_ascii_case("bookmarks") =>
+            {
+                Some("X Bookmarks".to_owned())
+            }
+            [first, second, third, folder_id]
+                if first.eq_ignore_ascii_case("i")
+                    && second.eq_ignore_ascii_case("history")
+                    && third.eq_ignore_ascii_case("bookmarks") =>
+            {
+                Some(format!("X Bookmarks ({folder_id})"))
             }
             [first, second, folder_id]
                 if first.eq_ignore_ascii_case("i") && second.eq_ignore_ascii_case("bookmarks") =>
@@ -912,6 +970,7 @@ fn read_x_account(
             cursor: None,
             channel_id: None,
             media: Some(places),
+            cookie_container: None,
         })
     });
     listing.also_read = reader.set_aside();
@@ -1265,6 +1324,7 @@ fn channel_more(
         more: found.more.map(|next| ListingMore {
             title: more.title.clone(),
             channel_id: more.channel_id.clone(),
+            cookie_container: more.cookie_container.clone(),
             ..next
         }),
         total: found.total,
@@ -1735,6 +1795,7 @@ fn from_yt_dlp_window(
                 .flatten()
                 .filter(|id| videos_playlist(id).is_some()),
             media: None,
+            cookie_container: None,
         })
         .filter(|more| total.is_none_or(|total| more.read < total));
     Ok(Listing {
@@ -1913,6 +1974,7 @@ fn from_found_posts(found: gallery::FoundPosts, link: &str, asked: u32, limited:
                 cursor: None,
                 channel_id: None,
                 media: None,
+                cookie_container: None,
             })
             .filter(|more| total.is_none_or(|total| more.read < total))
     })

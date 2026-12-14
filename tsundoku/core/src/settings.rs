@@ -1,5 +1,6 @@
 //! `settings.json` in the data folder: what the user chose, kept across launches.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -943,6 +944,10 @@ pub struct DownloadSettings {
     /// the browser profile signed in to the link's site (`browsers::cookies_for`), a browser its profile, `None`
     /// none at all.
     pub cookies_browser: Option<CookiesBrowser>,
+    /// Optional per-site Firefox/Zen container overrides (`SignInSite::extractor -> cookieStoreId`), overriding
+    /// automatic container selection unless a specific link/source sets its own container.
+    #[serde(default)]
+    pub site_containers: HashMap<String, String>,
     /// How the files of a post are named, with placeholders such as `{account}` and `{number}` (`post_names`).
     /// The extension is added to it.
     pub post_file_name: String,
@@ -1040,6 +1045,7 @@ impl Default for DownloadSettings {
             site_at_once: NO_LIMIT,
             rate_limit: None,
             cookies_browser: Some(CookiesBrowser::Automatic),
+            site_containers: HashMap::new(),
             post_file_name: post_names::DEFAULT_POST_FILE_NAME.to_owned(),
             pacing: SitePacing::default(),
             hourly_file_limit: None,

@@ -24,6 +24,7 @@ import {
   openWebPage,
   refreshPendingListing,
   savePendingListingTicks,
+  setPendingCookieContainer,
   skipListingItems,
   type ListingPause,
 } from "../api"
@@ -86,7 +87,7 @@ import {
 import { tabSelectAllState } from "../pickerTabs"
 import { useCopyLink } from "../copyLink"
 import { packageChoiceItems, packageMap } from "../packages"
-import { usePackages, usePickerLayout, usePresets, useRulePresets } from "../queries"
+import { usePackages, usePickerLayout, usePresets, useRulePresets, useBrowserContainers } from "../queries"
 import { scrollWithin } from "../scrollWithin"
 import { strings } from "../strings"
 import { useContextMenu } from "../useContextMenu"
@@ -95,6 +96,7 @@ import { cannotTick } from "../listingPicker"
 import { useMarqueeSelection } from "../marqueeSelection"
 import { MarqueeOverlay } from "./MarqueeOverlay"
 import { Button } from "./Button"
+import { ContainerSelect } from "./ContainerSelect"
 import { ContextMenu } from "./ContextMenu"
 import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
@@ -112,6 +114,7 @@ import { Thumbnail } from "./Thumbnail"
 import { WatchForm } from "./WatchForm"
 import { keepListing, keepPicker, keptPicker } from "../keptPickers"
 import { sitePictureUrl } from "../api"
+import { previewImageSource, useImageSource } from "../previewThumbnails"
 import { assignRef, useVirtualRows } from "../virtualRows"
 import { DEFAULT_OVERSCAN } from "../virtualGroups"
 
@@ -127,6 +130,7 @@ interface ListingPickerProps {
   pendingId: number | null
   /** Original link address in Pending, for Refresh. */
   pendingLink?: string
+  cookieContainer?: string | null
   /** Opens in full page (Settings → Adding Links' Pick in Full Page). */
   startFullPage: boolean
   /** Pending isn't the open view: the picker stays as it is, out of sight, even in full page. */
@@ -138,6 +142,7 @@ interface ListingPickerProps {
   onSkipped: () => void
   /** It's watched now: the card closes, and the Watched view opens. */
   onWatched: () => void
+  onChangeContainer?: (next: string | null) => void
 }
 
 /** The picker's two tabs: what will download, and what won't. */
@@ -171,14 +176,18 @@ export function ListingPicker({
   savedTicks = null,
   pendingId,
   pendingLink = "",
+  cookieContainer = null,
   startFullPage,
   hidden: outOfSight,
   onClose,
   onAdded,
   onSkipped,
   onWatched,
+  onChangeContainer,
 }: ListingPickerProps) {
+  const { data: containers = [] } = useBrowserContainers()
   const [shownListing, setShownListing] = useState(listing)
+  const activeContainer = cookieContainer ?? shownListing.more?.cookieContainer ?? null
   // What's skipped, as the core keeps it, and by the picker's keys (also for loads, which a ref reads as it is then).
   const [skipped, setSkipped] = useState<readonly ItemKey[]>(skippedBefore)
   const skippedKeys = useMemo(() => new Set(skipped.map(keyOf)), [skipped])
@@ -373,6 +382,19 @@ export function ListingPicker({
     }
   }
 
+  async function changeContainer(next: string | null) {
+    if (next === activeContainer) return
+    if (pendingId !== null) {
+      try {
+        await setPendingCookieContainer(pendingId, next)
+      } catch (caught) {
+        setError(describeDownloadError(caught))
+        return
+      }
+    }
+    onChangeContainer?.(next)
+  }
+
   /** Fetches the newest page from the site and merges it on top without dropping older saved items or manual ticks. */
   async function refresh() {
     if (pendingId === null || refreshing || loading !== null || isAdding) return
@@ -380,9 +402,14 @@ export function ListingPicker({
     setRefreshProgress(null)
     setLoadError(null)
     try {
-      const refreshed = await refreshPendingListing(pendingId, pendingLink || shownListing.url, (progress) => {
-        if (open.current) setRefreshProgress(progress)
-      })
+      const refreshed = await refreshPendingListing(
+        pendingId,
+        pendingLink || shownListing.url,
+        (progress) => {
+          if (open.current) setRefreshProgress(progress)
+        },
+        activeContainer,
+      )
       if (!open.current) return
       setShownListing(refreshed.listing)
       setMore(refreshed.listing.more)
@@ -426,7 +453,7 @@ export function ListingPicker({
     setAdding(thenLoadMore ? "page" : "all")
     setError(null)
     try {
-      await addManyToQueue(picks, sourceOf(shownListing), chosenPackageId)
+      await addManyToQueue(picks, sourceOf(shownListing, activeContainer), chosenPackageId)
     } catch (caught) {
       setError(describeDownloadError(caught))
       setAdding(null)
@@ -435,7 +462,7 @@ export function ListingPicker({
     const discarded = discardedKeys(leftOut)
     const taken = picks.map(({ video }) => ({ site: video.site, videoId: video.videoId }))
     // Not kept if it fails: the downloads are queued, and the next time those items start ticked, as before.
-    skipListingItems(shownListing.url, discarded, taken).catch(() => {})
+    skipListingItems(shownListing.url, discarded, taken, activeContainer).catch(() => {})
     setSkipped((current) => withSkipped(current, discarded, taken))
     if (!thenLoadMore) {
       onAdded()
@@ -453,7 +480,7 @@ export function ListingPicker({
     setAdding("skip")
     setError(null)
     try {
-      await skipListingItems(shownListing.url, allDiscarded, [])
+      await skipListingItems(shownListing.url, allDiscarded, [], activeContainer)
       onSkipped()
     } catch (caught) {
       setError(describeDownloadError(caught))
@@ -495,6 +522,7 @@ export function ListingPicker({
         listing={shownListing}
         details={joinDetails([listed, shownListing.uploader, shownListing.siteName])}
         picked={picked.length}
+        cacheOnDisk={pendingId !== null}
         onExpand={() => setFolded(false)}
         onClose={onClose}
       />
@@ -503,7 +531,7 @@ export function ListingPicker({
   const content = (
     <>
       <div className="flex gap-4">
-        <ListingPicture listing={shownListing} />
+        <ListingPicture listing={shownListing} cacheOnDisk={pendingId !== null} />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <p className="line-clamp-2 font-semibold select-text" data-tooltip={shownListing.title}>
             {shownListing.title}
@@ -514,6 +542,15 @@ export function ListingPicker({
           </p>
           <p className="text-xs text-fg-secondary tabular-nums">{listed}</p>
         </div>
+        {(containers.length > 0 || activeContainer !== null) && (
+          <ContainerSelect
+            className="w-36 shrink-0"
+            value={activeContainer}
+            containers={containers}
+            disabled={refreshing || loading !== null || isAdding}
+            onChange={(next) => void changeContainer(next)}
+          />
+        )}
         {pendingId !== null && (
           <IconButton
             label={refreshing ? strings.picker.refreshing : strings.picker.refresh}
@@ -621,6 +658,7 @@ export function ListingPicker({
                 items={tabItems}
                 layout={layout}
                 showUploader={showsUploaders(shownListing)}
+                cacheThumbnails={pendingId !== null}
                 isSelected={(item) => tab === "selected" && selection.has(itemKey(item))}
                 isSkipped={(item) => skippedKeys.has(itemKey(item))}
                 disabled={isAdding}
@@ -636,6 +674,7 @@ export function ListingPicker({
             <WatchForm
               listing={{ ...shownListing, items: [...items] }}
               selected={picked}
+              cookieContainer={activeContainer}
               onCancel={() => setWatching(false)}
               onWatched={onWatched}
             />
@@ -774,6 +813,7 @@ interface FoldedPickerProps {
   details: string
   /** How many items are ticked. */
   picked: number
+  cacheOnDisk?: boolean
   onExpand: () => void
   onClose: () => void
 }
@@ -781,7 +821,7 @@ interface FoldedPickerProps {
 /** The picker folded to one line: the channel's or account's picture, the site's icon (else its name), the listing's
  * name and how many items are ticked, which opens it again; its page and details in the hover text. What's ticked and
  * what's loaded stay, and loading goes on. */
-function FoldedPicker({ listing, details, picked, onExpand, onClose }: FoldedPickerProps) {
+function FoldedPicker({ listing, details, picked, cacheOnDisk = false, onExpand, onClose }: FoldedPickerProps) {
   return (
     <div className="flex items-center gap-2">
       <button
@@ -791,7 +831,7 @@ function FoldedPicker({ listing, details, picked, onExpand, onClose }: FoldedPic
         onClick={onExpand}
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-accent"
       >
-        <ListingPicture listing={listing} size="tiny" />
+        <ListingPicture listing={listing} size="tiny" cacheOnDisk={cacheOnDisk} />
         <SiteIcon
           page={listing.url}
           site={listing.siteName}
@@ -976,27 +1016,31 @@ const PICTURE_SIZES = {
 export function ListingPicture({
   listing,
   size = "large",
+  cacheOnDisk = false,
 }: {
   listing: Pick<Listing, "kind" | "thumbnailUrl">
   size?: keyof typeof PICTURE_SIZES
+  cacheOnDisk?: boolean
 }) {
-  const [failed, setFailed] = useState(false)
   const sizes = PICTURE_SIZES[size]
+  const { url, fallbackUrl } = previewImageSource(listing.thumbnailUrl, cacheOnDisk)
+  const { source, advance } = useImageSource(url, fallbackUrl)
   if (listing.kind === "playlist") {
     if (!sizes.thumbnail) return null
-    return <Thumbnail key={listing.thumbnailUrl} url={listing.thumbnailUrl} className={sizes.thumbnail} />
+    return <Thumbnail key={listing.thumbnailUrl} url={url} fallbackUrl={fallbackUrl} className={sizes.thumbnail} />
   }
-  if (size === "tiny" && (!listing.thumbnailUrl || failed)) return null
+  if (size === "tiny" && !source) return null
   return (
     <div className={classes("shrink-0 overflow-hidden rounded-full bg-input", sizes.round)}>
-      {listing.thumbnailUrl && !failed && (
+      {source && (
         <img
-          src={sitePictureUrl(listing.thumbnailUrl)}
+          key={source}
+          src={sitePictureUrl(source)}
           alt=""
           draggable={false}
           referrerPolicy="no-referrer"
           className="size-full object-cover"
-          onError={() => setFailed(true)}
+          onError={advance}
         />
       )}
     </div>
@@ -1013,6 +1057,7 @@ interface ListedRowProps {
   showUploader: boolean
   /** The watched source that found it, in All New Items, first in its details. */
   source?: string | null
+  cacheThumbnails?: boolean
   selected: boolean
   disabled: boolean
   onSelect: (ticked: boolean) => void
@@ -1032,6 +1077,7 @@ export function ListedRow({
   allowLocked = false,
   showUploader,
   source = null,
+  cacheThumbnails = false,
   selected,
   disabled,
   onSelect,
@@ -1054,6 +1100,7 @@ export function ListedRow({
   const known = isKnown(item) || (locked && !allowLocked)
   const queued = isQueued(item)
   const untickable = !isSelectable(item, allowLocked)
+  const thumbnail = previewImageSource(video.thumbnailUrl, cacheThumbnails)
   const gallery = videoGalleryInfo(video)
   const openGallery = gallery
     ? () =>
@@ -1063,7 +1110,7 @@ export function ListedRow({
           url: video.url,
           images: gallery.images,
           fanboxUrl: gallery.fanboxOnDemand ? video.url : null,
-          cacheOnDisk: false,
+          cacheOnDisk: cacheThumbnails,
         })
     : undefined
   return (
@@ -1098,7 +1145,12 @@ export function ListedRow({
           disabled={disabled || untickable}
           onChange={(event) => onSelect(event.target.checked)}
         />
-        <Thumbnail key={video.thumbnailUrl} url={video.thumbnailUrl} className={classes("w-24", known && "opacity-50")} />
+        <Thumbnail
+          key={video.thumbnailUrl}
+          url={thumbnail.url}
+          fallbackUrl={thumbnail.fallbackUrl}
+          className={classes("w-24", known && "opacity-50")}
+        />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <p className={classes("truncate", known && "text-fg-muted")} data-tooltip={video.title}>
             {video.title}
@@ -1165,6 +1217,7 @@ interface ListedItemsProps<Item extends ListedItem> {
   showUploader: boolean
   /** In All New Items, the watched source that found each item: named under its picture and first in its details. */
   sourceOf?: (item: Item) => string
+  cacheThumbnails?: boolean
   isSelected: (item: Item) => boolean
   /** Left unticked the last time the listing was downloaded from: marked Skipped. */
   isSkipped?: (item: Item) => boolean
@@ -1189,6 +1242,7 @@ export function ListedItems<Item extends ListedItem>({
   allowLocked = false,
   showUploader,
   sourceOf,
+  cacheThumbnails = false,
   isSelected,
   isSkipped,
   disabled,
@@ -1271,6 +1325,7 @@ export function ListedItems<Item extends ListedItem>({
                 allowLocked={allowLocked}
                 showUploader={showUploader}
                 source={sourceOf?.(item) ?? null}
+                cacheThumbnails={cacheThumbnails}
                 selected={isSelected(item)}
                 disabled={disabled}
                 onSelect={(ticked) => handleToggle(key, ticked)}
@@ -1297,6 +1352,7 @@ export function ListedItems<Item extends ListedItem>({
             allowLocked,
             showUploader,
             sourceOf?.(item) ?? null,
+            cacheThumbnails,
             isSelected(item),
             isSkipped?.(item) ?? false,
             (ticked) => handleToggle(itemKey(item), ticked),
@@ -1322,6 +1378,7 @@ function listedTile(
   allowLocked: boolean,
   showUploader: boolean,
   source: string | null,
+  cacheThumbnails: boolean,
   selected: boolean,
   skipped: boolean,
   onToggle: (ticked: boolean) => void,
@@ -1336,6 +1393,7 @@ function listedTile(
   const post = video.post
   const fileCount = post ? post.images + post.videos + post.others : 0
   const onlyVideo = post !== null && fileCount === 1 && post.videos === 1
+  const thumbnail = previewImageSource(video.thumbnailUrl, cacheThumbnails)
   const gallery = videoGalleryInfo(video)
   const openGallery = gallery
     ? () =>
@@ -1345,7 +1403,7 @@ function listedTile(
           url: video.url,
           images: gallery.images,
           fanboxUrl: gallery.fanboxOnDemand ? video.url : null,
-          cacheOnDisk: false,
+          cacheOnDisk: cacheThumbnails,
         })
     : undefined
   const known = locked
@@ -1357,7 +1415,8 @@ function listedTile(
         : skipped && strings.picker.skippedHint
   return {
     key: itemKey(item),
-    thumbnailUrl: video.thumbnailUrl,
+    thumbnailUrl: thumbnail.url,
+    fallbackThumbnailUrl: thumbnail.fallbackUrl,
     fallbackIcon: post && !onlyVideo ? Images : Film,
     label: video.title,
     hint: [video.title, listedDetails(item, showUploader, source), known].filter(Boolean).join("\n"),

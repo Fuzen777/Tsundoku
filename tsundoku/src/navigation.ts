@@ -102,7 +102,7 @@ export interface AppActions {
   showLink: (link: string) => void
   /** Shows a pending link that lists several items in the preview card, to pick from: once what's picked joins the
    * queue, or it's watched, the pending link leaves Pending. */
-  pickFromPending: (id: number, link: string) => void
+  pickFromPending: (id: number, link: string, cookieContainer?: string | null) => void
   /** The pending link whose picker shows above Pending, which Needs Attention leaves out while it does. */
   openPickerId: number | null
   /** Adds what the clipboard holds, as the add bar's Paste Link does: one link's preview, or several links to

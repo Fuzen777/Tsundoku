@@ -98,6 +98,7 @@ impl LinkReader for FakeReader {
         link: &str,
         any_page: bool,
         password: Option<&Password>,
+        _cookie_container: Option<&str>,
         cancel: &CancelToken,
     ) -> Result<Fetched, PreviewError> {
         lock(&self.reads).push((link.to_owned(), Instant::now(), any_page));
@@ -125,7 +126,12 @@ impl LinkReader for FakeReader {
             .unwrap_or_else(|| Ok(fetched(video_at(link))))
     }
 
-    fn read_listing(&self, link: &str, cancel: &CancelToken) -> Result<Listing, PreviewError> {
+    fn read_listing(
+        &self,
+        link: &str,
+        _cookie_container: Option<&str>,
+        cancel: &CancelToken,
+    ) -> Result<Listing, PreviewError> {
         lock(&self.listing_reads).push(link.to_owned());
         while lock(&self.held).contains(link) {
             if cancel.is_cancelled() {

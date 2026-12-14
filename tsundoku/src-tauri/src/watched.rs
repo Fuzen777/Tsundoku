@@ -8,12 +8,12 @@ use std::sync::Arc;
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, UriSchemeContext, UriSchemeResponder};
 use tsundoku_core::downloads::DownloadError;
-use tsundoku_core::rules::RuleUnpacking;
 use tsundoku_core::settings::WatchedSettings;
 use tsundoku_core::watched::picture::{self, PictureCrop};
 use tsundoku_core::watched::{
-    ItemKey, NewItemsStart, NewWatchedSource, ScheduledCheckSummary, WatchedError, WatchedListener,
-    WatchedPickerBucket, WatchedProgressEvent, WatchedSource, WatchedSources, WatchedTickChange,
+    ItemKey, NewWatchedSource, ScheduledCheckSummary, WatchedEditParams, WatchedError,
+    WatchedListener, WatchedPickerBucket, WatchedProgressEvent, WatchedSource, WatchedSources,
+    WatchedTickChange,
 };
 
 /// Sent with every watched source when they change.
@@ -63,18 +63,14 @@ pub fn add_watched_source(
 }
 
 /// A source's custom Name (`None` for the site's name), Save In, Videos Start As, New Items Start (`None` for
-/// Settings → Watched's) and Unpack Archives (`None` for the rules', else Settings → Archives').
+/// Settings → Watched's), Unpack Archives (`None` for the rules', else Settings → Archives'), and Cookie Container.
 #[tauri::command]
 pub fn edit_watched_source(
     watched: Watched<'_>,
     id: i64,
-    custom_name: Option<String>,
-    folder: Option<String>,
-    preset_id: Option<String>,
-    new_items_start: Option<NewItemsStart>,
-    unpack: Option<RuleUnpacking>,
+    params: WatchedEditParams,
 ) -> Result<(), WatchedError> {
-    watched.edit(id, custom_name, folder, preset_id, new_items_start, unpack)
+    watched.edit_source(id, params)
 }
 
 /// Settings → Watched: what every source does unless it has its own choice.
