@@ -210,28 +210,27 @@ describe("tabSelectAllState", () => {
 })
 
 describe("resolveActiveTab", () => {
-  it("starts on Selected when it has items, Unreviewed when Selected is empty, and Requires Subscription when only locked exist", () => {
+  it("starts on Selected when it has items or nothing is selected, Unreviewed when Selected is empty, and never auto-switches to Requires Subscription", () => {
     expect(
-      resolveActiveTab(null, { selectedCount: 2, showUnreviewed: true, unreviewedCount: 3, hasNew: true, hasLocked: true }),
+      resolveActiveTab(null, { selectedCount: 2, showUnreviewed: true, unreviewedCount: 3, hasLocked: true }),
     ).toBe("selected")
     expect(
-      resolveActiveTab(null, { selectedCount: 0, showUnreviewed: true, unreviewedCount: 3, hasNew: true, hasLocked: true }),
+      resolveActiveTab(null, { selectedCount: 0, showUnreviewed: true, unreviewedCount: 3, hasLocked: true }),
     ).toBe("unreviewed")
     expect(
-      resolveActiveTab(null, { selectedCount: 0, showUnreviewed: false, unreviewedCount: 0, hasNew: false, hasLocked: true }),
-    ).toBe("locked")
+      resolveActiveTab(null, { selectedCount: 0, showUnreviewed: false, unreviewedCount: 0, hasLocked: true }),
+    ).toBe("selected")
     expect(
-      resolveActiveTab(null, { selectedCount: 0, showUnreviewed: false, unreviewedCount: 0, hasNew: true, hasLocked: false }),
+      resolveActiveTab(null, { selectedCount: 0, showUnreviewed: false, unreviewedCount: 0, hasLocked: false }),
     ).toBe("selected")
   })
 
-  it("keeps explicit user choice (including Unreviewed (0)) and falls back cleanly if a tab disappears", () => {
+  it("keeps explicit user choice (including Unreviewed (0) and Requires Subscription) and falls back cleanly if a tab disappears", () => {
     expect(
       resolveActiveTab("unreviewed", {
         selectedCount: 2,
         showUnreviewed: true,
         unreviewedCount: 0,
-        hasNew: true,
         hasLocked: false,
       }),
     ).toBe("unreviewed")
@@ -240,16 +239,22 @@ describe("resolveActiveTab", () => {
         selectedCount: 1,
         showUnreviewed: false,
         unreviewedCount: 0,
-        hasNew: true,
         hasLocked: false,
       }),
     ).toBe("selected")
     expect(
       resolveActiveTab("locked", {
         selectedCount: 0,
+        showUnreviewed: false,
+        unreviewedCount: 0,
+        hasLocked: true,
+      }),
+    ).toBe("locked")
+    expect(
+      resolveActiveTab("locked", {
+        selectedCount: 0,
         showUnreviewed: true,
         unreviewedCount: 2,
-        hasNew: true,
         hasLocked: false,
       }),
     ).toBe("unreviewed")

@@ -1192,7 +1192,6 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
     selectedCount: selected.length,
     showUnreviewed,
     unreviewedCount: unreviewed.length,
-    hasNew: items.length > 0,
     hasLocked: lockedItems.length > 0,
   })
 

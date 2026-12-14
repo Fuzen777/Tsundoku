@@ -2,6 +2,13 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.165 · 2026-12-14
+
+### Changed
+
+- **Feeds All New Items Tab Default (TSUN-078)**:
+  - Stopped automatically switching **Feeds → All New Items** to the **Requires Subscription** tab when there are no new items (or right after clearing/downloading the last batch of new items); it now stays on **Selected** showing the toolbar and `"Nothing new on any source. Check All looks for more."` while **Requires Subscription (N)** remains clickable whenever locked items exist.
+
 ## 0.2.164 · 2026-12-14
 
 ### Added

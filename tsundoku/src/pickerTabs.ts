@@ -118,14 +118,12 @@ export function resolveActiveTab(
     selectedCount: number
     showUnreviewed: boolean
     unreviewedCount: number
-    hasNew: boolean
     hasLocked: boolean
   },
 ): WatchedAllTab {
   if (chosen === "locked" && state.hasLocked) return "locked"
   if (chosen === "unreviewed" && state.showUnreviewed) return "unreviewed"
   if (chosen === "selected" || chosen === "discarded") return chosen
-  if (!state.hasNew && state.hasLocked) return "locked"
   if (state.selectedCount > 0) return "selected"
   if (state.showUnreviewed && state.unreviewedCount > 0) return "unreviewed"
   return "selected"
