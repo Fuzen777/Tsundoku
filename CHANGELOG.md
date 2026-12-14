@@ -2,6 +2,14 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.153 · 2026-12-14
+
+### Fixed
+
+- **Skip from Clipboard / Leave to Browser Rule Saving**:
+  - Fixed the `save_skip_rules` IPC payload key mismatch in `api.ts` (`{ rules: skipRules }` instead of `{ skipRules }`), resolving `"invalid args 'rules' for command 'save_skip_rules': command save_skip_rules missing required key rules"` when editing built-in skip rules in the desktop app.
+  - Added `ipcContract.test.ts` in Vitest to verify every `invoke(...)` command name and parameter key in `api.ts` against `src-tauri/src/**/*.rs` `#[tauri::command]` signatures and `tauri::generate_handler!` registrations.
+
 ## 0.2.152 · 2026-12-13
 
 ### Added

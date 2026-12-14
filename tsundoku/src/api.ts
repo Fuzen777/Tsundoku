@@ -862,7 +862,7 @@ export function saveSkipRules(skipRules: SkipRules): Promise<SkipRules> {
       return Promise.reject(caught)
     }
   }
-  return invoke<SkipRules>("save_skip_rules", { skipRules })
+  return invoke<SkipRules>("save_skip_rules", { rules: skipRules })
 }
 
 /** Whether the built-in Skip from Clipboard rule ignores this link when copied automatically. */
