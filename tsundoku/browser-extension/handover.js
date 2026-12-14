@@ -10,8 +10,11 @@
 
 import {
   BADGE_COLORS,
+  DEFAULT_ACTION_TITLE,
+  UPDATE_BADGE,
   adoptedToast,
   downloadToast,
+  isOlderVersion,
   magnetToast,
   sendLinkToast,
   streamToast,
@@ -80,6 +83,7 @@ let hold = null
 let confirmInPage = null
 let detectStreams = null
 let badgeTimer = null
+let extensionUpdateAvailable = false
 let port = null
 /** Tsundoku's greeting: its version, the shipped extension version, and whether Take is enabled. */
 let app = null
@@ -323,13 +327,33 @@ function tabStreamState(tabId) {
   return tabStreams.get(tabId) ?? null
 }
 
+function applyIdleGlobalBadge() {
+  if (!browser.action?.setBadgeText || badgeTimer) return
+  if (extensionUpdateAvailable) {
+    void browser.action.setBadgeBackgroundColor?.({ color: UPDATE_BADGE.color }).catch(() => null)
+    void browser.action.setBadgeTextColor?.({ color: UPDATE_BADGE.textColor }).catch(() => null)
+    void browser.action.setBadgeText({ text: UPDATE_BADGE.text }).catch(() => null)
+    void browser.action.setTitle?.({ title: UPDATE_BADGE.title }).catch(() => null)
+  } else {
+    void browser.action.setBadgeText({ text: '' }).catch(() => null)
+    void browser.action.setBadgeBackgroundColor?.({ color: null }).catch(() => null)
+    void browser.action.setBadgeTextColor?.({ color: null }).catch(() => null)
+    void browser.action.setTitle?.({ title: DEFAULT_ACTION_TITLE }).catch(() => null)
+  }
+}
+
 function setTabBadge(tabId, text) {
   if (!browser.action?.setBadgeText || badgeTimer) return
   if (text) {
-    void browser.action.setBadgeBackgroundColor?.({ color: '#165e83', tabId }).catch(() => null)
+    void browser.action.setBadgeBackgroundColor?.({ color: BADGE_COLORS.info, tabId }).catch(() => null)
     void browser.action.setBadgeTextColor?.({ color: '#ffffff', tabId }).catch(() => null)
+    void browser.action.setBadgeText({ text, tabId }).catch(() => null)
+  } else {
+    // Clearing with null removes the per-tab override so any global update badge shows through cleanly.
+    void browser.action.setBadgeText({ text: null, tabId }).catch(() => null)
+    void browser.action.setBadgeBackgroundColor?.({ color: null, tabId }).catch(() => null)
+    void browser.action.setBadgeTextColor?.({ color: null, tabId }).catch(() => null)
   }
-  void browser.action.setBadgeText({ text, tabId }).catch(() => null)
 }
 
 function updateTabStreamBadge(tabId, tabUrl) {
@@ -365,7 +389,7 @@ function flashBadge(toast) {
   void browser.action.setBadgeText({ text: toast.badge }).catch(() => null)
   badgeTimer = setTimeout(() => {
     badgeTimer = null
-    void browser.action.setBadgeText({ text: '' }).catch(() => null)
+    applyIdleGlobalBadge()
     void refreshActiveStreamBadge()
   }, 2200)
 }
@@ -657,6 +681,9 @@ async function greet(opened, { noLaunch = false } = {}) {
     lastNoLaunchMissAt = 0
     take = answer.take === true
     hold = typeof answer.hold === 'boolean' ? answer.hold : take
+    extensionUpdateAvailable = isOlderVersion(payload.extension, answer.extension)
+    applyIdleGlobalBadge()
+    void refreshActiveStreamBadge()
     void browser.storage.local.set({ lastTake: take, lastHold: hold }).catch(() => null)
   } else if (answer?.error === 'noApp') {
     if (noLaunch) {

@@ -39,6 +39,7 @@ import { ToastRegion } from "./components/UndoToast"
 import { PauseButton } from "./components/PauseButton"
 import { PixivWarningNotice } from "./components/PixivWarningNotice"
 import { ThemeButton } from "./components/ThemeButton"
+import { ExtensionUpdateBanner } from "./components/ExtensionUpdateBanner"
 import { UpdateBanner } from "./components/UpdateBanner"
 import { ViewTabs } from "./components/ViewTabs"
 import { WindowControls } from "./components/WindowControls"
@@ -60,6 +61,7 @@ import {
   useAddingOptions,
   useAppearanceOptions,
   useAppInfo,
+  useBrowserStatus,
   usePendingLinks,
   useQueue,
   useTorrents,
@@ -141,6 +143,7 @@ export function App() {
   const unfinished = queue.filter((item) => item.state !== "done").length
 
   const { data: appInfo } = useAppInfo()
+  const { data: browserStatus } = useBrowserStatus()
   const startedInTray = appInfo?.startedInTray ?? false
   // Folded to a narrow strip, the sidebar keeps the add bar's buttons as icons and hides the chapters. Kept in
   // settings.json, which main.tsx reads before the first render, so it never shows open first; folded at once, and
@@ -589,6 +592,7 @@ export function App() {
                   torrents: unfinishedTorrentCount(torrents),
                   watched: newlyWatched,
                 }}
+                attention={browserStatus?.extensionOutdated ? { settings: strings.extensionUpdate.tabTooltip } : undefined}
                 // The open view clicked again goes back to its top.
                 onSelect={(to) => (to === view ? setChapterTarget({ view, id: null }) : setView(to))}
                 beforeSettings={
@@ -605,6 +609,7 @@ export function App() {
             <div className="flex flex-col gap-3 pr-4 pb-3 empty:hidden">
               <PixivWarningNotice />
               <UpdateBanner />
+              <ExtensionUpdateBanner />
               <WhatsNewCard browsing={browsingWhatsNew} onStopBrowsing={() => setBrowsingWhatsNew(false)} />
               {addError && (
                 <Card className="flex items-start gap-3 p-4">

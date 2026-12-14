@@ -25,7 +25,7 @@ import {
   type SettingsTarget,
   useAppActions,
 } from "../navigation"
-import { useAppInfo, useAppUpdate } from "../queries"
+import { useAppInfo, useAppUpdate, useBrowserStatus } from "../queries"
 import { scrollWithin } from "../scrollWithin"
 import {
   SETTINGS_TABS,
@@ -94,6 +94,7 @@ export function SettingsView({ place = null }: { place?: SettingsTarget | null }
   const [openTorrentGroups, setOpenTorrentGroups] = useState<Set<TorrentAdvancedGroup>>(() => new Set())
   const pendingJumpRef = useRef<PendingJump | null>(null)
   const [jumpSeq, setJumpSeq] = useState(0)
+  const { data: browserStatus } = useBrowserStatus()
 
   if (place !== prevPlace) {
     setPrevPlace(place)
@@ -244,7 +245,13 @@ export function SettingsView({ place = null }: { place?: SettingsTarget | null }
     <Page
       title={strings.nav.settings}
       actions={<SettingsSearchBox onPick={jumpToSearchEntry} />}
-      top={<SettingsTabBar activeTab={activeTab} onSelect={handleTabClick} />}
+      top={
+        <SettingsTabBar
+          activeTab={activeTab}
+          attentionTabs={browserStatus?.extensionOutdated ? { browserCapture: strings.extensionUpdate.tabTooltip } : undefined}
+          onSelect={handleTabClick}
+        />
+      }
       scrollRef={scrollRef}
       onScroll={markShown}
     >
@@ -266,9 +273,11 @@ export function SettingsView({ place = null }: { place?: SettingsTarget | null }
 
 function SettingsTabBar({
   activeTab,
+  attentionTabs = {},
   onSelect,
 }: {
   activeTab: SettingsTabId
+  attentionTabs?: Partial<Record<SettingsTabId, string>>
   onSelect: (tab: SettingsTabId) => void
 }) {
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -296,6 +305,7 @@ function SettingsTabBar({
       {SETTINGS_TABS.map((tab) => {
         const Icon = TAB_ICONS[tab.id]
         const selected = tab.id === activeTab
+        const attention = attentionTabs[tab.id]
         return (
           <button
             key={tab.id}
@@ -305,6 +315,7 @@ function SettingsTabBar({
             aria-selected={selected}
             aria-controls={`settings-tabpanel-${tab.id}`}
             tabIndex={selected ? 0 : -1}
+            data-tooltip={attention}
             onClick={() => onSelect(tab.id)}
             className={classes(
               "relative flex h-9 shrink-0 items-center gap-2 rounded-md px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-accent",
@@ -313,6 +324,8 @@ function SettingsTabBar({
           >
             <Icon size={15} aria-hidden />
             <span>{tab.label}</span>
+            {attention && <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />}
+            {attention && <span className="sr-only"> — {attention}</span>}
             {selected && <span aria-hidden className="absolute right-2.5 bottom-0 left-2.5 h-0.5 rounded-full bg-accent" />}
           </button>
         )

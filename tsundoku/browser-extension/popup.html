@@ -70,6 +70,22 @@
       .stream-drm {
         color: light-dark(#b3261e, #ff6467);
       }
+      .update-callout {
+        margin: 0 0 10px;
+        padding: 8px 10px;
+        border-radius: 6px;
+        border: 1px solid light-dark(rgb(154 91 0 / 0.35), rgb(232 176 74 / 0.45));
+        background: light-dark(rgb(154 91 0 / 0.1), rgb(232 176 74 / 0.14));
+      }
+      .update-callout strong {
+        display: block;
+        margin-bottom: 2px;
+        color: light-dark(#8a5000, #f0be63);
+      }
+      .update-callout p {
+        margin: 0;
+        font-size: 12px;
+      }
       button {
         margin-top: 4px;
         padding: 5px 10px;
@@ -89,9 +105,12 @@
   </head>
   <body>
     <h1>Tsundoku</h1>
+    <div id="update" class="update-callout" role="alert" hidden>
+      <strong id="update-title">Extension Update Available</strong>
+      <p id="update-detail"></p>
+    </div>
     <p id="app">Looking for Tsundoku…</p>
     <p id="mode-hint" class="hint" hidden></p>
-    <p id="update" hidden></p>
     <p><button id="send-page" type="button" hidden>Send This Page</button></p>
     <p id="send-result" class="hint" hidden></p>
     <div id="streams-section" hidden>

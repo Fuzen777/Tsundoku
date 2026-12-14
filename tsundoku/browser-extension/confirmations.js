@@ -17,6 +17,73 @@ export const BADGE_COLORS = {
   error: '#b3261e',
 }
 
+export const DEFAULT_ACTION_TITLE = 'Tsundoku'
+
+export const UPDATE_BADGE = {
+  text: '↑',
+  color: BADGE_COLORS.warning,
+  textColor: '#ffffff',
+  title: 'Tsundoku — Extension update available',
+}
+
+/**
+ * Whether semantic version `left` is strictly older than `right` ("0.5.4" < "0.5.5").
+ * @param {string | null | undefined} left
+ * @param {string | null | undefined} right
+ * @returns {boolean}
+ */
+export function isOlderVersion(left, right) {
+  if (!left || !right) return false
+  const parts = (version) =>
+    String(version)
+      .split('.')
+      .map((part) => Number.parseInt(part, 10) || 0)
+  const [a, b] = [parts(left), parts(right)]
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    if ((a[index] ?? 0) !== (b[index] ?? 0)) return (a[index] ?? 0) < (b[index] ?? 0)
+  }
+  return false
+}
+
+/**
+ * Resolves the toolbar badge state: temporary confirmation flashes take precedence over per-tab detected stream counts,
+ * which take precedence over the persistent extension-update badge.
+ * @param {{
+ *   flash?: { badge: string, tone: ToastTone } | null,
+ *   streamCount?: number,
+ *   updateAvailable?: boolean,
+ * }} state
+ * @returns {{ text: string, color: string | null, textColor: string | null }}
+ */
+export function resolveActionBadge({ flash = null, streamCount = 0, updateAvailable = false } = {}) {
+  if (flash?.badge) {
+    return {
+      text: flash.badge,
+      color: BADGE_COLORS[flash.tone] ?? BADGE_COLORS.info,
+      textColor: '#ffffff',
+    }
+  }
+  if (streamCount > 0) {
+    return {
+      text: String(streamCount),
+      color: BADGE_COLORS.info,
+      textColor: '#ffffff',
+    }
+  }
+  if (updateAvailable) {
+    return {
+      text: UPDATE_BADGE.text,
+      color: UPDATE_BADGE.color,
+      textColor: UPDATE_BADGE.textColor,
+    }
+  }
+  return {
+    text: '',
+    color: null,
+    textColor: null,
+  }
+}
+
 /**
  * Confirmation payload for Take-mode download offers; null stays silent (Leave rules, non-matching Rules mode).
  * @param {{

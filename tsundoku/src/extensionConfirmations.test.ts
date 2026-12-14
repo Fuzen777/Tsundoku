@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest"
-import { BADGE_COLORS, adoptedToast, downloadToast, magnetToast, sendLinkToast, streamToast } from "../browser-extension/confirmations.js"
+import {
+  BADGE_COLORS,
+  UPDATE_BADGE,
+  adoptedToast,
+  downloadToast,
+  isOlderVersion,
+  magnetToast,
+  resolveActionBadge,
+  sendLinkToast,
+  streamToast,
+} from "../browser-extension/confirmations.js"
 
 describe("downloadToast", () => {
   it("reports taken downloads, browser-finished adoptions, and paused duplicates", () => {
@@ -177,6 +187,51 @@ describe("streamToast", () => {
       badge: "✓",
       title: "Sent to Pending",
       detail: "Clip",
+    })
+  })
+})
+
+describe("isOlderVersion", () => {
+  it("compares semantic versions numerically and ignores missing inputs", () => {
+    expect(isOlderVersion("0.5.4", "0.5.5")).toBe(true)
+    expect(isOlderVersion("0.5.9", "0.5.10")).toBe(true)
+    expect(isOlderVersion("0.5.5", "0.5.5")).toBe(false)
+    expect(isOlderVersion("0.6.0", "0.5.9")).toBe(false)
+    expect(isOlderVersion(null, "0.5.5")).toBe(false)
+    expect(isOlderVersion("0.5.4", undefined)).toBe(false)
+  })
+})
+
+describe("resolveActionBadge", () => {
+  it("prioritizes flash over stream counts over persistent update indicator", () => {
+    expect(
+      resolveActionBadge({
+        flash: { badge: "✓", tone: "success" },
+        streamCount: 3,
+        updateAvailable: true,
+      }),
+    ).toEqual({
+      text: "✓",
+      color: BADGE_COLORS.success,
+      textColor: "#ffffff",
+    })
+
+    expect(resolveActionBadge({ streamCount: 2, updateAvailable: true })).toEqual({
+      text: "2",
+      color: BADGE_COLORS.info,
+      textColor: "#ffffff",
+    })
+
+    expect(resolveActionBadge({ streamCount: 0, updateAvailable: true })).toEqual({
+      text: UPDATE_BADGE.text,
+      color: UPDATE_BADGE.color,
+      textColor: UPDATE_BADGE.textColor,
+    })
+
+    expect(resolveActionBadge({ streamCount: 0, updateAvailable: false })).toEqual({
+      text: "",
+      color: null,
+      textColor: null,
     })
   })
 })

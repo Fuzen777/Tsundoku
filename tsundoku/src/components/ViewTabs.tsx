@@ -10,6 +10,8 @@ interface ViewTabsProps {
   onSelect: (view: ViewId) => void
   /** A count shown beside a view's name, such as the downloads not done yet beside Downloads. */
   counts?: Partial<Record<ViewId, number>>
+  /** Optional subtle amber attention indicator (and tooltip detail) on a view tab. */
+  attention?: Partial<Record<ViewId, string>>
   /** What stands just before Settings: the speeds and the Pause button. */
   beforeSettings?: ReactNode
 }
@@ -26,7 +28,7 @@ const UNDERLINE_WIDTH = 100
  * opened (DESIGN.md → Motion). When they don't fit with their names (a narrow window), only their icons and counts
  * show, each name staying in its hover text and for screen readers.
  */
-export function ViewTabs({ current, onSelect, counts = {}, beforeSettings }: ViewTabsProps) {
+export function ViewTabs({ current, onSelect, counts = {}, attention = {}, beforeSettings }: ViewTabsProps) {
   const nav = useRef<HTMLElement>(null)
   const line = useRef<HTMLSpanElement>(null)
   // The tab the line was last placed under, and where.
@@ -57,7 +59,14 @@ export function ViewTabs({ current, onSelect, counts = {}, beforeSettings }: Vie
   }, [current])
 
   const tab = (item: NavItem) => (
-    <ViewTab key={item.id} item={item} selected={item.id === current} count={counts[item.id]} onSelect={onSelect} />
+    <ViewTab
+      key={item.id}
+      item={item}
+      selected={item.id === current}
+      count={counts[item.id]}
+      attention={attention[item.id]}
+      onSelect={onSelect}
+    />
   )
   return (
     <nav ref={nav} aria-label={strings.nav.views} className="@container relative flex min-w-0 flex-1 items-center gap-1">
@@ -79,18 +88,19 @@ interface ViewTabProps {
   item: NavItem
   selected: boolean
   count?: number
+  attention?: string
   onSelect: (view: ViewId) => void
 }
 
 /** A tab, its icon then its name: a plain button rather than a `<Button>`, like the sidebar's chapters (DESIGN.md →
  * Buttons). */
-function ViewTab({ item, selected, count, onSelect }: ViewTabProps) {
+function ViewTab({ item, selected, count, attention, onSelect }: ViewTabProps) {
   const Icon = item.icon
   return (
     <button
       type="button"
       aria-current={selected ? "page" : undefined}
-      data-tooltip={item.label}
+      data-tooltip={attention ? `${item.label}\n${attention}` : item.label}
       data-tooltip-keys={viewKeys(item.id)}
       onClick={() => onSelect(item.id)}
       className={classes(
@@ -98,10 +108,14 @@ function ViewTab({ item, selected, count, onSelect }: ViewTabProps) {
         selected ? "text-fg" : "text-fg-secondary hover:bg-input hover:text-fg",
       )}
     >
-      <Icon size={16} />
+      <span className="relative inline-flex shrink-0">
+        <Icon size={16} />
+        {attention && <span aria-hidden className="absolute -top-1 -right-1 size-2 rounded-full bg-warning" />}
+      </span>
       {/* Every tab's name fits from about 66 rem, with two-digit counts and the speeds and Pause button before Settings;
           under 68 rem, the icons alone. */}
       <span className="@max-[68rem]:sr-only">{item.label}</span>
+      {attention && <span className="sr-only"> — {attention}</span>}
       {count !== undefined && count > 0 && (
         <span className="min-w-5 rounded-full bg-accent-fill px-1.5 text-center text-xs font-medium text-on-accent tabular-nums">
           {count}

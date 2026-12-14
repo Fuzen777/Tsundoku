@@ -717,14 +717,14 @@ export const standIns = {
     last: {
       browser: "Zen",
       engine: "Firefox 161.0.1",
-      extension: "0.4.0",
+      extension: "0.5.5",
       mode: "on",
       at: Date.now() - 4 * 60_000,
     },
     connected: true,
     extension: {
-      version: "0.4.0",
-      file: String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku\browser-extension\Tsundoku Extension 0.4.0.xpi`,
+      version: "0.5.5",
+      file: String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku\browser-extension\Tsundoku Extension 0.5.5.xpi`,
       error: null,
     },
     extensionOutdated: false,

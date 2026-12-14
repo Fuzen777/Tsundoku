@@ -1103,6 +1103,15 @@ export const strings = {
     whatsNew: "What's New",
     releaseNotes: "Release Notes",
   },
+  extensionUpdate: {
+    available: (shipped: string) => `Browser extension ${shipped} is available.`,
+    detail: (installed: string, shipped: string) =>
+      `Installed ${installed} → ${shipped}. Install the updated file in your browser.`,
+    showFile: "Show Extension File",
+    browserSettings: "Browser Settings",
+    later: "Later",
+    tabTooltip: "Browser extension update available",
+  },
   /** The card that says what changed after an update, or any version's changes when it's opened from Settings. */
   whatsNew: {
     title: (version: string) => `What's New in Tsundoku ${version}`,

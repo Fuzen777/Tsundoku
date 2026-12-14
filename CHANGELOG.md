@@ -2,6 +2,15 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.164 · 2026-12-14
+
+### Added
+
+- **Prominent Browser Extension Update Indicators (TSUN-075, extension `0.5.5`)**:
+  - Added a dismissible top-level **`ExtensionUpdateBanner`** (`Browser extension X is available.`) when a previously connected browser extension is older than the shipped `.xpi`, offering **Show Extension File**, **Browser Settings**, and **Later**.
+  - Added subtle amber indicator dots on the top-bar **Settings** tab (with `"Browser extension update available"` tooltip) and the **Browser & Capture** tab inside **Settings**, persisting even after dismissing the banner until the updated extension connects.
+  - Updated the browser extension (`0.5.5`, `handover.js`, `popup.html`, `popup.js`) with a persistent amber **`↑`** idle toolbar badge (yielding cleanly to active tab stream counts and confirmation flashes and restoring once they clear) and a prominent top warning callout in the popup.
+
 ## 0.2.163 · 2026-12-14
 
 ### Fixed

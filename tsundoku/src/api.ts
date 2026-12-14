@@ -1556,11 +1556,18 @@ let standInBrowserTake: boolean | null = null
 export function getBrowserStatus(): Promise<BrowserStatus> {
   if (!isTauri()) {
     const take = standInBrowserTake ?? standIns.browserStatus.take
-    return Promise.resolve(
-      addressHas("noBrowser")
-        ? { ...standIns.browserStatus, take, last: null, connected: false }
-        : { ...standIns.browserStatus, take },
-    )
+    if (addressHas("noBrowser")) {
+      return Promise.resolve({ ...standIns.browserStatus, take, last: null, connected: false, extensionOutdated: false })
+    }
+    if (addressHas("extensionOutdated")) {
+      return Promise.resolve({
+        ...standIns.browserStatus,
+        take,
+        last: standIns.browserStatus.last ? { ...standIns.browserStatus.last, extension: "0.5.4" } : null,
+        extensionOutdated: true,
+      })
+    }
+    return Promise.resolve({ ...standIns.browserStatus, take })
   }
   return invoke<BrowserStatus>("browser_status")
 }

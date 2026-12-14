@@ -1,5 +1,6 @@
 // The popup: whether Tsundoku answers, On/Off for this browser, Take / Rules / Look status, Send This Page, Page Restyling, and latest verdicts.
 
+import { isOlderVersion } from './confirmations.js'
 import {
   RESTYLE_STORAGE_KEYS,
   isHostPaused,
@@ -13,16 +14,6 @@ const SHOWN = 12
 let currentHost = ''
 let currentPausedSites = []
 let currentTabId = -1
-
-/** Whether version `left` is older than `right` ("0.1.0" and "0.2.0"). */
-function older(left, right) {
-  const parts = (version) => String(version).split('.').map((part) => Number.parseInt(part, 10) || 0)
-  const [a, b] = [parts(left), parts(right)]
-  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
-    if ((a[index] ?? 0) !== (b[index] ?? 0)) return (a[index] ?? 0) < (b[index] ?? 0)
-  }
-  return false
-}
 
 /** One line for a record, or null for one the popup leaves out. */
 function sentence(entry) {
@@ -78,9 +69,15 @@ function show(state) {
     sendButton.hidden = true
   }
   const update = document.getElementById('update')
+  const updateDetail = document.getElementById('update-detail')
   const shipped = state.app?.extension
-  update.hidden = !(shipped && older(state.version, shipped))
-  update.textContent = `Tsundoku ships a newer version of this extension (${shipped}): install it from Tsundoku's Settings → Browser.`
+  const outdated = Boolean(shipped && isOlderVersion(state.version, shipped))
+  if (update && updateDetail) {
+    update.hidden = !outdated
+    updateDetail.textContent = outdated
+      ? `Installed ${state.version} → ${shipped}. Open Tsundoku's Settings → Browser & Capture to install the updated file.`
+      : ''
+  }
 
   const value = state.enabled ? 'on' : 'off'
   for (const input of document.querySelectorAll('input[name="enabled"]')) input.checked = input.value === value
