@@ -10,6 +10,7 @@ import type { ChangelogSection } from "./bindings/ChangelogSection"
 import type { LibtorrentNotice } from "./bindings/LibtorrentNotice"
 import type { BrowserStatus } from "./bindings/BrowserStatus"
 import type { BrowserContainer } from "./bindings/BrowserContainer"
+import type { ListingProgress } from "./bindings/ListingProgress"
 import { DEFAULT_CONTAINER_STORE_ID } from "./containers"
 import type { SeenDownload } from "./bindings/SeenDownload"
 import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
@@ -2301,18 +2302,23 @@ export const standIns = {
     read: MoreRead,
     onItems: (batch: MoreItems) => void,
     onPause: (pause: { site: string; until: number } | null) => void = () => {},
+    onProgress: (progress: ListingProgress) => void = () => {},
   ): Promise<void> {
     const onX = isOnX(more.link)
     const big = onX && isBig(more.link)
     const account = onX || more.link.includes("instagram.com")
     const total = big ? 2400 : onX ? 369 : account ? 8634 : 1000
     const all = read.kind !== "next"
-    const step = onX ? (all ? 100 : 50) : account ? (all ? 96 : 48) : all ? 100 : 50
+    const step = onX ? (all ? 100 : 25) : account ? (all ? 96 : 24) : all ? 100 : 25
+    const nextGoal = read.kind === "next" ? Math.min(total - more.read, onX ? 50 : account ? 48 : 50) : null
     loadingMore.stopped = false
+    onProgress({ kind: "connecting" })
     return new Promise((resolve, reject) => {
       let index = more.read
       let found = 0
+      let loaded = 0
       let sinceWait = 0
+      let page = 1
       const next = () => {
         if (loadingMore.stopped) {
           reject({ kind: "cancelled" })
@@ -2320,7 +2326,9 @@ export const standIns = {
         }
         if (big && sinceWait >= 400) {
           sinceWait = 0
-          onPause({ site: "X", until: Date.now() + 20_000 })
+          const until = Date.now() + 20_000
+          onPause({ site: "X", until })
+          onProgress({ kind: "waiting", site: "X", seconds: null, until, fractionNum: index - more.read, fractionDen: total - more.read })
           loadingMore.timer = setTimeout(() => {
             if (!loadingMore.stopped) onPause(null)
             next()
@@ -2331,18 +2339,30 @@ export const standIns = {
           reject({ kind: "tooManyRequests", detail: "429", site: "Instagram", until: Date.now() + 5 * 60_000 })
           return
         }
+        const targetItems = nextGoal ?? (read.kind === "new" ? read.count : total - more.read)
+        const totalPages = targetItems > 0 ? Math.max(page, Math.ceil(targetItems / step)) : null
+        onProgress({
+          kind: "readingPage",
+          page,
+          totalPages,
+          approximate: read.kind !== "next",
+          items: loaded,
+          totalItems: targetItems > 0 ? targetItems : null,
+        })
         const count = Math.min(step, total - index)
         const items = Array.from({ length: count }, (_, at) => listedStandIn(account ? "account" : "channel", index + at))
         index += count
+        loaded += count
         sinceWait += count
+        page += 1
         found += items.filter((item) => item.lastDownload === null && !item.inQueue).length
         const ended = index >= total
         const said = onX ? null : account || ended ? total : null
         onItems({ items, more: ended ? null : { ...more, read: index }, total: said })
-        if (ended || read.kind === "next" || (read.kind === "new" && found >= read.count)) resolve()
-        else loadingMore.timer = setTimeout(next, 600)
+        if (ended || (nextGoal !== null && loaded >= nextGoal) || (read.kind === "new" && found >= read.count)) resolve()
+        else loadingMore.timer = setTimeout(next, 450)
       }
-      loadingMore.timer = setTimeout(next, 600)
+      loadingMore.timer = setTimeout(next, 450)
     })
   },
   cancelLoadingMore(): Promise<void> {

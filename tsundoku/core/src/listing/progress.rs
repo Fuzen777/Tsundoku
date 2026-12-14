@@ -103,12 +103,24 @@ pub struct GalleryTracker {
     page_size: u32,
     target_items: u32,
     est_pages: Option<u32>,
+    start_page: u32,
     page: u32,
+    start_items: u32,
     waiting: bool,
 }
 
 impl GalleryTracker {
     pub fn new(site: impl Into<String>, page_size: u32, target_items: u32) -> Self {
+        Self::with_offset(site, page_size, target_items, 0, 0)
+    }
+
+    pub fn with_offset(
+        site: impl Into<String>,
+        page_size: u32,
+        target_items: u32,
+        start_page: u32,
+        start_items: u32,
+    ) -> Self {
         let page_size = page_size.max(1);
         let est_pages = (target_items > 0).then(|| target_items.div_ceil(page_size).max(1));
         Self {
@@ -116,7 +128,9 @@ impl GalleryTracker {
             page_size,
             target_items,
             est_pages,
-            page: 0,
+            start_page,
+            page: start_page,
+            start_items,
             waiting: false,
         }
     }
@@ -158,16 +172,23 @@ impl GalleryTracker {
     }
 
     fn current_page_progress(&self) -> ListingProgress {
-        let est_items = self
-            .page
-            .saturating_sub(1)
-            .saturating_mul(self.page_size)
-            .min(self.target_items);
+        let total_pages = self.est_pages.map(|total| total.max(self.page));
+        let est_items = self.start_items.saturating_add(
+            self.page
+                .saturating_sub(self.start_page)
+                .saturating_sub(1)
+                .saturating_mul(self.page_size),
+        );
+        let clamped_items = if self.target_items > 0 {
+            est_items.min(self.target_items)
+        } else {
+            est_items
+        };
         ListingProgress::ReadingPage {
             page: self.page,
-            total_pages: self.est_pages.map(|total| total.max(self.page)),
+            total_pages,
             approximate: self.est_pages.is_some(),
-            items: (self.target_items > 0).then_some(est_items),
+            items: (self.target_items > 0 || self.start_items > 0).then_some(clamped_items),
             total_items: (self.target_items > 0).then_some(self.target_items),
         }
     }
@@ -374,6 +395,31 @@ mod tests {
         assert_eq!(
             x.feed("[twitter][debug] resuming"),
             Some(ListingProgress::ReadingProfile)
+        );
+    }
+
+    #[test]
+    fn gallery_tracker_with_offset_continues_page_and_item_counts() {
+        let mut batch2 = GalleryTracker::with_offset("Instagram", 12, 48, 2, 24);
+        assert_eq!(
+            batch2.feed("[instagram][debug] Cursor: QVFD_page_3"),
+            Some(ListingProgress::ReadingPage {
+                page: 3,
+                total_pages: Some(4),
+                approximate: true,
+                items: Some(24),
+                total_items: Some(48),
+            })
+        );
+        assert_eq!(
+            batch2.feed("[instagram][debug] Cursor: QVFD_page_4"),
+            Some(ListingProgress::ReadingPage {
+                page: 4,
+                total_pages: Some(4),
+                approximate: true,
+                items: Some(36),
+                total_items: Some(48),
+            })
         );
     }
 }

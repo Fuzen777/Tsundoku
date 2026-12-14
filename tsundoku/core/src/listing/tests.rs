@@ -1039,27 +1039,30 @@ fn x_live_lists_an_account() {
             &more,
             kind,
             &cancel,
-            &mut |batch| {
-                let new = batch
-                    .items
-                    .iter()
-                    .filter(|item| listed.insert(item.video.video_id.clone()))
-                    .count();
-                println!(
-                    "{:.1} s: {kind:?}: {}, {new} of them new, {} listed
+            super::MoreSink {
+                on_batch: &mut |batch| {
+                    let new = batch
+                        .items
+                        .iter()
+                        .filter(|item| listed.insert(item.video.video_id.clone()))
+                        .count();
+                    println!(
+                        "{:.1} s: {kind:?}: {}, {new} of them new, {} listed
   next: {:?}",
-                    seconds(started),
-                    describe(&batch.items),
-                    listed.len(),
-                    batch.more.as_ref().and_then(|more| more.media.as_ref()),
-                );
-                next = batch.more;
-                if all.is_some_and(|all| listed.len() >= all) {
-                    cancel.cancel();
-                }
-                Ok(new as u32)
+                        seconds(started),
+                        describe(&batch.items),
+                        listed.len(),
+                        batch.more.as_ref().and_then(|more| more.media.as_ref()),
+                    );
+                    next = batch.more;
+                    if all.is_some_and(|all| listed.len() >= all) {
+                        cancel.cancel();
+                    }
+                    Ok(new as u32)
+                },
+                on_pause: &|until| println!("{:.1} s: waits until {until:?}", seconds(started)),
+                on_progress: &|_| {},
             },
-            &|until| println!("{:.1} s: waits until {until:?}", seconds(started)),
         );
         println!("{:.1} s: {kind:?} ended: {result:?}", seconds(started));
         match next {

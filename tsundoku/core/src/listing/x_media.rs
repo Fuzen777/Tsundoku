@@ -345,6 +345,7 @@ impl<'a> MediaReader<'a> {
     /// Reads at most `count` posts of each list that has none left to hand over, and hands over what both lists have
     /// down to where a list that goes on stopped. A list whose last read stopped at X's limit waits for it first:
     /// `on_pause` is told until when (milliseconds since 1970), and `None` once every list reads on.
+    #[cfg(test)]
     pub(super) fn step(
         &mut self,
         count: u32,

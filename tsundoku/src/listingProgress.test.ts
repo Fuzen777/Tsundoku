@@ -110,4 +110,24 @@ describe("describeListingProgress", () => {
       ),
     ).toBe("Waiting between pages…")
   })
+
+  it("formats continuous multi-page batch progress cleanly across Load More and Load All", () => {
+    expect(
+      describeListingProgress(
+        { kind: "readingPage", page: 3, totalPages: 4, approximate: true, items: 24, totalItems: 48 },
+        "account",
+        "Loading more posts…",
+      ),
+    ).toBe("Listing posts (24 / 48) · Page 3 of ~4…")
+    expect(
+      listingProgressFraction({
+        kind: "readingPage",
+        page: 3,
+        totalPages: 4,
+        approximate: true,
+        items: 24,
+        totalItems: 48,
+      }),
+    ).toBe(0.5)
+  })
 })

@@ -1311,6 +1311,8 @@ export const strings = {
       }[counted ?? "none"]
       return `Lists everything, a page at a time. ${unknown} ${keeps}`
     },
+    /** Fallback while Load More streams pages incrementally before the first page status arrives. */
+    loadingMore: (noun: readonly [string, string]) => `Loading more ${noun[1]}…`,
     /** While Load New or Load All reads: "Listing… 150 of 8,634 posts · 12 new". On an X account (`media`), whose count
      * is of photos and videos: "Listing… 150 posts · 212 of 372 photos & videos · 12 new", without "of 372" once the
      * posts listed hold as many or more. */

@@ -7,6 +7,7 @@ import {
   Film,
   Images,
   Link,
+  Loader2,
   Maximize2,
   Minimize2,
   Package as PackageIcon,
@@ -205,6 +206,7 @@ export function ListingPicker({
     listing.total === null && listing.more?.channelId ? "counting" : null,
   )
   const [loading, setLoading] = useState<Loading | null>(null)
+  const [loadProgress, setLoadProgress] = useState<ListingProgress | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshProgress, setRefreshProgress] = useState<ListingProgress | null>(null)
   const [pause, setPause] = useState<ListingPause | null>(null)
@@ -354,6 +356,7 @@ export function ListingPicker({
   async function load(read: MoreRead) {
     if (!more || loading || refreshing) return
     setLoading(read.kind)
+    setLoadProgress(null)
     setLoadError(null)
     listedBeforeNew.current = read.kind === "new" ? new Set(items.map(itemKey)) : null
     try {
@@ -370,12 +373,16 @@ export function ListingPicker({
           if (open.current) setPause(waits)
         },
         pendingId,
+        (progress) => {
+          if (open.current) setLoadProgress(progress)
+        },
       )
     } catch (caught) {
       if (open.current && !isCancelled(caught)) setLoadError(describePreviewError(caught))
     } finally {
       if (open.current) {
         setLoading(null)
+        setLoadProgress(null)
         setPause(null)
         setStopping(false)
       }
@@ -493,6 +500,8 @@ export function ListingPicker({
   const loadRow = (more !== null || loading !== null || loadError !== null) && (
     <LoadRow
       loading={loading}
+      loadProgress={loadProgress}
+      kind={shownListing.kind}
       pause={loading === null ? null : pause}
       stopping={stopping}
       canLoad={more !== null}
@@ -862,6 +871,8 @@ function RefreshProgressBanner({ progress, kind }: { progress: ListingProgress |
 
 interface LoadRowProps {
   loading: Loading | null
+  loadProgress: ListingProgress | null
+  kind: Listing["kind"]
   /** The site makes the load wait (X's limit on how far an account is listed at a time): it goes on by itself. */
   pause: ListingPause | null
   stopping: boolean
@@ -899,6 +910,8 @@ interface LoadRowProps {
  */
 function LoadRow({
   loading,
+  loadProgress,
+  kind,
   pause,
   stopping,
   canLoad,
@@ -928,23 +941,43 @@ function LoadRow({
           ? text.paceWhile(pace.items, waitMinutes, noun, rest)
           : null
       : null
+  const fallbackStatus = loading === "next" ? text.loadingMore(noun) : text.loadingAll(count, total, noun, fresh, media)
+  const display = useListingProgressDisplay(loadProgress, kind, fallbackStatus)
+  const overallFraction =
+    loading === "all" && total !== null && total > 0
+      ? Math.min(count / total, 1)
+      : loading === "all" && total === null && media && media.total > 0 && media.listed < media.total
+        ? Math.min(media.listed / media.total, 1)
+        : undefined
+  const barFraction = display.fraction ?? overallFraction
   return (
     <div className="flex flex-col items-center gap-2">
       {error && <StatusMessage tone="danger" {...error} />}
-      {loading === "all" || loading === "new" || pause ? (
+      {loading !== null || pause ? (
         <>
-          <div className="flex items-center gap-3">
-            {pause ? (
-              <PausedStatus key={pause.until} pause={pause} />
-            ) : (
-              <p className="text-fg-secondary tabular-nums" role="status">
-                {text.loadingAll(count, total, noun, fresh, media)}
-              </p>
+          <div className="flex flex-col items-center gap-1">
+            <div className="flex items-center gap-3">
+              {!pause && <Loader2 size={14} className="shrink-0 animate-spin text-accent" aria-hidden />}
+              {pause ? (
+                <PausedStatus key={pause.until} pause={pause} />
+              ) : (
+                <p className="text-fg-secondary tabular-nums" role="status">
+                  {loading === "next" ? display.text : text.loadingAll(count, total, noun, fresh, media)}
+                </p>
+              )}
+              <Button size="sm" disabled={stopping} onClick={onStop}>
+                {text.stopLoading}
+              </Button>
+            </div>
+            {!pause && loading !== "next" && loadProgress !== null && (
+              <p className="text-xs text-fg-muted tabular-nums">{display.text}</p>
             )}
-            <Button size="sm" disabled={stopping} onClick={onStop}>
-              {text.stopLoading}
-            </Button>
           </div>
+          {!pause && (
+            <div className="w-full max-w-md">
+              <ProgressBar value={barFraction} label={display.text} />
+            </div>
+          )}
           {note ? (
             <p className="max-w-xl text-center text-xs text-fg-secondary">{note}</p>
           ) : (
@@ -957,8 +990,7 @@ function LoadRow({
             <div className="flex items-center gap-2">
               <Button
                 size="sm"
-                loading={loading === "next"}
-                disabled={disabled}
+                disabled={disabled || loading !== null}
                 data-tooltip={text.loadMoreHint(noun)}
                 onClick={() => onLoad({ kind: "next" })}
               >

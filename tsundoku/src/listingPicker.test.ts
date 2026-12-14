@@ -502,3 +502,25 @@ describe("listedDetails", () => {
     expect(listedDetails(entry, false, "NASA on youtube.com")).toBe("NASA on youtube.com")
   })
 })
+
+describe("incremental withMoreItems streaming", () => {
+  const dated = (id: string, day: string) => {
+    const base = item(id)
+    return { ...base, video: { ...base.video, uploadDate: day } }
+  }
+
+  it("appends pages incrementally, deduplicates overlaps, and preserves account newest-first ordering", () => {
+    const initial = pickerItems([dated("3", "2026-11-03"), dated("2", "2026-11-02")])
+    const page1 = withMoreItems(initial, [dated("2", "2026-11-02"), dated("1", "2026-11-01")], "account")
+    expect(page1.items.map((x) => x.video.videoId)).toEqual(["3", "2", "1"])
+
+    const page2 = withMoreItems(
+      page1,
+      [dated("1", "2026-11-01"), dated("4", "2026-11-04"), dated("0", "2026-10-31")],
+      "account",
+    )
+    expect(page2.items.map((x) => x.video.videoId)).toEqual(["4", "3", "2", "1", "0"])
+    expect(page2.selection.has(itemKey(item("4")))).toBe(true)
+    expect(page2.selection.has(itemKey(item("0")))).toBe(true)
+  })
+})

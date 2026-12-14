@@ -1181,4 +1181,39 @@ mod tests {
             ["older-saved-today", "old", "mid", "oldest"]
         );
     }
+
+    #[test]
+    fn incremental_add_batch_deduplicates_and_keeps_latest_cursor() {
+        let (_database, store) = pending_store();
+        let initial = listing(vec![item("1", "2026-11-10")], Some(more(1)));
+        store.save(1, &initial, NOW).unwrap();
+
+        let batch1 = MoreItems {
+            items: vec![item("1", "2026-11-10"), item("2", "2026-11-09")],
+            more: Some(ListingMore {
+                cursor: Some("cursor-after-batch1".to_owned()),
+                ..more(2)
+            }),
+            total: None,
+        };
+        store.add_batch(1, &batch1, NOW + 1).unwrap();
+
+        let batch2 = MoreItems {
+            items: vec![item("2", "2026-11-09"), item("3", "2026-11-08")],
+            more: Some(ListingMore {
+                cursor: Some("cursor-after-batch2".to_owned()),
+                ..more(3)
+            }),
+            total: Some(3),
+        };
+        store.add_batch(1, &batch2, NOW + 2).unwrap();
+
+        let (loaded, _) = store.load(1).unwrap().unwrap();
+        assert_eq!(ids(&loaded), ["1", "2", "3"]);
+        assert_eq!(loaded.total, Some(3));
+        assert_eq!(
+            loaded.more.as_ref().and_then(|m| m.cursor.as_deref()),
+            Some("cursor-after-batch2")
+        );
+    }
 }

@@ -177,27 +177,45 @@ pub(super) fn read_for_check_with_progress(
     read_with_progress(link, NEWEST_COUNT, cancel, on_progress)
 }
 
-/// Load More (the next `NEXT`), Load New (until `count` new ones) and Load All (the rest), from where the listing
-/// stopped, a batch of `NEXT` at a time.
+/// Load More (the next `NEXT`), Load New (until `count` new ones) and Load All (the rest), streaming one Fanbox
+/// page at a time so posts arrive immediately and Stop preserves the latest cursor.
 pub(super) fn read_more(
     more: &ListingMore,
     read: MoreRead,
     cancel: &CancelToken,
     on_batch: &mut dyn FnMut(MoreItems) -> Result<u32, PreviewError>,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
+) -> Result<(), PreviewError> {
+    read_more_with(more, read, cancel, on_batch, on_progress, &mut |address| {
+        Ok(ask_all(std::slice::from_ref(&address.to_owned()))?
+            .pop()
+            .unwrap_or(Value::Null))
+    })
+}
+
+fn read_more_with(
+    more: &ListingMore,
+    read: MoreRead,
+    cancel: &CancelToken,
+    on_batch: &mut dyn FnMut(MoreItems) -> Result<u32, PreviewError>,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
+    ask_one: &mut dyn FnMut(&str) -> Result<Value, PreviewError>,
 ) -> Result<(), PreviewError> {
     let list = list_of(&more.link).ok_or_else(|| super::not_listable(&more.link))?;
     let cursor = more
         .cursor
         .clone()
         .ok_or_else(|| super::not_listable(&more.link))?;
+    on_progress(ListingProgress::Connecting);
     let mut pages = match &list {
         // A creator's pages are asked again, since new posts move them: the listing goes on from the page it stopped
         // before, or as far into the list as it had read when that page is gone.
         List::Creator(creator) => {
-            let bodies = ask_all(&[format!(
+            on_progress(ListingProgress::ReadingProfile);
+            let body = ask_one(&format!(
                 "https://api.fanbox.cc/post.paginateCreator?creatorId={creator}"
-            )])?;
-            let all = bodies.first().map(page_urls).unwrap_or_default();
+            ))?;
+            let all = page_urls(&body);
             let from = all
                 .iter()
                 .position(|page| *page == cursor)
@@ -210,15 +228,73 @@ pub(super) fn read_more(
         MoreRead::New { count } => Some(count.clamp(1, NEW_COUNT_AT_MOST)),
         MoreRead::Next | MoreRead::All => None,
     };
+    let target_items = match read {
+        MoreRead::Next => Some(NEXT),
+        MoreRead::New { count } => Some(count.clamp(1, NEW_COUNT_AT_MOST)),
+        MoreRead::All => None,
+    };
+    let est_pages = match (&pages, target_items) {
+        (Pages::Known(remaining), Some(items)) => {
+            Some(super::count_of(remaining.len()).min(items.div_ceil(PAGE).max(1)))
+        }
+        (Pages::Known(remaining), None) => Some(super::count_of(remaining.len()).max(1)),
+        (Pages::Next(_), Some(items)) => Some(items.div_ceil(PAGE).max(1)),
+        (Pages::Next(_), None) => None,
+    };
     let mut from = more.clone();
-    let mut found = 0;
+    let mut handed = std::collections::HashSet::new();
+    let mut loaded: u32 = 0;
+    let mut found: u32 = 0;
+    let mut page: u32 = 1;
     loop {
-        let (videos, next) = read_pages(&mut pages, NEXT, cancel, &|_| {})?;
+        check(cancel)?;
+        let (address, known_left) = match &mut pages {
+            Pages::Known(addresses) => {
+                if addresses.is_empty() {
+                    return Ok(());
+                }
+                let next_addr = addresses.remove(0);
+                (next_addr, Some(addresses.first().cloned()))
+            }
+            Pages::Next(next) => {
+                let Some(next_addr) = next.take() else {
+                    return Ok(());
+                };
+                (next_addr, None)
+            }
+        };
+        on_progress(ListingProgress::ReadingPage {
+            page,
+            total_pages: est_pages.map(|total| total.max(page)),
+            approximate: !matches!(pages, Pages::Known(_)) || target_items.is_some(),
+            items: Some(loaded),
+            total_items: target_items,
+        });
+        let body = ask_one(&address)?;
+        let raw_posts = posts_in(&body);
+        let mut videos = Vec::new();
+        for post in raw_posts {
+            if handed.insert((post.site.clone(), post.video_id.clone())) {
+                videos.push(post);
+            }
+        }
+        let next_cursor = match known_left {
+            Some(known) => known,
+            None => body
+                .get("nextUrl")
+                .and_then(Value::as_str)
+                .filter(|url| url.starts_with("https://api.fanbox.cc/"))
+                .map(str::to_owned),
+        };
+        if let Pages::Next(next_slot) = &mut pages {
+            *next_slot = next_cursor.clone();
+        }
         let mut items = newest_first(videos);
         name_items(&mut items, &from.title);
-        let next = next.map(|cursor| ListingMore {
+        loaded = loaded.saturating_add(super::count_of(items.len()));
+        let next = next_cursor.map(|next_url| ListingMore {
             read: from.read + super::count_of(items.len()),
-            cursor: Some(cursor),
+            cursor: Some(next_url),
             ..from.clone()
         });
         found += on_batch(MoreItems {
@@ -226,13 +302,23 @@ pub(super) fn read_more(
             more: next.clone(),
             total: None,
         })?;
+        on_progress(ListingProgress::ReadingPage {
+            page,
+            total_pages: est_pages.map(|total| total.max(page)),
+            approximate: !matches!(pages, Pages::Known(_)) || target_items.is_some(),
+            items: Some(loaded),
+            total_items: target_items,
+        });
         let enough = match (read, wanted) {
-            (MoreRead::Next, _) => true,
+            (MoreRead::Next, _) => loaded >= NEXT,
             (_, Some(wanted)) => found >= wanted,
             (_, None) => false,
         };
         match next {
-            Some(next) if !enough => from = next,
+            Some(next) if !enough => {
+                from = next;
+                page = page.saturating_add(1);
+            }
             _ => return Ok(()),
         }
     }
@@ -501,6 +587,78 @@ mod tests {
                 items: Some(2),
                 total_items: Some(20),
             })
+        );
+    }
+
+    #[test]
+    fn read_more_streams_one_fanbox_page_at_a_time_and_keeps_cursor_on_stop() {
+        let more = ListingMore {
+            link: "https://www.fanbox.cc/@someone/posts".to_owned(),
+            title: "Some One".to_owned(),
+            read: 10,
+            cursor: Some("https://api.fanbox.cc/p2".to_owned()),
+            channel_id: None,
+            media: None,
+            cookie_container: None,
+        };
+        let cancel = CancelToken::new();
+        let batches = std::sync::Mutex::new(Vec::<Vec<String>>::new());
+        let progresses = std::sync::Mutex::new(Vec::<ListingProgress>::new());
+        let mut last_cursor = None;
+
+        let result = read_more_with(
+            &more,
+            MoreRead::All,
+            &cancel,
+            &mut |batch| {
+                let ids: Vec<String> = batch
+                    .items
+                    .iter()
+                    .map(|item| item.video.video_id.clone())
+                    .collect();
+                last_cursor = batch.more.and_then(|next| next.cursor);
+                batches.lock().unwrap().push(ids);
+                if batches.lock().unwrap().len() == 2 {
+                    cancel.cancel();
+                }
+                Ok(1)
+            },
+            &|progress| progresses.lock().unwrap().push(progress),
+            &mut |address| {
+                if address.contains("paginateCreator") {
+                    return Ok(serde_json::json!({
+                        "pageUrls": [
+                            "https://api.fanbox.cc/p1",
+                            "https://api.fanbox.cc/p2",
+                            "https://api.fanbox.cc/p3",
+                            "https://api.fanbox.cc/p4"
+                        ]
+                    }));
+                }
+                let post_id = if address.ends_with("p2") { "20" } else { "30" };
+                Ok(serde_json::json!({
+                    "posts": [{
+                        "id": post_id,
+                        "title": format!("Post {post_id}"),
+                        "creatorId": "someone",
+                        "feeRequired": 0,
+                        "isRestricted": false,
+                    }]
+                }))
+            },
+        );
+        assert!(matches!(result, Err(PreviewError::Cancelled)));
+        assert_eq!(
+            *batches.lock().unwrap(),
+            vec![vec!["20".to_owned()], vec!["30".to_owned()]]
+        );
+        assert_eq!(last_cursor.as_deref(), Some("https://api.fanbox.cc/p4"));
+        assert!(
+            progresses
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| matches!(p, ListingProgress::ReadingPage { page: 2, .. }))
         );
     }
 }

@@ -2,6 +2,14 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.159 · 2026-12-14
+
+### Added
+
+- **Listing Picker Incremental Streaming & Live Load Progress (TSUN-073)**:
+  - Streamed **Load More**, **Load 50 New**, and **Load All** incrementally page-by-page across Fanbox (`fanbox::read_more` 1 page at a time), YouTube channels (`channel_stream` 20 entries per batch via `yt-dlp`), Instagram (24-item / 2-page steps), X Media / Bookmarks / Likes, and Pixiv, deduplicating overlaps by `(site, video_id)` and persisting each arrived batch + latest pagination cursor to `PendingListings` so stopping mid-load keeps arrived posts and resumes cleanly.
+  - Added `MoreEvent::Progress` (`ListingProgress`) forwarding `YtDlpTracker`, `GalleryTracker::with_offset`, `x_media`, Fanbox page tracking, and inter-page sleep countdowns into `LoadRow` (`ListingPicker.tsx`), showing a spinner, live progress text, a thin progress bar, and a **Stop** button across Load More, Load 50 New, and Load All.
+
 ## 0.2.158 · 2026-12-14
 
 ### Fixed

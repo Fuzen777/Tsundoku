@@ -73,9 +73,9 @@ struct Paging {
 const INSTAGRAM_PAGING: Paging = Paging {
     page: 12,
     next: 48,
-    step: 96,
-    all_step: 96,
-    pause: Duration::from_secs(10),
+    step: 24,
+    all_step: 24,
+    pause: Duration::from_secs(8),
     // One page, pinned posts first, so up to 3 of these are pinned: a check reaches what it saw before within them
     // (`before_known_ground`) unless 8 or so posts came since.
     check_first: 12 - 1,
@@ -87,12 +87,12 @@ const INSTAGRAM_PAGING: Paging = Paging {
 /// gallery-dl 1.32.20 read the tab as one, photos then videos, a cursor saved in the photos failed once they ended: X
 /// refused it for the videos as "Dependency: Unspecified", seen 2026-11-15 on x.com/rustlang. A list's own cursor
 /// started its own list again exactly, 2026-11-21 on x.com/NASA.) A read ends inside a page, which the next one asks
-/// for again: one request in 9 with Load New's reads, one in 17 with Load All's.
+/// for again: streaming in 100–150 post steps keeps items arriving smoothly without excessive cursor overlap.
 const X_PAGING: Paging = Paging {
     page: 50,
     next: 50,
-    step: 200,
-    all_step: 400,
+    step: 100,
+    all_step: 150,
     pause: Duration::ZERO,
     check_first: X_CHECK_FIRST,
 };
@@ -130,8 +130,8 @@ const MORE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// How long Load All may read a YouTube channel in one go: tens of thousands of videos take a while.
 const ALL_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
 
-/// How many of a channel's videos Load All hands over at a time, as yt-dlp reads them.
-const ENTRIES_PER_BATCH: u32 = 100;
+/// How many of a channel's videos Load More / Load New / Load All stream at a time, as yt-dlp reads them.
+const STREAM_ENTRIES_PER_BATCH: u32 = 20;
 
 /// How long counting a channel's videos may take (`count_more`): one request for its playlist's first page.
 const COUNT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -1125,34 +1125,48 @@ pub fn read_any_with_progress(
 ///
 /// A playlist is listed whole, so it has nothing more. The first batch may repeat items read before, when a read
 /// starts on a page it ended in; later ones leave out what this read handed over already.
+/// Callbacks invoked incrementally while streaming items, site rate-limit pauses, and granular progress.
+pub struct MoreSink<'a> {
+    pub on_batch: &'a mut dyn FnMut(MoreItems) -> Result<u32, PreviewError>,
+    pub on_pause: &'a (dyn Fn(Option<i64>) + Sync),
+    pub on_progress: &'a (dyn Fn(ListingProgress) + Sync),
+}
+
+struct StepWindow {
+    count: u32,
+    start_page: u32,
+    start_items: u32,
+    target_items: Option<u32>,
+}
+
 pub fn read_more(
     videos: &FetchTools,
     images: &GalleryTools,
     more: &ListingMore,
     read: MoreRead,
     cancel: &CancelToken,
-    on_batch: &mut dyn FnMut(MoreItems) -> Result<u32, PreviewError>,
-    on_pause: &(dyn Fn(Option<i64>) + Sync),
+    sink: MoreSink<'_>,
 ) -> Result<(), PreviewError> {
+    let MoreSink {
+        on_batch,
+        on_pause,
+        on_progress,
+    } = sink;
     // Only a link `listing_link` gives is read: the picker hands back what `read` gave it.
     let listing = listing_link(&more.link)
         .filter(|listing| listing.link == more.link && listing.kind != ListingKind::Playlist)
         .ok_or_else(|| not_listable(&more.link))?;
     if fanbox::is_fanbox(&more.link) {
-        return fanbox::read_more(more, read, cancel, on_batch);
+        return fanbox::read_more(more, read, cancel, on_batch, on_progress);
     }
     let wanted = match read {
         MoreRead::New { count } => Some(count.clamp(1, NEW_COUNT_AT_MOST)),
         MoreRead::Next | MoreRead::All => None,
     };
     if !listing.reads_images() {
-        return match read {
-            MoreRead::Next => on_batch(channel_more(videos, more, cancel)?).map(|_| ()),
-            MoreRead::New { .. } | MoreRead::All => {
-                channel_rest(videos, more, wanted, cancel, on_batch)
-            }
-        };
+        return channel_stream(videos, more, read, wanted, cancel, on_batch, on_progress);
     }
+    on_progress(ListingProgress::Connecting);
     let paging = paging_of(&more.link);
     let use_x_media = is_x_media_tab(&more.link);
     let on_x_single = is_on_x(&more.link) && !use_x_media;
@@ -1169,12 +1183,24 @@ pub fn read_more(
     let mut from = more.clone();
     let mut handed = HashSet::new();
     let mut found = 0;
+    let mut loaded: u32 = 0;
+    let mut pages_done: u32 = 0;
     let mut nothing_in_a_row = 0;
     let mut x_single_limited = false;
+    let site = shown_site(&more.link);
+    let target_items = match read {
+        MoreRead::Next => Some(paging.next),
+        MoreRead::New { count } => Some(count.clamp(1, NEW_COUNT_AT_MOST)),
+        MoreRead::All => None,
+    };
+    let streams_next_in_steps = !use_x_media && !on_x_single && paging.step < paging.next;
     loop {
         let count = match (read, wanted) {
             // An X list's read starts with the posts of its page listed before, half a page of them or so.
             (MoreRead::Next, _) if use_x_media => paging.next + paging.page / 2,
+            (MoreRead::Next, _) if streams_next_in_steps => {
+                paging.step.min(paging.next.saturating_sub(loaded)).max(1)
+            }
             (MoreRead::Next, _) => paging.next,
             (_, Some(wanted)) if found > 0 => {
                 whole_pages(wanted.saturating_sub(found), paging.page)
@@ -1182,15 +1208,28 @@ pub fn read_more(
             (MoreRead::All, _) => paging.all_step,
             _ => paging.step,
         };
+        let step_window = StepWindow {
+            count,
+            start_page: pages_done,
+            start_items: loaded,
+            target_items,
+        };
         let batch = match x_reader.as_mut() {
-            Some(reader) => x_more(reader, &from, count, on_pause),
+            Some(reader) => x_more(reader, &from, count, on_pause, on_progress),
             None if on_x_single => {
-                let (items, limited) =
-                    x_single_more(images, &from, count, x_single_limited, cancel, on_pause)?;
+                let (items, limited) = x_single_more(
+                    images,
+                    &from,
+                    step_window,
+                    x_single_limited,
+                    cancel,
+                    on_pause,
+                    on_progress,
+                )?;
                 x_single_limited = limited;
                 Ok(items)
             }
-            None => account_more(images, &from, count, cancel),
+            None => account_more(images, &from, step_window, cancel, on_progress),
         };
         let mut batch =
             batch.map_err(|error| signed_out_failure(error, images.cookies.is_some()))?;
@@ -1204,12 +1243,15 @@ pub fn read_more(
         } else {
             0
         };
+        pages_done = pages_done.saturating_add(count.div_ceil(paging.page));
+        loaded = loaded.saturating_add(count_of(batch.items.len()));
         let next = batch.more.clone();
         found += on_batch(batch)?;
         let enough = match (read, wanted) {
             // Load More's posts may take an X Media tab a second read, or a waiting retry when X limited first.
             (MoreRead::Next, _) if use_x_media => handed.len() >= paging.next as usize,
             (MoreRead::Next, _) if on_x_single => !x_single_limited || !handed.is_empty(),
+            (MoreRead::Next, _) if streams_next_in_steps => loaded >= paging.next,
             (MoreRead::Next, _) => true,
             (_, Some(wanted)) => found >= wanted,
             (_, None) => false,
@@ -1217,6 +1259,16 @@ pub fn read_more(
         match next {
             Some(next) if !enough && nothing_in_a_row < READS_OF_NOTHING_AT_MOST => from = next,
             _ => return Ok(()),
+        }
+        if !paging.pause.is_zero() {
+            let secs = u32::try_from(paging.pause.as_secs()).unwrap_or(u32::MAX);
+            on_progress(ListingProgress::Waiting {
+                site: Some(site.clone()),
+                seconds: Some(secs),
+                until: Some(crate::site_limits::now_ms() + i64::from(secs) * 1000),
+                fraction_num: target_items.map(|_| loaded),
+                fraction_den: target_items,
+            });
         }
         pause(paging.pause, cancel)?;
     }
@@ -1289,62 +1341,43 @@ fn videos_playlist(channel_id: &str) -> Option<String> {
     Some(format!("https://www.youtube.com/playlist?list=UULF{id}"))
 }
 
-/// The next `MORE_COUNT` of a channel's videos after `more.read`.
-fn channel_more(
+/// A channel's videos after `more.read` streamed from yt-dlp (`metadata::run_entries_logged`), handed over
+/// `STREAM_ENTRIES_PER_BATCH` at a time across Load More, Load New (`wanted`), and Load All, then a final batch
+/// (keeping `more` when `MoreRead::Next` reached its limit, or clearing `more` when the channel ends). When the read
+/// fails or is stopped, arrived items are handed over first with the updated `more` cursor.
+fn channel_stream(
     videos: &FetchTools,
     more: &ListingMore,
-    cancel: &CancelToken,
-) -> Result<MoreItems, PreviewError> {
-    let window = Window {
-        start: more.read,
-        count: MORE_COUNT,
-    };
-    let items = format!("{}:{}", window.start + 1, window.start + window.count);
-    let answer = metadata::run(
-        videos,
-        &more.link,
-        &[
-            "--extractor-args",
-            "youtubetab:approximate_date",
-            "--playlist-items",
-            &items,
-        ],
-        MORE_TIMEOUT,
-        cancel,
-    )?;
-    let mut found = from_yt_dlp_window(
-        &answer.json,
-        Some(ListingKind::Channel),
-        &more.link,
-        Some(window),
-    )?;
-    name_items(&mut found.items, &more.title);
-    Ok(MoreItems {
-        items: found.items,
-        more: found.more.map(|next| ListingMore {
-            title: more.title.clone(),
-            channel_id: more.channel_id.clone(),
-            cookie_container: more.cookie_container.clone(),
-            ..next
-        }),
-        total: found.total,
-    })
-}
-
-/// A channel's videos after `more.read` as yt-dlp reads them, handed over `ENTRIES_PER_BATCH` at a time, then a last
-/// batch with no `more`. For Load New (`wanted`), it stops once `on_batch` counted that many new ones, handing over
-/// only as many at a time as are still wanted once some came. When the read fails or is stopped, what was read is
-/// handed over first, with where it stopped as its `more`.
-fn channel_rest(
-    videos: &FetchTools,
-    more: &ListingMore,
+    read_kind: MoreRead,
     wanted: Option<u32>,
     cancel: &CancelToken,
     on_batch: &mut dyn FnMut(MoreItems) -> Result<u32, PreviewError>,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
 ) -> Result<(), PreviewError> {
-    let items_from = format!("{}:", more.read + 1);
+    on_progress(ListingProgress::Connecting);
+    let next_limit = matches!(read_kind, MoreRead::Next).then_some(more.read + MORE_COUNT);
+    let items_arg = match next_limit {
+        Some(end) => format!("{}:{end}", more.read + 1),
+        None => format!("{}:", more.read + 1),
+    };
+    let timeout = if matches!(read_kind, MoreRead::Next) {
+        MORE_TIMEOUT
+    } else {
+        ALL_TIMEOUT
+    };
+    let target_items = match read_kind {
+        MoreRead::Next => Some(MORE_COUNT),
+        MoreRead::New { count } => Some(count.clamp(1, NEW_COUNT_AT_MOST)),
+        MoreRead::All => None,
+    };
+    let mut tracker = YtDlpTracker::new(
+        target_items,
+        target_items.map(|total| total.div_ceil(50).max(1)),
+    );
     let mut read = more.read;
     let mut batch: Vec<ListedItem> = Vec::new();
+    let mut handed: HashSet<(String, String)> = HashSet::new();
+    let mut streamed: u32 = 0;
     let mut found = 0;
     let mut refused = None;
     let mut enough = false;
@@ -1374,9 +1407,9 @@ fn channel_rest(
             "--extractor-args",
             "youtubetab:approximate_date",
             "--playlist-items",
-            &items_from,
+            &items_arg,
         ],
-        ALL_TIMEOUT,
+        timeout,
         cancel,
         &mut |line| {
             if refused.is_some() || enough {
@@ -1386,14 +1419,23 @@ fn channel_rest(
                 return;
             };
             read += 1;
-            batch.extend(channel_entry(entry, &more.title));
+            if let Some(item) = channel_entry(entry, &more.title)
+                && handed.insert((item.video.site.clone(), item.video.video_id.clone()))
+            {
+                batch.push(item);
+                streamed = streamed.saturating_add(1);
+            }
             let size = match wanted {
-                Some(wanted) if found > 0 => {
-                    wanted.saturating_sub(found).clamp(1, ENTRIES_PER_BATCH)
-                }
-                _ => ENTRIES_PER_BATCH,
+                Some(wanted) if found > 0 => wanted
+                    .saturating_sub(found)
+                    .clamp(1, STREAM_ENTRIES_PER_BATCH),
+                _ => STREAM_ENTRIES_PER_BATCH,
             };
             if count_of(batch.len()) >= size {
+                on_progress(ListingProgress::ReadingItems {
+                    items: streamed,
+                    total: target_items,
+                });
                 found += hand_over(std::mem::take(&mut batch), read, &mut refused);
                 if wanted.is_some_and(|wanted| found >= wanted) {
                     enough = true;
@@ -1401,11 +1443,22 @@ fn channel_rest(
                 }
             }
         },
+        &mut |log_line| {
+            if let Some(progress) = tracker.feed(log_line) {
+                on_progress(progress);
+            }
+        },
     );
     if let Some(error) = refused {
         return Err(error);
     }
     if enough {
+        if !batch.is_empty() {
+            hand_over(std::mem::take(&mut batch), read, &mut refused);
+            if let Some(error) = refused {
+                return Err(error);
+            }
+        }
         return Ok(());
     }
     if let Err(error) = result {
@@ -1414,10 +1467,17 @@ fn channel_rest(
         }
         return Err(refused.unwrap_or(error));
     }
+    let final_more = next_limit.and_then(|limit| {
+        (read >= limit).then(|| ListingMore {
+            read,
+            ..more.clone()
+        })
+    });
+    let total = final_more.is_none().then_some(read);
     on_batch(MoreItems {
         items: batch,
-        more: None,
-        total: Some(read),
+        more: final_more,
+        total,
     })
     .map(|_| ())
 }
@@ -1454,23 +1514,43 @@ fn channel_entry(mut entry: Value, title: &str) -> Option<ListedItem> {
 fn account_more(
     images: &GalleryTools,
     more: &ListingMore,
-    count: u32,
+    window: StepWindow,
     cancel: &CancelToken,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
 ) -> Result<MoreItems, PreviewError> {
     let cursor = more
         .cursor
         .as_deref()
         .map(|cursor| format!("cursor={cursor}"));
     let range = match &cursor {
-        Some(_) => format!("1-{count}"),
-        None => format!("{}-{}", more.read + 1, more.read + count),
+        Some(_) => format!("1-{}", window.count),
+        None => format!("{}-{}", more.read + 1, more.read + window.count),
     };
     // Its debug lines say where it stopped, for the next read to start there (`gallery::last_cursor`).
     let mut extra = vec!["--post-range", range.as_str(), "--verbose"];
     if let Some(cursor) = &cursor {
         extra.extend(["-o", cursor.as_str()]);
     }
-    let answer = gallery::run_logged(images, &more.link, &extra, MORE_TIMEOUT, cancel)?;
+    let page_size = paging_of(&more.link).page;
+    let mut tracker = GalleryTracker::with_offset(
+        shown_site(&more.link),
+        page_size,
+        window.target_items.unwrap_or(0),
+        window.start_page,
+        window.start_items,
+    );
+    let answer = gallery::run_watched(
+        images,
+        &more.link,
+        &extra,
+        MORE_TIMEOUT,
+        cancel,
+        &mut |line| {
+            if let Some(progress) = tracker.feed(line) {
+                on_progress(progress);
+            }
+        },
+    )?;
     let found = gallery::parse_posts(&answer.json, &more.link)?;
     let answered = count_of(found.answered);
     let total = if collection_title(&more.link).is_some() {
@@ -1488,7 +1568,7 @@ fn account_more(
     };
     name_items(&mut items, &more.title);
 
-    let reached_end = answered < count;
+    let reached_end = answered < window.count;
     let next = (!reached_end).then(|| ListingMore {
         read: more.read + answered,
         // A cursor that didn't move would read the same posts again: from `read` instead.
@@ -1507,18 +1587,19 @@ fn account_more(
 fn x_single_more(
     images: &GalleryTools,
     more: &ListingMore,
-    count: u32,
+    window: StepWindow,
     waits: bool,
     cancel: &CancelToken,
     on_pause: &(dyn Fn(Option<i64>) + Sync),
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
 ) -> Result<(MoreItems, bool), PreviewError> {
     let cursor = more
         .cursor
         .as_deref()
         .map(|cursor| format!("cursor={cursor}"));
     let range = match &cursor {
-        Some(_) => format!("1-{count}"),
-        None => format!("{}-{}", more.read + 1, more.read + count),
+        Some(_) => format!("1-{}", window.count),
+        None => format!("{}-{}", more.read + 1, more.read + window.count),
     };
     let mut extra = vec!["--post-range", range.as_str(), "--verbose"];
     if let Some(cursor) = &cursor {
@@ -1530,8 +1611,18 @@ fn x_single_more(
         extra.extend(gallery::STOP_AT_LIMIT);
         MORE_TIMEOUT
     };
+    let mut tracker = GalleryTracker::with_offset(
+        "X",
+        X_PAGING.page,
+        window.target_items.unwrap_or(0),
+        window.start_page,
+        window.start_items,
+    );
     let mut waiting = false;
     let answer = gallery::run_watched(images, &more.link, &extra, timeout, cancel, &mut |line| {
+        if let Some(progress) = tracker.feed(line) {
+            on_progress(progress);
+        }
         if let Some(time_of_day) = gallery::waits_until(line) {
             waiting = true;
             on_pause(Some(crate::local_time::next(time_of_day, x_media::WINDOW)));
@@ -1552,7 +1643,7 @@ fn x_single_more(
         newest_first(found.posts)
     };
     name_items(&mut items, &more.title);
-    let reached_end = !limited && answered < count;
+    let reached_end = !limited && answered < window.count;
     let next_cursor = gallery::last_cursor(&answer.log);
     let next = (!reached_end).then(|| {
         if limited && answered == 0 && next_cursor.is_none() {
@@ -1575,15 +1666,16 @@ fn x_single_more(
     ))
 }
 
-/// An X account's next posts, from one step of its lists' reader (`x_media::MediaReader::step`): at most `count` of
-/// each list read. `more` is where the listing stood before it.
+/// An X account's next posts, from one step of its lists' reader (`x_media::MediaReader::step_with_progress`): at most
+/// `count` of each list read. `more` is where the listing stood before it.
 fn x_more(
     reader: &mut x_media::MediaReader,
     more: &ListingMore,
     count: u32,
     on_pause: &(dyn Fn(Option<i64>) + Sync),
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
 ) -> Result<MoreItems, PreviewError> {
-    let step = reader.step(count, on_pause)?;
+    let step = reader.step_with_progress(count, on_pause, on_progress)?;
     let mut items = listed(step.posts);
     name_items(&mut items, &more.title);
     let next = step.next.map(|places| ListingMore {

@@ -785,6 +785,8 @@ pub(crate) fn run_watched(
 /// it, as a line of JSON (`--lazy-playlist --dump-json`), rather than all of them at the end: for a channel too long to
 /// wait for. An entry's line has the listing's own fields too, prefixed `playlist_`. `link` must come from
 /// `normalize_link`.
+/// Runs yt-dlp with `--lazy-playlist --dump-json`, handing each video line to `on_entry` and each stderr line to
+/// `on_log` as it arrives.
 pub(crate) fn run_entries(
     tools: &FetchTools,
     link: &str,
@@ -792,6 +794,7 @@ pub(crate) fn run_entries(
     timeout: Duration,
     cancel: &CancelToken,
     on_entry: &mut dyn FnMut(&str),
+    on_log: &mut dyn FnMut(&str),
 ) -> Result<(), PreviewError> {
     let Some(yt_dlp) = tools.yt_dlp else {
         return Err(PreviewError::Tool {
@@ -808,7 +811,10 @@ pub(crate) fn run_entries(
         Some(timeout),
         |line| match line {
             OutputLine::Stdout(text) => on_entry(&text),
-            OutputLine::Stderr(text) => stderr.push(text),
+            OutputLine::Stderr(text) => {
+                on_log(&text);
+                stderr.push(text);
+            }
         },
     )
     .map_err(|error| run_failed(error, yt_dlp, timeout))?;

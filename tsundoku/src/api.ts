@@ -572,11 +572,13 @@ export async function loadMoreOfListing(
   onItems: (batch: MoreItems) => void,
   onPause: (pause: ListingPause | null) => void = () => {},
   pendingId: number | null = null,
+  onProgress: (progress: ListingProgress) => void = () => {},
 ): Promise<void> {
-  if (!isTauri()) return standIns.loadMoreOfListing(more, read, onItems, onPause)
+  if (!isTauri()) return standIns.loadMoreOfListing(more, read, onItems, onPause, onProgress)
   const channel = new Channel<MoreEvent>()
   channel.onmessage = (event) => {
     if (event.kind === "items") onItems(event.batch)
+    else if (event.kind === "progress") onProgress(event.progress)
     else onPause(event.kind === "paused" ? { site: event.site, until: event.until } : null)
   }
   await invoke("load_more_of_listing", { more, read, pendingId, onEvent: channel })

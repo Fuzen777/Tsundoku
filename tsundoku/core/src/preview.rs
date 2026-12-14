@@ -74,6 +74,8 @@ pub struct VideoPreview {
 pub enum MoreEvent {
     /// The next items read, marked as a listing's are.
     Items { batch: Box<MoreItems> },
+    /// Live status while listing the next batch or waiting between pages.
+    Progress { progress: ListingProgress },
     /// The site lists no more for now (X's limit on an account's lists): the read waits until the site answers again,
     /// then goes on by itself. What was listed stays.
     Paused {
@@ -501,41 +503,44 @@ impl PreviewService {
                     more,
                     read,
                     &cancel,
-                    &mut |mut batch| {
-                        listing::mark_items(
-                            &mut batch.items,
-                            |site, id| history.last_download(site, id),
-                            |site, id| queue.contains(site, id),
-                        )
-                        .map_err(preview_failed)?;
-                        let more_to_come = batch.more.is_some();
-                        let new = batch
-                            .items
-                            .iter()
-                            .filter(|item| item.last_download.is_none() && !item.in_queue)
-                            .count();
-                        if let (Some(store), Some(id)) = (&self.pending_listings, pending_id) {
-                            // Not kept if it fails: the picker has the batch all the same.
-                            let _ = store.add_batch(id, &batch, now_seconds());
-                        }
-                        on_event(MoreEvent::Items {
-                            batch: Box::new(batch),
-                        });
-                        match queue.site_wait(link) {
-                            Some(_) if more_to_come => {
-                                Err(PreviewError::too_many_requests(String::new()))
+                    listing::MoreSink {
+                        on_batch: &mut |mut batch| {
+                            listing::mark_items(
+                                &mut batch.items,
+                                |site, id| history.last_download(site, id),
+                                |site, id| queue.contains(site, id),
+                            )
+                            .map_err(preview_failed)?;
+                            let more_to_come = batch.more.is_some();
+                            let new = batch
+                                .items
+                                .iter()
+                                .filter(|item| item.last_download.is_none() && !item.in_queue)
+                                .count();
+                            if let (Some(store), Some(id)) = (&self.pending_listings, pending_id) {
+                                // Not kept if it fails: the picker has the batch all the same.
+                                let _ = store.add_batch(id, &batch, now_seconds());
                             }
-                            _ => Ok(u32::try_from(new).unwrap_or(u32::MAX)),
-                        }
-                    },
-                    &|until| {
-                        on_event(match until {
-                            Some(until) => MoreEvent::Paused {
-                                site: site.clone(),
-                                until,
-                            },
-                            None => MoreEvent::Resumed,
-                        });
+                            on_event(MoreEvent::Items {
+                                batch: Box::new(batch),
+                            });
+                            match queue.site_wait(link) {
+                                Some(_) if more_to_come => {
+                                    Err(PreviewError::too_many_requests(String::new()))
+                                }
+                                _ => Ok(u32::try_from(new).unwrap_or(u32::MAX)),
+                            }
+                        },
+                        on_pause: &|until| {
+                            on_event(match until {
+                                Some(until) => MoreEvent::Paused {
+                                    site: site.clone(),
+                                    until,
+                                },
+                                None => MoreEvent::Resumed,
+                            });
+                        },
+                        on_progress: &|progress| on_event(MoreEvent::Progress { progress }),
                     },
                 )
                 .map_err(|error| with_sign_in_state(error, cookies, link))
