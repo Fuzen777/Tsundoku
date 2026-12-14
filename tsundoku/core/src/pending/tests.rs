@@ -3274,6 +3274,22 @@ fn manual_prefetch_saves_listing_persists_across_restart_and_refreshes() {
         })
     });
     assert_eq!(test.reader.listing_reads().len(), 2);
+
+    // Calling cancel_prefetch after pre-fetching already finished is a safe no-op that preserves saved_listing.
+    reopened.cancel_prefetch(&[id]);
+    let after_cancel = reopened
+        .list()
+        .into_iter()
+        .find(|pending| pending.id == id)
+        .unwrap();
+    assert!(after_cancel.prefetch_state.is_none());
+    assert_eq!(
+        after_cancel
+            .saved_listing
+            .as_ref()
+            .map(|summary| summary.item_count),
+        Some(3)
+    );
 }
 
 #[test]

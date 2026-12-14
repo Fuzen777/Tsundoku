@@ -1746,4 +1746,62 @@ mod tests {
         );
         previews.stop();
     }
+
+    #[test]
+    fn cancel_listing_and_requeue_only_affect_target_pending_id() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("preview-thumbnails");
+        let database = Arc::new(Database::open_in_memory().unwrap());
+        let maker = FakeMaker::new(b"\x89PNG\r\n\x1a\nfake-png".to_vec());
+        let paused = Arc::new(AtomicBool::new(true));
+        let paused_flag = Arc::clone(&paused);
+        let previews = PreviewThumbnails::new(
+            Arc::clone(&database),
+            folder.clone(),
+            Arc::clone(&maker) as Arc<dyn PreviewImageMaker>,
+        )
+        .with_pause_check(Arc::new(move || paused_flag.load(Ordering::SeqCst)));
+
+        let old_a = "https://cdn.example.com/old-a.png";
+        let new_a = "https://cdn.example.com/new-a.png";
+        let keep_b = "https://cdn.example.com/keep-b.png";
+        insert_pending_listing(
+            &database,
+            21,
+            None,
+            &[("a1", Some(old_a), &[], &[]), ("a2", Some(new_a), &[], &[])],
+        );
+        insert_pending_listing(&database, 22, None, &[("b1", Some(keep_b), &[], &[])]);
+
+        previews.start_immediately();
+        // Seed both batches while paused, then replace batch 21 and verify 22 stays queued.
+        previews.cache_listing_soon(21, &[old_a.to_owned()]);
+        previews.cache_listing_soon(22, &[keep_b.to_owned()]);
+        previews.cache_listing_soon(21, &[new_a.to_owned()]);
+        {
+            let scheduler = lock(&previews.scheduler);
+            assert_eq!(
+                scheduler.low.iter().cloned().collect::<Vec<_>>(),
+                vec![(22, keep_b.to_owned()), (21, new_a.to_owned())]
+            );
+        }
+
+        // Cancelling 21 drops 21's queued thumbnail while keeping 22 intact.
+        previews.cancel_listing(21);
+        paused.store(false, Ordering::SeqCst);
+        previews.wake();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if folder.join(format!("{}.png", key_for(keep_b))).is_file() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+        thread::sleep(Duration::from_millis(40));
+        assert!(folder.join(format!("{}.png", key_for(keep_b))).is_file());
+        assert!(!folder.join(format!("{}.png", key_for(old_a))).exists());
+        assert!(!folder.join(format!("{}.png", key_for(new_a))).exists());
+        previews.stop();
+    }
 }

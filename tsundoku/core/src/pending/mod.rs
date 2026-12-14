@@ -861,12 +861,23 @@ impl PendingLinks {
     /// jobs were queued.
     pub fn prefetch(&self, ids: &[i64], force_refresh: bool) -> usize {
         let mut queued = 0;
+        let mut cancel_thumbnails = Vec::new();
         {
             let mut state = lock(&self.state);
             for &id in ids {
                 if self.queue_prefetch_if_needed(&mut state, id, force_refresh, true) {
                     queued += 1;
+                    if force_refresh {
+                        cancel_thumbnails.push(id);
+                    }
                 }
+            }
+        }
+        if !cancel_thumbnails.is_empty()
+            && let Some(previews) = crate::preview_thumbnails::previews()
+        {
+            for id in cancel_thumbnails {
+                previews.cancel_listing(id);
             }
         }
         if queued > 0 {
@@ -882,12 +893,12 @@ impl PendingLinks {
             let mut state = lock(&self.state);
             self.drop_prefetch_for(&mut state, ids)
         };
-        if changed {
-            if let Some(previews) = crate::preview_thumbnails::previews() {
-                for &id in ids {
-                    previews.cancel_listing(id);
-                }
+        if let Some(previews) = crate::preview_thumbnails::previews() {
+            for &id in ids {
+                previews.cancel_listing(id);
             }
+        }
+        if changed {
             self.wake.notify_all();
             self.notify();
         }
@@ -1443,6 +1454,9 @@ impl PendingLinks {
             changed
         };
         if changed {
+            if let Some(previews) = crate::preview_thumbnails::previews() {
+                previews.cancel_listing(id);
+            }
             self.notify();
         }
         Ok(changed)

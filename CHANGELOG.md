@@ -2,6 +2,13 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.163 · 2026-12-14
+
+### Fixed
+
+- **Profile Picker Thumbnail Caching Cancellation (TSUN-074)**:
+  - Ensured opening a saved Pending picker (`cancel_prefetch`), starting a manual re-fetch (`prefetch(..., true)`), or changing a Pending link's cookie container immediately cancels any remaining queued low-priority listing thumbnail fetches for that Pending ID without waiting for the next save or needing an active listing job.
+
 ## 0.2.162 · 2026-12-14
 
 ### Changed
