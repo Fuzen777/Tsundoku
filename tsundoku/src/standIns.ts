@@ -39,6 +39,7 @@ import type { PackageEditSummary } from "./bindings/PackageEditSummary"
 import type { PackagesOverview } from "./bindings/PackagesOverview"
 import type { ListArrangements } from "./bindings/ListArrangements"
 import type { PickerLayouts } from "./bindings/PickerLayouts"
+import type { FoldedHeaders } from "./bindings/FoldedHeaders"
 import type { ListedItem } from "./bindings/ListedItem"
 import type { Listing } from "./bindings/Listing"
 import type { ListingKind } from "./bindings/ListingKind"
@@ -2018,6 +2019,13 @@ export const standIns = {
     history: { view: "list", size: 2, hideDownloaded: false },
     torrentFiles: { view: "gallery", size: 3, hideDownloaded: false },
   } satisfies PickerLayouts,
+  foldedHeaders: {
+    pending: [],
+    queue: [],
+    watched: [],
+    history: [],
+    torrents: [],
+  } satisfies FoldedHeaders,
   /** Words that start with http:// or https://, each once (the core also takes links without them), with those whose
    * path ends in .torrent apart, and words that start with magnet:?. */
   linksInText(text: string): FoundLinks {

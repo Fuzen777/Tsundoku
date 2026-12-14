@@ -7,6 +7,7 @@ import {
   getAppInfo,
   getAppearanceOptions,
   getFirstRunOptions,
+  getFoldedHeaders,
   getToolsNeedSetup,
   onAddingOptionsChanged,
   onBrowserSeen,
@@ -25,6 +26,7 @@ import { withSeen } from "./browserSeen"
 import { trackQueue } from "./queueEvents"
 import { limitPageMenu } from "./shortcuts"
 import { applyAccent, applyAppearance, applyTheme } from "./theme"
+import { hydrateFoldedGroups } from "./foldedGroups"
 import { trackToolProgress } from "./toolProgress"
 import { trackTooltips } from "./tooltips"
 import "./index.css"
@@ -46,12 +48,15 @@ if (windowKind === "toasts") {
   const queryClient = new QueryClient()
 
   // Read before the first render: the page's background and colors depend on the backdrop and theme picked in
-  // Settings → Appearance, and the first screen on whether the tools still need setting up.
-  const [appInfo, appearance, needsSetup] = await Promise.all([
+  // Settings → Appearance, the first screen on whether the tools still need setting up, and grouped views' folded
+  // headers so collapsed groups paint folded right away.
+  const [appInfo, appearance, needsSetup, foldedHeaders] = await Promise.all([
     getAppInfo(),
     getAppearanceOptions(),
     getToolsNeedSetup(),
+    getFoldedHeaders(),
   ])
+  hydrateFoldedGroups(foldedHeaders)
   queryClient.setQueryData(queryKeys.appInfo, appInfo)
   queryClient.setQueryData(queryKeys.appearanceOptions, appearance)
   queryClient.setQueryData(queryKeys.toolsNeedSetup, needsSetup)

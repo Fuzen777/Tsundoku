@@ -52,6 +52,7 @@ import type { LinkFileKind } from "./bindings/LinkFileKind"
 import type { LinkPreview } from "./bindings/LinkPreview"
 import type { ListArrangements } from "./bindings/ListArrangements"
 import type { PickerLayouts } from "./bindings/PickerLayouts"
+import type { FoldedHeaders } from "./bindings/FoldedHeaders"
 import type { ListingKind } from "./bindings/ListingKind"
 import type { ListingMore } from "./bindings/ListingMore"
 import type { ListingProgress } from "./bindings/ListingProgress"
@@ -2325,6 +2326,34 @@ export function getPickerLayouts(): Promise<PickerLayouts> {
 export function savePickerLayouts(layouts: PickerLayouts): Promise<PickerLayouts> {
   if (!isTauri()) return Promise.resolve(layouts)
   return invoke<PickerLayouts>("save_picker_layouts", { layouts })
+}
+
+let standInFoldedHeaders: FoldedHeaders = { ...standIns.foldedHeaders }
+
+function normalizedStandInHeaders(headers: FoldedHeaders): FoldedHeaders {
+  const clean = (keys: string[]) => [...new Set(keys.filter((key) => key.trim() !== ""))].sort()
+  return {
+    pending: clean(headers.pending),
+    queue: clean(headers.queue),
+    watched: clean(headers.watched),
+    history: clean(headers.history),
+    torrents: clean(headers.torrents),
+  }
+}
+
+/** Heading keys folded away across grouped list views, kept across launches. */
+export function getFoldedHeaders(): Promise<FoldedHeaders> {
+  if (!isTauri()) return Promise.resolve(standInFoldedHeaders)
+  return invoke<FoldedHeaders>("folded_headers")
+}
+
+/** Saves which group, subgroup, and bundle headings are folded away across grouped list views. */
+export function saveFoldedHeaders(headers: FoldedHeaders): Promise<FoldedHeaders> {
+  if (!isTauri()) {
+    standInFoldedHeaders = normalizedStandInHeaders(headers)
+    return Promise.resolve(standInFoldedHeaders)
+  }
+  return invoke<FoldedHeaders>("save_folded_headers", { headers })
 }
 
 /** A newer release of Tsundoku, found on GitHub. */

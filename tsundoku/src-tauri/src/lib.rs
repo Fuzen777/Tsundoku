@@ -703,6 +703,8 @@ pub fn run() {
             downloads::save_list_arrangements,
             downloads::picker_layouts,
             downloads::save_picker_layouts,
+            downloads::folded_headers,
+            downloads::save_folded_headers,
             pending::pending_links,
             watched::watched_sources,
             watched::add_watched_source,

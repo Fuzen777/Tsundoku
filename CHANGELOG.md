@@ -2,6 +2,14 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.166 · 2026-12-14
+
+### Added
+
+- **Persist Collapsed/Expanded Group Headers Across Launches (TSUN-079)**:
+  - Persisted folded header keys (`FoldedHeaders` in `settings.json`) across all five grouped views (**Pending**, **Downloads**, **Feeds**, **Torrents**, and **History**) covering top-level group headers, nested subgroup headers, and package/source bundle headers, hydrating at startup before the first paint without resetting collapsed keys when a group temporarily becomes empty.
+  - Updated **Feeds** so disabled-site groups (`disabled-site:*`) auto-fold once only when newly disabled rather than overriding manually expanded groups on every launch.
+
 ## 0.2.165 · 2026-12-14
 
 ### Changed

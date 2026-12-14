@@ -44,6 +44,9 @@ pub struct Settings {
     /// A view from a newer version, which this one can't read, only resets the pickers' layouts.
     #[serde(deserialize_with = "default_if_unreadable")]
     pub pickers: PickerLayouts,
+    /// Which group, subgroup, and bundle headings are folded away in each view, kept across launches.
+    #[serde(deserialize_with = "default_if_unreadable")]
+    pub folded_headers: FoldedHeaders,
     pub adding: AddingSettings,
     pub background: BackgroundSettings,
     pub appearance: AppearanceSettings,
@@ -1765,6 +1768,36 @@ impl Default for PickerLayouts {
     }
 }
 
+/// Heading keys folded away in each grouped list view (`foldedGroups.ts`), kept across launches.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct FoldedHeaders {
+    pub pending: Vec<String>,
+    pub queue: Vec<String>,
+    pub watched: Vec<String>,
+    pub history: Vec<String>,
+    pub torrents: Vec<String>,
+}
+
+impl FoldedHeaders {
+    /// Returns a copy with each view's header keys trimmed, blank entries removed, sorted, and deduplicated.
+    pub fn normalized(mut self) -> Self {
+        for keys in [
+            &mut self.pending,
+            &mut self.queue,
+            &mut self.watched,
+            &mut self.history,
+            &mut self.torrents,
+        ] {
+            keys.retain(|key| !key.trim().is_empty());
+            keys.sort();
+            keys.dedup();
+        }
+        self
+    }
+}
+
 /// One picker's view, and how big its pictures are in Masonry and Gallery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
@@ -2395,6 +2428,46 @@ mod tests {
             .update(|settings| settings.pickers = layouts)
             .unwrap();
         assert_eq!(store_in(&folder).get().pickers, layouts);
+    }
+
+    #[test]
+    fn folded_headers_persist_normalize_and_fall_back_if_unreadable() {
+        let folder = tempfile::tempdir().unwrap();
+        let headers = FoldedHeaders {
+            pending: vec![
+                "/failed".to_owned(),
+                "/needsAccount".to_owned(),
+                "".to_owned(),
+                "/failed".to_owned(),
+                "/ready/bundle:pkg:1".to_owned(),
+            ],
+            queue: vec!["/downloading/youtube.com".to_owned()],
+            watched: vec!["/disabled-site:youtube.com".to_owned()],
+            history: vec!["/2026-12".to_owned()],
+            torrents: vec!["/seeding".to_owned()],
+        }
+        .normalized();
+        assert_eq!(
+            headers.pending,
+            vec!["/failed", "/needsAccount", "/ready/bundle:pkg:1"]
+        );
+
+        store_in(&folder)
+            .update(|settings| settings.folded_headers = headers.clone())
+            .unwrap();
+        assert_eq!(store_in(&folder).get().folded_headers, headers);
+
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{
+                "foldedHeaders": { "pending": 42 },
+                "adding": { "watchClipboard": true }
+            }"#,
+        )
+        .unwrap();
+        let recovered = store_in(&folder).get();
+        assert_eq!(recovered.folded_headers, FoldedHeaders::default());
+        assert!(recovered.adding.watch_clipboard);
     }
 
     #[test]

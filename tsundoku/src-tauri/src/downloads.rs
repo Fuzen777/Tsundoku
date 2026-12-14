@@ -22,7 +22,9 @@ use tsundoku_core::rules::{
     RulePreset, RulePresetQuery, RuleSubject, SkipRules, TakeBrowserAction, TakeBrowserRule,
     UnpackingRule,
 };
-use tsundoku_core::settings::{DownloadSettings, ListArrangements, PickerLayouts, SettingsStore};
+use tsundoku_core::settings::{
+    DownloadSettings, FoldedHeaders, ListArrangements, PickerLayouts, SettingsStore,
+};
 
 use crate::queue_status::QueueStatus;
 use crate::shell;
@@ -597,6 +599,26 @@ pub fn save_picker_layouts(
             detail: error.to_string(),
         })?;
     Ok(layouts)
+}
+
+/// Heading keys folded away across grouped list views, persisted across launches.
+#[tauri::command]
+pub fn folded_headers(settings: State<'_, Arc<SettingsStore>>) -> FoldedHeaders {
+    settings.get().folded_headers
+}
+
+#[tauri::command]
+pub fn save_folded_headers(
+    settings: State<'_, Arc<SettingsStore>>,
+    headers: FoldedHeaders,
+) -> Result<FoldedHeaders, DownloadError> {
+    let normalized = headers.normalized();
+    settings
+        .update(|settings| settings.folded_headers = normalized.clone())
+        .map_err(|error| DownloadError::Storage {
+            detail: error.to_string(),
+        })?;
+    Ok(normalized)
 }
 
 /// The end of a download's log, for the Queue's log viewer.

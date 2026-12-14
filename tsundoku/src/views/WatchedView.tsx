@@ -140,8 +140,6 @@ const GROUP_OPTIONS = (["none", "site"] as const satisfies readonly WatchedGroup
 }))
 
 const EMPTY_SEEN: ReadonlySet<string> = new Set()
-/** Tracks `disabled-site:*` group keys already auto-collapsed once in this session. */
-const autoFoldedDisabledSites = new Set<string>()
 
 /**
  * The watched channels, playlists and accounts: a card each, as many side by side as the width fits, grouped by site and
@@ -168,20 +166,6 @@ export function WatchedView() {
   const waiting = allNewItems(sources, disabledSites).length
   const showingAll = arrangement.show === "allNew"
   const scheduleStatus = useWatchedScheduleStatus(watchedOptions?.schedule, enabledShown, paused.watched)
-
-  const disabledSiteKeys = groups
-    .filter((group) => group.key.startsWith("disabled-site:"))
-    .map((group) => group.key)
-    .join("\0")
-  useEffect(() => {
-    if (!disabledSiteKeys) return
-    for (const key of disabledSiteKeys.split("\0")) {
-      if (key && !autoFoldedDisabledSites.has(key)) {
-        autoFoldedDisabledSites.add(key)
-        setFolded(key, true)
-      }
-    }
-  }, [disabledSiteKeys, setFolded])
 
   useEffect(() => {
     setViewingWatchedSources(!showingAll)
@@ -212,9 +196,7 @@ export function WatchedView() {
   const toggleSite = (siteName: string, disabled: boolean) => {
     setError(null)
     if (disabled) {
-      const groupKey = `disabled-site:${siteKey(siteName)}`
-      autoFoldedDisabledSites.add(groupKey)
-      setFolded(groupKey, true)
+      setFolded(`disabled-site:${siteKey(siteName)}`, true)
     }
     setSiteDisabled(siteName, disabled).catch((caught: unknown) => setError(describeWatchedError(caught)))
   }
