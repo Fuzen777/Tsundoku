@@ -11,7 +11,7 @@ import type { LibtorrentNotice } from "./bindings/LibtorrentNotice"
 import type { BrowserStatus } from "./bindings/BrowserStatus"
 import type { BrowserContainer } from "./bindings/BrowserContainer"
 import type { ListingProgress } from "./bindings/ListingProgress"
-import { DEFAULT_CONTAINER_STORE_ID } from "./containers"
+import { DEFAULT_CONTAINER_STORE_ID, normalizeContainerId } from "./containers"
 import type { SeenDownload } from "./bindings/SeenDownload"
 import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
 import type { Destination } from "./bindings/Destination"
@@ -76,6 +76,9 @@ import type { PreviewSource } from "./bindings/PreviewSource"
 import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UnpackingRule } from "./bindings/UnpackingRule"
 import type { VideoInfo } from "./bindings/VideoInfo"
+import type { AddedWatchedSource } from "./bindings/AddedWatchedSource"
+import type { ItemKey } from "./bindings/ItemKey"
+import type { NewWatchedSource } from "./bindings/NewWatchedSource"
 import type { WatchedFolderPreview } from "./bindings/WatchedFolderPreview"
 import type { WatchedFolderPreviewRequest } from "./bindings/WatchedFolderPreviewRequest"
 import type { WatchedItem } from "./bindings/WatchedItem"
@@ -83,7 +86,7 @@ import type { WatchedSource } from "./bindings/WatchedSource"
 import type { WatchedSettings } from "./bindings/WatchedSettings"
 import type { VideoPreview } from "./bindings/VideoPreview"
 import { fillPlaceholders } from "./placeholders"
-import { orderedSampleVideos } from "./watchedSources"
+import { findWatchedSource, orderedSampleVideos } from "./watchedSources"
 
 const previewStandIn: VideoPreview = {
   video: {
@@ -1116,6 +1119,99 @@ export const standIns = {
   setWatchedSourceDisabled(id: number, disabled: boolean) {
     if (disabled) standInDisabledSources.add(id)
     else standInDisabledSources.delete(id)
+    notifyStandInWatched()
+  },
+  addWatchedSource(source: NewWatchedSource): AddedWatchedSource {
+    const cookieContainer = normalizeContainerId(source.cookieContainer)
+    if (findWatchedSource(watchedStandIns(), source.url, cookieContainer)) {
+      throw { kind: "alreadyWatched" }
+    }
+    const existingQueued = new Set(standIns.queueItems.map((item) => `${item.video.site}\0${item.video.videoId}`))
+    const keyOfVideo = (video: VideoInfo) => `${video.site}\0${video.videoId}`
+    const picked =
+      source.first.kind === "picked"
+        ? new Set(source.first.items.map((item) => `${item.site}\0${item.videoId}`))
+        : new Set<string>()
+    const seen = new Set<string>()
+    const queuedVideos: VideoInfo[] = []
+    for (const listed of source.items) {
+      const uniqueKey = keyOfVideo(listed.video)
+      if (seen.has(uniqueKey)) continue
+      seen.add(uniqueKey)
+      const isQueued = existingQueued.has(uniqueKey)
+      const isLocked = listed.video.fanbox?.locked === true
+      let shouldQueue = false
+      switch (source.first.kind) {
+        case "fromNow":
+          shouldQueue = false
+          break
+        case "latest":
+          shouldQueue = seen.size <= source.first.count && !isQueued && !isLocked
+          break
+        case "picked":
+          shouldQueue = picked.has(uniqueKey) && !isQueued
+          break
+        case "all":
+          shouldQueue = !isQueued && !isLocked
+          break
+      }
+      if (shouldQueue) queuedVideos.push(listed.video)
+    }
+    const customName = source.customName?.trim() || null
+    const folder = source.folder?.trim() || null
+    const presetId = source.presetId?.trim() || null
+    const now = Math.floor(Date.now() / 1000)
+    const id = nextStandInWatchedId++
+    const created: WatchedSource = {
+      id,
+      url: source.url,
+      kind: source.kind,
+      name: source.name,
+      customName,
+      siteName: source.siteName,
+      thumbnailUrl: source.thumbnailUrl,
+      picture: null,
+      folder,
+      presetId,
+      newItemsStart: null,
+      unpack: null,
+      addedAt: now,
+      lastCheckedAt: now,
+      lastError: null,
+      checking: false,
+      downloadedCount: 0,
+      latestPost: null,
+      newItems: [],
+      lockedItems: [],
+      skippedItems: [],
+      disabled: false,
+      cookieContainer,
+    }
+    standInAddedWatched.push(created)
+    if (queuedVideos.length > 0) {
+      const queueSource: QueueSource = {
+        url: created.url,
+        kind: created.kind,
+        name: created.customName ?? created.name,
+        siteName: created.siteName,
+        thumbnailUrl: created.thumbnailUrl,
+        cookieContainer: created.cookieContainer,
+      }
+      standInPackageActions.addManyToQueue(
+        queuedVideos.map((video) => {
+          const takesPreset = !video.post && !video.files
+          const resolvedPresetId = takesPreset ? (presetId ?? standIns.presetsOverview.defaultId) : null
+          return { video, presetId: resolvedPresetId, overwrite: false, folder: null }
+        }),
+        queueSource,
+        null,
+      )
+    }
+    notifyStandInWatched()
+    return {
+      id,
+      queued: queuedVideos.map((video): ItemKey => ({ site: video.site, videoId: video.videoId })),
+    }
   },
   setWatchedSiteDisabled(siteName: string, disabled: boolean): WatchedSettings {
     const key = siteName.trim().toLowerCase()
@@ -1426,7 +1522,7 @@ export const standIns = {
   watchedSources: watchedStandIns,
   /** Resolves a Save In folder preview for a stand-in watched source or listing item. */
   watchedFolderPreview(request: WatchedFolderPreviewRequest): WatchedFolderPreview | null {
-    let video: VideoInfo | null = null
+    let video: VideoInfo
     let sampleIndex = 0
     let sampleCount: number
     if (request.sourceId !== null) {
@@ -1449,29 +1545,7 @@ export const standIns = {
       presetStandIns[0]?.name ??
       "Best Video"
     const destination: Destination = template
-      ? (() => {
-          const filled = fillPlaceholders(template, {
-            site: video.siteName,
-            uploader: video.uploader ?? "Unknown",
-            account: video.account ?? video.uploader ?? "Unknown",
-            playlist: video.playlist ?? "No Playlist",
-            title: video.title || "Untitled",
-            id: video.videoId || "Unknown",
-            kind: video.post ? "Images" : "Videos",
-            source: video.post ? "Posts" : "Video Sites",
-            preset: video.post ? "Posts" : presetName,
-            year: video.uploadDate?.slice(0, 4) ?? "Unknown",
-            month: video.uploadDate?.slice(5, 7) ?? "Unknown",
-            date: video.uploadDate ?? "Unknown",
-            added: "2026-12-14",
-            tags: "No Tags",
-            pages: video.post ? String(video.postFiles?.length ?? 1) : "Unknown",
-          })
-          const folder = /^([a-z]:[\\/]|[\\/]{2})/i.test(filled)
-            ? filled
-            : `${standIns.defaultDownloadFolder}\\${filled}`
-          return { folder, source: { kind: "chosen" } }
-        })()
+      ? { folder: resolveStandInFolderTemplate(template, video, presetName), source: { kind: "chosen" } }
       : standIns.destination(video)
     return {
       destination,
@@ -2447,6 +2521,29 @@ function isOnX(link: string): boolean {
 /** Watched sources on three sites: a channel with new and skipped videos, a quiet channel, a playlist being checked,
  * an Instagram account whose last check failed and an X account with new posts, one of them found by the account too. */
 const standInDisabledSources = new Set<number>()
+const standInAddedWatched: WatchedSource[] = []
+let nextStandInWatchedId = 100
+
+function resolveStandInFolderTemplate(template: string, video: VideoInfo, presetName: string): string {
+  const filled = fillPlaceholders(template, {
+    site: video.siteName,
+    uploader: video.uploader ?? "Unknown",
+    account: video.account ?? video.uploader ?? "Unknown",
+    playlist: video.playlist ?? "No Playlist",
+    title: video.title || "Untitled",
+    id: video.videoId || "Unknown",
+    kind: video.post ? "Images" : "Videos",
+    source: video.post ? "Posts" : "Video Sites",
+    preset: video.post ? "Posts" : presetName,
+    year: video.uploadDate?.slice(0, 4) ?? "Unknown",
+    month: video.uploadDate?.slice(5, 7) ?? "Unknown",
+    date: video.uploadDate ?? "Unknown",
+    added: "2026-12-14",
+    tags: "No Tags",
+    pages: video.post ? String(video.postFiles?.length ?? 1) : "Unknown",
+  })
+  return /^([a-z]:[\\/]|[\\/]{2})/i.test(filled) ? filled : `${standIns.defaultDownloadFolder}\\${filled}`
+}
 
 function watchedStandIns(): WatchedSource[] {
   const toItem = (item: ListedItem, index: number): WatchedItem => ({
@@ -2666,7 +2763,9 @@ function watchedStandIns(): WatchedSource[] {
       cookieContainer: null,
     },
   ]
-  return sources.map((source) => (standInDisabledSources.has(source.id) ? { ...source, disabled: true } : source))
+  return [...sources, ...standInAddedWatched].map((source) =>
+    standInDisabledSources.has(source.id) ? { ...source, disabled: true } : source,
+  )
 }
 
 /** The stand-in's Load More or Load All in progress, which `cancelLoadingMore` stops. */
@@ -2779,6 +2878,7 @@ function standInPicture(index: number): string {
 const standInPendingListeners = new Set<(links: PendingLink[]) => void>()
 const standInQueueListeners = new Set<(items: QueueItem[]) => void>()
 const standInPackageListeners = new Set<(overview: PackagesOverview) => void>()
+const standInWatchedListeners = new Set<(sources: WatchedSource[], scheduled: boolean) => void>()
 
 let nextStandInPackageId = 100
 let nextStandInQueueId = 200
@@ -2845,6 +2945,11 @@ function notifyStandInPending() {
   for (const listener of standInPendingListeners) listener(snapshot)
 }
 
+function notifyStandInWatched() {
+  const snapshot = watchedStandIns()
+  for (const listener of standInWatchedListeners) listener(snapshot, false)
+}
+
 export function subscribeStandInPending(handler: (links: PendingLink[]) => void): () => void {
   standInPendingListeners.add(handler)
   return () => standInPendingListeners.delete(handler)
@@ -2858,6 +2963,11 @@ export function subscribeStandInQueue(handler: (items: QueueItem[]) => void): ()
 export function subscribeStandInPackages(handler: (overview: PackagesOverview) => void): () => void {
   standInPackageListeners.add(handler)
   return () => standInPackageListeners.delete(handler)
+}
+
+export function subscribeStandInWatched(handler: (sources: WatchedSource[], scheduled: boolean) => void): () => void {
+  standInWatchedListeners.add(handler)
+  return () => standInWatchedListeners.delete(handler)
 }
 
 export const standInPackageActions = {
@@ -3041,9 +3151,16 @@ export const standInPackageActions = {
   },
   addManyToQueue(picks: { video: VideoInfo; presetId: string | null; overwrite: boolean; folder?: string | null }[], source: QueueSource | null, packageId: number | null): number {
     const pkg = packageId === null ? null : standInPackagesList.find((candidate) => candidate.id === packageId) ?? null
+    const watched = source ? findWatchedSource(watchedStandIns(), source.url, source.cookieContainer) : null
     for (const pick of picks) {
-      const preset = pick.presetId ? (presetStandIns.find((c) => c.id === pick.presetId) ?? presetStandIns[0]) : null
-      const resolvedFolder = pick.folder ?? pkg?.folder ?? standIns.destination(pick.video).folder
+      const takesPreset = !pick.video.post && !pick.video.files
+      const effectivePresetId = takesPreset ? (pick.presetId ?? watched?.presetId ?? null) : pick.presetId
+      const preset = effectivePresetId ? (presetStandIns.find((c) => c.id === effectivePresetId) ?? presetStandIns[0]) : null
+      const watchedFolder =
+        !pick.folder && !pkg && watched?.folder
+          ? resolveStandInFolderTemplate(watched.folder, pick.video, preset?.name ?? "Best Video")
+          : null
+      const resolvedFolder = pick.folder ?? watchedFolder ?? pkg?.folder ?? standIns.destination(pick.video).folder
       standIns.queueItems = [
         ...standIns.queueItems,
         queueStandIn(nextStandInQueueId++, "waiting", pick.video.title, {
@@ -3051,9 +3168,14 @@ export const standInPackageActions = {
           preset,
           source,
           folder: resolvedFolder,
-          folderChosen: Boolean(pick.folder),
-          folderFrom: pick.folder ? null : pkg ? { kind: "package", id: pkg.id, name: pkg.name } : { kind: "downloadFolder" },
-          packageId: pick.folder ? null : pkg ? pkg.id : null,
+          folderChosen: Boolean(pick.folder || watchedFolder),
+          folderFrom:
+            pick.folder || watchedFolder
+              ? null
+              : pkg
+                ? { kind: "package", id: pkg.id, name: pkg.name }
+                : { kind: "downloadFolder" },
+          packageId: pick.folder || watchedFolder ? null : pkg ? pkg.id : null,
           cookieContainer: source?.cookieContainer ?? null,
         }),
       ]

@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest"
 import type { WatchedItem } from "./bindings/WatchedItem"
 import type { WatchedSource } from "./bindings/WatchedSource"
+import { normalizeContainerId } from "./containers"
 import {
   allLockedItems,
   allNewItems,
   arrangeSources,
   checkFoundItems,
   DEFAULT_WATCHED_ARRANGEMENT,
+  findWatchedSource,
   formatSampleItem,
   formatWatchedPreviewTooltip,
   isExpanded,
@@ -406,5 +408,29 @@ describe("Save In preview sample helpers", () => {
       "D:\\Downloads\\X Likes\\alice\nFrom Alice Display (@alice) — Post",
     )
     expect(formatWatchedPreviewTooltip("D:\\Downloads\\X Likes", "", null, null)).toBe("D:\\Downloads\\X Likes")
+  })
+})
+
+describe("watched source URL + container matching", () => {
+  it("normalizes container IDs equivalently to the core", () => {
+    expect(normalizeContainerId(null)).toBeNull()
+    expect(normalizeContainerId(undefined)).toBeNull()
+    expect(normalizeContainerId("   ")).toBeNull()
+    expect(normalizeContainerId("firefox-default")).toBe("firefox-default")
+    expect(normalizeContainerId(" firefox-container-02 ")).toBe("firefox-container-2")
+    expect(normalizeContainerId("firefox-container-0")).toBeNull()
+    expect(normalizeContainerId("invalid")).toBeNull()
+  })
+
+  it("matches by exact URL and normalized cookie container, keeping distinct containers isolated", () => {
+    const sharedUrl = "https://x.com/i/history/likes"
+    const defaultSource = source(1, { url: sharedUrl, cookieContainer: null })
+    const workSource = source(2, { url: sharedUrl, cookieContainer: "firefox-container-2" })
+    const sources = [defaultSource, workSource]
+
+    expect(findWatchedSource(sources, sharedUrl, null)?.id).toBe(1)
+    expect(findWatchedSource(sources, sharedUrl, "firefox-container-02")?.id).toBe(2)
+    expect(findWatchedSource(sources, sharedUrl, "firefox-container-9")).toBeNull()
+    expect(findWatchedSource(sources, sharedUrl, "firefox-default")).toBeNull()
   })
 })

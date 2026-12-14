@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from "react"
 import { addWatchedSource, confirmWithUser } from "../api"
 import type { FirstItems } from "../bindings/FirstItems"
+import type { ItemKey } from "../bindings/ItemKey"
 import type { ListedItem } from "../bindings/ListedItem"
 import type { Listing } from "../bindings/Listing"
+import { normalizeContainerId } from "../containers"
 import { describeWatchedError, type ErrorDescription } from "../errors"
 import { isKnown, isLocked, nounOf, takesPreset } from "../listingPicker"
 import { useAppActions } from "../navigation"
@@ -22,6 +24,15 @@ const LATEST_TO_START = 50
 
 type FirstChoice = FirstItems["kind"]
 
+export interface WatchedResult {
+  id: number
+  url: string
+  cookieContainer: string | null
+  folder: string | null
+  presetId: string | null
+  queued: readonly ItemKey[]
+}
+
 interface WatchFormProps {
   /** The listing, with every item the picker lists. */
   listing: Listing
@@ -31,6 +42,8 @@ interface WatchFormProps {
   onCancel: () => void
   /** It's watched now: the card closes, and the Watched view opens. */
   onWatched: () => void
+  /** Watched while keeping the picker open: returns the newly created source details and queued item keys. */
+  onWatchedKeepPicking: (result: WatchedResult) => void
 }
 
 /**
@@ -38,7 +51,14 @@ interface WatchFormProps {
  * everything listed, asked each time), Save In, which beats every rule, and Videos Start As for a channel or a
  * playlist, which both apply to what's downloaded now as to what's picked later.
  */
-export function WatchForm({ listing, selected, cookieContainer = null, onCancel, onWatched }: WatchFormProps) {
+export function WatchForm({
+  listing,
+  selected,
+  cookieContainer = null,
+  onCancel,
+  onWatched,
+  onWatchedKeepPicking,
+}: WatchFormProps) {
   const { navigate } = useAppActions()
   const { data: presets } = usePresets()
   const { data: containers = [] } = useBrowserContainers()
@@ -49,7 +69,8 @@ export function WatchForm({ listing, selected, cookieContainer = null, onCancel,
   const [folder, setFolder] = useState("")
   const [presetId, setPresetId] = useState("")
   const [selectedContainer, setSelectedContainer] = useState<string | null>(cookieContainer)
-  const [saving, setSaving] = useState(false)
+  const [saving, setSaving] = useState<"watch" | "keep" | null>(null)
+  const isSaving = saving !== null
   const [error, setError] = useState<ErrorDescription | null>(null)
   const kind = nounOf(listing)
   const noun = text.firstNouns[kind]
@@ -96,13 +117,15 @@ export function WatchForm({ listing, selected, cookieContainer = null, onCancel,
     }
   }
 
-  async function watch() {
+  async function watch(keepPicking: boolean) {
     const downloaded = await firstItems()
     if (!downloaded) return
-    setSaving(true)
+    const trimmedFolder = folder.trim() || null
+    const chosenPreset = presetId || null
+    setSaving(keepPicking ? "keep" : "watch")
     setError(null)
     try {
-      await addWatchedSource({
+      const added = await addWatchedSource({
         url: listing.url,
         kind: listing.kind,
         name: listing.title,
@@ -114,15 +137,26 @@ export function WatchForm({ listing, selected, cookieContainer = null, onCancel,
           approximateDate,
         })),
         first: downloaded,
-        folder: folder.trim() || null,
-        presetId: presetId || null,
+        folder: trimmedFolder,
+        presetId: chosenPreset,
         cookieContainer: selectedContainer,
       })
-      onWatched()
-      navigate("watched")
+      if (keepPicking) {
+        onWatchedKeepPicking({
+          id: added.id,
+          url: listing.url,
+          cookieContainer: normalizeContainerId(selectedContainer),
+          folder: trimmedFolder,
+          presetId: chosenPreset,
+          queued: added.queued,
+        })
+      } else {
+        onWatched()
+        navigate("watched")
+      }
     } catch (caught) {
       setError(describeWatchedError(caught))
-      setSaving(false)
+      setSaving(null)
     }
   }
 
@@ -133,7 +167,7 @@ export function WatchForm({ listing, selected, cookieContainer = null, onCancel,
         name="watch-first-items"
         className="size-4 accent-accent"
         checked={first === value}
-        disabled={saving || disabled}
+        disabled={isSaving || disabled}
         onChange={() => setFirst(value)}
       />
       {label}
@@ -155,7 +189,7 @@ export function WatchForm({ listing, selected, cookieContainer = null, onCancel,
               inputMode="numeric"
               className="w-16 text-right tabular-nums"
               value={latest}
-              disabled={saving}
+              disabled={isSaving}
               onFocus={() => setFirst("latest")}
               onChange={(event) => setLatest(event.target.value)}
             />
@@ -176,7 +210,7 @@ export function WatchForm({ listing, selected, cookieContainer = null, onCancel,
           id="watch-name"
           placeholder={listing.title}
           value={customName}
-          disabled={saving}
+          disabled={isSaving}
           onChange={(event) => setCustomName(event.target.value)}
         />
       </Field>
@@ -186,8 +220,8 @@ export function WatchForm({ listing, selected, cookieContainer = null, onCancel,
         sourceId={null}
         sampleVideos={orderedSampleVideos(listing.items)}
         value={folder}
-        presetId={takesPresets ? presetId || null : null}
-        disabled={saving}
+        presetId={takesPresets ? chosenPresetOrNull(presetId) : null}
+        disabled={isSaving}
         onChange={setFolder}
       />
       {takesPresets && (
@@ -195,7 +229,7 @@ export function WatchForm({ listing, selected, cookieContainer = null, onCancel,
           <SelectInput
             id="watch-preset"
             value={presetId}
-            disabled={saving || !presets}
+            disabled={isSaving || !presets}
             onChange={(event) => setPresetId(event.target.value)}
           >
             <option value="">{text.rulesPreset}</option>
@@ -213,20 +247,37 @@ export function WatchForm({ listing, selected, cookieContainer = null, onCancel,
             id="watch-container"
             value={selectedContainer}
             containers={containers}
-            disabled={saving}
+            disabled={isSaving}
             onChange={setSelectedContainer}
           />
         </Field>
       )}
       {error && <StatusMessage tone="danger" {...error} />}
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" disabled={saving} onClick={onCancel}>
+        <Button variant="ghost" disabled={isSaving} onClick={onCancel}>
           {text.cancel}
         </Button>
-        <Button variant="primary" loading={saving} disabled={nothingToDownload} onClick={() => void watch()}>
+        <Button
+          variant="secondary"
+          loading={saving === "keep"}
+          disabled={nothingToDownload || saving === "watch"}
+          onClick={() => void watch(true)}
+        >
+          {text.watchAndKeepPicking}
+        </Button>
+        <Button
+          variant="primary"
+          loading={saving === "watch"}
+          disabled={nothingToDownload || saving === "keep"}
+          onClick={() => void watch(false)}
+        >
           {text.watch}
         </Button>
       </div>
     </div>
   )
+}
+
+function chosenPresetOrNull(value: string): string | null {
+  return value || null
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   ExternalLink,
@@ -38,6 +39,7 @@ import type { ListingProgress } from "../bindings/ListingProgress"
 import type { MoreRead } from "../bindings/MoreRead"
 import type { PickerLayout } from "../bindings/PickerLayout"
 import type { SavedTicks } from "../bindings/SavedTicks"
+import type { WatchedSource } from "../bindings/WatchedSource"
 import { describeDownloadError, describePreviewError, isCancelled, type ErrorDescription } from "../errors"
 import {
   formatClockTime,
@@ -66,6 +68,7 @@ import {
   nounOf,
   pickerItems,
   picksFor,
+  resolvePickerPreset,
   restEstimate,
   selectedItems,
   selectEvery,
@@ -87,10 +90,20 @@ import {
 } from "../listingPicker"
 import { tabSelectAllState } from "../pickerTabs"
 import { useCopyLink } from "../copyLink"
+import { normalizeContainerId } from "../containers"
 import { packageChoiceItems, packageMap } from "../packages"
-import { usePackages, usePickerLayout, usePresets, useRulePresets, useBrowserContainers } from "../queries"
+import {
+  usePackages,
+  usePickerLayout,
+  usePresets,
+  useRulePresets,
+  useBrowserContainers,
+  useWatchedSources,
+} from "../queries"
 import { scrollWithin } from "../scrollWithin"
 import { strings } from "../strings"
+import { useOfferToast } from "../undo"
+import { findWatchedSource } from "../watchedSources"
 import { useContextMenu } from "../useContextMenu"
 import { useTypeFilter } from "../useTypeFilter"
 import { cannotTick } from "../listingPicker"
@@ -112,12 +125,14 @@ import { SiteIcon } from "./SiteIcon"
 import { StatusMessage } from "./StatusMessage"
 import { classes } from "./styles"
 import { Thumbnail } from "./Thumbnail"
-import { WatchForm } from "./WatchForm"
+import { WatchForm, type WatchedResult } from "./WatchForm"
 import { keepListing, keepPicker, keptPicker } from "../keptPickers"
 import { sitePictureUrl } from "../api"
 import { previewImageSource, useImageSource } from "../previewThumbnails"
 import { assignRef, useVirtualRows } from "../virtualRows"
 import { DEFAULT_OVERSCAN } from "../virtualGroups"
+
+const EMPTY_WATCHED: readonly WatchedSource[] = []
 
 interface ListingPickerProps {
   listing: Listing
@@ -144,6 +159,8 @@ interface ListingPickerProps {
   /** It's watched now: the card closes, and the Watched view opens. */
   onWatched: () => void
   onChangeContainer?: (next: string | null) => void
+  /** Tells App when this picker covers the whole window so toasts stay visible above the portal. */
+  onFullPageChange?: (open: boolean) => void
 }
 
 /** The picker's two tabs: what will download, and what won't. */
@@ -185,8 +202,13 @@ export function ListingPicker({
   onSkipped,
   onWatched,
   onChangeContainer,
+  onFullPageChange,
 }: ListingPickerProps) {
+  const { navigate } = useAppActions()
+  const offerToast = useOfferToast()
   const { data: containers = [] } = useBrowserContainers()
+  const { data: watchedSourcesData } = useWatchedSources()
+  const watchedSources = watchedSourcesData ?? EMPTY_WATCHED
   const [shownListing, setShownListing] = useState(listing)
   const activeContainer = cookieContainer ?? shownListing.more?.cookieContainer ?? null
   // What's skipped, as the core keeps it, and by the picker's keys (also for loads, which a ref reads as it is then).
@@ -224,11 +246,30 @@ export function ListingPicker({
   const isAdding = adding !== null
   const [error, setError] = useState<ErrorDescription | null>(null)
   const [watching, setWatching] = useState(false)
+  const [optimisticWatched, setOptimisticWatched] = useState<{
+    result: WatchedResult
+    whileSources: readonly WatchedSource[]
+  } | null>(null)
   const [tab, setTab] = useState<PickerTab>("selected")
   const [fullPage, setFullPage] = useState(startFullPage)
   const [folded, setFolded] = useState(false)
   const { layout, change: changeLayout } = usePickerLayout("items")
-  const presetId = chosenId ?? presets?.defaultId ?? null
+  const normalizedContainer = normalizeContainerId(activeContainer)
+  const syncedWatched = findWatchedSource(watchedSources, shownListing.url, activeContainer)
+  const pendingOptimistic =
+    optimisticWatched && optimisticWatched.whileSources === watchedSources ? optimisticWatched.result : null
+  const matchedWatched =
+    syncedWatched ??
+    (pendingOptimistic &&
+    pendingOptimistic.url === shownListing.url &&
+    normalizeContainerId(pendingOptimistic.cookieContainer) === normalizedContainer
+      ? pendingOptimistic
+      : null)
+  const watchedPresetId =
+    matchedWatched?.presetId && presets?.presets.some((preset) => preset.id === matchedWatched.presetId)
+      ? matchedWatched.presetId
+      : null
+  const presetId = chosenId ?? watchedPresetId ?? presets?.defaultId ?? null
   // Batches that arrive after the card closed are dropped; closing it stops the load.
   const open = useRef(true)
   // Once Load New ends, the items listed before it, so the list can scroll to the first new one after them.
@@ -269,6 +310,11 @@ export function ListingPicker({
     return () => window.removeEventListener("keydown", leave)
   }, [fullPage, outOfSight])
 
+  useEffect(() => {
+    onFullPageChange?.(fullPage && !outOfSight)
+    return () => onFullPageChange?.(false)
+  }, [fullPage, outOfSight, onFullPageChange])
+
   // A YouTube channel's Videos tab doesn't say how many videos it holds: another read counts them, for Load All to say.
   // Closing the card stops it.
   useEffect(() => {
@@ -301,11 +347,9 @@ export function ListingPicker({
   const hasVideos = shown.some(takesPreset)
   const placeOf = new Map(items.map((item, index) => [itemKey(item), index]))
   const presetFor = (item: ListedItem): PickedPreset | null => {
+    if (!presets) return null
     const byRule = rulePresets[placeOf.get(itemKey(item)) ?? -1]
-    // Not known yet.
-    if (byRule === undefined) return null
-    const preset = presets?.presets.find((candidate) => candidate.id === (byRule?.presetId ?? presetId))
-    return preset ? { id: preset.id, name: preset.name } : null
+    return resolvePickerPreset(presets.presets, presets.defaultId, chosenId, watchedPresetId, byRule)
   }
   const picks = presets ? picksFor(shown, selection, presetFor) : null
   const nothingPicked = !picks || picks.length === 0
@@ -437,6 +481,23 @@ export function ListingPicker({
   function stop() {
     setStopping(true)
     void cancelLoadingMore()
+  }
+
+  function handleWatchedKeepPicking(result: WatchedResult) {
+    setWatching(false)
+    if (!watchedSources.some((source) => source.id === result.id)) {
+      setOptimisticWatched({ result, whileSources: watchedSources })
+    }
+    if (result.presetId) {
+      setChosenId(null)
+    }
+    if (result.queued.length > 0) {
+      setPicker((current) => withQueued(current, new Set(result.queued.map(keyOf))))
+    }
+    offerToast({
+      message: strings.watched.added,
+      action: { label: strings.watched.open, run: () => navigate("watched") },
+    })
   }
 
   /** Queues the ticked items shown, then closes the card, or with `thenLoadMore` marks them In Downloads (under
@@ -686,19 +747,33 @@ export function ListingPicker({
               cookieContainer={activeContainer}
               onCancel={() => setWatching(false)}
               onWatched={onWatched}
+              onWatchedKeepPicking={handleWatchedKeepPicking}
             />
           ) : (
             <div className="flex flex-col items-end gap-2">
               {error && <StatusMessage tone="danger" {...error} />}
               <div className="flex w-full flex-wrap items-center justify-end gap-2">
-                <Button
-                  className="mr-auto"
-                  disabled={isAdding || refreshing}
-                  data-tooltip={strings.watched.watchHint}
-                  onClick={() => setWatching(true)}
-                >
-                  {strings.watched.watch}
-                </Button>
+                {matchedWatched ? (
+                  <Button
+                    className="mr-auto"
+                    variant="secondary"
+                    disabled={isAdding || refreshing}
+                    data-tooltip={strings.watched.watchedHint}
+                    onClick={() => navigate("watched")}
+                  >
+                    <Check size={14} className="text-success" aria-hidden />
+                    {strings.watched.watched}
+                  </Button>
+                ) : (
+                  <Button
+                    className="mr-auto"
+                    disabled={isAdding || refreshing}
+                    data-tooltip={strings.watched.watchHint}
+                    onClick={() => setWatching(true)}
+                  >
+                    {strings.watched.watch}
+                  </Button>
+                )}
                 <div className="flex items-center gap-0.5">
                   <MenuButton
                     label={selectedPackage ? strings.packages.selectedPackage(selectedPackage.name) : strings.packages.noneSelected}
@@ -725,7 +800,7 @@ export function ListingPicker({
                 {hasVideos && (
                   <label
                     className="flex items-center gap-2 text-fg-secondary"
-                    data-tooltip={strings.picker.videosStartAsHint}
+                    data-tooltip={watchedPresetId ? strings.picker.videosStartAsWatchedHint : strings.picker.videosStartAsHint}
                   >
                     {strings.picker.videosStartAs}
                     <SelectInput
@@ -777,15 +852,20 @@ export function ListingPicker({
       )}
     </>
   )
-  if (!fullPage || outOfSight) return content
+  if (!fullPage) return content
   // Over the whole window but its title bar (the tabs' row, 56 px), the list taking what the rest leaves it; the card it
   // came from stays where it was. The title bar stays in sight and in reach: Windows' Snap Layouts window sits over its
-  // Maximize (title_bar.rs), so a button of the picker's there would open Snap Layouts.
+  // Maximize (title_bar.rs), so a button of the picker's there would open Snap Layouts. Kept mounted while out of sight so
+  // switching to Watched and returning to Pending preserves scroll position and state.
   return createPortal(
     <div
       role="dialog"
       aria-label={shownListing.title}
-      className="fixed inset-x-0 top-14 bottom-0 z-40 flex flex-col gap-4 bg-bg p-6"
+      hidden={outOfSight}
+      className={classes(
+        "fixed inset-x-0 top-14 bottom-0 z-40 flex flex-col gap-4 overflow-y-auto bg-bg p-6",
+        outOfSight && "hidden",
+      )}
     >
       {content}
     </div>,

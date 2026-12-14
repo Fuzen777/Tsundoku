@@ -351,6 +351,16 @@ pub struct NewWatchedSource {
     pub cookie_container: Option<String>,
 }
 
+/// Result of watching a listing from the picker (`add_watched_source`): the new source's ID and every item queued now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AddedWatchedSource {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub queued: Vec<ItemKey>,
+}
+
 /// Editable fields for an existing watched source (`edit_watched_source`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -474,6 +484,15 @@ impl WatchedSources {
     /// Selected on its card would. Every item listed is known from then on: those queued as queued, the rest as seen.
     /// The items are queued before the source is kept, so one that can't be queued leaves nothing watched.
     pub fn add(&self, new: NewWatchedSource) -> Result<i64, WatchedError> {
+        self.add_with_queued(new).map(|added| added.id)
+    }
+
+    /// Like `add`, also returning the keys of items queued by `first` so callers (such as Watch & Keep Picking) can
+    /// mark them In Downloads immediately.
+    pub fn add_with_queued(
+        &self,
+        new: NewWatchedSource,
+    ) -> Result<AddedWatchedSource, WatchedError> {
         let cookie_container =
             crate::browsers::normalize_container_id(new.cookie_container.as_deref());
         if self
@@ -559,6 +578,11 @@ impl WatchedSources {
             disabled: false,
             cookie_container,
         };
+        let queued: Vec<ItemKey> = items
+            .iter()
+            .filter(|item| item.state == ItemState::Queued)
+            .map(|item| ItemKey::of(&item.video))
+            .collect();
         let download_folder = self.settings.get().downloads.resolved_folder();
         let picks: Vec<QueuePick> = items
             .iter()
@@ -578,7 +602,7 @@ impl WatchedSources {
         }
         let id = self.store.insert_source(&source, &items)?;
         self.notify();
-        Ok(id)
+        Ok(AddedWatchedSource { id, queued })
     }
 
     /// Changes a source's Name (`None` for the site's name), Save In, Videos Start As, New Items Start (`None` for
@@ -1338,14 +1362,13 @@ impl WatchedSources {
     ) -> String {
         let preset = preset_id.and_then(|id| self.presets.get(id));
         let file_types = self.settings.get().file_types;
-        let subject = RuleSubject {
+        fill_folder_template(
+            template,
             video,
-            preset: preset.as_ref(),
-            file_types: &file_types,
-        };
-        rules::filled_folder(template, &subject, download_folder)
-            .display()
-            .to_string()
+            preset.as_ref(),
+            &file_types,
+            download_folder,
+        )
     }
 
     /// A download of `video` from `source`: its folder, beating the rules, with their placeholders filled, and its
@@ -1778,6 +1801,40 @@ impl SourceChoices for WatchedChoices {
             .ok()
             .flatten()
     }
+
+    fn folder_template(&self, source: &QueueSource) -> Option<String> {
+        self.store
+            .source_by_url_and_container(&source.url, source.cookie_container.as_deref())
+            .ok()
+            .flatten()
+            .and_then(|watched| watched.folder)
+    }
+
+    fn preset_id(&self, source: &QueueSource) -> Option<String> {
+        self.store
+            .source_by_url_and_container(&source.url, source.cookie_container.as_deref())
+            .ok()
+            .flatten()
+            .and_then(|watched| watched.preset_id)
+    }
+}
+
+/// Fills a watched source's `Save In` template for `video` inside `download_folder`.
+pub(crate) fn fill_folder_template(
+    template: &str,
+    video: &VideoInfo,
+    preset: Option<&crate::presets::Preset>,
+    file_types: &[crate::file_types::FileType],
+    download_folder: &Path,
+) -> String {
+    let subject = RuleSubject {
+        video,
+        preset,
+        file_types,
+    };
+    rules::filled_folder(template, &subject, download_folder)
+        .display()
+        .to_string()
 }
 
 /// A check that couldn't read or keep the source's items, as the check's failure.

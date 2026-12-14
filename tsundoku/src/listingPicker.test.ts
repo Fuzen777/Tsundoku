@@ -15,6 +15,7 @@ import {
   ofType,
   pickerItems,
   picksFor,
+  resolvePickerPreset,
   restEstimate,
   selectedItems,
   selectEvery,
@@ -522,5 +523,44 @@ describe("incremental withMoreItems streaming", () => {
     expect(page2.items.map((x) => x.video.videoId)).toEqual(["4", "3", "2", "1", "0"])
     expect(page2.selection.has(itemKey(item("4")))).toBe(true)
     expect(page2.selection.has(itemKey(item("0")))).toBe(true)
+  })
+})
+
+describe("resolvePickerPreset & keep-picking queued updates", () => {
+  const allPresets = [bestVideo, bestAudio]
+
+  it("lets a watched source preset beat rule presets unless overridden in the dropdown", () => {
+    // Unwatched waits while rule lookup is pending, then uses rule -> chosen -> default.
+    expect(resolvePickerPreset(allPresets, bestVideo.id, null, null, undefined)).toBeNull()
+    expect(resolvePickerPreset(allPresets, bestVideo.id, null, null, { presetId: bestAudio.id })).toEqual(bestAudio)
+    expect(resolvePickerPreset(allPresets, bestVideo.id, bestAudio.id, null, null)).toEqual(bestAudio)
+    expect(resolvePickerPreset(allPresets, bestVideo.id, null, null, null)).toEqual(bestVideo)
+
+    // Watched source preset beats rule presets even if rules disagree or haven't resolved yet.
+    expect(resolvePickerPreset(allPresets, bestVideo.id, null, bestAudio.id, undefined)).toEqual(bestAudio)
+    expect(resolvePickerPreset(allPresets, bestVideo.id, null, bestAudio.id, { presetId: bestVideo.id })).toEqual(
+      bestAudio,
+    )
+
+    // Explicit dropdown selection overrides the watched source's preset.
+    expect(resolvePickerPreset(allPresets, bestVideo.id, bestVideo.id, bestAudio.id, null)).toEqual(bestVideo)
+
+    // Deleted/stale watched preset ID falls back cleanly to rules/default.
+    expect(resolvePickerPreset(allPresets, bestVideo.id, null, "deleted-preset", { presetId: bestAudio.id })).toEqual(
+      bestAudio,
+    )
+    expect(resolvePickerPreset(allPresets, bestVideo.id, null, "deleted-preset", null)).toEqual(bestVideo)
+  })
+
+  it("marks only newly queued items In Downloads while keeping remaining ticks and Undo intact", () => {
+    const first = pickerItems([item("a"), item("b"), item("c")])
+    const updated = withTicks(first, new Set([itemKey(item("a")), itemKey(item("c"))]))
+    const kept = withQueued(updated, new Set([keyOf({ site: "youtube", videoId: "a" })]))
+
+    expect(kept.items.find((entry) => entry.video.videoId === "a")?.inQueue).toBe(true)
+    expect(kept.items.find((entry) => entry.video.videoId === "b")?.inQueue).toBe(false)
+    expect(kept.selection.has(itemKey(item("a")))).toBe(false)
+    expect(kept.selection.has(itemKey(item("c")))).toBe(true)
+    expect(kept.undo).toEqual(updated.undo)
   })
 })

@@ -1377,6 +1377,7 @@ export const strings = {
         : "For supporters of a plan your account doesn't support.",
     videosStartAs: "Videos Start As",
     videosStartAsHint: "For videos no rule picks a preset for.",
+    videosStartAsWatchedHint: "From this watched source. Change it here to override for this download.",
     /** The buttons side by side under the list: what's ticked into Downloads, then the next ones listed, or alone. */
     download: (count: number) => (count === 0 ? "Download" : `Download (${count.toLocaleString()})`),
     downloadAndLoadMore: (count: number) =>
@@ -1445,8 +1446,11 @@ export const strings = {
   /** The Watched view: channels, playlists and accounts checked for what's new, and Watch on the picker. */
   watched: {
     watch: "Watch",
+    watchAndKeepPicking: "Watch & Keep Picking",
+    watched: "Watched",
     watchTitle: "Watch This Source",
     watchHint: "Keeps it in Watched, where Check Now lists what's new on it, and can download some of it now.",
+    watchedHint: "Already watched. Open in Watched to check for new items or edit its settings.",
     firstItems: "Tsundoku will download…",
     /** What a source lists, in the choices of what to download now. */
     firstNouns: { post: "Posts", video: "Videos", item: "Items" },

@@ -3,6 +3,17 @@ import { strings } from "./strings"
 
 export const DEFAULT_CONTAINER_STORE_ID = "firefox-default"
 
+/** Normalizes a Firefox/Zen container ID (`"firefox-default"` or `"firefox-container-<positive digits>"`). */
+export function normalizeContainerId(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim()
+  if (!trimmed) return null
+  if (trimmed === DEFAULT_CONTAINER_STORE_ID) return DEFAULT_CONTAINER_STORE_ID
+  const match = /^firefox-container-(\d+)$/.exec(trimmed)
+  if (!match) return null
+  const id = Number.parseInt(match[1], 10)
+  return Number.isSafeInteger(id) && id > 0 ? `firefox-container-${id}` : null
+}
+
 export const COMMON_CONTAINER_SITES = [
   "x.com",
   "instagram.com",

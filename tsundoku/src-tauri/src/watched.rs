@@ -11,9 +11,9 @@ use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::settings::WatchedSettings;
 use tsundoku_core::watched::picture::{self, PictureCrop};
 use tsundoku_core::watched::{
-    ItemKey, NewWatchedSource, ScheduledCheckSummary, WatchedEditParams, WatchedError,
-    WatchedFolderPreview, WatchedFolderPreviewRequest, WatchedListener, WatchedPickerBucket,
-    WatchedProgressEvent, WatchedSource, WatchedSources, WatchedTickChange,
+    AddedWatchedSource, ItemKey, NewWatchedSource, ScheduledCheckSummary, WatchedEditParams,
+    WatchedError, WatchedFolderPreview, WatchedFolderPreviewRequest, WatchedListener,
+    WatchedPickerBucket, WatchedProgressEvent, WatchedSource, WatchedSources, WatchedTickChange,
 };
 
 /// Sent with every watched source when they change.
@@ -53,13 +53,13 @@ pub fn watched_sources(watched: Watched<'_>) -> Result<Vec<WatchedSource>, Watch
     watched.list()
 }
 
-/// Watch, from the preview card's picker. The new source's ID.
+/// Watch, from the preview card's picker. The new source's ID and any items queued immediately.
 #[tauri::command]
 pub fn add_watched_source(
     watched: Watched<'_>,
     source: NewWatchedSource,
-) -> Result<i64, WatchedError> {
-    watched.add(source)
+) -> Result<AddedWatchedSource, WatchedError> {
+    watched.add_with_queued(source)
 }
 
 /// A source's custom Name (`None` for the site's name), Save In, Videos Start As, New Items Start (`None` for

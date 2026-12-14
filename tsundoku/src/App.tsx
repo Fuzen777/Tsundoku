@@ -477,6 +477,7 @@ export function App() {
   }, [])
   // The What's New card opened by hand (Settings → About), to browse every version's changes, until it's closed.
   const [browsingWhatsNew, setBrowsingWhatsNew] = useState(false)
+  const [fullPagePicker, setFullPagePicker] = useState(false)
   const showWhatsNew = useCallback(() => setBrowsingWhatsNew(true), [])
   const [previewSource, setPreviewSource] = useState<PreviewSource | null>(null)
   const [galleryRequest, setGalleryRequest] = useState<MultiImageRequest | null>(null)
@@ -657,6 +658,7 @@ export function App() {
                     donePicking()
                     preview.close()
                   }}
+                  onFullPageChange={setFullPagePicker}
                 />
               </div>
             )}
@@ -681,8 +683,8 @@ export function App() {
                     </div>
                   </DetailsDockContext>
                 </ChaptersContext>
-                {/* Outside the views, so an offer stays when another view is opened; above the details panel. */}
-                <ToastRegion offer={toasts.offer} onClose={toasts.close} />
+                {/* Outside the views, so an offer stays when another view is opened; above the details panel and full-page picker. */}
+                <ToastRegion offer={toasts.offer} aboveFullPage={fullPagePicker && !previewHidden} onClose={toasts.close} />
               </div>
               <div ref={setDetailsDock} className="shrink-0" />
             </main>

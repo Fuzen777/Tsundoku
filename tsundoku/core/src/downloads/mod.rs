@@ -487,6 +487,16 @@ pub trait SourceChoices: Send + Sync {
     /// Whether the archives a download picked from `source` brings are unpacked, and where, over every rule and Settings
     /// → Archives, or `None` to leave it to them.
     fn unpacking(&self, source: &QueueSource) -> Option<RuleUnpacking>;
+
+    /// The `Save In` folder template of the watched source matching `source`, beating rules when present.
+    fn folder_template(&self, _source: &QueueSource) -> Option<String> {
+        None
+    }
+
+    /// The `Videos Start As` preset ID of the watched source matching `source`, beating rule presets when present.
+    fn preset_id(&self, _source: &QueueSource) -> Option<String> {
+        None
+    }
 }
 
 /// What the tray's one item for the whole queue does: Pause All while anything runs or waits, else Resume All while
@@ -1043,6 +1053,22 @@ impl DownloadQueue {
                 browsers::normalize_container_id(src.cookie_container.as_deref());
         }
         let cookie_container = source.as_ref().and_then(|src| src.cookie_container.clone());
+        let watched_folder_template = if package_id.is_none() {
+            source
+                .as_ref()
+                .and_then(|src| self.source_choices.folder_template(src))
+        } else {
+            None
+        };
+        let watched_preset_id = source
+            .as_ref()
+            .and_then(|src| self.source_choices.preset_id(src))
+            .filter(|id| self.presets.get(id).is_some());
+        let watched_folder = watched_folder_template.map(|template| {
+            let settings = self.settings.get();
+            let download_folder = settings.downloads.resolved_folder();
+            (template, settings, download_folder)
+        });
         let mut added = 0;
         let mut first_error = None;
         for QueuePick {
@@ -1052,14 +1078,32 @@ impl DownloadQueue {
             folder,
         } in picks
         {
+            let effective_preset_id = if video.post.is_none() && video.files.is_none() {
+                preset_id.or_else(|| watched_preset_id.clone())
+            } else {
+                preset_id
+            };
+            let effective_folder = folder.or_else(|| {
+                let (template, settings, download_folder) = watched_folder.as_ref()?;
+                let preset = effective_preset_id
+                    .as_deref()
+                    .and_then(|id| self.presets.get(id));
+                Some(crate::watched::fill_folder_template(
+                    template,
+                    &video,
+                    preset.as_ref(),
+                    &settings.file_types,
+                    download_folder,
+                ))
+            });
             let choices = QueueAddOptions {
-                folder,
+                folder: effective_folder,
                 source: source.clone(),
                 package_id,
                 cookie_container: cookie_container.clone(),
                 ..QueueAddOptions::default()
             };
-            let inserted = match preset_id {
+            let inserted = match effective_preset_id {
                 Some(preset_id) => self.insert_video(video, &preset_id, overwrite, choices),
                 None => self.insert_post(video, choices),
             };

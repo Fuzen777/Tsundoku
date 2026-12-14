@@ -6,15 +6,30 @@ import type { ShownToast } from "../undo"
 import { Button } from "./Button"
 import { IconButton } from "./IconButton"
 import { StatusMessage } from "./StatusMessage"
+import { classes } from "./styles"
 
 /** How long the toast stays while the pointer and the keyboard are elsewhere. */
 const SHOWN_FOR_MS = 8000
 
-/** Where the toast shows: centered at the bottom of the positioned element it's in. Always there, so screen readers
- * announce each toast as it appears. */
-export function ToastRegion({ offer, onClose }: { offer: ShownToast | null; onClose: (key: number) => void }) {
+/** Where the toast shows: centered at the bottom of the positioned element it's in (or fixed above a full-page picker
+ * footer). Always there, so screen readers announce each toast as it appears. */
+export function ToastRegion({
+  offer,
+  aboveFullPage = false,
+  onClose,
+}: {
+  offer: ShownToast | null
+  aboveFullPage?: boolean
+  onClose: (key: number) => void
+}) {
   return (
-    <div aria-live="polite" className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center px-6">
+    <div
+      aria-live="polite"
+      className={classes(
+        "pointer-events-none inset-x-0 z-[45] flex justify-center px-6",
+        aboveFullPage ? "fixed bottom-16" : "absolute bottom-4",
+      )}
+    >
       {offer && <Toast key={offer.key} offer={offer} onClose={onClose} />}
     </div>
   )

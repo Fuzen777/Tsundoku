@@ -104,6 +104,28 @@ export interface PickedPreset {
 }
 
 /**
+ * Resolves the preset an item starts with in the listing picker:
+ * - An explicit user dropdown choice (`chosenId`) wins over everything.
+ * - Otherwise, if the listing is watched with a valid `Videos Start As` preset (`watchedPresetId`), that beats rule presets.
+ * - Otherwise waits for rule lookup (`undefined` -> `null`), then uses matching rule preset, else default preset.
+ */
+export function resolvePickerPreset(
+  presets: readonly PickedPreset[],
+  defaultPresetId: string | null,
+  chosenId: string | null,
+  watchedPresetId: string | null,
+  rulePreset: { presetId: string } | null | undefined,
+): PickedPreset | null {
+  const find = (id: string | null | undefined) => (id ? presets.find((candidate) => candidate.id === id) : undefined)
+  const watchedPreset = find(watchedPresetId)
+  if (watchedPreset) {
+    return find(chosenId) ?? watchedPreset
+  }
+  if (rulePreset === undefined) return null
+  return find(rulePreset?.presetId) ?? find(chosenId) ?? find(defaultPresetId) ?? null
+}
+
+/**
  * What Download Selected queues, in the listing's order: each ticked video with the preset it starts with
  * (`presetFor`), a post without one, and whether the download replaces a file made before with the same preset. Null
  * while a ticked video's preset isn't known yet.

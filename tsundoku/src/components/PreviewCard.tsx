@@ -62,6 +62,7 @@ interface PreviewCardProps {
   onSkipped: () => void
   /** The listing is watched now. */
   onWatched: () => void
+  onFullPageChange?: (open: boolean) => void
   /** Fetch the link again, after a fix such as setting up gallery-dl or changing container. */
   onRetry: (link: string, password: string | null, cookieContainer: string | null) => void
   /** Read a link that needs a password again with the one typed. */
@@ -81,6 +82,7 @@ export function PreviewCard({
   onAdded,
   onSkipped,
   onWatched,
+  onFullPageChange,
   onRetry,
   onUnlock,
 }: PreviewCardProps) {
@@ -149,6 +151,7 @@ export function PreviewCard({
             onAdded={onAdded}
             onSkipped={onSkipped}
             onWatched={onWatched}
+            onFullPageChange={onFullPageChange}
             onChangeContainer={(next) => {
               if (state.preview.kind === "listing") onRetry(pendingLink || state.preview.listing.url, null, next)
             }}

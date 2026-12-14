@@ -170,6 +170,25 @@ impl WatchedStore {
             .map_err(storage_error)
     }
 
+    pub fn source_by_url_and_container(
+        &self,
+        url: &str,
+        cookie_container: Option<&str>,
+    ) -> Result<Option<StoredSource>, WatchedError> {
+        let normalized = crate::browsers::normalize_container_id(cookie_container);
+        let connection = self.database.lock();
+        connection
+            .query_row(
+                &format!(
+                    "SELECT {SOURCE_COLUMNS} FROM watched_sources WHERE url = ?1 AND COALESCE(cookie_container, '') = COALESCE(?2, '')"
+                ),
+                params![url, normalized],
+                source_from_row,
+            )
+            .optional()
+            .map_err(storage_error)
+    }
+
     /// The Unpack Archives of the source whose listing's page is `url` (and optional `cookie_container`), or `None`
     /// when it has none or no source matches.
     pub fn unpacking_of_in(

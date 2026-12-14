@@ -73,6 +73,7 @@ import type { PreviewSource } from "./bindings/PreviewSource"
 import type { ItemKey } from "./bindings/ItemKey"
 import type { NewWatchedSource } from "./bindings/NewWatchedSource"
 import type { PictureCrop } from "./bindings/PictureCrop"
+import type { AddedWatchedSource } from "./bindings/AddedWatchedSource"
 import type { WatchedEditParams } from "./bindings/WatchedEditParams"
 import type { WatchedFolderPreview } from "./bindings/WatchedFolderPreview"
 import type { WatchedFolderPreviewRequest } from "./bindings/WatchedFolderPreviewRequest"
@@ -125,6 +126,7 @@ import {
   subscribeStandInPackages,
   subscribeStandInPending,
   subscribeStandInQueue,
+  subscribeStandInWatched,
 } from "./standIns"
 
 /*
@@ -1808,10 +1810,10 @@ export function getWatchedSources(): Promise<WatchedSource[]> {
   return invoke<WatchedSource[]>("watched_sources")
 }
 
-/** Watch, from the preview card's picker. Resolves to the new source's ID. */
-export function addWatchedSource(source: NewWatchedSource): Promise<number> {
-  if (!isTauri()) return outsideTauri()
-  return invoke<number>("add_watched_source", { source })
+/** Watch, from the preview card's picker. Resolves to the new source's ID and any items queued immediately. */
+export function addWatchedSource(source: NewWatchedSource): Promise<AddedWatchedSource> {
+  if (!isTauri()) return Promise.resolve(standIns.addWatchedSource(source))
+  return invoke<AddedWatchedSource>("add_watched_source", { source })
 }
 
 /** A source's custom Name (null for the site's name), Save In, Videos Start As, New Items Start, Unpack Archives,
@@ -1957,7 +1959,7 @@ export async function saveWatchedTicks(bucket: WatchedPickerBucket, changes: Wat
 export async function onWatchedChanged(
   handler: (sources: WatchedSource[], scheduled: boolean) => void,
 ): Promise<UnlistenFn> {
-  if (!isTauri()) return () => {}
+  if (!isTauri()) return subscribeStandInWatched(handler)
   const [unlistenManual, unlistenScheduled] = await Promise.all([
     listen<WatchedSource[]>(WATCHED_CHANGED_EVENT, (event) => handler(event.payload, false)),
     listen<WatchedSource[]>(WATCHED_SCHEDULED_CHANGED_EVENT, (event) => handler(event.payload, true)),

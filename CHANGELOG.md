@@ -2,6 +2,15 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.160 · 2026-12-14
+
+### Added
+
+- **Watch & Keep Picking in Pending Picker (TSUN-076)**:
+  - Added **Watch & Keep Picking** beside **Watch** and **Cancel** in `WatchForm` so you can pin a channel, playlist, or account to **Watched** without removing the Pending link or losing loaded pages, active tab, scroll position, ticks, or Undo history; all **Tsundoku will download…** choices (`New Content Only`, `Latest`, `Selected`, `Everything Listed`) work cleanly and immediately mark any newly queued items **In Downloads** under `Discarded`.
+  - Detected already-watched `(url, cookieContainer)` sources (including immediately after **Watch & Keep Picking**) to swap the footer's **Watch** button for **Watched** with a checkmark, jumping straight to **Watched** while keeping the Pending picker mounted across views; confirmation toasts also float visibly above full-page pickers.
+  - Inherited a matching watched source's **Save In** folder template and **Videos Start As** preset default (beating rules unless overridden in the picker's dropdown) on subsequent `Download Selected` / `Download & Load More` picks in Rust core (`WatchedChoices` / `SourceChoices`).
+
 ## 0.2.159 · 2026-12-14
 
 ### Added

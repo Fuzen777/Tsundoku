@@ -7,6 +7,7 @@ import type { WatchedItem } from "./bindings/WatchedItem"
 import type { WatchedSort } from "./bindings/WatchedSort"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import type { VideoInfo } from "./bindings/VideoInfo"
+import { normalizeContainerId } from "./containers"
 import { itemKey } from "./listingPicker"
 import { strings } from "./strings"
 
@@ -44,6 +45,20 @@ export function sourceName(source: Pick<WatchedSource, "name" | "customName">): 
 /** Normalized site key used for grouping and independent site-level disabling. */
 export function siteKey(siteName: string): string {
   return siteName.trim().toLowerCase()
+}
+
+/** Finds the watched source matching a listing's `(url, cookieContainer)` pair using normalized container IDs. */
+export function findWatchedSource<T extends Pick<WatchedSource, "url" | "cookieContainer">>(
+  sources: readonly T[],
+  url: string,
+  cookieContainer: string | null | undefined,
+): T | null {
+  const normalizedContainer = normalizeContainerId(cookieContainer)
+  return (
+    sources.find(
+      (source) => source.url === url && normalizeContainerId(source.cookieContainer) === normalizedContainer,
+    ) ?? null
+  )
 }
 
 /** Whether `siteName` is disabled at the site level. */

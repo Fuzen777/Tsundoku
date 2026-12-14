@@ -2881,3 +2881,337 @@ fn previews_watched_folder_for_unsaved_listing_presets_and_empty_sources() {
             .to_string()
     );
 }
+
+#[test]
+fn add_with_queued_reports_exact_queued_keys_across_first_items() {
+    let test = Test::new();
+
+    // Seed one downloaded item and one already-queued item so Latest / All / Picked skip them accurately.
+    test.downloaded("downloaded");
+    test.queue
+        .add_many(
+            vec![QueuePick {
+                video: video("already-queued"),
+                preset_id: Some("best-video".to_owned()),
+                overwrite: false,
+                folder: None,
+            }],
+            None,
+        )
+        .unwrap();
+
+    let locked = VideoInfo {
+        fanbox: Some(crate::metadata::FanboxDetails {
+            fee: 500,
+            locked: true,
+        }),
+        ..video("locked")
+    };
+    let listed = |ids: &[&str]| {
+        ids.iter()
+            .map(|id| ListedVideo {
+                video: video(id),
+                approximate_date: None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // 1. FromNow queues nothing.
+    let from_now = test
+        .sources
+        .add_with_queued(NewWatchedSource {
+            url: "https://www.youtube.com/@fromnow/videos".to_owned(),
+            kind: ListingKind::Channel,
+            name: "From Now".to_owned(),
+            custom_name: None,
+            site_name: "youtube.com".to_owned(),
+            thumbnail_url: None,
+            items: listed(&["fn-1", "fn-2"]),
+            first: FirstItems::FromNow,
+            folder: None,
+            preset_id: None,
+            cookie_container: None,
+        })
+        .unwrap();
+    assert!(from_now.queued.is_empty());
+
+    // 2. Latest excludes downloaded, queued, and locked items, reporting only newly queued keys.
+    let latest = test
+        .sources
+        .add_with_queued(NewWatchedSource {
+            url: "https://www.youtube.com/@latest/videos".to_owned(),
+            kind: ListingKind::Channel,
+            name: "Latest".to_owned(),
+            custom_name: None,
+            site_name: "youtube.com".to_owned(),
+            thumbnail_url: None,
+            items: vec![
+                ListedVideo {
+                    video: video("latest-1"),
+                    approximate_date: None,
+                },
+                ListedVideo {
+                    video: locked.clone(),
+                    approximate_date: None,
+                },
+                ListedVideo {
+                    video: video("already-queued"),
+                    approximate_date: None,
+                },
+                ListedVideo {
+                    video: video("latest-2"),
+                    approximate_date: None,
+                },
+            ],
+            first: FirstItems::Latest { count: 3 },
+            folder: None,
+            preset_id: None,
+            cookie_container: None,
+        })
+        .unwrap();
+    assert_eq!(latest.queued, vec![key("latest-1")]);
+
+    // 3. Picked excludes already-queued items even if included in the selection list.
+    let picked = test
+        .sources
+        .add_with_queued(NewWatchedSource {
+            url: "https://www.youtube.com/@picked/videos".to_owned(),
+            kind: ListingKind::Channel,
+            name: "Picked".to_owned(),
+            custom_name: None,
+            site_name: "youtube.com".to_owned(),
+            thumbnail_url: None,
+            items: listed(&["picked-1", "already-queued", "picked-2"]),
+            first: FirstItems::Picked {
+                items: vec![key("picked-1"), key("already-queued")],
+            },
+            folder: None,
+            preset_id: None,
+            cookie_container: None,
+        })
+        .unwrap();
+    assert_eq!(picked.queued, vec![key("picked-1")]);
+
+    // 4. All excludes downloaded, already-queued, and locked items.
+    let all = test
+        .sources
+        .add_with_queued(NewWatchedSource {
+            url: "https://www.youtube.com/@all/videos".to_owned(),
+            kind: ListingKind::Channel,
+            name: "All".to_owned(),
+            custom_name: None,
+            site_name: "youtube.com".to_owned(),
+            thumbnail_url: None,
+            items: vec![
+                ListedVideo {
+                    video: video("downloaded"),
+                    approximate_date: None,
+                },
+                ListedVideo {
+                    video: locked,
+                    approximate_date: None,
+                },
+                ListedVideo {
+                    video: video("all-1"),
+                    approximate_date: None,
+                },
+                ListedVideo {
+                    video: video("all-2"),
+                    approximate_date: None,
+                },
+            ],
+            first: FirstItems::All,
+            folder: None,
+            preset_id: None,
+            cookie_container: None,
+        })
+        .unwrap();
+    assert_eq!(all.queued, vec![key("all-1"), key("all-2")]);
+}
+
+#[test]
+fn picker_downloads_inherit_watched_save_in_and_preset_with_container_isolation() {
+    use crate::packages::PackageStore;
+    use crate::rules::FolderRule;
+
+    let test = Test::new();
+    let downloads = test.settings.get().downloads.resolved_folder();
+    let presets = PresetManager::new(Arc::clone(&test.settings)).overview();
+    let audio_preset = presets
+        .presets
+        .iter()
+        .find(|preset| preset.is_audio())
+        .expect("built-in audio preset")
+        .clone();
+    let default_preset = presets
+        .presets
+        .iter()
+        .find(|preset| preset.id == presets.default_id)
+        .expect("default preset")
+        .clone();
+
+    // Catch-all folder rule that would put downloads into `<downloads>/RulesFolder` unless Save In overrides it.
+    test.settings
+        .update(|settings| {
+            settings.rules.list.push(FolderRule {
+                id: "catch-all".to_owned(),
+                folder: "RulesFolder".to_owned(),
+                ..crate::rules::catch_all_rule()
+            });
+        })
+        .unwrap();
+
+    // Watch CHANNEL in container 2 with Save In + Videos Start As, and watch the same URL without a container using Rules.
+    test.sources
+        .add_with_queued(NewWatchedSource {
+            url: CHANNEL.to_owned(),
+            kind: ListingKind::Channel,
+            name: "Someone".to_owned(),
+            custom_name: None,
+            site_name: "youtube.com".to_owned(),
+            thumbnail_url: None,
+            items: Vec::new(),
+            first: FirstItems::FromNow,
+            folder: Some("Watched\\{uploader}\\{preset}".to_owned()),
+            preset_id: Some(audio_preset.id.clone()),
+            cookie_container: Some("firefox-container-2".to_owned()),
+        })
+        .unwrap();
+    test.sources
+        .add_with_queued(NewWatchedSource {
+            url: CHANNEL.to_owned(),
+            kind: ListingKind::Channel,
+            name: "Someone".to_owned(),
+            custom_name: None,
+            site_name: "youtube.com".to_owned(),
+            thumbnail_url: None,
+            items: Vec::new(),
+            first: FirstItems::FromNow,
+            folder: None,
+            preset_id: None,
+            cookie_container: None,
+        })
+        .unwrap();
+
+    let source_for = |container: Option<&str>| QueueSource {
+        url: CHANNEL.to_owned(),
+        kind: ListingKind::Channel,
+        name: "Someone".to_owned(),
+        site_name: "youtube.com".to_owned(),
+        thumbnail_url: None,
+        cookie_container: container.map(str::to_owned),
+    };
+
+    // 1. Container 2 download with no explicit preset/folder inherits watched Save In and Videos Start As.
+    test.queue
+        .add_many_with(
+            vec![QueuePick {
+                video: video("inherited"),
+                preset_id: None,
+                overwrite: false,
+                folder: None,
+            }],
+            Some(source_for(Some("firefox-container-02"))),
+            None,
+        )
+        .unwrap();
+    let inherited = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|item| item.video.video_id == "inherited")
+        .unwrap();
+    assert_eq!(
+        inherited.preset.as_ref().map(|preset| preset.id.as_str()),
+        Some(audio_preset.id.as_str())
+    );
+    assert_eq!(
+        inherited.folder,
+        downloads
+            .join(format!("Watched\\Someone\\{}", audio_preset.name))
+            .display()
+            .to_string()
+    );
+    assert!(inherited.folder_chosen);
+
+    // 2. Explicit picker preset overrides Videos Start As and updates `{preset}` in watched Save In.
+    test.queue
+        .add_many_with(
+            vec![QueuePick {
+                video: video("override-preset"),
+                preset_id: Some(default_preset.id.clone()),
+                overwrite: false,
+                folder: None,
+            }],
+            Some(source_for(Some("firefox-container-2"))),
+            None,
+        )
+        .unwrap();
+    let overridden = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|item| item.video.video_id == "override-preset")
+        .unwrap();
+    assert_eq!(
+        overridden.preset.as_ref().map(|preset| preset.id.as_str()),
+        Some(default_preset.id.as_str())
+    );
+    assert_eq!(
+        overridden.folder,
+        downloads
+            .join(format!("Watched\\Someone\\{}", default_preset.name))
+            .display()
+            .to_string()
+    );
+
+    // 3. Same URL without container falls back cleanly to RulesFolder (isolated from container 2).
+    test.queue
+        .add_many_with(
+            vec![QueuePick {
+                video: video("uncontainered"),
+                preset_id: Some(default_preset.id.clone()),
+                overwrite: false,
+                folder: None,
+            }],
+            Some(source_for(None)),
+            None,
+        )
+        .unwrap();
+    let uncontainered = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|item| item.video.video_id == "uncontainered")
+        .unwrap();
+    assert_eq!(
+        uncontainered.folder,
+        downloads.join("RulesFolder").display().to_string()
+    );
+
+    // 4. Explicit package selection overrides watched Save In.
+    let packages = PackageStore::new(Arc::clone(&test.database), Arc::clone(&test.settings));
+    let package = packages
+        .create_or_resurrect("Batch Pack", &downloads.display().to_string(), true, None)
+        .unwrap();
+    test.queue
+        .add_many_with(
+            vec![QueuePick {
+                video: video("packaged"),
+                preset_id: Some(default_preset.id),
+                overwrite: false,
+                folder: None,
+            }],
+            Some(source_for(Some("firefox-container-2"))),
+            Some(package.id),
+        )
+        .unwrap();
+    let packaged = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|item| item.video.video_id == "packaged")
+        .unwrap();
+    assert_eq!(packaged.package_id, Some(package.id));
+    assert_eq!(packaged.folder, package.folder);
+}
