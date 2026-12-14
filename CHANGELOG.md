@@ -2,6 +2,13 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.156 · 2026-12-14
+
+### Fixed
+
+- **Custom Notification Overlay Actually Hiding on Windows (TSUN-070)**:
+  - Fixed `toast-overlay` staying visible and blocking clicks after dismissal in `toast_overlay.rs`: `ensure_window` starts `.visible(false)` and `position_and_show` shows the native HWND via Win32 `SetWindowPos(..., SWP_SHOWWINDOW)`, leaving `tao`'s cached `WindowFlags::VISIBLE` false so `window.hide()` short-circuited as a no-op. `sync_window` now hides the native HWND directly via `SetWindowPos(..., SWP_HIDEWINDOW | ...)` and `ShowWindow(hwnd, SW_HIDE)`, clearing `WS_VISIBLE` immediately while preserving `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST`.
+
 ## 0.2.155 · 2026-12-14
 
 ### Added

@@ -244,7 +244,7 @@ fn sync_window(app: &AppHandle, create_if_needed: bool, emit_snapshot: bool) {
         match display {
             OverlayDisplay::Hide => {
                 if let Some(window) = handle.get_webview_window(OVERLAY_LABEL) {
-                    let _ = window.hide();
+                    hide_overlay_window(&window);
                 }
             }
             OverlayDisplay::Show { height_logical } => {
@@ -318,6 +318,43 @@ fn apply_non_activating_styles(window: &WebviewWindow) {
     }
     #[cfg(not(windows))]
     let _ = window;
+}
+
+fn hide_overlay_window(window: &WebviewWindow) {
+    #[cfg(windows)]
+    {
+        if let Ok(hwnd) = window.hwnd() {
+            hide_hwnd(hwnd);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window.hide();
+    }
+}
+
+#[cfg(windows)]
+fn hide_hwnd(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SW_HIDE, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        SetWindowPos, ShowWindow,
+    };
+    // SAFETY: `ensure_window` builds with `.visible(false)` and `position_and_show` shows via Win32
+    // `SetWindowPos(..., SWP_SHOWWINDOW)`, leaving `tao`'s cached `WindowFlags::VISIBLE` false so `window.hide()`
+    // returns early as a no-op; calling `window.show()`/`window.hide()` would also let `tao` overwrite `GWL_EXSTYLE`
+    // and strip `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`. Hiding the HWND directly clears `WS_VISIBLE` immediately.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
 }
 
 fn position_and_show(window: &WebviewWindow, height_logical: f64) {
@@ -519,5 +556,106 @@ mod tests {
                 height_logical: DEFAULT_HEIGHT_LOGICAL,
             }
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn win32_show_and_hide_toggles_visibility_and_preserves_exstyle() {
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GWL_STYLE,
+            GetWindowLongPtrW, HWND_TOPMOST, IsWindowVisible, RegisterClassExW, SWP_NOACTIVATE,
+            SWP_SHOWWINDOW, SetWindowPos, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+        };
+        use windows::core::{PCWSTR, w};
+
+        unsafe extern "system" fn test_wnd_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            // SAFETY: delegates directly to Windows' default window procedure inside our test HWND.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+
+        struct HwndGuard(HWND);
+        impl Drop for HwndGuard {
+            fn drop(&mut self) {
+                // SAFETY: destroys the test window owned by this test before returning.
+                unsafe {
+                    let _ = DestroyWindow(self.0);
+                }
+            }
+        }
+
+        const TEST_CLASS: PCWSTR = w!("TSUNDOKU_TOAST_OVERLAY_TEST");
+        // SAFETY: registers a minimal dummy class and creates a non-redirected, non-activating popup HWND for testing.
+        let hwnd = unsafe {
+            let instance = GetModuleHandleW(None).expect("module handle");
+            let class = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(test_wnd_proc),
+                hInstance: instance.into(),
+                lpszClassName: TEST_CLASS,
+                ..Default::default()
+            };
+            let _ = RegisterClassExW(&class);
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
+                TEST_CLASS,
+                PCWSTR::null(),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .expect("create test overlay HWND")
+        };
+        let _guard = HwndGuard(hwnd);
+
+        // SAFETY: read-only Win32 visibility/style queries and SetWindowPos on our owned test HWND.
+        unsafe {
+            assert!(!IsWindowVisible(hwnd).as_bool());
+
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                1,
+                1,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+            .expect("show test HWND");
+            assert!(IsWindowVisible(hwnd).as_bool());
+
+            hide_hwnd(hwnd);
+            assert!(!IsWindowVisible(hwnd).as_bool());
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+            assert_eq!(style & WS_VISIBLE.0, 0);
+            let expected_ex = WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0;
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            assert_eq!(ex_style & expected_ex, expected_ex);
+
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                1,
+                1,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+            .expect("re-show test HWND");
+            assert!(IsWindowVisible(hwnd).as_bool());
+        }
     }
 }
