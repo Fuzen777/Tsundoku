@@ -48,7 +48,7 @@ use crate::listing::{self, Listing, ListingKind, ListingProgress};
 use crate::local_time;
 use crate::metadata::{PreviewError, VideoInfo};
 use crate::presets::PresetManager;
-use crate::rules::{self, RuleSubject, RuleUnpacking};
+use crate::rules::{self, Destination, DestinationSource, RuleSubject, RuleUnpacking};
 use crate::settings::{SettingsStore, WatchedSettings};
 use crate::sites;
 use crate::sync::lock;
@@ -362,6 +362,37 @@ pub struct WatchedEditParams {
     pub new_items_start: Option<NewItemsStart>,
     pub unpack: Option<RuleUnpacking>,
     pub cookie_container: Option<String>,
+}
+
+/// Request to resolve a live Save In folder preview for a watched source or a listing being watched.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WatchedFolderPreviewRequest {
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub source_id: Option<i64>,
+    #[serde(default)]
+    pub sample_video: Option<VideoInfo>,
+    #[serde(default)]
+    pub sample_index: u32,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub preset_id: Option<String>,
+}
+
+/// Resolved Save In folder preview using a real item from the watched source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WatchedFolderPreview {
+    pub destination: Destination,
+    pub sample_title: String,
+    pub sample_uploader: Option<String>,
+    pub sample_account: Option<String>,
+    pub sample_count: u32,
+    pub sample_index: u32,
 }
 
 #[derive(Default)]
@@ -1281,6 +1312,42 @@ impl WatchedSources {
         })
     }
 
+    /// Resolves the preset a video from a watched source starts with: explicit `preset_id`, else a matching rule,
+    /// else the default preset. Posts and file host links have no preset.
+    fn resolve_preset_id(&self, preset_id: Option<&str>, video: &VideoInfo) -> Option<String> {
+        (video.post.is_none() && video.files.is_none()).then(|| {
+            preset_id
+                .filter(|id| self.presets.get(id).is_some())
+                .map(str::to_owned)
+                .or_else(|| {
+                    let rules = self.settings.get().rules.list;
+                    rules::start_preset(&rules, video, None, |id| self.presets.get(id).is_some())
+                        .map(|picked| picked.preset_id)
+                })
+                .unwrap_or_else(|| self.presets.overview().default_id)
+        })
+    }
+
+    /// Fills a watched source's Save In template for `video` inside `download_folder`.
+    fn resolve_folder_template(
+        &self,
+        template: &str,
+        preset_id: Option<&str>,
+        video: &VideoInfo,
+        download_folder: &Path,
+    ) -> String {
+        let preset = preset_id.and_then(|id| self.presets.get(id));
+        let file_types = self.settings.get().file_types;
+        let subject = RuleSubject {
+            video,
+            preset: preset.as_ref(),
+            file_types: &file_types,
+        };
+        rules::filled_folder(template, &subject, download_folder)
+            .display()
+            .to_string()
+    }
+
     /// A download of `video` from `source`: its folder, beating the rules, with their placeholders filled, and its
     /// preset, else the one a rule picks, else the default. A post or a file host's files have no preset.
     fn pick_for(
@@ -1289,29 +1356,9 @@ impl WatchedSources {
         video: &VideoInfo,
         download_folder: &Path,
     ) -> QueuePick {
-        let preset_id = (video.post.is_none() && video.files.is_none()).then(|| {
-            source
-                .preset_id
-                .clone()
-                .filter(|id| self.presets.get(id).is_some())
-                .or_else(|| {
-                    let rules = self.settings.get().rules.list;
-                    rules::start_preset(&rules, video, None, |id| self.presets.get(id).is_some())
-                        .map(|picked| picked.preset_id)
-                })
-                .unwrap_or_else(|| self.presets.overview().default_id)
-        });
+        let preset_id = self.resolve_preset_id(source.preset_id.as_deref(), video);
         let folder = source.folder.as_deref().map(|template| {
-            let preset = preset_id.as_deref().and_then(|id| self.presets.get(id));
-            let file_types = self.settings.get().file_types;
-            let subject = RuleSubject {
-                video,
-                preset: preset.as_ref(),
-                file_types: &file_types,
-            };
-            rules::filled_folder(template, &subject, download_folder)
-                .display()
-                .to_string()
+            self.resolve_folder_template(template, preset_id.as_deref(), video, download_folder)
         });
         QueuePick {
             video: video.clone(),
@@ -1319,6 +1366,54 @@ impl WatchedSources {
             overwrite: false,
             folder,
         }
+    }
+
+    /// Resolves a live Save In folder preview for a watched source or a listing being watched (`WatchForm`), using a
+    /// real item from the source (or rules/download folder when `folder` is blank). Returns `None` when no item exists.
+    pub fn preview_folder(
+        &self,
+        request: WatchedFolderPreviewRequest,
+    ) -> Result<Option<WatchedFolderPreview>, WatchedError> {
+        let (video, sample_index, sample_count) = if let Some(id) = request.source_id {
+            match self.store.sample_item(id, request.sample_index)? {
+                Some(found) => found,
+                None => return Ok(None),
+            }
+        } else if let Some(video) = request.sample_video {
+            (video, 0, 1)
+        } else {
+            return Ok(None);
+        };
+        let preset_id = blank_to_none(request.preset_id);
+        let resolved_preset_id = self.resolve_preset_id(preset_id.as_deref(), &video);
+        let destination = if let Some(template) = blank_to_none(request.folder) {
+            let download_folder = self.settings.get().downloads.resolved_folder();
+            let folder = self.resolve_folder_template(
+                &template,
+                resolved_preset_id.as_deref(),
+                &video,
+                &download_folder,
+            );
+            Destination {
+                folder,
+                source: DestinationSource::Chosen,
+                folder_override: None,
+                picked_mismatch: None,
+            }
+        } else {
+            let preset = resolved_preset_id
+                .as_deref()
+                .and_then(|id| self.presets.get(id));
+            self.queue.destination(&video, preset.as_ref(), None)
+        };
+        Ok(Some(WatchedFolderPreview {
+            destination,
+            sample_title: video.title,
+            sample_uploader: video.uploader,
+            sample_account: video.account,
+            sample_count,
+            sample_index,
+        }))
     }
 
     /// Whether the pick downloads its video again with the preset of its latest download, so its file replaces the one

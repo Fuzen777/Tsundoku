@@ -11,7 +11,10 @@ import type { RuleOperator } from "../../bindings/RuleOperator"
 import type { RuleSuggestions } from "../../bindings/RuleSuggestions"
 import type { TagChoice } from "../../components/TagInput"
 import { DEFAULT_FILE_TYPES, findType } from "../../fileTypes"
+import { FOLDER_PLACEHOLDERS } from "../../placeholders"
 import { strings } from "../../strings"
+
+export { FOLDER_PLACEHOLDERS }
 
 const text = strings.rules
 
@@ -26,27 +29,6 @@ export const RULES_SECTION_IDS = {
   skipClipboard: "rules-skip-clipboard",
   leaveBrowser: "rules-leave-browser",
 } as const
-
-/** What a rule's folder can hold, filled in with the download's own (`rules::placeholder_value` in the core). Besides
- * these, `{1}` to `{9}` take what the rule's pattern captured (`capturedGroups`). */
-export const FOLDER_PLACEHOLDERS = [
-  "site",
-  "uploader",
-  "account",
-  "playlist",
-  "title",
-  "id",
-  "kind",
-  "source",
-  "preset",
-  "year",
-  "month",
-  "date",
-  "added",
-  "tags",
-  "pages",
-  "tracker",
-] as const
 
 /** The most groups a rule's folder can take from its pattern, as `{1}` to `{9}`. */
 const MOST_CAPTURED_GROUPS = 9

@@ -6,6 +6,7 @@ import type { WatchedArrangement } from "./bindings/WatchedArrangement"
 import type { WatchedItem } from "./bindings/WatchedItem"
 import type { WatchedSort } from "./bindings/WatchedSort"
 import type { WatchedSource } from "./bindings/WatchedSource"
+import type { VideoInfo } from "./bindings/VideoInfo"
 import { itemKey } from "./listingPicker"
 import { strings } from "./strings"
 
@@ -364,4 +365,46 @@ export function latestDownloadsQuery(sourceId: number): HistoryQuery {
 /** A picture's shape in the strip: square for a post, as Instagram's are, else 16:9 as a video's. */
 export function stripShape(video: Pick<HistoryVideo, "post">): "square" | "wide" {
   return video.post === null ? "wide" : "square"
+}
+
+/** Orders a listing's items for Save In previewing: unlocked items first, then locked ones, preserving order. */
+export function orderedSampleVideos(items: readonly { video: VideoInfo }[]): VideoInfo[] {
+  const unlocked: VideoInfo[] = []
+  const locked: VideoInfo[] = []
+  for (const { video } of items) {
+    if (video.fanbox?.locked) locked.push(video)
+    else unlocked.push(video)
+  }
+  return [...unlocked, ...locked]
+}
+
+/** Concise author + title attribution for a sample watched item without repeating identical uploader/account names. */
+export function formatSampleItem(title: string, uploader: string | null, account: string | null): string {
+  const cleanTitle = title.trim()
+  const cleanUploader = uploader?.trim() || null
+  const cleanAccount = account?.trim() || null
+  let author: string | null = null
+  if (cleanUploader && cleanAccount) {
+    author =
+      cleanUploader.toLowerCase() === cleanAccount.toLowerCase()
+        ? `@${cleanAccount}`
+        : `${cleanUploader} (@${cleanAccount})`
+  } else if (cleanUploader) {
+    author = cleanUploader
+  } else if (cleanAccount) {
+    author = `@${cleanAccount}`
+  }
+  if (author && cleanTitle) return `${author} — ${cleanTitle}`
+  return author ?? cleanTitle
+}
+
+/** Two-line tooltip for the Watched Save In folder preview: full path on line 1, sample item attribution on line 2. */
+export function formatWatchedPreviewTooltip(
+  folder: string,
+  sampleTitle: string,
+  sampleUploader: string | null,
+  sampleAccount: string | null,
+): string {
+  const sample = formatSampleItem(sampleTitle, sampleUploader, sampleAccount)
+  return sample ? `${folder}\n${strings.watched.previewFrom(sample)}` : folder
 }

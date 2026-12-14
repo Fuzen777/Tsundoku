@@ -74,6 +74,8 @@ import type { ItemKey } from "./bindings/ItemKey"
 import type { NewWatchedSource } from "./bindings/NewWatchedSource"
 import type { PictureCrop } from "./bindings/PictureCrop"
 import type { WatchedEditParams } from "./bindings/WatchedEditParams"
+import type { WatchedFolderPreview } from "./bindings/WatchedFolderPreview"
+import type { WatchedFolderPreviewRequest } from "./bindings/WatchedFolderPreviewRequest"
 import type { WatchedPickerBucket } from "./bindings/WatchedPickerBucket"
 import type { WatchedProgressEvent } from "./bindings/WatchedProgressEvent"
 import type { WatchedSource } from "./bindings/WatchedSource"
@@ -1815,6 +1817,12 @@ export function addWatchedSource(source: NewWatchedSource): Promise<number> {
 export async function editWatchedSource(id: number, params: WatchedEditParams): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("edit_watched_source", { id, params })
+}
+
+/** Resolves a live Save In folder preview for a watched source or a listing being watched. */
+export function previewWatchedFolder(request: WatchedFolderPreviewRequest): Promise<WatchedFolderPreview | null> {
+  if (!isTauri()) return Promise.resolve(standIns.watchedFolderPreview(request))
+  return invoke<WatchedFolderPreview | null>("preview_watched_folder", { request })
 }
 
 /** Settings → Watched: whether what checks find starts ticked, for every source without its own choice. */

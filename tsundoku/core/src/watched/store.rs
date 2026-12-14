@@ -245,6 +245,59 @@ impl WatchedStore {
         Ok(items)
     }
 
+    /// One stored item of `source` for previewing a folder template, preferring unlocked items first and wrapping
+    /// `index` around the total count (`(video, effective_index, total)`). Uses a single-row SQLite query so typing
+    /// in Save In never deserializes thousands of rows.
+    pub fn sample_item(
+        &self,
+        source: i64,
+        index: u32,
+    ) -> Result<Option<(VideoInfo, u32, u32)>, WatchedError> {
+        let total = {
+            let connection = self.database.lock();
+            let count: i64 = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM watched_items WHERE source = ?1",
+                    [source],
+                    |row| row.get(0),
+                )
+                .map_err(storage_error)?;
+            u32::try_from(count.max(0)).unwrap_or(u32::MAX)
+        };
+        if total == 0 {
+            return Ok(None);
+        }
+        let effective = index % total;
+        let json: Option<String> = {
+            let connection = self.database.lock();
+            connection
+                .query_row(
+                    "SELECT video FROM watched_items
+                    WHERE source = ?1
+                    ORDER BY CASE WHEN state = 'locked' THEN 1 ELSE 0 END, position
+                    LIMIT 1 OFFSET ?2",
+                    params![source, i64::from(effective)],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(storage_error)?
+        };
+        if let Some(video) = json.as_deref().and_then(from_json::<VideoInfo>) {
+            return Ok(Some((video, effective, total)));
+        }
+        let mut items = self.items(source)?;
+        if items.is_empty() {
+            return Ok(None);
+        }
+        items.sort_by_key(|item| (item.state == ItemState::Locked, item.position));
+        let count = u32::try_from(items.len()).unwrap_or(u32::MAX);
+        let fallback_index = index % count;
+        Ok(items
+            .into_iter()
+            .nth(fallback_index as usize)
+            .map(|item| (item.video, fallback_index, count)))
+    }
+
     /// How many items of each source the history has, by source ID; a source with none is left out. The history's
     /// tables are in the same database, and a video counts as the history view counts it: with a download.
     pub fn downloaded_counts(&self) -> Result<HashMap<i64, u32>, WatchedError> {

@@ -15,6 +15,7 @@ interface PlaceholderButtonsProps<Placeholder extends string> {
   /** The placeholders only some sites fill, by site (`SITE_PLACEHOLDERS`): a select before the buttons shows the
    * general ones alone (General, to start with), or with a site's. */
   sites?: Readonly<Record<string, readonly Placeholder[]>>
+  disabled?: boolean
   onChange: (value: string) => void
 }
 
@@ -29,6 +30,7 @@ export function PlaceholderButtons<Placeholder extends string>({
   placeholders,
   hints,
   sites,
+  disabled = false,
   onChange,
 }: PlaceholderButtonsProps<Placeholder>) {
   // The site whose placeholders show too, or "" for the general ones alone.
@@ -36,6 +38,7 @@ export function PlaceholderButtons<Placeholder extends string>({
   const shown = [...placeholders, ...(site && sites ? (sites[site] ?? []) : [])]
 
   function insert(placeholder: Placeholder) {
+    if (disabled) return
     const field = input.current
     const start = field?.selectionStart ?? value.length
     const end = field?.selectionEnd ?? start
@@ -57,6 +60,7 @@ export function PlaceholderButtons<Placeholder extends string>({
           data-tooltip={strings.placeholders.siteFilter}
           className="h-7 w-auto text-xs"
           tabIndex={-1}
+          disabled={disabled}
           value={site}
           onChange={(event) => setSite(event.target.value)}
         >
@@ -74,6 +78,7 @@ export function PlaceholderButtons<Placeholder extends string>({
           size="sm"
           className="font-mono"
           tabIndex={-1}
+          disabled={disabled}
           data-tooltip={hints[placeholder]}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => insert(placeholder)}

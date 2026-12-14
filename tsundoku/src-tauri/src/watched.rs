@@ -12,8 +12,8 @@ use tsundoku_core::settings::WatchedSettings;
 use tsundoku_core::watched::picture::{self, PictureCrop};
 use tsundoku_core::watched::{
     ItemKey, NewWatchedSource, ScheduledCheckSummary, WatchedEditParams, WatchedError,
-    WatchedListener, WatchedPickerBucket, WatchedProgressEvent, WatchedSource, WatchedSources,
-    WatchedTickChange,
+    WatchedFolderPreview, WatchedFolderPreviewRequest, WatchedListener, WatchedPickerBucket,
+    WatchedProgressEvent, WatchedSource, WatchedSources, WatchedTickChange,
 };
 
 /// Sent with every watched source when they change.
@@ -71,6 +71,15 @@ pub fn edit_watched_source(
     params: WatchedEditParams,
 ) -> Result<(), WatchedError> {
     watched.edit_source(id, params)
+}
+
+/// Resolves a live Save In folder preview for a watched source or a listing being watched.
+#[tauri::command]
+pub fn preview_watched_folder(
+    watched: Watched<'_>,
+    request: WatchedFolderPreviewRequest,
+) -> Result<Option<WatchedFolderPreview>, WatchedError> {
+    watched.preview_folder(request)
 }
 
 /// Settings → Watched: what every source does unless it has its own choice.

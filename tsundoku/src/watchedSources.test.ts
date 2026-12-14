@@ -7,12 +7,15 @@ import {
   arrangeSources,
   checkFoundItems,
   DEFAULT_WATCHED_ARRANGEMENT,
+  formatSampleItem,
+  formatWatchedPreviewTooltip,
   isExpanded,
   isSiteDisabled,
   isSourceEffectivelyDisabled,
   latestDownloadsQuery,
   newCount,
   newItemStartsTicked,
+  orderedSampleVideos,
   siteKey,
   sortSources,
   sourceDisableStatus,
@@ -378,5 +381,30 @@ describe("disabling sources and sites", () => {
     expect(isExpanded(youtubeB, new Map(), ["youtube.com"])).toBe(false)
     expect(isExpanded(youtubeB, new Map([[2, true]]), ["youtube.com"])).toBe(true)
     expect(isSourceEffectivelyDisabled(youtubeB, ["youtube.com"])).toBe(true)
+  })
+})
+
+describe("Save In preview sample helpers", () => {
+  it("orders unlocked items ahead of locked items while keeping relative order", () => {
+    const unlocked1 = item("u1")
+    const locked1 = { ...item("l1"), video: { ...item("l1").video, fanbox: { fee: 500, locked: true } } }
+    const unlocked2 = item("u2")
+    const ordered = orderedSampleVideos([locked1, unlocked1, unlocked2])
+    expect(ordered.map((video) => video.videoId)).toEqual(["u1", "u2", "l1"])
+  })
+
+  it("formats sample attribution without repeating identical uploader and account", () => {
+    expect(formatSampleItem("Voyager", "NASA", "nasa")).toBe("@nasa — Voyager")
+    expect(formatSampleItem("Post", "Alice Display", "alice")).toBe("Alice Display (@alice) — Post")
+    expect(formatSampleItem("Post", "Alice", null)).toBe("Alice — Post")
+    expect(formatSampleItem("Post", null, "alice")).toBe("@alice — Post")
+    expect(formatSampleItem("Post", null, null)).toBe("Post")
+  })
+
+  it("builds a two-line tooltip with folder path first and sample attribution second", () => {
+    expect(formatWatchedPreviewTooltip("D:\\Downloads\\X Likes\\alice", "Post", "Alice Display", "alice")).toBe(
+      "D:\\Downloads\\X Likes\\alice\nFrom Alice Display (@alice) — Post",
+    )
+    expect(formatWatchedPreviewTooltip("D:\\Downloads\\X Likes", "", null, null)).toBe("D:\\Downloads\\X Likes")
   })
 })

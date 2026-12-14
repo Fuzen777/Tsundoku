@@ -28,7 +28,6 @@ import {
   keptThumbnailUrl,
   openDownload,
   openWebPage,
-  pickFolder,
   removeWatchedSource,
   showDownloadInFolder,
   skipLockedAllWatchedItems,
@@ -69,6 +68,7 @@ import { SourcePictureField } from "../components/SourcePictureField"
 import { StatusMessage } from "../components/StatusMessage"
 import { classes } from "../components/styles"
 import { Thumbnail } from "../components/Thumbnail"
+import { WatchedFolderField } from "../components/WatchedFolderField"
 import { useCopyLink } from "../copyLink"
 import {
   describeHistoryError,
@@ -842,11 +842,6 @@ function SourceEditor({
     nameInput.current?.select()
   }, [focusName])
 
-  async function chooseFolder() {
-    const chosen = await pickFolder(text.chooseFolderTitle)
-    if (chosen) setFolder(chosen)
-  }
-
   async function save() {
     setSaving(true)
     setError(null)
@@ -881,21 +876,16 @@ function SourceEditor({
         />
       </Field>
       <SourcePictureField source={source} draft={picture} onChange={setPicture} disabled={saving} />
-      <Field label={text.saveIn} hint={text.saveInHint} htmlFor={`watched-folder-${source.id}`}>
-        <div className="flex gap-2">
-          <TextInput
-            id={`watched-folder-${source.id}`}
-            className="flex-1 font-mono"
-            placeholder={text.rulesDecide}
-            value={folder}
-            disabled={saving}
-            onChange={(event) => setFolder(event.target.value)}
-          />
-          <Button tabIndex={-1} disabled={saving} onClick={() => void chooseFolder()}>
-            {text.chooseFolder}
-          </Button>
-        </div>
-      </Field>
+      <WatchedFolderField
+        id={`watched-folder-${source.id}`}
+        siteName={source.siteName}
+        sourceId={source.id}
+        refreshKey={source.lastCheckedAt}
+        value={folder}
+        presetId={source.kind !== "account" ? presetId || null : null}
+        disabled={saving}
+        onChange={setFolder}
+      />
       {source.kind !== "account" && (
         <Field label={text.videosStartAs} htmlFor={`watched-preset-${source.id}`}>
           <SelectInput

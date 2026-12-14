@@ -75,10 +75,14 @@ import type { PreviewSource } from "./bindings/PreviewSource"
 import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UnpackingRule } from "./bindings/UnpackingRule"
 import type { VideoInfo } from "./bindings/VideoInfo"
+import type { WatchedFolderPreview } from "./bindings/WatchedFolderPreview"
+import type { WatchedFolderPreviewRequest } from "./bindings/WatchedFolderPreviewRequest"
 import type { WatchedItem } from "./bindings/WatchedItem"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import type { WatchedSettings } from "./bindings/WatchedSettings"
 import type { VideoPreview } from "./bindings/VideoPreview"
+import { fillPlaceholders } from "./placeholders"
+import { orderedSampleVideos } from "./watchedSources"
 
 const previewStandIn: VideoPreview = {
   video: {
@@ -1419,6 +1423,64 @@ export const standIns = {
   },
   /** Rule 3's preset for a title with "zoo" in it, as the stand-in rules have it. */
   watchedSources: watchedStandIns,
+  /** Resolves a Save In folder preview for a stand-in watched source or listing item. */
+  watchedFolderPreview(request: WatchedFolderPreviewRequest): WatchedFolderPreview | null {
+    let video: VideoInfo | null = null
+    let sampleIndex = 0
+    let sampleCount: number
+    if (request.sourceId !== null) {
+      const source = watchedStandIns().find((watched) => watched.id === request.sourceId)
+      if (!source) return null
+      const videos = orderedSampleVideos([...source.newItems, ...source.skippedItems, ...source.lockedItems])
+      if (videos.length === 0) return null
+      sampleCount = videos.length
+      sampleIndex = request.sampleIndex % sampleCount
+      video = videos[sampleIndex]
+    } else if (request.sampleVideo) {
+      video = request.sampleVideo
+      sampleCount = 1
+    } else {
+      return null
+    }
+    const template = request.folder?.trim() || ""
+    const presetName =
+      presetStandIns.find((preset) => preset.id === request.presetId)?.name ??
+      presetStandIns[0]?.name ??
+      "Best Video"
+    const destination: Destination = template
+      ? (() => {
+          const filled = fillPlaceholders(template, {
+            site: video.siteName,
+            uploader: video.uploader ?? "Unknown",
+            account: video.account ?? video.uploader ?? "Unknown",
+            playlist: video.playlist ?? "No Playlist",
+            title: video.title || "Untitled",
+            id: video.videoId || "Unknown",
+            kind: video.post ? "Images" : "Videos",
+            source: video.post ? "Posts" : "Video Sites",
+            preset: video.post ? "Posts" : presetName,
+            year: video.uploadDate?.slice(0, 4) ?? "Unknown",
+            month: video.uploadDate?.slice(5, 7) ?? "Unknown",
+            date: video.uploadDate ?? "Unknown",
+            added: "2026-12-14",
+            tags: "No Tags",
+            pages: video.post ? String(video.postFiles?.length ?? 1) : "Unknown",
+          })
+          const folder = /^([a-z]:[\\/]|[\\/]{2})/i.test(filled)
+            ? filled
+            : `${standIns.defaultDownloadFolder}\\${filled}`
+          return { folder, source: { kind: "chosen" } }
+        })()
+      : standIns.destination(video)
+    return {
+      destination,
+      sampleTitle: video.title,
+      sampleUploader: video.uploader,
+      sampleAccount: video.account ?? null,
+      sampleCount,
+      sampleIndex,
+    }
+  },
   /** A watched source's pictures, as the core lists them: its listing's, then its items', a post's files one by one. */
   watchedPictureChoices(id: number): string[] {
     const source = watchedStandIns().find((watched) => watched.id === id)

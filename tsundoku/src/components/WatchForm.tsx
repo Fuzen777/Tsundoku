@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { addWatchedSource, confirmWithUser, pickFolder } from "../api"
+import { addWatchedSource, confirmWithUser } from "../api"
 import type { FirstItems } from "../bindings/FirstItems"
 import type { ListedItem } from "../bindings/ListedItem"
 import type { Listing } from "../bindings/Listing"
@@ -8,10 +8,12 @@ import { isKnown, isLocked, nounOf, takesPreset } from "../listingPicker"
 import { useAppActions } from "../navigation"
 import { useBrowserContainers, usePresets, useRulePresets } from "../queries"
 import { strings } from "../strings"
+import { orderedSampleVideos } from "../watchedSources"
 import { Button } from "./Button"
 import { ContainerSelect } from "./ContainerSelect"
 import { Field, SelectInput, TextInput } from "./Field"
 import { StatusMessage } from "./StatusMessage"
+import { WatchedFolderField } from "./WatchedFolderField"
 
 const text = strings.watched
 
@@ -63,11 +65,6 @@ export function WatchForm({ listing, selected, cookieContainer = null, onCancel,
     const existing = (id: string | null | undefined) => presets.presets.find((preset) => preset.id === id)
     const preset = existing(presetId) ?? existing(rulePresets[index]?.presetId) ?? existing(presets.defaultId)
     return preset?.name ?? null
-  }
-
-  async function chooseFolder() {
-    const chosen = await pickFolder(text.chooseFolderTitle)
-    if (chosen) setFolder(chosen)
   }
 
   /** What's downloaded now, once the person agreed to replace what a ticked item's download replaces; null if not. */
@@ -183,21 +180,16 @@ export function WatchForm({ listing, selected, cookieContainer = null, onCancel,
           onChange={(event) => setCustomName(event.target.value)}
         />
       </Field>
-      <Field label={text.saveIn} hint={text.saveInHint} htmlFor="watch-folder">
-        <div className="flex gap-2">
-          <TextInput
-            id="watch-folder"
-            className="flex-1 font-mono"
-            placeholder={text.rulesDecide}
-            value={folder}
-            disabled={saving}
-            onChange={(event) => setFolder(event.target.value)}
-          />
-          <Button tabIndex={-1} disabled={saving} onClick={() => void chooseFolder()}>
-            {text.chooseFolder}
-          </Button>
-        </div>
-      </Field>
+      <WatchedFolderField
+        id="watch-folder"
+        siteName={listing.siteName}
+        sourceId={null}
+        sampleVideos={orderedSampleVideos(listing.items)}
+        value={folder}
+        presetId={takesPresets ? presetId || null : null}
+        disabled={saving}
+        onChange={setFolder}
+      />
       {takesPresets && (
         <Field label={text.videosStartAs} htmlFor="watch-preset">
           <SelectInput

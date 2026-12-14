@@ -65,6 +65,7 @@ import {
   getWatchedOptions,
   getWatchedSources,
   getWatchedPictureChoices,
+  previewWatchedFolder,
   setWatchedSiteDisabled,
   setWatchedSourceDisabled,
   getRuleRightAway,
@@ -289,6 +290,50 @@ export function useDownloadDestination(
   ruleId: string | null = null,
 ) {
   return useQuery(destinationQuery({ video, presetId, enabled, ruleId }))
+}
+
+/** Live Save In folder preview for a watched source or listing being watched. Refreshed automatically by
+ * `refreshDestinations` when rules, presets, file types, or the download folder change. */
+export function useWatchedFolderPreview({
+  sourceId,
+  sampleVideo,
+  sampleIndex,
+  folder,
+  presetId,
+  refreshKey = null,
+  enabled = true,
+}: {
+  sourceId: number | null
+  sampleVideo: VideoInfo | null
+  sampleIndex: number
+  folder: string
+  presetId: string | null
+  refreshKey?: number | null
+  enabled?: boolean
+}) {
+  return useQuery({
+    queryKey: [
+      ...queryKeys.downloadDestination,
+      "watched",
+      sourceId,
+      sampleVideo?.site ?? null,
+      sampleVideo?.videoId ?? null,
+      sampleIndex,
+      folder,
+      presetId,
+      refreshKey,
+    ],
+    queryFn: () =>
+      previewWatchedFolder({
+        sourceId,
+        sampleVideo,
+        sampleIndex,
+        folder: folder.trim() || null,
+        presetId,
+      }),
+    placeholderData: keepPreviousData,
+    enabled: enabled && (sourceId !== null || sampleVideo !== null),
+  })
 }
 
 /** A download whose folder is asked: the video, the preset it would start with (none for a post or a file host's

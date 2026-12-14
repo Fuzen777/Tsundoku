@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { fillPlaceholders, insertPlaceholder } from "./placeholders"
+import {
+  fillPlaceholders,
+  insertPlaceholder,
+  sitePlaceholderGroup,
+  watchedFolderPlaceholders,
+} from "./placeholders"
 
 describe("insertPlaceholder", () => {
   it("puts the placeholder where the cursor is", () => {
@@ -27,5 +32,36 @@ describe("fillPlaceholders", () => {
 
   it("leaves other braces as they are", () => {
     expect(fillPlaceholders("{post} {title} {x {}", { post: "a" })).toBe("a {title} {x {}")
+  })
+})
+
+describe("sitePlaceholderGroup and watchedFolderPlaceholders", () => {
+  it("detects Pixiv from site names and URLs and returns null for other sites", () => {
+    expect(sitePlaceholderGroup("pixiv.net")).toBe("Pixiv")
+    expect(sitePlaceholderGroup("Pixiv")).toBe("Pixiv")
+    expect(sitePlaceholderGroup("https://www.pixiv.net/users/12345/artworks")).toBe("Pixiv")
+    expect(sitePlaceholderGroup("x.com")).toBeNull()
+    expect(sitePlaceholderGroup("youtube.com")).toBeNull()
+    expect(sitePlaceholderGroup("")).toBeNull()
+  })
+
+  it("excludes torrent-only {tracker} everywhere and includes Pixiv placeholders only for Pixiv", () => {
+    const xPlaceholders = watchedFolderPlaceholders("x.com")
+    expect(xPlaceholders).not.toContain("tracker")
+    expect(xPlaceholders).toContain("account")
+    expect(xPlaceholders).toContain("uploader")
+    expect(xPlaceholders).not.toContain("tagsJa")
+    expect(xPlaceholders).not.toContain("series")
+
+    const pixivPlaceholders = watchedFolderPlaceholders("pixiv.net")
+    expect(pixivPlaceholders).not.toContain("tracker")
+    expect(pixivPlaceholders).toContain("account")
+    expect(pixivPlaceholders).toContain("tagsJa")
+    expect(pixivPlaceholders).toContain("tagsEn")
+    expect(pixivPlaceholders).toContain("tagsBoth")
+    expect(pixivPlaceholders).toContain("rating")
+    expect(pixivPlaceholders).toContain("workType")
+    expect(pixivPlaceholders).toContain("ai")
+    expect(pixivPlaceholders).toContain("series")
   })
 })

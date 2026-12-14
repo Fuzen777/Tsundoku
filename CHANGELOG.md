@@ -2,6 +2,14 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.155 · 2026-12-14
+
+### Added
+
+- **Watched Save In Placeholder Buttons & Live Real-Item Preview**:
+  - Added a shared `WatchedFolderField` component across both **Watch This Source** (`WatchForm`) and **Watched → Edit** (`SourceEditor`) featuring clickable **Insert** placeholder buttons under **Save In**, filtered automatically for the watched source's site (general folder placeholders excluding torrent-only `{tracker}`, plus Pixiv-specific placeholders on Pixiv sources).
+  - Added a live **For example:** destination preview resolved through the Rust core (`preview_watched_folder`, `WatchedSources::preview_folder`, and `WatchedStore::sample_item`) using a real item from the source (including already-seen items and preferring unlocked items first), showing what matching **Rules** pick while **Save In** is empty, updating live as you type or switch presets, showing full path + sample author/title in its tooltip, and offering a compact **Next Sample Item** button to cycle through other items.
+
 ## 0.2.154 · 2026-12-14
 
 ### Added

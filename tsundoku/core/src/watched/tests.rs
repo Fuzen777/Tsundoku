@@ -2607,3 +2607,277 @@ fn allows_watching_same_listing_in_distinct_containers_and_forwards_container_to
         WatchedError::AlreadyWatched
     );
 }
+
+#[test]
+fn previews_watched_folder_for_saved_source_cycling_unlocked_first_and_seen_items() {
+    use crate::metadata::{FanboxDetails, PostContents};
+
+    let test = Test::new();
+    let downloads = test.settings.get().downloads.resolved_folder();
+    let x_post = |id: &str, handle: &str, nick: &str, locked: bool| VideoInfo {
+        site: "twitter".to_owned(),
+        site_name: "x.com".to_owned(),
+        video_id: id.to_owned(),
+        url: format!("https://x.com/{handle}/status/{id}"),
+        title: format!("Post {id}"),
+        uploader: Some(nick.to_owned()),
+        account: Some(handle.to_owned()),
+        duration_seconds: None,
+        upload_date: Some("2026-12-10".to_owned()),
+        thumbnail_url: None,
+        best_height: None,
+        post: Some(PostContents {
+            images: 1,
+            videos: 0,
+            others: 0,
+        }),
+        files: None,
+        post_files: Vec::new(),
+        shared_files: Vec::new(),
+        playlist: Some("@me Likes".to_owned()),
+        tags: Vec::new(),
+        pixiv: None,
+        fanbox: locked.then_some(FanboxDetails {
+            fee: 500,
+            locked: true,
+        }),
+        links: Vec::new(),
+        trackers: Vec::new(),
+        direct: None,
+    };
+
+    // Added with FromNow so unlocked items stay `Seen` (0 new/skipped items), and `charlie` marked `Locked` first
+    // in listing order to confirm unlocked items are preferred ahead of locked ones.
+    let id = test
+        .sources
+        .add(NewWatchedSource {
+            url: "https://x.com/me/likes".to_owned(),
+            kind: ListingKind::Account,
+            name: "@me Likes".to_owned(),
+            custom_name: None,
+            site_name: "x.com".to_owned(),
+            thumbnail_url: None,
+            items: vec![
+                ListedVideo {
+                    video: x_post("3", "charlie", "Charlie", true),
+                    approximate_date: None,
+                },
+                ListedVideo {
+                    video: x_post("1", "alice", "Alice", false),
+                    approximate_date: None,
+                },
+                ListedVideo {
+                    video: x_post("2", "bob", "Bob", false),
+                    approximate_date: None,
+                },
+            ],
+            first: FirstItems::FromNow,
+            folder: None,
+            preset_id: None,
+            cookie_container: None,
+        })
+        .unwrap();
+    test.sources
+        .store
+        .set_state(
+            id,
+            &[ItemKey::of(&x_post("3", "charlie", "Charlie", true))],
+            ItemState::Locked,
+        )
+        .unwrap();
+
+    // Wait-free SQLite lookup prefers unlocked items first and wraps modulo total item count.
+    let first = test
+        .sources
+        .preview_folder(WatchedFolderPreviewRequest {
+            source_id: Some(id),
+            sample_index: 0,
+            folder: Some("X Likes\\{account}".to_owned()),
+            preset_id: Some("audio-mp3".to_owned()),
+            ..WatchedFolderPreviewRequest::default()
+        })
+        .unwrap()
+        .expect("seen items should still produce a preview");
+    assert_eq!(
+        first.destination.folder,
+        downloads.join("X Likes\\alice").display().to_string()
+    );
+    assert_eq!(first.destination.source, DestinationSource::Chosen);
+    assert_eq!(first.sample_title, "Post 1");
+    assert_eq!(first.sample_uploader.as_deref(), Some("Alice"));
+    assert_eq!(first.sample_account.as_deref(), Some("alice"));
+    assert_eq!((first.sample_index, first.sample_count), (0, 3));
+
+    let second = test
+        .sources
+        .preview_folder(WatchedFolderPreviewRequest {
+            source_id: Some(id),
+            sample_index: 1,
+            folder: Some("X Likes\\{account}".to_owned()),
+            ..WatchedFolderPreviewRequest::default()
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        second.destination.folder,
+        downloads.join("X Likes\\bob").display().to_string()
+    );
+    assert_eq!((second.sample_index, second.sample_count), (1, 3));
+
+    let wrapped = test
+        .sources
+        .preview_folder(WatchedFolderPreviewRequest {
+            source_id: Some(id),
+            sample_index: 5,
+            folder: Some("X Likes\\{account}".to_owned()),
+            ..WatchedFolderPreviewRequest::default()
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        wrapped.destination.folder,
+        downloads.join("X Likes\\charlie").display().to_string()
+    );
+    assert_eq!((wrapped.sample_index, wrapped.sample_count), (2, 3));
+
+    // Empty / whitespace Save In previews the Rules decision.
+    let by_rules = test
+        .sources
+        .preview_folder(WatchedFolderPreviewRequest {
+            source_id: Some(id),
+            sample_index: 0,
+            folder: Some("   ".to_owned()),
+            ..WatchedFolderPreviewRequest::default()
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        by_rules.destination.folder,
+        downloads.join("X").display().to_string()
+    );
+    assert_eq!(
+        by_rules.destination.source,
+        DestinationSource::Rule { number: 1 }
+    );
+}
+
+#[test]
+fn previews_watched_folder_for_unsaved_listing_presets_and_empty_sources() {
+    use crate::metadata::{PixivDetails, PixivWorkType, PostContents};
+
+    let test = Test::new();
+    let downloads = test.settings.get().downloads.resolved_folder();
+
+    // 0-item source and missing source both return None.
+    let empty_id = test.add(&[], FirstItems::FromNow);
+    assert_eq!(
+        test.sources
+            .preview_folder(WatchedFolderPreviewRequest {
+                source_id: Some(empty_id),
+                folder: Some("{site}".to_owned()),
+                ..WatchedFolderPreviewRequest::default()
+            })
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        test.sources
+            .preview_folder(WatchedFolderPreviewRequest {
+                source_id: Some(99_999),
+                folder: Some("{site}".to_owned()),
+                ..WatchedFolderPreviewRequest::default()
+            })
+            .unwrap(),
+        None
+    );
+
+    // Explicit `sample_video` (WatchForm) uses the selected preset for videos (`{preset}`).
+    let audio_preset = PresetManager::new(Arc::clone(&test.settings))
+        .overview()
+        .presets
+        .into_iter()
+        .find(|preset| preset.is_audio())
+        .expect("built-in audio preset");
+    let channel_video = VideoInfo {
+        playlist: Some("Someone".to_owned()),
+        ..video("v1")
+    };
+    let with_preset = test
+        .sources
+        .preview_folder(WatchedFolderPreviewRequest {
+            sample_video: Some(channel_video.clone()),
+            folder: Some("{playlist}\\{preset}".to_owned()),
+            preset_id: Some(audio_preset.id.clone()),
+            ..WatchedFolderPreviewRequest::default()
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        with_preset.destination.folder,
+        downloads
+            .join(format!("Someone\\{}", audio_preset.name))
+            .display()
+            .to_string()
+    );
+    assert_eq!(with_preset.destination.source, DestinationSource::Chosen);
+
+    // Empty Save In on WatchForm previews the catch-all rule (`YouTube`).
+    let rules_fallback = test
+        .sources
+        .preview_folder(WatchedFolderPreviewRequest {
+            sample_video: Some(channel_video),
+            folder: None,
+            preset_id: None,
+            ..WatchedFolderPreviewRequest::default()
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        rules_fallback.destination.folder,
+        downloads.join("YouTube").display().to_string()
+    );
+    assert_eq!(
+        rules_fallback.destination.source,
+        DestinationSource::Rule { number: 1 }
+    );
+
+    // Pixiv placeholders resolve cleanly when previewing a Pixiv listing post.
+    let pixiv_post = VideoInfo {
+        site: "pixiv".to_owned(),
+        site_name: "pixiv.net".to_owned(),
+        video_id: "12345".to_owned(),
+        url: "https://www.pixiv.net/artworks/12345".to_owned(),
+        title: "Artwork".to_owned(),
+        uploader: Some("Artist".to_owned()),
+        account: Some("artist_id".to_owned()),
+        post: Some(PostContents {
+            images: 2,
+            videos: 0,
+            others: 0,
+        }),
+        pixiv: Some(PixivDetails {
+            rating: Some("General".to_owned()),
+            work_type: Some(PixivWorkType::Illustration),
+            ai: true,
+            series: Some("My Series".to_owned()),
+        }),
+        ..video("12345")
+    };
+    let pixiv_preview = test
+        .sources
+        .preview_folder(WatchedFolderPreviewRequest {
+            sample_video: Some(pixiv_post),
+            folder: Some("Pixiv\\{account}\\{series} {ai}".to_owned()),
+            preset_id: Some(audio_preset.id),
+            ..WatchedFolderPreviewRequest::default()
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        pixiv_preview.destination.folder,
+        downloads
+            .join("Pixiv\\artist_id\\My Series AI")
+            .display()
+            .to_string()
+    );
+}
