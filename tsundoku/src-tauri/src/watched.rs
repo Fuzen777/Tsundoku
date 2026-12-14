@@ -206,6 +206,15 @@ pub fn set_watched_source_disabled(
 }
 
 #[tauri::command]
+pub fn set_watched_source_pinned(
+    watched: Watched<'_>,
+    id: i64,
+    pinned: bool,
+) -> Result<(), WatchedError> {
+    watched.set_pinned(id, pinned)
+}
+
+#[tauri::command]
 pub fn set_watched_site_disabled(
     watched: Watched<'_>,
     site_name: String,

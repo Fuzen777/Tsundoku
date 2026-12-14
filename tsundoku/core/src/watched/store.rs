@@ -82,6 +82,7 @@ pub(super) struct StoredSource {
     pub last_checked_at: Option<i64>,
     pub last_error: Option<PreviewError>,
     pub disabled: bool,
+    pub pinned: bool,
     pub cookie_container: Option<String>,
 }
 
@@ -109,7 +110,7 @@ pub(super) struct WatchedStore {
     database: Arc<Database>,
 }
 
-const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack, custom_name, disabled, cookie_container";
+const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack, custom_name, disabled, cookie_container, pinned";
 
 impl WatchedStore {
     pub fn new(database: Arc<Database>) -> Self {
@@ -625,6 +626,21 @@ impl WatchedStore {
         Ok(())
     }
 
+    /// Pins or unpins a watched source (`watched_sources.pinned`).
+    pub fn set_pinned(&self, id: i64, pinned: bool) -> Result<(), WatchedError> {
+        let connection = self.database.lock();
+        let updated = connection
+            .execute(
+                "UPDATE watched_sources SET pinned = ?2 WHERE id = ?1",
+                params![id, i64::from(pinned)],
+            )
+            .map_err(storage_error)?;
+        if updated == 0 {
+            return Err(WatchedError::NotFound);
+        }
+        Ok(())
+    }
+
     /// Forgets a source and its items.
     pub fn delete_source(&self, source: i64) -> Result<(), WatchedError> {
         let connection = self.database.lock();
@@ -704,6 +720,7 @@ fn source_from_row(row: &Row<'_>) -> rusqlite::Result<StoredSource> {
         custom_name: row.get(14)?,
         disabled: row.get::<_, i64>(15)? != 0,
         cookie_container: row.get(16)?,
+        pinned: row.get::<_, i64>(17)? != 0,
     })
 }
 

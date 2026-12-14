@@ -81,6 +81,10 @@ skippedItems: Array<WatchedItem>,
  */
 disabled: boolean, 
 /**
+ * Pinned by the user into the top Pinned section in Feeds (preserving pinned state across disable/enable).
+ */
+pinned: boolean, 
+/**
  * Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
  */
 cookieContainer: string | null, };

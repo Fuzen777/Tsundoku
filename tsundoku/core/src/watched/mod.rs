@@ -233,6 +233,9 @@ pub struct WatchedSource {
     pub skipped_items: Vec<WatchedItem>,
     /// Disabled by the user: skipped by Check All, site bulk checks, scheduled checks, All New Items, and the tab badge.
     pub disabled: bool,
+    /// Pinned by the user into the top Pinned section in Feeds (preserving pinned state across disable/enable).
+    #[serde(default)]
+    pub pinned: bool,
     /// Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
     #[serde(default)]
     pub cookie_container: Option<String>,
@@ -576,6 +579,7 @@ impl WatchedSources {
             last_checked_at: Some(now),
             last_error: None,
             disabled: false,
+            pinned: false,
             cookie_container,
         };
         let queued: Vec<ItemKey> = items
@@ -809,6 +813,13 @@ impl WatchedSources {
     pub fn set_disabled(&self, id: i64, disabled: bool) -> Result<(), WatchedError> {
         self.store.set_disabled(id, disabled)?;
         self.scheduler_wake.1.notify_all();
+        self.notify();
+        Ok(())
+    }
+
+    /// Pins or unpins a single watched source to the top Pinned section in Feeds.
+    pub fn set_pinned(&self, id: i64, pinned: bool) -> Result<(), WatchedError> {
+        self.store.set_pinned(id, pinned)?;
         self.notify();
         Ok(())
     }
@@ -1761,6 +1772,7 @@ impl WatchedSources {
             locked_items,
             skipped_items,
             disabled: source.disabled,
+            pinned: source.pinned,
             cookie_container: source.cookie_container,
         }
     }

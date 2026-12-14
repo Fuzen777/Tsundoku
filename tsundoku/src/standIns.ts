@@ -1122,6 +1122,11 @@ export const standIns = {
     else standInDisabledSources.delete(id)
     notifyStandInWatched()
   },
+  setWatchedSourcePinned(id: number, pinned: boolean) {
+    if (pinned) standInPinnedSources.add(id)
+    else standInPinnedSources.delete(id)
+    notifyStandInWatched()
+  },
   addWatchedSource(source: NewWatchedSource): AddedWatchedSource {
     const cookieContainer = normalizeContainerId(source.cookieContainer)
     if (findWatchedSource(watchedStandIns(), source.url, cookieContainer)) {
@@ -1186,6 +1191,7 @@ export const standIns = {
       lockedItems: [],
       skippedItems: [],
       disabled: false,
+      pinned: false,
       cookieContainer,
     }
     standInAddedWatched.push(created)
@@ -2529,6 +2535,7 @@ function isOnX(link: string): boolean {
 /** Watched sources on three sites: a channel with new and skipped videos, a quiet channel, a playlist being checked,
  * an Instagram account whose last check failed and an X account with new posts, one of them found by the account too. */
 const standInDisabledSources = new Set<number>()
+const standInPinnedSources = new Set<number>()
 const standInAddedWatched: WatchedSource[] = []
 let nextStandInWatchedId = 100
 
@@ -2586,6 +2593,7 @@ function watchedStandIns(): WatchedSource[] {
       lockedItems: [],
       skippedItems: channel.items.slice(5, 7).map(toItem),
       disabled: false,
+      pinned: false,
       cookieContainer: null,
     },
     {
@@ -2611,6 +2619,7 @@ function watchedStandIns(): WatchedSource[] {
       lockedItems: [],
       skippedItems: [],
       disabled: false,
+      pinned: false,
       cookieContainer: null,
     },
     {
@@ -2636,6 +2645,7 @@ function watchedStandIns(): WatchedSource[] {
       lockedItems: [],
       skippedItems: [],
       disabled: false,
+      pinned: false,
       cookieContainer: null,
     },
     {
@@ -2661,6 +2671,7 @@ function watchedStandIns(): WatchedSource[] {
       lockedItems: [],
       skippedItems: [],
       disabled: false,
+      pinned: false,
       cookieContainer: "firefox-container-6",
     },
     {
@@ -2743,6 +2754,7 @@ function watchedStandIns(): WatchedSource[] {
       ],
       skippedItems: [],
       disabled: false,
+      pinned: false,
       cookieContainer: null,
     },
     {
@@ -2768,12 +2780,15 @@ function watchedStandIns(): WatchedSource[] {
       lockedItems: [],
       skippedItems: [],
       disabled: false,
+      pinned: false,
       cookieContainer: null,
     },
   ]
-  return [...sources, ...standInAddedWatched].map((source) =>
-    standInDisabledSources.has(source.id) ? { ...source, disabled: true } : source,
-  )
+  return [...sources, ...standInAddedWatched].map((source) => ({
+    ...source,
+    disabled: source.disabled || standInDisabledSources.has(source.id),
+    pinned: source.pinned || standInPinnedSources.has(source.id),
+  }))
 }
 
 /** The stand-in's Load More or Load All in progress, which `cancelLoadingMore` stops. */

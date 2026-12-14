@@ -1551,6 +1551,11 @@ export const strings = {
     collapse: (name: string) => `Collapse ${name}`,
     /** The group of the sources whose last check failed, above the rest. */
     needsAttention: "Needs Attention",
+    /** Collapsible group at the top of Feeds (below Needs Attention) holding pinned sources across sites. */
+    pinnedGroup: "Pinned",
+    pin: "Pin",
+    unpin: "Unpin",
+    pinnedBadge: "Pinned",
     /** The heading over the other sources, while some need attention and the list isn't grouped. */
     otherSources: "Other Sources",
     /** Header over active ungrouped sources when disabled sources sit below in `Disabled`. */

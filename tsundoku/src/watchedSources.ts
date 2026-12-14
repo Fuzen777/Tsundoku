@@ -105,8 +105,9 @@ export function needsAttention(source: WatchedSource, disabledSites: readonly st
 }
 
 /**
- * Sorts the sources, then groups them: Needs Attention first for active failed checks, then active sites (or Sources /
- * Other Sources when ungrouped), with disabled sites and individually disabled sources placed cleanly at the bottom.
+ * Sorts the sources, then groups them: Needs Attention first for active failed checks, then active Pinned sources
+ * across sites, then active sites (or Sources / Other Sources when ungrouped), with disabled sites and individually
+ * disabled sources placed cleanly at the bottom.
  */
 export function arrangeSources(
   sources: readonly WatchedSource[],
@@ -115,13 +116,19 @@ export function arrangeSources(
 ): ArrangedSources {
   const sorted = sortSources(sources, arrangement.sort, arrangement.descending)
   const failed = sorted.filter((source) => needsAttention(source, disabledSites))
+  const pinned = sorted.filter(
+    (source) => !isSourceEffectivelyDisabled(source, disabledSites) && source.lastError === null && source.pinned,
+  )
   const enabled = sorted.filter(
-    (source) => !isSourceEffectivelyDisabled(source, disabledSites) && source.lastError === null,
+    (source) => !isSourceEffectivelyDisabled(source, disabledSites) && source.lastError === null && !source.pinned,
   )
   const disabledAll = sorted.filter((source) => isSourceEffectivelyDisabled(source, disabledSites))
   const groups: ItemGroup<WatchedSource>[] = []
   if (failed.length > 0) {
-    groups.push({ key: "attention", label: strings.watched.needsAttention, rank: -1, items: failed })
+    groups.push({ key: "attention", label: strings.watched.needsAttention, rank: -2, items: failed })
+  }
+  if (pinned.length > 0) {
+    groups.push({ key: "pinned", label: strings.watched.pinnedGroup, rank: -1, items: pinned })
   }
   if (arrangement.group === "site") {
     const bySite = new Map<string, ItemGroup<WatchedSource>>()
@@ -159,7 +166,7 @@ export function arrangeSources(
       groups.push({
         key: "others",
         label:
-          failed.length > 0
+          failed.length > 0 || pinned.length > 0
             ? strings.watched.otherSources
             : disabledAll.length > 0
               ? strings.watched.activeSources
@@ -177,7 +184,10 @@ export function arrangeSources(
       })
     }
   }
-  return { groups, headings: arrangement.group === "site" || failed.length > 0 || disabledAll.length > 0 }
+  return {
+    groups,
+    headings: arrangement.group === "site" || failed.length > 0 || pinned.length > 0 || disabledAll.length > 0,
+  }
 }
 
 /**

@@ -2,6 +2,14 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.168 · 2026-12-14
+
+### Added
+
+- **Pin Sources to Top Section in Feeds (TSUN-081)**:
+  - Added persisted `pinned` state to followed sources (`watched_sources.pinned` via SQLite migration #49, `WatchedSources::set_pinned`, and `set_watched_source_pinned`) with **Pin** / **Unpin** actions in both each card's **More Actions** (`⋮`) and right-click menus, plus a subtle accent `Pin` indicator beside pinned source names.
+  - Added a top collapsible **Pinned** section across both **Group By: Site** and **Group By: None** (sitting cleanly below **Needs Attention**, inheriting the active **Sort By** and **Check All Under Pinned**, and listing in sidebar chapters and persisted collapse state), while leaving **All New Items** purely chronological and letting **Disabled** override **Pinned** without losing `pinned` state on re-enable.
+
 ## 0.2.167 · 2026-12-14
 
 ### Added

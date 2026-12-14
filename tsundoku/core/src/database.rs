@@ -424,6 +424,8 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE watched_sources_new RENAME TO watched_sources;
     CREATE UNIQUE INDEX watched_sources_url_container
         ON watched_sources (url, COALESCE(cookie_container, ''));",
+    // 49: whether a followed feed source is pinned to the top Pinned section in Feeds (TSUN-081).
+    "ALTER TABLE watched_sources ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub struct Database {
@@ -890,7 +892,10 @@ mod tests {
     fn migration_48_preserves_watched_items_and_allows_distinct_containers_per_url() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("tsundoku.db");
-        let target_migration = MIGRATIONS.len() - 1;
+        let target_migration = MIGRATIONS
+            .iter()
+            .position(|sql| sql.contains("watched_sources_url_container"))
+            .unwrap();
         {
             let connection = Connection::open(&path).unwrap();
             connection

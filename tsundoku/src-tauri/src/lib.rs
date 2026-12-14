@@ -720,6 +720,7 @@ pub fn run() {
             watched::check_watched_source,
             watched::check_watched_sources,
             watched::set_watched_source_disabled,
+            watched::set_watched_source_pinned,
             watched::set_watched_site_disabled,
             watched::download_watched_items,
             watched::download_new_watched_items,

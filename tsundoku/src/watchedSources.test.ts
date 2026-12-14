@@ -75,6 +75,7 @@ function source(id: number, facts: Partial<WatchedSource> = {}): WatchedSource {
     lockedItems: [],
     skippedItems: [],
     disabled: false,
+    pinned: false,
     cookieContainer: null,
     ...facts,
   }
@@ -383,6 +384,62 @@ describe("disabling sources and sites", () => {
     expect(isExpanded(youtubeB, new Map(), ["youtube.com"])).toBe(false)
     expect(isExpanded(youtubeB, new Map([[2, true]]), ["youtube.com"])).toBe(true)
     expect(isSourceEffectivelyDisabled(youtubeB, ["youtube.com"])).toBe(true)
+  })
+  it("pulls active pinned sources into a top Pinned group with precedence below Needs Attention and Disabled", () => {
+    const pinnedFailed = source(1, { name: "Failed Pin", siteName: "instagram.com", pinned: true, lastError: failed })
+    const pinnedX = source(2, {
+      name: "X Likes",
+      siteName: "x.com",
+      pinned: true,
+      newItems: [item("x1", { firstSeenAt: 100 * 86_400 })],
+    })
+    const pinnedPixiv = source(3, {
+      name: "Pixiv Bookmarks",
+      siteName: "pixiv.net",
+      pinned: true,
+      newItems: [
+        item("p1", { firstSeenAt: 50 * 86_400 }),
+        item("p2", { firstSeenAt: 200 * 86_400 }),
+      ],
+    })
+    const pinnedDisabled = source(4, { name: "Disabled Pin", siteName: "x.com", pinned: true, disabled: true })
+    const regularYt = source(5, { name: "YouTube Regular", siteName: "youtube.com", pinned: false })
+
+    // Grouped by site: Needs Attention (-2) -> Pinned (-1, sorted by active Sort By) -> regular sites -> Disabled.
+    const bySite = arrangeSources(
+      [regularYt, pinnedDisabled, pinnedX, pinnedFailed, pinnedPixiv],
+      { ...DEFAULT_WATCHED_ARRANGEMENT, group: "site", sort: "mostNew", descending: true },
+      [],
+    )
+    expect(bySite.headings).toBe(true)
+    expect(bySite.groups.map((g) => [g.key, g.rank, ids(g.items)])).toEqual([
+      ["attention", -2, [1]],
+      ["pinned", -1, [3, 2]],
+      ["site:youtube.com", 0, [5]],
+      ["disabled", 2, [4]],
+    ])
+
+    // Site-level disable moves a pinned source out of Pinned to Disabled site group without losing pinned flag.
+    const siteOff = arrangeSources([pinnedX, regularYt], { ...DEFAULT_WATCHED_ARRANGEMENT, group: "site" }, ["x.com"])
+    expect(siteOff.groups.map((g) => [g.key, ids(g.items)])).toEqual([
+      ["site:youtube.com", [5]],
+      ["disabled-site:x.com", [2]],
+    ])
+
+    // Ungrouped mode still surfaces Pinned heading above Other Sources, honoring Name ascending sort.
+    const ungrouped = arrangeSources(
+      [pinnedX, regularYt, pinnedPixiv],
+      { ...DEFAULT_WATCHED_ARRANGEMENT, group: "none", sort: "name", descending: false },
+      [],
+    )
+    expect(ungrouped.headings).toBe(true)
+    expect(ungrouped.groups.map((g) => [g.key, ids(g.items)])).toEqual([
+      ["pinned", [3, 2]],
+      ["others", [5]],
+    ])
+
+    // All New Items remains purely chronological regardless of pinning.
+    expect(allNewItems([pinnedX, pinnedPixiv], []).map((entry) => entry.video.videoId)).toEqual(["p2", "x1", "p1"])
   })
 })
 

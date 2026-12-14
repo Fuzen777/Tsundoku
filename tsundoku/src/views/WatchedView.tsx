@@ -14,6 +14,8 @@ import {
   Link,
   Loader2,
   Pencil,
+  Pin,
+  PinOff,
   Play,
   RefreshCw,
   Rss,
@@ -103,6 +105,7 @@ import {
   usePresets,
   useSetWatchedSiteDisabled,
   useSetWatchedSourceDisabled,
+  useSetWatchedSourcePinned,
   useWatchedArrangement,
   useWatchedOptions,
   useWatchedSources,
@@ -525,6 +528,7 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
   const { data: presets } = usePresets()
   const { showWatchedDownloads } = useAppActions()
   const setSourceDisabled = useSetWatchedSourceDisabled()
+  const setSourcePinned = useSetWatchedSourcePinned()
   const copyLink = useCopyLink()
   const menu = useContextMenu()
   const [editing, setEditing] = useState<false | "edit" | "rename">(false)
@@ -561,6 +565,11 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
   }
 
   const check = () => act(() => checkWatchedSource(source.id))
+  const togglePinnedItem: MenuItem = {
+    label: source.pinned ? text.unpin : text.pin,
+    icon: source.pinned ? PinOff : Pin,
+    onSelect: () => act(() => setSourcePinned(source.id, !source.pinned)),
+  }
   const toggleDisabledItem: MenuItem = {
     label: source.disabled ? text.enable : text.disable,
     icon: source.disabled ? Eye : EyeOff,
@@ -569,6 +578,7 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
   const moreItems: MenuItem[] = [
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(source.url)) },
     { label: text.rename, icon: Pencil, onSelect: () => setEditing("rename") },
+    togglePinnedItem,
     toggleDisabledItem,
     { label: text.remove, icon: Trash2, danger: true, onSelect: () => act(remove) },
   ]
@@ -581,6 +591,7 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(source.url) },
     { label: text.edit, icon: Pencil, onSelect: () => setEditing("edit") },
     { label: text.rename, icon: Pencil, onSelect: () => setEditing("rename") },
+    togglePinnedItem,
     toggleDisabledItem,
     { label: text.remove, icon: Trash2, danger: true, onSelect: () => act(remove) },
   ]
@@ -603,6 +614,15 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
               <span className="truncate font-semibold" data-tooltip={name}>
                 {name}
               </span>
+              {source.pinned && (
+                <span
+                  className="inline-flex shrink-0 text-accent"
+                  data-tooltip={text.pinnedBadge}
+                  aria-label={text.pinnedBadge}
+                >
+                  <Pin size={13} aria-hidden />
+                </span>
+              )}
               {disableBadge && (
                 <span className="shrink-0 rounded bg-input px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
                   {disableBadge}

@@ -1919,6 +1919,15 @@ export async function setWatchedSourceDisabled(id: number, disabled: boolean): P
   await invoke("set_watched_source_disabled", { id, disabled })
 }
 
+/** Pins or unpins a single watched source into the top Pinned section in Feeds. */
+export async function setWatchedSourcePinned(id: number, pinned: boolean): Promise<void> {
+  if (!isTauri()) {
+    standIns.setWatchedSourcePinned(id, pinned)
+    return
+  }
+  await invoke("set_watched_source_pinned", { id, pinned })
+}
+
 /** Enables or disables every watched source on `siteName` independently of per-source toggles. */
 export function setWatchedSiteDisabled(siteName: string, disabled: boolean): Promise<WatchedSettings> {
   if (!isTauri()) return Promise.resolve(standIns.setWatchedSiteDisabled(siteName, disabled))

@@ -2539,6 +2539,156 @@ fn disabling_sources_and_sites_independently_skips_batch_and_scheduled_checks() 
 }
 
 #[test]
+fn pinning_source_persists_across_reopen_and_survives_disable_toggle() {
+    let folder = tempfile::tempdir().unwrap();
+    let db_path = folder.path().join("tsundoku.db");
+    let settings = Arc::new(SettingsStore::open(folder.path().join("settings.json")).unwrap());
+    let downloads = folder.path().join("downloads").display().to_string();
+    settings
+        .update(|settings| {
+            settings.downloads.cookies_browser = None;
+            settings.downloads.folder = Some(downloads.clone());
+            settings.downloads.at_once = 1;
+        })
+        .unwrap();
+    let reader = Arc::new(FakeReader::default());
+    reader.lists(&["p1"]);
+    let listener = Arc::new(CountingListener::default());
+
+    let open_sources = || {
+        let database = Arc::new(Database::open(&db_path).unwrap());
+        let history = Arc::new(
+            History::new(Arc::clone(&database), folder.path().join("archive.txt")).unwrap(),
+        );
+        let presets = Arc::new(PresetManager::new(Arc::clone(&settings)));
+        let queue = DownloadQueue::open(QueueServices {
+            database: Arc::clone(&database),
+            history: Arc::clone(&history),
+            tools: Arc::new(ToolManager::new(
+                DataPaths::new(folder.path().to_path_buf()),
+                Arc::clone(&settings),
+                "0.0.0".to_owned(),
+            )),
+            presets: Arc::clone(&presets),
+            settings: Arc::clone(&settings),
+            logs_folder: folder.path().join("logs"),
+            runner: Arc::new(FailingRunner::default()) as Arc<dyn JobRunner>,
+            listener: Arc::new(NoQueueEvents),
+            source_choices: Arc::new(WatchedChoices::new(Arc::clone(&database))),
+        })
+        .unwrap();
+        WatchedSources::open(WatchedServices {
+            database,
+            history,
+            queue,
+            presets,
+            settings: Arc::clone(&settings),
+            reader: reader.clone() as Arc<dyn ListingReader>,
+            listener: listener.clone(),
+            pictures_folder: folder.path().join("pictures"),
+        })
+    };
+
+    let id = {
+        let sources = open_sources();
+        let id = sources
+            .add(NewWatchedSource {
+                url: "https://www.youtube.com/@PinnedArtist".to_owned(),
+                kind: ListingKind::Channel,
+                name: "Pinned Artist".to_owned(),
+                custom_name: None,
+                site_name: "youtube.com".to_owned(),
+                thumbnail_url: None,
+                items: vec![ListedVideo {
+                    video: video("p1"),
+                    approximate_date: None,
+                }],
+                first: FirstItems::FromNow,
+                folder: None,
+                preset_id: None,
+                cookie_container: None,
+            })
+            .unwrap();
+        let added = sources
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.id == id)
+            .unwrap();
+        assert!(!added.pinned);
+
+        assert_eq!(
+            sources.set_pinned(999_999, true),
+            Err(WatchedError::NotFound)
+        );
+
+        let changes_before = listener.changes.load(Ordering::SeqCst);
+        sources.set_pinned(id, true).unwrap();
+        let pinned = sources
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.id == id)
+            .unwrap();
+        assert!(pinned.pinned);
+        assert!(listener.changes.load(Ordering::SeqCst) > changes_before);
+
+        // Disabling keeps pinned = true in SQLite; re-enabling preserves pinned state across reopen too.
+        sources.set_disabled(id, true).unwrap();
+        let disabled = sources
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.id == id)
+            .unwrap();
+        assert!(disabled.disabled);
+        assert!(disabled.pinned);
+        id
+    };
+
+    {
+        let reopened = open_sources();
+        let persisted = reopened
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|source| source.id == id)
+            .unwrap();
+        assert!(persisted.disabled);
+        assert!(persisted.pinned);
+
+        reopened.set_disabled(id, false).unwrap();
+        let reenabled = reopened
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|source| source.id == id)
+            .unwrap();
+        assert!(!reenabled.disabled);
+        assert!(reenabled.pinned);
+
+        reopened.set_pinned(id, false).unwrap();
+        let unpinned = reopened
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|source| source.id == id)
+            .unwrap();
+        assert!(!unpinned.pinned);
+    }
+
+    let reopened_again = open_sources();
+    let final_state = reopened_again
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|source| source.id == id)
+        .unwrap();
+    assert!(!final_state.disabled);
+    assert!(!final_state.pinned);
+}
+
+#[test]
 fn allows_watching_same_listing_in_distinct_containers_and_forwards_container_to_queue() {
     let test = Test::new();
     let likes = "https://x.com/i/history/likes";

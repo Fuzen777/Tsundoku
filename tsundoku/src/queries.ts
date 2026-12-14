@@ -68,6 +68,7 @@ import {
   previewWatchedFolder,
   setWatchedSiteDisabled,
   setWatchedSourceDisabled,
+  setWatchedSourcePinned,
   getRuleRightAway,
   getRuleSkipClipboard,
   getRuleTakeBrowser,
@@ -1066,6 +1067,15 @@ export function useSetWatchedSourceDisabled() {
   const queryClient = useQueryClient()
   return async (id: number, disabled: boolean) => {
     await setWatchedSourceDisabled(id, disabled)
+    await queryClient.invalidateQueries({ queryKey: queryKeys.watched })
+  }
+}
+
+/** Pins or unpins an individual watched source into the top Pinned section in Feeds. */
+export function useSetWatchedSourcePinned() {
+  const queryClient = useQueryClient()
+  return async (id: number, pinned: boolean) => {
+    await setWatchedSourcePinned(id, pinned)
     await queryClient.invalidateQueries({ queryKey: queryKeys.watched })
   }
 }
