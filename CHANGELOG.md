@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.161 · 2026-12-14
+
+### Changed
+
+- Tightened the **Watch & Keep Picking** confirmation toast copy from `"Watching it now. It's in Watched."` / **Open Watched** to `"Added to Watched"` with a **Go There** action.
+
 ## 0.2.160 · 2026-12-14
 
 ### Added

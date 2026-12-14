@@ -1508,8 +1508,8 @@ export const strings = {
       ],
     },
     cancel: "Cancel",
-    added: "Watching it now. It's in Watched.",
-    open: "Open Watched",
+    added: "Added to Watched",
+    open: "Go There",
     emptyTitle: "Nothing Watched",
     emptyBody:
       "Paste a channel, playlist or account link, then Watch on its list. Watched sources stay here, and Check Now lists what's new on them.",
