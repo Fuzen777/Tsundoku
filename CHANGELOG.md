@@ -2,6 +2,14 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.157 · 2026-12-14
+
+### Fixed
+
+- **Bandwidth in Use Showing 0 for X & Instagram Downloads (TSUN-071)**:
+  - Measured live transferred bytes and smoothed transfer speeds every 500 ms across `gallery-dl` post runs (`post_runner.rs` + `process::run_events`) by sampling `job.temp_folder` partial files together with completed output files without double-counting resumed `.part` files, moved files, or already-downloaded `#` skips, settling back to `0 B/s` when idle during pacing sleeps.
+  - Updated **Downloads** row size details (`sizeDetails` in `queueItems.ts`) to show transferred bytes and speed even when total size is unknown.
+
 ## 0.2.156 · 2026-12-14
 
 ### Fixed

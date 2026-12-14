@@ -2,7 +2,9 @@
 //! Settings → Posts of Images says (`post_names`), into the item's folder. gallery-dl writes the path of each file it saves, which gives the progress and
 //! the files made.
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::runner::{
     JobOutcome, JobSpec, KEPT_ERROR_LINES, PostJob, make_folders, open_log, seconds_since_epoch,
@@ -14,11 +16,17 @@ use crate::gallery::classify_download_failure;
 use crate::metadata::PreviewError;
 use crate::pixiv_account::{self, GalleryDlConfig};
 use crate::pixiv_warning;
-use crate::process::{self, OutputLine, ProgramCommand, RunError};
+use crate::process::{self, OutputLine, ProgramCommand, RunError, RunEvent};
 use crate::tools::{ToolId, start_error};
 
 /// What gallery-dl writes for a file it already has, before its path.
 const SKIPPED_PREFIX: &str = "# ";
+/// How often `PostMeter` emits live transfer speed updates from partial files in `job.temp_folder`.
+const SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
+/// Floor window when computing an immediate speed upon fast file completion.
+const MIN_SPEED_WINDOW: Duration = Duration::from_millis(100);
+/// Consecutive zero-byte intervals before smoothing drops to `0 B/s` during pacing sleeps.
+const IDLE_TICKS_TO_ZERO: u8 = 2;
 
 pub(super) fn run(
     job: &JobSpec,
@@ -60,20 +68,28 @@ pub(super) fn run(
 
     let mut files = Vec::new();
     let mut errors = Vec::new();
-    let result = process::run(&command, cancel, None, |line| {
-        write_log(&mut log, line.text());
-        match line {
-            OutputLine::Stdout(text) => {
-                if let Some(file) = saved_file(&text) {
-                    files.push(file);
-                    on_progress(progress(files.len(), post.files));
+    let mut meter = PostMeter::new(job.temp_folder.clone(), post.files, Instant::now());
+    let result = process::run_events(&command, cancel, None, |event| match event {
+        RunEvent::Line(line) => {
+            write_log(&mut log, line.text());
+            match line {
+                OutputLine::Stdout(text) => {
+                    if let Some(saved) = saved_file(&text) {
+                        files.push(saved.path.clone());
+                        on_progress(meter.record_file(&saved, Instant::now()));
+                    }
+                }
+                OutputLine::Stderr(text) => {
+                    if errors.len() == KEPT_ERROR_LINES {
+                        errors.remove(0);
+                    }
+                    errors.push(text);
                 }
             }
-            OutputLine::Stderr(text) => {
-                if errors.len() == KEPT_ERROR_LINES {
-                    errors.remove(0);
-                }
-                errors.push(text);
+        }
+        RunEvent::Tick => {
+            if let Some(update) = meter.tick(Instant::now()) {
+                on_progress(update);
             }
         }
     });
@@ -164,17 +180,162 @@ pub(crate) fn arguments(
     args
 }
 
-/// The file a line of gallery-dl's output names: one it saved, or one it already had ("# " and its path).
-fn saved_file(line: &str) -> Option<PathBuf> {
-    let path = line.strip_prefix(SKIPPED_PREFIX).unwrap_or(line).trim();
-    (!path.is_empty()).then(|| PathBuf::from(path))
+/// A line written by `gallery-dl`: either newly saved or already on disk (`# <path>`).
+#[derive(Debug, PartialEq, Eq)]
+struct SavedLine {
+    path: PathBuf,
+    skipped: bool,
 }
 
-fn progress(done: usize, expected: u32) -> DownloadProgress {
-    DownloadProgress {
-        // A post can hold more files than its preview counted.
-        fraction: (expected > 0).then(|| (done as f64 / f64::from(expected)).min(1.0)),
-        ..DownloadProgress::at(DownloadStage::Downloading)
+/// The file a line of gallery-dl's output names: one it saved, or one it already had ("# " and its path).
+fn saved_file(line: &str) -> Option<SavedLine> {
+    let (skipped, raw) = match line.strip_prefix(SKIPPED_PREFIX) {
+        Some(rest) => (true, rest),
+        None => (false, line),
+    };
+    let path = raw.trim();
+    (!path.is_empty()).then(|| SavedLine {
+        path: PathBuf::from(path),
+        skipped,
+    })
+}
+
+fn file_fraction(done: usize, expected: u32) -> Option<f64> {
+    (expected > 0).then(|| (done as f64 / f64::from(expected)).min(1.0))
+}
+
+/// Sums regular file byte lengths inside `dir`, ignoring missing or transient entries while `gallery-dl` writes.
+fn dir_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_file() {
+            total = total.saturating_add(entry.metadata().map_or(0, |meta| meta.len()));
+        } else if file_type.is_dir() {
+            total = total.saturating_add(dir_bytes(&entry.path()));
+        }
+    }
+    total
+}
+
+/// Measures transferred bytes and transfer speed for a `gallery-dl` run by sampling `job.temp_folder` partial files
+/// together with completed output files, so resuming `.part` files and file moves never double-count or spike.
+struct PostMeter {
+    temp_folder: PathBuf,
+    expected_files: u32,
+    done_files: usize,
+    completed_bytes: u64,
+    high_water: u64,
+    transferred_bytes: u64,
+    last_report: Instant,
+    bytes_since_report: u64,
+    speed: Option<f64>,
+    idle_ticks: u8,
+}
+
+impl PostMeter {
+    fn new(temp_folder: PathBuf, expected_files: u32, now: Instant) -> Self {
+        let initial_temp_bytes = dir_bytes(&temp_folder);
+        Self {
+            temp_folder,
+            expected_files,
+            done_files: 0,
+            completed_bytes: 0,
+            high_water: initial_temp_bytes,
+            transferred_bytes: 0,
+            last_report: now,
+            bytes_since_report: 0,
+            speed: None,
+            idle_ticks: 0,
+        }
+    }
+
+    fn sample_bytes(&mut self) {
+        let observed = self
+            .completed_bytes
+            .saturating_add(dir_bytes(&self.temp_folder));
+        let delta = observed.saturating_sub(self.high_water);
+        if delta > 0 {
+            self.high_water = observed;
+            self.transferred_bytes = self.transferred_bytes.saturating_add(delta);
+            self.bytes_since_report = self.bytes_since_report.saturating_add(delta);
+        }
+    }
+
+    fn update_speed(&mut self, bytes: u64, elapsed: Duration) {
+        let secs = elapsed.max(MIN_SPEED_WINDOW).as_secs_f64();
+        let instant = bytes as f64 / secs;
+        self.speed = Some(
+            self.speed
+                .filter(|prev| *prev > 0.0)
+                .map_or(instant, |prev| prev * 0.7 + instant * 0.3),
+        );
+        self.idle_ticks = 0;
+    }
+
+    fn tick(&mut self, now: Instant) -> Option<DownloadProgress> {
+        let elapsed = now.saturating_duration_since(self.last_report);
+        if elapsed < SAMPLE_INTERVAL {
+            return None;
+        }
+        self.sample_bytes();
+        self.last_report = now;
+        if self.bytes_since_report > 0 {
+            let bytes = self.bytes_since_report;
+            self.bytes_since_report = 0;
+            self.update_speed(bytes, elapsed);
+            return Some(self.progress());
+        }
+        if let Some(prev) = self.speed
+            && prev > 0.0
+        {
+            self.idle_ticks = self.idle_ticks.saturating_add(1);
+            self.speed = Some(if self.idle_ticks >= IDLE_TICKS_TO_ZERO {
+                0.0
+            } else {
+                prev * 0.5
+            });
+            return Some(self.progress());
+        }
+        None
+    }
+
+    fn record_file(&mut self, saved: &SavedLine, now: Instant) -> DownloadProgress {
+        self.done_files = self.done_files.saturating_add(1);
+        if !saved.skipped {
+            let size = fs::metadata(&saved.path).map_or(0, |meta| meta.len());
+            self.completed_bytes = self.completed_bytes.saturating_add(size);
+            self.sample_bytes();
+            let elapsed = now.saturating_duration_since(self.last_report);
+            if self.bytes_since_report > 0
+                && (elapsed >= SAMPLE_INTERVAL || self.speed.is_none_or(|speed| speed == 0.0))
+            {
+                let bytes = self.bytes_since_report;
+                self.bytes_since_report = 0;
+                self.last_report = now;
+                self.update_speed(bytes, elapsed);
+            }
+        }
+        self.progress()
+    }
+
+    fn progress(&self) -> DownloadProgress {
+        DownloadProgress {
+            // A post can hold more files than its preview counted.
+            fraction: (self.done_files > 0)
+                .then(|| file_fraction(self.done_files, self.expected_files))
+                .flatten(),
+            downloaded_bytes: (self.transferred_bytes > 0).then_some(self.transferred_bytes),
+            total_bytes: None,
+            speed: self.speed,
+            eta: None,
+            ..DownloadProgress::at(DownloadStage::Downloading)
+        }
     }
 }
 
@@ -306,19 +467,119 @@ mod tests {
     fn reads_saved_and_skipped_files() {
         assert_eq!(
             saved_file(r"D:\Pictures\Instagram\3780_1.jpg"),
-            Some(PathBuf::from(r"D:\Pictures\Instagram\3780_1.jpg"))
+            Some(SavedLine {
+                path: PathBuf::from(r"D:\Pictures\Instagram\3780_1.jpg"),
+                skipped: false,
+            })
         );
         assert_eq!(
             saved_file(r"# D:\Pictures\Instagram\3780_2.jpg"),
-            Some(PathBuf::from(r"D:\Pictures\Instagram\3780_2.jpg"))
+            Some(SavedLine {
+                path: PathBuf::from(r"D:\Pictures\Instagram\3780_2.jpg"),
+                skipped: true,
+            })
         );
         assert_eq!(saved_file("  "), None);
     }
 
     #[test]
     fn counts_progress_by_files() {
-        assert_eq!(progress(1, 4).fraction, Some(0.25));
-        assert_eq!(progress(5, 4).fraction, Some(1.0));
-        assert_eq!(progress(1, 0).fraction, None);
+        assert_eq!(file_fraction(1, 4), Some(0.25));
+        assert_eq!(file_fraction(5, 4), Some(1.0));
+        assert_eq!(file_fraction(1, 0), None);
+    }
+
+    #[test]
+    fn post_meter_measures_part_growth_moves_and_pacing_idle() {
+        let root = std::env::temp_dir().join(format!(
+            "tsundoku-post-meter-{}-{}",
+            std::process::id(),
+            seconds_since_epoch()
+        ));
+        let temp = root.join("temp");
+        let dest = root.join("out");
+        fs::create_dir_all(&temp).unwrap();
+        fs::create_dir_all(&dest).unwrap();
+
+        // Pre-existing `.part` bytes from a resumed download do not count as new transfer speed.
+        let part = temp.join("1.part");
+        fs::write(&part, vec![0u8; 400]).unwrap();
+
+        let t0 = Instant::now();
+        let mut meter = PostMeter::new(temp.clone(), 2, t0);
+        assert_eq!(meter.tick(t0 + Duration::from_millis(200)), None);
+
+        // Appending 1,000 bytes in 500 ms yields ~2,000 B/s.
+        fs::write(&part, vec![0u8; 1_400]).unwrap();
+        let p1 = meter.tick(t0 + Duration::from_millis(500)).unwrap();
+        assert_eq!(p1.downloaded_bytes, Some(1_000));
+        assert_eq!(p1.total_bytes, None);
+        assert!((p1.speed.unwrap() - 2_000.0).abs() < 1.0);
+
+        // Moving the finished part file to `dest` and announcing it must not double-count.
+        let out1 = dest.join("1.jpg");
+        fs::rename(&part, &out1).unwrap();
+        let p2 = meter.record_file(
+            &SavedLine {
+                path: out1,
+                skipped: false,
+            },
+            t0 + Duration::from_millis(550),
+        );
+        assert_eq!(p2.fraction, Some(0.5));
+        assert_eq!(p2.downloaded_bytes, Some(1_000));
+
+        // Pacing sleep with zero new bytes decays then settles cleanly to 0 B/s.
+        let idle1 = meter.tick(t0 + Duration::from_millis(1_000)).unwrap();
+        assert!((idle1.speed.unwrap() - 1_000.0).abs() < 1.0);
+        let idle2 = meter.tick(t0 + Duration::from_millis(1_500)).unwrap();
+        assert_eq!(idle2.speed, Some(0.0));
+        assert_eq!(meter.tick(t0 + Duration::from_millis(2_000)), None);
+
+        // Skipped file advances fraction without counting its size as transferred bytes.
+        let out2 = dest.join("2.jpg");
+        fs::write(&out2, vec![0u8; 5_000]).unwrap();
+        let p3 = meter.record_file(
+            &SavedLine {
+                path: out2,
+                skipped: true,
+            },
+            t0 + Duration::from_millis(2_100),
+        );
+        assert_eq!(p3.fraction, Some(1.0));
+        assert_eq!(p3.downloaded_bytes, Some(1_000));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn post_meter_caps_immediate_speed_on_fast_completion() {
+        let root = std::env::temp_dir().join(format!(
+            "tsundoku-post-fast-{}-{}",
+            std::process::id(),
+            seconds_since_epoch()
+        ));
+        let temp = root.join("temp");
+        let dest = root.join("out");
+        fs::create_dir_all(&temp).unwrap();
+        fs::create_dir_all(&dest).unwrap();
+
+        let t0 = Instant::now();
+        let mut meter = PostMeter::new(temp, 1, t0);
+        let file = dest.join("fast.jpg");
+        fs::write(&file, vec![0u8; 50_000]).unwrap();
+
+        let progress = meter.record_file(
+            &SavedLine {
+                path: file,
+                skipped: false,
+            },
+            t0 + Duration::from_millis(5),
+        );
+        assert_eq!(progress.downloaded_bytes, Some(50_000));
+        // 50,000 bytes floored by 100 ms = 500,000 B/s rather than 10,000,000 B/s.
+        assert!((progress.speed.unwrap() - 500_000.0).abs() < 1.0);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -50,6 +50,24 @@ describe("the title bar's speeds", () => {
     expect(downloadsSpeed(items, (item) => (item.id === 1 ? moving(5 * MB) : item.progress))).toBe(5 * MB + 300 * KB)
     // One running without progress yet still counts as running.
     expect(downloadsSpeed([download(1, "running")], () => null)).toBe(0)
+    // A gallery-dl post with no totalBytes still contributes live speed and settles to 0 while pacing.
+    const gallerydlActive: DownloadProgress = {
+      stage: "downloading",
+      fraction: 0.25,
+      downloadedBytes: 1_500_000,
+      totalBytes: null,
+      speed: 750 * KB,
+      eta: null,
+    }
+    expect(downloadsSpeed([download(6, "running", { progress: gallerydlActive })], (entry) => entry.progress)).toBe(
+      750 * KB,
+    )
+    expect(
+      downloadsSpeed(
+        [download(6, "running", { progress: { ...gallerydlActive, speed: 0 } })],
+        (entry) => entry.progress,
+      ),
+    ).toBe(0)
     expect(downloadsSpeed(items.slice(3), (item) => item.progress)).toBeNull()
   })
 

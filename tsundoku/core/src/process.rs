@@ -166,6 +166,12 @@ impl CollectedOutput {
     }
 }
 
+/// One event emitted while a program runs (`run_events`): a line it wrote, or a periodic poll tick.
+pub enum RunEvent {
+    Line(OutputLine),
+    Tick,
+}
+
 /// Runs a program to its end, handing each line it writes to `on_line`. Ends it, and everything it started, when
 /// `cancel` is set or after `timeout`.
 pub fn run(
@@ -174,12 +180,27 @@ pub fn run(
     timeout: Option<Duration>,
     mut on_line: impl FnMut(OutputLine),
 ) -> Result<ExitStatus, RunError> {
-    let mut logged = RunLog::start(command);
-    let outcome = run_to_end(command, cancel, timeout, |line| {
-        if let Some(logged) = &mut logged {
-            logged.saw(&line);
+    run_events(command, cancel, timeout, |event| {
+        if let RunEvent::Line(line) = event {
+            on_line(line);
         }
-        on_line(line);
+    })
+}
+
+/// Runs a program to its end, handing each output line and periodic poll tick to `on_event`. Ends it, and
+/// everything it started, when `cancel` is set or after `timeout`.
+pub fn run_events(
+    command: &ProgramCommand,
+    cancel: &CancelToken,
+    timeout: Option<Duration>,
+    mut on_event: impl FnMut(RunEvent),
+) -> Result<ExitStatus, RunError> {
+    let mut logged = RunLog::start(command);
+    let outcome = run_to_end(command, cancel, timeout, |event| {
+        if let (Some(logged), RunEvent::Line(line)) = (&mut logged, &event) {
+            logged.saw(line);
+        }
+        on_event(event);
     });
     if let Some(logged) = logged {
         logged.end(&outcome);
@@ -191,7 +212,7 @@ fn run_to_end(
     command: &ProgramCommand,
     cancel: &CancelToken,
     timeout: Option<Duration>,
-    mut on_line: impl FnMut(OutputLine),
+    mut on_event: impl FnMut(RunEvent),
 ) -> Result<ExitStatus, RunError> {
     let started = Instant::now();
     // Dropped last, once the program and everything it started have ended.
@@ -209,12 +230,19 @@ fn run_to_end(
     loop {
         // The channel closes once both outputs are closed, which is when the program and everything it started ended.
         match lines.recv_timeout(POLL_INTERVAL) {
-            Ok(line) => on_line(line),
+            Ok(line) => {
+                on_event(RunEvent::Line(line));
+                if stopped_because.is_none() {
+                    on_event(RunEvent::Tick);
+                }
+            }
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
                 // Something it started may outlive it and hold its output open; end that too, so reading stops.
                 if process.has_exited() {
                     process.end_tree();
+                } else if stopped_because.is_none() {
+                    on_event(RunEvent::Tick);
                 }
             }
         }
@@ -685,5 +713,24 @@ mod tests {
         cancel.cancel();
         assert!(matches!(runner.join().unwrap(), Err(RunError::Cancelled)));
         assert!(!is_running_from(&folder));
+    }
+
+    #[test]
+    fn emits_periodic_ticks_while_a_program_runs() {
+        let cancel = CancelToken::new();
+        let mut ticks = 0u32;
+        let status = run_events(
+            &cmd("ping -n 2 127.0.0.1"),
+            &cancel,
+            Some(Duration::from_secs(10)),
+            |event| {
+                if matches!(event, RunEvent::Tick) {
+                    ticks += 1;
+                }
+            },
+        )
+        .unwrap();
+        assert!(status.success());
+        assert!(ticks >= 1, "expected at least one tick during child run");
     }
 }

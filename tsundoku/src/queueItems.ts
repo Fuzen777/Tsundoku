@@ -169,7 +169,13 @@ export function sizeDetails(item: QueueItem, progress: DownloadProgress | null):
   if (progress?.stage === "countdown") {
     return [progress.eta === null ? null : strings.queue.timeLeft(formatDuration(progress.eta))]
   }
-  if (!progress || progress.totalBytes === null) return []
+  if (!progress) return []
+  if (progress.totalBytes === null) {
+    return [
+      progress.downloadedBytes ? formatBytes(progress.downloadedBytes) : null,
+      progress.speed ? formatSpeed(progress.speed) : null,
+    ]
+  }
   return [
     strings.queue.progress(formatBytes(progress.downloadedBytes ?? 0), formatBytes(progress.totalBytes)),
     progress.speed ? formatSpeed(progress.speed) : null,
