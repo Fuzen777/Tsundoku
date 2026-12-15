@@ -190,6 +190,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   // Torrents
   entry("torrents-seeding", "settings-torrents", text.torrentsSeeding, ["seed", "seeding", "ratio", "hours", "extracted archives", "cleanup"]),
   entry("torrents-speed", "settings-torrents-speed", text.torrentsSpeed, ["speed limit", "download limit", "upload limit", "torrents at once", "queue"]),
+  entry("torrents-root", "settings-torrents-folders", text.torrentRoot, ["torrent folder", "root", "seed folder", "seeding", "drive"]),
   entry("torrents-unfinished", "settings-torrents-folders", text.unfinished, ["unfinished", "incomplete", "temp folder", "move"]),
   entry("torrents-watch-folder", "settings-torrents-folders", text.fromFolder, [".torrent", "watch folder", "auto add", "recycle"]),
   entry("torrents-open-with", "settings-torrents-folders", text.openWith, ["magnet", ".torrent", "handler", "default apps", "file association"]),

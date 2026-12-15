@@ -842,6 +842,7 @@ fn no_actions() -> rules::FolderRule {
         download_right_away: None,
         unpack: None,
         seed: None,
+        torrent_folder: None,
         take_browser: None,
         join: rules::ConditionJoin::All,
     }
@@ -3532,6 +3533,7 @@ fn browser_detected_streams_route_through_pending_rules_history_and_queue() {
         take_browser: None,
         unpack: None,
         seed: None,
+        torrent_folder: None,
     });
     rules.save(list).unwrap();
 
@@ -3703,6 +3705,7 @@ fn package_assignment_precedence_detach_dissolve_and_start_in_pending() {
                 download_right_away: None,
                 unpack: None,
                 seed: None,
+                torrent_folder: None,
                 take_browser: None,
             });
         })

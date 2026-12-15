@@ -65,6 +65,7 @@ describe("matchesRuleFilter", () => {
     const byNegatedSource = rule({ conditions: [condition("source", "isNot", "torrent")] })
     const bySeedOn = rule({ seed: true })
     const bySeedOff = rule({ seed: false })
+    const byTorrentFolder = rule({ torrentFolder: "E:\\Torrents" })
     const bySite = rule({ conditions: [condition("site", "is", "Torrent\nYouTube")] })
     const unrelated = rule({ conditions: [condition("site", "is", "YouTube")], folder: "{site}" })
 
@@ -73,6 +74,7 @@ describe("matchesRuleFilter", () => {
     expect(matchesRuleFilter(byMultiSource, "torrents")).toBe(true)
     expect(matchesRuleFilter(byNegatedSource, "torrents")).toBe(false)
     expect(matchesRuleFilter(bySeedOn, "torrents")).toBe(true)
+    expect(matchesRuleFilter(byTorrentFolder, "torrents")).toBe(true)
     expect(matchesRuleFilter(bySeedOff, "torrents")).toBe(true)
     expect(matchesRuleFilter(bySite, "torrents")).toBe(true)
     expect(matchesRuleFilter(unrelated, "torrents")).toBe(false)

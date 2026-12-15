@@ -119,6 +119,13 @@ pub struct FolderRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub seed: Option<bool>,
+    /// The torrents' root folder for matching torrents (TSUN-083), over Settings → Torrents → Torrent Folder: where
+    /// their split archives seed from, where Unfinished Torrents is by default, and what a folder that isn't a full
+    /// path is inside. `None` to leave it to the rules before it, then Settings. Missing in rules saved before 0.2.169,
+    /// and left out of the JSON while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub torrent_folder: Option<String>,
     /// Whether matching browser downloads are taken into Tsundoku (`Take`), downloaded in the browser with zero probe
     /// and adopted once complete (`Adopt`), left to the browser (`Leave`), or follow Settings → Browser (`None`). Only
     /// automatic rules set this. Missing in rules saved before 0.2.112, upgraded from `bool` in 0.2.149.
@@ -467,6 +474,14 @@ pub struct SeedingRule {
     pub rule: u32,
 }
 
+/// The torrents' root folder by the rules, and the rule that says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TorrentFolderRule {
+    pub folder: String,
+    /// The rule, numbered from 1 as the Rules view lists them.
+    pub rule: u32,
+}
+
 /// Whether browser downloads are taken by the rules, and the rule that says so, for Rules' Test a Link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -659,6 +674,7 @@ pub fn with_catch_all_first(rules: Vec<FolderRule>) -> Vec<FolderRule> {
             download_right_away: None,
             unpack: None,
             seed: None,
+            torrent_folder: None,
             take_browser: None,
             join: ConditionJoin::All,
             ..rule
@@ -698,6 +714,7 @@ pub fn catch_all_rule() -> FolderRule {
         download_right_away: None,
         unpack: None,
         seed: None,
+        torrent_folder: None,
         take_browser: None,
         join: ConditionJoin::All,
     }
@@ -735,6 +752,7 @@ pub fn small_browser_downloads_rule() -> FolderRule {
         download_right_away: None,
         unpack: None,
         seed: None,
+        torrent_folder: None,
         take_browser: Some(TakeBrowserAction::Adopt),
         join: ConditionJoin::All,
     }
@@ -757,7 +775,8 @@ pub fn migrate_small_browser_starter(rules: &mut [FolderRule]) {
             && rule.preset_id.is_none()
             && rule.download_right_away.is_none()
             && rule.unpack.is_none()
-            && rule.seed.is_none();
+            && rule.seed.is_none()
+            && rule.torrent_folder.is_none();
         if untouched {
             rule.take_browser = Some(TakeBrowserAction::Adopt);
         }
@@ -789,6 +808,7 @@ pub fn posts_folder_rule(folder: &str) -> FolderRule {
         download_right_away: None,
         unpack: None,
         seed: None,
+        torrent_folder: None,
         take_browser: None,
         join: ConditionJoin::All,
     }
@@ -1300,6 +1320,10 @@ impl FolderRule {
             && self.download_right_away.is_none()
             && self.unpack.is_none()
             && self.seed.is_none()
+            && self
+                .torrent_folder
+                .as_deref()
+                .is_none_or(|folder| folder.trim().is_empty())
             && self.take_browser.is_none()
         {
             return Err(RuleError::NoAction { rule: number });
@@ -1804,6 +1828,34 @@ pub fn seeding_rule(
             seed,
             rule: rule_number(index),
         })
+    };
+    picked_rule(rules, picked)
+        .and_then(|(index, rule)| decided(index, rule))
+        .or_else(|| {
+            rules.iter().enumerate().rev().find_map(|(index, rule)| {
+                (rule.applies_by_itself() && rule.matches(subject))
+                    .then(|| decided(index, rule))
+                    .flatten()
+            })
+        })
+}
+
+/// The torrents' root folder by the rules: the rule picked for a torrent (`picked`, by ID) when it sets one, else the
+/// last rule that's on, sets one and matches, with that rule. `None` leaves it to Settings → Torrents.
+pub fn torrent_folder_rule(
+    rules: &[FolderRule],
+    subject: &RuleSubject<'_>,
+    picked: Option<&str>,
+) -> Option<TorrentFolderRule> {
+    let decided = |index: usize, rule: &FolderRule| {
+        rule.torrent_folder
+            .as_deref()
+            .map(str::trim)
+            .filter(|folder| !folder.is_empty())
+            .map(|folder| TorrentFolderRule {
+                folder: folder.to_owned(),
+                rule: rule_number(index),
+            })
     };
     picked_rule(rules, picked)
         .and_then(|(index, rule)| decided(index, rule))
@@ -2848,6 +2900,7 @@ mod tests {
             download_right_away: None,
             unpack: None,
             seed: None,
+            torrent_folder: None,
             take_browser: None,
             join: ConditionJoin::All,
         }
@@ -4357,6 +4410,63 @@ mod tests {
             .validate(2)
             .is_ok(),
             "not seeding is something a rule does"
+        );
+    }
+
+    #[test]
+    fn the_last_rule_that_sets_one_gives_the_torrent_folder() {
+        let torrent = torrent(&["udp://tracker.example.org:1337/announce"]);
+        let subject = RuleSubject {
+            video: &torrent,
+            preset: None,
+            file_types: file_types::defaults(),
+        };
+        let rooted = |id: &str, folder: &str, conditions: Vec<RuleCondition>| FolderRule {
+            id: id.to_owned(),
+            torrent_folder: Some(folder.to_owned()),
+            ..rule(conditions, "")
+        };
+        let rules = vec![
+            rooted("everything", r"E:\Torrents", Vec::new()),
+            rooted(
+                "tracker",
+                r"F:\Seeds",
+                vec![condition(
+                    RuleField::Tracker,
+                    RuleOperator::Is,
+                    "tracker.example.org",
+                )],
+            ),
+            rooted("blank", "  ", Vec::new()),
+            rule(Vec::new(), r"D:\All"),
+        ];
+        assert_eq!(
+            torrent_folder_rule(&rules, &subject, None),
+            Some(TorrentFolderRule {
+                folder: r"F:\Seeds".to_owned(),
+                rule: 2
+            }),
+            "the last that sets one and matches; a blank one sets nothing"
+        );
+        assert_eq!(
+            torrent_folder_rule(&rules[2..], &subject, None),
+            None,
+            "Settings"
+        );
+        assert_eq!(
+            torrent_folder_rule(&rules, &subject, Some("everything")).map(|decided| decided.folder),
+            Some(r"E:\Torrents".to_owned()),
+            "a rule picked by hand says first"
+        );
+        let saved = serde_json::to_value(&rules[3]).unwrap();
+        assert!(saved.get("torrentFolder").is_none(), "{saved}");
+        let read: FolderRule = serde_json::from_value(saved).unwrap();
+        assert_eq!(read.torrent_folder, None);
+        assert!(
+            rooted("only", r"E:\Torrents", Vec::new())
+                .validate(2)
+                .is_ok(),
+            "a torrent folder is something a rule does"
         );
     }
 

@@ -13,7 +13,7 @@ use crate::rules::{ConditionJoin, DestinationSource, FolderRule, MissingValues, 
 use crate::rules::{RuleField, RuleOperator};
 use crate::settings::{
     ProxyOptions, SeedUntil, SeedingSettings, TorrentFolderSettings, TorrentHandlers,
-    TorrentHealthSettings, TorrentOptions, TorrentUnfinishedSettings,
+    TorrentHealthSettings, TorrentOptions, TorrentRoot, TorrentUnfinishedSettings,
 };
 
 const UBUNTU: &str = "e4f19cf636409b72571766c2ae89c98fc21a109d";
@@ -1105,6 +1105,7 @@ fn the_folder_rule() -> FolderRule {
         download_right_away: None,
         unpack: None,
         seed: None,
+        torrent_folder: None,
         take_browser: None,
     }
 }
@@ -1143,6 +1144,7 @@ fn the_folder_follows_the_rules() {
         download_right_away: None,
         unpack: None,
         seed: None,
+        torrent_folder: None,
         take_browser: None,
     };
     test.settings
@@ -2916,8 +2918,16 @@ fn settings_are_kept_and_applied_at_once() {
                 .join("Unfinished Torrents")
                 .display()
                 .to_string(),
+            root: crate::settings::TorrentRoot::NotChosen,
+            download_folder: test
+                .settings
+                .get()
+                .downloads
+                .resolved_folder()
+                .display()
+                .to_string(),
         },
-        "a ratio of 1.0 or 24 hours, no limit, and the network's starting values, no folder, no handler"
+        "a ratio of 1.0 or 24 hours, no limit, and the network's starting values, no folder, no handler, no torrent folder chosen"
     );
     let saved = test
         .torrents
@@ -3424,7 +3434,7 @@ fn the_proxys_password_is_never_in_settings_json_nor_in_the_debug_log() {
     assert!(
         line.ends_with(
             "proxy proxy.example.org:1080, with a user name and a password, files from a folder off, unfinished \
-             torrents straight into their folders"
+             torrents straight into their folders, torrent folder not chosen (the download folder)"
         ),
         "{line}"
     );
@@ -5262,6 +5272,119 @@ fn wait_for_cleanup(test: &Test, id: i64) {
         let state = lock(&test.torrents.state);
         !state.cleaning.contains_key(&id) && !state.finishing.contains_key(&id)
     });
+}
+
+#[test]
+fn the_torrent_folder_places_torrents_their_unfinished_folder_and_split_archives() {
+    let test = Test::new();
+    let downloads = test.download_here().parent().unwrap().to_path_buf();
+    let root = test.folder.path().join("Torrent Root");
+    let ruled = test.folder.path().join("Rule Root");
+    let dest = test.folder.path().join("Extracted");
+    let shown = |path: &Path| Some(path.display().to_string());
+    // Saved through Settings → Torrents: a folder that isn't a full path is refused.
+    let refused = test.torrents.save_options(TorrentOptions {
+        root: TorrentRoot::Folder {
+            path: "Torrents".to_owned(),
+        },
+        ..test.torrents.options()
+    });
+    assert!(
+        matches!(refused, Err(DownloadError::InvalidTorrentSetting { ref setting }) if setting == "root"),
+        "{refused:?}"
+    );
+    let saved = test
+        .torrents
+        .save_options(TorrentOptions {
+            root: TorrentRoot::Folder {
+                path: format!(" {} ", root.display()),
+            },
+            unfinished: TorrentUnfinishedSettings {
+                on: true,
+                folder: None,
+            },
+            ..test.torrents.options()
+        })
+        .unwrap();
+    assert_eq!(
+        saved.root,
+        TorrentRoot::Folder {
+            path: root.display().to_string()
+        }
+    );
+    assert_eq!(saved.download_folder, downloads.display().to_string());
+    assert_eq!(
+        Some(saved.default_unfinished_folder),
+        shown(&root.join("Unfinished Torrents")),
+        "Unfinished Torrents is in the torrent folder by default"
+    );
+    test.settings
+        .update(|settings| {
+            settings.rules.list.push(FolderRule {
+                id: "extract-rule".to_owned(),
+                name: "Extract".to_owned(),
+                manual: true,
+                folder: dest.display().to_string(),
+                torrent_folder: Some(ruled.display().to_string()),
+                ..the_folder_rule()
+            });
+        })
+        .unwrap();
+
+    // The catch-all's `{site}` is inside the torrent folder, and the torrent downloads apart in its Unfinished
+    // Torrents.
+    let plain = test.ready(&hash(60));
+    test.torrents.start(plain).unwrap();
+    let started = test.torrent(plain);
+    assert_eq!(started.move_to, shown(&root.join("Torrent")));
+    assert_eq!(
+        started.download_folder,
+        shown(&root.join("Unfinished Torrents"))
+    );
+    assert_eq!(started.extracted_to, None);
+
+    // A folder picked that isn't a full path is inside the torrent folder.
+    let picked = test.ready(&hash(61));
+    test.torrents
+        .set_folder(picked, Some("Picked".to_owned()))
+        .unwrap();
+    assert_eq!(test.torrent(picked).folder, shown(&root.join("Picked")));
+
+    // A split archive seeds from its rule's torrent folder and unpacks into the rule's folder.
+    let archive = test.ready_with(pure_zip_contents(
+        &hash(62),
+        "Bundle",
+        "Pack/bundle.zip",
+        10,
+    ));
+    test.torrents
+        .set_rule(archive, Some("extract-rule".to_owned()))
+        .unwrap();
+    test.torrents.start(archive).unwrap();
+    let started = test.torrent(archive);
+    assert_eq!(started.move_to, shown(&ruled));
+    assert_eq!(
+        started.download_folder,
+        shown(&ruled.join("Unfinished Torrents"))
+    );
+    assert_eq!(started.extracted_to, shown(&dest));
+
+    // Use Download Folder follows the download folder as it is when a torrent starts.
+    test.settings
+        .update(|settings| settings.torrents.root = TorrentRoot::DownloadFolder)
+        .unwrap();
+    let moved = test.folder.path().join("Elsewhere");
+    test.settings
+        .update(|settings| settings.downloads.folder = Some(moved.display().to_string()))
+        .unwrap();
+    let followed = test.ready(&hash(63));
+    test.torrents.start(followed).unwrap();
+    assert_eq!(
+        test.torrent(followed).move_to,
+        shown(&moved.join("Torrent"))
+    );
+    // Torrents started before keep their folders.
+    assert_eq!(test.torrent(plain).move_to, shown(&root.join("Torrent")));
 }
 
 #[test]

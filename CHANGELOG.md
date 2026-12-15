@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.169 · 2026-12-15
+
+### Added
+
+- **Torrent Folder, Global and per Rule (TSUN-083)**:
+  - Added **Settings → Torrents → Folders & Open With → Torrent Folder** (`TorrentSettings.root`: **Not Chosen**, **Use Download Folder**, which follows the download folder if it changes, or a chosen full path). Torrents now use it instead of the main Download Folder: a torrent no rule or pick places goes there, a rule's or picked folder that isn't a full path is inside it, **Unfinished Torrents** defaults to a folder inside it (when on the destination's drive), and archive-only torrents (TSUN-044) download and seed their archives there while their contents still unpack into the rule's or chosen folder.
+  - Added a **Torrent Folder** field to the rule editor's Advanced tab (`FolderRule.torrentFolder`, picked rule first, else the last matching rule that sets one, as **Seed Torrents** is decided) that overrides the global one for matching torrents; the rule's own folder still decides where a non-archive torrent's files end up. Rules list it among their actions and the **Torrents** filter chip includes them.
+  - Added a sticky banner at the top of **Torrents** while no Torrent Folder is chosen, with **Choose Folder…** and **Use Download Folder** and no other way to dismiss it.
+  - Torrents already started keep their folders; only those started afterwards use a new Torrent Folder.
+
 ## 0.2.168 · 2026-12-14
 
 ### Added

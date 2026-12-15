@@ -1015,6 +1015,8 @@ export const standIns = {
     health: { slowBelow: 50 * 1024, slowForSeconds: 60 },
     afterSeedingArchives: "keep",
     defaultUnfinishedFolder: ["C:", "Users", "You", "Downloads", "Tsundoku", "Unfinished Torrents"].join("\\"),
+    root: { kind: "notChosen" },
+    downloadFolder: ["C:", "Users", "You", "Downloads", "Tsundoku"].join("\\"),
   } satisfies TorrentOptions,
   /** Who opens magnet links and .torrent files: Windows asks, and qBittorrent. */
   torrentHandlers: {

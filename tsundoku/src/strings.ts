@@ -368,6 +368,14 @@ export const strings = {
   },
   torrents: {
     torrentRules: "Torrent Rules",
+    /** The sticky banner while Settings → Torrents → Torrent Folder isn't chosen (TorrentRoot notChosen). */
+    rootBanner: {
+      title: "Choose a Torrent Folder",
+      body: "Torrents and the archives they seed go to your download folder until you choose. Pick a drive with room for them.",
+      chooseFolder: "Choose Folder…",
+      useDownloadFolder: "Use Download Folder",
+      chooseTitle: "Choose the Torrent Folder",
+    },
     emptyTitle: "No Torrents",
     emptyBody: "Paste a magnet link or a link to a .torrent file, or drop a .torrent file, and its files show here.",
     /** A magnet link without a name of its own, by the start of its info hash. */
@@ -2276,6 +2284,12 @@ export const strings = {
     seedTorrents: "Seed Torrents",
     seed: "Seed",
     dontSeed: "Don't Seed",
+    /** The torrents' root folder for matching torrents (FolderRule.torrentFolder). */
+    torrentFolder: "Torrent Folder",
+    torrentFolderHint:
+      "Over Settings → Torrents → Torrent Folder for matching torrents: where archive-only torrents seed from, where Unfinished Torrents is by default, and what a folder that isn't a full path is inside. Empty follows Settings.",
+    torrentFolderPlaceholder: "Settings → Torrents",
+    chooseTorrentFolderTitle: "Choose the Torrent Folder for Matching Torrents",
     seedTorrentsHint:
       "For a folder another app takes files from, such as Hydrus's import folder: the torrent ends once its files are there, rather than seed files about to go. Seed follows Settings → Torrents.",
     takeBrowserDownloads: "Take Browser Downloads",
@@ -2292,6 +2306,7 @@ export const strings = {
       notRightAway: "Waits to be started",
       seeds: "Seeds torrents",
       doesntSeed: "Doesn't seed torrents",
+      torrentFolder: (folder: string) => `Keeps torrents in “${folder}”`,
       takeBrowser: "Takes browser downloads",
       adoptBrowser: "Adopts browser downloads once finished",
       leaveBrowser: "Leaves browser downloads to the browser",
@@ -2859,6 +2874,14 @@ export const strings = {
     notAProxyHost: "Enter the proxy's name or address, without spaces.",
     notAProxyPort: "Enter a port from 1 to 65535.",
     proxyOverrides: "While a proxy is set, Forward the Port, DHT and Local Peer Discovery are off, whatever they say here.",
+    /** Settings → Torrents' group for the torrents' root folder (TorrentRoot, TSUN-083). */
+    torrentRoot: "Torrent Folder",
+    torrentRootHint:
+      "Where torrents go when no rule places them, where archive-only torrents seed from while their contents unpack, and where Unfinished Torrents is by default. A rule can pick its own. Torrents already started stay where they are.",
+    torrentRootNotChosen: "Not chosen yet, so torrents use your download folder.",
+    torrentRootFollows: "Your download folder, following it if it changes.",
+    torrentRootTitle: "Choose the Torrent Folder",
+    useDownloadFolder: "Use Download Folder",
     /** Settings → Torrents' group for where torrents download until finished (TorrentUnfinishedSettings). */
     unfinished: "Unfinished Torrents",
     unfinishedOn: "Download to a Separate Folder Until Finished",
@@ -2866,7 +2889,7 @@ export const strings = {
       "A torrent's files move into its folder only once complete, so an app watching that folder, such as Hydrus or a media server, never takes half a file. Off, torrents download straight into their folders.",
     unfinishedFolder: "Folder",
     unfinishedFolderHint:
-      "By default, Unfinished Torrents in your download folder, or at the top of the drive a torrent goes to when that's another drive, so its files move in an instant. A folder chosen on another drive means copying each torrent once it finishes, which takes a while for a large one.",
+      "By default, Unfinished Torrents in the torrent folder, or at the top of the drive a torrent goes to when that's another drive, so its files move in an instant. A folder chosen on another drive means copying each torrent once it finishes, which takes a while for a large one.",
     unfinishedTitle: "Choose Where Torrents Download Until Finished",
     /** Settings → Torrents' group for .torrent files saved in a folder, apart from the Watched tab's sources. */
     fromFolder: "Add from a Folder",

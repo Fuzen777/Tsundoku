@@ -47,7 +47,7 @@ pub(super) const COPYING_SUFFIX: &str = ".tsundoku-moving";
 /// Never the destination itself, nor a folder holding it.
 pub fn unfinished_folder(
     settings: &TorrentUnfinishedSettings,
-    download_folder: &Path,
+    root: &Path,
     destination: &Path,
 ) -> Option<PathBuf> {
     if !settings.on {
@@ -55,16 +55,17 @@ pub fn unfinished_folder(
     }
     let folder = match settings.folder.as_deref() {
         Some(folder) => PathBuf::from(folder),
-        None => default_unfinished_folder(download_folder, destination),
+        None => default_unfinished_folder(root, destination),
     };
     usable(&folder, destination).then_some(folder)
 }
 
-/// The folder apart on the destination's drive: Unfinished Torrents in the download folder when it's on that drive, else
-/// at the top of the drive. The move is then a rename.
-pub fn default_unfinished_folder(download_folder: &Path, destination: &Path) -> PathBuf {
-    if same_drive(download_folder, destination) {
-        download_folder.join(UNFINISHED_FOLDER)
+/// The folder apart on the destination's drive: Unfinished Torrents in the torrents' root folder (Settings → Torrents →
+/// Torrent Folder, else the download folder) when it's on that drive, else at the top of the drive. The move is then a
+/// rename.
+pub fn default_unfinished_folder(root: &Path, destination: &Path) -> PathBuf {
+    if same_drive(root, destination) {
+        root.join(UNFINISHED_FOLDER)
     } else {
         drive_root(destination).join(UNFINISHED_FOLDER)
     }
@@ -391,19 +392,20 @@ impl Mover {
 impl Torrents {
     /// Where a torrent bound for `destination` downloads until finished, as Settings → Torrents says, made now: the
     /// folder apart and the folder it moves into once complete, or the destination and `None` to download straight
-    /// into it. A folder apart that can't be made (the top of a drive refused) falls back to the download folder's, and
-    /// that one to the destination.
-    pub(super) fn unfinished_for(&self, id: i64, destination: &str) -> (String, Option<String>) {
+    /// into it. By default the folder apart is in the torrent's root folder (`root`, `torrent_root`) when that's on the
+    /// destination's drive. A folder apart that can't be made (the top of a drive refused) falls back to the root
+    /// folder's, and that one to the destination.
+    pub(super) fn unfinished_for(
+        &self,
+        id: i64,
+        destination: &str,
+        root: &Path,
+    ) -> (String, Option<String>) {
         let settings = self.settings.get();
-        let download_folder = settings.downloads.resolved_folder();
         let destination_path = Path::new(destination);
-        let fallback = download_folder.join(UNFINISHED_FOLDER);
+        let fallback = root.join(UNFINISHED_FOLDER);
         let candidates = [
-            unfinished_folder(
-                &settings.torrents.unfinished,
-                &download_folder,
-                destination_path,
-            ),
+            unfinished_folder(&settings.torrents.unfinished, root, destination_path),
             (settings.torrents.unfinished.on && usable(&fallback, destination_path))
                 .then_some(fallback),
         ];

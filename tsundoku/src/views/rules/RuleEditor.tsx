@@ -389,13 +389,17 @@ interface RuleActionsProps {
 }
 
 /** What a rule does besides picking a folder: the preset matching videos start with, Download Right Away (not for a
- * manual rule, applied once copied links are decided), whether and where archives are unpacked, and whether torrents
- * seed once complete (not for a folder another app takes files from). A rule that checks
+ * manual rule, applied once copied links are decided), whether and where archives are unpacked, whether torrents
+ * seed once complete (not for a folder another app takes files from), and their Torrent Folder (TSUN-083). A rule that checks
  * the kind or the preset can't pick the preset, so Start As is off for it, or says why it can't stay. */
 function RuleActions({ draft, presets, onChange }: RuleActionsProps) {
   const presetAllowed = canPickPreset(draft.conditions, draft.folderOverrides)
   const presetMissing = draft.presetId !== null && !presets.some((preset) => preset.id === draft.presetId)
   const rightAway: RightAwayChoice = draft.downloadRightAway === null ? "unset" : draft.downloadRightAway ? "on" : "off"
+  const chooseTorrentFolder = async () => {
+    const folder = await pickFolder(text.chooseTorrentFolderTitle)
+    if (folder) onChange({ torrentFolder: folder })
+  }
   return (
     <>
       <Field
@@ -455,6 +459,20 @@ function RuleActions({ draft, presets, onChange }: RuleActionsProps) {
           value={draft.seed === undefined ? "unset" : draft.seed ? "on" : "off"}
           onChange={(choice) => onChange({ seed: choice === "unset" ? undefined : choice === "on" })}
         />
+      </Field>
+      <Field label={text.torrentFolder} hint={text.torrentFolderHint} htmlFor="rule-torrent-folder">
+        <div className="flex gap-2">
+          <TextInput
+            id="rule-torrent-folder"
+            className="flex-1 font-mono"
+            placeholder={text.torrentFolderPlaceholder}
+            value={draft.torrentFolder ?? ""}
+            onChange={(event) => onChange({ torrentFolder: event.target.value || undefined })}
+          />
+          <Button tabIndex={-1} onClick={() => void chooseTorrentFolder()}>
+            {text.chooseFolder}
+          </Button>
+        </div>
       </Field>
     </>
   )

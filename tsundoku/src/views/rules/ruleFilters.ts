@@ -33,6 +33,7 @@ export function matchesRuleFilter(rule: FolderRule, filter: RuleFilter): boolean
       ]
       return (
         rule.seed !== undefined ||
+        Boolean(rule.torrentFolder?.trim()) ||
         allConditions.some((condition) => {
           if (condition.field === "tracker") return true
           if (

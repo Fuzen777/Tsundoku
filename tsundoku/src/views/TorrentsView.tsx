@@ -75,6 +75,7 @@ import { StatusMessage } from "../components/StatusMessage"
 import { TorrentBatchPanel } from "../components/TorrentBatchPanel"
 import { TorrentDetailsPanel } from "../components/TorrentDetailsPanel"
 import { TorrentFilesPicker } from "../components/TorrentFilesPicker"
+import { TorrentRootBanner } from "../components/TorrentRootBanner"
 import {
   COMPACT_COLUMNS_HEIGHT,
   TORRENT_COLUMNS,
@@ -109,6 +110,7 @@ import {
   useRuleGroupOf,
   useRuleLabel,
   useTorrentArrangement,
+  useTorrentOptions,
   useTorrents,
 } from "../queries"
 import { useTorrentProgress, useTorrentsComputed } from "../queueEvents"
@@ -416,6 +418,9 @@ export function TorrentsView() {
   // Gone from the list, its details close, and so does its files picker.
   const detailed = torrents.find((torrent) => torrent.id === detailsId) ?? null
   const filesShown = torrents.find((torrent) => torrent.id === filesOf) ?? null
+  // Settings → Torrents → Torrent Folder not chosen yet: the banner asks, above everything (TSUN-083).
+  const { data: torrentOptions } = useTorrentOptions()
+  const rootNotChosen = torrentOptions?.root.kind === "notChosen"
   const toggleDetails = (id: number) => setDetailsId((current) => (current === id ? null : id))
   const hasSearchQuery = debouncedSearch.trim() !== ""
   const renderTorrentRow = (torrent: Torrent) => (
@@ -463,14 +468,19 @@ export function TorrentsView() {
         </>
       }
       top={
-        filesShown && (
-          <TorrentFilesPicker
-            // A picker of its own for each torrent, starting as Settings says.
-            key={filesShown.id}
-            torrent={filesShown}
-            startFullPage={addingOptions?.pickInFullPage ?? true}
-            onClose={() => setFilesOf(null)}
-          />
+        (rootNotChosen || filesShown) && (
+          <div className="flex min-h-0 flex-col gap-3">
+            {rootNotChosen && <TorrentRootBanner />}
+            {filesShown && (
+              <TorrentFilesPicker
+                // A picker of its own for each torrent, starting as Settings says.
+                key={filesShown.id}
+                torrent={filesShown}
+                startFullPage={addingOptions?.pickInFullPage ?? true}
+                onClose={() => setFilesOf(null)}
+              />
+            )}
+          </div>
         )
       }
       viewControls={

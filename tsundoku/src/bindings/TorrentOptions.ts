@@ -5,6 +5,7 @@ import type { SeedingSettings } from "./SeedingSettings";
 import type { TorrentFolderSettings } from "./TorrentFolderSettings";
 import type { TorrentHandlers } from "./TorrentHandlers";
 import type { TorrentHealthSettings } from "./TorrentHealthSettings";
+import type { TorrentRoot } from "./TorrentRoot";
 import type { TorrentUnfinishedSettings } from "./TorrentUnfinishedSettings";
 
 /**
@@ -56,4 +57,13 @@ afterSeedingArchives: AfterUnpacking,
  * Read: the folder apart a torrent bound for the download folder's drive downloads into while no folder is
  * picked. Ignored when saved.
  */
-defaultUnfinishedFolder: string, };
+defaultUnfinishedFolder: string, 
+/**
+ * The torrents' root folder; a `Folder` that isn't a full path is refused. Missing (`NotChosen`) from a UI before
+ * 0.2.169.
+ */
+root: TorrentRoot, 
+/**
+ * Read: the download folder as it is now, which `NotChosen` and `DownloadFolder` stand for. Ignored when saved.
+ */
+downloadFolder: string, };

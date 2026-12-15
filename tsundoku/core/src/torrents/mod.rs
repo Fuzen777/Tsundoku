@@ -1298,7 +1298,7 @@ impl Torrents {
     }
 
     /// Picks a torrent's folder, or `None` for the one the rules give. One that isn't a full path is inside the
-    /// download folder. Before it starts, only saved; once started, its files move there (`relocating`).
+    /// torrents' root folder (Settings → Torrents → Torrent Folder). Before it starts, only saved; once started, its files move there (`relocating`).
     pub fn set_folder(&self, id: i64, folder: Option<String>) -> Result<(), DownloadError> {
         let folder = self.normalize_folder(folder);
         self.change_placement(id, |entry| entry.folder = folder)
@@ -1333,8 +1333,10 @@ impl Torrents {
                 if path.is_absolute() {
                     folder
                 } else {
-                    let downloads = self.settings.get().downloads.resolved_folder();
-                    downloads.join(path).display().to_string()
+                    self.torrent_root(None, None)
+                        .join(path)
+                        .display()
+                        .to_string()
                 }
             })
     }
@@ -1725,7 +1727,8 @@ impl Torrents {
         }
     }
 
-    /// Where the rules send a torrent, as they would a shared folder's files: the rule `picked` for it first.
+    /// Where the rules send a torrent, as they would a shared folder's files: the rule `picked` for it first. A torrent
+    /// no rule places goes in its root folder (`torrent_root`), and a rule's folder that isn't a full path is inside it.
     fn destination(&self, video: &VideoInfo, picked: Option<&str>) -> Destination {
         let settings = self.settings.get();
         rules::destination(
@@ -1736,8 +1739,41 @@ impl Torrents {
                 file_types: &settings.file_types,
             },
             picked,
-            &settings.downloads.resolved_folder(),
+            &self.torrent_root(Some(video), picked),
         )
+    }
+
+    /// A torrent's root folder (TSUN-083): the rules' Torrent Folder (the rule `picked` for it first), else Settings →
+    /// Torrents → Torrent Folder, else the download folder. A rule's folder that isn't a full path is inside Settings'.
+    /// Without the torrent (`video` `None`), Settings' alone.
+    pub(super) fn torrent_root(&self, video: Option<&VideoInfo>, picked: Option<&str>) -> PathBuf {
+        let settings = self.settings.get();
+        let global = settings
+            .torrents
+            .root
+            .resolved(&settings.downloads.resolved_folder());
+        let by_rule = video.and_then(|video| {
+            rules::torrent_folder_rule(
+                &settings.rules.list,
+                &RuleSubject {
+                    video,
+                    preset: None,
+                    file_types: &settings.file_types,
+                },
+                picked,
+            )
+        });
+        match by_rule {
+            Some(decided) => {
+                let folder = PathBuf::from(decided.folder);
+                if folder.is_absolute() {
+                    folder
+                } else {
+                    global.join(folder)
+                }
+            }
+            None => global,
+        }
     }
 
     /// Tells the listener the torrents changed: at once when the last notice went out a while ago, else once that's

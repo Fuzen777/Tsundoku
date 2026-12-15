@@ -39,6 +39,13 @@ describe("describeActions", () => {
     expect(describeActions({ ...newRule(), seed: undefined }, [audioMp3])).toEqual([])
   })
 
+  it("names the torrent folder, nothing while it's empty", () => {
+    expect(describeActions({ ...newRule(), torrentFolder: "E:\\Torrents" }, [audioMp3])).toEqual([
+      "Keeps torrents in “E:\\Torrents”",
+    ])
+    expect(describeActions({ ...newRule(), torrentFolder: "  " }, [audioMp3])).toEqual([])
+  })
+
   it("says whether browser downloads are taken, adopted, or left, nothing when unset", () => {
     expect(describeActions({ ...newRule(), takeBrowser: "take" }, [audioMp3])).toEqual(["Takes browser downloads"])
     expect(describeActions({ ...newRule(), takeBrowser: "adopt" }, [audioMp3])).toEqual([

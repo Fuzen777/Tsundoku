@@ -83,6 +83,13 @@ unpack: RuleUnpacking | null,
  */
 seed?: boolean, 
 /**
+ * The torrents' root folder for matching torrents (TSUN-083), over Settings → Torrents → Torrent Folder: where
+ * their split archives seed from, where Unfinished Torrents is by default, and what a folder that isn't a full
+ * path is inside. `None` to leave it to the rules before it, then Settings. Missing in rules saved before 0.2.169,
+ * and left out of the JSON while `None`.
+ */
+torrentFolder?: string, 
+/**
  * Whether matching browser downloads are taken into Tsundoku (`Take`), downloaded in the browser with zero probe
  * and adopted once complete (`Adopt`), left to the browser (`Leave`), or follow Settings → Browser (`None`). Only
  * automatic rules set this. Missing in rules saved before 0.2.112, upgraded from `bool` in 0.2.149.

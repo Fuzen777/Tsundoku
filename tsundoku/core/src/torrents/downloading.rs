@@ -37,7 +37,7 @@ use crate::passwords::Password;
 use crate::room;
 use crate::settings::{
     AfterUnpacking, InvalidTorrentSetting, NO_LIMIT, SeedingSettings, TorrentHealthSettings,
-    TorrentOptions, TorrentSettings,
+    TorrentOptions, TorrentRoot, TorrentSettings,
 };
 use crate::sync::lock;
 
@@ -521,27 +521,24 @@ impl Torrents {
     }
 
     /// Where a torrent starting now downloads: `(download_folder, move_to, extracted_to)`. Pure-archive torrents with
-    /// auto-extract enabled download (via Unfinished Torrents if enabled) into the root Download Folder and seed from
-    /// there, while extracting only their contents into their rule/chosen destination (`extracted_to`). All other
-    /// torrents place directly into their destination (`extracted_to = None`).
+    /// auto-extract enabled download (via Unfinished Torrents if enabled) into their torrent root folder
+    /// (`torrent_root`: a rule's, else Settings → Torrents', else the download folder) and seed from there, while
+    /// extracting only their contents into their rule/chosen destination (`extracted_to`). All other torrents place
+    /// directly into their destination (`extracted_to = None`).
     fn placed(
         &self,
         entry: &Entry,
     ) -> Result<(String, Option<String>, Option<String>), DownloadError> {
         let wanted = self.wanted_folder(entry)?;
+        let video = super::video_of(entry);
+        let root = self.torrent_root(video.as_ref(), entry.rule_id.as_deref());
         if self.is_pure_archive_unpacking(entry) {
-            let root = self
-                .settings
-                .get()
-                .downloads
-                .resolved_folder()
-                .display()
-                .to_string();
-            let (download_folder, move_to) = self.unfinished_for(entry.id, &root);
+            let seed_folder = root.display().to_string();
+            let (download_folder, move_to) = self.unfinished_for(entry.id, &seed_folder, &root);
             return Ok((download_folder, move_to, Some(wanted)));
         }
         // Into a folder apart until complete, as Settings → Torrents says, then moved into its own.
-        let (download_folder, move_to) = self.unfinished_for(entry.id, &wanted);
+        let (download_folder, move_to) = self.unfinished_for(entry.id, &wanted, &root);
         Ok((download_folder, move_to, None))
     }
 
@@ -1993,15 +1990,19 @@ impl Torrents {
         )
     }
 
-    /// Settings → Torrents' options with the download folder's Unfinished Torrents, which they show while no folder is
-    /// picked.
+    /// Settings → Torrents' options with the torrents' root folder's Unfinished Torrents, which they show while no
+    /// folder is picked, and the download folder, which Torrent Folder shows while it follows it.
     fn with_default_unfinished_folder(&self, mut options: TorrentOptions) -> TorrentOptions {
         options.default_unfinished_folder = self
+            .torrent_root(None, None)
+            .join(super::moving::UNFINISHED_FOLDER)
+            .display()
+            .to_string();
+        options.download_folder = self
             .settings
             .get()
             .downloads
             .resolved_folder()
-            .join(super::moving::UNFINISHED_FOLDER)
             .display()
             .to_string();
         options
@@ -2138,7 +2139,7 @@ impl std::fmt::Display for SettingsLine<'_> {
             formatter,
             "seeding {:?}, ratio {}, {} minutes, after seeding archives {:?}, download limit {}, upload limit {}, {}, {} peers per \
              torrent, port {}, port forwarding {}, DHT {}, local discovery {}, encryption {}, proxy {}, files from a \
-             folder {}, unfinished torrents {}",
+             folder {}, unfinished torrents {}, torrent folder {}",
             saved.seeding.until,
             f64::from(saved.seeding.ratio_hundredths) / 100.0,
             saved.seeding.minutes,
@@ -2193,6 +2194,11 @@ impl std::fmt::Display for SettingsLine<'_> {
                 (false, _) => "straight into their folders".to_owned(),
                 (true, None) => "apart on their folders' drives".to_owned(),
                 (true, Some(folder)) => format!("apart in {folder}"),
+            },
+            match &saved.root {
+                TorrentRoot::NotChosen => "not chosen (the download folder)".to_owned(),
+                TorrentRoot::DownloadFolder => "the download folder".to_owned(),
+                TorrentRoot::Folder { path } => path.clone(),
             },
         )
     }

@@ -322,6 +322,8 @@ export function describeActions(rule: FolderRule, presets: readonly Preset[]): s
   }
   if (rule.unpack !== null) phrases.push(describeUnpacking(rule.unpack))
   if (rule.seed !== undefined) phrases.push(rule.seed ? actions.seeds : actions.doesntSeed)
+  const torrentFolder = rule.torrentFolder?.trim()
+  if (torrentFolder) phrases.push(actions.torrentFolder(torrentFolder))
   return phrases
 }
 

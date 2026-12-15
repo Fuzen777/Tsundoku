@@ -179,13 +179,15 @@ export function TorrentsSpeedSection() {
   )
 }
 
-/** Settings → Torrents → Folders & Open With: Unfinished Torrents, watched .torrent folder, and Windows file handlers. */
+/** Settings → Torrents → Folders & Open With: the Torrent Folder, Unfinished Torrents, watched .torrent folder, and
+ * Windows file handlers. */
 export function TorrentsFoldersSection() {
   const { options, save, error } = useSaveTorrentOptions()
   return (
     <Section title={text.torrentsFolders}>
       <Card className="flex flex-col gap-4 p-4">
-        <UnfinishedGroup options={options} save={save} first />
+        <RootGroup options={options} save={save} />
+        <UnfinishedGroup options={options} save={save} />
         <FolderGroup options={options} save={save} />
         <OpenWithGroup options={options} save={save} />
         {error && <StatusMessage tone="danger" {...error} />}
@@ -641,19 +643,50 @@ function ProxyGroup({
 }
 
 /**
+ * Torrent Folder (TSUN-083): the torrents' root folder, shown as its path (the download folder's while it follows it),
+ * with Choose Folder… and Use Download Folder, saved at once for the torrents started from then on.
+ */
+function RootGroup({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
+  const root = options?.root ?? { kind: "notChosen" }
+  const shown = root.kind === "folder" ? root.path : (options?.downloadFolder ?? "")
+  const status =
+    root.kind === "notChosen" ? text.torrentRootNotChosen : root.kind === "downloadFolder" ? text.torrentRootFollows : null
+
+  async function chooseFolder() {
+    const chosen = await pickFolder(text.torrentRootTitle)
+    if (chosen) await save({ root: { kind: "folder", path: chosen } })
+  }
+
+  return (
+    <Group title={text.torrentRoot} first>
+      <Field label={text.unfinishedFolder} hint={status ? `${status} ${text.torrentRootHint}` : text.torrentRootHint}>
+        <div className="flex gap-2">
+          <TextInput readOnly className="flex-1" value={shown} data-tooltip={shown} />
+          <Button tabIndex={-1} disabled={!options} onClick={() => void chooseFolder()}>
+            {text.chooseFolder}
+          </Button>
+          {root.kind !== "downloadFolder" && (
+            <Button
+              variant="ghost"
+              tabIndex={-1}
+              disabled={!options}
+              onClick={() => void save({ root: { kind: "downloadFolder" } })}
+            >
+              {text.useDownloadFolder}
+            </Button>
+          )}
+        </div>
+      </Field>
+    </Group>
+  )
+}
+
+/**
  * Unfinished Torrents: the switch, and the folder they download into until finished (Unfinished Torrents on each
  * torrent's own drive unless one is chosen, with Choose Folder… and Use Default). Each is saved at once, for the torrents
  * started from then on.
  */
-function UnfinishedGroup({
-  options,
-  save,
-  first = false,
-}: {
-  options: TorrentOptions | undefined
-  save: SaveOptions
-  first?: boolean
-}) {
+function UnfinishedGroup({ options, save }: { options: TorrentOptions | undefined; save: SaveOptions }) {
   const settings = options?.unfinished ?? { on: true, folder: null }
   const shown = settings.folder ?? options?.defaultUnfinishedFolder ?? ""
 
@@ -663,7 +696,7 @@ function UnfinishedGroup({
   }
 
   return (
-    <Group title={text.unfinished} first={first}>
+    <Group title={text.unfinished}>
       <div className="flex flex-col gap-1">
         <Checkbox
           label={text.unfinishedOn}

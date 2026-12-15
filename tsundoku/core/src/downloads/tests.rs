@@ -2395,6 +2395,7 @@ fn a_rule_picks_the_folder() {
                 download_right_away: None,
                 unpack: None,
                 seed: None,
+                torrent_folder: None,
                 take_browser: None,
                 join: crate::rules::ConditionJoin::All,
             });

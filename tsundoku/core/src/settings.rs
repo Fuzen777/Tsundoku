@@ -127,10 +127,40 @@ pub struct TorrentSettings {
     /// unpacking when seeding is off). Defaults to `AfterUnpacking::Keep`.
     #[serde(default = "default_after_seeding_archives")]
     pub after_seeding_archives: AfterUnpacking,
+    /// The torrents' own root folder (Settings → Torrents → Torrent Folder, TSUN-083): where a torrent no rule or
+    /// pick places goes, what a relative folder is inside, where Unfinished Torrents is by default and where split
+    /// archives seed from. `NotChosen` until the user picks, which the Torrents view asks for.
+    pub root: TorrentRoot,
 }
 
 fn default_after_seeding_archives() -> AfterUnpacking {
     AfterUnpacking::Keep
+}
+
+/// Settings → Torrents → Torrent Folder (TSUN-083): the root folder torrents use instead of the download folder.
+/// `NotChosen` and `DownloadFolder` both use the download folder as it is at the time (so it follows a change of it);
+/// only `NotChosen` makes the Torrents view ask.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export)]
+pub enum TorrentRoot {
+    #[default]
+    NotChosen,
+    DownloadFolder,
+    /// A full path.
+    Folder {
+        path: String,
+    },
+}
+
+impl TorrentRoot {
+    /// The folder this root stands for, with the download folder as it is now.
+    pub fn resolved(&self, download_folder: &Path) -> PathBuf {
+        match self {
+            Self::Folder { path } => PathBuf::from(path),
+            Self::NotChosen | Self::DownloadFolder => download_folder.to_path_buf(),
+        }
+    }
 }
 
 /// Settings → Torrents → Unfinished Torrents: a torrent downloads into a folder apart and its files move into its own
@@ -249,6 +279,7 @@ impl Default for TorrentSettings {
             unfinished: TorrentUnfinishedSettings::default(),
             health: TorrentHealthSettings::default(),
             after_seeding_archives: default_after_seeding_archives(),
+            root: TorrentRoot::NotChosen,
         }
     }
 }
@@ -303,7 +334,9 @@ impl TorrentSettings {
             unfinished: self.unfinished.clone(),
             health: self.health,
             after_seeding_archives: self.after_seeding_archives,
+            root: self.root.clone(),
             default_unfinished_folder: String::new(),
+            download_folder: String::new(),
         }
     }
 
@@ -351,6 +384,18 @@ impl TorrentSettings {
         if unfinished.is_some_and(|folder| !std::path::Path::new(folder).is_absolute()) {
             return Err(InvalidTorrentSetting("unfinished"));
         }
+        let root = match options.root {
+            TorrentRoot::Folder { path } => {
+                let path = path.trim();
+                if path.is_empty() || !Path::new(path).is_absolute() {
+                    return Err(InvalidTorrentSetting("root"));
+                }
+                TorrentRoot::Folder {
+                    path: path.to_owned(),
+                }
+            }
+            other => other,
+        };
         if options.health.slow_below == 0 {
             return Err(InvalidTorrentSetting("slowBelow"));
         }
@@ -388,6 +433,7 @@ impl TorrentSettings {
         };
         self.health = options.health;
         self.after_seeding_archives = options.after_seeding_archives;
+        self.root = root;
         Ok(())
     }
 }
@@ -431,6 +477,13 @@ pub struct TorrentOptions {
     /// picked. Ignored when saved.
     #[serde(default)]
     pub default_unfinished_folder: String,
+    /// The torrents' root folder; a `Folder` that isn't a full path is refused. Missing (`NotChosen`) from a UI before
+    /// 0.2.169.
+    #[serde(default)]
+    pub root: TorrentRoot,
+    /// Read: the download folder as it is now, which `NotChosen` and `DownloadFolder` stand for. Ignored when saved.
+    #[serde(default)]
+    pub download_folder: String,
 }
 
 /// Settings → Torrents' proxy, as the UI reads and saves it.
