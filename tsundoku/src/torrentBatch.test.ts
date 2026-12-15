@@ -55,18 +55,16 @@ describe("acceptsTorrentPlacement and summarizeTorrentBatch", () => {
     },
   ]
 
-  it("rejects corrupt notATorrentFile and started filesMissing/moving/unpacking torrents", () => {
+  it("rejects corrupt notATorrentFile and started moving/unpacking torrents", () => {
     const ready = byId(4)
     const rust = byId(5)
     const badFile = byId(8)
     const downloading = byId(9)
-    const missing = byId(17)
 
     expect(acceptsTorrentPlacement(ready)).toBe(true)
     expect(acceptsTorrentPlacement(rust)).toBe(true)
     expect(acceptsTorrentPlacement(downloading)).toBe(true)
     expect(acceptsTorrentPlacement(badFile)).toBe(false)
-    expect(acceptsTorrentPlacement(missing)).toBe(false)
     expect(acceptsTorrentPlacement({ ...downloading, unpacking: true })).toBe(false)
     expect(acceptsTorrentPlacement({ ...downloading, state: "moving" })).toBe(false)
   })

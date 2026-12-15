@@ -5,6 +5,7 @@ import {
   Eye,
   Film,
   FolderInput,
+  FolderSearch,
   FolderOpen,
   History,
   Images,
@@ -25,6 +26,7 @@ import {
   forgetVideos,
   getHistoryIds,
   keptThumbnailUrl,
+  locateHistoryFiles,
   moveHistoryFiles,
   openDownload,
   openDownloadFile,
@@ -370,6 +372,26 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
     },
     [queryClient],
   )
+  // Locate Files…, for an item whose files were moved outside Tsundoku: History follows them to the folder picked.
+  const locateFiles = useCallback(
+    async (videoId: number) => {
+      const folder = await pickFolder(text.locateFilesTitle)
+      if (!folder) return
+      setBusy(true)
+      setError(null)
+      setMoveNotice(null)
+      try {
+        await locateHistoryFiles(videoId, folder)
+        setMoveNotice({ tone: "success", message: text.locatedFiles })
+        await queryClient.invalidateQueries({ queryKey: queryKeys.history })
+      } catch (caught) {
+        setError(describeHistoryError(caught))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [queryClient],
+  )
 
   const tickAll = (on: boolean) =>
     act(async () => {
@@ -439,6 +461,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
       downloadsOpen={openDownloads.has(video.id)}
       onToggleDownloads={toggleDownloads}
       onMoveFiles={moveFiles}
+      onLocateFiles={locateFiles}
       onRename={setRenaming}
       onHide={onHide}
     />
@@ -483,6 +506,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                   onShow={() => tileRows.show(video.id, null)}
                   onHide={tileRows.hide}
                   onMoveFiles={moveFiles}
+                  onLocateFiles={locateFiles}
                   onRename={setRenaming}
                   onError={setError}
                 />
@@ -756,6 +780,7 @@ interface HistoryTileProps {
   onShow: () => void
   onHide: () => void
   onMoveFiles: (videoIds: number[]) => Promise<void>
+  onLocateFiles: (videoId: number) => Promise<void>
   onRename: (video: HistoryVideo) => void
   onError: (error: ErrorDescription | null) => void
 }
@@ -771,6 +796,7 @@ function HistoryTile({
   onShow,
   onHide,
   onMoveFiles,
+  onLocateFiles,
   onRename,
   onError,
 }: HistoryTileProps) {
@@ -848,6 +874,7 @@ function HistoryTile({
         ]
       : []),
     { label: text.downloadAgain, icon: RotateCcw, onSelect: () => showLink(video.url) },
+    ...(exists ? [] : [{ label: text.locateFiles, icon: FolderSearch, onSelect: () => void onLocateFiles(video.id) }]),
     { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
     { label: text.forget, icon: Trash2, danger: true, onSelect: () => run(() => forgetOne(queryClient, video)) },
   ]
@@ -925,6 +952,8 @@ interface HistoryRowProps {
   onToggleDownloads: (videoId: number) => void
   /** Move Files…, for this video alone. */
   onMoveFiles: (videoIds: number[]) => Promise<void>
+  /** Locate Files…, for this video, offered while its files are missing. */
+  onLocateFiles: (videoId: number) => Promise<void>
   onRename: (video: HistoryVideo) => void
   /** Shown for a picture: hides the row again, with a button of its own. */
   onHide?: () => void
@@ -957,6 +986,7 @@ const HistoryRow = memo(function HistoryRow({
   downloadsOpen,
   onToggleDownloads,
   onMoveFiles,
+  onLocateFiles,
   onRename,
   onHide,
 }: HistoryRowProps) {
@@ -1006,6 +1036,7 @@ const HistoryRow = memo(function HistoryRow({
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
     ...(renameTarget ? [{ label: renameLabel, icon: Pencil, onSelect: () => onRename(video) }] : []),
     { label: text.downloadAgain, icon: RotateCcw, onSelect: () => showLink(video.url) },
+    ...(exists ? [] : [{ label: text.locateFiles, icon: FolderSearch, onSelect: () => void onLocateFiles(video.id) }]),
     { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
     { label: text.forget, icon: Trash2, danger: true, onSelect: forget },
   ]
@@ -1124,6 +1155,7 @@ const HistoryRow = memo(function HistoryRow({
           items={[
             ...(renameTarget ? [{ label: renameLabel, onSelect: () => onRename(video) }] : []),
             { label: text.downloadAgain, onSelect: () => showLink(video.url) },
+            ...(exists ? [] : [{ label: text.locateFiles, onSelect: () => void onLocateFiles(video.id) }]),
             { label: text.moveFiles, onSelect: () => void onMoveFiles([video.id]) },
             { label: text.forget, onSelect: forget, danger: true },
           ]}

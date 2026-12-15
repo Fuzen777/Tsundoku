@@ -2042,9 +2042,11 @@ impl DownloadQueue {
                 HistoryError::Database { detail }
                 | HistoryError::Archive { detail }
                 | HistoryError::OpenFailed { detail } => DownloadError::Storage { detail },
-                HistoryError::NewerVersion { .. } => DownloadError::Storage {
-                    detail: error.to_string(),
-                },
+                HistoryError::NewerVersion { .. } | HistoryError::NotLocated { .. } => {
+                    DownloadError::Storage {
+                        detail: error.to_string(),
+                    }
+                }
             })?;
         let updated = {
             let mut state = lock(&self.state);

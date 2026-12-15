@@ -141,7 +141,6 @@ export function canTryAgain(torrent: Torrent): boolean {
       return torrent.link !== null || hasStarted(torrent)
     case "trackerRefused":
     case "download":
-    case "filesMissing":
     case "filesGone":
     case "moveFailed":
       return hasStarted(torrent)
@@ -150,12 +149,10 @@ export function canTryAgain(torrent: Torrent): boolean {
   }
 }
 
-/** Whether Locate Files… applies: a torrent whose files went missing, finished (Files Missing) or still downloading
- * (needing attention, some of what it downloaded gone). */
+/** Whether Locate Files… applies: a torrent still downloading whose files went (needing attention, some of what it
+ * downloaded gone). A finished one whose files go leaves for History, where its own Locate Files… finds them. */
 export function canLocateFiles(torrent: Torrent): boolean {
-  if (torrent.state === "filesMissing") return true
-  const kind = torrent.problem?.kind
-  return torrent.state === "needsAttention" && (kind === "filesGone" || kind === "filesMissing")
+  return torrent.state === "needsAttention" && torrent.problem?.kind === "filesGone"
 }
 
 /** Whether Restart applies: a torrent started, whatever it's doing since. */
@@ -178,7 +175,7 @@ export function canMoveFiles(torrent: Torrent): boolean {
       return true
     case "needsAttention": {
       const kind = torrent.problem?.kind
-      return kind !== "filesGone" && kind !== "filesMissing" && kind !== "moveFailed"
+      return kind !== "filesGone" && kind !== "moveFailed"
     }
     default:
       return false
@@ -206,8 +203,6 @@ export function torrentStage(torrent: Torrent, progress: TorrentProgress | null)
       return (progress?.checked ?? null) === null ? stages.seeding : stages.checking
     case "finished":
       return torrent.unpacking ? stages.unpacking : stages.finished
-    case "filesMissing":
-      return stages.filesMissing
     case "moving":
       return stages.moving
     default:
@@ -232,15 +227,14 @@ export function torrentTone(torrent: Torrent, progress: TorrentProgress | null):
   return null
 }
 
-/** Whether a torrent waits on someone rather than works (paused, waiting in line, needing attention, its files
- * missing, or held back by the Pause button): a ring without a tone is then gray rather than the accent (Rings, 0.2.89,
+/** Whether a torrent waits on someone rather than works (paused, waiting in line, needing attention, or held back by
+ * the Pause button): a ring without a tone is then gray rather than the accent (Rings, 0.2.89,
  * as the mock-up had it). */
 export function torrentIdle(torrent: Torrent): boolean {
   return (
     torrent.state === "stopped" ||
     torrent.state === "waiting" ||
     torrent.state === "needsAttention" ||
-    torrent.state === "filesMissing" ||
     torrent.hold?.kind === "paused"
   )
 }
@@ -458,7 +452,6 @@ export const TORRENT_FILTERS = [
   "active",
   "stalled",
   "stopped",
-  "filesMissing",
   "finished",
   "needsAttention",
 ] as const
@@ -488,8 +481,6 @@ export function fitsFilter(torrent: Torrent, progress: TorrentProgress | null, f
       return torrent.state === "downloading" && progress?.stalled === true
     case "stopped":
       return torrent.state === "stopped"
-    case "filesMissing":
-      return torrent.state === "filesMissing"
     case "finished":
       return torrent.state === "finished"
     case "needsAttention":

@@ -102,8 +102,8 @@ export function torrentSize(torrent: Torrent, progress: TorrentProgress | null):
   return video.files && video.files.bytes > 0 ? video.files.bytes : null
 }
 
-/** Where torrents stand, in the order their groups come: those moving data first, finished last, with those whose files
- * went missing just above (mostly moved or deleted by hand, so they don't need attention). */
+/** Where torrents stand, in the order their groups come: those moving data first, finished last. (A finished torrent
+ * whose files go leaves for History.) */
 const TORRENT_STATUSES = [
   "downloading",
   "seeding",
@@ -111,7 +111,6 @@ const TORRENT_STATUSES = [
   "ready",
   "stopped",
   "needsAttention",
-  "filesMissing",
   "finished",
 ] as const
 
@@ -128,6 +127,9 @@ function torrentStatus(torrent: Torrent): TorrentStatus {
     case "downloading":
     case "moving":
       return "downloading"
+    // Only for a moment, before it leaves for History.
+    case "filesMissing":
+      return "finished"
     default:
       return torrent.state
   }

@@ -356,6 +356,15 @@ pub enum TorrentError {
     /// downloads it again; Locate Files… takes the folder it's in now.
     #[error("some of what it downloaded is no longer in {folder}: {detail}")]
     FilesGone { folder: String, detail: String },
+    /// Open File or Show in Folder found none of its files where they should be, though they can't be said to be gone:
+    /// a drive that can't be told about, or a removed seeding archive's file asked for while what it unpacked is still
+    /// there. Where they were.
+    #[error("its files aren't there anymore: {path}")]
+    FilesNotThere { path: String },
+    /// Open File or Show in Folder found its files gone, so it just left Torrents for History (as the minute's look
+    /// would have it): the row is gone, and the action has nothing more to say.
+    #[error("its files are gone, so it left Torrents for History")]
+    LeftForHistory,
     /// Locate Files… didn't find its files in `folder`: none of them, or for a torrent whose files were complete, not
     /// all of them at their size. Which.
     #[error("its files aren't in {folder}: {detail}")]

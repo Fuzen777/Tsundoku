@@ -192,6 +192,8 @@ export function describeHistoryError(error: unknown): ErrorDescription {
       return { message: text.notFound }
     case "fileMissing":
       return { message: text.fileMissing, detail: error.path }
+    case "notLocated":
+      return { message: text.notLocated(error.folder) }
     case "archive":
       return { message: text.archive, detail: error.detail }
     case "openFailed":
@@ -413,6 +415,10 @@ export function describeTorrentError(error: TorrentError): ErrorDescription {
       return { message: text.filesMissing, detail: error.detail }
     case "filesGone":
       return { message: text.filesGone(error.folder), detail: error.detail }
+    case "filesNotThere":
+      return { message: text.filesNotThere, detail: error.path }
+    case "leftForHistory":
+      return { message: text.leftForHistory }
     case "notLocated":
       return { message: text.notLocated(error.folder), detail: error.detail }
     case "nameTaken":

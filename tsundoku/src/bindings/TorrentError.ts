@@ -11,4 +11,4 @@ withoutDht: boolean, } | { "kind": "notATorrentFile", detail: string, } | { "kin
 /**
  * It was seeding: once its files are found, it seeds again.
  */
-seeding: boolean, } | { "kind": "filesGone", folder: string, detail: string, } | { "kind": "notLocated", folder: string, detail: string, } | { "kind": "nameTaken", path: string, } | { "kind": "invalidName", detail: string, } | { "kind": "renameFailed", detail: string, } | { "kind": "insideItself", folder: string, } | { "kind": "moveFailed", folder: string, detail: string, };
+seeding: boolean, } | { "kind": "filesGone", folder: string, detail: string, } | { "kind": "filesNotThere", path: string, } | { "kind": "leftForHistory" } | { "kind": "notLocated", folder: string, detail: string, } | { "kind": "nameTaken", path: string, } | { "kind": "invalidName", detail: string, } | { "kind": "renameFailed", detail: string, } | { "kind": "insideItself", folder: string, } | { "kind": "moveFailed", folder: string, detail: string, };

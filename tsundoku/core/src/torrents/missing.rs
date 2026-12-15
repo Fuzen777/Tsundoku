@@ -4,17 +4,19 @@
 //! of more listed once. A torrent whose files can't be told about (its drive unplugged, a share offline) is passed by
 //! until they can.
 //!
-//! Files gone are mostly the user's own doing, so a torrent whose files were complete only becomes Files Missing,
-//! which comes just above Finished, out of the engine if it was seeding; one still downloading needs attention, since
-//! what it downloaded is lost unless it's found. Either way it's no longer looked at until Locate Files… finds its files
-//! elsewhere (or where they were, put back), or Restart downloads them again, so a long list isn't looked at over and
-//! over for files known to be gone.
+//! Files gone are mostly the user's own doing, so a torrent whose files were complete has served its purpose: it leaves
+//! Torrents quietly (out of the engine if it was seeding), and its History entry stays, as a cleared finished download's
+//! does; History's Locate Files… finds them if they only moved. One whose seeding archives were removed after
+//! unpacking is judged by what it unpacked instead, as History has it, since its archives are gone on purpose. One
+//! still downloading needs attention, since what it downloaded is lost unless it's found: it's no longer looked at
+//! until Locate Files… finds its files elsewhere (or where they were, put back), or Try Again or Restart downloads them
+//! again, so a long list isn't looked at over and over for files known to be gone.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::moving::drive_root;
 use super::{Entry, TorrentError, TorrentState, Torrents, find, shown_name};
@@ -148,6 +150,9 @@ struct Looked {
     files: Vec<(usize, String, u64)>,
     /// Its files picked seen in its folder before, by their places, while it downloads.
     seen: HashSet<usize>,
+    /// For one whose seeding archives were removed after unpacking: its History entry, whose files (what it unpacked)
+    /// are looked at instead, since its own are gone on purpose.
+    unpacked: Option<i64>,
 }
 
 /// What a look found of a torrent.
@@ -158,6 +163,54 @@ enum Verdict {
     CantTell,
     /// These files are missing: their paths, and whether each is there but of another size.
     Missing(Vec<(String, bool)>),
+}
+
+/// What the disk says of each of these files, by their full paths.
+fn look_at_paths(paths: &[String]) -> Vec<OnDisk> {
+    paths
+        .iter()
+        .map(|path| {
+            let path = Path::new(path);
+            let root = drive_root(path);
+            if !root.as_os_str().is_empty() && !root.exists() {
+                return OnDisk::Unknown;
+            }
+            match fs::metadata(path) {
+                Ok(metadata) if metadata.is_file() => OnDisk::Size(metadata.len()),
+                Ok(_) => OnDisk::Absent,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => OnDisk::Absent,
+                Err(_) => OnDisk::Unknown,
+            }
+        })
+        .collect()
+}
+
+/// Whether what a torrent unpacked is all still there, for one whose seeding archives were removed after unpacking:
+/// each of `paths` (full paths) at all, whatever its size, since an unpacked file is the user's to change. Which are
+/// missing are named by their file names.
+fn judge_unpacked(paths: &[String]) -> Verdict {
+    if paths.is_empty() {
+        return Verdict::CantTell;
+    }
+    let found = look_at_paths(paths);
+    let missing: Vec<(String, bool)> = paths
+        .iter()
+        .zip(&found)
+        .filter(|(_, on_disk)| **on_disk == OnDisk::Absent)
+        .map(|(path, _)| {
+            let name = Path::new(path)
+                .file_name()
+                .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
+            (name, false)
+        })
+        .collect();
+    if !missing.is_empty() {
+        return Verdict::Missing(missing);
+    }
+    if found.contains(&OnDisk::Unknown) {
+        return Verdict::CantTell;
+    }
+    Verdict::Fine
 }
 
 /// Whether a torrent's files are as they should be: for one whose files were complete, each file picked is there at
@@ -211,26 +264,41 @@ fn judge(looked: &Looked, found: &[OnDisk], seen: &mut HashSet<usize>) -> Verdic
 impl Torrents {
     /// Looks at the files of every torrent that has some in its folder and that the engine doesn't write: finished,
     /// seeding, paused, or waiting in line. One whose files were complete and are no longer all there (or of another
-    /// size) becomes Files Missing, out of the engine if it was seeding; one downloading whose files went needs
-    /// attention. Either is left out of later looks. A thread calls it every `LOOK_EVERY`; tests call it themselves.
+    /// size) leaves Torrents for History, out of the engine if it was seeding; one downloading whose files went needs
+    /// attention, and is left out of later looks. A thread calls it every `LOOK_EVERY`; tests call it themselves.
     pub fn look_for_missing_files(&self) {
+        self.look_among(None);
+    }
+
+    /// Looks at one torrent's files now, as the minute's look would: Open File or Show in Folder found one of them
+    /// gone, so it needn't wait for the next look to leave Torrents for History (or need attention). Whether it did.
+    pub fn look_at_files_now(&self, id: i64) -> bool {
+        self.look_among(Some(id))
+    }
+
+    /// The look, at every torrent it takes or only at `only`; whether `only` left Torrents or needs attention.
+    fn look_among(&self, only: Option<i64>) -> bool {
+        let mut became_missing = false;
         let looked: Vec<Looked> = {
             let mut state = lock(&self.state);
             if state.closed {
-                return;
+                return false;
             }
             let watched: Vec<i64> = state
                 .entries
                 .iter()
                 .filter(|entry| {
-                    matches!(
+                    only.is_none_or(|id| entry.id == id)
+                        && matches!(
                         entry.state,
                         TorrentState::Finished
                             | TorrentState::Seeding
                             | TorrentState::Stopped
                             | TorrentState::Waiting
                     ) && entry.download_folder.is_some()
-                        && !entry.archives_cleaned
+                        // One whose seeding archives were removed: by what it unpacked, as History has it.
+                        && (!entry.archives_cleaned
+                            || (entry.state == TorrentState::Finished && entry.history_id.is_some()))
                         && !entry.cleanup_pending
                         && !state.restarting.contains(&entry.id)
                         && !state.moving.contains_key(&entry.id)
@@ -240,7 +308,9 @@ impl Torrents {
                 .map(|entry| entry.id)
                 .collect();
             // What was seen of the others is forgotten: they run, or they're done with.
-            state.present_files.retain(|id, _| watched.contains(id));
+            if only.is_none() {
+                state.present_files.retain(|id, _| watched.contains(id));
+            }
             state
                 .entries
                 .iter()
@@ -256,23 +326,33 @@ impl Torrents {
                         .get(&entry.id)
                         .cloned()
                         .unwrap_or_default(),
+                    unpacked: entry.history_id.filter(|_| entry.archives_cleaned),
                 })
                 .collect()
         };
         let mut changed = false;
-        let mut leaving = Vec::new();
+        let mut gone = Vec::new();
         for torrent in looked {
             let paths: Vec<&str> = torrent
                 .files
                 .iter()
                 .map(|(_, path, _)| path.as_str())
                 .collect();
-            let found = look_at(Path::new(&torrent.folder), &paths);
             let mut seen = HashSet::new();
-            let verdict = judge(&torrent, &found, &mut seen);
+            let verdict = if let Some(history_id) = torrent.unpacked {
+                match self.history.files_of(history_id) {
+                    Ok(files) => {
+                        judge_unpacked(&files.into_iter().map(|file| file.path).collect::<Vec<_>>())
+                    }
+                    Err(_) => Verdict::CantTell,
+                }
+            } else {
+                let found = look_at(Path::new(&torrent.folder), &paths);
+                judge(&torrent, &found, &mut seen)
+            };
             let mut state = lock(&self.state);
             if state.closed {
-                return;
+                return false;
             }
             // Unless it changed meanwhile (started, restarted, moved, removed).
             let unchanged = !state.restarting.contains(&torrent.id)
@@ -280,7 +360,7 @@ impl Torrents {
                 && !state.cleaning.contains_key(&torrent.id)
                 && state.entries.iter().any(|entry| {
                     entry.id == torrent.id
-                        && !entry.archives_cleaned
+                        && entry.archives_cleaned == torrent.unpacked.is_some()
                         && !entry.cleanup_pending
                         && entry.state == torrent.state
                         && entry.done == torrent.done
@@ -304,115 +384,67 @@ impl Torrents {
             let detail = described(&listed);
             state.present_files.remove(&torrent.id);
             let id = torrent.id;
-            if torrent.state == TorrentState::Seeding {
-                // Out of the engine, what it did kept; its resume data no longer fits its files, so once they're found
-                // they're checked before it seeds again.
-                let super::Contents {
-                    entries,
-                    live,
-                    resume_kept,
-                    ..
-                } = &mut *state;
-                if let Ok(entry) = find(entries, id)
-                    && let Some(running) = live.remove(&id)
-                {
-                    entry.downloaded = running.progress.downloaded;
-                    entry.uploaded = running.progress.uploaded;
-                }
-                resume_kept.remove(&id);
-                self.engine.pause(id);
-                leaving.push(id);
-            }
             let Ok(entry) = find(&mut state.entries, id) else {
                 continue;
             };
-            let complete = matches!(entry.state, TorrentState::Finished | TorrentState::Seeding);
-            if complete {
-                entry.problem = Some(TorrentError::FilesMissing {
-                    detail: detail.clone(),
-                    seeding: entry.state == TorrentState::Seeding,
-                });
-                entry.state = TorrentState::FilesMissing;
-                entry.seed_past_target = false;
-            } else {
-                entry.problem = Some(TorrentError::FilesGone {
-                    folder: torrent.folder.clone(),
-                    detail: detail.clone(),
-                });
-                entry.state = TorrentState::NeedsAttention;
-                entry.queued_at = None;
-            }
-            let _ = self.store.update(entry);
             debug_log::write(
                 Area::Torrents,
                 format_args!(
-                    "#{id} {}: {} of its files are missing from {} ({detail}){}",
+                    "#{id} {}: {} of its files are missing from {} ({detail})",
                     shown_name(entry),
                     missing.len(),
-                    torrent.folder,
-                    if complete {
-                        ": Files Missing, no longer looked at"
-                    } else {
-                        ": it needs attention"
-                    }
+                    torrent
+                        .unpacked
+                        .map_or(torrent.folder.as_str(), |_| "where it unpacked"),
                 ),
             );
+            became_missing |= only == Some(id);
+            if matches!(entry.state, TorrentState::Finished | TorrentState::Seeding) {
+                // Done with: History keeps it.
+                gone.push(id);
+                continue;
+            }
+            entry.problem = Some(TorrentError::FilesGone {
+                folder: torrent.folder.clone(),
+                detail,
+            });
+            entry.state = TorrentState::NeedsAttention;
+            entry.queued_at = None;
+            let _ = self.store.update(entry);
             state.holds.remove(&id);
             changed = true;
         }
-        if !leaving.is_empty() {
-            for id in &leaving {
-                let _ = self.engine.remove(*id, false);
-            }
-            let mut state = lock(&self.state);
-            for id in &leaving {
-                state.in_engine.remove(id);
-                if let Some(hash) = state
-                    .entries
-                    .iter()
-                    .find(|entry| entry.id == *id)
-                    .and_then(Entry::hash)
-                {
-                    self.store.forget_resume_data(hash);
-                }
-            }
-        }
+        self.leave_for_history(&gone);
         if changed {
             self.schedule();
             self.notify();
         }
+        became_missing
     }
 
-    /// Locate Files…, for a torrent whose files went missing (Files Missing, or needing attention because some of what
-    /// it downloaded is gone): `folder` is where they are now, the folder holding them as its folder did, or for a
-    /// torrent of several files the folder of its name itself. Once they're found there (every file picked at its size
-    /// for one whose files were complete; one at least, none larger than it should be, for one downloading), it takes
-    /// that folder and goes back where it was: seeding again if it was and its rules still say so, Finished, or paused.
-    /// Its history entry follows. `NotLocated` otherwise, leaving it as it was.
+    /// Locate Files…, for a torrent needing attention because some of what it downloaded is gone: `folder` is where
+    /// its files are now, the folder holding them as its folder did, or for a torrent of several files the folder of
+    /// its name itself. Once they're found there (one at least, none larger than it should be), it takes that folder and
+    /// is paused, so Resume goes on from what's there. Its history entry follows. `NotLocated` otherwise, leaving it as
+    /// it was. (A finished torrent whose files go leaves for History, where its own Locate Files… finds them.)
     pub fn locate(&self, id: i64, folder: &str) -> Result<(), DownloadError> {
-        let (complete, seeding, files, old_folder) = {
+        let (files, old_folder) = {
             let state = lock(&self.state);
             let entry = state
                 .entries
                 .iter()
                 .find(|entry| entry.id == id)
                 .ok_or(DownloadError::NotFound)?;
-            let (complete, seeding) = match (&entry.state, &entry.problem) {
+            if !matches!(
+                (&entry.state, &entry.problem),
                 (
-                    TorrentState::FilesMissing | TorrentState::NeedsAttention,
-                    Some(TorrentError::FilesMissing { seeding, .. }),
-                ) => (
-                    true,
-                    *seeding || entry.state == TorrentState::NeedsAttention,
-                ),
-                (TorrentState::NeedsAttention, Some(TorrentError::FilesGone { .. })) => {
-                    (false, false)
-                }
-                _ => return Err(DownloadError::WrongState),
-            };
+                    TorrentState::NeedsAttention,
+                    Some(TorrentError::FilesGone { .. })
+                )
+            ) {
+                return Err(DownloadError::WrongState);
+            }
             (
-                complete,
-                seeding,
                 picked_files(entry),
                 entry.download_folder.clone().unwrap_or_default(),
             )
@@ -433,27 +465,15 @@ impl Torrents {
         }
         let paths: Vec<&str> = files.iter().map(|(_, path, _)| path.as_str()).collect();
         let mut located = None;
-        let mut first_missing = None;
         for candidate in &candidates {
             let found = look_at(candidate, &paths);
-            let fits = if complete {
-                let wrong = files
-                    .iter()
-                    .zip(&found)
-                    .find(|((_, _, size), on_disk)| **on_disk != OnDisk::Size(*size));
-                if let Some(((_, path, _), _)) = wrong {
-                    first_missing.get_or_insert_with(|| path.clone());
-                }
-                wrong.is_none()
-            } else {
-                let any = found
-                    .iter()
-                    .any(|on_disk| matches!(on_disk, OnDisk::Size(_)));
-                let too_large = files.iter().zip(&found).any(|((_, _, size), on_disk)| {
-                    matches!(on_disk, OnDisk::Size(length) if length > size)
-                });
-                any && !too_large
-            };
+            let any = found
+                .iter()
+                .any(|on_disk| matches!(on_disk, OnDisk::Size(_)));
+            let too_large = files.iter().zip(&found).any(
+                |((_, _, size), on_disk)| matches!(on_disk, OnDisk::Size(length) if length > size),
+            );
+            let fits = any && !too_large;
             if fits {
                 located = Some(candidate.clone());
                 break;
@@ -467,13 +487,11 @@ impl Torrents {
             return Err(DownloadError::Torrent {
                 error: TorrentError::NotLocated {
                     folder: picked.display().to_string(),
-                    detail: first_missing.unwrap_or_else(|| "none of its files".to_owned()),
+                    detail: "none of its files".to_owned(),
                 },
             });
         };
-        let rule = self.settings.get().torrents.seeding;
         let history_id;
-        let seeds;
         {
             let mut state = lock(&self.state);
             let index = state
@@ -482,42 +500,28 @@ impl Torrents {
                 .position(|entry| entry.id == id)
                 .ok_or(DownloadError::NotFound)?;
             let entry = &mut state.entries[index];
-            if !matches!(
-                entry.state,
-                TorrentState::FilesMissing | TorrentState::NeedsAttention
-            ) {
+            if entry.state != TorrentState::NeedsAttention {
                 return Err(DownloadError::WrongState);
             }
             entry.download_folder = Some(located.display().to_string());
             entry.problem = None;
+            entry.state = TorrentState::Stopped;
+            entry.queued_at = None;
             history_id = entry.history_id;
-            seeds = complete && seeding && self.seeds_once_complete(entry, &rule);
             debug_log::write(
                 Area::Torrents,
                 format_args!(
-                    "#{id} {}: its files found in {}{}",
+                    "#{id} {}: its files found in {}",
                     shown_name(entry),
-                    located.display(),
-                    if seeds { ", it seeds again" } else { "" }
+                    located.display()
                 ),
             );
+            self.store.update(entry)?;
             state.present_files.remove(&id);
             state.files_changed.remove(&id);
             // What was kept of it may not fit the files found: they're checked when it next runs.
             if let Some(hash) = state.entries[index].hash() {
                 self.store.forget_resume_data(hash);
-            }
-            if seeds {
-                self.start_seeding(&mut state, index, &rule, Instant::now());
-            } else {
-                let entry = &mut state.entries[index];
-                entry.state = if complete {
-                    TorrentState::Finished
-                } else {
-                    TorrentState::Stopped
-                };
-                entry.queued_at = None;
-                self.store.update(entry)?;
             }
         }
         let part = self.moved_part_of(id);
@@ -528,9 +532,6 @@ impl Torrents {
             Path::new(&old_folder),
             &located,
         );
-        if seeds {
-            self.follow();
-        }
         self.notify();
         Ok(())
     }
@@ -551,6 +552,7 @@ mod tests {
                 (2, "Holiday/photos/beach.jpg".to_owned(), 7),
             ],
             seen: seen.iter().copied().collect(),
+            unpacked: None,
         }
     }
 

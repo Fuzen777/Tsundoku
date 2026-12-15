@@ -2199,6 +2199,13 @@ export function getDownloadLog(id: number): Promise<DownloadLog> {
   return invoke<DownloadLog>("download_log", { id })
 }
 
+/** History's Locate Files…: finds an item's missing files in `folder` (where they were moved outside Tsundoku) and
+ * records where they are; how many of its downloads were found. Rejects with a HistoryError (`notLocated`). */
+export function locateHistoryFiles(videoRow: number, folder: string): Promise<number> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<number>("locate_history_files", { videoRow, folder })
+}
+
 export function moveHistoryFiles(videoIds: number[], folder: string): Promise<MovedFiles> {
   if (!isTauri()) return outsideTauri()
   return invoke<MovedFiles>("move_history_files", { videoIds, folder })

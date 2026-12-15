@@ -618,6 +618,7 @@ pub fn run() {
             history::history_data_size,
             history::forget_videos,
             history::move_history_files,
+            history::locate_history_files,
             history::rename_history_item,
             history::history_folder_count,
             history::show_videos_in_folders,

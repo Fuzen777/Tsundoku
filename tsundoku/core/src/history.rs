@@ -50,6 +50,9 @@ pub enum HistoryError {
     /// Windows couldn't rename the file or folder.
     #[error("couldn't rename {path}: {detail}")]
     RenameFailed { path: String, detail: String },
+    /// Locate Files… didn't find the missing files in the folder picked.
+    #[error("its files aren't in {folder}")]
+    NotLocated { folder: String },
 }
 
 impl From<rusqlite::Error> for HistoryError {
@@ -1136,6 +1139,63 @@ impl History {
         }
         transaction.commit()?;
         Ok((outcome, updated_paths))
+    }
+
+    /// History's Locate Files…, for an item whose files were moved outside Tsundoku: `folder` is where they are now,
+    /// the folder that held them all (or, for files in a folder of their own, that folder's parent). Each download of
+    /// the item with a file missing is found there when every one of its files is there, keeping its place in that
+    /// folder, and its paths follow; a download with every file where it was is left alone. How many downloads were
+    /// found; `NotLocated` when none of those missing a file was.
+    pub fn locate_files(&self, video_row: i64, folder: &Path) -> Result<u32, HistoryError> {
+        let recorded: Vec<(i64, Vec<PathBuf>)> = {
+            let connection = self.database.lock();
+            let mut downloads = connection.prepare("SELECT id FROM downloads WHERE video = ?1")?;
+            let ids: Vec<i64> = downloads
+                .query_map([video_row], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            drop(downloads);
+            drop(connection);
+            let mut recorded = Vec::new();
+            for id in ids {
+                let paths = self
+                    .files_of(id)?
+                    .into_iter()
+                    .map(|file| PathBuf::from(file.path))
+                    .collect();
+                recorded.push((id, paths));
+            }
+            recorded
+        };
+        let mut missing_any = false;
+        let mut found = 0;
+        for (download, paths) in recorded {
+            if paths.iter().all(|path| path.exists()) {
+                continue;
+            }
+            missing_any = true;
+            let Some(common) = relocate::common_folder(&paths) else {
+                continue;
+            };
+            let mut candidates = vec![folder.to_path_buf()];
+            if let Some(name) = common.file_name() {
+                candidates.push(folder.join(name));
+            }
+            let located = candidates.into_iter().find(|candidate| {
+                paths
+                    .iter()
+                    .all(|path| relocate::destination_of(path, &common, candidate).is_file())
+            });
+            if let Some(located) = located {
+                self.files_moved(download, &common, &located)?;
+                found += 1;
+            }
+        }
+        if missing_any && found == 0 {
+            return Err(HistoryError::NotLocated {
+                folder: folder.display().to_string(),
+            });
+        }
+        Ok(found)
     }
 
     /// Records that a download's files moved from one folder to another by Tsundoku itself (a torrent's, moved once
@@ -3506,6 +3566,85 @@ mod tests {
         assert_eq!(
             post_download.last_download.file_path,
             target.join("1.jpg").display().to_string()
+        );
+    }
+
+    #[test]
+    fn locate_files_finds_a_moved_downloads_files_and_records_where_they_are() {
+        let test = TestHistory::new();
+        let folder = test.folder.path().join("Torrent").join("Holiday");
+        fs::create_dir_all(folder.join("photos")).unwrap();
+        let notes = folder.join("notes.txt");
+        let beach = folder.join("photos").join("beach.jpg");
+        fs::write(&notes, b"notes").unwrap();
+        fs::write(&beach, b"beach").unwrap();
+        let mut saved = download("h", 1, 2);
+        saved.file_path = notes.display().to_string();
+        saved.files = [&notes, &beach]
+            .map(|path| SavedFile {
+                path: path.display().to_string(),
+                size: Some(5),
+            })
+            .to_vec();
+        saved.kind = DownloadKind::Torrent;
+        test.history
+            .record(&video("torrent", "Hash1", "Holiday", "", 0.0), &saved)
+            .unwrap();
+        let row = test
+            .history
+            .search(&HistoryQuery::default())
+            .unwrap()
+            .into_iter()
+            .find(|found| found.video.video_id == "Hash1")
+            .unwrap();
+
+        // Nothing missing: nothing to find, nothing changes.
+        assert_eq!(test.history.locate_files(row.id, test.folder.path()), Ok(0));
+
+        let elsewhere = test.folder.path().join("Elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::rename(&folder, elsewhere.join("Holiday")).unwrap();
+        // A folder without them is refused.
+        let empty = test.folder.path().join("Empty");
+        fs::create_dir_all(&empty).unwrap();
+        assert_eq!(
+            test.history.locate_files(row.id, &empty),
+            Err(HistoryError::NotLocated {
+                folder: empty.display().to_string()
+            })
+        );
+        // The folder holding them picked (its parent): found, its paths follow.
+        assert_eq!(test.history.locate_files(row.id, &elsewhere), Ok(1));
+        let files = test.history.files_of(row.last_download.id).unwrap();
+        assert!(files.iter().all(|file| file.exists), "{files:?}");
+        assert_eq!(
+            files[1].path,
+            elsewhere
+                .join("Holiday")
+                .join("photos")
+                .join("beach.jpg")
+                .display()
+                .to_string()
+        );
+        assert_eq!(
+            test.history.download_path(row.last_download.id).unwrap(),
+            elsewhere.join("Holiday").join("notes.txt")
+        );
+
+        // Moved again, the folder itself picked: found too.
+        let again = test.folder.path().join("Again");
+        fs::create_dir_all(&again).unwrap();
+        fs::rename(elsewhere.join("Holiday"), again.join("Holiday")).unwrap();
+        assert_eq!(
+            test.history.locate_files(row.id, &again.join("Holiday")),
+            Ok(1)
+        );
+        assert!(
+            test.history
+                .files_of(row.last_download.id)
+                .unwrap()
+                .iter()
+                .all(|file| file.exists)
         );
     }
 

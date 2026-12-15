@@ -378,14 +378,6 @@ describe("a started torrent's row", () => {
     expect(filesChangedNotice(started("downloading", { filesChanged: changed }))).toBe(changed)
     expect(
       filesChangedNotice(
-        started("filesMissing", {
-          filesChanged: changed,
-          problem: { kind: "filesMissing", detail: changed, seeding: true },
-        }),
-      ),
-    ).toBeNull()
-    expect(
-      filesChangedNotice(
         started("needsAttention", {
           filesChanged: changed,
           problem: { kind: "filesGone", folder: "D:\\Torrents", detail: "notes.txt" },
@@ -394,17 +386,8 @@ describe("a started torrent's row", () => {
     ).toBeNull()
   })
 
-  it("says Files Missing, offers Locate Files… and Restart, and files it just above Finished", () => {
-    const missing = started("filesMissing", { problem: { kind: "filesMissing", detail: "gone", seeding: false } })
-    expect(torrentStage(missing, progress())).toBe(strings.torrents.stages.filesMissing)
-    expect(fitsFilter(missing, null, "filesMissing")).toBe(true)
-    expect(fitsFilter(missing, null, "needsAttention")).toBe(false)
-    expect(fitsFilter(missing, null, "finished")).toBe(false)
-    expect(TORRENT_FILTERS.indexOf("filesMissing")).toBe(TORRENT_FILTERS.indexOf("finished") - 1)
-    expect(canLocateFiles(missing)).toBe(true)
-    expect(canRestart(missing)).toBe(true)
-    expect(canTryAgain(missing), "Locate Files… or Restart").toBe(false)
-    expect(canMoveFiles(missing), "Locate Files… first").toBe(false)
+  it("offers Locate Files… only to a download whose files went, a finished one leaving for History", () => {
+    expect(TORRENT_FILTERS as readonly string[]).not.toContain("filesMissing")
     const gone = started("needsAttention", { problem: { kind: "filesGone", folder: "D:\\T", detail: "a.txt" } })
     expect(canLocateFiles(gone)).toBe(true)
     expect(canTryAgain(gone)).toBe(true)
@@ -434,9 +417,6 @@ describe("a started torrent's row", () => {
     expect(canStop(started("seeding")), "Stop Seeding, not Pause").toBe(false)
     expect(torrentRuns(started("seeding")), "the close question doesn't ask").toBe(false)
     expect(torrentStreams(started("seeding"))).toBe(true)
-    expect(
-      canTryAgain(started("needsAttention", { problem: { kind: "filesMissing", detail: "gone", seeding: true } })),
-    ).toBe(true)
   })
 
   it("fills its bar with what's done, or checked while checking", () => {
@@ -528,7 +508,6 @@ describe("the filters", () => {
       active: 2,
       stalled: 1,
       stopped: 1,
-      filesMissing: 0,
       finished: 1,
       needsAttention: 2,
     })

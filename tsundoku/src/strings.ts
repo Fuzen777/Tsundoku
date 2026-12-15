@@ -464,7 +464,6 @@ export const strings = {
       active: "Active",
       stalled: "Stalled",
       stopped: "Paused",
-      filesMissing: "Files Missing",
       finished: "Finished",
       needsAttention: "Needs Attention",
     },
@@ -524,7 +523,6 @@ export const strings = {
       ready: "Ready",
       stopped: "Paused",
       needsAttention: "Needs Attention",
-      filesMissing: "Files Missing",
       finished: "Finished",
     },
     /** The toolbar's sorts (`TorrentSort`). */
@@ -619,8 +617,6 @@ export const strings = {
       /** Seeding, held back by the title bar's Pause button. */
       seedingPaused: "Seeding Paused",
       finished: "Finished",
-      /** Its files were complete, and some went: moved or deleted outside Tsundoku. */
-      filesMissing: "Files Missing",
       /** Its files moving into its folder: complete in Unfinished Torrents, or its folder changed. */
       moving: "Moving",
     },
@@ -696,12 +692,16 @@ export const strings = {
       trackerRefused: (tracker: string) => `${tracker} refused this torrent, and no peer came from anywhere else.`,
       download: "Its download stopped on an error. Try again once it's dealt with.",
       filesNotDeleted: "Some of its files couldn't be deleted. Close any app using them, then delete them yourself.",
-      /** Files Missing: some of its files went, or changed size; which are the detail. */
-      filesMissing:
-        "Some of its files are missing or changed since it finished. Locate Files… if they moved, or Restart to download it again.",
+      /** Some of a finished torrent's files went, or changed size (one kept by a version before 0.2.170, which leaves for
+       * History at launch); which are the detail. */
+      filesMissing: "Some of its files are missing or changed since it finished.",
       /** Some of what it downloaded went before it was complete; which files are the detail. */
       filesGone: (folder: string) =>
         `Some of what it downloaded is no longer in ${folder}. Locate Files… if it moved, or Try Again to download what's missing.`,
+      /** Open File or Show in Folder found none of its files, for one that isn't Files Missing for it; where they were is the detail. */
+      filesNotThere: "Its files aren't there anymore.",
+      /** Its files were gone, so it left Torrents; the action that found them gone says nothing more. */
+      leftForHistory: "Its files are gone, so it's in History now.",
       /** Locate Files… didn't find them in the folder picked; the first file missing is the detail. */
       notLocated: (folder: string) => `Its files aren't in ${folder}.`,
       nameTaken: (path: string) => `${path} is there already, so its files didn't move.`,
@@ -1006,6 +1006,10 @@ export const strings = {
     selectedCount: (count: number) => `${count} selected`,
     forgetSelected: "Forget Selected",
     moveFiles: "Move Files…",
+    /** Locate Files…: the folder an item's missing files are in now, picked in Windows' dialog; History follows them. */
+    locateFiles: "Locate Files…",
+    locateFilesTitle: "Where Are Its Files Now?",
+    locatedFiles: "Found its files. History now points to where they are.",
     moveSelected: "Move Selected…",
     moveFilesTitle: (count: number) => (count === 1 ? "Move the Files To" : `Move the Files of ${count} Items To`),
     movedFiles: (moved: number, missing: number) =>
@@ -1032,6 +1036,8 @@ export const strings = {
       invalidName: (detail: string) => `Invalid name: ${detail}.`,
       nameTaken: (path: string) => `${path} already exists.`,
       renameFailed: "Couldn't rename the file or folder on disk.",
+      /** Locate Files… didn't find them in the folder picked. */
+      notLocated: (folder: string) => `Its files aren't in ${folder}.`,
     },
   },
   /** The Pending, Downloads and History views' items as pictures (Masonry and Gallery: `ItemTiles`). */

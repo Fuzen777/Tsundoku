@@ -33,6 +33,7 @@ use super::{
 };
 use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, Hold};
+use crate::history::HistoryError;
 use crate::passwords::Password;
 use crate::room;
 use crate::settings::{
@@ -1113,7 +1114,15 @@ impl Torrents {
     /// Resolves a completed (`Finished` or `Seeding`) torrent's primary existing file on disk (or its unpacked file for
     /// split-archive torrents) for `Open File`, `Show in Folder`, and single-torrent previewing.
     pub fn primary_file_path(&self, id: i64) -> Result<PathBuf, DownloadError> {
-        let (state, download_folder, files, archives_unpacked, history_id, name) = {
+        let (
+            state,
+            download_folder,
+            files,
+            archives_unpacked,
+            archives_cleaned,
+            extracted_to,
+            history_id,
+        ) = {
             let state = lock(&self.state);
             let entry = state
                 .entries
@@ -1128,16 +1137,19 @@ impl Torrents {
                 entry.download_folder.clone(),
                 entry.files.clone(),
                 entry.archives_unpacked,
+                entry.archives_cleaned,
+                entry.extracted_to.clone(),
                 entry.history_id,
-                shown_name(entry).to_owned(),
             )
         };
         let _ = state;
+        let mut unpacked_at = None;
         if archives_unpacked && let Some(hid) = history_id {
-            if let Ok(path) = self.history.download_path(hid)
-                && path.is_file()
-            {
-                return Ok(path);
+            match self.history.download_path(hid) {
+                Ok(path) if path.is_file() => return Ok(path),
+                Ok(path) => unpacked_at = Some(path),
+                Err(HistoryError::FileMissing { path }) => unpacked_at = Some(PathBuf::from(path)),
+                Err(_) => {}
             }
             if let Ok(hfiles) = self.history.files_of(hid)
                 && let Some(first) = hfiles
@@ -1149,18 +1161,39 @@ impl Torrents {
         }
         let folder = download_folder.ok_or(DownloadError::WrongState)?;
         let root = Path::new(&folder);
+        let mut first = None;
         for file in files.iter().flatten().filter(|file| file.picked) {
             let path = super::moving::inside(root, &file.path);
             if path.is_file() {
                 return Ok(path);
             }
+            first.get_or_insert(path);
         }
-        Err(DownloadError::Torrent {
-            error: TorrentError::FilesMissing {
-                detail: name,
-                seeding: false,
+        // Its seeding archives were removed after unpacking: what it was is its unpacked files, which went too.
+        let where_they_were = if archives_cleaned {
+            unpacked_at
+                .or_else(|| extracted_to.map(PathBuf::from))
+                .or(first)
+        } else {
+            first
+        };
+        Err(self.files_not_there(id, where_they_were.unwrap_or_else(|| root.to_path_buf())))
+    }
+
+    /// Open File or Show in Folder didn't find a finished torrent's file at `path`. Its files are looked at now (for one
+    /// whose seeding archives were removed after unpacking, what it unpacked), and one whose files are gone leaves
+    /// Torrents for History now rather than at the next look (`LeftForHistory`); otherwise (a drive that can't be told
+    /// about, a removed archive's file asked for while what it unpacked is there) it says plainly they aren't there.
+    fn files_not_there(&self, id: i64, path: PathBuf) -> DownloadError {
+        DownloadError::Torrent {
+            error: if self.look_at_files_now(id) {
+                TorrentError::LeftForHistory
+            } else {
+                TorrentError::FilesNotThere {
+                    path: path.to_string_lossy().into_owned(),
+                }
             },
-        })
+        }
     }
 
     /// Resolves one completed picked file of a torrent by `file_index`, requiring it to be picked, finished downloading,
@@ -1212,11 +1245,12 @@ impl Torrents {
         let path = super::moving::inside(Path::new(&folder), &file.path);
         if path.is_file() {
             Ok(path)
+        } else if finished {
+            Err(self.files_not_there(id, path))
         } else {
             Err(DownloadError::Torrent {
-                error: TorrentError::FilesMissing {
-                    detail: file.path,
-                    seeding: false,
+                error: TorrentError::FilesNotThere {
+                    path: path.to_string_lossy().into_owned(),
                 },
             })
         }
@@ -1493,7 +1527,7 @@ impl Torrents {
                             leaving.push(entry.id);
                         }
                         seeding::Seeds::FilesMissing(error) => {
-                            // Files Missing, just above Finished: mostly the user's own doing.
+                            // Mostly the user's own doing: once out of the engine, it leaves Torrents for History.
                             self.engine.pause(entry.id);
                             entry.state = TorrentState::FilesMissing;
                             entry.seed_past_target = false;
@@ -1669,6 +1703,8 @@ impl Torrents {
                 }
             }
         }
+        // Seeds whose files went: done with, they leave for History.
+        self.leave_for_history(&missing);
         self.keep_resume_data(&keep_all_now, false);
         self.keep_resume_data(&keep_now, true);
         // Its history entry, then its archives.

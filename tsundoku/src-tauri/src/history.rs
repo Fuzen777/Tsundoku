@@ -522,6 +522,18 @@ pub async fn move_history_files(
     blocking(move || history.move_files(&video_ids, &folder)).await
 }
 
+/// History's Locate Files…: finds the video's missing files in `folder`, where they were moved outside Tsundoku, and
+/// records where they are, off the async runtime's threads; how many of its downloads were found.
+#[tauri::command]
+pub async fn locate_history_files(
+    history: State<'_, Arc<History>>,
+    video_row: i64,
+    folder: PathBuf,
+) -> Result<u32, HistoryError> {
+    let history = Arc::clone(&history);
+    blocking(move || history.locate_files(video_row, &folder)).await
+}
+
 /// Renames a History entry's file or dedicated folder on disk and updates its title/paths, then syncs any finished row in Downloads.
 #[tauri::command]
 pub async fn rename_history_item(

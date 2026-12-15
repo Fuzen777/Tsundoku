@@ -895,10 +895,8 @@ function TorrentRow({
   const warnsDownloaded = Boolean(torrent.lastDownload) && !started
   const placing = Boolean(video) && torrent.state === "ready"
   const problem = torrent.state === "needsAttention" ? torrent.problem : null
-  // Files Missing doesn't need attention: mostly moved or deleted by hand.
-  const missing = torrent.state === "filesMissing" ? torrent.problem : null
   const hasMessages = Boolean(
-    warnsDownloaded || placing || hold || filesChanged || problem || missing || torrent.unpackProblem || actionError,
+    warnsDownloaded || placing || hold || filesChanged || problem || torrent.unpackProblem || actionError,
   )
   const messages = (
     <>
@@ -927,7 +925,6 @@ function TorrentRow({
       {hold && <StatusMessage tone="neutral" message={hold} />}
       {filesChanged && <StatusMessage tone="warning" message={strings.torrents.filesChanged} detail={filesChanged} />}
       {problem && <StatusMessage tone="danger" {...describeTorrentError(problem)} />}
-      {missing && <StatusMessage tone="warning" {...describeTorrentError(missing)} />}
       {torrent.unpackProblem && <StatusMessage tone="danger" {...describeDownloadError(torrent.unpackProblem)} />}
       {actionError && <StatusMessage tone="danger" {...actionError} />}
     </>

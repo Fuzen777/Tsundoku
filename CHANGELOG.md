@@ -2,6 +2,22 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.170 · 2026-12-15
+
+### Changed
+
+- **Finished Torrents Whose Files Are Gone Leave for History (TSUN-084)**:
+  - A finished or seeding torrent whose files are no longer all there now quietly leaves **Torrents** (and the engine, if it seeded), as a cleared finished download does; its **History** entry stays and says **File Missing**. The **Files Missing** group and filter, and **Locate Files…** on finished rows, are gone; torrents left in Files Missing by an earlier version leave for History at launch. A paused or waiting torrent whose files went still needs attention, with **Locate Files…** and **Try Again**.
+  - An archive-only torrent whose archives were removed after unpacking (TSUN-044) is now judged by what it unpacked: it stays in **Finished** while those files are there, and leaves for History once they're gone (imported elsewhere, say).
+
+### Added
+
+- **Locate Files… in History**: an item whose files were moved outside Tsundoku offers **Locate Files…** in its ⋯ and right-click menus; pick the folder they're in now, or the one holding it, and History records where they are.
+
+### Fixed
+
+- **Open File** and **Show in Folder** on a finished torrent whose files are gone no longer show a red "Locate Files… or Restart" message on a row that has neither: the torrent leaves for History at once. Where its files can't be said to be gone (a drive that isn't there, or a removed archive's own file), they say plainly "Its files aren't there anymore."
+
 ## 0.2.169 · 2026-12-15
 
 ### Added

@@ -594,17 +594,21 @@ impl Torrents {
         );
         let store = TorrentStore::new(services.database, services.metadata_folder);
         let mut entries = store.load()?;
-        // A seed whose files went missing needed attention before Files Missing was a state of its own.
-        for entry in entries.iter_mut().filter(|entry| {
-            entry.state == TorrentState::NeedsAttention
-                && matches!(entry.problem, Some(TorrentError::FilesMissing { .. }))
-        }) {
-            if let Some(TorrentError::FilesMissing { seeding, .. }) = &mut entry.problem {
-                *seeding = true;
+        // Finished torrents whose files went were Files Missing (or, before that, a seed needing attention) until
+        // 0.2.170: they're left to History now, as one whose files go is from then on.
+        entries.retain(|entry| {
+            let gone = entry.state == TorrentState::FilesMissing
+                || (entry.state == TorrentState::NeedsAttention
+                    && matches!(entry.problem, Some(TorrentError::FilesMissing { .. })));
+            if gone {
+                let _ = store.delete(entry.id);
+                if let Some(hash) = entry.hash() {
+                    store.forget_metadata(hash);
+                    store.forget_resume_data(hash);
+                }
             }
-            entry.state = TorrentState::FilesMissing;
-            let _ = store.update(entry);
-        }
+            !gone
+        });
         // Torrents kept before their trackers were: a .torrent file's are in its kept metadata, a link's in it.
         for entry in entries.iter_mut().filter(|entry| entry.trackers.is_empty()) {
             if let Some(magnet) = entry.link.as_deref().and_then(MagnetLink::parse) {
@@ -1111,6 +1115,58 @@ impl Torrents {
         self.notify();
         self.schedule();
         first_error.map_or(Ok(count), Err)
+    }
+
+    /// Takes finished torrents whose files are gone out of the list, quietly: their History entries stay (shown missing
+    /// there, where Locate Files… finds them again), as a cleared finished download's does. They leave the engine if a
+    /// seed was in it, with their kept metadata and resume data; nothing on the disk is touched, and the last removal's
+    /// Undo is left as it was.
+    pub(super) fn leave_for_history(&self, ids: &[i64]) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut leaving = Vec::new();
+        {
+            let mut state = lock(&self.state);
+            for id in ids {
+                if let Some(cleaning) = state.cleaning.remove(id) {
+                    cleaning.cancel();
+                }
+                if state.in_engine.remove(id) {
+                    leaving.push(*id);
+                }
+                state.live.remove(id);
+                state.holds.remove(id);
+                state.unpack_problems.remove(id);
+                state.files_changed.remove(id);
+                state.resume_kept.remove(id);
+                state.present_files.remove(id);
+            }
+            let (gone, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut state.entries)
+                .into_iter()
+                .partition(|entry| ids.contains(&entry.id));
+            state.entries = kept;
+            for entry in gone {
+                let _ = self.store.delete(entry.id);
+                if let Some(hash) = entry.hash() {
+                    self.store.forget_metadata(hash);
+                    self.store.forget_resume_data(hash);
+                }
+                debug_log::write(
+                    Area::Torrents,
+                    format_args!(
+                        "#{} {}: its files are gone, so it left Torrents; its History entry stays",
+                        entry.id,
+                        shown_name(&entry)
+                    ),
+                );
+            }
+        }
+        for id in leaving {
+            let _ = self.engine.remove(id, false);
+        }
+        self.notify();
+        self.schedule();
     }
 
     /// Undo for the last removal: puts its torrents back as they were, with their IDs and metadata, so they take their

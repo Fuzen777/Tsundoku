@@ -1,5 +1,6 @@
 //! The torrents' commands: `tsundoku_core`'s torrents exposed to the UI, with their changes sent as an event.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tauri::ipc::{InvokeBody, Request};
@@ -10,7 +11,7 @@ use tsundoku_core::pending::files::{self, LinkFileKind};
 use tsundoku_core::settings::TorrentOptions;
 use tsundoku_core::torrents::handlers::HandlersStatus;
 use tsundoku_core::torrents::{
-    AddedTorrents, FetchedTorrentLinks, NetworkStatus, Torrent, TorrentDetails,
+    AddedTorrents, FetchedTorrentLinks, NetworkStatus, Torrent, TorrentDetails, TorrentError,
     TorrentFolderStatus, TorrentListener, TorrentProgress, Torrents,
 };
 
@@ -384,12 +385,26 @@ pub async fn rename_torrent(
     off_the_window(move || torrents.rename(id, &name)).await
 }
 
+/// A finished torrent's file to open or show, or `None` when looking for it found its files gone, so the torrent just
+/// left Torrents for History, quietly, as the minute's look would have it.
+fn found_now(path: Result<PathBuf, DownloadError>) -> Result<Option<PathBuf>, DownloadError> {
+    match path {
+        Ok(path) => Ok(Some(path)),
+        Err(DownloadError::Torrent {
+            error: TorrentError::LeftForHistory,
+        }) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Opens a completed torrent's primary file in its default app off the window's thread.
 #[tauri::command]
 pub async fn open_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
     let torrents = Arc::clone(&torrents);
     off_the_window(move || {
-        let path = torrents.primary_file_path(id)?;
+        let Some(path) = found_now(torrents.primary_file_path(id))? else {
+            return Ok(());
+        };
         shell::open_file(&path).map_err(|error| DownloadError::Unexpected {
             detail: error.to_string(),
         })
@@ -405,7 +420,9 @@ pub async fn show_torrent_in_folder(
 ) -> Result<(), DownloadError> {
     let torrents = Arc::clone(&torrents);
     off_the_window(move || {
-        let path = torrents.primary_file_path(id)?;
+        let Some(path) = found_now(torrents.primary_file_path(id))? else {
+            return Ok(());
+        };
         shell::show_in_folders(&[path]).map_err(|error| DownloadError::Unexpected {
             detail: error.to_string(),
         })
@@ -422,7 +439,9 @@ pub async fn open_torrent_file(
 ) -> Result<(), DownloadError> {
     let torrents = Arc::clone(&torrents);
     off_the_window(move || {
-        let path = torrents.file_path_at(id, file_index)?;
+        let Some(path) = found_now(torrents.file_path_at(id, file_index))? else {
+            return Ok(());
+        };
         shell::open_file(&path).map_err(|error| DownloadError::Unexpected {
             detail: error.to_string(),
         })
@@ -439,7 +458,9 @@ pub async fn show_torrent_file_in_folder(
 ) -> Result<(), DownloadError> {
     let torrents = Arc::clone(&torrents);
     off_the_window(move || {
-        let path = torrents.file_path_at(id, file_index)?;
+        let Some(path) = found_now(torrents.file_path_at(id, file_index))? else {
+            return Ok(());
+        };
         shell::show_in_folders(&[path]).map_err(|error| DownloadError::Unexpected {
             detail: error.to_string(),
         })
