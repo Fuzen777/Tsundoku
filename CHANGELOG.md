@@ -2,6 +2,18 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.173 · 2026-12-16
+
+### Changed
+
+- **History Keeps What Rules Check (TSUN-104)**: each download now keeps the values rules match on that History didn't save before (its size, the page and browser it came from, a torrent's trackers, its tags), so **Examples From History** works for rules that check Size, Tracker, Page, Tags or the Browser source (**Small Browser Downloads**, **Ex Hentai**). Older downloads get only what's certain (a post has no size, a video no trackers, a torrent still in **Torrents** its trackers and size); one missing a value a rule needs is skipped rather than guessed, and the examples say how many couldn't be checked.
+
+### Fixed
+
+- **Examples for the Browser Source**: a rule checking **Source Is Browser** never matched a download in its examples, as History didn't keep where a file came from.
+- **Post ID Added to a Rule's File Names**: a rule's **File Name** without `{post}` got the post's ID added at the end, so `{tagsEn} {numberIfMany}` gave "Genshin Impact 1 141256712.jpg". It's no longer added when the rule's **Save In** has `{id}`, which already gives each post a folder of its own; otherwise it still is, so two posts' files can't overwrite each other, and the **For example** line now shows it. In **Examples From History**, a post downloaded from now on also shows its real tags.
+- **Repeated Tags**: `{tags}`, `{tagsEn}` and `{tagsBoth}` list each name once, so Pixiv's several tags translated as "Arknights" no longer give "arknights, Arknights, Arknights".
+
 ## 0.2.172 · 2026-12-16
 
 ### Added

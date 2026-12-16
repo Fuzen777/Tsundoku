@@ -234,6 +234,7 @@ impl TakeSink for QueueTakeSink {
             video: &video,
             preset: None,
             file_types,
+            known_size: None,
         };
         if !is_torrent
             && rules::leaves_to_browser(&settings.rules.leave_browser, &subject, &extra_links)
@@ -272,6 +273,7 @@ impl TakeSink for QueueTakeSink {
             video: &video,
             preset: None,
             file_types,
+            known_size: None,
         };
         rules::take_browser_rule_with_links(rules, &subject, &[])
     }

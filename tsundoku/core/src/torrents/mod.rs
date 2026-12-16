@@ -1761,6 +1761,7 @@ impl Torrents {
                 video: &video,
                 preset: None,
                 file_types: &settings.file_types,
+                known_size: None,
             },
         )
         .unwrap_or(settings.adding.download_right_away)
@@ -1793,6 +1794,7 @@ impl Torrents {
                 video,
                 preset: None,
                 file_types: &settings.file_types,
+                known_size: None,
             },
             picked,
             &self.torrent_root(Some(video), picked),
@@ -1815,6 +1817,7 @@ impl Torrents {
                     video,
                     preset: None,
                     file_types: &settings.file_types,
+                    known_size: None,
                 },
                 picked,
             )

@@ -860,6 +860,9 @@ pub struct RuleSubject<'a> {
     pub preset: Option<&'a Preset>,
     /// Settings → File Types, which name what it holds (`content_type`).
     pub file_types: &'a [FileType],
+    /// The size the history kept for a past download (`history::RuleDetails::size`), which `size` gives instead of
+    /// working it out: for the rule editor's examples. `None` for a download about to be queued.
+    pub known_size: Option<Option<u64>>,
 }
 
 impl<'a> RuleSubject<'a> {
@@ -897,7 +900,8 @@ impl<'a> RuleSubject<'a> {
     /// host's files ticked, a video's size by yt-dlp's estimate for its preset. `None` when it isn't known: a post, a
     /// video before its preset is known, one whose site gives no size, or one read before the app last started.
     pub fn size(&self) -> Option<u64> {
-        room::expected_bytes(self.video, self.preset)
+        self.known_size
+            .unwrap_or_else(|| room::expected_bytes(self.video, self.preset))
     }
 
     /// What a condition on `field` compares as text: every name the download's value goes by. The size is a number,
@@ -967,6 +971,7 @@ pub fn names(rules: &[FolderRule], field: RuleField, video: &VideoInfo) -> bool 
         video,
         preset: None,
         file_types: &[],
+        known_size: None,
     };
     rules
         .iter()
@@ -1756,6 +1761,7 @@ pub fn start_preset(
         video,
         preset: None,
         file_types: file_types::defaults(),
+        known_size: None,
     };
     let preset_of = |index: usize, rule: &FolderRule| {
         let preset_id = rule.preset_id.as_deref()?;
@@ -2005,6 +2011,7 @@ pub fn should_skip_clipboard(rule: &SkipRule, link: &str) -> bool {
         video: &video,
         preset: None,
         file_types: file_types::defaults(),
+        known_size: None,
     };
     rule.matches(&subject, &[link])
 }
@@ -2035,7 +2042,7 @@ fn picked_rule<'a>(
 /// pattern and, when the rule leaves out what's missing, `{account}` taken out for a download without one
 /// (`post_names::fill_rule_name`), or `None` to leave it to Settings (a post) or the file's own name. A post's name is
 /// kept as Settings → Posts of Images writes one, with `{post}` and `{number}` added when it lacks them so no two files
-/// share a name, for `post_names::gallery_format`. A file host's link of one file gets its name filled in
+/// share a name (`{post}` not when the rule's folder holds `{id}`, a folder per post), for `post_names::gallery_format`. A file host's link of one file gets its name filled in
 /// (`post_names::shared_file_name`), without the extension, which the file keeps. A video keeps its preset's name, and
 /// a shared folder's files their own.
 pub fn file_name(
@@ -2074,10 +2081,10 @@ pub fn file_name(
     }
     let lowered = name.to_lowercase();
     let lacks_number = !lowered.contains("{number}") && !lowered.contains("{numberifmany}");
-    for (lacks, placeholder) in [
-        (!lowered.contains("{post}"), "{post}"),
-        (lacks_number, "{number}"),
-    ] {
+    // A folder of its own for each post (`{id}` in the rule's) keeps two posts' files apart already (Fuzen's ask,
+    // 0.2.173: his `Pixiv\{uploader}\{id}\` and `{tagsEn} {numberIfMany}`).
+    let lacks_post = !lowered.contains("{post}") && !folder_per_post(&rule.folder);
+    for (lacks, placeholder) in [(lacks_post, "{post}"), (lacks_number, "{number}")] {
         if lacks {
             if !name.is_empty() {
                 name.push(' ');
@@ -2086,6 +2093,11 @@ pub fn file_name(
         }
     }
     Some(name)
+}
+
+/// Whether a rule's folder gives each post one of its own: it holds `{id}`, in any case.
+fn folder_per_post(folder: &str) -> bool {
+    folder.to_lowercase().contains("{id}")
 }
 
 /// A folder with the rules' placeholders filled in for one download added today, inside the download folder unless it's
@@ -2551,6 +2563,7 @@ mod tests {
             video,
             preset,
             file_types: file_types::defaults(),
+            known_size: None,
         }
     }
 
@@ -2587,6 +2600,7 @@ mod tests {
             video: &ubuntu,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert_eq!(subject.download_kind(), DownloadKind::Torrent);
         assert_eq!(subject.source(), DownloadSource::Torrent);
@@ -2637,6 +2651,7 @@ mod tests {
             video: &dht_only,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert_eq!(
             destination_on(
@@ -2661,6 +2676,7 @@ mod tests {
                 video: &mega,
                 preset: None,
                 file_types: file_types::defaults(),
+                known_size: None,
             })
         );
     }
@@ -2698,6 +2714,7 @@ mod tests {
                 video,
                 preset,
                 file_types: file_types::defaults(),
+                known_size: None,
             })
         };
 
@@ -2951,6 +2968,7 @@ mod tests {
                 video,
                 preset,
                 file_types: file_types::defaults(),
+                known_size: None,
             },
             None,
             Path::new(DOWNLOADS),
@@ -2964,6 +2982,7 @@ mod tests {
             video: &tweet,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         for name in ["X", "twitter", "x.com", "TWITTER"] {
             assert!(
@@ -2983,6 +3002,7 @@ mod tests {
             video: &file,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         for name in ["MEGA", "mega", "mega.nz"] {
             assert!(
@@ -3001,6 +3021,7 @@ mod tests {
             video: &video,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert!(condition(RuleField::Title, RuleOperator::Contains, " ZOO ").matches(&subject));
         assert!(
@@ -3019,6 +3040,7 @@ mod tests {
             video: &video,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert!(!condition(RuleField::Uploader, RuleOperator::Contains, "a").matches(&subject));
         assert!(condition(RuleField::Uploader, RuleOperator::IsNot, "a").matches(&subject));
@@ -3085,6 +3107,7 @@ mod tests {
             video: &video,
             preset: Some(&best_audio),
             file_types: file_types::defaults(),
+            known_size: None,
         }));
         let by_name = condition(RuleField::Preset, RuleOperator::Is, "best audio");
         let by_id = condition(RuleField::Preset, RuleOperator::Is, "best-audio");
@@ -3093,11 +3116,13 @@ mod tests {
                 video: &video,
                 preset: Some(&best_audio),
                 file_types: file_types::defaults(),
+                known_size: None,
             }));
             assert!(!preset_condition.matches(&RuleSubject {
                 video: &tweet,
                 preset: None,
                 file_types: file_types::defaults(),
+                known_size: None,
             }));
         }
     }
@@ -3135,6 +3160,7 @@ mod tests {
             video: &video,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let title = video.title.clone();
         let exact = |operator: RuleOperator, value: &str| RuleCondition {
@@ -3178,6 +3204,7 @@ mod tests {
             video: &post,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let named = |name: &str| FolderRule {
             file_name: name.to_owned(),
@@ -3203,6 +3230,7 @@ mod tests {
             video: &video,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert_eq!(
             file_name(&rules, &video_subject, None),
@@ -3214,11 +3242,46 @@ mod tests {
             video: &files,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert_eq!(
             file_name(&rules, &file_subject, None).as_deref(),
             Some("MEGA AbCdEf12 1"),
             "a file host's link of one file is named too"
+        );
+    }
+
+    #[test]
+    fn adds_the_post_to_a_name_lacking_it_unless_each_post_has_a_folder() {
+        let post = tweet();
+        let subject = RuleSubject {
+            video: &post,
+            preset: None,
+            file_types: file_types::defaults(),
+            known_size: None,
+        };
+        let named = |folder: &str, name: &str| FolderRule {
+            file_name: name.to_owned(),
+            ..rule(Vec::new(), folder)
+        };
+        assert_eq!(
+            file_name(&[named("Pixiv", "{site} {numberIfMany}")], &subject, None).as_deref(),
+            Some("{site} {numberIfMany} {post}")
+        );
+        assert_eq!(
+            file_name(
+                &[named(r"Pixiv\{ID}\", "{site} {numberIfMany}")],
+                &subject,
+                None
+            )
+            .as_deref(),
+            Some("{site} {numberIfMany}"),
+            "a folder per post"
+        );
+        assert_eq!(
+            file_name(&[named("{id}", "{site}")], &subject, None).as_deref(),
+            Some("{site} {number}"),
+            "the files of one post still need their number"
         );
     }
 
@@ -3237,6 +3300,7 @@ mod tests {
             video: &shared,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert_eq!(
             file_name(&[named("{1}")], &subject, None).as_deref(),
@@ -3256,6 +3320,7 @@ mod tests {
             video: &post,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert_eq!(
             file_name(&[named("{account} {1}")], &post_subject, None).as_deref(),
@@ -3303,6 +3368,7 @@ mod tests {
             video: &tweet,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let folder = |picked| destination(&rules, &subject, picked, Path::new(DOWNLOADS));
         let by_rule = |folder: &str, number| Destination {
@@ -3392,6 +3458,7 @@ mod tests {
                 video,
                 preset: None,
                 file_types: file_types::defaults(),
+                known_size: None,
             }
         }
         let folder = |video: &VideoInfo, picked: Option<&str>| {
@@ -3487,6 +3554,7 @@ mod tests {
             video: &video,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let mismatch = |picked| {
             destination(&rules, &subject, Some(picked), Path::new(DOWNLOADS)).picked_mismatch
@@ -3591,6 +3659,7 @@ mod tests {
             video: &video,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert!(either.matches(&subject));
         let neither = FolderRule {
@@ -3625,6 +3694,7 @@ mod tests {
             video: &video,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let site = |name: &str| condition(RuleField::Site, RuleOperator::Is, name);
         let title = |text: &str| condition(RuleField::Title, RuleOperator::Contains, text);
@@ -3683,11 +3753,13 @@ mod tests {
             video: &video,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         }));
         assert!(rule(Vec::new(), r"D:\All").matches(&RuleSubject {
             video: &video,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         }));
     }
 
@@ -3757,6 +3829,7 @@ mod tests {
                 video,
                 preset,
                 file_types: file_types::defaults(),
+                known_size: None,
             },
             None,
             Path::new(DOWNLOADS),
@@ -3806,6 +3879,7 @@ mod tests {
             video: &post,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert!(condition(RuleField::Uploader, RuleOperator::Is, "NatGeo").matches(&subject));
         assert!(
@@ -3839,6 +3913,7 @@ mod tests {
             video: &video,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let matches = |field, pattern| condition(field, RuleOperator::Matches, pattern);
         assert!(matches(RuleField::Title, r"^me AT\s").matches(&subject));
@@ -3850,6 +3925,7 @@ mod tests {
                 video: &tweet(),
                 preset: None,
                 file_types: file_types::defaults(),
+                known_size: None,
             }),
             "any of the site's names"
         );
@@ -3860,6 +3936,7 @@ mod tests {
             video: &nobody,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert!(!matches(RuleField::Uploader, ".*").matches(&nobody));
         assert!(condition(RuleField::Uploader, RuleOperator::DoesNotMatch, "a").matches(&nobody));
@@ -4013,6 +4090,7 @@ mod tests {
             video: &shared,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert_eq!(
             file_name(&[named("{account} - {1}")], &shared_subject, None).as_deref(),
@@ -4046,6 +4124,7 @@ mod tests {
             video: &post,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert_eq!(
             file_name(&[named("{account}_{post} {number}")], &post_subject, None).as_deref(),
@@ -4075,6 +4154,7 @@ mod tests {
                     },
                     preset: None,
                     file_types: file_types::defaults(),
+                    known_size: None,
                 },
                 None
             )
@@ -4268,6 +4348,7 @@ mod tests {
             video: &track,
             preset: Some(&audio),
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let right_away = |on: bool, conditions: Vec<RuleCondition>| FolderRule {
             download_right_away: Some(on),
@@ -4292,6 +4373,7 @@ mod tests {
                     video: &track,
                     preset: Some(&preset("best-video")),
                     file_types: file_types::defaults(),
+                    known_size: None,
                 }
             ),
             Some(false)
@@ -4314,6 +4396,7 @@ mod tests {
             video: &file,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let unpacking = |unpack: RuleUnpacking, conditions: Vec<RuleCondition>| FolderRule {
             id: format!("{unpack:?}"),
@@ -4375,6 +4458,7 @@ mod tests {
             video: &torrent,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let seeding = |id: &str, seed: bool, conditions: Vec<RuleCondition>| FolderRule {
             id: id.to_owned(),
@@ -4431,6 +4515,7 @@ mod tests {
             video: &torrent,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let rooted = |id: &str, folder: &str, conditions: Vec<RuleCondition>| FolderRule {
             id: id.to_owned(),
@@ -4506,11 +4591,13 @@ mod tests {
             video: &tweet(),
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         }));
         assert!(!posts.matches(&RuleSubject {
             video: &mega_file(),
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         }));
     }
 
@@ -4711,6 +4798,7 @@ mod tests {
             video: &comic,
             preset: None,
             file_types: &types,
+            known_size: None,
         };
         assert!(condition(RuleField::Kind, RuleOperator::Is, "custom-1").matches(&subject));
         assert!(!condition(RuleField::Kind, RuleOperator::Is, "documents").matches(&subject));
@@ -4729,6 +4817,7 @@ mod tests {
             video: &video,
             preset: Some(&best),
             file_types: &types,
+            known_size: None,
         };
         assert!(condition(RuleField::Source, RuleOperator::Is, "media").matches(&watched));
         assert!(
@@ -4886,6 +4975,7 @@ mod tests {
             video: &zoo,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let matches =
             |field, operator, value: &str| condition(field, operator, value).matches(&subject);
@@ -4938,6 +5028,7 @@ mod tests {
             video: &zoo,
             preset: Some(&best),
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert!(
             condition(RuleField::Kind, RuleOperator::Is, "audio\nvideos").matches(&with_preset)
@@ -4999,6 +5090,7 @@ mod tests {
             video: &tagged,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let contains = condition(
             RuleField::Tags,
@@ -5029,6 +5121,7 @@ mod tests {
             video: &tagged,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let has = |list: &str| condition(RuleField::Tags, RuleOperator::Is, list);
         assert!(
@@ -5050,6 +5143,7 @@ mod tests {
             video: &untagged,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         assert!(
             !has("zoo").matches(&bare),
@@ -5154,6 +5248,7 @@ mod tests {
             video: &post,
             preset: None,
             file_types: file_types::defaults(),
+            known_size: None,
         };
         let named = FolderRule {
             file_name: "{tag} {tags} {post} {number}".to_owned(),

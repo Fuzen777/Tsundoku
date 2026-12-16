@@ -442,6 +442,7 @@ impl Torrents {
                 video: &video,
                 preset: None,
                 file_types: &settings.file_types,
+                known_size: None,
             },
             entry.rule_id.as_deref(),
         )

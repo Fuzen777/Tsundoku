@@ -1843,6 +1843,7 @@ pub(crate) fn fill_folder_template(
         video,
         preset,
         file_types,
+        known_size: None,
     };
     rules::filled_folder(template, &subject, download_folder)
         .display()

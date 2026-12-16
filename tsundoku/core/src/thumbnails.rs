@@ -526,6 +526,7 @@ mod tests {
                         downloaded_at: 1,
                         kind,
                         share_paths: Vec::new(),
+                        rule_details: Default::default(),
                     },
                 )
                 .unwrap();

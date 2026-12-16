@@ -909,6 +909,7 @@ mod tests {
                     downloaded_at: 10,
                     kind: DownloadKind::Video,
                     share_paths: Vec::new(),
+                    rule_details: Default::default(),
                 },
             )
             .unwrap();
@@ -932,6 +933,7 @@ mod tests {
                     downloaded_at: 20,
                     kind: DownloadKind::File,
                     share_paths: Vec::new(),
+                    rule_details: Default::default(),
                 },
             )
             .unwrap();
@@ -966,6 +968,7 @@ mod tests {
                     downloaded_at: 30,
                     kind: DownloadKind::File,
                     share_paths: Vec::new(),
+                    rule_details: Default::default(),
                 },
             )
             .unwrap();

@@ -122,6 +122,19 @@ pub fn expected_bytes(video: &VideoInfo, preset: Option<&Preset>) -> Option<u64>
         .estimate(preset?)
 }
 
+/// `expected_bytes`, as the history keeps it with a finished download for the rule editor's examples
+/// (`history::RuleDetails::size`): `None` when it can't be told whether the size was known as the rules looked at it,
+/// which is a video's without an estimate, since its estimate is forgotten when the app restarts.
+pub fn bytes_to_keep(video: &VideoInfo, preset: Option<&Preset>) -> Option<Option<u64>> {
+    let bytes = expected_bytes(video, preset);
+    let surely_none = video
+        .direct
+        .as_ref()
+        .is_some_and(|direct| direct.size_unknown)
+        || video.post.is_some();
+    (bytes.is_some() || surely_none).then_some(bytes)
+}
+
 /// A drive and what it has free.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DriveSpace {
@@ -366,6 +379,18 @@ mod tests {
             ..video("room-post")
         };
         assert_eq!(expected_bytes(&post, None), None);
+
+        assert_eq!(
+            bytes_to_keep(&read, Some(&preset("best-audio"))),
+            Some(Some(5 * MB))
+        );
+        assert_eq!(
+            bytes_to_keep(&video("room-never-read"), Some(&preset("best-audio"))),
+            None,
+            "its estimate may have been forgotten"
+        );
+        assert_eq!(bytes_to_keep(&shared, None), Some(Some(7 * MB)));
+        assert_eq!(bytes_to_keep(&post, None), Some(None), "a post has none");
     }
 
     #[test]

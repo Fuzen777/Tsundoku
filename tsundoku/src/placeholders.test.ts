@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   fillPlaceholders,
   insertPlaceholder,
+  withPostAndNumber,
   sitePlaceholderGroup,
   watchedFolderPlaceholders,
 } from "./placeholders"
@@ -15,6 +16,19 @@ describe("insertPlaceholder", () => {
 
   it("replaces the selected text", () => {
     expect(insertPlaceholder("D:\\old\\x", "uploader", 3, 6)).toEqual({ text: "D:\\{uploader}\\x", cursor: 13 })
+  })
+})
+
+describe("withPostAndNumber", () => {
+  it("adds the post, then the number, at the end, as the core names a rule's post files", () => {
+    expect(withPostAndNumber("{tagsEn} {numberIfMany}", "Pixiv")).toBe("{tagsEn} {numberIfMany} {post}")
+    expect(withPostAndNumber("{account}", "")).toBe("{account} {post} {number}")
+    expect(withPostAndNumber("{POST} {Number} {site}", "")).toBe("{POST} {Number} {site}")
+  })
+
+  it("adds no post when the rule's folder gives each post its own", () => {
+    expect(withPostAndNumber("{tagsEn} {numberIfMany}", "Pixiv\\{uploader}\\{ID}\\")).toBe("{tagsEn} {numberIfMany}")
+    expect(withPostAndNumber("{tagsEn}", "{id}")).toBe("{tagsEn} {number}")
   })
 })
 

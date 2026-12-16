@@ -12,13 +12,18 @@ const SETTLE_MS = 300
 
 /** Under Save In and File Name (TSUN-103): the history's newest downloads the rule as edited matches, each with the
  * folder and file name the rule would give it, so its placeholders show with real values. Says so when nothing
- * matches, and why when a condition looks at what the history doesn't keep (tags, trackers, the page, the size). */
+ * matches, and how many downloads couldn't be checked when a condition looks at a value History didn't keep for them
+ * (TSUN-104: the size, the page, the browser, the trackers or the tags of downloads from before 0.2.173). */
 export function RuleExamples({ draft }: { draft: FolderRule }) {
   const settled = useDebouncedValue(draft, SETTLE_MS)
   const { data, isPending, isError, isPlaceholderData } = useRuleExamples(settled)
   const reading = isPending || isPlaceholderData || settled !== draft
   const summary =
-    data && data.uncheckedFields.length === 0 && data.matched > 0 ? text.matched(data.matched, data.lookedAt) : null
+    data && data.matched > 0
+      ? data.unchecked > 0
+        ? text.matchedChecked(data.matched, data.lookedAt - data.unchecked)
+        : text.matched(data.matched, data.lookedAt)
+      : null
 
   return (
     <section aria-label={text.title} className="flex flex-col gap-2">
@@ -39,12 +44,22 @@ export function RuleExamples({ draft }: { draft: FolderRule }) {
 function ExamplesBody({ data, isError }: { data: ReturnType<typeof useRuleExamples>["data"]; isError: boolean }) {
   if (isError) return <p className="text-xs text-danger">{text.failed}</p>
   if (!data) return null
-  if (data.uncheckedFields.length > 0) {
-    const fields = data.uncheckedFields.map((field) => strings.rules.fields[field])
-    return <p className="text-xs text-fg-muted">{text.unchecked(fields)}</p>
-  }
   if (data.lookedAt === 0) return <p className="text-xs text-fg-muted">{text.emptyHistory}</p>
-  if (data.examples.length === 0) return <p className="text-xs text-fg-muted">{text.noneMatch(data.lookedAt)}</p>
+  const fields = data.uncheckedFields.map((field) => strings.rules.fields[field])
+  const checked = data.lookedAt - data.unchecked
+  if (checked === 0) return <p className="text-xs text-fg-muted">{text.noneChecked(fields, data.lookedAt)}</p>
+  const uncheckedLine = data.unchecked > 0 && (
+    <p className="text-xs text-fg-muted">{text.unchecked(data.unchecked, fields)}</p>
+  )
+  if (data.examples.length === 0)
+    return (
+      <>
+        <p className="text-xs text-fg-muted">
+          {data.unchecked > 0 ? text.noneMatchChecked(checked) : text.noneMatch(data.lookedAt)}
+        </p>
+        {uncheckedLine}
+      </>
+    )
   return (
     <>
       <ul className="flex flex-col rounded-lg border border-line bg-surface/60">
@@ -55,6 +70,7 @@ function ExamplesBody({ data, isError }: { data: ReturnType<typeof useRuleExampl
       {data.unknownPlaceholders.length > 0 && (
         <p className="text-xs text-fg-muted">{text.unknownPlaceholders(data.unknownPlaceholders)}</p>
       )}
+      {uncheckedLine}
     </>
   )
 }

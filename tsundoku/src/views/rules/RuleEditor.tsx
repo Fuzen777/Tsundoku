@@ -313,6 +313,7 @@ export function RuleEditor({
                 placeholder={text.usingDefault}
                 extraPlaceholders={capturedPlaceholders}
                 extraHints={placeholderHints}
+                ruleFolder={draft.folder}
               />
             </Field>
           )}

@@ -208,6 +208,9 @@ pub enum TagLanguage {
 
 /// A download's tags in one language, separated by commas, as the placeholders put them; empty without tags.
 pub fn tag_list(tags: &[VideoTag], language: TagLanguage) -> String {
+    // Several tags can share an English name (Pixiv's アークナイツ and 明日方舟 are both Arknights): each name once,
+    // ignoring case, as it first comes.
+    let mut seen = std::collections::HashSet::new();
     let names: Vec<String> = tags
         .iter()
         .map(|tag| match (language, tag.english.as_deref()) {
@@ -215,6 +218,7 @@ pub fn tag_list(tags: &[VideoTag], language: TagLanguage) -> String {
             (TagLanguage::Both, Some(english)) => format!("{} ({english})", tag.name),
             _ => tag.name.clone(),
         })
+        .filter(|name| seen.insert(name.to_lowercase()))
         .collect();
     names.join(", ")
 }
@@ -1185,6 +1189,31 @@ pub(crate) fn classify_failure(stderr: &[&str]) -> PreviewError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_each_tag_name_once() {
+        let tags = [
+            VideoTag::named("arknights"),
+            VideoTag {
+                name: "アークナイツ".to_owned(),
+                english: Some("Arknights".to_owned()),
+            },
+            VideoTag {
+                name: "明日方舟".to_owned(),
+                english: Some("Arknights".to_owned()),
+            },
+            VideoTag::named("smile"),
+        ];
+        assert_eq!(
+            tag_list(&tags, TagLanguage::English),
+            "arknights, smile",
+            "three tags named Arknights in English"
+        );
+        assert_eq!(
+            tag_list(&tags, TagLanguage::AsWritten),
+            "arknights, アークナイツ, 明日方舟, smile"
+        );
+    }
 
     fn fixture(name: &str) -> String {
         let path = format!(

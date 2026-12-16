@@ -1008,6 +1008,7 @@ export const standIns = {
     ],
     matched: 3,
     lookedAt: 120,
+    unchecked: 0,
     uncheckedFields: [],
     unknownPlaceholders: [],
   } satisfies RuleExamples,

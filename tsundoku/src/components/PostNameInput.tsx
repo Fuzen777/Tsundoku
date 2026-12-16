@@ -1,6 +1,6 @@
 import { useRef, type KeyboardEvent, type ReactNode } from "react"
 import type { PostNamePlaceholder } from "../bindings/PostNamePlaceholder"
-import { fillPlaceholders, SITE_PLACEHOLDERS } from "../placeholders"
+import { fillPlaceholders, SITE_PLACEHOLDERS, withPostAndNumber } from "../placeholders"
 import { strings } from "../strings"
 import { TextInput } from "./Field"
 import { PlaceholderButtons } from "./PlaceholderButtons"
@@ -40,6 +40,9 @@ interface PostNameInputProps {
   besideField?: ReactNode
   /** Beside the example, such as "Saved." */
   besideExample?: ReactNode
+  /** A rule's folder, for a rule's name, which may lack `{post}` and `{number}`: the example adds them as the core
+   * does (`withPostAndNumber`). `undefined` for Settings' name, which has both. */
+  ruleFolder?: string
 }
 
 /**
@@ -59,9 +62,15 @@ export function PostNameInput({
   onKeyDown,
   besideField,
   besideExample,
+  ruleFolder,
 }: PostNameInputProps) {
   const input = useRef<HTMLInputElement>(null)
-  const example = `${fillPlaceholders(value.trim() || emptyName, text.postNameSamples)}.${text.postNameSampleExtension}`
+  const name = value.trim()
+    ? ruleFolder === undefined
+      ? value.trim()
+      : withPostAndNumber(value, ruleFolder)
+    : emptyName
+  const example = `${fillPlaceholders(name, text.postNameSamples)}.${text.postNameSampleExtension}`
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">

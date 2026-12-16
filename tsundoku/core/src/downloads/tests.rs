@@ -1786,6 +1786,7 @@ fn the_hourly_limit_holds_instagram_until_its_old_files_are_an_hour_old() {
         downloaded_at: ten_minutes_ago,
         kind: DownloadKind::Post,
         share_paths: Vec::new(),
+        rule_details: Default::default(),
     };
     test.history.record(&post("Before"), &before).unwrap();
 

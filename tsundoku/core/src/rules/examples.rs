@@ -1,12 +1,13 @@
 //! The Rules editor's examples from the history (TSUN-103): the newest downloads the rule being edited matches, each
 //! with the folder and file name the rule would give it, so its placeholders show with real values.
 //!
-//! The history keeps less than a download had when it was read (`history::newest_downloads`): no handle, tags,
-//! trackers, page or size. A rule whose conditions look at the tags, the trackers, the page or the size gets no
-//! examples (`RuleExamples::unchecked_fields`) rather than ones that may be wrong; an Uploader condition matches the
-//! uploader's name only, and `{account}` is that name. Rules are as the queue applies them: the folder is
-//! `destination`'s with the rule picked, so its conditional folders, Missing Values and `{1}` to `{9}` apply, and what
-//! it leaves unset goes to the other rules.
+//! The history keeps less than a download had when it was read (`history::newest_downloads`): no handle, playlist or
+//! Pixiv details. Since 0.2.173 (TSUN-104) it keeps what the rules matched on besides (`history::RuleDetails`: the
+//! size, the page, whether the browser gave it, the trackers and the tags), but not for every older download. One
+//! missing a value a condition looks at is skipped rather than guessed, and counted (`RuleExamples::unchecked`); an
+//! Uploader condition matches the uploader's name only, and `{account}` is that name. Rules are as the queue applies
+//! them: the folder is `destination`'s with the rule picked, so its conditional folders, Missing Values and `{1}` to
+//! `{9}` apply, and what it leaves unset goes to the other rules.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -16,11 +17,15 @@ use ts_rs::TS;
 
 use crate::database::Database;
 use crate::history::{self, ExampleDownload, HistoryError};
+use crate::metadata::{DirectDetails, VideoInfo};
 use crate::post_names;
 use crate::presets::Preset;
 use crate::settings::Settings;
 
-use super::{FolderRule, RuleField, RuleSubject, destination, file_name, site_name};
+use super::{
+    ConditionJoin, FolderRule, RuleCondition, RuleField, RuleSubject, destination, file_host,
+    file_name, site_name,
+};
 
 /// How many of the history's newest downloads are looked at.
 pub const NEWEST_DOWNLOADS: u32 = 3000;
@@ -31,20 +36,25 @@ pub const MOST_EXAMPLES: usize = 5;
 /// The ID a rule not saved yet takes while its examples are worked out, so it can be picked.
 const UNSAVED_RULE_ID: &str = "rule-examples-unsaved";
 
-/// The fields the history doesn't keep, so a condition on one can't be checked against it.
-const UNKEPT_FIELDS: [RuleField; 4] = [
+/// The fields whose value the history keeps only for some downloads (`history::RuleDetails`): the Browser source
+/// among the Source condition's.
+const SOMETIMES_KEPT_FIELDS: [RuleField; 5] = [
     RuleField::Tags,
     RuleField::Tracker,
     RuleField::Page,
     RuleField::Size,
+    RuleField::Source,
 ];
 
-/// The placeholders whose value the history doesn't keep (the playlist, the tags, Pixiv's details, the tracker), as
-/// written in the editor: an example shows their stand-in or leaves them out.
-const UNKEPT_PLACEHOLDERS: [&str; 10] = [
-    "playlist", "tags", "tagsJa", "tagsEn", "tagsBoth", "ai", "rating", "workType", "series",
-    "tracker",
-];
+/// The placeholders whose value the history doesn't keep (the playlist, Pixiv's details), as written in the editor:
+/// an example shows their stand-in or leaves them out.
+const UNKEPT_PLACEHOLDERS: [&str; 5] = ["playlist", "ai", "rating", "workType", "series"];
+
+/// The placeholders of the tags, whose value the history keeps for downloads since 0.2.173.
+const TAG_PLACEHOLDERS: [&str; 4] = ["tags", "tagsJa", "tagsEn", "tagsBoth"];
+
+/// The tracker's placeholder, whose value the history keeps for torrents since 0.2.173, or while still in Torrents.
+const TRACKER_PLACEHOLDER: &str = "tracker";
 
 /// What the history says of a rule being edited.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
@@ -54,15 +64,18 @@ pub struct RuleExamples {
     /// At most `MOST_EXAMPLES` downloads the rule matches, the newest first, those that go to different folders
     /// before the others.
     pub examples: Vec<RuleExample>,
-    /// How many of the downloads looked at the rule matches.
+    /// How many of the downloads checked the rule matches.
     pub matched: u32,
     /// How many downloads were looked at: the history's newest, at most `NEWEST_DOWNLOADS`.
     pub looked_at: u32,
-    /// The fields the rule's conditions look at that the history doesn't keep, each once: no download is looked at
-    /// while there's one.
+    /// How many of those couldn't be checked: a condition looks at a value the history didn't keep for them, such as
+    /// a download's size from before 0.2.173. The others were checked.
+    pub unchecked: u32,
+    /// The fields whose value those downloads lack, each once, in the conditions' order.
     pub unchecked_fields: Vec<RuleField>,
-    /// The placeholders in its folders and file name whose value the history doesn't keep (`UNKEPT_PLACEHOLDERS`), as
-    /// written there ("{tagsEn}"), each once: the examples show them without a value.
+    /// The placeholders in its folders and file name whose value the history doesn't keep, as written there
+    /// ("{playlist}"), each once: the examples show them without a value. The tags' and the tracker's are among them
+    /// when an example shown has no value kept for them.
     pub unknown_placeholders: Vec<String>,
 }
 
@@ -90,70 +103,205 @@ pub fn examples(
     draft: &FolderRule,
 ) -> Result<RuleExamples, HistoryError> {
     let draft = draft.clone().with_kinds_split();
-    let unchecked_fields = unchecked_fields(&draft);
-    if !unchecked_fields.is_empty() {
-        return Ok(RuleExamples {
-            unchecked_fields,
-            ..RuleExamples::default()
-        });
-    }
-    let unknown_placeholders = unknown_placeholders(&draft);
+    let placeholders = placeholders_in(&draft);
     let downloads = history::newest_downloads(database, NEWEST_DOWNLOADS)?;
     let (rules, draft_id) = rules_with(&settings.rules.list, draft);
     let draft = rules
         .iter()
         .find(|rule| rule.id == draft_id)
         .expect("the draft is in the list");
+    let needed = needed_conditions(draft);
     let download_folder = settings.downloads.resolved_folder();
-    let mut found: Vec<RuleExample> = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
+    let mut unchecked = 0_u32;
+    let mut unchecked_fields: Vec<RuleField> = Vec::new();
     for download in &downloads {
+        let past = Past::of(download);
         let subject = RuleSubject {
-            video: &download.video,
+            video: &past.video,
             preset: preset_of(download, &settings.presets.list),
             file_types: &settings.file_types.0,
+            known_size: download.rule_details.size,
         };
+        let missing: Vec<RuleField> = needed
+            .iter()
+            .filter(|condition| !past.knows(condition, &subject))
+            .map(|condition| condition.field)
+            .collect();
+        if !missing.is_empty() {
+            if !surely_fails(draft, &subject, &past) {
+                unchecked += 1;
+                for field in missing {
+                    if !unchecked_fields.contains(&field) {
+                        unchecked_fields.push(field);
+                    }
+                }
+            }
+            continue;
+        }
         if !draft.matches(&subject) {
             continue;
         }
-        found.push(RuleExample {
-            title: download.video.title.clone(),
-            site: site_name(&download.video),
-            folder: destination(&rules, &subject, Some(&draft_id), &download_folder).folder,
-            file_name: example_file_name(
-                download,
-                file_name(&rules, &subject, Some(&draft_id)),
-                &settings.downloads.post_file_name,
-            ),
+        found.push(Found {
+            example: RuleExample {
+                title: past.video.title.clone(),
+                site: site_name(&past.video),
+                folder: destination(&rules, &subject, Some(&draft_id), &download_folder).folder,
+                file_name: example_file_name(
+                    &past.video,
+                    &download.file_path,
+                    file_name(&rules, &subject, Some(&draft_id)),
+                    &settings.downloads.post_file_name,
+                ),
+            },
+            tags_known: download.rule_details.tags.is_some(),
+            trackers_known: download.rule_details.trackers.is_some(),
         });
     }
+    unchecked_fields.sort_by_key(|field| needed.iter().position(|need| need.field == *field));
+    let matched = u32::try_from(found.len()).unwrap_or(u32::MAX);
+    let shown = varied(found);
+    let unknown_placeholders = placeholders
+        .into_iter()
+        .filter(|placeholder| {
+            let name = &placeholder[1..placeholder.len() - 1];
+            if TAG_PLACEHOLDERS.contains(&name) {
+                shown.iter().any(|found| !found.tags_known)
+            } else if name == TRACKER_PLACEHOLDER {
+                shown.iter().any(|found| !found.trackers_known)
+            } else {
+                true
+            }
+        })
+        .collect();
     Ok(RuleExamples {
-        matched: u32::try_from(found.len()).unwrap_or(u32::MAX),
+        examples: shown.into_iter().map(|found| found.example).collect(),
+        matched,
         looked_at: u32::try_from(downloads.len()).unwrap_or(u32::MAX),
-        examples: varied(found),
+        unchecked,
         unchecked_fields,
         unknown_placeholders,
     })
 }
 
-/// The fields of `UNKEPT_FIELDS` that the rule's conditions, or its conditional folders', look at.
-fn unchecked_fields(rule: &FolderRule) -> Vec<RuleField> {
-    let mut fields = Vec::new();
+/// An example found, with whether the history kept the values of its tags' and tracker's placeholders.
+struct Found {
+    example: RuleExample,
+    tags_known: bool,
+    trackers_known: bool,
+}
+
+/// A download from the history as its rules saw it: its video with what `history::RuleDetails` kept put back.
+struct Past {
+    video: VideoInfo,
+    size_known: bool,
+    page_known: bool,
+    tags_known: bool,
+    trackers_known: bool,
+    /// The video as if the browser gave it, when it isn't known whether it did: a Source condition that comes out the
+    /// same either way is known, since that only tells the Browser source from a file host's.
+    as_if_from_browser: Option<VideoInfo>,
+}
+
+impl Past {
+    fn of(download: &ExampleDownload) -> Self {
+        let details = &download.rule_details;
+        let mut video = download.video.clone();
+        // A file host's link is never a direct file, kept or not.
+        let host = file_host(&video).is_some();
+        let page = details.page.clone().or(host.then_some(None));
+        let from_browser = details.from_browser.or(host.then_some(false));
+        if let Some(tags) = &details.tags {
+            video.tags.clone_from(tags);
+        }
+        if let Some(trackers) = &details.trackers {
+            video.trackers.clone_from(trackers);
+        }
+        let browser = from_browser == Some(true);
+        if browser || matches!(page, Some(Some(_))) {
+            video.direct = Some(DirectDetails {
+                from_browser: browser,
+                page: page.clone().flatten(),
+                size_unknown: details.size == Some(None),
+                store_id: None,
+            });
+        }
+        let as_if_from_browser = from_browser.is_none().then(|| VideoInfo {
+            direct: Some(DirectDetails {
+                from_browser: true,
+                page: None,
+                size_unknown: false,
+                store_id: None,
+            }),
+            ..video.clone()
+        });
+        Self {
+            video,
+            size_known: details.size.is_some(),
+            page_known: page.is_some(),
+            as_if_from_browser,
+            tags_known: details.tags.is_some(),
+            trackers_known: details.trackers.is_some(),
+        }
+    }
+
+    /// Whether the history kept what `condition` needs to be checked against `subject`, the download.
+    fn knows(&self, condition: &RuleCondition, subject: &RuleSubject<'_>) -> bool {
+        match condition.field {
+            RuleField::Tags => self.tags_known,
+            RuleField::Tracker => self.trackers_known,
+            RuleField::Page => self.page_known,
+            RuleField::Size => self.size_known,
+            RuleField::Source => self.as_if_from_browser.as_ref().is_none_or(|browser| {
+                let from_browser = RuleSubject {
+                    video: browser,
+                    preset: subject.preset,
+                    file_types: subject.file_types,
+                    known_size: subject.known_size,
+                };
+                condition.matches(subject) == condition.matches(&from_browser)
+            }),
+            _ => true,
+        }
+    }
+}
+
+/// Whether the rule can't match `subject`, whatever the values the history didn't keep for it: a group of its
+/// conditions joined by OR (as `conditions_match` groups them) looks only at kept values, and none of them matches. So a
+/// rule for browser downloads under 5 MB needs no size to leave a post out.
+fn surely_fails(rule: &FolderRule, subject: &RuleSubject<'_>, past: &Past) -> bool {
+    let mut groups: Vec<Vec<&RuleCondition>> = Vec::new();
+    for (index, condition) in rule.conditions.iter().enumerate() {
+        if index == 0 || condition.join == ConditionJoin::All {
+            groups.push(Vec::new());
+        }
+        if let Some(group) = groups.last_mut() {
+            group.push(condition);
+        }
+    }
+    groups.iter().any(|group| {
+        group
+            .iter()
+            .all(|condition| past.knows(condition, subject) && !condition.matches(subject))
+    })
+}
+
+/// The rule's conditions, and its conditional folders', on a field of `SOMETIMES_KEPT_FIELDS`, in order.
+fn needed_conditions(rule: &FolderRule) -> Vec<&RuleCondition> {
     let conditions = rule.conditions.iter().chain(
         rule.folder_overrides
             .iter()
             .flat_map(|branch| branch.conditions.iter()),
     );
-    for condition in conditions {
-        if UNKEPT_FIELDS.contains(&condition.field) && !fields.contains(&condition.field) {
-            fields.push(condition.field);
-        }
-    }
-    fields
+    conditions
+        .filter(|condition| SOMETIMES_KEPT_FIELDS.contains(&condition.field))
+        .collect()
 }
 
-/// The placeholders of `UNKEPT_PLACEHOLDERS` in the rule's folder, its conditional folders and its file name, each
-/// once, in the order met, named as `UNKEPT_PLACEHOLDERS` writes them whatever the case they're written in.
-fn unknown_placeholders(rule: &FolderRule) -> Vec<String> {
+/// The placeholders whose value the history may lack (`UNKEPT_PLACEHOLDERS`, the tags', the tracker's) in the rule's
+/// folder, its conditional folders and its file name, each once, in the order met, named as those lists write them
+/// whatever the case they're written in.
+fn placeholders_in(rule: &FolderRule) -> Vec<String> {
     let texts = std::iter::once(rule.folder.as_str())
         .chain(
             rule.folder_overrides
@@ -169,6 +317,8 @@ fn unknown_placeholders(rule: &FolderRule) -> Vec<String> {
             };
             if let Some(&known) = UNKEPT_PLACEHOLDERS
                 .iter()
+                .chain(&TAG_PLACEHOLDERS)
+                .chain(std::iter::once(&TRACKER_PLACEHOLDER))
                 .find(|unkept| unkept.eq_ignore_ascii_case(name.trim()))
             {
                 let written = format!("{{{known}}}");
@@ -208,15 +358,15 @@ fn preset_of<'a>(download: &ExampleDownload, presets: &'a [Preset]) -> Option<&'
         .find(|preset| preset.name == download.preset || preset.id == download.preset)
 }
 
-/// What the download's file would be named (`RuleExample::file_name`), from what the rules give a post or a file
-/// host's link of one file (`rule_name`, from `file_name`).
+/// What the file of `video` (the history's at `file_path`) would be named (`RuleExample::file_name`), from what the
+/// rules give a post or a file host's link of one file (`rule_name`, from `file_name`).
 fn example_file_name(
-    download: &ExampleDownload,
+    video: &VideoInfo,
+    file_path: &str,
     rule_name: Option<String>,
     settings_post_name: &str,
 ) -> Option<String> {
-    let video = &download.video;
-    let path = Path::new(&download.file_path);
+    let path = Path::new(file_path);
     let own_name = || {
         path.file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -250,12 +400,12 @@ fn example_file_name(
 }
 
 /// At most `MOST_EXAMPLES` of `found`, in its order: those whose folder no example before has first, then the others.
-fn varied(found: Vec<RuleExample>) -> Vec<RuleExample> {
+fn varied(found: Vec<Found>) -> Vec<Found> {
     let mut folders = HashSet::new();
     let (mut first, mut then): (Vec<_>, Vec<_>) = found
         .into_iter()
         .enumerate()
-        .partition(|(_, example)| folders.insert(example.folder.to_lowercase()));
+        .partition(|(_, found)| folders.insert(found.example.folder.to_lowercase()));
     first.truncate(MOST_EXAMPLES);
     then.truncate(MOST_EXAMPLES - first.len());
     first.append(&mut then);
@@ -266,7 +416,7 @@ fn varied(found: Vec<RuleExample>) -> Vec<RuleExample> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::{ConditionJoin, FolderOverride, MissingValues, RuleCondition, RuleOperator};
+    use crate::rules::{FolderOverride, MissingValues, RuleOperator};
 
     /// A download recorded at `at` (seconds since 1970).
     struct Recorded<'a> {
@@ -283,6 +433,9 @@ mod tests {
         preset: &'a str,
         file_path: &'a str,
         at: i64,
+        kind: &'a str,
+        /// `downloads.rule_details`, as JSON.
+        rule_details: Option<&'a str>,
     }
 
     impl Default for Recorded<'_> {
@@ -299,6 +452,8 @@ mod tests {
                 preset: "Best Video",
                 file_path: r"D:\Videos\A Title.mp4",
                 at: 1,
+                kind: "video",
+                rule_details: None,
             }
         }
     }
@@ -328,8 +483,16 @@ mod tests {
         let video = connection.last_insert_rowid();
         connection
             .execute(
-                "INSERT INTO downloads (video, preset, file_path, downloaded_at) VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![video, download.preset, download.file_path, download.at],
+                "INSERT INTO downloads (video, preset, file_path, downloaded_at, kind, rule_details)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![
+                    video,
+                    download.preset,
+                    download.file_path,
+                    download.at,
+                    download.kind,
+                    download.rule_details
+                ],
             )
             .unwrap();
     }
@@ -562,20 +725,281 @@ mod tests {
     }
 
     #[test]
-    fn looks_at_nothing_when_a_condition_needs_what_the_history_doesnt_keep() {
+    fn skips_and_counts_downloads_missing_a_value_a_condition_needs() {
         let database = Database::open_in_memory().unwrap();
-        record(&database, Recorded::default());
+        record(
+            &database,
+            Recorded {
+                id: "old",
+                title: "Before Tags Were Kept",
+                at: 1,
+                ..Recorded::default()
+            },
+        );
+        record(
+            &database,
+            Recorded {
+                id: "cats",
+                title: "Cats",
+                at: 2,
+                rule_details: Some(r#"{"tags": [{"name": "cats"}]}"#),
+                ..Recorded::default()
+            },
+        );
+        record(
+            &database,
+            Recorded {
+                id: "dogs",
+                title: "Dogs",
+                at: 3,
+                rule_details: Some(r#"{"tags": [{"name": "dogs"}]}"#),
+                ..Recorded::default()
+            },
+        );
         let draft = rule(
             vec![
-                condition(RuleField::Tags, RuleOperator::Is, "cats"),
                 condition(RuleField::Site, RuleOperator::Is, "YouTube"),
+                condition(RuleField::Tags, RuleOperator::Is, "cats"),
             ],
-            "Cats",
+            r"Cats\{tags}",
         );
         let found = examples(&database, &settings(), &draft).unwrap();
+        assert_eq!(found.looked_at, 3);
+        assert_eq!(found.unchecked, 1, "the download from before isn't guessed");
         assert_eq!(found.unchecked_fields, [RuleField::Tags]);
-        assert!(found.examples.is_empty());
-        assert_eq!(found.looked_at, 0);
+        assert_eq!(found.matched, 1);
+        assert_eq!(found.examples[0].folder, r"D:\Downloads\Cats\cats");
+        assert!(
+            found.unknown_placeholders.is_empty(),
+            "the example shown has its tags kept"
+        );
+    }
+
+    #[test]
+    fn matches_a_torrents_kept_trackers_and_size() {
+        let database = Database::open_in_memory().unwrap();
+        let torrent = |id, title, at, details| Recorded {
+            site: crate::torrents::SITE,
+            id,
+            url: "magnet:?xt=urn:btih:a",
+            title,
+            uploader: None,
+            upload_date: None,
+            files: Some(1),
+            preset: "",
+            file_path: r"D:\Torrents\file.zip",
+            at,
+            kind: "torrent",
+            rule_details: Some(details),
+            ..Recorded::default()
+        };
+        record(
+            &database,
+            torrent(
+                "big",
+                "Big",
+                1,
+                r#"{"size": 3000000000, "trackers": ["https://ehtracker.org/1/announce"]}"#,
+            ),
+        );
+        record(
+            &database,
+            torrent(
+                "small",
+                "Small",
+                2,
+                r#"{"size": 1000, "trackers": ["https://ehtracker.org/1/announce"]}"#,
+            ),
+        );
+        record(
+            &database,
+            torrent(
+                "elsewhere",
+                "Elsewhere",
+                3,
+                r#"{"size": 1000, "trackers": ["udp://tracker.example.org:80"]}"#,
+            ),
+        );
+        record(
+            &database,
+            torrent("gone", "Left Torrents", 4, r#"{"size": 1000}"#),
+        );
+        let mut draft = rule(
+            vec![condition(
+                RuleField::Tracker,
+                RuleOperator::Contains,
+                "ehtracker",
+            )],
+            r"EH\{tracker}",
+        );
+        let found = examples(&database, &settings(), &draft).unwrap();
+        let titles: Vec<&str> = found
+            .examples
+            .iter()
+            .map(|example| example.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Small", "Big"]);
+        assert_eq!((found.unchecked, found.matched), (1, 2));
+        assert_eq!(found.unchecked_fields, [RuleField::Tracker]);
+        assert_eq!(found.examples[0].folder, r"D:\Downloads\EH\ehtracker.org");
+
+        draft
+            .conditions
+            .push(condition(RuleField::Size, RuleOperator::Under, "1 GB"));
+        let found = examples(&database, &settings(), &draft).unwrap();
+        let titles: Vec<&str> = found
+            .examples
+            .iter()
+            .map(|example| example.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Small"], "the size kept, not worked out again");
+    }
+
+    #[test]
+    fn tells_browser_downloads_by_what_was_kept() {
+        let database = Database::open_in_memory().unwrap();
+        let direct = |id, title, at, details| Recorded {
+            site: "example.com",
+            id,
+            url: "https://example.com/file.pdf",
+            title,
+            uploader: None,
+            upload_date: None,
+            files: Some(1),
+            preset: "",
+            file_path: r"D:\Files\file.pdf",
+            at,
+            kind: "file",
+            rule_details: details,
+            ..Recorded::default()
+        };
+        record(
+            &database,
+            direct(
+                "small",
+                "Small.pdf",
+                1,
+                Some(r#"{"size": 1000, "page": "https://example.com/", "fromBrowser": true}"#),
+            ),
+        );
+        record(
+            &database,
+            direct(
+                "pasted",
+                "Pasted.pdf",
+                2,
+                Some(r#"{"size": 1000, "page": null, "fromBrowser": false}"#),
+            ),
+        );
+        record(&database, direct("old", "Old.pdf", 3, None));
+        record(
+            &database,
+            Recorded {
+                site: "mega",
+                id: "host",
+                url: "https://mega.nz/file/host#key",
+                title: "Host.zip",
+                files: Some(1),
+                preset: "Files",
+                kind: "file",
+                at: 4,
+                ..Recorded::default()
+            },
+        );
+        let draft = crate::rules::small_browser_downloads_rule();
+        let found = examples(&database, &settings(), &draft).unwrap();
+        let titles: Vec<&str> = found
+            .examples
+            .iter()
+            .map(|example| example.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Small.pdf"]);
+        assert_eq!(
+            found.unchecked, 1,
+            "the old direct file; the file host's link isn't from the browser, whatever its size"
+        );
+        assert_eq!(found.unchecked_fields, [RuleField::Source, RuleField::Size]);
+
+        let torrents = rule(
+            vec![
+                condition(RuleField::Source, RuleOperator::Is, "torrent"),
+                condition(RuleField::Size, RuleOperator::Over, "10 GB"),
+            ],
+            "Torrents",
+        );
+        let found = examples(&database, &settings(), &torrents).unwrap();
+        assert_eq!(
+            found.unchecked, 0,
+            "an old direct file is no torrent, whether or not the browser gave it"
+        );
+
+        let page = rule(
+            vec![condition(
+                RuleField::Page,
+                RuleOperator::Contains,
+                "example.com",
+            )],
+            "{site}",
+        );
+        let found = examples(&database, &settings(), &page).unwrap();
+        assert_eq!(found.matched, 1);
+        assert_eq!(
+            found.unchecked, 1,
+            "the old direct file, while a file host's link has no page, kept or not"
+        );
+    }
+
+    #[test]
+    fn names_a_pixiv_post_by_its_kept_english_tags_as_a_real_download_is() {
+        let database = Database::open_in_memory().unwrap();
+        let pixiv = |id, at, details| Recorded {
+            site: "pixiv",
+            id,
+            url: "https://www.pixiv.net/artworks/1",
+            uploader: Some("Mobius"),
+            post: Some((3, 0)),
+            preset: "",
+            file_path: r"D:\Pixiv\1.jpg",
+            kind: "post",
+            at,
+            rule_details: details,
+            ..Recorded::default()
+        };
+        record(
+            &database,
+            pixiv(
+                "141256712",
+                2,
+                Some(r#"{"tags": [{"name": "原神", "english": "Genshin Impact"}]}"#),
+            ),
+        );
+        record(&database, pixiv("139556608", 1, None));
+        let mut draft = rule(
+            vec![condition(RuleField::Site, RuleOperator::Is, "pixiv")],
+            r"Pixiv\{uploader}\{id}",
+        );
+        draft.file_name = "{tagsEn} {numberIfMany}".to_owned();
+        let names = |draft: &FolderRule| {
+            examples(&database, &settings(), draft)
+                .unwrap()
+                .examples
+                .into_iter()
+                .map(|example| example.file_name.unwrap_or_default())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(&draft),
+            ["Genshin Impact 1.jpg", "1.jpg"],
+            "a folder per post needs no ID in the name; the older post's tags weren't kept"
+        );
+        draft.folder = r"Pixiv\{uploader}".to_owned();
+        assert_eq!(
+            names(&draft),
+            ["Genshin Impact 1 141256712.jpg", "1 139556608.jpg"],
+            "the ID added after the name, as for a real download, to keep the posts' files apart"
+        );
+        let found = examples(&database, &settings(), &draft).unwrap();
+        assert_eq!(found.unknown_placeholders, ["{tagsEn}"]);
     }
 
     #[test]
@@ -586,9 +1010,13 @@ mod tests {
             vec![condition(RuleField::Site, RuleOperator::Is, "YouTube")],
             r"{site}\{TAGSEN}\{uploader}",
         );
-        draft.file_name = "{tagsEn} {rating} {tagsen}".to_owned();
+        draft.file_name = "{tagsEn} {rating} {tagsen} {playlist}".to_owned();
         let found = examples(&database, &settings(), &draft).unwrap();
-        assert_eq!(found.unknown_placeholders, ["{tagsEn}", "{rating}"]);
+        assert_eq!(
+            found.unknown_placeholders,
+            ["{tagsEn}", "{rating}", "{playlist}"],
+            "the tags weren't kept for the example shown"
+        );
         assert_eq!(
             found.examples[0].folder,
             r"D:\Downloads\YouTube\No Tags\Someone"

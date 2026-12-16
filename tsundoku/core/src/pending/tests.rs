@@ -352,6 +352,7 @@ impl Test {
                     downloaded_at: 1,
                     kind: DownloadKind::Video,
                     share_paths: Vec::new(),
+                    rule_details: Default::default(),
                 },
             )
             .unwrap();
@@ -591,6 +592,7 @@ fn a_shared_folder_downloaded_before_ticks_the_files_it_didnt_take() {
                 downloaded_at: 1,
                 kind: DownloadKind::File,
                 share_paths: vec!["Pack/a.zip".to_owned()],
+                rule_details: Default::default(),
             },
         )
         .unwrap();
@@ -1853,6 +1855,7 @@ fn a_link_downloaded_with_a_password_opens_with_it_again() {
                 downloaded_at: 1,
                 kind: DownloadKind::Video,
                 share_paths: Vec::new(),
+                rule_details: Default::default(),
             },
             Password::new("pw").as_ref(),
         )
@@ -2860,6 +2863,7 @@ fn browser_duplicate_lands_in_pending_skips_start_all_and_deduplicates() {
                 downloaded_at: 777,
                 kind: DownloadKind::File,
                 share_paths: Vec::new(),
+                rule_details: Default::default(),
             },
         )
         .unwrap();
@@ -3003,6 +3007,7 @@ fn browser_duplicate_dispatches_to_direct_runner_across_restart_and_cookie_fallb
                 downloaded_at: 888,
                 kind: DownloadKind::File,
                 share_paths: Vec::new(),
+                rule_details: Default::default(),
             },
         )
         .unwrap();
@@ -3084,6 +3089,7 @@ fn browser_duplicate_dispatches_to_direct_runner_across_restart_and_cookie_fallb
                 downloaded_at: 889,
                 kind: DownloadKind::File,
                 share_paths: Vec::new(),
+                rule_details: Default::default(),
             },
         )
         .unwrap();

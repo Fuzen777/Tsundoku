@@ -10,6 +10,17 @@ export function insertPlaceholder(
   return { text: text.slice(0, start) + token + text.slice(end), cursor: start + token.length }
 }
 
+/** A rule's post file name as the core uses it (`rules::file_name`): `{post}`, then `{number}`, added at the end when
+ * it lacks them (`{numberIfMany}` counts as a number), so no two files share a name; `{post}` not when the rule's
+ * `folder` holds `{id}`, which gives each post a folder of its own. */
+export function withPostAndNumber(name: string, folder: string): string {
+  const lowered = name.toLowerCase()
+  let named = name.trim()
+  if (!lowered.includes("{post}") && !folder.toLowerCase().includes("{id}")) named = `${named} {post}`.trim()
+  if (!lowered.includes("{number}") && !lowered.includes("{numberifmany}")) named = `${named} {number}`.trim()
+  return named
+}
+
 /** `template` with each `{placeholder}` it knows, in any case, replaced by its value. Other braces stay as they are. */
 export function fillPlaceholders(template: string, values: Readonly<Record<string, string>>): string {
   const byName = new Map(Object.entries(values).map(([name, value]) => [name.toLowerCase(), value]))

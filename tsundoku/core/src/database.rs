@@ -426,6 +426,28 @@ const MIGRATIONS: &[&str] = &[
         ON watched_sources (url, COALESCE(cookie_container, ''));",
     // 49: whether a followed feed source is pinned to the top Pinned section in Feeds (TSUN-081).
     "ALTER TABLE watched_sources ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
+    // 50: `rule_details`, what a download's rules matched on that the history kept nowhere else (`RuleDetails`, JSON:
+    // a key that's there is known, null when the rules saw none), for the rule editor's examples (TSUN-104). Downloads
+    // from before get only what's certain: no page and not from a browser unless a file host's or direct file, no
+    // trackers unless a torrent, a torrent's trackers while it's still in Torrents (by its entry or its hash) and its
+    // size (its files', as its rules saw them), no tags for a torrent or a file, and no size for a post. A video's
+    // size (yt-dlp's estimate) stays unknown.
+    "ALTER TABLE downloads ADD COLUMN rule_details TEXT;
+    UPDATE downloads SET rule_details = json_object('page', NULL, 'fromBrowser', json('false'))
+        WHERE kind <> 'file';
+    UPDATE downloads SET rule_details = json_set(coalesce(rule_details, '{}'), '$.trackers', json('[]'))
+        WHERE kind <> 'torrent';
+    UPDATE downloads SET rule_details = json_set(coalesce(rule_details, '{}'), '$.tags', json('[]'))
+        WHERE kind IN ('torrent', 'file');
+    UPDATE downloads SET rule_details = json_set(rule_details, '$.size', NULL) WHERE kind = 'post';
+    UPDATE downloads SET rule_details = json_set(rule_details, '$.size', file_size)
+        WHERE kind = 'torrent' AND file_size IS NOT NULL;
+    UPDATE downloads SET rule_details = json_set(rule_details, '$.trackers', json((SELECT t.trackers FROM torrents t
+            JOIN videos v ON v.id = downloads.video
+            WHERE t.trackers IS NOT NULL AND (t.history_id = downloads.id OR v.video_id IN (t.v1_hash, t.v2_hash))
+            LIMIT 1)))
+        WHERE kind = 'torrent' AND EXISTS (SELECT 1 FROM torrents t JOIN videos v ON v.id = downloads.video
+            WHERE t.trackers IS NOT NULL AND (t.history_id = downloads.id OR v.video_id IN (t.v1_hash, t.v2_hash)));",
 ];
 
 pub struct Database {
@@ -641,6 +663,78 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM download_files", [], |row| row.get(0))
             .unwrap();
         assert_eq!(files, 2, "with its files");
+    }
+
+    #[test]
+    fn keeps_only_what_is_certain_of_older_downloads_rule_details() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tsundoku.db");
+        let details_migration = MIGRATIONS
+            .iter()
+            .position(|migration| migration.contains("ADD COLUMN rule_details"))
+            .unwrap();
+        {
+            let connection = Connection::open(&path).unwrap();
+            for migration in &MIGRATIONS[..details_migration] {
+                connection.execute_batch(migration).unwrap();
+            }
+            connection
+                .pragma_update(None, "user_version", details_migration as i64)
+                .unwrap();
+            connection
+                .execute_batch(
+                    "INSERT INTO videos (id, site, site_name, video_id, url, title, first_downloaded_at)
+                    VALUES (1, 'youtube', 'YouTube', 'v', 'https://v', 'V', 1),
+                        (2, 'instagram', 'Instagram', 'p', 'https://p', 'P', 1),
+                        (3, 'mega', 'mega.nz', 'f', 'https://f', 'F', 1),
+                        (4, 'torrent', 'Torrent', 'listed', 'magnet:?a', 'Listed', 1),
+                        (5, 'torrent', 'Torrent', 'gone', 'magnet:?b', 'Gone', 1),
+                        (6, 'torrent', 'Torrent', 'byhash', 'magnet:?c', 'By Hash', 1);
+                    INSERT INTO downloads (id, video, preset, file_path, file_size, downloaded_at, kind)
+                    VALUES (1, 1, 'Best', 'v.mp4', 700, 1, 'video'),
+                        (2, 2, '', 'p 1.jpg', 30, 1, 'post'),
+                        (3, 3, '', 'f.zip', 40, 1, 'file'),
+                        (4, 4, '', 'listed.iso', 5000, 1, 'torrent'),
+                        (5, 5, '', 'gone.iso', NULL, 1, 'torrent'),
+                        (6, 6, '', 'byhash.iso', 10, 1, 'torrent');
+                    INSERT INTO torrents (name, state, added_at, trackers, history_id, v1_hash)
+                    VALUES ('Listed', 'finished', 1, '[\"udp://tracker.example.org:80\"]', 4, NULL),
+                        ('By Hash', 'ready', 1, '[\"https://ehtracker.org/1/announce\"]', NULL, 'byhash');",
+                )
+                .unwrap();
+        }
+        let database = Database::open(&path).unwrap();
+        let connection = database.lock();
+        let details: Vec<Option<serde_json::Value>> = connection
+            .prepare("SELECT rule_details FROM downloads ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get::<_, Option<String>>(0))
+            .unwrap()
+            .map(|text| {
+                text.unwrap()
+                    .map(|text| serde_json::from_str(&text).unwrap())
+            })
+            .collect();
+        let json = |text: &str| Some(serde_json::from_str::<serde_json::Value>(text).unwrap());
+        assert_eq!(
+            details,
+            [
+                json(r#"{"page": null, "fromBrowser": false, "trackers": []}"#),
+                json(r#"{"page": null, "fromBrowser": false, "trackers": [], "size": null}"#),
+                json(r#"{"trackers": [], "tags": []}"#),
+                json(
+                    r#"{"page": null, "fromBrowser": false, "tags": [], "size": 5000,
+                        "trackers": ["udp://tracker.example.org:80"]}"#
+                ),
+                json(r#"{"page": null, "fromBrowser": false, "tags": []}"#),
+                json(
+                    r#"{"page": null, "fromBrowser": false, "tags": [], "size": 10,
+                        "trackers": ["https://ehtracker.org/1/announce"]}"#
+                ),
+            ],
+            "a video's size and tags, a post's tags, a file's page, size and browser, a torrent's trackers once it \
+             left Torrents and a size not recorded stay unknown"
+        );
     }
 
     #[test]

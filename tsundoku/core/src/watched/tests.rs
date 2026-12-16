@@ -381,6 +381,7 @@ impl Test {
                     downloaded_at: 1,
                     kind: DownloadKind::Video,
                     share_paths: Vec::new(),
+                    rule_details: Default::default(),
                 },
             )
             .unwrap();

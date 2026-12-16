@@ -13,9 +13,11 @@ use ts_rs::TS;
 
 use crate::atomic_file::write_atomically;
 use crate::database::Database;
-use crate::metadata::{FileContents, PostContents, VideoInfo};
+use crate::metadata::{FileContents, PostContents, VideoInfo, VideoTag};
 use crate::passwords::Password;
+use crate::presets::Preset;
 use crate::relocate::{self, FailedMove, MovedFiles};
+use crate::room;
 use crate::rules::DownloadKind;
 use crate::thumbnails::{self, ThumbnailJob, ThumbnailSource};
 
@@ -80,6 +82,74 @@ pub struct NewDownload {
     /// For a file host's link, the paths in the share (`hosts::shared_path`) of the files it took: what
     /// `left_out_shared_files` goes by. Empty for a video or a post.
     pub share_paths: Vec<String>,
+    /// What its rules matched on that the history keeps nowhere else (`RuleDetails::of`).
+    pub rule_details: RuleDetails,
+}
+
+/// What a download's rules matched on that the history keeps nowhere else (`downloads.rule_details`, migration 50),
+/// so the rule editor's examples (`rules::examples`) match it as its rules did (TSUN-104). A value is `None` when it
+/// isn't known: for a download recorded before 0.2.173 unless it was certain (see the migration), and for a video
+/// whose size estimate was forgotten (`room::bytes_to_keep`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleDetails {
+    /// What it takes, as `RuleSubject::size` gave it: `Some(None)` when the rules saw no size.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known"
+    )]
+    pub size: Option<Option<u64>>,
+    /// The page a direct file came from (`DirectDetails::page`): `Some(None)` for none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known"
+    )]
+    pub page: Option<Option<String>>,
+    /// Whether it was taken from the browser (`DirectDetails::from_browser`), for the Browser source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_browser: Option<bool>,
+    /// A torrent's trackers (`VideoInfo::trackers`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trackers: Option<Vec<String>>,
+    /// Its tags (`VideoInfo::tags`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<VideoTag>>,
+}
+
+/// Reads a value that's there, null included, as known.
+fn known<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+impl RuleDetails {
+    /// What the rules see of `video` downloaded with `preset` (`RuleSubject`), as its finished download keeps it.
+    pub fn of(video: &VideoInfo, preset: Option<&Preset>) -> Self {
+        let direct = video.direct.as_ref();
+        Self {
+            size: room::bytes_to_keep(video, preset),
+            page: Some(direct.and_then(|direct| direct.page.clone())),
+            from_browser: Some(direct.is_some_and(|direct| direct.from_browser)),
+            trackers: Some(video.trackers.clone()),
+            tags: Some(video.tags.clone()),
+        }
+    }
+
+    /// As `downloads.rule_details` holds it: NULL when nothing is known.
+    fn to_column(&self) -> Option<String> {
+        (*self != Self::default()).then(|| serde_json::to_string(self).unwrap_or_default())
+    }
+
+    /// From `downloads.rule_details`: nothing known when NULL or unreadable.
+    fn from_column(text: Option<String>) -> Self {
+        text.and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
 }
 
 /// One file of a post or a file host's link, to record.
@@ -437,8 +507,9 @@ impl History {
             |row| row.get(0),
         )?;
         let download_id: i64 = transaction.query_row(
-            "INSERT INTO downloads (video, preset, file_path, file_size, format, downloaded_at, kind, share_paths)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING id",
+            "INSERT INTO downloads (video, preset, file_path, file_size, format, downloaded_at, kind, share_paths,
+                rule_details)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id",
             params![
                 video_row,
                 download.preset,
@@ -450,6 +521,7 @@ impl History {
                 // A JSON list, which can't fail to write.
                 (!download.share_paths.is_empty())
                     .then(|| serde_json::Value::from(download.share_paths.clone()).to_string()),
+                download.rule_details.to_column(),
             ],
             |row| row.get(0),
         )?;
@@ -2058,6 +2130,8 @@ pub(crate) struct ExampleDownload {
     pub preset: String,
     /// The file, or a post's first file.
     pub file_path: String,
+    /// What its rules matched on besides (`downloads.rule_details`).
+    pub rule_details: RuleDetails,
 }
 
 /// The `limit` videos most recently downloaded, newest first, each with its latest download.
@@ -2067,7 +2141,7 @@ pub(crate) fn newest_downloads(
 ) -> Result<Vec<ExampleDownload>, HistoryError> {
     let connection = database.lock();
     let mut statement = connection.prepare(&format!(
-        "SELECT {VIDEO_COLUMNS}, d.preset, d.file_path {VIDEOS_WITH_LATEST_DOWNLOAD}
+        "SELECT {VIDEO_COLUMNS}, d.preset, d.file_path, d.rule_details {VIDEOS_WITH_LATEST_DOWNLOAD}
         ORDER BY d.downloaded_at DESC, v.id DESC LIMIT ?1"
     ))?;
     let downloads = statement
@@ -2076,6 +2150,7 @@ pub(crate) fn newest_downloads(
                 video: video_from_row(row)?,
                 preset: row.get(DOWNLOAD_OFFSET)?,
                 file_path: row.get(DOWNLOAD_OFFSET + 1)?,
+                rule_details: RuleDetails::from_column(row.get(DOWNLOAD_OFFSET + 2)?),
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -2157,6 +2232,7 @@ mod tests {
             downloaded_at,
             kind: DownloadKind::Video,
             share_paths: Vec::new(),
+            rule_details: Default::default(),
         }
     }
 
@@ -2806,6 +2882,7 @@ mod tests {
             downloaded_at: 1,
             kind: DownloadKind::Post,
             share_paths: Vec::new(),
+            rule_details: Default::default(),
         };
         let id = test.history.record(&post, &saved).unwrap();
 
@@ -2971,6 +3048,7 @@ mod tests {
                 .collect(),
             kind: DownloadKind::File,
             share_paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+            rule_details: Default::default(),
             ..download("", 1, 20)
         }
     }
@@ -3135,6 +3213,7 @@ mod tests {
             downloaded_at: 1,
             kind: DownloadKind::File,
             share_paths: Vec::new(),
+            rule_details: Default::default(),
         };
         let id = test.history.record(&share, &saved).unwrap();
 
@@ -4109,6 +4188,56 @@ mod tests {
                 .join("01.jpg")
                 .display()
                 .to_string()
+        );
+    }
+    #[test]
+    fn keeps_what_the_rules_matched_on_with_the_download() {
+        let test = TestHistory::new();
+        let mut file = VideoInfo {
+            files: Some(FileContents {
+                count: 1,
+                bytes: 4096,
+            }),
+            tags: vec![VideoTag::named("cats")],
+            direct: Some(crate::metadata::DirectDetails {
+                from_browser: true,
+                page: Some("https://example.com/".to_owned()),
+                size_unknown: false,
+                store_id: Some("7".to_owned()),
+            }),
+            ..video("example.com", "file", "File", "Someone", 0.0)
+        };
+        let details = RuleDetails::of(&file, None);
+        assert_eq!(
+            details,
+            RuleDetails {
+                size: Some(Some(4096)),
+                page: Some(Some("https://example.com/".to_owned())),
+                from_browser: Some(true),
+                trackers: Some(Vec::new()),
+                tags: Some(vec![VideoTag::named("cats")]),
+            }
+        );
+        test.history
+            .record(
+                &file,
+                &NewDownload {
+                    rule_details: details.clone(),
+                    ..download("", 1, 4096)
+                },
+            )
+            .unwrap();
+        file.video_id = "older".to_owned();
+        test.history.record(&file, &download("", 0, 10)).unwrap();
+        let downloads = newest_downloads(&test.history.database, 10).unwrap();
+        assert_eq!(
+            downloads[0].rule_details, details,
+            "kept as the rules saw it"
+        );
+        assert_eq!(
+            downloads[1].rule_details,
+            RuleDetails::default(),
+            "nothing known for one recorded without"
         );
     }
 }

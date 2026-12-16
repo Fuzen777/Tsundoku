@@ -17,7 +17,7 @@ use super::{
 use crate::cancel::CancelToken;
 use crate::debug_log::{self, Area};
 use crate::downloads::DownloadError;
-use crate::history::{NewDownload, SavedFile};
+use crate::history::{NewDownload, RuleDetails, SavedFile};
 use crate::metadata::VideoInfo;
 use crate::passwords::Password;
 use crate::rules::{self, RuleSubject};
@@ -241,6 +241,7 @@ impl Torrents {
             downloaded_at: entry.finished_at.unwrap_or_else(seconds_since_epoch),
             kind: rules::download_kind(video, None),
             share_paths,
+            rule_details: RuleDetails::of(video, None),
         };
         match self.history.record(video, &download) {
             Ok(history_id) => {
@@ -448,6 +449,7 @@ impl Torrents {
                 video,
                 preset: None,
                 file_types: &settings.file_types,
+                known_size: None,
             },
             rule_id.as_deref(),
         )

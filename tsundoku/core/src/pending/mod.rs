@@ -1917,6 +1917,7 @@ impl PendingLinks {
             video,
             preset: preset.as_ref(),
             file_types: &settings.file_types,
+            known_size: None,
         };
         rules::download_right_away(&settings.rules.list, &subject)
             .unwrap_or(settings.adding.download_right_away)

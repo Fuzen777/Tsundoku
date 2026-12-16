@@ -245,6 +245,7 @@ pub fn rule_download_right_away(
         video: &video,
         preset: preset.as_ref(),
         file_types: &file_types,
+        known_size: None,
     };
     rules::right_away_rule(&manager.list(), &subject)
 }
@@ -263,6 +264,7 @@ pub fn rule_take_browser(
         video: &video,
         preset: preset.as_ref(),
         file_types: &file_types,
+        known_size: None,
     };
     if video.site != tsundoku_core::torrents::SITE
         && rules::leaves_to_browser(&manager.skip_rules().leave_browser, &subject, &[])
@@ -292,6 +294,7 @@ pub fn rule_unpacking(
         video: &video,
         preset: preset.as_ref(),
         file_types: &file_types,
+        known_size: None,
     };
     rules::unpacking_rule(&manager.list(), &subject, rule_id.as_deref())
 }

@@ -2282,11 +2282,19 @@ export const strings = {
       title: "Examples From History",
       matched: (matched: number, lookedAt: number) =>
         `${matched.toLocaleString()} of your last ${lookedAt.toLocaleString()} ${lookedAt === 1 ? "download matches" : "downloads match"}`,
+      /** When some downloads couldn't be checked: counts only those that could. */
+      matchedChecked: (matched: number, checked: number) =>
+        `${matched.toLocaleString()} of the ${checked.toLocaleString()} ${checked === 1 ? "download" : "downloads"} History could check ${matched === 1 ? "matches" : "match"}`,
       noneMatch: (lookedAt: number) =>
         `None of your last ${lookedAt.toLocaleString()} ${lookedAt === 1 ? "download matches" : "downloads match"} this rule.`,
+      noneMatchChecked: (checked: number) =>
+        `None of the ${checked.toLocaleString()} ${checked === 1 ? "download" : "downloads"} History could check ${checked === 1 ? "matches" : "match"} this rule.`,
       emptyHistory: "History has no downloads to show as examples yet.",
-      unchecked: (fields: string[]) =>
-        `History doesn't keep what ${listOf(fields)} ${fields.length === 1 ? "checks" : "check"}, so it can't show examples for this rule.`,
+      /** None of the downloads looked at has what the rule's conditions check (TSUN-104). */
+      noneChecked: (fields: string[], lookedAt: number) =>
+        `History didn't keep what ${listOf(fields)} ${fields.length === 1 ? "checks" : "check"} for any of your last ${lookedAt.toLocaleString()} ${lookedAt === 1 ? "download" : "downloads"}, so it can't show examples yet. Downloads from now on keep it.`,
+      unchecked: (count: number, fields: string[]) =>
+        `History couldn't check ${count.toLocaleString()} older ${count === 1 ? "download" : "downloads"}: it didn't keep what ${listOf(fields)} ${fields.length === 1 ? "checks" : "check"} for ${count === 1 ? "it" : "them"}.`,
       unknownPlaceholders: (placeholders: string[]) =>
         `History doesn't keep the ${placeholders.length === 1 ? "value" : "values"} of ${listOf(placeholders)}, so the examples show ${placeholders.length === 1 ? "it" : "them"} as if missing.`,
       loading: "Looking Through History…",

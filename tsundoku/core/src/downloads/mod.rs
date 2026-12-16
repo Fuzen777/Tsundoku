@@ -44,7 +44,9 @@ use crate::browsers;
 use crate::cancel::CancelToken;
 use crate::database::Database;
 use crate::debug_log::{self, Area};
-use crate::history::{History, HistoryError, NewDownload, PastDownload, SavedFile, canonical_url};
+use crate::history::{
+    History, HistoryError, NewDownload, PastDownload, RuleDetails, SavedFile, canonical_url,
+};
 use crate::listing::ListingKind;
 use crate::metadata::{DirectDetails, PreviewError, VideoInfo};
 use crate::packages::{Package, PackageEditSummary, PackageError, PackageStore};
@@ -2355,6 +2357,7 @@ impl DownloadQueue {
                 video,
                 preset: None,
                 file_types: &settings.file_types,
+                known_size: None,
             },
             picked,
         )
@@ -2376,6 +2379,7 @@ impl DownloadQueue {
                 video,
                 preset,
                 file_types: &settings.file_types,
+                known_size: None,
             },
             picked,
             &settings.downloads.resolved_folder(),
@@ -2426,6 +2430,7 @@ impl DownloadQueue {
                 video,
                 preset,
                 file_types: &settings.file_types,
+                known_size: None,
             },
             picked,
             &settings.downloads.resolved_folder(),
@@ -2796,6 +2801,7 @@ impl DownloadQueue {
                         video: &item.video,
                         preset: item.preset.as_ref(),
                         file_types: &settings.file_types,
+                        known_size: None,
                     },
                     item.rule_id.as_deref(),
                 )
@@ -3109,6 +3115,7 @@ impl DownloadQueue {
             downloaded_at: seconds_since_epoch(),
             kind,
             share_paths,
+            rule_details: RuleDetails::of(video, item.preset.as_ref()),
         };
         let download_id = self
             .history

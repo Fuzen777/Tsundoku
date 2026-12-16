@@ -12,7 +12,7 @@ export type RuleExamples = {
  */
 examples: Array<RuleExample>, 
 /**
- * How many of the downloads looked at the rule matches.
+ * How many of the downloads checked the rule matches.
  */
 matched: number, 
 /**
@@ -20,12 +20,17 @@ matched: number,
  */
 lookedAt: number, 
 /**
- * The fields the rule's conditions look at that the history doesn't keep, each once: no download is looked at
- * while there's one.
+ * How many of those couldn't be checked: a condition looks at a value the history didn't keep for them, such as
+ * a download's size from before 0.2.173. The others were checked.
+ */
+unchecked: number, 
+/**
+ * The fields whose value those downloads lack, each once, in the conditions' order.
  */
 uncheckedFields: Array<RuleField>, 
 /**
- * The placeholders in its folders and file name whose value the history doesn't keep (`UNKEPT_PLACEHOLDERS`), as
- * written there ("{tagsEn}"), each once: the examples show them without a value.
+ * The placeholders in its folders and file name whose value the history doesn't keep, as written there
+ * ("{playlist}"), each once: the examples show them without a value. The tags' and the tracker's are among them
+ * when an example shown has no value kept for them.
  */
 unknownPlaceholders: Array<string>, };
