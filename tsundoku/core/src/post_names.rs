@@ -337,6 +337,19 @@ fn has_account(video: &VideoInfo) -> bool {
 /// safe for a file name, without the extension. An unknown date and `{numberIfMany}` (a single file) are left out with
 /// the text that separates them. The file's title when nothing is left.
 pub fn shared_file_name(template: &str, video: &VideoInfo) -> String {
+    filled_file_name(template, video, false)
+}
+
+/// A post's first file named by a rule's or Settings' `template` (from `fill_rule_name`), as the Rules editor's
+/// examples from the history show it: as `shared_file_name` fills a file host's, with `{numberIfMany}` 1 when the post
+/// holds several files. gallery-dl's own fields (the account's handle on its site) aren't known here, so `{account}` is
+/// the uploader's name.
+pub fn example_post_file_name(template: &str, video: &VideoInfo) -> String {
+    filled_file_name(template, video, video.post_file_count().unwrap_or(1) > 1)
+}
+
+/// `shared_file_name`, with `{numberIfMany}` 1 when `several` (else left out).
+fn filled_file_name(template: &str, video: &VideoInfo, several: bool) -> String {
     let site = rules::site_name(video);
     let pieces: Vec<NamePart> = parse(template)
         .unwrap_or_default()
@@ -352,7 +365,7 @@ pub fn shared_file_name(template: &str, video: &VideoInfo) -> String {
                 PostNamePlaceholder::Date => video.upload_date.clone(),
                 PostNamePlaceholder::Post => Some(video.video_id.clone()),
                 PostNamePlaceholder::Number => Some("1".to_owned()),
-                PostNamePlaceholder::NumberIfMany => None,
+                PostNamePlaceholder::NumberIfMany => several.then(|| "1".to_owned()),
                 PostNamePlaceholder::Site => Some(site.clone()),
                 known => known.known_value(video),
             }),

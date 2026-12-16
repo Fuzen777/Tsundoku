@@ -657,6 +657,7 @@ pub fn run() {
             downloads::rule_take_browser,
             downloads::rule_unpacking,
             downloads::rule_suggestions,
+            downloads::rule_examples,
             downloads::queue_items,
             downloads::add_to_queue,
             downloads::add_post_to_queue,

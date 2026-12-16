@@ -57,6 +57,7 @@ import type { RightAwayRule } from "./bindings/RightAwayRule"
 import type { RuleCondition } from "./bindings/RuleCondition"
 import type { RulePreset } from "./bindings/RulePreset"
 import type { RuleSuggestions } from "./bindings/RuleSuggestions"
+import type { RuleExamples } from "./bindings/RuleExamples"
 import type { SharedFile } from "./bindings/SharedFile"
 import type { SkipRule } from "./bindings/SkipRule"
 import type { SkipRules } from "./bindings/SkipRules"
@@ -984,6 +985,32 @@ export const standIns = {
     titles: ["Ubuntu 26.04.1 Live Server"],
     trackers: ["torrent.ubuntu.com"],
   } satisfies RuleSuggestions,
+  ruleExamples: {
+    examples: [
+      {
+        title: "Me at the zoo",
+        site: "YouTube",
+        folder: "C:\\Users\\You\\Downloads\\Tsundoku\\YouTube\\jawed",
+        fileName: "Me at the zoo [jNQXAC9IVRw].mp4",
+      },
+      {
+        title: "A morning on the coast",
+        site: "Instagram",
+        folder: "C:\\Users\\You\\Downloads\\Tsundoku\\Instagram\\natgeo",
+        fileName: "natgeo 2026-11-04 DfPQchkG1tg 1.jpg",
+      },
+      {
+        title: "Ubuntu 26.04.1 Live Server",
+        site: "Torrent",
+        folder: "C:\\Users\\You\\Downloads\\Tsundoku\\Torrent",
+        fileName: null,
+      },
+    ],
+    matched: 3,
+    lookedAt: 120,
+    uncheckedFields: [],
+    unknownPlaceholders: [],
+  } satisfies RuleExamples,
   supportedSites: {
     sites: [
       { name: "abc.net.au", signedIn: null },

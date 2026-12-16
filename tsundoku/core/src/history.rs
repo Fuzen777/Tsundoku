@@ -2050,6 +2050,38 @@ fn download_from_row(row: &Row, offset: usize) -> rusqlite::Result<PastDownload>
     })
 }
 
+/// A video in the history with its latest download, as the Rules editor's examples see it (`rules::examples`).
+pub(crate) struct ExampleDownload {
+    /// What the history keeps of it: no handle (`account`), tags, trackers, page or playlist (`video_from_row`).
+    pub video: VideoInfo,
+    /// The preset's name when it was downloaded.
+    pub preset: String,
+    /// The file, or a post's first file.
+    pub file_path: String,
+}
+
+/// The `limit` videos most recently downloaded, newest first, each with its latest download.
+pub(crate) fn newest_downloads(
+    database: &Database,
+    limit: u32,
+) -> Result<Vec<ExampleDownload>, HistoryError> {
+    let connection = database.lock();
+    let mut statement = connection.prepare(&format!(
+        "SELECT {VIDEO_COLUMNS}, d.preset, d.file_path {VIDEOS_WITH_LATEST_DOWNLOAD}
+        ORDER BY d.downloaded_at DESC, v.id DESC LIMIT ?1"
+    ))?;
+    let downloads = statement
+        .query_map([limit], |row| {
+            Ok(ExampleDownload {
+                video: video_from_row(row)?,
+                preset: row.get(DOWNLOAD_OFFSET)?,
+                file_path: row.get(DOWNLOAD_OFFSET + 1)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(downloads)
+}
+
 /// Makes `%`, `_` and `\` match themselves in a LIKE pattern that uses `ESCAPE '\'`.
 fn escape_like(text: &str) -> String {
     text.replace('\\', "\\\\")

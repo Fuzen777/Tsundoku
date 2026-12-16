@@ -2277,6 +2277,21 @@ export const strings = {
     chooseFolderTitle: "Choose Where Matching Downloads Go",
     fileName: "File Name",
     usingDefault: "Using Default",
+    /** Under Save In and File Name: the history's newest downloads the rule matches, with where they'd go (TSUN-103). */
+    examples: {
+      title: "Examples From History",
+      matched: (matched: number, lookedAt: number) =>
+        `${matched.toLocaleString()} of your last ${lookedAt.toLocaleString()} ${lookedAt === 1 ? "download matches" : "downloads match"}`,
+      noneMatch: (lookedAt: number) =>
+        `None of your last ${lookedAt.toLocaleString()} ${lookedAt === 1 ? "download matches" : "downloads match"} this rule.`,
+      emptyHistory: "History has no downloads to show as examples yet.",
+      unchecked: (fields: string[]) =>
+        `History doesn't keep what ${listOf(fields)} ${fields.length === 1 ? "checks" : "check"}, so it can't show examples for this rule.`,
+      unknownPlaceholders: (placeholders: string[]) =>
+        `History doesn't keep the ${placeholders.length === 1 ? "value" : "values"} of ${listOf(placeholders)}, so the examples show ${placeholders.length === 1 ? "it" : "them"} as if missing.`,
+      loading: "Looking Through History…",
+      failed: "Couldn't read History for examples.",
+    },
     missingValues: "When a Placeholder Has No Value",
     missingValueChoices: { standIn: "Write Unknown", leaveOut: "Leave Out" },
     startAs: "Start As",

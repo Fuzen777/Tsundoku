@@ -95,6 +95,7 @@ import type { SkipRules } from "./bindings/SkipRules"
 import type { SavedPendingListing } from "./bindings/SavedPendingListing"
 import type { SavedTicks } from "./bindings/SavedTicks"
 import type { RuleSuggestions } from "./bindings/RuleSuggestions"
+import type { RuleExamples } from "./bindings/RuleExamples"
 import type { ShownError } from "./bindings/ShownError"
 import type { SupportedSites } from "./bindings/SupportedSites"
 import type { TakeBrowserRule } from "./bindings/TakeBrowserRule"
@@ -156,6 +157,7 @@ export const queryKeys = {
   ruleUnpacking: ["rule-unpacking"],
   skipRules: ["skip-rules"],
   ruleSuggestions: ["rule-suggestions"],
+  ruleExamples: ["rule-examples"],
   queue: ["queue"],
   pending: ["pending"],
   packages: ["packages"],
@@ -2245,6 +2247,13 @@ export async function openWebPage(url: string): Promise<void> {
 export function getRuleSuggestions(): Promise<RuleSuggestions> {
   if (!isTauri()) return Promise.resolve(standIns.ruleSuggestions)
   return invoke<RuleSuggestions>("rule_suggestions")
+}
+
+/** The history's newest downloads `rule`, as it's being edited, matches, with the folder and file name it would give
+ * them (TSUN-103). */
+export function getRuleExamples(rule: FolderRule): Promise<RuleExamples> {
+  if (!isTauri()) return Promise.resolve(standIns.ruleExamples)
+  return invoke<RuleExamples>("rule_examples", { rule })
 }
 
 export function getSupportedSites(): Promise<SupportedSites> {

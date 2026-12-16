@@ -25,6 +25,7 @@ use crate::room;
 use crate::settings::{SettingsError, SettingsStore, UnpackPlace};
 use crate::sites;
 
+pub mod examples;
 pub mod suggestions;
 
 /// The ID of the catch-all, the rule every install starts with: every download the other rules don't take goes in a
@@ -2400,6 +2401,16 @@ impl RuleManager {
         exists: impl Fn(&str) -> bool,
     ) -> Option<RulePreset> {
         start_preset(&self.list(), video, picked, exists)
+    }
+
+    /// The history's newest downloads `draft`, a rule being edited, matches, with what it would make of them
+    /// (`examples::examples`).
+    pub fn examples(
+        &self,
+        database: &crate::database::Database,
+        draft: &FolderRule,
+    ) -> Result<examples::RuleExamples, crate::history::HistoryError> {
+        examples::examples(database, &self.settings.get(), draft)
     }
 
     /// Replaces every rule, in this order but with the catch-all first, after checking each. Folders, presets and

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.172 · 2026-12-16
+
+### Added
+
+- **Examples From History in the Rule Editor (TSUN-103)**: under **Save In** and **File Name**, a rule now shows up to five of your newest downloads it matches, updated as you edit it, each with the folder and file name the rule would give it, so placeholders show with real values. Conditional folders and **When a Placeholder Has No Value** apply. A rule that checks Tags, Tracker, Page or Size, which History doesn't keep, says so instead of guessing.
+
 ## 0.2.171 · 2026-12-16
 
 ### Fixed

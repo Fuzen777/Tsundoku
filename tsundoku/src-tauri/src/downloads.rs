@@ -16,6 +16,7 @@ use tsundoku_core::packages::PackageStore;
 use tsundoku_core::passwords::Password;
 use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::presets::{Preset, PresetError, PresetManager, PresetsOverview};
+use tsundoku_core::rules::examples::RuleExamples;
 use tsundoku_core::rules::suggestions::{self, RuleSuggestions};
 use tsundoku_core::rules::{
     self, Destination, DestinationQuery, FolderRule, RightAwayRule, RuleError, RuleManager,
@@ -302,6 +303,23 @@ pub fn rule_suggestions(
     database: State<'_, Arc<Database>>,
 ) -> Result<RuleSuggestions, HistoryError> {
     suggestions::suggestions(&database)
+}
+
+/// The history's newest downloads a rule being edited matches, with the folder and file name it would give them, for
+/// the Rules editor's examples (TSUN-103). Read off the main thread, since it looks at thousands of downloads.
+#[tauri::command]
+pub async fn rule_examples(
+    manager: Rules<'_>,
+    database: State<'_, Arc<Database>>,
+    rule: FolderRule,
+) -> Result<RuleExamples, HistoryError> {
+    let manager = Arc::clone(&manager);
+    let database = Arc::clone(&database);
+    tauri::async_runtime::spawn_blocking(move || manager.examples(&database, &rule))
+        .await
+        .map_err(|error| HistoryError::Database {
+            detail: error.to_string(),
+        })?
 }
 
 #[tauri::command]

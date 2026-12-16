@@ -46,6 +46,7 @@ import {
   getPickerLayouts,
   getSupportedSites,
   getRuleSuggestions,
+  getRuleExamples,
   getHistoryFilters,
   getHistoryDataSize,
   getHistoryGroups,
@@ -111,6 +112,7 @@ import type { Destination } from "./bindings/Destination"
 import type { DestinationQuery } from "./bindings/DestinationQuery"
 import type { DownloadSettings } from "./bindings/DownloadSettings"
 import type { FolderFrom } from "./bindings/FolderFrom"
+import type { FolderRule } from "./bindings/FolderRule"
 import type { HistoryArrangement } from "./bindings/HistoryArrangement"
 import type { HistoryQuery } from "./bindings/HistoryQuery"
 import type { ListArrangement } from "./bindings/ListArrangement"
@@ -786,6 +788,16 @@ export function useVideoDownloads(videoId: number, enabled: boolean) {
 /** What the Rules editor suggests for conditions' values, read again each time the editor opens. */
 export function useRuleSuggestions() {
   return useQuery({ queryKey: queryKeys.ruleSuggestions, queryFn: getRuleSuggestions })
+}
+
+/** The Rules editor's examples from the history for `rule` as it's being edited (TSUN-103), the last ones kept while
+ * the next are read. */
+export function useRuleExamples(rule: FolderRule) {
+  return useQuery({
+    queryKey: [...queryKeys.ruleExamples, rule],
+    queryFn: () => getRuleExamples(rule),
+    placeholderData: keepPreviousData,
+  })
 }
 
 export function useSupportedSites() {

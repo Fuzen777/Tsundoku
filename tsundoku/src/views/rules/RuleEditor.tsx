@@ -26,6 +26,7 @@ import { classes } from "../../components/styles"
 import type { ErrorDescription } from "../../errors"
 import { useDownloadOptions, useFileTypes, useRuleSuggestions, useSupportedSites } from "../../queries"
 import { strings } from "../../strings"
+import { RuleExamples } from "./RuleExamples"
 import type { RuleEditorTab, RuleSaveStatus } from "./ruleEditing"
 import {
   CATCH_ALL_RULE_ID,
@@ -111,7 +112,7 @@ interface RuleEditorProps {
 /** One rule's conditions and what it does (its folder, the preset videos start with, Download Right Away, unpacking),
  * saved as it's edited (`RulesView`): its save status says how that goes, Undo takes it back to how it was when opened
  * (a new rule goes), and its × at the top right, or Escape, closes it. Two tabs left of its heading split its fields:
- * Basic (the name, the conditions, Save In and File Name) and Advanced (the rest), the last one picked kept for the
+ * Basic (the name, the conditions, Save In, File Name and examples from the history) and Advanced (the rest), the last one picked kept for the
  * next rule while the app runs; the error and the save status show under both. The catch-all has no conditions, only a
  * folder, and Missing Values on Advanced. A manual rule's conditions are its Conditions rather than When, since they
  * only fill its placeholders, and it has no Download Right Away. */
@@ -315,6 +316,7 @@ export function RuleEditor({
               />
             </Field>
           )}
+          <RuleExamples draft={draft} />
         </>
       ) : (
         <>
