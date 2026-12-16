@@ -3,6 +3,8 @@
 //! own fields: each placeholder is the post's value when Tsundoku knows it from the preview (its ID, date and site),
 //! and otherwise the field each site gives it under, with fallbacks so a name never says "None".
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -12,6 +14,13 @@ use crate::rules::{self, MissingValues};
 
 /// The account, the post's date, its ID and the file's place in it: "natgeo 2026-11-04 DfPQchkG1tg 1".
 pub const DEFAULT_POST_FILE_NAME: &str = "{account} {date} {post} {number}";
+
+/// The longest full path a post's file gets while Windows keeps the MAX_PATH limit (260 characters with the closing
+/// null), counted as Windows counts (`rules::path_length`).
+const LONGEST_PATH: usize = 259;
+
+/// What a file's extension takes at most while it isn't known yet: ".jpeg", ".webm".
+const EXTENSION_ROOM: usize = 5;
 
 /// gallery-dl's field for a file's place in its post, else its name on the site.
 const NUMBER_FIELD: &str = "{num|filename}";
@@ -114,9 +123,9 @@ impl PostNamePlaceholder {
     fn known_value(self, video: &VideoInfo) -> Option<String> {
         let pixiv = video.pixiv.as_ref();
         let value = match self {
-            Self::Tags | Self::TagsJa => tag_list(&video.tags, TagLanguage::AsWritten),
-            Self::TagsEn => tag_list(&video.tags, TagLanguage::English),
-            Self::TagsBoth => tag_list(&video.tags, TagLanguage::Both),
+            Self::Tags | Self::TagsJa => return tag_list_value(video, TagLanguage::AsWritten),
+            Self::TagsEn => return tag_list_value(video, TagLanguage::English),
+            Self::TagsBoth => return tag_list_value(video, TagLanguage::Both),
             Self::Rating => pixiv?.rating.clone()?,
             Self::WorkType => pixiv?.work_type?.name().to_owned(),
             Self::Ai => pixiv.filter(|pixiv| pixiv.ai).map(|_| "AI".to_owned())?,
@@ -126,6 +135,14 @@ impl PostNamePlaceholder {
         };
         let value = rules::placeholder_text(&value.replace(['{', '}'], ""));
         (!value.is_empty()).then_some(value)
+    }
+
+    /// Whether it's one of the tag lists, which a name too long for its path shortens by whole tags (`fit_tag_lists`).
+    fn is_tag_list(self) -> bool {
+        matches!(
+            self,
+            Self::Tags | Self::TagsJa | Self::TagsEn | Self::TagsBoth
+        )
     }
 
     /// Whether it's one `known_value` gives.
@@ -146,6 +163,70 @@ impl PostNamePlaceholder {
             .into_iter()
             .find(|placeholder| placeholder.name().eq_ignore_ascii_case(name))
     }
+}
+
+/// A tag list as a post file's name puts it (`rules::tag_list_text`), `None` without tags.
+fn tag_list_value(video: &VideoInfo, language: TagLanguage) -> Option<String> {
+    let value = rules::tag_list_text(&tag_list(&video.tags, language));
+    (!value.is_empty()).then_some(value)
+}
+
+/// How long a post file's name can be in `folder`, without its extension (`extension`, with its dot, else
+/// `EXTENSION_ROOM`), as Windows counts (`rules::path_length`): what keeps the name within NTFS's `LONGEST_NAME` and,
+/// unless Windows has long paths on (`long_paths`, `system::long_paths_enabled`), the whole path within MAX_PATH
+/// (`LONGEST_PATH`). With long paths on, Tsundoku, gallery-dl (which writes through `\\?\` paths) and yt-dlp handle
+/// longer paths, though Explorer and some other apps can still struggle with them. A name only shortens its tag lists to
+/// fit (`fit_tag_lists`).
+pub fn name_room(folder: &Path, extension: Option<&str>, long_paths: bool) -> usize {
+    let extension = extension.map_or(EXTENSION_ROOM, rules::path_length);
+    let in_name = rules::LONGEST_NAME.saturating_sub(extension);
+    if long_paths {
+        return in_name;
+    }
+    let folder = folder.to_string_lossy();
+    let separator = usize::from(!folder.ends_with(['\\', '/']));
+    LONGEST_PATH
+        .saturating_sub(rules::path_length(&folder) + separator + extension)
+        .min(in_name)
+}
+
+/// Shortens the tag lists among `pieces` (those at `tag_lists`) until the joined name is at most `room` long
+/// (`rules::path_length`): the longest list loses its last tag, again and again, a list down to one tag is cut at its
+/// end, and one with nothing left is left out with its separator. Nothing else is shortened.
+fn fit_tag_lists(pieces: &mut [NamePart], tag_lists: &[usize], room: usize) {
+    loop {
+        let length = rules::path_length(&join_leaving_out(pieces));
+        if length <= room {
+            return;
+        }
+        let longest = tag_lists
+            .iter()
+            .filter_map(|&index| match &pieces[index] {
+                NamePart::Value(Some(value)) => Some((index, rules::path_length(value))),
+                _ => None,
+            })
+            .max_by_key(|(_, value_length)| *value_length);
+        let Some((index, value_length)) = longest else {
+            return;
+        };
+        let NamePart::Value(Some(value)) = &pieces[index] else {
+            return;
+        };
+        let shorter = rules::one_tag_less(value, value_length - (length - room).min(value_length));
+        pieces[index] = NamePart::Value((!shorter.is_empty()).then_some(shorter));
+    }
+}
+
+/// Where the tag lists are among a name's parts.
+fn tag_list_indexes(parts: &[Part]) -> Vec<usize> {
+    parts
+        .iter()
+        .enumerate()
+        .filter(
+            |(_, part)| matches!(part, Part::Placeholder(placeholder) if placeholder.is_tag_list()),
+        )
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// Why a post file name can't be used.
@@ -337,22 +418,34 @@ fn has_account(video: &VideoInfo) -> bool {
 /// safe for a file name, without the extension. An unknown date and `{numberIfMany}` (a single file) are left out with
 /// the text that separates them. The file's title when nothing is left.
 pub fn shared_file_name(template: &str, video: &VideoInfo) -> String {
-    filled_file_name(template, video, false)
+    filled_file_name(template, video, false, None)
 }
 
 /// A post's first file named by a rule's or Settings' `template` (from `fill_rule_name`), as the Rules editor's
 /// examples from the history show it: as `shared_file_name` fills a file host's, with `{numberIfMany}` 1 when the post
 /// holds several files. gallery-dl's own fields (the account's handle on its site) aren't known here, so `{account}` is
-/// the uploader's name.
-pub fn example_post_file_name(template: &str, video: &VideoInfo) -> String {
-    filled_file_name(template, video, video.post_file_count().unwrap_or(1) > 1)
+/// the uploader's name. Its tag lists fit `room` (`name_room`), as `gallery_format` fits them.
+pub fn example_post_file_name(template: &str, video: &VideoInfo, room: usize) -> String {
+    filled_file_name(
+        template,
+        video,
+        video.post_file_count().unwrap_or(1) > 1,
+        Some(room),
+    )
 }
 
-/// `shared_file_name`, with `{numberIfMany}` 1 when `several` (else left out).
-fn filled_file_name(template: &str, video: &VideoInfo, several: bool) -> String {
+/// `shared_file_name`, with `{numberIfMany}` 1 when `several` (else left out), its tag lists fit to `room`, else each
+/// cut at a tag to `rules::LONGEST_PLACEHOLDER` (a file host's file, whose folder isn't known here).
+fn filled_file_name(
+    template: &str,
+    video: &VideoInfo,
+    several: bool,
+    room: Option<usize>,
+) -> String {
     let site = rules::site_name(video);
-    let pieces: Vec<NamePart> = parse(template)
-        .unwrap_or_default()
+    let parts = parse(template).unwrap_or_default();
+    let tag_lists = tag_list_indexes(&parts);
+    let mut pieces: Vec<NamePart> = parts
         .into_iter()
         .map(|part| match part {
             Part::Text(text) => NamePart::Text(text),
@@ -371,25 +464,64 @@ fn filled_file_name(template: &str, video: &VideoInfo, several: bool) -> String 
             }),
         })
         .collect();
+    match room {
+        Some(room) => fit_tag_lists(&mut pieces, &tag_lists, room),
+        None => {
+            for &index in &tag_lists {
+                if let NamePart::Value(Some(value)) = &pieces[index] {
+                    let cut = rules::cut_at_tag(value, rules::LONGEST_PLACEHOLDER);
+                    pieces[index] = NamePart::Value((!cut.is_empty()).then_some(cut));
+                }
+            }
+        }
+    }
     let text = join_leaving_out(&pieces);
     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     rules::safe_folder_name(&collapsed, &rules::safe_folder_name(&video.title, "File"))
 }
 
-/// gallery-dl's `-f` format for the files of `post`, named by `template` (from `check`; one that doesn't pass falls
-/// back to the default), with the file's extension after it. A placeholder whose value isn't known (a post without
-/// a date) is left out with the text that separates it from the one before, so no name has "None" or two spaces.
-pub fn gallery_format(template: &str, post: &VideoInfo) -> String {
-    let parts = check(template)
-        .ok()
-        .and_then(|template| parse(&template).ok())
+/// gallery-dl's `-f` format for the files of `post`, named by `template` (Settings' name, from `check`, or a rule's,
+/// from `rules::file_name`, which may lack `{post}` when its folder holds `{id}`; one without a number, with a
+/// character Windows refuses or with an unknown placeholder falls back to the default, as a blank one does), with the file's extension after it. A
+/// placeholder whose value isn't known (a post without a date) is left out with the text that separates it from the one
+/// before, so no name has "None" or two spaces. Its tag lists lose their last tags when the name would be longer than
+/// `room` (`name_room`), gallery-dl's own fields counted at the longest value the preview knows for them.
+pub fn gallery_format(template: &str, post: &VideoInfo, room: usize) -> String {
+    let template = template.trim();
+    let numbered = |parts: &Vec<Part>| {
+        parts.iter().any(|part| {
+            matches!(
+                part,
+                Part::Placeholder(PostNamePlaceholder::Number | PostNamePlaceholder::NumberIfMany)
+            )
+        })
+    };
+    let parts = Some(template)
+        .filter(|template| check_text(template).is_ok())
+        .and_then(|template| parse(template).ok())
+        .filter(numbered)
         .unwrap_or_else(|| parse(DEFAULT_POST_FILE_NAME).expect("the default name parses"));
-    let pieces: Vec<NamePart> = parts
+    let mut shown: Vec<NamePart> = parts
         .iter()
         .map(|part| match part {
+            Part::Text(text) => NamePart::Text(text.clone()),
+            Part::Group(group) => NamePart::Text(format!("{{{group}}}")),
+            Part::Tag => NamePart::Text(format!("{{{TAG_PLACEHOLDER}}}")),
+            Part::Placeholder(placeholder) => NamePart::Value(shown_value(*placeholder, post)),
+        })
+        .collect();
+    fit_tag_lists(&mut shown, &tag_list_indexes(&parts), room);
+    let pieces: Vec<NamePart> = parts
+        .iter()
+        .zip(shown)
+        .map(|(part, shown)| match part {
             Part::Text(text) => NamePart::Text(literal(text)),
             Part::Group(group) => NamePart::Text(literal(&format!("{{{group}}}"))),
             Part::Tag => NamePart::Text(literal(&format!("{{{TAG_PLACEHOLDER}}}"))),
+            Part::Placeholder(placeholder) if placeholder.is_tag_list() => match shown {
+                NamePart::Value(value) => NamePart::Value(value.as_deref().map(literal)),
+                text @ NamePart::Text(_) => text,
+            },
             Part::Placeholder(placeholder) => NamePart::Value(value(*placeholder, post)),
         })
         .collect();
@@ -401,6 +533,27 @@ pub fn gallery_format(template: &str, post: &VideoInfo) -> String {
 /// gallery-dl's `-f` format for a single-file post with a custom stem, keeping the file's extension.
 pub(crate) fn literal_file_name(stem: &str) -> String {
     format!("{}.{{extension}}", literal(stem))
+}
+
+/// What a placeholder will come out as, for fitting a name to its path: its value, and for gallery-dl's fields the
+/// longest the preview knows (the account's handle or name, or the site; as many digits as the post has files).
+fn shown_value(placeholder: PostNamePlaceholder, post: &VideoInfo) -> Option<String> {
+    let files = post.post_file_count().unwrap_or(1);
+    let digits = || "9".repeat(files.to_string().len());
+    match placeholder {
+        PostNamePlaceholder::Post => Some(post.video_id.clone()),
+        PostNamePlaceholder::Date => post.upload_date.clone(),
+        PostNamePlaceholder::Site => Some(rules::site_name(post)),
+        PostNamePlaceholder::Number => Some(digits()),
+        PostNamePlaceholder::NumberIfMany => (files > 1).then(digits),
+        PostNamePlaceholder::Account => [post.account.as_deref(), post.uploader.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::to_owned)
+            .chain([rules::site_name(post)])
+            .max_by_key(|name| rules::path_length(name)),
+        known => known.known_value(post),
+    }
 }
 
 /// What a placeholder becomes in the format: the post's own value as text when the preview knows it, else the
@@ -470,6 +623,139 @@ fn quotable(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `gallery_format` with no path to fit.
+    fn gallery_format(template: &str, post: &VideoInfo) -> String {
+        super::gallery_format(template, post, usize::MAX)
+    }
+
+    fn tagged(names: &[&str]) -> Vec<crate::metadata::VideoTag> {
+        names
+            .iter()
+            .map(|name| crate::metadata::VideoTag::named(name))
+            .collect()
+    }
+
+    #[test]
+    fn keeps_a_rule_name_without_post() {
+        // 0.2.173 gave Fuzen's `{tagsEn} {numberIfMany}` (folder `Pixiv\{uploader}\{id}\`) Settings' name instead.
+        let mut work = post("pixiv", "https://www.pixiv.net/artworks/153328308");
+        work.tags = tagged(&["R-18", "bondage"]);
+        work.post_files = Vec::new();
+        work.post = Some(crate::metadata::PostContents {
+            images: 1,
+            videos: 0,
+            others: 0,
+        });
+        assert_eq!(
+            gallery_format("{tagsEn} {numberIfMany}", &work),
+            "R-18, bondage.{extension}"
+        );
+        work.post = Some(crate::metadata::PostContents {
+            images: 2,
+            videos: 0,
+            others: 0,
+        });
+        assert_eq!(
+            gallery_format("{tagsEn} {numberIfMany}", &work),
+            "R-18, bondage {num:A+1/}.{extension}"
+        );
+        assert_eq!(
+            gallery_format("bad?{post} {number}", &work),
+            gallery_format(DEFAULT_POST_FILE_NAME, &work),
+            "a refused character still falls back"
+        );
+    }
+
+    #[test]
+    fn fits_tag_lists_to_the_path_by_whole_tags() {
+        let mut work = post("pixiv", "https://www.pixiv.net/artworks/1");
+        work.post = Some(crate::metadata::PostContents {
+            images: 1,
+            videos: 0,
+            others: 0,
+        });
+        work.tags = tagged(&["R-18", "Blue Archive", "long gloves", "thigh-high boots"]);
+        // "R-18, Blue Archive, long gloves, thigh-high boots" is 49, " DfPQchkG1tg" 12; one file, so no number.
+        assert_eq!(
+            super::gallery_format("{tags} {post} {numberIfMany}", &work, 61),
+            "R-18, Blue Archive, long gloves, thigh-high boots DfPQchkG1tg.{extension}"
+        );
+        assert_eq!(
+            super::gallery_format("{tags} {post} {numberIfMany}", &work, 50),
+            "R-18, Blue Archive, long gloves DfPQchkG1tg.{extension}",
+            "the last tags go whole, never cut mid-word"
+        );
+        assert_eq!(
+            super::gallery_format("{tags} {post} {numberIfMany}", &work, 16),
+            "R-18 DfPQchkG1tg.{extension}"
+        );
+        assert_eq!(
+            super::gallery_format("{tags} {post} {numberIfMany}", &work, 14),
+            "R- DfPQchkG1tg.{extension}",
+            "a single tag that can't fit whole is cut"
+        );
+        assert_eq!(
+            super::gallery_format("{tags} {post} {numberIfMany}", &work, 5),
+            "DfPQchkG1tg.{extension}",
+            "nothing else shortens"
+        );
+        assert_eq!(
+            example_post_file_name("{tags} {post}", &work, 50),
+            "R-18, Blue Archive, long gloves DfPQchkG1tg"
+        );
+    }
+
+    #[test]
+    fn lifts_the_old_80_character_cut_on_tags() {
+        let mut work = post("pixiv", "https://www.pixiv.net/artworks/1");
+        work.tags = tagged(&[
+            "a long tag name",
+            "second tag here",
+            "third tag here",
+            "fourth tag here",
+            "fifth tag here",
+            "sixth tag here",
+            "seventh tag",
+        ]);
+        let format = gallery_format("{tags} {post} {number}", &work);
+        assert!(
+            format.contains("sixth tag here, seventh tag DfPQchkG1tg"),
+            "{format}"
+        );
+        assert_eq!(
+            shared_file_name("{tags}", &work),
+            "a long tag name, second tag here, third tag here, fourth tag here",
+            "a file host's file, whose folder isn't known, keeps 80, cut at a tag"
+        );
+    }
+
+    #[test]
+    fn leaves_a_post_file_room_in_its_path() {
+        let folder = Path::new(r"C:\Users\Fuzen\Downloads\Pixiv\");
+        // 259 − 31 for the folder − 5 for the extension.
+        assert_eq!(name_room(folder, None, false), 223);
+        assert_eq!(
+            name_room(
+                Path::new(r"C:\Users\Fuzen\Downloads\Pixiv"),
+                Some(".jpg"),
+                false
+            ),
+            224,
+            "a separator added, a known extension"
+        );
+        assert_eq!(
+            name_room(folder, None, true),
+            250,
+            "only NTFS's 255 per name"
+        );
+        let deep = format!(r"C:\{}", "x".repeat(300));
+        assert_eq!(name_room(Path::new(&deep), None, false), 0);
+        assert_eq!(
+            name_room(Path::new(r"C:\かつてん"), None, false),
+            259 - 8 - 5
+        );
+    }
 
     fn post(site: &str, url: &str) -> VideoInfo {
         VideoInfo {

@@ -112,6 +112,7 @@ pub fn examples(
         .expect("the draft is in the list");
     let needed = needed_conditions(draft);
     let download_folder = settings.downloads.resolved_folder();
+    let long_paths = crate::system::long_paths_enabled();
     let mut found: Vec<Found> = Vec::new();
     let mut unchecked = 0_u32;
     let mut unchecked_fields: Vec<RuleField> = Vec::new();
@@ -142,17 +143,19 @@ pub fn examples(
         if !draft.matches(&subject) {
             continue;
         }
+        let folder = destination(&rules, &subject, Some(&draft_id), &download_folder).folder;
         found.push(Found {
             example: RuleExample {
                 title: past.video.title.clone(),
                 site: site_name(&past.video),
-                folder: destination(&rules, &subject, Some(&draft_id), &download_folder).folder,
                 file_name: example_file_name(
                     &past.video,
                     &download.file_path,
                     file_name(&rules, &subject, Some(&draft_id)),
                     &settings.downloads.post_file_name,
+                    (Path::new(&folder), long_paths),
                 ),
+                folder,
             },
             tags_known: download.rule_details.tags.is_some(),
             trackers_known: download.rule_details.trackers.is_some(),
@@ -359,12 +362,14 @@ fn preset_of<'a>(download: &ExampleDownload, presets: &'a [Preset]) -> Option<&'
 }
 
 /// What the file of `video` (the history's at `file_path`) would be named (`RuleExample::file_name`), from what the
-/// rules give a post or a file host's link of one file (`rule_name`, from `file_name`).
+/// rules give a post or a file host's link of one file (`rule_name`, from `file_name`); a post's tag lists fit the path
+/// in its folder (`post_names::name_room`, with Windows' long paths on or not).
 fn example_file_name(
     video: &VideoInfo,
     file_path: &str,
     rule_name: Option<String>,
     settings_post_name: &str,
+    (folder, long_paths): (&Path, bool),
 ) -> Option<String> {
     let path = Path::new(file_path);
     let own_name = || {
@@ -386,8 +391,10 @@ fn example_file_name(
         None
     } else if video.post.is_some() {
         let template = rule_name.unwrap_or_else(|| settings_post_name.to_owned());
+        let dotted = extension.map(|extension| format!(".{}", extension.to_string_lossy()));
+        let room = post_names::name_room(folder, dotted.as_deref(), long_paths);
         Some(with_extension(post_names::example_post_file_name(
-            &template, video,
+            &template, video, room,
         )))
     } else if let Some(files) = video.files {
         if files.count != 1 {

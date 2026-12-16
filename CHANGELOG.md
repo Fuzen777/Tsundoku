@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.174 · 2026-12-17
+
+### Fixed
+
+- **Rule File Names Ignored**: since 0.2.173, a rule's **File Name** without `{post}` (such as `{tagsEn} {numberIfMany}` with `{id}` in **Save In**) was replaced by **Settings → Posts of Images**' name when downloading, while **Examples From History** showed the rule's.
+
+### Changed
+
+- **Longer Tag Lists in File Names**: a post file's name no longer cuts its tags at 80 characters, mid-word. It keeps every tag that fits the path Windows allows (under 260 characters, or 255 per name when Windows' long paths are on) and drops the last ones whole when they don't. Folders still keep the tags that fit in 80 characters, now also without cutting one.
+
 ## 0.2.173 · 2026-12-16
 
 ### Changed

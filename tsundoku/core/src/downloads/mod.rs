@@ -2628,6 +2628,7 @@ impl DownloadQueue {
             (true, Some(custom)) => PathBuf::from(&item.folder).join(custom),
             _ => PathBuf::from(&item.folder),
         };
+        let name_room = post_names::name_room(&folder, None, crate::system::long_paths_enabled());
         JobSpec {
             id: item.id,
             url: item.video.url.clone(),
@@ -2658,6 +2659,7 @@ impl DownloadQueue {
                     post_names::gallery_format(
                         item.file_name.as_deref().unwrap_or(&options.post_file_name),
                         &item.video,
+                        name_room,
                     )
                 },
             }),

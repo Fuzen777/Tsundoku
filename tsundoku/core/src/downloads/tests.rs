@@ -2600,6 +2600,37 @@ fn a_rule_names_a_posts_files_and_the_item_keeps_it() {
 }
 
 #[test]
+fn a_rule_name_without_post_names_the_files_of_a_folder_per_post() {
+    // 0.2.173 stored the name without `{post}` but downloaded with Settings' name (Fuzen's Pixiv rule).
+    use crate::rules::FolderRule;
+
+    let test = Test::new();
+    test.settings
+        .update(|settings| {
+            settings.rules.list.push(FolderRule {
+                id: "rule-1".to_owned(),
+                folder: "{id}".to_owned(),
+                file_name: "{site} {numberIfMany}".to_owned(),
+                ..crate::rules::catch_all_rule()
+            });
+        })
+        .unwrap();
+    let item = test.queue.add_post(post("PerPost")).unwrap();
+    assert_eq!(item.file_name.as_deref(), Some("{site} {numberIfMany}"));
+    let format = test
+        .queue
+        .job_for(&item)
+        .post
+        .map(|post| post.file_name)
+        .unwrap_or_default();
+    assert!(
+        format.ends_with(" {num|filename}.{extension}") && !format.contains("PerPost"),
+        "named by the rule, not Settings: {format}"
+    );
+    test.queue.cancel(item.id).unwrap();
+}
+
+#[test]
 fn a_rule_says_whether_and_where_archives_are_unpacked() {
     use crate::rules::{FolderRule, RuleCondition, RuleField, RuleOperator, RuleUnpacking};
     use crate::settings::UnpackPlace;

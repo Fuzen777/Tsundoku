@@ -18,6 +18,22 @@ pub fn windows_version() -> String {
     std::env::consts::OS.to_owned()
 }
 
+/// Whether Windows lets programs that ask for it use paths longer than MAX_PATH (260 characters): Group Policy's "Enable
+/// Win32 long paths", `LongPathsEnabled` under `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`, read and never
+/// changed. Read each time, which is cheap, so turning it on or off takes effect at the next download.
+#[cfg(windows)]
+pub fn long_paths_enabled() -> bool {
+    registry::number(
+        r"SYSTEM\CurrentControlSet\Control\FileSystem",
+        "LongPathsEnabled",
+    ) == Some(1)
+}
+
+#[cfg(not(windows))]
+pub fn long_paths_enabled() -> bool {
+    false
+}
+
 /// A process running on this PC, as Windows' process list gives it.
 #[cfg(windows)]
 #[derive(Debug, Clone, PartialEq, Eq)]

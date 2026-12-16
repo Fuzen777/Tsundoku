@@ -39,8 +39,13 @@ const POSTS_RULE_ID: &str = "posts";
 /// Replaced in a rule's folder by the download's site, such as "Instagram". The others are in `placeholder_value`.
 const SITE_PLACEHOLDER: &str = "site";
 
-/// The most characters a placeholder fills in, so a long title doesn't make a path longer than Windows takes.
-const LONGEST_PLACEHOLDER: usize = 80;
+/// The most characters a placeholder fills in a folder, so a long title doesn't make a path longer than Windows takes.
+/// A tag list is cut at a tag to as much, and a post file's name fits its tag lists to its path instead
+/// (`post_names::name_room`).
+pub(crate) const LONGEST_PLACEHOLDER: usize = 80;
+
+/// The longest name a file or folder can have on NTFS, in UTF-16 units (`path_length`).
+pub(crate) const LONGEST_NAME: usize = 255;
 
 /// A conditional `Save In` destination branch on a `FolderRule`, evaluated bottom-up (last matching branch wins).
 /// Relative paths resolve inside the rule's base `folder` (or the download folder when base `folder` is empty);
@@ -2262,7 +2267,10 @@ fn placeholder_value(
                 _ => TagLanguage::AsWritten,
             };
             return Some(stand_in_or_left_out(
-                folder_part(&tag_list(&video.tags, language)),
+                cut_at_tag(
+                    &safe_folder_name(&tag_list(&video.tags, language), ""),
+                    LONGEST_PLACEHOLDER,
+                ),
                 "No Tags",
                 fill_in.missing,
             ));
@@ -2326,6 +2334,48 @@ fn stand_in_or_left_out(value: String, stand_in: &str, missing: MissingValues) -
 /// A placeholder's value as a rule's folder or a post file's name puts it: `folder_part`.
 pub(crate) fn placeholder_text(value: &str) -> String {
     folder_part(value)
+}
+
+/// A tag list (`metadata::tag_list`) as a post file's name puts it: made safe, without braces, and cut at a tag to
+/// `LONGEST_NAME`, which its path may shorten further (`post_names`).
+pub(crate) fn tag_list_text(list: &str) -> String {
+    cut_at_tag(
+        &safe_folder_name(&list.replace(['{', '}'], ""), ""),
+        LONGEST_NAME,
+    )
+}
+
+/// How long a text is as Windows counts a path's length: in UTF-16 units.
+pub(crate) fn path_length(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// A tag list (made safe) cut to at most `longest` (`path_length`) by leaving out its last tags, so no tag is cut
+/// short; a first tag longer than that alone is cut at its end. Empty when nothing is left.
+pub(crate) fn cut_at_tag(list: &str, longest: usize) -> String {
+    let mut list = list.to_owned();
+    while path_length(&list) > longest {
+        list = one_tag_less(&list, longest);
+    }
+    list
+}
+
+/// `list` without its last tag, or a list of one tag cut to `longest` (`path_length`), made safe again (no space or dot
+/// at its end).
+pub(crate) fn one_tag_less(list: &str, longest: usize) -> String {
+    let shorter = match list.rsplit_once(", ") {
+        Some((kept, _)) => kept.to_owned(),
+        None => {
+            let mut used = 0;
+            list.chars()
+                .take_while(|character| {
+                    used += character.len_utf16();
+                    used <= longest
+                })
+                .collect()
+        }
+    };
+    safe_folder_name(&shorter, "")
 }
 
 /// `value` made safe as one folder's name (`safe_folder_name`), cut to `LONGEST_PLACEHOLDER` characters; empty when
@@ -2491,6 +2541,26 @@ impl RuleManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cuts_tag_lists_at_a_tag() {
+        let list = "R-18, Blue Archive, 正義実現委員会のモブ, bondage";
+        assert_eq!(cut_at_tag(list, 100), list);
+        assert_eq!(
+            cut_at_tag(list, 30),
+            "R-18, Blue Archive, 正義実現委員会のモブ"
+        );
+        assert_eq!(cut_at_tag(list, 29), "R-18, Blue Archive");
+        assert_eq!(
+            cut_at_tag(list, 3),
+            "R-1",
+            "a first tag too long alone is cut"
+        );
+        assert_eq!(cut_at_tag("a. b", 2), "a", "made safe again");
+        assert_eq!(path_length("😀a"), 3, "counted as Windows counts");
+        let long_tags = format!("{}, tail", "x".repeat(LONGEST_NAME));
+        assert_eq!(tag_list_text(&long_tags).chars().count(), LONGEST_NAME);
+    }
     use crate::metadata::VideoTag;
     use crate::metadata::{FileContents, PostContents, SharedFile};
     use crate::presets::built_in_presets;

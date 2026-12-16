@@ -2255,7 +2255,7 @@ export const strings = {
       month: "The month it was uploaded, from 01 to 12, or Unknown.",
       date: "The day it was uploaded, as 2026-11-06, or Unknown.",
       added: "The day you added it, as 2026-11-06.",
-      tags: "The download's tags as its site writes them, separated by commas, cut to 80 characters, or No Tags.",
+      tags: "The download's tags as its site writes them, separated by commas, or No Tags. A folder keeps the tags that fit in 80 characters; a file name drops its last tags only when its path would be too long for Windows. With Windows' long paths on, that's 255 characters per name, though Explorer and some apps struggle with paths past 260.",
       tag: "The tag your Tags condition found: the first of its list the download has, as you wrote it, else the download's own tag it found, or Unknown.",
       pages: "How many files a post or a shared folder holds (those it downloads), or Unknown for a video.",
       tracker: "A torrent's first tracker's site, such as tracker.example.org, or No Tracker.",
