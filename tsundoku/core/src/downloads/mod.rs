@@ -2636,12 +2636,9 @@ impl DownloadQueue {
             deno: self.tools.executable(ToolId::Deno),
             caches: self.tools.cache_folder(),
             rate_limit: options.rate_limit,
-            cookies: browsers::cookies_for_with_container(
-                options.cookies_browser,
-                &options.site_containers,
-                &item.video.url,
-                item.cookie_container.as_deref(),
-            ),
+            // Read in the download's own thread (`start`): it copies and reads the browsers' cookie databases, which
+            // can take seconds, too long for the queue's lock or the main thread a save of Settings comes from.
+            cookies: None,
             post: item.video.post.map(|contents| PostJob {
                 gallery_dl: self.tools.executable(ToolId::GalleryDl),
                 pause,
@@ -2832,6 +2829,14 @@ impl DownloadQueue {
             return;
         };
         thread::spawn(move || {
+            let mut job = job;
+            let options = queue.options();
+            job.cookies = browsers::cookies_for_with_container(
+                options.cookies_browser,
+                &options.site_containers,
+                &job.url,
+                job.cookie_container.as_deref(),
+            );
             let id = job.id;
             let outcome = queue.runner.run(&job, &cancel, &mut |progress| {
                 queue.report_progress(id, progress)

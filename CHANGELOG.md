@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.171 · 2026-12-16
+
+### Fixed
+
+- **Freeze When Changing a Setting While Downloads Run**: changing **Downloads → Pacing → Simultaneous** for X (or any download setting) while downloads ran could freeze the window for good. With the tray icon on, the tray menu's Pause All item was updated from a download's thread while holding a lock, waiting for the main thread, as the main thread, saving the setting, waited for that lock. The tray menu is now only ever changed on the main thread, saving download settings runs off it, and a starting download reads the browser's cookies in its own thread rather than while holding the queue (that read copies the browser's cookie database and can take seconds).
+
 ## 0.2.170 · 2026-12-15
 
 ### Changed

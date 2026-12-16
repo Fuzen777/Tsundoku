@@ -546,13 +546,19 @@ pub fn download_options(queue: Queue<'_>) -> DownloadSettings {
     queue.options()
 }
 
+/// Off the main thread, since saving can start downloads (one more at once, a site's limit raised).
 #[tauri::command]
-pub fn save_download_options(
+pub async fn save_download_options(
     queue: Queue<'_>,
     pending: State<'_, Arc<PendingLinks>>,
     options: DownloadSettings,
 ) -> Result<DownloadSettings, DownloadError> {
-    let saved = queue.set_options(options)?;
+    let queue = Arc::clone(&queue);
+    let saved = tauri::async_runtime::spawn_blocking(move || queue.set_options(options))
+        .await
+        .map_err(|error| DownloadError::Unexpected {
+            detail: error.to_string(),
+        })??;
     pending.wake_reader();
     Ok(saved)
 }

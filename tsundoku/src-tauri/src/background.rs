@@ -245,15 +245,23 @@ struct TrayItems {
 }
 
 impl TrayMenu {
-    fn with_items(&self, change: impl FnOnce(&TrayItems)) {
-        if let Some(items) = self
-            .items
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
-            change(items);
-        }
+    /// Changes the items on the main thread, right away when called there, else queued without waiting. A menu item's
+    /// setter called from another thread waits for the main thread, so holding this lock while waiting froze the app
+    /// whenever the main thread came here meanwhile (a setting saved while downloads ran): the lock is only ever taken
+    /// on the main thread now.
+    fn with_items(app: &AppHandle, change: impl FnOnce(&TrayItems) + Send + 'static) {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(tray_menu) = handle.try_state::<TrayMenu>()
+                && let Some(items) = tray_menu
+                    .items
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_ref()
+            {
+                change(items);
+            }
+        });
     }
 
     fn set_items(&self, items: Option<TrayItems>) {
@@ -612,13 +620,11 @@ fn pause_everything_text(paused: Paused) -> &'static str {
 
 /// Keeps Pause Everything current: Resume Everything while anything is paused.
 pub fn paused_changed(app: &AppHandle, paused: Paused) {
-    if let Some(tray_menu) = app.try_state::<TrayMenu>() {
-        tray_menu.with_items(|items| {
-            let _ = items
-                .pause_everything
-                .set_text(pause_everything_text(paused));
-        });
-    }
+    TrayMenu::with_items(app, move |items| {
+        let _ = items
+            .pause_everything
+            .set_text(pause_everything_text(paused));
+    });
 }
 
 fn pause_all_text(action: Option<WholeQueueAction>) -> &'static str {
@@ -639,12 +645,10 @@ pub fn set_tray_tooltip(app: &AppHandle, tooltip: Option<&str>) {
 /// Keeps Pause All Downloads current: Resume All Downloads while everything is stopped, off with nothing to do.
 pub fn queue_changed(app: &AppHandle, items: &[QueueItem]) {
     let action = WholeQueueAction::for_items(items);
-    if let Some(tray_menu) = app.try_state::<TrayMenu>() {
-        tray_menu.with_items(|tray_items| {
-            let _ = tray_items.pause_all.set_text(pause_all_text(action));
-            let _ = tray_items.pause_all.set_enabled(action.is_some());
-        });
-    }
+    TrayMenu::with_items(app, move |tray_items| {
+        let _ = tray_items.pause_all.set_text(pause_all_text(action));
+        let _ = tray_items.pause_all.set_enabled(action.is_some());
+    });
 }
 
 /// Start All Pending: the same links the Pending view's Start All takes, with the default preset.
@@ -705,21 +709,17 @@ fn startable_count(links: &[PendingLink]) -> usize {
 /// Keeps Start All Pending's count current.
 pub fn pending_changed(app: &AppHandle, links: &[PendingLink]) {
     let count = startable_count(links);
-    if let Some(tray_menu) = app.try_state::<TrayMenu>() {
-        tray_menu.with_items(|items| {
-            let _ = items.start_all.set_text(text::start_all(count));
-            let _ = items.start_all.set_enabled(count > 0);
-        });
-    }
+    TrayMenu::with_items(app, move |items| {
+        let _ = items.start_all.set_text(text::start_all(count));
+        let _ = items.start_all.set_enabled(count > 0);
+    });
 }
 
 /// Keeps Watch Clipboard's tick current, whether Settings or the tray turned the watcher on or off.
 pub fn watching_changed(app: &AppHandle, watching: bool) {
-    if let Some(tray_menu) = app.try_state::<TrayMenu>() {
-        tray_menu.with_items(|items| {
-            let _ = items.watch.set_checked(watching);
-        });
-    }
+    TrayMenu::with_items(app, move |items| {
+        let _ = items.watch.set_checked(watching);
+    });
 }
 
 /// The keys Windows is asked for.

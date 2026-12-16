@@ -174,6 +174,8 @@ title: AGENTS
 - Every run is counted from just before it starts until it and everything it started have ended (`RUNNING_PROGRAMS`). Windows lets a folder be renamed while a program in it runs, so an install can't rely on the swap failing: `unless_running_from` does the swap only while no program runs from the tool's folder, and no program starts until it's done.
 - Output is read line by line on two threads into a channel; a carriage return also ends a line. `run` polls every 100 ms for cancellation and its time limit.
 - Tauri commands that run programs or download are `async` and do the work through `spawn_blocking`, since a sync command runs on the main thread and would freeze the window.
+- So are commands that can start downloads (`save_download_options`, 0.2.171): starting one builds its job under the queue's lock. A job's browser cookies (`JobSpec.cookies`) are read in the download's own thread (`DownloadQueue::start`), never under the queue's lock, since that read copies each browser's cookie database.
+- A tray menu item's setter called off the main thread waits for the main thread, so never hold a lock while calling one there: `TrayMenu::with_items` posts the change to the main thread (run at once when already on it) and takes its lock only there (0.2.171: a download's Pause All update, holding that lock and waiting, froze the app for good when Settings saved on the main thread at the same moment).
 
 ### Opening Files and Folders
 
