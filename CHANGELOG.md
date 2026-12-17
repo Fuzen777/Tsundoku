@@ -2,6 +2,17 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.176 · 2026-12-17
+
+### Added
+
+- **Test a Link, Improved (TSUN-110)**:
+  - **Paste and Test** tests the link on the clipboard at once, and pasting into the empty field tests it without pressing **Test**.
+  - **Saves As** gives the file name the download would get, with its full path on hover and what names it: a rule, **Settings → Posts**, the preset (an estimate for a video, since yt-dlp settles the extension as it downloads) or the file's own name.
+  - **Read As** lists the values each condition compares (the site by each of its names, the uploader and handle, the title, link, kind, source, preset, tags, trackers and size), so a rule can be written without guessing.
+  - **Matching Rules** lists every automatic rule that matches, with what each decides (Folder, Name, Preset…), a rule overridden by one below dimmed; clicking one scrolls to it.
+  - **Add Rule from Link…** opens a new rule for the link's site and uploader, **Download…** hands the link to the preview card, and **Recent Tests** tests one of the last eight links again.
+
 ## 0.2.175 · 2026-12-17
 
 ### Fixed

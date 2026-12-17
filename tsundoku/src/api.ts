@@ -111,6 +111,7 @@ import type { ToolUpdateCheck } from "./bindings/ToolUpdateCheck"
 import type { ToolUpdateOutcome } from "./bindings/ToolUpdateOutcome"
 import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UnpackingRule } from "./bindings/UnpackingRule"
+import type { RuleTrial } from "./bindings/RuleTrial"
 import type { UpdateChannel } from "./bindings/UpdateChannel"
 import type { Torrent } from "./bindings/Torrent"
 import type { TorrentDetails } from "./bindings/TorrentDetails"
@@ -155,6 +156,7 @@ export const queryKeys = {
   ruleTakeBrowser: ["rule-take-browser"],
   ruleSkipClipboard: ["rule-skip-clipboard"],
   ruleUnpacking: ["rule-unpacking"],
+  ruleTrial: ["rule-trial"],
   skipRules: ["skip-rules"],
   ruleSuggestions: ["rule-suggestions"],
   ruleExamples: ["rule-examples"],
@@ -948,6 +950,14 @@ export function getRuleUnpacking(
 ): Promise<UnpackingRule | null> {
   if (!isTauri()) return Promise.resolve(standIns.ruleUnpacking(video, ruleId))
   return invoke<UnpackingRule | null>("rule_unpacking", { video, presetId, ruleId })
+}
+
+/** What the rules see of a read link (each condition's values, the size) and what they make of it besides the folder
+ * and the rest: the automatic rules that match, and its file name. `presetId` is the preset it would start with, none
+ * for a post or a file host's files; `ruleId` the rule picked for it, if any. For Rules' Test a Link. */
+export function getRuleTrial(video: VideoInfo, presetId: string | null, ruleId: string | null = null): Promise<RuleTrial> {
+  if (!isTauri()) return Promise.resolve(standIns.ruleTrial(video, presetId))
+  return invoke<RuleTrial>("rule_trial", { video, presetId, ruleId })
 }
 
 /** Where downloads go when no folder is chosen: a Tsundoku folder in Downloads. */

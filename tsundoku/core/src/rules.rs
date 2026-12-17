@@ -27,6 +27,7 @@ use crate::sites;
 
 pub mod examples;
 pub mod suggestions;
+pub mod trial;
 
 /// The ID of the catch-all, the rule every install starts with: every download the other rules don't take goes in a
 /// folder for its site. It's always the first rule, so every other rule overrides it, has no conditions, and comes
@@ -2055,6 +2056,15 @@ pub fn file_name(
     subject: &RuleSubject<'_>,
     picked: Option<&str>,
 ) -> Option<String> {
+    numbered_file_name(rules, subject, picked).map(|(_, name)| name)
+}
+
+/// `file_name`, with the number of the rule that names the files (counting from 1), for Rules' Test a Link.
+pub fn numbered_file_name(
+    rules: &[FolderRule],
+    subject: &RuleSubject<'_>,
+    picked: Option<&str>,
+) -> Option<(u32, String)> {
     let video = subject.video;
     let is_post = video.post.is_some();
     let is_one_file = video.files.as_ref().is_some_and(|files| files.count == 1);
@@ -2062,15 +2072,14 @@ pub fn file_name(
         return None;
     }
     let names_files = |rule: &FolderRule| !rule.is_catch_all() && !rule.file_name.trim().is_empty();
-    let rule = picked_rule(rules, picked)
-        .map(|(_, rule)| rule)
-        .filter(|rule| names_files(rule))
+    let (index, rule) = picked_rule(rules, picked)
+        .filter(|(_, rule)| names_files(rule))
         .or_else(|| {
-            rules
-                .iter()
-                .rev()
-                .find(|rule| rule.applies_by_itself() && names_files(rule) && rule.matches(subject))
+            rules.iter().enumerate().rev().find(|(_, rule)| {
+                rule.applies_by_itself() && names_files(rule) && rule.matches(subject)
+            })
         })?;
+    let number = rule_number(index);
     let captured = rule.captured(subject);
     let tag = rule.matched_tag(subject).flatten();
     let filled = post_names::fill_rule_name(
@@ -2082,7 +2091,7 @@ pub fn file_name(
     );
     let mut name = filled.trim().to_owned();
     if !is_post {
-        return Some(post_names::shared_file_name(&name, video));
+        return Some((number, post_names::shared_file_name(&name, video)));
     }
     let lowered = name.to_lowercase();
     let lacks_number = !lowered.contains("{number}") && !lowered.contains("{numberifmany}");
@@ -2097,7 +2106,7 @@ pub fn file_name(
             name.push_str(placeholder);
         }
     }
-    Some(name)
+    Some((number, name))
 }
 
 /// Whether a rule's folder gives each post one of its own: it holds `{id}`, in any case.
@@ -2477,6 +2486,38 @@ impl RuleManager {
         exists: impl Fn(&str) -> bool,
     ) -> Option<RulePreset> {
         start_preset(&self.list(), video, picked, exists)
+    }
+
+    /// What the rules see of `video` and what they make of it, with `preset` and the rule `picked` for it, for Rules'
+    /// Test a Link (`trial::trial`).
+    pub fn trial(
+        &self,
+        video: &VideoInfo,
+        preset: Option<&Preset>,
+        picked: Option<&str>,
+    ) -> trial::RuleTrial {
+        let settings = self.settings.get();
+        let subject = RuleSubject {
+            video,
+            preset,
+            file_types: &settings.file_types,
+            known_size: None,
+        };
+        let folder = destination(
+            &settings.rules.list,
+            &subject,
+            picked,
+            &settings.downloads.resolved_folder(),
+        )
+        .folder;
+        trial::trial(
+            &settings.rules.list,
+            &subject,
+            picked,
+            Path::new(&folder),
+            &settings.downloads.post_file_name,
+            crate::system::long_paths_enabled(),
+        )
     }
 
     /// The history's newest downloads `draft`, a rule being edited, matches, with what it would make of them

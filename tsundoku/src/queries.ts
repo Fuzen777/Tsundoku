@@ -74,6 +74,7 @@ import {
   getRuleSkipClipboard,
   getRuleTakeBrowser,
   getRuleUnpacking,
+  getRuleTrial,
   getSkipRules,
   getToolDownloads,
   getToolsNeedSetup,
@@ -282,6 +283,7 @@ export function useFolderRules() {
  * Pending's folders, and the torrents', which come with them. */
 export function refreshDestinations(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: queryKeys.downloadDestination })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.ruleTrial })
   void queryClient.invalidateQueries({ queryKey: queryKeys.torrents })
 }
 
@@ -463,6 +465,17 @@ export function useRuleUnpacking(
     queryKey: [...queryKeys.ruleUnpacking, video?.site, video?.videoId, presetId, ruleId],
     queryFn: () => (video ? getRuleUnpacking(video, presetId, ruleId) : null),
     enabled: enabled && video !== null,
+  })
+}
+
+/** What the rules see of a read link and what they make of it besides (`getRuleTrial`), for Rules' Test a Link. Kept
+ * while the next answer loads, so the tester doesn't flicker as rules are edited. */
+export function useRuleTrial(video: VideoInfo, presetId: string | null, enabled: boolean, ruleId: string | null) {
+  return useQuery({
+    queryKey: [...queryKeys.ruleTrial, video.site, video.videoId, video.url, presetId, ruleId],
+    queryFn: () => getRuleTrial(video, presetId, ruleId),
+    placeholderData: keepPreviousData,
+    enabled,
   })
 }
 

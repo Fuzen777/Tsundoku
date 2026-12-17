@@ -96,6 +96,9 @@ function sameSkipRule(first: SkipRule, second: SkipRule): boolean {
   return JSON.stringify(first) === JSON.stringify(second)
 }
 
+/** The element holding the rule editor, which Add Rule from Link… scrolls into view. */
+const RULE_EDITOR_ID = "rule-editor"
+
 /** The type a dragged rule carries, so the window's drop of links ignores it (it takes text, links and files). */
 const RULE_DRAG_TYPE = "application/x-tsundoku-rule"
 
@@ -330,15 +333,16 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
     [saveEditedSkip],
   )
 
-  // Scroll a rule or built-in section tested in RuleTester into view once clearing the filter reveals it.
+  // Scroll a rule or built-in section tested in RuleTester into view once clearing the filter reveals it, or the editor
+  // of a rule it opened (Add Rule from Link…) once it shows.
   useEffect(() => {
     const targetId = revealTarget.current
     if (targetId === null) return
     const row = document.getElementById(targetId)
     if (!row) return
     revealTarget.current = null
-    scrollWithin(row, "center", "smooth")
-  }, [isFiltered, rules, skipRules])
+    scrollWithin(row, targetId === RULE_EDITOR_ID ? "start" : "center", "smooth")
+  }, [isFiltered, rules, skipRules, editing?.key])
 
   if (!rules) return <Page title={strings.nav.rules} scrollRef={scrollRef} onScroll={markShown} />
   const activeSkipRules = skipRules ?? DEFAULT_SKIP_RULES
@@ -577,30 +581,31 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
   }
 
   const editor = (current: Editing) => (
-    <RuleEditor
-      key={current.key}
-      draft={current.draft}
-      number={current.index + 1}
-      presets={presets}
-      defaultPresetId={presetsOverview?.defaultId ?? ""}
-      saving={finishing}
-      error={editError}
-      status={ruleSaveStatus({ touched, busy: waiting || autosaving, result: saveResult })}
-      errorTab={saveResult.kind === "refused" ? tabOfRuleError(saveResult.error) : null}
-      canUndo={current.opened === null || !sameRule(current.draft, current.opened)}
-      // The rule's place, and its ID once a new one is saved, are the state's, which a save may have just changed.
-      onChange={(draft) => {
-        // A change back to what was last sent has nothing to wait for.
-        const id = latest.current?.key === current.key ? latest.current.draft.id : draft.id
-        setTouched(true)
-        setWaiting(JSON.stringify({ ...draft, id }) !== autosave.current.sent)
-        setEditing((edited) =>
-          edited && edited.key === current.key ? { ...edited, draft: { ...draft, id: edited.draft.id } } : edited,
-        )
-      }}
-      onUndo={() => void undoEditing()}
-      onClose={() => void closeEditing()}
-    />
+    <div key={current.key} id={RULE_EDITOR_ID} className="scroll-m-4">
+      <RuleEditor
+        draft={current.draft}
+        number={current.index + 1}
+        presets={presets}
+        defaultPresetId={presetsOverview?.defaultId ?? ""}
+        saving={finishing}
+        error={editError}
+        status={ruleSaveStatus({ touched, busy: waiting || autosaving, result: saveResult })}
+        errorTab={saveResult.kind === "refused" ? tabOfRuleError(saveResult.error) : null}
+        canUndo={current.opened === null || !sameRule(current.draft, current.opened)}
+        // The rule's place, and its ID once a new one is saved, are the state's, which a save may have just changed.
+        onChange={(draft) => {
+          // A change back to what was last sent has nothing to wait for.
+          const id = latest.current?.key === current.key ? latest.current.draft.id : draft.id
+          setTouched(true)
+          setWaiting(JSON.stringify({ ...draft, id }) !== autosave.current.sent)
+          setEditing((edited) =>
+            edited && edited.key === current.key ? { ...edited, draft: { ...draft, id: edited.draft.id } } : edited,
+          )
+        }}
+        onUndo={() => void undoEditing()}
+        onClose={() => void closeEditing()}
+      />
+    </div>
   )
 
   // Where the list of the rule being dragged ends: the line shows after its last rule, never before the other list's.
@@ -777,6 +782,15 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
             revealTarget.current = sectionId
             clearFilter()
           }}
+          onAddRule={
+            busy
+              ? undefined
+              : (rule) => {
+                  revealTarget.current = RULE_EDITOR_ID
+                  clearFilter()
+                  startEditing(manualStart, rule, true)
+                }
+          }
         />
         {(rules.length > 0 || isFiltered) && (
           <div className="flex flex-col gap-2">

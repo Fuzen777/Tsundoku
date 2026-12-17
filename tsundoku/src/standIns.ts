@@ -1,4 +1,5 @@
 import type { FanboxSignIn } from "./bindings/FanboxSignIn"
+import type { RuleTrial } from "./bindings/RuleTrial"
 import type { PixivAccount } from "./bindings/PixivAccount"
 import type { PixivWarningStatus } from "./bindings/PixivWarningStatus"
 import type { AddingSettings } from "./bindings/AddingSettings"
@@ -1628,6 +1629,30 @@ export const standIns = {
     if (unpacking) return { unpacking, rule: picked + 1 }
     // As the stand-in rules have it: rule 5 unpacks MEGA's archives in place.
     return video.site === "mega" ? { unpacking: "inPlace", rule: 5 } : null
+  },
+  ruleTrial(video: VideoInfo, presetId: string | null): RuleTrial {
+    const values: RuleTrial["values"] = [
+      { field: "site", values: [video.site, video.siteName] },
+      { field: "uploader", values: video.uploader ? [video.uploader] : [] },
+      { field: "title", values: [video.title] },
+      { field: "link", values: [video.url] },
+      { field: "kind", values: [video.post ? "images" : "videos"] },
+      { field: "source", values: [video.post ? "post" : video.files ? "fileHost" : "media"] },
+      { field: "preset", values: presetId ? [presetId] : [] },
+      { field: "tags", values: (video.tags ?? []).map((tag) => tag.name) },
+    ]
+    return {
+      values: values.filter((field) => field.values.length > 0),
+      size: video.post ? null : 52_428_800,
+      site: video.siteName,
+      matching: video.site === "youtube" ? [2, 4] : [],
+      name: video.files
+        ? null
+        : {
+            fileName: `${video.title} [${video.videoId}].mkv`,
+            from: video.post ? { kind: "postsSetting" } : { kind: "preset" },
+          },
+    }
   },
   rulePreset(video: VideoInfo, ruleId: string | null = null): RulePreset | null {
     if (video.post || video.files) return null

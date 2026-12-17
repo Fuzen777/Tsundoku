@@ -18,6 +18,7 @@ use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::presets::{Preset, PresetError, PresetManager, PresetsOverview};
 use tsundoku_core::rules::examples::RuleExamples;
 use tsundoku_core::rules::suggestions::{self, RuleSuggestions};
+use tsundoku_core::rules::trial::RuleTrial;
 use tsundoku_core::rules::{
     self, Destination, DestinationQuery, FolderRule, RightAwayRule, RuleError, RuleManager,
     RulePreset, RulePresetQuery, RuleSubject, SkipRules, TakeBrowserAction, TakeBrowserRule,
@@ -276,6 +277,20 @@ pub fn rule_take_browser(
         });
     }
     rules::take_browser_rule(&manager.list(), &subject)
+}
+
+/// What the rules see of a read link and what they make of it besides (the rules that match, its file name), with its
+/// preset and the rule picked for it, for Rules' Test a Link.
+#[tauri::command]
+pub fn rule_trial(
+    manager: Rules<'_>,
+    presets: Presets<'_>,
+    video: VideoInfo,
+    preset_id: Option<String>,
+    rule_id: Option<String>,
+) -> RuleTrial {
+    let preset = preset_id.and_then(|id| presets.get(&id));
+    manager.trial(&video, preset.as_ref(), rule_id.as_deref())
 }
 
 /// Whether a rule unpacks a video's archives, and where, and which rule, the one picked for it first, for Rules' Test
