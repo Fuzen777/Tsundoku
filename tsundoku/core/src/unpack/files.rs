@@ -199,7 +199,10 @@ fn safe_part(part: &str) -> String {
 
 /// Puts what an archive was unpacked to (`unpacked`, a folder of its own) beside it in `folder`, as `place` says: in
 /// a folder named `stem` (always, or for `Smart` only when it held several things), else each thing it held as it is.
-/// A name that's taken gets a number ("Album (2)"). Answers where it went (that folder, its one thing, or `folder` for
+/// When `folder` is named `stem` already (a rule's `{title}` folder for "Album.zip"), it is that folder: nothing goes in
+/// another "Album" inside it, and a single folder named `stem` the archive held is emptied into it (Fuzen's Ex Hentai
+/// rule, 0.2.175, which gave "Import\PoppaChan - Shiori.zip\PoppaChan - Shiori"). A name that's taken gets a number
+/// ("Album (2)"). Answers where it went (that folder, its one thing, or `folder` for
 /// several things put there as they are) and every file now there, in a stable order.
 pub(super) fn put_beside(
     unpacked: &Path,
@@ -216,11 +219,33 @@ pub(super) fn put_beside(
         let _ = fs::remove_dir(unpacked);
         return Ok((folder.to_path_buf(), Vec::new()));
     }
-    let in_a_folder = match place {
-        UnpackPlace::Smart => top.len() > 1,
-        UnpackPlace::ArchiveFolder => true,
-        UnpackPlace::InPlace => false,
+    let named = safe_part(stem);
+    let is_named = |path: &Path| {
+        path.file_name()
+            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(&named))
     };
+    let its_own_folder = place != UnpackPlace::InPlace && is_named(folder);
+    // The single folder inside, emptied into `folder` and then removed.
+    let mut inner: Option<PathBuf> = None;
+    if its_own_folder
+        && let [only] = top.as_slice()
+        && only.is_dir()
+        && is_named(only)
+    {
+        let only = only.clone();
+        top = fs::read_dir(&only)
+            .map_err(|error| Failure::write(&only, &error))?
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        inner = Some(only);
+    }
+    let in_a_folder = !its_own_folder
+        && match place {
+            UnpackPlace::Smart => top.len() > 1,
+            UnpackPlace::ArchiveFolder => true,
+            UnpackPlace::InPlace => false,
+        };
     if in_a_folder {
         let target = free_folder_name(&folder.join(safe_part(stem)));
         fs::rename(unpacked, &target).map_err(|error| Failure::write(&target, &error))?;
@@ -244,6 +269,9 @@ pub(super) fn put_beside(
             return Err(Failure::write(&target, &error));
         }
         moved.push((path, target));
+    }
+    if let Some(inner) = inner {
+        let _ = fs::remove_dir(inner);
     }
     let _ = fs::remove_dir(unpacked);
     let files = moved

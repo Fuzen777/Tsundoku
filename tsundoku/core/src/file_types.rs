@@ -217,6 +217,51 @@ pub fn type_of_file<'a>(types: &'a [FileType], path: &str) -> &'a str {
     other(types)
 }
 
+/// A file's name without its extension when a type lists it (`types`) or it's a split archive's part's, along with the
+/// archive's own extension and part number before it: "Album" for "Album.zip", "Album.7z.001" and "Album.part2.rar". A
+/// name whose ending no type knows stays whole, so "Vol. 2.5" keeps its ".5". For a torrent's or a shared file's
+/// title in `{title}`.
+pub fn without_extension<'a>(types: &[FileType], name: &'a str) -> &'a str {
+    let known = |extension: &str| {
+        types.iter().any(|file_type| {
+            file_type
+                .extensions
+                .iter()
+                .any(|listed| listed == extension)
+        })
+    };
+    let Some(extension) = extension_of(name) else {
+        return name;
+    };
+    let split = is_split_part(&extension);
+    if !split && !known(&extension) {
+        return name;
+    }
+    let stem = &name[..name.len() - extension.len() - 1];
+    let stem = if split {
+        // "Album.7z.001": the archive's own extension goes too.
+        match extension_of(stem) {
+            Some(inner) if known(&inner) => &stem[..stem.len() - inner.len() - 1],
+            _ => stem,
+        }
+    } else {
+        stem
+    };
+    // "Album.part2.rar": its part number too.
+    let stem = match stem.rsplit_once('.') {
+        Some((before, part))
+            if !before.is_empty()
+                && part.len() > 4
+                && part[..4].eq_ignore_ascii_case("part")
+                && part[4..].bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            before
+        }
+        _ => stem,
+    };
+    if stem.trim().is_empty() { name } else { stem }
+}
+
 /// A name's extension, in lowercase, from its last dot: `None` for a name without one, or one that starts with it
 /// (".hidden").
 fn extension_of(path: &str) -> Option<String> {
@@ -672,5 +717,29 @@ mod tests {
         let reopened = SettingsStore::open(folder.path().join("settings.json")).unwrap();
         assert_eq!(reopened.get().file_types.0, saved);
         assert_eq!(manager.reset().unwrap(), default_file_types());
+    }
+
+    #[test]
+    fn takes_off_a_known_extension() {
+        let types = default_file_types();
+        assert_eq!(
+            without_extension(&types, "PoppaChan - Shiori.zip"),
+            "PoppaChan - Shiori"
+        );
+        assert_eq!(without_extension(&types, "Album.7z.001"), "Album");
+        assert_eq!(without_extension(&types, "Album.part2.rar"), "Album");
+        assert_eq!(without_extension(&types, "Album.r00"), "Album");
+        assert_eq!(without_extension(&types, "Movie.MKV"), "Movie");
+        assert_eq!(
+            without_extension(&types, "Vol. 2.5"),
+            "Vol. 2.5",
+            "an ending no type knows stays"
+        );
+        assert_eq!(
+            without_extension(&types, "Show.S01.1080p"),
+            "Show.S01.1080p"
+        );
+        assert_eq!(without_extension(&types, ".zip"), ".zip");
+        assert_eq!(without_extension(&types, "No Extension"), "No Extension");
     }
 }

@@ -2,6 +2,13 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.175 · 2026-12-17
+
+### Fixed
+
+- **Archive Names in Folders**: `{title}` of a torrent, a file host's file or a direct link no longer keeps the file's extension, so a rule saving to `Import\{title}` puts "PoppaChan - Shiori.zip" in "Import\PoppaChan - Shiori" rather than "Import\PoppaChan - Shiori.zip". Only extensions **Settings → File Types** knows go (split parts too, such as ".7z.001" and ".part2.rar"), so a title such as "Vol. 2.5" stays whole.
+- **Archive Folder Inside Its Own Folder**: unpacking in **Smart** or **Archive Folder** mode no longer makes a second folder named after the archive inside a folder that already has its name, and an archive holding just one folder of that name is emptied into it.
+
 ## 0.2.174 · 2026-12-17
 
 ### Fixed

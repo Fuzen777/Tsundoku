@@ -2244,6 +2244,15 @@ fn placeholder_value(
         ),
         // Only a download picked from a playlist, channel or account has one.
         "playlist" => (video.playlist.as_deref(), "No Playlist"),
+        // A torrent's, a file host's or a direct link's title is its file's name: without its extension, so a folder
+        // named after "Album.zip" is "Album" (Fuzen's Ex Hentai rule, 0.2.175).
+        "title" if names_a_file(video) => (
+            Some(file_types::without_extension(
+                subject.file_types,
+                &video.title,
+            )),
+            "Untitled",
+        ),
         "title" => (Some(video.title.as_str()), "Untitled"),
         "id" => (Some(video.video_id.as_str()), "Unknown"),
         "kind" => (Some(kind), kind),
@@ -2312,6 +2321,11 @@ fn placeholder_value(
         stand_in,
         fill_in.missing,
     ))
+}
+
+/// Whether a download's title is a file's name: a torrent's, a file host's link's or a direct link's.
+fn names_a_file(video: &VideoInfo) -> bool {
+    video.site == crate::torrents::SITE || video.files.is_some() || video.direct.is_some()
 }
 
 /// How many files a post or a file host's link holds, for `{pages}`: those its download takes. `None` for a video.
@@ -2658,6 +2672,30 @@ mod tests {
                 .collect(),
             ..video()
         }
+    }
+
+    #[test]
+    fn a_files_title_leaves_out_its_extension() {
+        // Fuzen's Ex Hentai rule, `Import\{title}`, made "PoppaChan - Shiori.zip" a folder.
+        let mut shiori = torrent(&[]);
+        shiori.title = "PoppaChan - Shiori.zip".to_owned();
+        let folder = |video: &VideoInfo| {
+            filled_folder("{title}", &subject_of(video, None), Path::new(r"D:\D"))
+        };
+        assert_eq!(folder(&shiori), Path::new(r"D:\D\PoppaChan - Shiori"));
+        shiori.title = "Vol. 2.5".to_owned();
+        assert_eq!(
+            folder(&shiori),
+            Path::new(r"D:\D\Vol. 2.5"),
+            "an ending no file type knows"
+        );
+        let mut clip = video();
+        clip.title = "Making of.mp4".to_owned();
+        assert_eq!(
+            folder(&clip),
+            Path::new(r"D:\D\Making of.mp4"),
+            "a video's title is no file's name"
+        );
     }
 
     #[test]

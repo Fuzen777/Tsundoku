@@ -2246,7 +2246,7 @@ export const strings = {
       uploader: "The uploader's name, such as National Geographic, or Unknown when there's none.",
       account: "The uploader's handle, such as natgeo, or their name on a site without handles.",
       playlist: "The playlist, channel or account you picked it from, or No Playlist.",
-      title: "The download's title, or a shared file or folder's name, cut to 80 characters.",
+      title: "The download's title, or a shared file or folder's name (a file's without its extension), cut to 80 characters.",
       id: "The ID its site gives it, such as jNQXAC9IVRw.",
       kind: "What it holds, by Settings → File Types: Videos, Images, Archives, Mixed and so on.",
       source: "Where it comes from: Video Sites, Posts, File Hosts or Torrents.",
@@ -3032,6 +3032,7 @@ export const strings = {
       unpackPlace: [
         "Smart puts an archive's one file or folder beside it as it is, and several in a folder named after the archive, so there's never a folder in a folder or a pile of loose files.",
         "In Place puts everything beside the archive as it is, with no folder made for it. Folder puts everything in a folder named after the archive, even a single file.",
+        "When the archive is already in a folder with its name, as a rule's {title} gives, Smart and Folder use that folder rather than making another inside it.",
         "A name already taken gets “(2)”, so nothing is replaced. A rule can pick another way, or none, for the downloads it matches, and a followed source for its own, over the rules.",
       ],
       afterUnpacking: [

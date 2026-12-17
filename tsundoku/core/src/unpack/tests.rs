@@ -434,6 +434,54 @@ fn one_file_or_one_folder_is_put_beside_the_archive_as_it_is() {
 }
 
 #[test]
+fn a_folder_named_after_the_archive_gets_no_second_one_inside() {
+    // Fuzen's Ex Hentai rule (`Import\{title}`) gave "Import\PoppaChan - Shiori.zip\PoppaChan - Shiori\01__1.jpg".
+    let root = TempDir::new().unwrap();
+    let folder = root.path().join("PoppaChan - Shiori");
+    fs::create_dir(&folder).unwrap();
+    let zip = folder.join("PoppaChan - Shiori.zip");
+    make_zip(&zip, &[("01__1.jpg", b"1"), ("02__2.jpg", b"2")], None);
+    let unpacked = run(&the_set(&[zip]), &[], &folder).unwrap();
+    assert_eq!(
+        tree(&folder),
+        ["01__1.jpg", "02__2.jpg", "PoppaChan - Shiori.zip"],
+        "several things: straight into the folder already named after it"
+    );
+    assert_eq!(unpacked.placed, folder);
+
+    let folder = root.path().join("Album");
+    fs::create_dir(&folder).unwrap();
+    let zip = folder.join("album.zip");
+    make_zip(
+        &zip,
+        &[
+            ("ALBUM/", b""),
+            ("ALBUM/a.txt", b"a"),
+            ("ALBUM/b.txt", b"b"),
+        ],
+        None,
+    );
+    let unpacked = run(&the_set(&[zip]), &[], &folder).unwrap();
+    assert_eq!(
+        tree(&folder),
+        ["a.txt", "album.zip", "b.txt"],
+        "its one folder of the same name, in any case, is emptied into it"
+    );
+    assert_eq!(unpacked.placed, folder);
+
+    let folder = root.path().join("Other");
+    fs::create_dir(&folder).unwrap();
+    let zip = folder.join("Set.zip");
+    make_zip(&zip, &[("a.txt", b"a"), ("b.txt", b"b")], None);
+    run(&the_set(&[zip]), &[], &folder).unwrap();
+    assert_eq!(
+        tree(&folder),
+        ["Set.zip", "Set/a.txt", "Set/b.txt"],
+        "a folder of another name still gets one"
+    );
+}
+
+#[test]
 fn names_that_leave_the_folder_or_windows_refuses_are_made_safe() {
     let folder = TempDir::new().unwrap();
     let zip = folder.path().join("Odd.zip");
