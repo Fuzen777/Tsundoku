@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.187 · 2026-12-18
+
+### Improved
+
+- **Pixiv Artist Total Works Count (TSUN-099)**: artist profile listings on **Pixiv** now query `/v1/user/detail` with Tsundoku's Pixiv OAuth sign-in (respecting warning gates and degrading silently if signed out or rate-limited) to display the artist's total works count in **Listing Picker** (`Newest 50 of N posts` and `Load All (N)`).
+
 ## 0.2.186 · 2026-12-18
 
 ### Added

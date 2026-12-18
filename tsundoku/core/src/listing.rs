@@ -26,6 +26,7 @@ use crate::cancel::CancelToken;
 use crate::gallery::{self, AccountInfo, GalleryTools};
 use crate::history::PastDownload;
 use crate::metadata::{self, FetchTools, Fetched, PreviewError, VideoInfo};
+use crate::pixiv_account;
 use crate::site_limits;
 use crate::sites;
 
@@ -923,13 +924,27 @@ fn read_account(
         },
     )
     .and_then(|answer| {
-        let (found, limited) = if on_x {
+        let (mut found, limited) = if on_x {
             gallery::parse_posts_before_limit(&answer.json, &listing.link)?
         } else {
             (gallery::parse_posts(&answer.json, &listing.link)?, false)
         };
         if found.posts.is_empty() && limited {
             return Err(listing_paused(&listing.link));
+        }
+        if !cancel.is_cancelled()
+            && on_pixiv(&listing.link)
+            && found
+                .account
+                .as_ref()
+                .and_then(|account| account.post_count)
+                .is_none()
+            && let Some(total) = pixiv_account::artist_total_works(&listing.link)
+        {
+            found
+                .account
+                .get_or_insert_with(Default::default)
+                .post_count = Some(total);
         }
         let mut found = from_found_posts(found, &listing.link, count, limited);
         if let Some(more) = found.more.as_mut() {

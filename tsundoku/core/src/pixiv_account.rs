@@ -13,7 +13,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -24,7 +24,7 @@ use ts_rs::TS;
 
 use crate::metadata::PreviewError;
 use crate::protected::{protect, unprotect};
-use crate::{hosts, sites};
+use crate::{hosts, pixiv_warning, sites};
 
 /// Where Pixiv's login for its phone app starts.
 const LOGIN_URL: &str = "https://app-api.pixiv.net/web/v1/login";
@@ -35,6 +35,10 @@ const CALLBACK_PATH: &str = "/web/v1/users/auth/pixiv/callback";
 const APP_SCHEME: &str = "pixiv";
 /// Where the code becomes the token.
 const TOKEN_URL: &str = "https://oauth.secure.pixiv.net/auth/token";
+/// App-API endpoint reporting a Pixiv artist profile's `total_illusts` / `total_manga`.
+const USER_DETAIL_URL: &str = "https://app-api.pixiv.net/v1/user/detail";
+const DETAIL_TIMEOUT: Duration = Duration::from_secs(10);
+const TOKEN_LEEWAY: Duration = Duration::from_secs(60);
 /// Pixiv's phone app's own client, which its login and gallery-dl's reads go by.
 const CLIENT_ID: &str = "MOBrBDS8blbauoSck0ZfDbtuzpyT";
 const CLIENT_SECRET: &str = "lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj";
@@ -187,11 +191,17 @@ struct Kept {
     token: String,
 }
 
+struct CachedAccessToken {
+    access_token: String,
+    expires_at: Instant,
+}
+
 /// The sign-in while the app runs: the accounts folder (where it's kept, and where gallery-dl's config files are
 /// written for a moment) and, when signed in, the account and its token.
 struct Accounts {
     folder: PathBuf,
     signed_in: RwLock<Option<SignedIn>>,
+    access_token: Mutex<Option<CachedAccessToken>>,
 }
 
 static ACCOUNTS: OnceLock<Accounts> = OnceLock::new();
@@ -203,6 +213,7 @@ pub fn open(folder: &Path) {
     let _ = ACCOUNTS.set(Accounts {
         folder: folder.to_path_buf(),
         signed_in: RwLock::new(signed_in),
+        access_token: Mutex::new(None),
     });
 }
 
@@ -261,6 +272,10 @@ pub fn keep(signed_in: SignedIn) -> Result<PixivAccount, AccountError> {
         .signed_in
         .write()
         .unwrap_or_else(PoisonError::into_inner) = Some(signed_in);
+    *accounts
+        .access_token
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
     Ok(account)
 }
 
@@ -272,6 +287,10 @@ pub fn forget() -> Result<(), AccountError> {
     *accounts
         .signed_in
         .write()
+        .unwrap_or_else(PoisonError::into_inner) = None;
+    *accounts
+        .access_token
+        .lock()
         .unwrap_or_else(PoisonError::into_inner) = None;
     match fs::remove_file(accounts.folder.join(ACCOUNT_FILE)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(AccountError::Storage {
@@ -363,6 +382,210 @@ fn ugoira_postprocessor(ffmpeg: &Path) -> Value {
         "ffmpeg-args": ["-c:v", "libvpx-vp9", "-lossless", "1", "-pix_fmt", "yuv444p", "-row-mt", "1", "-an"],
         "keep-files": false,
     })
+}
+
+/// Which tab of works a Pixiv artist profile link targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PixivWorksTab {
+    Artworks,
+    Illustrations,
+    Manga,
+}
+
+/// Extracts `(user_id, tab)` for Pixiv artist profile URLs (`/users/<id>`, `/users/<id>/artworks`,
+/// `/users/<id>/illustrations`, `/users/<id>/manga`, with optional language prefix), returning `None` for bookmarks,
+/// tags, following feeds, novels, or individual works.
+pub(crate) fn parse_artist_profile(link: &str) -> Option<(String, PixivWorksTab)> {
+    let url = reqwest::Url::parse(link).ok()?;
+    let host = url.host_str()?;
+    if !sites::on_domain(host, "pixiv.net") {
+        return None;
+    }
+    let raw_segments: Vec<&str> = url
+        .path_segments()
+        .map(|segments| segments.filter(|segment| !segment.is_empty()).collect())
+        .unwrap_or_default();
+    let segments = match raw_segments.as_slice() {
+        [language, rest @ ..]
+            if language.len() == 2 && language.chars().all(|c| c.is_ascii_lowercase()) =>
+        {
+            rest
+        }
+        all => all,
+    };
+    let (id, tab) = match segments {
+        ["users", id] | ["users", id, "artworks"] => (id, PixivWorksTab::Artworks),
+        ["users", id, "illustrations"] => (id, PixivWorksTab::Illustrations),
+        ["users", id, "manga"] => (id, PixivWorksTab::Manga),
+        _ => return None,
+    };
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(((*id).to_owned(), tab))
+}
+
+/// Reads the works total for `tab` from Pixiv's `/v1/user/detail` JSON response (`profile.total_illusts` /
+/// `profile.total_manga`).
+pub(crate) fn parse_profile_total(answer: &Value, tab: PixivWorksTab) -> Option<u32> {
+    let profile = answer.get("profile")?;
+    let illusts = profile
+        .get("total_illusts")
+        .and_then(Value::as_u64)
+        .and_then(|count| u32::try_from(count).ok());
+    let manga = profile
+        .get("total_manga")
+        .and_then(Value::as_u64)
+        .and_then(|count| u32::try_from(count).ok());
+    match tab {
+        PixivWorksTab::Artworks => match (illusts, manga) {
+            (Some(a), Some(b)) => Some(a.saturating_add(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        },
+        PixivWorksTab::Illustrations => illusts,
+        PixivWorksTab::Manga => manga,
+    }
+}
+
+enum DetailFetchError {
+    Unauthorized,
+    Other,
+}
+
+fn exchange_refresh_token(token_url: &str, refresh_token: &str) -> Option<(String, Duration)> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(DETAIL_TIMEOUT)
+        .build()
+        .ok()?;
+    let response = client
+        .post(token_url)
+        .header(reqwest::header::USER_AGENT, APP_AGENT)
+        .header(
+            reqwest::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
+        .body(hosts::form(&[
+            ("client_id", CLIENT_ID),
+            ("client_secret", CLIENT_SECRET),
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("include_policy", "true"),
+        ]))
+        .send()
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let answer: Value = response.json().ok()?;
+    let access_token = answer
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|token| !token.is_empty())?
+        .to_owned();
+    let expires_in = answer
+        .get("expires_in")
+        .and_then(Value::as_u64)
+        .unwrap_or(3600)
+        .max(1);
+    Some((access_token, Duration::from_secs(expires_in)))
+}
+
+fn fetch_user_detail_total(
+    detail_url: &str,
+    access_token: &str,
+    user_id: &str,
+    tab: PixivWorksTab,
+) -> Result<Option<u32>, DetailFetchError> {
+    let mut url = reqwest::Url::parse(detail_url).map_err(|_| DetailFetchError::Other)?;
+    url.query_pairs_mut().append_pair("user_id", user_id);
+    let client = reqwest::blocking::Client::builder()
+        .timeout(DETAIL_TIMEOUT)
+        .build()
+        .map_err(|_| DetailFetchError::Other)?;
+    let response = client
+        .get(url)
+        .header(reqwest::header::USER_AGENT, APP_AGENT)
+        .bearer_auth(access_token)
+        .send()
+        .map_err(|_| DetailFetchError::Other)?;
+    let status = response.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        return Err(DetailFetchError::Unauthorized);
+    }
+    if !status.is_success() {
+        return Err(DetailFetchError::Other);
+    }
+    let answer: Value = response.json().map_err(|_| DetailFetchError::Other)?;
+    Ok(parse_profile_total(&answer, tab))
+}
+
+fn artist_total_with_endpoints(
+    link: &str,
+    refresh_token: &str,
+    cache: &Mutex<Option<CachedAccessToken>>,
+    token_url: &str,
+    detail_url: &str,
+) -> Option<u32> {
+    let (user_id, tab) = parse_artist_profile(link)?;
+    if pixiv_warning::holds(link) {
+        return None;
+    }
+    let now = Instant::now();
+    let cached_token = {
+        let guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.as_ref().and_then(|cached| {
+            (now + TOKEN_LEEWAY < cached.expires_at).then(|| cached.access_token.clone())
+        })
+    };
+    let (token, used_cached) = match cached_token {
+        Some(token) => (token, true),
+        None => {
+            let (token, ttl) = exchange_refresh_token(token_url, refresh_token)?;
+            *cache.lock().unwrap_or_else(PoisonError::into_inner) = Some(CachedAccessToken {
+                access_token: token.clone(),
+                expires_at: Instant::now() + ttl,
+            });
+            (token, false)
+        }
+    };
+    pixiv_warning::note_read(link, 0);
+    match fetch_user_detail_total(detail_url, &token, &user_id, tab) {
+        Ok(total) => total,
+        Err(DetailFetchError::Unauthorized) if used_cached => {
+            *cache.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            let (fresh, ttl) = exchange_refresh_token(token_url, refresh_token)?;
+            *cache.lock().unwrap_or_else(PoisonError::into_inner) = Some(CachedAccessToken {
+                access_token: fresh.clone(),
+                expires_at: Instant::now() + ttl,
+            });
+            pixiv_warning::note_read(link, 0);
+            fetch_user_detail_total(detail_url, &fresh, &user_id, tab)
+                .ok()
+                .flatten()
+        }
+        Err(_) => None,
+    }
+}
+
+/// Fetches the total works count for a Pixiv artist profile URL using Tsundoku's Pixiv OAuth token, degrading cleanly
+/// to `None` when signed out, held by a Pixiv warning, rate-limited, or unreachable.
+pub(crate) fn artist_total_works(link: &str) -> Option<u32> {
+    let accounts = ACCOUNTS.get()?;
+    let refresh_token = accounts
+        .signed_in
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()?
+        .token
+        .clone();
+    artist_total_with_endpoints(
+        link,
+        &refresh_token,
+        &accounts.access_token,
+        TOKEN_URL,
+        USER_DETAIL_URL,
+    )
 }
 
 /// A sign-in error on a Pixiv link as the one Pixiv's own sign-in fixes (`PreviewError::PixivSignInNeeded`), saying
@@ -489,5 +712,246 @@ mod tests {
     #[test]
     fn makes_random_bytes() {
         assert_ne!(random_bytes::<32>().unwrap(), random_bytes::<32>().unwrap());
+    }
+
+    #[test]
+    fn parses_pixiv_artist_profiles_and_profile_totals() {
+        assert_eq!(
+            parse_artist_profile("https://www.pixiv.net/users/11"),
+            Some(("11".to_owned(), PixivWorksTab::Artworks))
+        );
+        assert_eq!(
+            parse_artist_profile("https://www.pixiv.net/users/11/artworks"),
+            Some(("11".to_owned(), PixivWorksTab::Artworks))
+        );
+        assert_eq!(
+            parse_artist_profile("https://www.pixiv.net/en/users/11/illustrations"),
+            Some(("11".to_owned(), PixivWorksTab::Illustrations))
+        );
+        assert_eq!(
+            parse_artist_profile("https://pixiv.net/ja/users/11/manga"),
+            Some(("11".to_owned(), PixivWorksTab::Manga))
+        );
+        assert_eq!(
+            parse_artist_profile("https://www.pixiv.net/users/11/bookmarks/artworks"),
+            None
+        );
+        assert_eq!(
+            parse_artist_profile("https://www.pixiv.net/tags/genshin/artworks"),
+            None
+        );
+        assert_eq!(
+            parse_artist_profile("https://www.pixiv.net/bookmark_new_illust.php"),
+            None
+        );
+        assert_eq!(
+            parse_artist_profile("https://www.pixiv.net/users/11/novels"),
+            None
+        );
+        assert_eq!(
+            parse_artist_profile("https://www.pixiv.net/users/abc"),
+            None
+        );
+        assert_eq!(
+            parse_artist_profile("https://www.pixiv.net/en/artworks/66806629"),
+            None
+        );
+
+        let payload = serde_json::json!({
+            "profile": {
+                "total_illusts": 120,
+                "total_manga": 15
+            }
+        });
+        assert_eq!(
+            parse_profile_total(&payload, PixivWorksTab::Artworks),
+            Some(135)
+        );
+        assert_eq!(
+            parse_profile_total(&payload, PixivWorksTab::Illustrations),
+            Some(120)
+        );
+        assert_eq!(
+            parse_profile_total(&payload, PixivWorksTab::Manga),
+            Some(15)
+        );
+        assert_eq!(
+            parse_profile_total(&serde_json::json!({}), PixivWorksTab::Artworks),
+            None
+        );
+    }
+
+    #[test]
+    fn fetches_artist_total_works_from_oauth_detail_and_degrades_gracefully() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        fn spawn_mock(
+            handler: impl Fn(&str, usize) -> (u16, String) + Send + Sync + 'static,
+        ) -> (String, ArcHandle) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let hits = std::sync::Arc::new(AtomicUsize::new(0));
+            let handler = std::sync::Arc::new(handler);
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop_thread = std::sync::Arc::clone(&stop);
+            let hits_thread = std::sync::Arc::clone(&hits);
+            listener.set_nonblocking(true).unwrap();
+            let join = std::thread::spawn(move || {
+                while !stop_thread.load(Ordering::Relaxed) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                            let mut buf = [0u8; 4096];
+                            let n = stream.read(&mut buf).unwrap_or(0);
+                            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                            let count = hits_thread.fetch_add(1, Ordering::Relaxed);
+                            let (status, body) = handler(&req, count);
+                            let reason = match status {
+                                200 => "OK",
+                                401 => "Unauthorized",
+                                429 => "Too Many Requests",
+                                _ => "Error",
+                            };
+                            let reply = format!(
+                                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                body.len(),
+                                body
+                            );
+                            let _ = stream.write_all(reply.as_bytes());
+                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+            (
+                format!("http://{addr}"),
+                ArcHandle {
+                    stop,
+                    hits,
+                    join: Some(join),
+                },
+            )
+        }
+
+        struct ArcHandle {
+            stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+            hits: std::sync::Arc<AtomicUsize>,
+            join: Option<std::thread::JoinHandle<()>>,
+        }
+        impl Drop for ArcHandle {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::Relaxed);
+                if let Some(join) = self.join.take() {
+                    let _ = join.join();
+                }
+            }
+        }
+
+        let (base, server) = spawn_mock(|req, _| {
+            if req.starts_with("POST /auth/token") {
+                (
+                    200,
+                    serde_json::json!({ "access_token": "tok-1", "expires_in": 3600 }).to_string(),
+                )
+            } else if req.starts_with("GET /v1/user/detail?user_id=11")
+                && req.contains("Bearer tok-1")
+            {
+                (
+                    200,
+                    serde_json::json!({ "profile": { "total_illusts": 120, "total_manga": 15 } })
+                        .to_string(),
+                )
+            } else {
+                (404, "{}".to_owned())
+            }
+        });
+
+        let cache = Mutex::new(None);
+        let token_url = format!("{base}/auth/token");
+        let detail_url = format!("{base}/v1/user/detail");
+
+        assert_eq!(
+            artist_total_with_endpoints(
+                "https://www.pixiv.net/users/11/artworks",
+                "ref-1",
+                &cache,
+                &token_url,
+                &detail_url
+            ),
+            Some(135)
+        );
+        // Second call reuses the cached access token (detail hit only, no second /auth/token POST).
+        assert_eq!(
+            artist_total_with_endpoints(
+                "https://www.pixiv.net/en/users/11/illustrations",
+                "ref-1",
+                &cache,
+                &token_url,
+                &detail_url
+            ),
+            Some(120)
+        );
+        assert_eq!(
+            artist_total_with_endpoints(
+                "https://www.pixiv.net/users/11/manga",
+                "ref-1",
+                &cache,
+                &token_url,
+                &detail_url
+            ),
+            Some(15)
+        );
+        assert_eq!(server.hits.load(Ordering::Relaxed), 4);
+
+        // Non-artist links never hit the API.
+        assert_eq!(
+            artist_total_with_endpoints(
+                "https://www.pixiv.net/users/11/bookmarks/artworks",
+                "ref-1",
+                &cache,
+                &token_url,
+                &detail_url
+            ),
+            None
+        );
+        assert_eq!(server.hits.load(Ordering::Relaxed), 4);
+
+        // Rate-limited / failing detail responses return None without blocking listing reads.
+        let (err_base, _err_server) = spawn_mock(|req, _| {
+            if req.starts_with("POST /auth/token") {
+                (
+                    200,
+                    serde_json::json!({ "access_token": "tok-2", "expires_in": 3600 }).to_string(),
+                )
+            } else {
+                (429, "{}".to_owned())
+            }
+        });
+        let fresh_cache = Mutex::new(None);
+        assert_eq!(
+            artist_total_with_endpoints(
+                "https://www.pixiv.net/users/11/artworks",
+                "ref-1",
+                &fresh_cache,
+                &format!("{err_base}/auth/token"),
+                &format!("{err_base}/v1/user/detail")
+            ),
+            None
+        );
+        assert_eq!(
+            artist_total_with_endpoints(
+                "https://www.pixiv.net/users/11/artworks",
+                "ref-1",
+                &fresh_cache,
+                "http://127.0.0.1:1/auth/token",
+                "http://127.0.0.1:1/v1/user/detail"
+            ),
+            None
+        );
     }
 }
