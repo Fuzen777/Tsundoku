@@ -167,6 +167,7 @@ export const queryKeys = {
   ruleExamples: ["rule-examples"],
   queue: ["queue"],
   pending: ["pending"],
+  removedLinksCount: ["removed-links-count"],
   packages: ["packages"],
   torrents: ["torrents"],
   torrentDetails: ["torrent-details"],
@@ -1218,6 +1219,18 @@ export function removePendingLinks(ids: number[]): Promise<number> {
 export async function restoreRemovedPendingLinks(): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("restore_removed_pending_links")
+}
+
+/** Number of remembered removed links stored in `removed_links` (`TSUN-114`). */
+export function getRemovedLinksCount(): Promise<number> {
+  if (!isTauri()) return Promise.resolve(standIns.removedLinksCount())
+  return invoke<number>("removed_links_count")
+}
+
+/** Clears remembered removed links so re-adds no longer land under Removed Before (`TSUN-114`). */
+export function clearRemovedLinks(): Promise<number> {
+  if (!isTauri()) return Promise.resolve(standIns.clearRemovedLinks())
+  return invoke<number>("clear_removed_links")
 }
 
 /** Reads a link that couldn't be read again, after a fix such as signing in. */

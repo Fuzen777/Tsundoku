@@ -11,11 +11,11 @@ export function shownPendingLinks(links: readonly PendingLink[]): PendingLink[] 
 }
 
 /**
- * The count shown on the top-bar Pending tab badge: visible pending links excluding all failed items
- * (Needs an Account, Can't Read, and Nothing to Download), which stay visible inside Pending.
+ * The count shown on the top-bar Pending tab badge: visible pending links excluding failed items
+ * and links remembered as Removed Before (`TSUN-114`), which stay visible inside Pending.
  */
 export function pendingBadgeCount(links: readonly PendingLink[]): number {
-  return shownPendingLinks(links).filter((link) => link.state !== "failed").length
+  return shownPendingLinks(links).filter((link) => link.state !== "failed" && !link.removedBefore).length
 }
 
 /** A link caught from the clipboard, read from a dropped file or sent by a page that isn't read yet. */
@@ -62,13 +62,14 @@ export function opensPickerOnDoubleClick(link: PendingLink): boolean {
   return link.state === "needsPicking"
 }
 
-/** Whether Start All takes the link: not one that couldn't be read, needs a password or picking, is in the queue, or
- * was downloaded before. */
+/** Whether Start All takes the link: not one that couldn't be read, needs a password or picking, is in the queue,
+ * was downloaded before, or was removed before (`TSUN-114`). */
 export function startsWithAll(link: PendingLink): boolean {
   return (
     link.state !== "failed" &&
     link.state !== "needsPassword" &&
     link.state !== "needsPicking" &&
+    !link.removedBefore &&
     !link.preview?.inQueue &&
     !link.preview?.lastDownload &&
     !link.startWhenRead

@@ -120,6 +120,7 @@ export function trackQueue(queryClient: QueryClient): void {
   void onPendingChanged((links) => {
     queryClient.setQueryData(queryKeys.pending, links)
     void queryClient.invalidateQueries({ queryKey: queryKeys.packages })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.removedLinksCount })
     // A link that left Pending takes what its picker had ticked with it.
     forgetPickersBut(links.map((link) => link.id))
   })

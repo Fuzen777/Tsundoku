@@ -1278,7 +1278,9 @@ export const strings = {
       /** Read, with nothing in it to download: a post of text only. */
       nothingToDownload: "Nothing to Download",
       inQueue: "In Downloads",
+      removedBefore: "Removed Before",
     },
+    removedBeforeLabel: "Removed Before",
     /** The heading over the links that don't need attention, while some do and the list isn't grouped. */
     otherLinks: "Other Links",
     /** A group heading's actions, on the links of the group each fits (pendingLinks.ts's `pendingBatches`): the
@@ -3415,6 +3417,17 @@ export const strings = {
     dataFolderHint: "Settings, the history, the tools and each download's log.",
     openDataFolder: "Open Folder",
     dataFolderOpenFailed: "Couldn't open the data folder.",
+    removedLinks: "Removed Links",
+    removedLinksHint: (count: number) =>
+      count === 0
+        ? "No removed links are remembered right now."
+        : `${count.toLocaleString()} previously removed ${count === 1 ? "link" : "links"} remembered so re-adding them stays quiet under Removed Before.`,
+    clearRemovedLinks: "Clear Removed Links",
+    removedLinksCleared: (count: number) =>
+      count === 0
+        ? "No removed links were stored."
+        : `Cleared ${count.toLocaleString()} remembered ${count === 1 ? "link" : "links"}.`,
+    removedLinksClearFailed: "Couldn't clear removed links.",
     debugLog: "Debug Log",
     debugLogHint:
       "Writes what happens to each link and download, with the time, to find why one failed. Passwords are never written.",

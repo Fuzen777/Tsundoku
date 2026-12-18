@@ -57,6 +57,7 @@ import {
   getVideoDownloads,
   getPresetArguments,
   getPendingLinks,
+  getRemovedLinksCount,
   getTorrents,
   getTorrentDetails,
   getPresetsOverview,
@@ -567,6 +568,14 @@ export function usePresetArguments(preset: Preset) {
     queryFn: () => getPresetArguments(preset),
     placeholderData: keepPreviousData,
     retry: false,
+  })
+}
+
+/** Live count of remembered removed links for Settings → Advanced → Data & Maintenance (`TSUN-114`). */
+export function useRemovedLinksCount() {
+  return useQuery({
+    queryKey: queryKeys.removedLinksCount,
+    queryFn: getRemovedLinksCount,
   })
 }
 

@@ -1004,6 +1004,7 @@ mod tests {
                 prefetch_error: None,
                 package_id: None,
                 cookie_container: None,
+                removed_before: false,
             },
             // Unread X link in Pending: Queued.
             PendingLink {
@@ -1030,6 +1031,7 @@ mod tests {
                 prefetch_error: None,
                 package_id: None,
                 cookie_container: None,
+                removed_before: false,
             },
         ];
 

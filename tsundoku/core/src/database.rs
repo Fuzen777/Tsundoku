@@ -454,6 +454,17 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE videos ADD COLUMN site_stem TEXT NOT NULL DEFAULT '';
     CREATE INDEX idx_videos_canonical_site ON videos (canonical_site);
     CREATE INDEX idx_videos_site_stem ON videos (site_stem COLLATE NOCASE, canonical_site);",
+    // 52: durable memory of removed Pending links so re-adds land under 'Removed Before' (TSUN-114).
+    "CREATE TABLE removed_links (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        url TEXT NOT NULL,
+        site TEXT,
+        video_id TEXT,
+        removed_at INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX idx_removed_links_url ON removed_links (url);
+    CREATE INDEX idx_removed_links_site_video ON removed_links (site, video_id)
+        WHERE site IS NOT NULL AND video_id IS NOT NULL;",
 ];
 
 pub struct Database {

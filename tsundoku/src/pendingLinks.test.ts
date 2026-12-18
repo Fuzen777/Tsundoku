@@ -2,10 +2,18 @@ import { describe, expect, it } from "vitest"
 import type { PendingLink } from "./bindings/PendingLink"
 import type { PendingState } from "./bindings/PendingState"
 import type { VideoPreview } from "./bindings/VideoPreview"
-import { opensPickerOnDoubleClick, pendingBadgeCount, pendingBatches, startsWithAll } from "./pendingLinks"
+import { opensPickerOnDoubleClick, pendingBadgeCount, pendingBatches, startsFromTile, startsWithAll } from "./pendingLinks"
 
 function link(id: number, state: PendingState, fields: Partial<PendingLink> = {}): PendingLink {
-  return { id, state, preview: null, startWhenRead: false, link: `https://example.com/${id}`, ...fields } as PendingLink
+  return {
+    id,
+    state,
+    preview: null,
+    startWhenRead: false,
+    removedBefore: false,
+    link: `https://example.com/${id}`,
+    ...fields,
+  } as PendingLink
 }
 
 /** A read link's preview, downloaded before or not. */
@@ -120,7 +128,24 @@ describe("pendingBadgeCount", () => {
       link(11, "failed", { caught: true }),
       link(12, "failed", { error: { kind: "pixivSignInNeeded", refused: false } }),
       link(13, "failed", { error: { kind: "noVideo", detail: "Post has text only" } }),
+      link(14, "ready", { removedBefore: true, preview: read(false) }),
     ]
     expect(pendingBadgeCount(links)).toBe(6)
+  })
+
+  it("excludes Removed Before links from Start All while still allowing explicit individual Start", () => {
+    const removedItem = link(1, "ready", { removedBefore: true, preview: read(false) })
+    const normalItem = link(2, "ready", { preview: read(false) })
+    expect(startsWithAll(removedItem)).toBe(false)
+    expect(startsFromTile(removedItem)).toBe(true)
+    expect(batchesOf([removedItem])).toEqual([
+      { kind: "copyLinks", ids: [1], inline: false },
+      { kind: "remove", ids: [1], inline: true },
+    ])
+    expect(batchesOf([removedItem, normalItem])).toEqual([
+      { kind: "start", ids: [2], inline: true },
+      { kind: "copyLinks", ids: [1, 2], inline: false },
+      { kind: "remove", ids: [1, 2], inline: true },
+    ])
   })
 })

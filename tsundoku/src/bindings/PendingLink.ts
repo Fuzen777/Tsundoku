@@ -93,4 +93,8 @@ packageId: number | null,
 /**
  * Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
  */
-cookieContainer: string | null, };
+cookieContainer: string | null, 
+/**
+ * Previously removed from Pending and re-added via batch, clipboard, feed, or picker (`TSUN-114`).
+ */
+removedBefore: boolean, };

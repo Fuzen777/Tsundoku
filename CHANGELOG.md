@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.196 · 2026-12-18
+
+### Added
+
+- **Remember Removed Pending Links Under 'Removed Before' (TSUN-114)**: persisted links removed from **Pending** (by normalized URL and resolved `site` + `video_id`, automatically clearing entries on **Undo**, explicit **Start**, or clearing a **Download Again**/**Start** row) in SQLite `removed_links` (migration 52), sorting manually/extension/shortcut/Click'n'Load re-additions into a **Removed Before** status category collapsed by default via `foldedHeaders.pending`, excluding them from the **Pending** badge, **Start All**, **Download Right Away**, and group **Start**, while keeping **Watch Clipboard** and dropped link-file re-reads quiet (with single-link manual Paste/Drop/Send promotion clearing the remembered flag so `paste` or batch paste promotes without prompting), plus **Removed Links** count and **Clear Removed Links** under **Settings → Advanced → Data & Maintenance**.
+
 ## 0.2.195 · 2026-12-18
 
 ### Added

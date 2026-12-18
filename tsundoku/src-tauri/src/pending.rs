@@ -151,6 +151,16 @@ pub fn restore_removed_pending_links(pending: Pending<'_>) -> Result<(), Downloa
 }
 
 #[tauri::command]
+pub fn removed_links_count(pending: Pending<'_>) -> Result<u32, DownloadError> {
+    pending.removed_links_count()
+}
+
+#[tauri::command]
+pub fn clear_removed_links(pending: Pending<'_>) -> Result<u32, DownloadError> {
+    pending.clear_removed_links()
+}
+
+#[tauri::command]
 pub fn read_pending_link_again(pending: Pending<'_>, id: i64) -> Result<(), DownloadError> {
     pending.read_again(id)
 }

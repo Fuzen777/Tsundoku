@@ -239,8 +239,8 @@ export function PendingView() {
   // Links that list several items sit in Needs Attention, above the rest however they're grouped, but the one whose
   // picker shows above the view.
   const { openPickerId } = useAppActions()
-  const toPick = links.filter((link) => link.state === "needsPicking" && link.id !== openPickerId)
-  const others = links.filter((link) => link.state !== "needsPicking")
+  const toPick = links.filter((link) => link.state === "needsPicking" && !link.removedBefore && link.id !== openPickerId)
+  const others = links.filter((link) => link.state !== "needsPicking" || link.removedBefore)
   const grouped = group !== "none" || byStatus
   const arranged = arrangeNested(
     others,
@@ -1083,6 +1083,7 @@ function PendingRow({
           />
         )}
         {preview?.inQueue && <StatusMessage tone="neutral" message={strings.pending.inQueue} />}
+        {link.removedBefore && <StatusMessage tone="neutral" message={strings.pending.removedBeforeLabel} />}
         {video && picksFiles && showsFiles && (sharedFiles.length > 0 ? (
           <SavedSharedFiles
             video={video}
@@ -1411,6 +1412,7 @@ const STATUS_ICONS: Partial<Record<PendingStatus | "reading" | "waiting", { icon
   nothingToDownload: { icon: CircleSlash, className: "text-fg-secondary" },
   inQueue: { icon: ListVideo, className: "text-fg-secondary" },
   downloadedBefore: { icon: History, className: "text-warning" },
+  removedBefore: { icon: Trash2, className: "text-fg-muted" },
 }
 
 /** A link as its picture: where it stands in its corner, its row's actions in its right-click menu. */
@@ -1823,9 +1825,12 @@ const PENDING_STATUSES: readonly PendingStatus[] = [
   "failed",
   "nothingToDownload",
   "inQueue",
+  "removedBefore",
 ]
 
 function pendingStatus(link: PendingLink): PendingStatus {
+  if (link.preview?.inQueue) return "inQueue"
+  if (link.removedBefore) return "removedBefore"
   if (link.state === "needsPicking") return "needsAttention"
   if (link.state === "failed") {
     if (needsAccount(link.error)) return "needsAccount"
@@ -1833,7 +1838,6 @@ function pendingStatus(link: PendingLink): PendingStatus {
   }
   if (link.state === "needsPassword") return "needsPassword"
   if (!link.preview) return "notRead"
-  if (link.preview.inQueue) return "inQueue"
   return link.preview.lastDownload ? "downloadedBefore" : "ready"
 }
 

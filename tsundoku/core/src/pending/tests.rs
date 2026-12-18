@@ -3812,3 +3812,132 @@ fn package_assignment_precedence_detach_dissolve_and_start_in_pending() {
         None
     );
 }
+
+#[test]
+fn remembers_removed_links_under_removed_before_and_supports_undo_manual_add_start_and_clear() {
+    let test = Test::new();
+    let url = "https://youtube.com/watch?v=rem01";
+    let url_variant = "https://youtu.be/rem01";
+    let mut rem01_video = video_at(url);
+    rem01_video.video_id = "rem01".to_owned();
+    test.reader.answer(url, Ok(fetched(rem01_video.clone())));
+    test.reader.answer(url_variant, Ok(fetched(rem01_video)));
+
+    let mut rem02_video = video_at("https://youtube.com/watch?v=rem02");
+    rem02_video.video_id = "rem02".to_owned();
+    test.reader.answer(
+        "https://youtube.com/watch?v=rem02",
+        Ok(fetched(rem02_video)),
+    );
+
+    // 1. Add and remove a link, then verify Undo clears its removed_links record cleanly.
+    test.links.add(&[url.to_owned()]).unwrap();
+    wait_until("first link read", || {
+        test.links
+            .list()
+            .iter()
+            .any(|link| link.link == url && link.state == PendingState::Ready)
+    });
+    let first_id = test.links.list()[0].id;
+    test.links.remove(&[first_id]).unwrap();
+    assert!(test.links.removed_links_count().unwrap() >= 1);
+    assert_eq!(test.links.restore_removed().unwrap(), 1);
+    assert_eq!(test.links.removed_links_count().unwrap(), 0);
+    assert!(!test.links.list()[0].removed_before);
+
+    // 2. Remove it permanently (no Undo), enable Download Right Away, and re-add via batch / variant URL.
+    test.links.remove(&[first_id]).unwrap();
+    assert!(test.links.removed_links_count().unwrap() >= 1);
+    test.settings
+        .update(|settings| settings.adding.download_right_away = true)
+        .unwrap();
+
+    test.links
+        .add(&[
+            url_variant.to_owned(),
+            "https://youtube.com/watch?v=rem02".to_owned(),
+        ])
+        .unwrap();
+    wait_until("re-added variant read without auto-starting", || {
+        test.links
+            .list()
+            .iter()
+            .any(|link| link.link == url_variant && link.state == PendingState::Ready)
+    });
+    let variant_entry = test
+        .links
+        .list()
+        .into_iter()
+        .find(|link| link.link == url_variant)
+        .unwrap();
+    assert!(variant_entry.removed_before);
+    assert!(
+        test.queue
+            .items()
+            .iter()
+            .all(|item| item.video.video_id != "rem01")
+    );
+
+    // Start All skips Removed Before links.
+    test.links.remove(&[variant_entry.id]).unwrap();
+    test.settings
+        .update(|settings| settings.adding.download_right_away = false)
+        .unwrap();
+    test.links
+        .add(&[
+            url_variant.to_owned(),
+            "https://youtube.com/watch?v=rem02".to_owned(),
+        ])
+        .unwrap();
+    wait_until("both ready", || {
+        test.links
+            .list()
+            .iter()
+            .filter(|link| link.state == PendingState::Ready)
+            .count()
+            == 2
+    });
+    assert_eq!(test.links.start_all("best-video").unwrap(), 1);
+    wait_until("only rem02 started", || {
+        test.links.list().len() == 1 && !test.queue.items().is_empty()
+    });
+    let remaining = test.links.list().into_iter().next().unwrap();
+    assert_eq!(remaining.link, url_variant);
+    assert!(remaining.removed_before);
+
+    // 3. Single-link manual add promotes the existing Removed Before link back to Ready.
+    test.links.add(&[url_variant.to_owned()]).unwrap();
+    let promoted = test.links.list().into_iter().next().unwrap();
+    assert!(!promoted.removed_before);
+
+    // 4. Remove again, re-add via batch, and explicitly start it -> clears removed_links marker.
+    test.links.remove(&[promoted.id]).unwrap();
+    test.links
+        .add_from_files(&[url_variant.to_owned()])
+        .unwrap();
+    wait_until("batch re-add ready as Removed Before", || {
+        test.links
+            .list()
+            .first()
+            .is_some_and(|link| link.state == PendingState::Ready && link.removed_before)
+    });
+    let restarted_id = test.links.list()[0].id;
+    test.links.start(&[restarted_id], "best-video").unwrap();
+    assert_eq!(test.links.removed_links_count().unwrap(), 0);
+
+    // 5. Clear Removed Links clears stored markers and updates live Pending entries.
+    test.links.add(&[url.to_owned()]).unwrap();
+    wait_until("re-added for clear test", || {
+        test.links
+            .list()
+            .first()
+            .is_some_and(|link| link.state == PendingState::Ready)
+    });
+    let clear_id = test.links.list()[0].id;
+    test.links.remove(&[clear_id]).unwrap();
+    test.links.add_from_files(&[url.to_owned()]).unwrap();
+    assert!(test.links.list()[0].removed_before);
+    assert!(test.links.clear_removed_links().unwrap() >= 1);
+    assert_eq!(test.links.removed_links_count().unwrap(), 0);
+    assert!(!test.links.list()[0].removed_before);
+}

@@ -789,6 +789,8 @@ pub fn run() {
             pending::set_pending_post_files,
             pending::set_pending_shared_files,
             pending::start_pending_links,
+            pending::removed_links_count,
+            pending::clear_removed_links,
             pending::adding_options,
             pending::save_adding_options,
             torrents::torrents,

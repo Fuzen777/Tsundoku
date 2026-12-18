@@ -237,6 +237,9 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   entry("backup", "settings-data", text.backup, ["backup", "back up", "restore", "export", "import", "zip"], {
     elementId: "settings-backup",
   }),
+  entry("removed-links", "settings-data", text.removedLinks, ["removed", "removed before", "pending", "clear", "cleanup"], {
+    elementId: "settings-removed-links",
+  }),
 
   // Info
   entry("about", "settings-about", text.about, ["version", "update", "what's new", "libtorrent", "changelog", "portable"]),

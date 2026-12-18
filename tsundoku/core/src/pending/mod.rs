@@ -146,6 +146,9 @@ pub struct PendingLink {
     /// Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
     #[serde(default)]
     pub cookie_container: Option<String>,
+    /// Previously removed from Pending and re-added via batch, clipboard, feed, or picker (`TSUN-114`).
+    #[serde(default)]
+    pub removed_before: bool,
 }
 
 /// What adding links did.
@@ -296,6 +299,8 @@ struct Entry {
     package_id: Option<i64>,
     /// Optional Firefox/Zen cookie container override (`firefox-default` or `firefox-container-<id>`).
     cookie_container: Option<String>,
+    /// Set by single-link manual submission so resolved `(site, video_id)` also clears `removed_links`.
+    clear_removed_on_read: bool,
 }
 
 /// Where a link came from, which decides how it's read and whether it stays once read (`leaves_once_read`). Kept in
@@ -366,6 +371,11 @@ struct PrefetchJob {
     manual: bool,
 }
 
+struct RemovedEntry {
+    entry: Entry,
+    was_removed_before: bool,
+}
+
 #[derive(Default)]
 struct Contents {
     entries: Vec<Entry>,
@@ -381,7 +391,7 @@ struct Contents {
     /// set) may be read.
     paced_until: HashMap<PacedSite, Instant>,
     /// What the last Remove took, oldest first, for Undo to put back.
-    removed: Vec<Entry>,
+    removed: Vec<RemovedEntry>,
     /// In-memory-only browser request headers for direct duplicate entries, keyed by `Entry.id` (never persisted).
     direct_headers: HashMap<i64, Vec<SentHeader>>,
 }
@@ -496,8 +506,16 @@ impl PendingLinks {
     }
 
     /// Adds links to read, skipping those already here and anything that isn't a link.
+    /// A single link submitted manually promotes any prior `Removed Before` memory back to normal.
     pub fn add(&self, links: &[String]) -> Result<AddedLinks, DownloadError> {
-        self.insert(links, LinkOrigin::Added, StartWhenRead::No)
+        let promote_removed = links.len() == 1;
+        self.insert_with_options(
+            links,
+            LinkOrigin::Added,
+            StartWhenRead::No,
+            None,
+            promote_removed,
+        )
     }
 
     /// Adds the links read from files dropped on the window (`files`), checked as copied links are: those with
@@ -644,6 +662,7 @@ impl PendingLinks {
                         .store_id
                         .as_deref()
                         .and_then(|id| crate::browsers::normalize_container_id(Some(id))),
+                    clear_removed_on_read: false,
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -744,6 +763,7 @@ impl PendingLinks {
                         .store_id
                         .as_deref()
                         .and_then(|id| crate::browsers::normalize_container_id(Some(id))),
+                    clear_removed_on_read: false,
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -830,6 +850,7 @@ impl PendingLinks {
                     direct: None,
                     package_id: None,
                     cookie_container,
+                    clear_removed_on_read: false,
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -1062,10 +1083,22 @@ impl PendingLinks {
         start_when_read: StartWhenRead,
         cookie_container: Option<String>,
     ) -> Result<AddedLinks, DownloadError> {
+        self.insert_with_options(links, origin, start_when_read, cookie_container, false)
+    }
+
+    fn insert_with_options(
+        &self,
+        links: &[String],
+        origin: LinkOrigin,
+        start_when_read: StartWhenRead,
+        cookie_container: Option<String>,
+        promote_removed: bool,
+    ) -> Result<AddedLinks, DownloadError> {
         let mut outcome = AddedLinks {
             added: 0,
             already_pending: 0,
         };
+        let mut promoted_existing = false;
         {
             let mut state = lock(&self.state);
             let mut here: HashSet<(String, Option<String>)> = state
@@ -1084,8 +1117,20 @@ impl PendingLinks {
                     );
                     continue;
                 };
+                if promote_removed {
+                    self.store.forget_removed_url(&link)?;
+                }
                 if !here.insert((link.clone(), cookie_container.clone())) {
                     outcome.already_pending += 1;
+                    if promote_removed
+                        && let Some(existing) = state.entries.iter().find(|entry| {
+                            entry.link == link && entry.cookie_container == cookie_container
+                        })
+                    {
+                        self.store
+                            .forget_removed_entries(std::slice::from_ref(existing))?;
+                        promoted_existing = true;
+                    }
                     debug_log::write(
                         Area::Pending,
                         format_args!("{link} {how}, left out: in Pending already"),
@@ -1110,6 +1155,7 @@ impl PendingLinks {
                     direct: None,
                     package_id: None,
                     cookie_container: cookie_container.clone(),
+                    clear_removed_on_read: promote_removed,
                 });
             }
             self.store.insert_all(&mut new)?;
@@ -1124,6 +1170,8 @@ impl PendingLinks {
         }
         if outcome.added > 0 {
             self.wake.notify_all();
+        }
+        if outcome.added > 0 || promoted_existing {
             self.notify();
         }
         Ok(outcome)
@@ -1149,17 +1197,37 @@ impl PendingLinks {
             for id in ids {
                 self.store.delete(*id)?;
             }
-            let (removed, kept) = std::mem::take(&mut state.entries)
+            let (removed_entries, kept): (Vec<Entry>, Vec<Entry>) =
+                std::mem::take(&mut state.entries)
+                    .into_iter()
+                    .partition(|entry| ids.contains(&entry.id));
+            let removed_with_history: Vec<RemovedEntry> = removed_entries
                 .into_iter()
-                .partition(|entry| ids.contains(&entry.id));
+                .map(|entry| {
+                    let was_removed_before = self
+                        .store
+                        .is_removed(&entry.link, entry.fetched.as_ref().map(|f| &f.video))
+                        .unwrap_or(false);
+                    RemovedEntry {
+                        entry,
+                        was_removed_before,
+                    }
+                })
+                .collect();
+            let to_record: Vec<Entry> = removed_with_history
+                .iter()
+                .map(|item| item.entry.clone())
+                .collect();
+            self.store
+                .record_removed(&to_record, seconds_since_epoch())?;
             let stale_removed: Vec<i64> = state
                 .removed
                 .iter()
-                .filter(|entry| !ids.contains(&entry.id))
-                .map(|entry| entry.id)
+                .filter(|item| !ids.contains(&item.entry.id))
+                .map(|item| item.entry.id)
                 .collect();
             state.entries = kept;
-            state.removed = removed;
+            state.removed = removed_with_history;
             if !stale_removed.is_empty() {
                 for stale in &stale_removed {
                     state.direct_headers.remove(stale);
@@ -1167,10 +1235,10 @@ impl PendingLinks {
                 let _ = self.listings.forget_many(&stale_removed);
             }
             count = state.removed.len();
-            for entry in &state.removed {
+            for item in &state.removed {
                 debug_log::write(
                     Area::Pending,
-                    format_args!("#{} {} removed", entry.id, entry.link),
+                    format_args!("#{} {} removed", item.entry.id, item.entry.link),
                 );
             }
         }
@@ -1190,9 +1258,14 @@ impl PendingLinks {
     pub fn restore_removed(&self) -> Result<usize, DownloadError> {
         let mut restored = 0;
         let mut first_error = None;
+        let mut to_forget = Vec::new();
         {
             let mut state = lock(&self.state);
-            for mut entry in std::mem::take(&mut state.removed) {
+            for removed in std::mem::take(&mut state.removed) {
+                let mut entry = removed.entry;
+                if !removed.was_removed_before {
+                    to_forget.push(entry.clone());
+                }
                 let here_again = state.entries.iter().any(|other| {
                     other.link == entry.link
                         || other
@@ -1255,12 +1328,31 @@ impl PendingLinks {
                 state.entries.insert(index, entry);
                 restored += 1;
             }
+            if !to_forget.is_empty()
+                && let Err(error) = self.store.forget_removed_entries(&to_forget)
+            {
+                first_error.get_or_insert(error);
+            }
         }
         if restored > 0 {
             self.wake.notify_all();
             self.notify();
         }
         first_error.map_or(Ok(restored), Err)
+    }
+
+    /// Number of remembered removed links (`TSUN-114`).
+    pub fn removed_links_count(&self) -> Result<u32, DownloadError> {
+        self.store.removed_links_count()
+    }
+
+    /// Clears all remembered removed links and notifies Pending if anything was cleared (`TSUN-114`).
+    pub fn clear_removed_links(&self) -> Result<u32, DownloadError> {
+        let cleared = self.store.clear_removed_links()?;
+        if cleared > 0 {
+            self.notify();
+        }
+        Ok(cleared)
     }
 
     /// Unlock, for a link that needs a password: it's read again with `password`, before the other links waiting to be
@@ -1744,6 +1836,7 @@ impl PendingLinks {
         {
             let mut state = lock(&self.state);
             let mut started = Vec::new();
+            let mut forget_entries = Vec::new();
             let Contents {
                 entries,
                 direct_headers,
@@ -1759,7 +1852,10 @@ impl PendingLinks {
                             Some(preset_id),
                             headers,
                         ) {
-                            Ok(()) => started.push(entry.id),
+                            Ok(()) => {
+                                started.push(entry.id);
+                                forget_entries.push(entry.clone());
+                            }
                             Err(error) => {
                                 first_error.get_or_insert(error);
                             }
@@ -1772,6 +1868,7 @@ impl PendingLinks {
                         );
                         entry.start_when_read = StartWhenRead::Yes;
                         entry.preset_id.get_or_insert_with(|| preset_id.to_owned());
+                        forget_entries.push(entry.clone());
                         if let Err(error) = self.store.update(entry) {
                             first_error.get_or_insert(error);
                         }
@@ -1780,6 +1877,11 @@ impl PendingLinks {
                     | PendingState::NeedsPassword
                     | PendingState::NeedsPicking => {}
                 }
+            }
+            if !forget_entries.is_empty()
+                && let Err(error) = self.store.forget_removed_entries(&forget_entries)
+            {
+                first_error.get_or_insert(error);
             }
             for id in &started {
                 direct_headers.remove(id);
@@ -2193,19 +2295,28 @@ impl PendingLinks {
                     }
                     let video = fetched.video.clone();
                     let entry = &mut state.entries[index];
+                    if entry.clear_removed_on_read {
+                        let _ = self.store.forget_removed_video(&video);
+                        entry.clear_removed_on_read = false;
+                    }
+                    let removed_before = self
+                        .store
+                        .is_removed(&entry.link, Some(&video))
+                        .unwrap_or(false);
                     entry.state = PendingState::Ready;
                     entry.fetched = Some(self.with_left_out_ticked(fetched));
                     entry.error = None;
                     // The password that opened it goes with it to the queue.
                     entry.password.clone_from(&opened);
-                    let starts = match entry.start_when_read {
-                        StartWhenRead::Yes => true,
-                        StartWhenRead::IfRightAway => self.downloads_right_away(entry, &video),
-                        StartWhenRead::No => {
-                            turn.origin == LinkOrigin::Copied
-                                && self.downloads_right_away(entry, &video)
-                        }
-                    };
+                    let starts = !removed_before
+                        && match entry.start_when_read {
+                            StartWhenRead::Yes => true,
+                            StartWhenRead::IfRightAway => self.downloads_right_away(entry, &video),
+                            StartWhenRead::No => {
+                                turn.origin == LinkOrigin::Copied
+                                    && self.downloads_right_away(entry, &video)
+                            }
+                        };
                     let started = starts && self.start_once_read(entry);
                     entry.start_when_read = StartWhenRead::No;
                     if !started {
@@ -2220,7 +2331,7 @@ impl PendingLinks {
                     } else {
                         let _ = self.store.update(&state.entries[index]);
                     }
-                    if turn.origin == LinkOrigin::Copied {
+                    if turn.origin == LinkOrigin::Copied && !removed_before {
                         announce = Some((video, started));
                     }
                 }
@@ -2538,6 +2649,10 @@ impl PendingLinks {
                 video: fetched.video,
             }
         });
+        let removed_before = self
+            .store
+            .is_removed(&entry.link, preview.as_ref().map(|p| &p.video))
+            .unwrap_or(false);
         let listing = (entry.state == PendingState::NeedsPicking)
             .then(|| listing_kind_of(&entry.link))
             .flatten();
@@ -2569,6 +2684,7 @@ impl PendingLinks {
             prefetch_error,
             package_id: entry.package_id,
             cookie_container,
+            removed_before,
         }
     }
 
@@ -2658,7 +2774,8 @@ pub fn starts_with_all(link: &PendingLink) -> bool {
     !matches!(
         link.state,
         PendingState::Failed | PendingState::NeedsPassword | PendingState::NeedsPicking
-    ) && !checking
+    ) && !link.removed_before
+        && !checking
         && !link.start_when_read
         && link
             .preview

@@ -678,6 +678,7 @@ function pendingStandIn(id: number, link: string, fields: Partial<PendingLink> =
     savedListing: null,
     packageId: null,
     cookieContainer: null,
+    removedBefore: false,
     ...fields,
   }
 }
@@ -695,6 +696,7 @@ let standInLongPathsState: LongPathsStatus = {
   offerDismissed: false,
   fallbackCommand: STAND_IN_LONG_PATHS_COMMAND,
 }
+let standInRemovedLinksCount = 3
 
 export const standIns = {
   /** A newer release, with `?update` in the address. */
@@ -2190,9 +2192,17 @@ export const standIns = {
     pendingStandIn(9, "https://github.com/Fuzen777/Tsundoku", { state: "waiting", caught: true }),
     pendingStandIn(10, "https://www.bbc.com/news/an-article", { state: "waiting", fromFile: true }),
     pendingStandIn(11, "https://vimeo.com/76979871", { state: "reading", fromFile: true }),
+    pendingStandIn(43, "https://www.youtube.com/watch?v=removed01", { removedBefore: true, preview: previewStandIn }),
   ] satisfies PendingLink[],
+  removedLinksCount: (): number => standInRemovedLinksCount,
+  clearRemovedLinks: (): number => {
+    const cleared = standInRemovedLinksCount
+    standInRemovedLinksCount = 0
+    for (const item of standIns.pendingLinks) item.removedBefore = false
+    return cleared
+  },
   listArrangements: {
-    pending: { group: "none", byStatus: false, sort: "added", descending: false },
+    pending: { group: "none", byStatus: true, sort: "added", descending: false },
     queue: { group: "none", byStatus: false, sort: "added", descending: false },
     watched: { show: "sources", group: "site", sort: "mostNew", descending: true },
     history: { group: "none", sort: "downloaded", descending: true },
@@ -2208,7 +2218,7 @@ export const standIns = {
     torrentFiles: { view: "gallery", size: 3, hideDownloaded: false },
   } satisfies PickerLayouts,
   foldedHeaders: {
-    pending: [],
+    pending: ["/removedBefore"],
     queue: [],
     watched: [],
     history: [],

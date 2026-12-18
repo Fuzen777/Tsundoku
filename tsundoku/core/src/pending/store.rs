@@ -8,7 +8,7 @@ use rusqlite::{Connection, params};
 use super::{Entry, LinkOrigin, PendingState, StartWhenRead};
 use crate::database::Database;
 use crate::downloads::DownloadError;
-use crate::metadata::Fetched;
+use crate::metadata::{Fetched, VideoInfo};
 use crate::passwords::Password;
 
 pub(crate) struct PendingStore {
@@ -110,6 +110,7 @@ impl PendingStore {
                 direct: direct.and_then(|json| serde_json::from_str(&json).ok()),
                 package_id,
                 cookie_container,
+                clear_removed_on_read: false,
             });
         }
         // Links added before tracking parameters were dropped (0.2.102) lose them too (keep exact direct URLs intact).
@@ -288,6 +289,145 @@ impl PendingStore {
         }
         transaction.commit().map_err(storage_error)
     }
+
+    /// Remembers removed links in `removed_links` (by normalized link, resolved URL, and `(site, video_id)`) so
+    /// re-adding them later lands under `Removed Before` (`TSUN-114`).
+    pub fn record_removed(&self, entries: &[Entry], removed_at: i64) -> Result<(), DownloadError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut connection = self.database.lock();
+        let transaction = connection.transaction().map_err(storage_error)?;
+        {
+            let mut stmt = transaction
+                .prepare(
+                    "INSERT INTO removed_links (url, site, video_id, removed_at)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(url) DO UPDATE SET
+                         site = COALESCE(excluded.site, removed_links.site),
+                         video_id = COALESCE(excluded.video_id, removed_links.video_id),
+                         removed_at = excluded.removed_at",
+                )
+                .map_err(storage_error)?;
+            for entry in entries {
+                let video = entry.fetched.as_ref().map(|fetched| &fetched.video);
+                let site = video.map(|v| v.site.as_str());
+                let video_id = video.map(|v| v.video_id.as_str());
+                let primary = normalize_removed_url(&entry.link);
+                stmt.execute(params![primary, site, video_id, removed_at])
+                    .map_err(storage_error)?;
+                if let Some(video) = video {
+                    let canonical_url = normalize_removed_url(&video.url);
+                    if !canonical_url.is_empty() && canonical_url != primary {
+                        stmt.execute(params![canonical_url, site, video_id, removed_at])
+                            .map_err(storage_error)?;
+                    }
+                }
+            }
+        }
+        transaction.commit().map_err(storage_error)
+    }
+
+    /// Deletes `removed_links` records matching any normalized URL or `(site, video_id)` of `entries`.
+    pub fn forget_removed_entries(&self, entries: &[Entry]) -> Result<(), DownloadError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut connection = self.database.lock();
+        let transaction = connection.transaction().map_err(storage_error)?;
+        {
+            let mut by_url = transaction
+                .prepare("DELETE FROM removed_links WHERE url = ?1")
+                .map_err(storage_error)?;
+            let mut by_video = transaction
+                .prepare("DELETE FROM removed_links WHERE site = ?1 AND video_id = ?2")
+                .map_err(storage_error)?;
+            for entry in entries {
+                let primary = normalize_removed_url(&entry.link);
+                by_url.execute([&primary]).map_err(storage_error)?;
+                if let Some(fetched) = &entry.fetched {
+                    let video = &fetched.video;
+                    let canonical_url = normalize_removed_url(&video.url);
+                    if !canonical_url.is_empty() && canonical_url != primary {
+                        by_url.execute([&canonical_url]).map_err(storage_error)?;
+                    }
+                    by_video
+                        .execute(params![video.site, video.video_id])
+                        .map_err(storage_error)?;
+                }
+            }
+        }
+        transaction.commit().map_err(storage_error)
+    }
+
+    pub fn forget_removed_url(&self, url: &str) -> Result<(), DownloadError> {
+        let normalized = normalize_removed_url(url);
+        self.database
+            .lock()
+            .execute("DELETE FROM removed_links WHERE url = ?1", [&normalized])
+            .map_err(storage_error)?;
+        Ok(())
+    }
+
+    pub fn forget_removed_video(&self, video: &VideoInfo) -> Result<(), DownloadError> {
+        let normalized = normalize_removed_url(&video.url);
+        self.database
+            .lock()
+            .execute(
+                "DELETE FROM removed_links WHERE url = ?1 OR (site = ?2 AND video_id = ?3)",
+                params![normalized, video.site, video.video_id],
+            )
+            .map_err(storage_error)?;
+        Ok(())
+    }
+
+    pub fn is_removed(&self, url: &str, video: Option<&VideoInfo>) -> Result<bool, DownloadError> {
+        let primary = normalize_removed_url(url);
+        let connection = self.database.lock();
+        let found: i64 = match video {
+            Some(video) => {
+                let canonical = normalize_removed_url(&video.url);
+                connection
+                    .query_row(
+                        "SELECT EXISTS(
+                            SELECT 1 FROM removed_links
+                            WHERE url = ?1 OR url = ?2 OR (site = ?3 AND video_id = ?4)
+                        )",
+                        params![primary, canonical, video.site, video.video_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(storage_error)?
+            }
+            None => connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM removed_links WHERE url = ?1)",
+                    [&primary],
+                    |row| row.get(0),
+                )
+                .map_err(storage_error)?,
+        };
+        Ok(found != 0)
+    }
+
+    pub fn removed_links_count(&self) -> Result<u32, DownloadError> {
+        self.database
+            .lock()
+            .query_row("SELECT COUNT(*) FROM removed_links", [], |row| row.get(0))
+            .map_err(storage_error)
+    }
+
+    pub fn clear_removed_links(&self) -> Result<u32, DownloadError> {
+        let removed = self
+            .database
+            .lock()
+            .execute("DELETE FROM removed_links", [])
+            .map_err(storage_error)?;
+        Ok(u32::try_from(removed).unwrap_or(u32::MAX))
+    }
+}
+
+fn normalize_removed_url(url: &str) -> String {
+    crate::metadata::normalize_link(url).unwrap_or_else(|| url.trim().to_owned())
 }
 
 fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadError> {

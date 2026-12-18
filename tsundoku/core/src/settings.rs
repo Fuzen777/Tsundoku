@@ -615,6 +615,22 @@ impl Settings {
                     .insert(insert_at, small_browser_downloads_rule());
             }
         }
+        if !ran_since(
+            settings.last_run_version.as_deref(),
+            REMOVED_BEFORE_FOLDED_SINCE,
+        ) && settings.last_run_version.is_some()
+            && !settings
+                .folded_headers
+                .pending
+                .iter()
+                .any(|key| key == REMOVED_BEFORE_HEADER_KEY)
+        {
+            settings
+                .folded_headers
+                .pending
+                .push(REMOVED_BEFORE_HEADER_KEY.to_owned());
+            settings.folded_headers = std::mem::take(&mut settings.folded_headers).normalized();
+        }
         Some(settings)
     }
 }
@@ -623,6 +639,8 @@ impl Settings {
 const PIXIV_PACE_SINCE: (u32, u32, u32) = (0, 2, 18);
 /// The version that introduced the disabled starter rule for small browser downloads.
 const BROWSER_STARTER_RULE_SINCE: (u32, u32, u32) = (0, 2, 112);
+/// The version that introduced the `Removed Before` status group collapsed by default in Pending (`TSUN-114`).
+const REMOVED_BEFORE_FOLDED_SINCE: (u32, u32, u32) = (0, 2, 196);
 
 /// Whether the version that ran last (`Settings::last_run_version`) is `version` or a later one.
 fn ran_since(last_run: Option<&str>, version: (u32, u32, u32)) -> bool {
@@ -1823,8 +1841,11 @@ impl Default for PickerLayouts {
     }
 }
 
+/// Default collapsed heading key for the `Removed Before` group in Pending (`TSUN-114`).
+pub const REMOVED_BEFORE_HEADER_KEY: &str = "/removedBefore";
+
 /// Heading keys folded away in each grouped list view (`foldedGroups.ts`), kept across launches.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
 pub struct FoldedHeaders {
@@ -1833,6 +1854,18 @@ pub struct FoldedHeaders {
     pub watched: Vec<String>,
     pub history: Vec<String>,
     pub torrents: Vec<String>,
+}
+
+impl Default for FoldedHeaders {
+    fn default() -> Self {
+        Self {
+            pending: vec![REMOVED_BEFORE_HEADER_KEY.to_owned()],
+            queue: Vec::new(),
+            watched: Vec::new(),
+            history: Vec::new(),
+            torrents: Vec::new(),
+        }
+    }
 }
 
 impl FoldedHeaders {
@@ -3014,5 +3047,33 @@ mod tests {
         assert!(raw.contains("\"dismissedLongPathsOffer\": true"));
         let reopened = store_in(&folder);
         assert!(reopened.dismissed_long_paths_offer());
+    }
+
+    #[test]
+    fn defaults_and_migrates_removed_before_header_as_folded() {
+        assert_eq!(
+            FoldedHeaders::default().pending,
+            vec![REMOVED_BEFORE_HEADER_KEY]
+        );
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{ "lastRunVersion": "0.2.195", "foldedHeaders": { "pending": ["/failed"] } }"#,
+        )
+        .unwrap();
+        let upgraded = store_in(&folder).get();
+        assert_eq!(
+            upgraded.folded_headers.pending,
+            vec!["/failed", REMOVED_BEFORE_HEADER_KEY]
+        );
+
+        // Once upgraded to 0.2.196+, explicitly unfolding Removed Before (empty list) stays empty.
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{ "lastRunVersion": "0.2.196", "foldedHeaders": { "pending": [] } }"#,
+        )
+        .unwrap();
+        let unfolded = store_in(&folder).get();
+        assert!(unfolded.folded_headers.pending.is_empty());
     }
 }
