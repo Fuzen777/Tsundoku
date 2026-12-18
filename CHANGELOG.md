@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.177 · 2026-12-18
+
+### Fixed
+
+- **Concurrent Torrent Unpacking (TSUN-085)**: two archive torrents finishing at once into the same folder no longer share one `.tsundoku-unpacking` temporary folder or race on colliding file names when placing unpacked files, so each torrent keeps and places only its own contents.
+
 ## 0.2.176 · 2026-12-17
 
 ### Added

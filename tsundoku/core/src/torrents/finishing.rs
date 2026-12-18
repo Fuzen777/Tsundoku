@@ -28,6 +28,11 @@ use crate::unpack::{self, Completeness, Request, UnpackError};
 /// Where a torrent's archives are unpacked first, in its folder, before what they hold goes beside them.
 const WORK_FOLDER: &str = ".tsundoku-unpacking";
 
+/// Per-torrent unpacking work directory so concurrent torrents unpacking into the same folder never share one.
+fn work_folder(base: &Path, id: i64) -> PathBuf {
+    base.join(format!("{WORK_FOLDER}-{id}"))
+}
+
 /// `(torrent_relative_path, disk_path, size_bytes)` recorded for History.
 type RecordedFile = (String, PathBuf, u64);
 
@@ -115,7 +120,7 @@ impl Torrents {
             let files: Vec<PathBuf> = picked.iter().map(|(_, path, _)| path.clone()).collect();
             lock(&self.state).unpacking.insert(id);
             self.notify();
-            let work_folder = target.join(WORK_FOLDER);
+            let work_folder = work_folder(&target, id);
             let (unpacked_files, problem, cancelled) =
                 self.unpack_archives(&video, &files, Some(&target), &work_folder, place, cancel);
             {
@@ -193,7 +198,7 @@ impl Torrents {
         let files: Vec<PathBuf> = picked.into_iter().map(|(_, path, _)| path).collect();
         lock(&self.state).unpacking.insert(id);
         self.notify();
-        let work_folder = folder.join(WORK_FOLDER);
+        let work_folder = work_folder(&folder, id);
         let (_, problem, cancelled) =
             self.unpack_archives(&video, &files, None, &work_folder, place, cancel);
         if !cancelled {

@@ -2456,6 +2456,7 @@ fn a_finished_torrents_archives_are_unpacked_beside_them_and_kept() {
         "the archive kept for seeding, whatever Settings says"
     );
     assert!(!pack.join(".tsundoku-unpacking").exists());
+    assert!(!pack.join(format!(".tsundoku-unpacking-{id}")).exists());
     let torrent = test.torrent(id);
     assert!(!torrent.unpacking);
     assert_eq!(torrent.unpack_problem, None);
@@ -6234,6 +6235,136 @@ fn open_file_on_a_cleaned_archive_torrent_whose_unpacked_files_went_leaves_it_to
         "{shown:?}"
     );
     assert!(!listed(&test, id));
+}
+
+#[test]
+fn concurrent_pure_archive_torrents_unpacking_into_same_folder_do_not_mix_contents() {
+    let test = Test::new();
+    let _torrent_folder = test.download_here();
+    let root = test.settings.get().downloads.resolved_folder();
+    let dest = test.folder.path().join("Extracted");
+    test.settings
+        .update(|settings| {
+            settings.rules.list.push(FolderRule {
+                id: "extract-rule".to_owned(),
+                name: "Extract Shared".to_owned(),
+                manual: true,
+                folder: dest.display().to_string(),
+                ..the_folder_rule()
+            });
+        })
+        .unwrap();
+
+    let payload_a = vec![b'A'; 128 * 1024];
+    let payload_b = vec![b'B'; 128 * 1024];
+    let size_a = write_zip_at(
+        &root.join("PackA").join("pack_a.zip"),
+        &[("Pack A inside.txt", &payload_a), ("same.txt", b"from-a")],
+    );
+    let size_b = write_zip_at(
+        &root.join("PackB").join("pack_b.zip"),
+        &[("Pack B inside.txt", &payload_b), ("same.txt", b"from-b")],
+    );
+
+    let id_a = test.ready_with(pure_zip_contents(
+        &hash(70),
+        "Pack A",
+        "PackA/pack_a.zip",
+        size_a,
+    ));
+    let id_b = test.ready_with(pure_zip_contents(
+        &hash(71),
+        "Pack B",
+        "PackB/pack_b.zip",
+        size_b,
+    ));
+    for id in [id_a, id_b] {
+        test.torrents
+            .set_rule(id, Some("extract-rule".to_owned()))
+            .unwrap();
+        test.torrents.start(id).unwrap();
+    }
+
+    test.engine.set(id_a, |status| {
+        status.phase = EnginePhase::Complete;
+        status.done = size_a;
+        status.wanted = size_a;
+    });
+    test.engine.set(id_b, |status| {
+        status.phase = EnginePhase::Complete;
+        status.done = size_b;
+        status.wanted = size_b;
+    });
+    test.torrents.tick(Instant::now());
+
+    test.wait_for_state(id_a, TorrentState::Seeding);
+    test.wait_for_state(id_b, TorrentState::Seeding);
+    test.recorded(id_a);
+    test.recorded(id_b);
+
+    let torrent_a = test.torrent(id_a);
+    let torrent_b = test.torrent(id_b);
+    assert_eq!(torrent_a.unpack_problem, None);
+    assert_eq!(torrent_b.unpack_problem, None);
+
+    // Smart unpacking puts each multi-file archive into its own folder rather than mixing into Pack A/.
+    assert_eq!(
+        std::fs::read(dest.join("pack_a").join("Pack A inside.txt")).unwrap(),
+        payload_a
+    );
+    assert_eq!(
+        std::fs::read(dest.join("pack_b").join("Pack B inside.txt")).unwrap(),
+        payload_b
+    );
+    assert!(!dest.join("pack_a").join("Pack B inside.txt").exists());
+    assert!(!dest.join("pack_b").join("Pack A inside.txt").exists());
+    assert!(!dest.join(".tsundoku-unpacking").exists());
+    assert!(!dest.join(format!(".tsundoku-unpacking-{id_a}")).exists());
+    assert!(!dest.join(format!(".tsundoku-unpacking-{id_b}")).exists());
+
+    // Now finish two concurrent single-file archives that unpack directly into the shared folder under Smart,
+    // including a colliding filename (`same.txt`), to verify serialization of final placement.
+    let solo_c = vec![b'C'; 128 * 1024];
+    let solo_d = vec![b'D'; 128 * 1024];
+    let size_c = write_zip_at(&root.join("solo_c.zip"), &[("same.txt", &solo_c)]);
+    let size_d = write_zip_at(&root.join("solo_d.zip"), &[("same.txt", &solo_d)]);
+    let id_c = test.ready_with(pure_zip_contents(&hash(72), "Solo C", "solo_c.zip", size_c));
+    let id_d = test.ready_with(pure_zip_contents(&hash(73), "Solo D", "solo_d.zip", size_d));
+    for id in [id_c, id_d] {
+        test.torrents
+            .set_rule(id, Some("extract-rule".to_owned()))
+            .unwrap();
+        test.torrents.start(id).unwrap();
+    }
+    test.engine.set(id_c, |status| {
+        status.phase = EnginePhase::Complete;
+        status.done = size_c;
+        status.wanted = size_c;
+    });
+    test.engine.set(id_d, |status| {
+        status.phase = EnginePhase::Complete;
+        status.done = size_d;
+        status.wanted = size_d;
+    });
+    test.torrents.tick(Instant::now());
+
+    test.wait_for_state(id_c, TorrentState::Seeding);
+    test.wait_for_state(id_d, TorrentState::Seeding);
+    test.recorded(id_c);
+    test.recorded(id_d);
+
+    assert_eq!(test.torrent(id_c).unpack_problem, None);
+    assert_eq!(test.torrent(id_d).unpack_problem, None);
+
+    let first = std::fs::read(dest.join("same.txt")).unwrap();
+    let second = std::fs::read(dest.join("same (2).txt")).unwrap();
+    assert!(
+        (first == solo_c && second == solo_d) || (first == solo_d && second == solo_c),
+        "concurrent single-file archives must not overwrite or mix same.txt"
+    );
+    assert!(!dest.join(".tsundoku-unpacking").exists());
+    assert!(!dest.join(format!(".tsundoku-unpacking-{id_c}")).exists());
+    assert!(!dest.join(format!(".tsundoku-unpacking-{id_d}")).exists());
 }
 
 /// Every file under a folder.

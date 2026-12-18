@@ -2,15 +2,32 @@
 //! counted for progress and checked for a stop, its date kept; then putting it beside the archive, and the archive
 //! away.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use super::Failure;
 use crate::cancel::CancelToken;
 use crate::rules::without_refused_characters;
 use crate::settings::UnpackPlace;
+use crate::sync::lock;
+
+/// Per-destination locks serializing final placement (`free_name`/`free_folder_name` + rename) while decompression
+/// runs concurrently in per-torrent work folders.
+static PLACE_LOCKS: Mutex<Option<HashMap<String, Arc<Mutex<()>>>>> = Mutex::new(None);
+
+fn destination_lock(folder: &Path) -> Arc<Mutex<()>> {
+    let key = fs::canonicalize(folder)
+        .unwrap_or_else(|_| folder.to_path_buf())
+        .to_string_lossy()
+        .to_lowercase();
+    let mut map = lock(&PLACE_LOCKS);
+    let table = map.get_or_insert_with(HashMap::new);
+    Arc::clone(table.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
+}
 
 /// How much is read at a time.
 const BUFFER_SIZE: usize = 256 * 1024;
@@ -210,6 +227,8 @@ pub(super) fn put_beside(
     stem: &str,
     place: UnpackPlace,
 ) -> Result<(PathBuf, Vec<PathBuf>), Failure> {
+    let placement_lock = destination_lock(folder);
+    let _placement_guard = lock(&placement_lock);
     let mut top: Vec<PathBuf> = fs::read_dir(unpacked)
         .map_err(|error| Failure::write(unpacked, &error))?
         .flatten()
