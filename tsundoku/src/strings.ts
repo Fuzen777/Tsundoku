@@ -1276,6 +1276,37 @@ export const strings = {
       clearSelection: "Clear Selection",
       menu: (count: number) => `Actions for ${counted(count, "Link", "Links")}`,
     },
+    skipRule: {
+      menuLabel: "Add to Skip Rule…",
+      title: "Add to Skip Rule",
+      targetsLabel: "Add To",
+      skipClipboard: "Skip from Clipboard",
+      leaveBrowser: "Leave to Browser",
+      noTargetSelected: "Choose at least one skip rule.",
+      patternLabel: "Match Link",
+      operatorLabel: "Match Operator",
+      valueLabel: "Link Pattern",
+      valuePlaceholder: "Part of the link or pattern",
+      emptyValue: "Enter a link part or pattern.",
+      invalidRegex: "That regular expression isn't valid.",
+      chips: {
+        host: "Host",
+        rootDomain: "Root Domain",
+        hostPath: "Host + Path",
+        exact: "Exact Link",
+      },
+      previewMatchesThis: (otherCount: number) =>
+        otherCount > 0
+          ? `Matches this link and ${otherCount} ${otherCount === 1 ? "other link" : "other links"} in Pending.`
+          : "Matches this link.",
+      previewDoesNotMatchThis: (otherCount: number) =>
+        otherCount > 0
+          ? `Doesn't match this link (matches ${otherCount} ${otherCount === 1 ? "other link" : "other links"} in Pending).`
+          : "Doesn't match this link.",
+      removeThis: "Remove from Pending",
+      removeMatching: (count: number) => `Remove All ${count} Matching Links from Pending`,
+      save: "Add to Skip Rule",
+    },
   },
   /** The preview card's list of a channel's, playlist's or account's items. */
   picker: {

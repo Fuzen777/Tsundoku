@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.189 · 2026-12-18
+
+### Added
+
+- **Add to Skip Rule… from Pending Context Menu (TSUN-069)**: right-clicking any card in **Pending** (across List, Details Dock, Masonry, and Gallery, including failed and `Needs Attention` items) now opens an **Add to Skip Rule** modal with smart defaults (**Skip from Clipboard** for web/clipboard links, **Leave to Browser** for direct browser downloads), 1-click **Host** / **Root Domain** / **Host + Path** / **Exact Link** chips, editable pattern and `Contains` / `Is` / `Matches` operator with live match count, deduplicated merging into existing trailing OR `Link` conditions, and optional **Remove All N Matching Links from Pending** with **Undo**.
+
 ## 0.2.188 · 2026-12-18
 
 ### Fixed

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
+  Ban,
   CircleAlert,
   CircleSlash,
   Clock,
@@ -103,6 +104,7 @@ import { PickerViewControls } from "../components/PickerViewControls"
 import { PasswordForm } from "../components/PasswordForm"
 import { PresetRuleLink } from "../components/PresetRuleLink"
 import { RenameDialog } from "../components/RenameDialog"
+import { AddToSkipRuleDialog } from "../components/AddToSkipRuleDialog"
 import { StatusMessage } from "../components/StatusMessage"
 import { classes } from "../components/styles"
 import { Thumbnail } from "../components/Thumbnail"
@@ -200,6 +202,7 @@ export function PendingView() {
   const [selection, setSelection] = useState<ReadonlySet<number>>(new Set())
   const [creatingPackage, setCreatingPackage] = useState<{ ids: number[]; initialBaseFolder: string } | null>(null)
   const [editingPackage, setEditingPackage] = useState<Package | null>(null)
+  const [skipRuleLink, setSkipRuleLink] = useState<PendingLink | null>(null)
   const [busy, setBusy] = useState(false)
   const removeLinks = useRemoveLinks()
   const copy = useCopy()
@@ -540,6 +543,7 @@ export function PendingView() {
       onStart={() => void start([link])}
       onRename={() => setRenaming(link)}
       onNewPackage={() => openNewPackageDialog([link])}
+      onAddToSkipRule={() => setSkipRuleLink(link)}
       busy={busy}
       filesOpen={shownFor ? undefined : openFiles.has(link.id)}
       onToggleFiles={shownFor ? undefined : () => toggleFiles(link.id)}
@@ -557,6 +561,7 @@ export function PendingView() {
       packages={packagesOverview}
       onRename={setRenaming}
       onNewPackage={(link) => openNewPackageDialog([link])}
+      onAddToSkipRule={setSkipRuleLink}
       tileOf={(link) => ({
         byStatus,
         selected: selection.has(link.id),
@@ -793,6 +798,15 @@ export function PendingView() {
           onClose={() => setEditingPackage(null)}
         />
       )}
+      {skipRuleLink && (
+        <AddToSkipRuleDialog
+          key={skipRuleLink.id}
+          link={skipRuleLink}
+          allPendingLinks={links}
+          onRemoveLinks={removeLinks}
+          onClose={() => setSkipRuleLink(null)}
+        />
+      )}
     </Page>
   )
 }
@@ -818,6 +832,7 @@ interface PendingRowProps {
   onStart: () => void
   onRename: () => void
   onNewPackage: () => void
+  onAddToSkipRule: () => void
   busy: boolean
   filesOpen?: boolean
   onToggleFiles?: () => void
@@ -847,6 +862,7 @@ function PendingRow({
   onStart,
   onRename,
   onNewPackage,
+  onAddToSkipRule,
   busy,
   filesOpen,
   onToggleFiles,
@@ -948,6 +964,7 @@ function PendingRow({
     ...singlePendingDestinationMenu(link, rules, ruleLabel, packages, onNewPackage, busy, act),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },
+    { label: strings.pending.skipRule.menuLabel, icon: Ban, onSelect: onAddToSkipRule },
     { label: strings.pending.remove, icon: Trash2, danger: true, onSelect: () => act(() => removeLinks([link.id])) },
   ]
 
@@ -1337,12 +1354,13 @@ interface PendingTilesProps {
   packages: PackagesOverview | undefined
   onRename: (link: PendingLink) => void
   onNewPackage: (link: PendingLink) => void
+  onAddToSkipRule: (link: PendingLink) => void
   tileOf: (link: PendingLink) => PendingTileFacts
 }
 
 /** Links as pictures (`ItemTiles`), each showing its row in the details panel when clicked. Gallery cuts them to
  * squares when they're all posts, else to 16:9. */
-function PendingTiles({ links, view, size, rows, packages, onRename, onNewPackage, tileOf }: PendingTilesProps) {
+function PendingTiles({ links, view, size, rows, packages, onRename, onNewPackage, onAddToSkipRule, tileOf }: PendingTilesProps) {
   const [error, setError] = useState<ErrorDescription | null>(null)
   const galleryRatio = links.every((link) => link.preview?.video.post) ? 1 : 16 / 9
   return (
@@ -1373,6 +1391,7 @@ function PendingTiles({ links, view, size, rows, packages, onRename, onNewPackag
             onHide={rows.hide}
             onRename={() => onRename(link)}
             onNewPackage={() => onNewPackage(link)}
+            onAddToSkipRule={() => onAddToSkipRule(link)}
             onError={setError}
           />
         )}
@@ -1404,6 +1423,7 @@ function PendingTile({
   onHide,
   onRename,
   onNewPackage,
+  onAddToSkipRule,
   onError,
 }: {
   link: PendingLink
@@ -1414,6 +1434,7 @@ function PendingTile({
   onHide: () => void
   onRename: () => void
   onNewPackage: () => void
+  onAddToSkipRule: () => void
   onError: (error: ErrorDescription | null) => void
 }) {
   const removeLinks = useRemoveLinks()
@@ -1521,6 +1542,7 @@ function PendingTile({
     ...singlePendingDestinationMenu(link, rules, ruleLabel, packages, onNewPackage, facts.busy, act),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },
+    { label: strings.pending.skipRule.menuLabel, icon: Ban, onSelect: onAddToSkipRule },
     place.shown
       ? { label: strings.tiles.hideDetails, icon: PanelBottomClose, onSelect: onHide }
       : { label: strings.tiles.showDetails, icon: PanelBottomOpen, onSelect: () => onShow(null) },
