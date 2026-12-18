@@ -66,6 +66,7 @@ import {
   LOAD_NEW_COUNT,
   mediaCount,
   nounOf,
+  openListingLink,
   pickerItems,
   picksFor,
   resolvePickerPreset,
@@ -621,6 +622,11 @@ export function ListingPicker({
             onChange={(next) => void changeContainer(next)}
           />
         )}
+        <IconButton
+          label={strings.openLink}
+          icon={ExternalLink}
+          onClick={() => void openListingLink(shownListing.url, openWebPage)}
+        />
         {pendingId !== null && (
           <IconButton
             label={refreshing ? strings.picker.refreshing : strings.picker.refresh}
@@ -1301,9 +1307,14 @@ export function ListedRow({
           )
         )}
       </label>
-      {gallery && openGallery && (
-        <ImagesBadge variant="row" count={gallery.count} onClick={openGallery} className="mr-2" />
-      )}
+      <div className="mr-1 flex shrink-0 items-center gap-1">
+        {gallery && openGallery && <ImagesBadge variant="row" count={gallery.count} onClick={openGallery} />}
+        <IconButton
+          label={strings.openLink}
+          icon={ExternalLink}
+          onClick={() => void openListingLink(video.url, openWebPage)}
+        />
+      </div>
       {menu.at && (
         <ContextMenu
           label={strings.tiles.menu(video.title)}

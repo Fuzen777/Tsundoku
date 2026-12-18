@@ -488,3 +488,12 @@ export function sourceOf(listing: Listing, cookieContainer: string | null = null
     cookieContainer,
   }
 }
+
+/** Opens a listing or item URL via `open`, swallowing opener errors cleanly. */
+export async function openListingLink(url: string, open: (url: string) => Promise<unknown>): Promise<void> {
+  try {
+    await open(url)
+  } catch {
+    // Opening a link in the external browser is best-effort; ignore launcher rejections.
+  }
+}

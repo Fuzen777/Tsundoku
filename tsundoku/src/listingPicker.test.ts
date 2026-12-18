@@ -13,6 +13,7 @@ import {
   listedDetails,
   mediaCount,
   ofType,
+  openListingLink,
   pickerItems,
   picksFor,
   resolvePickerPreset,
@@ -562,5 +563,21 @@ describe("resolvePickerPreset & keep-picking queued updates", () => {
     expect(kept.selection.has(itemKey(item("a")))).toBe(false)
     expect(kept.selection.has(itemKey(item("c")))).toBe(true)
     expect(kept.undo).toEqual(updated.undo)
+  })
+})
+
+describe("openListingLink", () => {
+  it("forwards the URL to the opener and swallows rejected promises cleanly", async () => {
+    const opened: string[] = []
+    await openListingLink("https://www.youtube.com/@NASA/videos", async (url) => {
+      opened.push(url)
+    })
+    expect(opened).toEqual(["https://www.youtube.com/@NASA/videos"])
+
+    await expect(
+      openListingLink("https://example.com/item", async () => {
+        throw new Error("no launcher")
+      }),
+    ).resolves.toBeUndefined()
   })
 })

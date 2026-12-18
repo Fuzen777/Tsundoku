@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.182 · 2026-12-18
+
+### Added
+
+- **Open Link Button in Listing Picker (TSUN-105)**: added a direct **Open Link** icon button to the `ListingPicker` header (opening the listing's own page) and to each picker List-view item row alongside its right-click menu.
+
 ## 0.2.181 · 2026-12-18
 
 ### Improved
