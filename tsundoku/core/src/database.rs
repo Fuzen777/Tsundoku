@@ -448,6 +448,12 @@ const MIGRATIONS: &[&str] = &[
             LIMIT 1)))
         WHERE kind = 'torrent' AND EXISTS (SELECT 1 FROM torrents t JOIN videos v ON v.id = downloads.video
             WHERE t.trackers IS NOT NULL AND (t.history_id = downloads.id OR v.video_id IN (t.v1_hash, t.v2_hash)));",
+    // 51: canonical site key and display stem on `videos` for sanitized History site grouping, sorting, and filtering
+    // (TSUN-091), leaving raw `videos.site` and `videos.video_id` untouched.
+    "ALTER TABLE videos ADD COLUMN canonical_site TEXT NOT NULL DEFAULT '';
+    ALTER TABLE videos ADD COLUMN site_stem TEXT NOT NULL DEFAULT '';
+    CREATE INDEX idx_videos_canonical_site ON videos (canonical_site);
+    CREATE INDEX idx_videos_site_stem ON videos (site_stem COLLATE NOCASE, canonical_site);",
 ];
 
 pub struct Database {

@@ -350,6 +350,15 @@ pub enum HistoryGroup {
 const DOWNLOAD_FOLDER: &str =
     r"rtrim(rtrim(d.file_path, replace(replace(d.file_path, '\', ''), '/', '')), '\/')";
 
+/// SQL expression returning the History display label for `v`: the bare stem (`"pixiv"`, `"youtube"`, `"x"`,
+/// `"bbc"`) unless another distinct `canonical_site` in `videos` shares the same stem, in which case the full
+/// canonical domain (`"foo.com"`, `"foo.org"`) avoids ambiguity (`TSUN-091`).
+const CANONICAL_SITE_LABEL: &str = "CASE WHEN (SELECT COUNT(DISTINCT s.canonical_site) FROM videos s WHERE s.site_stem = v.site_stem COLLATE NOCASE) > 1 \
+     THEN v.canonical_site ELSE v.site_stem END";
+
+const CANONICAL_SITE_SORT: &str = "(CASE WHEN (SELECT COUNT(DISTINCT s.canonical_site) FROM videos s WHERE s.site_stem = v.site_stem COLLATE NOCASE) > 1 \
+     THEN v.canonical_site ELSE v.site_stem END) COLLATE NOCASE";
+
 impl HistoryGroup {
     /// What tells a row's (`v`, `d`) group apart, NULL for none, and what the group is called, or None ungrouped.
     fn key_and_label(self) -> Option<(String, String)> {
@@ -357,10 +366,9 @@ impl HistoryGroup {
         let month = "strftime('%Y-%m', d.downloaded_at, 'unixepoch', 'localtime')";
         Some(match self {
             Self::None => return None,
-            // A site's name as the filter lists it, whichever of its videos the query takes.
             Self::Site => (
-                "v.site".to_owned(),
-                "(SELECT MIN(s.site_name) FROM videos s WHERE s.site = v.site)".to_owned(),
+                "v.canonical_site".to_owned(),
+                CANONICAL_SITE_LABEL.to_owned(),
             ),
             Self::Destination => (format!("lower({folder})"), folder.to_owned()),
             Self::Uploader => (
@@ -371,13 +379,13 @@ impl HistoryGroup {
         })
     }
 
-    /// The groups' order, as ORDER BY terms over a group's key and label (expressions or columns): sites by name,
-    /// folders by path, uploaders by name with the videos without one last, months newest first, unless the videos
-    /// are sorted by when they were downloaded, oldest first.
+    /// The groups' order, as ORDER BY terms over a group's key and label (expressions or columns): sites by display name
+    /// (falling back to canonical key), folders by path, uploaders by name with the videos without one last, months
+    /// newest first, unless the videos are sorted by when they were downloaded, oldest first.
     fn order(self, key: &str, label: &str, query: &HistoryQuery) -> Option<String> {
         Some(match self {
             Self::None => return None,
-            Self::Site => format!("{label} COLLATE NOCASE, {key}"),
+            Self::Site => format!("({label}) COLLATE NOCASE, {key}"),
             Self::Destination => key.to_owned(),
             Self::Uploader => format!("{key} IS NULL, {key}"),
             Self::Month => {
@@ -433,7 +441,7 @@ impl HistorySort {
         match self {
             Self::Title => "v.title COLLATE NOCASE",
             Self::Uploader => "v.uploader COLLATE NOCASE",
-            Self::Site => "v.site_name COLLATE NOCASE",
+            Self::Site => CANONICAL_SITE_SORT,
             Self::Duration => "v.duration_seconds",
             Self::Downloaded => "d.downloaded_at",
             Self::Size => "d.file_size",
@@ -475,12 +483,13 @@ impl History {
             thumbnails_folder: None,
         };
         {
-            let connection = history.database.lock();
+            let mut connection = history.database.lock();
             // The downloads last found without their file, for Only Missing Files: a temporary table, kept only
             // while the app runs, since a file can come back at any time.
             connection.execute_batch(
                 "CREATE TEMP TABLE IF NOT EXISTS missing_files (download INTEGER PRIMARY KEY)",
             )?;
+            backfill_canonical_sites(&mut connection)?;
             history.write_archive(&connection)?;
         }
         Ok(history)
@@ -500,14 +509,16 @@ impl History {
         download: &NewDownload,
         password: Option<&Password>,
     ) -> Result<i64, HistoryError> {
+        let canonical = crate::sites::canonical_site(&video.site, &video.site_name, &video.url);
         let mut connection = self.database.lock();
         let transaction = connection.transaction()?;
         let video_row: i64 = transaction.query_row(
-            "INSERT INTO videos (site, site_name, video_id, url, title, uploader, duration_seconds, upload_date,
-                thumbnail_url, best_height, first_downloaded_at, post_images, post_videos, file_count, file_bytes,
-                password)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
-            ON CONFLICT (site, video_id) DO UPDATE SET site_name = excluded.site_name, url = excluded.url,
+            "INSERT INTO videos (site, site_name, canonical_site, site_stem, video_id, url, title, uploader,
+                duration_seconds, upload_date, thumbnail_url, best_height, first_downloaded_at, post_images,
+                post_videos, file_count, file_bytes, password)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+            ON CONFLICT (site, video_id) DO UPDATE SET site_name = excluded.site_name,
+                canonical_site = excluded.canonical_site, site_stem = excluded.site_stem, url = excluded.url,
                 title = excluded.title, uploader = excluded.uploader, duration_seconds = excluded.duration_seconds,
                 upload_date = excluded.upload_date, thumbnail_url = excluded.thumbnail_url,
                 best_height = excluded.best_height, post_images = excluded.post_images,
@@ -517,6 +528,8 @@ impl History {
             params![
                 video.site,
                 video.site_name,
+                canonical.key,
+                canonical.stem,
                 video.video_id,
                 video.url,
                 video.title,
@@ -1034,10 +1047,15 @@ impl History {
             .group
             .order("group_key", "group_label", query)
             .unwrap_or_default();
+        let label_expr = if query.group == HistoryGroup::Site {
+            label
+        } else {
+            format!("MIN({label})")
+        };
         let (filter, values) = filter_of(query);
         let connection = self.database.lock();
         let mut statement = connection.prepare(&format!(
-            "SELECT {key} AS group_key, MIN({label}) AS group_label, COUNT(*)
+            "SELECT {key} AS group_key, {label_expr} AS group_label, COUNT(*)
             {VIDEOS_WITH_LATEST_DOWNLOAD} {filter}
             GROUP BY group_key ORDER BY {order}"
         ))?;
@@ -1141,9 +1159,11 @@ impl History {
     /// The sites and presets in the history, for the history view's filters.
     pub fn filters(&self) -> Result<HistoryFilters, HistoryError> {
         let connection = self.database.lock();
-        let mut sites = connection.prepare(
-            "SELECT site, MIN(site_name) FROM videos GROUP BY site ORDER BY MIN(site_name) COLLATE NOCASE",
-        )?;
+        let mut sites = connection.prepare(&format!(
+            "SELECT v.canonical_site, {CANONICAL_SITE_LABEL} AS label
+            FROM (SELECT DISTINCT canonical_site, site_stem FROM videos) v
+            ORDER BY label COLLATE NOCASE, v.canonical_site"
+        ))?;
         let sites = sites
             .query_map([], |row| {
                 Ok(HistorySite {
@@ -2048,6 +2068,34 @@ fn map_disk_rename_error(error: crate::rename::DiskRenameError) -> HistoryError 
     }
 }
 
+/// Populates `canonical_site` and `site_stem` for any pre-migration or backup-restored `videos` rows.
+fn backfill_canonical_sites(connection: &mut rusqlite::Connection) -> Result<(), HistoryError> {
+    let rows: Vec<(i64, String, String, String)> = {
+        let mut statement = connection.prepare(
+            "SELECT id, site, site_name, url FROM videos WHERE canonical_site = '' OR site_stem = ''",
+        )?;
+        statement
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .collect::<Result<_, _>>()?
+    };
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let transaction = connection.transaction()?;
+    {
+        let mut update = transaction
+            .prepare("UPDATE videos SET canonical_site = ?1, site_stem = ?2 WHERE id = ?3")?;
+        for (id, site, site_name, url) in rows {
+            let canonical = crate::sites::canonical_site(&site, &site_name, &url);
+            update.execute(params![canonical.key, canonical.stem, id])?;
+        }
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
 /// Matched History records returned by [`History::match_urls`].
 #[derive(Debug, Default)]
 pub struct HistoryUrlMatches {
@@ -2114,13 +2162,14 @@ fn filter_of(query: &HistoryQuery) -> (String, Vec<Value>) {
              OR v.url LIKE ?{index} ESCAPE '\\' \
              OR v.site LIKE ?{index} ESCAPE '\\' \
              OR v.site_name LIKE ?{index} ESCAPE '\\' \
+             OR v.canonical_site LIKE ?{index} ESCAPE '\\' \
              OR d.file_path LIKE ?{index} ESCAPE '\\' \
              OR EXISTS (SELECT 1 FROM download_files f JOIN downloads df ON df.id = f.download WHERE df.video = v.id AND f.file_path LIKE ?{index} ESCAPE '\\'))"
         ));
     }
     if let Some(site) = &query.site {
-        values.push(Value::Text(site.clone()));
-        conditions.push(format!("v.site = ?{}", values.len()));
+        values.push(Value::Text(crate::sites::canonical_site_key(site)));
+        conditions.push(format!("v.canonical_site = ?{}", values.len()));
     }
     if let Some(preset) = &query.preset {
         values.push(Value::Text(preset.clone()));
@@ -3096,8 +3145,8 @@ mod tests {
         assert_eq!(
             by_site.groups,
             [
-                group(Some("vimeo"), Some("vimeo.com"), 1),
-                group(Some("youtube"), Some("youtube.com"), 3)
+                group(Some("vimeo.com"), Some("vimeo"), 1),
+                group(Some("youtube.com"), Some("youtube"), 3)
             ]
         );
         assert_eq!(
@@ -3198,7 +3247,7 @@ mod tests {
             .collect();
         assert_eq!(
             sites,
-            [("soundcloud", "soundcloud.com"), ("youtube", "youtube.com")]
+            [("soundcloud.com", "soundcloud"), ("youtube.com", "youtube")]
         );
         assert_eq!(
             filters.presets,
@@ -3690,6 +3739,8 @@ mod tests {
                     ("soundcloud", "SoundCloud"),
                 ][index % 3]
             };
+            let url = format!("https://{site}.com/id{index}");
+            let canonical = crate::sites::canonical_site(site, site_name, &url);
             let title = format!(
                 "{} {} {} #{index}",
                 WORDS[index % 16],
@@ -3699,14 +3750,17 @@ mod tests {
             let downloaded_at = 1_700_000_000 + (index as i64 * 18_917) % 94_000_000;
             let video_row: i64 = transaction
                 .query_row(
-                    "INSERT INTO videos (site, site_name, video_id, url, title, uploader, duration_seconds,
-                        upload_date, thumbnail_url, best_height, first_downloaded_at, post_images, post_videos)
-                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '2024-01-01', ?8, ?9, ?10, ?11, ?12) RETURNING id",
+                    "INSERT INTO videos (site, site_name, canonical_site, site_stem, video_id, url, title, uploader,
+                        duration_seconds, upload_date, thumbnail_url, best_height, first_downloaded_at, post_images,
+                        post_videos)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '2024-01-01', ?10, ?11, ?12, ?13, ?14) RETURNING id",
                     params![
                         site,
                         site_name,
+                        canonical.key,
+                        canonical.stem,
                         format!("id{index}"),
-                        format!("https://{site}.com/id{index}"),
+                        url,
                         title,
                         format!("uploader{}", index % 200),
                         (!is_post).then_some(30.0 + (index % 600) as f64),
@@ -4891,5 +4945,291 @@ mod tests {
             )
             .unwrap();
         assert_eq!(test.history.open_target(ambig_id).unwrap(), ambig_dir);
+    }
+
+    #[test]
+    fn sanitizes_site_grouping_sorting_and_filtering_preserving_dedup() {
+        let test = TestHistory::new();
+        let record_raw =
+            |site: &str, site_name: &str, id: &str, url: &str, title: &str, at: i64| {
+                let mut v = video(site, id, title, "Creator", 10.0);
+                v.site_name = site_name.to_owned();
+                v.url = url.to_owned();
+                test.history.record(&v, &download("p", at, 1)).unwrap();
+            };
+
+        // Pixiv variants collapse under ("pixiv.net", "pixiv") while preserving raw dedup keys.
+        record_raw(
+            "pixiv",
+            "pixiv.net",
+            "p1",
+            "https://www.pixiv.net/artworks/1",
+            "Pixiv 1",
+            10,
+        );
+        record_raw(
+            "pixiv",
+            "www.pixiv.net",
+            "p2",
+            "https://www.pixiv.net/artworks/2",
+            "Pixiv 2",
+            20,
+        );
+        record_raw(
+            "pixiv_embed",
+            "embed.pixiv.net",
+            "p3",
+            "https://embed.pixiv.net/3",
+            "Pixiv 3",
+            30,
+        );
+        record_raw(
+            "i.pximg.net",
+            "i.pximg.net",
+            "p4",
+            "https://i.pximg.net/img/4.jpg",
+            "Pixiv 4",
+            40,
+        );
+
+        // YouTube and X CDN/short-domain variants collapse cleanly too.
+        record_raw(
+            "youtube",
+            "YouTube",
+            "y1",
+            "https://www.youtube.com/watch?v=y1",
+            "YT 1",
+            50,
+        );
+        record_raw(
+            "youtu.be",
+            "youtu.be",
+            "y2",
+            "https://youtu.be/y2",
+            "YT 2",
+            60,
+        );
+        record_raw(
+            "twitter",
+            "twitter.com",
+            "x1",
+            "https://twitter.com/u/status/1",
+            "X 1",
+            70,
+        );
+        record_raw(
+            "pbs.twimg.com",
+            "pbs.twimg.com",
+            "x2",
+            "https://pbs.twimg.com/media/2.jpg",
+            "X 2",
+            80,
+        );
+
+        // Multi-part TLDs collapse subdomains to registrable domain and display bare stem when unique.
+        record_raw(
+            "bbc",
+            "news.bbc.co.uk",
+            "b1",
+            "https://news.bbc.co.uk/1",
+            "BBC 1",
+            90,
+        );
+        record_raw(
+            "bbc_www",
+            "www.bbc.co.uk",
+            "b2",
+            "https://www.bbc.co.uk/2",
+            "BBC 2",
+            100,
+        );
+        record_raw(
+            "shop",
+            "shop.kantan.co.jp",
+            "j1",
+            "https://shop.kantan.co.jp/1",
+            "Japan 1",
+            110,
+        );
+
+        let filters = test.history.filters().unwrap();
+        let sites: Vec<_> = filters
+            .sites
+            .iter()
+            .map(|s| (s.site.as_str(), s.site_name.as_str()))
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                ("bbc.co.uk", "bbc"),
+                ("kantan.co.jp", "kantan"),
+                ("pixiv.net", "pixiv"),
+                ("x.com", "x"),
+                ("youtube.com", "youtube"),
+            ]
+        );
+
+        let by_site = grouped(&test, HistoryGroup::Site, HistorySort::Downloaded, true);
+        assert_eq!(
+            by_site.groups,
+            [
+                group(Some("bbc.co.uk"), Some("bbc"), 2),
+                group(Some("kantan.co.jp"), Some("kantan"), 1),
+                group(Some("pixiv.net"), Some("pixiv"), 4),
+                group(Some("x.com"), Some("x"), 2),
+                group(Some("youtube.com"), Some("youtube"), 2),
+            ]
+        );
+        assert_eq!(
+            by_site.titles,
+            [
+                "BBC 2", "BBC 1", "Japan 1", "Pixiv 4", "Pixiv 3", "Pixiv 2", "Pixiv 1", "X 2",
+                "X 1", "YT 2", "YT 1"
+            ]
+        );
+
+        // Filtering by canonical site matches all underlying subdomains/aliases.
+        let pixiv_only = test
+            .history
+            .search(&HistoryQuery {
+                site: Some("pixiv.net".to_owned()),
+                sort: HistorySort::Title,
+                ..HistoryQuery::default()
+            })
+            .unwrap();
+        assert_eq!(
+            titles(&pixiv_only),
+            ["Pixiv 1", "Pixiv 2", "Pixiv 3", "Pixiv 4"]
+        );
+
+        // Raw dedup keys and archive.txt remain untouched.
+        assert!(test.history.last_download("pixiv", "p1").unwrap().is_some());
+        assert!(
+            test.history
+                .last_download("pixiv.net", "p1")
+                .unwrap()
+                .is_none()
+        );
+        let archive = test.archive();
+        assert!(archive.contains("pixiv p1\n"), "{archive}");
+        assert!(archive.contains("youtube y1\n"), "{archive}");
+    }
+
+    #[test]
+    fn site_display_falls_back_to_domain_on_tld_collision_and_sorts_by_label() {
+        let test = TestHistory::new();
+        let record_raw = |site: &str, site_name: &str, id: &str, at: i64| {
+            let mut v = video(site, id, id, "u", 5.0);
+            v.site_name = site_name.to_owned();
+            v.url = format!("https://{site_name}/{id}");
+            test.history.record(&v, &download("p", at, 1)).unwrap()
+        };
+
+        // `example.com` and `example.org` share stem `example`, and `example-bar.net` checks label vs raw order.
+        record_raw("ex_com", "sub.example.com", "com1", 10);
+        record_raw("ex_org", "example.org", "org1", 20);
+        record_raw("ex_bar", "example-bar.net", "bar1", 30);
+
+        // Displayed labels collide for `example.*` -> `"example.com"`, `"example.org"`; `"example-bar"` stays bare.
+        // Sort order puts "example-bar" before "example.com" (`'-' < '.'`).
+        let filters = test.history.filters().unwrap();
+        let sites: Vec<_> = filters
+            .sites
+            .iter()
+            .map(|s| (s.site.as_str(), s.site_name.as_str()))
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                ("example-bar.net", "example-bar"),
+                ("example.com", "example.com"),
+                ("example.org", "example.org"),
+            ]
+        );
+
+        let sorted = test
+            .history
+            .search(&HistoryQuery {
+                sort: HistorySort::Site,
+                descending: false,
+                ..HistoryQuery::default()
+            })
+            .unwrap();
+        assert_eq!(titles(&sorted), ["bar1", "com1", "org1"]);
+
+        // Filtering by `example.com` excludes `example.org`.
+        let filtered = test
+            .history
+            .search(&HistoryQuery {
+                site: Some("example.com".to_owned()),
+                ..HistoryQuery::default()
+            })
+            .unwrap();
+        assert_eq!(titles(&filtered), ["com1"]);
+
+        // Once `example.org` is forgotten, `example.com` reverts cleanly to bare `"example"`.
+        let org_video_id = sorted
+            .iter()
+            .find(|v| v.video.video_id == "org1")
+            .unwrap()
+            .id;
+        test.history.forget(org_video_id).unwrap();
+
+        let after_filters = test.history.filters().unwrap();
+        let after_sites: Vec<_> = after_filters
+            .sites
+            .iter()
+            .map(|s| (s.site.as_str(), s.site_name.as_str()))
+            .collect();
+        assert_eq!(
+            after_sites,
+            [
+                ("example.com", "example"),
+                ("example-bar.net", "example-bar"),
+            ]
+        );
+        let after_sorted = test
+            .history
+            .search(&HistoryQuery {
+                sort: HistorySort::Site,
+                descending: false,
+                ..HistoryQuery::default()
+            })
+            .unwrap();
+        assert_eq!(titles(&after_sorted), ["com1", "bar1"]);
+    }
+
+    #[test]
+    fn backfills_canonical_sites_for_pre_migration_videos() {
+        let folder = tempfile::tempdir().unwrap();
+        let database = Arc::new(Database::open_in_memory().unwrap());
+        {
+            let connection = database.lock();
+            connection
+                .execute(
+                    "INSERT INTO videos (site, site_name, video_id, url, title, first_downloaded_at)
+                     VALUES ('twitter', 'pbs.twimg.com', 'legacy1', 'https://pbs.twimg.com/a.jpg', 'Legacy Tweet Media', 100)",
+                    [],
+                )
+                .unwrap();
+            let vid = connection.last_insert_rowid();
+            connection
+                .execute(
+                    "INSERT INTO downloads (video, preset, file_path, downloaded_at)
+                     VALUES (?1, '', 'D:\\a.jpg', 100)",
+                    [vid],
+                )
+                .unwrap();
+        }
+        let history =
+            History::new(Arc::clone(&database), folder.path().join("archive.txt")).unwrap();
+        let filters = history.filters().unwrap();
+        assert_eq!(
+            filters.sites,
+            vec![HistorySite {
+                site: "x.com".to_owned(),
+                site_name: "x".to_owned(),
+            }]
+        );
     }
 }

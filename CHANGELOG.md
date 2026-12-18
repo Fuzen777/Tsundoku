@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.192 · 2026-12-18
+
+### Improved
+
+- **Sanitized History Site Grouping, Sorting & Filtering (TSUN-091)**: History now normalizes subdomains (respecting multi-part public suffixes like `.co.uk`, `.co.jp`, `.com.au`) and known CDN/short-domain aliases (`pixiv` / `i.pximg.net` / `pximg.net` → `pixiv.net`, `youtube` / `youtu.be` → `youtube.com`, `twitter` / `twitter.com` / `pbs.twimg.com` / `video.twimg.com` → `x.com`) into an indexed `canonical_site` + `site_stem` (backfilled automatically for existing History entries), showing bare site names (`pixiv`, `youtube`, `x`) unless multiple distinct TLDs collide on the same stem (falling back to `foo.com` / `foo.org`), while keeping raw `videos.site` and `videos.video_id` deduplication and `archive.txt` keys untouched.
+
 ## 0.2.191 · 2026-12-18
 
 ### Improved

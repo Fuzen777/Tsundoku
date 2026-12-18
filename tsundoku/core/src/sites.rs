@@ -215,6 +215,209 @@ pub(crate) fn cookie_domains(link: &str) -> Vec<String> {
     vec![labels[start..].join(".")]
 }
 
+/// A site resolved to its canonical History identity (`key`) and bare display label (`stem`, `TSUN-091`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanonicalSite {
+    /// Canonical lowercase key used for History grouping, filtering, and tie-breaking
+    /// (`"pixiv.net"`, `"youtube.com"`, `"x.com"`, `"bbc.co.uk"`, `"torrent"`).
+    pub key: String,
+    /// Bare display label shown unless multiple distinct canonical domains share it
+    /// (`"pixiv"`, `"youtube"`, `"x"`, `"bbc"`, `"Torrent"`).
+    pub stem: String,
+}
+
+/// Normalizes raw History `(site, site_name, url)` into a canonical site key and collision-eligible bare stem.
+/// Collapses subdomains to their registrable domain (with common two-part public suffixes) and unifies known
+/// CDN/short-domain/extractor aliases while keeping distinct domains (e.g. `foo.com` vs `foo.org`) separate.
+pub fn canonical_site(site: &str, site_name: &str, url: &str) -> CanonicalSite {
+    if site.trim().eq_ignore_ascii_case("torrent")
+        || site_name.trim().eq_ignore_ascii_case("torrent")
+    {
+        return CanonicalSite {
+            key: "torrent".to_owned(),
+            stem: "Torrent".to_owned(),
+        };
+    }
+
+    for candidate in [
+        normalize_site_token(site_name),
+        normalize_site_token(site),
+        normalize_site_token(url),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(resolved) = resolve_domain_or_alias(&candidate) {
+            return resolved;
+        }
+    }
+
+    let fallback = normalize_site_token(site)
+        .or_else(|| normalize_site_token(site_name))
+        .unwrap_or_default();
+    CanonicalSite {
+        key: fallback.clone(),
+        stem: fallback,
+    }
+}
+
+/// Canonicalizes a filter input (`HistoryQuery::site`) into the canonical `canonical_site` key.
+pub fn canonical_site_key(site: &str) -> String {
+    canonical_site(site, site, "").key
+}
+
+fn normalize_site_token(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let after_scheme = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
+    let authority = after_scheme.split(['/', '?', '#']).next()?.trim();
+    if authority.is_empty() {
+        return None;
+    }
+    let host_and_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let cleaned = if let Some(bracketed) = host_and_port.strip_prefix('[') {
+        bracketed.split(']').next().unwrap_or(bracketed)
+    } else if let Some((host_part, maybe_port)) = host_and_port.rsplit_once(':') {
+        if !host_part.contains(':') && maybe_port.chars().all(|ch| ch.is_ascii_digit()) {
+            host_part
+        } else {
+            host_and_port
+        }
+    } else {
+        host_and_port
+    };
+    let host = cleaned.trim_matches('.').to_ascii_lowercase();
+    (!host.is_empty()).then_some(host)
+}
+
+fn resolve_domain_or_alias(token: &str) -> Option<CanonicalSite> {
+    if let Some(aliased) = alias_domain(token) {
+        let (_, stem) = registrable_and_stem(aliased);
+        return Some(CanonicalSite {
+            key: aliased.to_owned(),
+            stem,
+        });
+    }
+    if !token.contains('.') {
+        let base = token.split(':').next().unwrap_or(token);
+        if let Some(aliased) = alias_domain(base) {
+            let (_, stem) = registrable_and_stem(aliased);
+            return Some(CanonicalSite {
+                key: aliased.to_owned(),
+                stem,
+            });
+        }
+        return None;
+    }
+    let (registrable, stem) = registrable_and_stem(token);
+    if let Some(aliased) = alias_domain(&registrable) {
+        let (_, alias_stem) = registrable_and_stem(aliased);
+        return Some(CanonicalSite {
+            key: aliased.to_owned(),
+            stem: alias_stem,
+        });
+    }
+    Some(CanonicalSite {
+        key: registrable,
+        stem,
+    })
+}
+
+fn alias_domain(token: &str) -> Option<&'static str> {
+    Some(match token {
+        "pixiv" | "pixiv.net" | "pximg.net" | "pixiv.me" => "pixiv.net",
+        "youtube" | "youtube.com" | "youtu.be" | "ytimg.com" | "googlevideo.com" => "youtube.com",
+        "x" | "twitter" | "x.com" | "twitter.com" | "twimg.com" | "t.co" => "x.com",
+        "instagram" | "instagram.com" | "cdninstagram.com" | "instagr.am" => "instagram.com",
+        "reddit" | "reddit.com" | "redd.it" | "redditmedia.com" | "redditstatic.com" => {
+            "reddit.com"
+        }
+        "twitch" | "twitch.tv" | "ttvnw.net" => "twitch.tv",
+        "tiktok" | "tiktok.com" | "tiktokcdn.com" | "tiktokv.com" => "tiktok.com",
+        "vimeo" | "vimeo.com" | "vimeocdn.com" => "vimeo.com",
+        "soundcloud" | "soundcloud.com" | "sndcdn.com" => "soundcloud.com",
+        "github" | "github.com" | "githubusercontent.com" => "github.com",
+        "patreon" | "patreon.com" | "patreonusercontent.com" => "patreon.com",
+        "fanbox" | "fanbox.cc" => "fanbox.cc",
+        "tumblr" | "tumblr.com" => "tumblr.com",
+        "bilibili" | "bilibili.com" | "b23.tv" | "hdslb.com" => "bilibili.com",
+        "niconico" | "nicovideo" | "nicovideo.jp" | "nico.ms" => "nicovideo.jp",
+        "facebook" | "facebook.com" | "fb.watch" | "fbcdn.net" => "facebook.com",
+        "bluesky" | "bsky" | "bsky.app" | "bsky.network" => "bsky.app",
+        "deviantart" | "deviantart.com" => "deviantart.com",
+        "artstation" | "artstation.com" => "artstation.com",
+        "imgur" | "imgur.com" => "imgur.com",
+        "flickr" | "flickr.com" | "flic.kr" | "staticflickr.com" => "flickr.com",
+        "pinterest" | "pinterest.com" | "pin.it" | "pinimg.com" => "pinterest.com",
+        "discord" | "discord.com" | "discordapp.com" | "discordapp.net" => "discord.com",
+        "mega" | "mega.nz" | "mega.co.nz" => "mega.nz",
+        "gofile" | "gofile.io" => "gofile.io",
+        "mediafire" | "mediafire.com" => "mediafire.com",
+        "pixeldrain" | "pixeldrain.com" => "pixeldrain.com",
+        "bunkr" | "bunkr.cr" => "bunkr.cr",
+        "1fichier" | "1fichier.com" => "1fichier.com",
+        "buzzheavier" | "buzzheavier.com" => "buzzheavier.com",
+        "workupload" | "workupload.com" => "workupload.com",
+        "danbooru" | "donmai.us" => "donmai.us",
+        "gelbooru" | "gelbooru.com" => "gelbooru.com",
+        "e621" | "e621.net" => "e621.net",
+        "wallhaven" | "wallhaven.cc" => "wallhaven.cc",
+        _ => return None,
+    })
+}
+
+const TWO_PART_PUBLIC_SUFFIXES: &[&str] = &[
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk", "ltd.uk", "plc.uk", "co.jp", "ne.jp",
+    "or.jp", "ac.jp", "go.jp", "ed.jp", "gr.jp", "lg.jp", "ad.jp", "com.au", "net.au", "org.au",
+    "edu.au", "gov.au", "asn.au", "id.au", "co.nz", "net.nz", "org.nz", "govt.nz", "ac.nz",
+    "geek.nz", "gen.nz", "co.kr", "ne.kr", "or.kr", "re.kr", "pe.kr", "go.kr", "ac.kr", "com.br",
+    "net.br", "org.br", "gov.br", "edu.br", "art.br", "blog.br", "ind.br", "com.cn", "net.cn",
+    "org.cn", "gov.cn", "edu.cn", "com.tw", "net.tw", "org.tw", "edu.tw", "gov.tw", "com.hk",
+    "org.hk", "edu.hk", "gov.hk", "com.sg", "net.sg", "org.sg", "edu.sg", "gov.sg", "co.in",
+    "net.in", "org.in", "ac.in", "gov.in", "co.id", "or.id", "ac.id", "go.id", "web.id", "co.th",
+    "in.th", "or.th", "ac.th", "go.th", "co.il", "org.il", "ac.il", "gov.il", "co.za", "org.za",
+    "gov.za", "ac.za", "net.za", "com.mx", "org.mx", "gob.mx", "edu.mx", "com.ar", "org.ar",
+    "gov.ar", "com.co", "org.co", "com.tr", "net.tr", "org.tr", "gov.tr", "edu.tr", "com.ua",
+    "net.ua", "org.ua", "com.pl", "net.pl", "org.pl", "info.pl", "com.es", "nom.es", "org.es",
+    "com.my", "net.my", "org.my", "com.ph", "org.ph", "com.vn", "net.vn", "org.vn", "com.pk",
+    "com.eg", "com.sa", "com.ng", "com.pe", "com.ve", "com.ec", "com.uy", "com.py", "com.bo",
+    "com.gt", "com.do", "com.sv", "com.hn", "com.ni", "com.pa", "com.pr", "co.ke", "co.cr",
+    "co.ve", "co.ma", "com.ru", "net.ru", "org.ru", "pp.ru", "spb.ru", "msk.ru", "co.at", "or.at",
+    "gv.at", "ac.at",
+];
+
+fn registrable_and_stem(host: &str) -> (String, String) {
+    if host.contains(':') {
+        return (host.to_owned(), host.to_owned());
+    }
+    let labels: Vec<&str> = host.split('.').filter(|part| !part.is_empty()).collect();
+    if labels.len() < 2 {
+        let bare = labels.first().copied().unwrap_or(host);
+        return (bare.to_owned(), bare.to_owned());
+    }
+    if labels
+        .iter()
+        .all(|part| part.chars().all(|ch| ch.is_ascii_digit()))
+    {
+        let ipv4 = labels.join(".");
+        return (ipv4.clone(), ipv4);
+    }
+    if labels.len() >= 3 {
+        let tail = format!("{}.{}", labels[labels.len() - 2], labels[labels.len() - 1]);
+        if TWO_PART_PUBLIC_SUFFIXES.contains(&tail.as_str()) {
+            let stem = labels[labels.len() - 3];
+            return (format!("{stem}.{tail}"), stem.to_owned());
+        }
+    }
+    let stem = labels[labels.len() - 2];
+    let tld = labels[labels.len() - 1];
+    (format!("{stem}.{tld}"), stem.to_owned())
+}
+
 /// The link's host in lowercase, without a port.
 pub(crate) fn host(link: &str) -> Option<String> {
     let after_scheme = link.split_once("://")?.1;
@@ -340,5 +543,102 @@ mod tests {
             ["x.com", "twitter.com"]
         );
         assert_eq!(cookie_domains("https://media.example.co/a"), ["example.co"]);
+    }
+
+    #[test]
+    fn normalizes_subdomains_multi_part_tlds_and_known_aliases() {
+        let canon = |site, name, url| {
+            let c = canonical_site(site, name, url);
+            (c.key, c.stem)
+        };
+        assert_eq!(
+            canon("pixiv", "pixiv.net", ""),
+            ("pixiv.net".into(), "pixiv".into())
+        );
+        assert_eq!(
+            canon("pixiv", "www.pixiv.net", ""),
+            ("pixiv.net".into(), "pixiv".into())
+        );
+        assert_eq!(
+            canon("pixiv", "embed.pixiv.net", ""),
+            ("pixiv.net".into(), "pixiv".into())
+        );
+        assert_eq!(
+            canon("direct", "i.pximg.net", ""),
+            ("pixiv.net".into(), "pixiv".into())
+        );
+        assert_eq!(
+            canon("direct", "pximg.net", ""),
+            ("pixiv.net".into(), "pixiv".into())
+        );
+
+        assert_eq!(
+            canon("youtube", "YouTube", ""),
+            ("youtube.com".into(), "youtube".into())
+        );
+        assert_eq!(
+            canon("youtube:tab", "", ""),
+            ("youtube.com".into(), "youtube".into())
+        );
+        assert_eq!(
+            canon("direct", "youtu.be", ""),
+            ("youtube.com".into(), "youtube".into())
+        );
+        assert_eq!(
+            canon("youtube", "music.youtube.com", ""),
+            ("youtube.com".into(), "youtube".into())
+        );
+
+        assert_eq!(
+            canon("twitter", "twitter.com", ""),
+            ("x.com".into(), "x".into())
+        );
+        assert_eq!(
+            canon("twitter", "mobile.twitter.com", ""),
+            ("x.com".into(), "x".into())
+        );
+        assert_eq!(
+            canon("direct", "pbs.twimg.com", ""),
+            ("x.com".into(), "x".into())
+        );
+        assert_eq!(
+            canon("direct", "video.twimg.com", ""),
+            ("x.com".into(), "x".into())
+        );
+
+        assert_eq!(
+            canon("bbc", "news.bbc.co.uk", ""),
+            ("bbc.co.uk".into(), "bbc".into())
+        );
+        assert_eq!(
+            canon("shop", "shop.example.co.jp:8443", ""),
+            ("example.co.jp".into(), "example".into())
+        );
+        assert_eq!(
+            canon("au", "media.abc.com.au", ""),
+            ("abc.com.au".into(), "abc".into())
+        );
+
+        assert_eq!(
+            canon("ex", "sub.example.com", ""),
+            ("example.com".into(), "example".into())
+        );
+        assert_eq!(
+            canon("ex", "sub.example.org", ""),
+            ("example.org".into(), "example".into())
+        );
+
+        assert_eq!(
+            canon("torrent", "Torrent", "magnet:?xt=urn:btih:abc"),
+            ("torrent".into(), "Torrent".into())
+        );
+        assert_eq!(
+            canon("local", "127.0.0.1:8080", ""),
+            ("127.0.0.1".into(), "127.0.0.1".into())
+        );
+        assert_eq!(
+            canon("CustomExtractor", "CustomExtractor", ""),
+            ("customextractor".into(), "customextractor".into())
+        );
     }
 }
