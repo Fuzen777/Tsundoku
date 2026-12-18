@@ -10,6 +10,14 @@ export function shownPendingLinks(links: readonly PendingLink[]): PendingLink[] 
   return links.filter((link) => !isBeingChecked(link))
 }
 
+/**
+ * The count shown on the top-bar Pending tab badge: visible pending links excluding all failed items
+ * (Needs an Account, Can't Read, and Nothing to Download), which stay visible inside Pending.
+ */
+export function pendingBadgeCount(links: readonly PendingLink[]): number {
+  return shownPendingLinks(links).filter((link) => link.state !== "failed").length
+}
+
 /** A link caught from the clipboard, read from a dropped file or sent by a page that isn't read yet. */
 export function isBeingChecked(link: PendingLink): boolean {
   return (link.caught || link.fromFile || link.fromPage) && (link.state === "waiting" || link.state === "reading")

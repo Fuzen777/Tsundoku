@@ -56,7 +56,7 @@ import {
   type SettingsTarget,
   type ViewId,
 } from "./navigation"
-import { shownPendingLinks } from "./pendingLinks"
+import { pendingBadgeCount } from "./pendingLinks"
 import {
   useAddingOptions,
   useAppearanceOptions,
@@ -590,7 +590,7 @@ export function App() {
                 current={view}
                 counts={{
                   queue: unfinished,
-                  pending: shownPendingLinks(pending).length,
+                  pending: pendingBadgeCount(pending),
                   torrents: unfinishedTorrentCount(torrents),
                   watched: newlyWatched,
                 }}

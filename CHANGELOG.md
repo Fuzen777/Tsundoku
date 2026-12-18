@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.181 · 2026-12-18
+
+### Improved
+
+- **Top-Bar Pending Badge Count (TSUN-100)**: the top-bar **Pending** tab badge now excludes failed links (**Needs an Account**, **Can't Read**, and **Nothing to Download**), while keeping those links visible inside the **Pending** view.
+
 ## 0.2.180 · 2026-12-18
 
 ### Changed

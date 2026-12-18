@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { PendingLink } from "./bindings/PendingLink"
 import type { PendingState } from "./bindings/PendingState"
 import type { VideoPreview } from "./bindings/VideoPreview"
-import { opensPickerOnDoubleClick, pendingBatches, startsWithAll } from "./pendingLinks"
+import { opensPickerOnDoubleClick, pendingBadgeCount, pendingBatches, startsWithAll } from "./pendingLinks"
 
 function link(id: number, state: PendingState, fields: Partial<PendingLink> = {}): PendingLink {
   return { id, state, preview: null, startWhenRead: false, link: `https://example.com/${id}`, ...fields } as PendingLink
@@ -101,5 +101,26 @@ describe("opensPickerOnDoubleClick", () => {
     expect(opensPickerOnDoubleClick(link(5, "failed"))).toBe(false)
     expect(opensPickerOnDoubleClick(link(6, "needsPassword"))).toBe(false)
     expect(opensPickerOnDoubleClick(link(7, "ready", { preview: read(false, true) }))).toBe(false)
+  })
+})
+
+describe("pendingBadgeCount", () => {
+  it("counts visible non-failed links and excludes failed and background-checked links", () => {
+    const links = [
+      link(1, "ready", { preview: read(false) }),
+      link(2, "waiting"),
+      link(3, "needsPicking"),
+      link(4, "needsPassword"),
+      link(5, "ready", { preview: read(true) }),
+      link(6, "ready", { preview: read(false, true) }),
+      link(7, "waiting", { caught: true }),
+      link(8, "reading", { fromFile: true }),
+      link(9, "reading", { fromPage: true }),
+      link(10, "failed"),
+      link(11, "failed", { caught: true }),
+      link(12, "failed", { error: { kind: "pixivSignInNeeded", refused: false } }),
+      link(13, "failed", { error: { kind: "noVideo", detail: "Post has text only" } }),
+    ]
+    expect(pendingBadgeCount(links)).toBe(6)
   })
 })
