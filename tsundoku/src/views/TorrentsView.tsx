@@ -135,6 +135,7 @@ import {
   torrentContents,
   torrentFolder,
   torrentHold,
+  torrentRowButtonVariant,
   torrentTitle,
   type TorrentFilter,
 } from "../torrents"
@@ -937,8 +938,8 @@ function TorrentRow({
   ]
   const buttons = (
     <div className="flex shrink-0 flex-nowrap items-center justify-end gap-1">
-      <RowButtons actions={actions} />
-      <RowButtons actions={removals} />
+      <RowButtons actions={actions} layout={layout} />
+      <RowButtons actions={removals} layout={layout} />
       {moreActions.length > 0 && <Menu label={strings.torrents.moreActions} items={moreActions} />}
     </div>
   )
@@ -1060,7 +1061,7 @@ function TorrentRow({
 }
 
 /** A row's actions shown as icon buttons. */
-function RowButtons({ actions }: { actions: readonly RowAction[] }) {
+function RowButtons({ actions, layout }: { actions: readonly RowAction[]; layout: TorrentLayout }) {
   return actions
     .filter((action) => action.on === "button")
     .map((action) => (
@@ -1068,7 +1069,7 @@ function RowButtons({ actions }: { actions: readonly RowAction[] }) {
         key={action.label}
         label={action.label}
         icon={action.icon}
-        variant={action.variant}
+        variant={torrentRowButtonVariant(layout, action.variant)}
         onClick={action.onSelect}
       />
     ))

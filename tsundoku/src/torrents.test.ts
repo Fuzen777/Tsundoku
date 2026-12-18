@@ -61,6 +61,7 @@ import {
   torrentSlots,
   torrentTone,
   torrentHold,
+  torrentRowButtonVariant,
   torrentRuns,
   torrentStage,
   torrentStreams,
@@ -1174,5 +1175,16 @@ describe("unfinishedTorrentCount", () => {
       started("finished"),
     ]
     expect(unfinishedTorrentCount(sample)).toBe(8)
+  })
+})
+
+describe("torrentRowButtonVariant", () => {
+  it("renders primary row actions borderless in compact mode while keeping secondary boxes in slots and rings", () => {
+    expect(torrentRowButtonVariant("compact", "secondary")).toBe("ghost")
+    expect(torrentRowButtonVariant("compact", "ghost")).toBe("ghost")
+    expect(torrentRowButtonVariant("compact", undefined)).toBe("ghost")
+    expect(torrentRowButtonVariant("slots", "secondary")).toBe("secondary")
+    expect(torrentRowButtonVariant("rings", "secondary")).toBe("secondary")
+    expect(torrentRowButtonVariant("slots", undefined)).toBeUndefined()
   })
 })

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.180 · 2026-12-18
+
+### Changed
+
+- **Borderless Compact Torrent Actions (TSUN-096)**: primary row action buttons (**Pause**, **Resume**, **Start**, **Stop Seeding**, **Try Again**, **Locate Files…**) in **Torrents** **Compact** view now render without bordered boxes to match **Remove** and **More Actions** cleanly inside 40 px rows, while **Slots** and **Rings** keep their bordered primary icons.
+
 ## 0.2.179 · 2026-12-18
 
 ### Fixed

@@ -4,6 +4,7 @@ import type { HandlersStatus } from "./bindings/HandlersStatus"
 import type { OpenedBy } from "./bindings/OpenedBy"
 import type { Torrent } from "./bindings/Torrent"
 import type { TorrentHandlers } from "./bindings/TorrentHandlers"
+import type { TorrentLayout } from "./bindings/TorrentLayout"
 import type { TorrentFolderSettings } from "./bindings/TorrentFolderSettings"
 import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
 import type { TorrentOptions } from "./bindings/TorrentOptions"
@@ -13,6 +14,7 @@ import type { TorrentHealth } from "./bindings/TorrentHealth"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { TorrentTracker } from "./bindings/TorrentTracker"
 import type { TrackerAnswer } from "./bindings/TrackerAnswer"
+import type { ButtonVariant } from "./components/Button"
 import type { StatusTone } from "./components/StatusMessage"
 import { formatBytes, formatContents, formatDuration, formatSpeed, joinDetails } from "./format"
 import { describeHold } from "./holds"
@@ -843,4 +845,12 @@ export function peersBySpeed(peers: readonly PeerStatus[]): PeerStatus[] {
       second.downloadSpeed + second.uploadSpeed - (first.downloadSpeed + first.uploadSpeed) ||
       first.address.localeCompare(second.address),
   )
+}
+
+/** In Compact mode, primary row action icons omit their `secondary` bordered box to fit cleanly in 40px rows. */
+export function torrentRowButtonVariant(
+  layout: TorrentLayout,
+  variant: ButtonVariant | undefined,
+): ButtonVariant | undefined {
+  return layout === "compact" ? "ghost" : variant
 }
