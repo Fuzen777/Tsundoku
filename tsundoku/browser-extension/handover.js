@@ -40,14 +40,25 @@ import {
   upsertTabStream,
 } from './streams.js'
 
+import {
+  ANSWER_MS,
+  DOWNLOAD_CREATE_WAIT_MS,
+  HOLD_MS,
+  LATE_TAKE_MS,
+  RECENT_HEADER_MS,
+  REDIRECT_HOLD_MS,
+  classifyBrowserDownload,
+  createHeaderDownloadTracker,
+  isSuccessNotification,
+  runTwoPhaseHeaderTake,
+  shouldSuppressAdoptedToast,
+  upsertAdoptedRecord,
+} from './twoPhase.js'
+
+export { HOLD_MS, LATE_TAKE_MS, REDIRECT_HOLD_MS }
+
 /** The helper's name: the app's identifier (Tsundoku writes the one of the copy that packs this file in its place). */
 export const HOST = 'io.github.fuzen777.tsundoku'
-/** How long a direct download's headers are held for Tsundoku's answer in Take mode. */
-export const HOLD_MS = 3000
-/** How long a redirected download's headers are held in Take mode. */
-export const REDIRECT_HOLD_MS = 6000
-/** How long Tsundoku has to answer when nothing is held for it. */
-const ANSWER_MS = 20_000
 const CAUGHT_FRAMES = ['main_frame', 'sub_frame']
 const KEPT_RECORDS = 60
 const KEPT_HOSTS = 200
@@ -109,7 +120,6 @@ const tabStreams = new Map()
 /** The same by address, for a download offered once the browser has started it. In memory only, two minutes. */
 const sentByAddress = new Map()
 /** Offers caught at their headers recently (`url -> { id, at }`), so `downloads.onCreated` for the same navigation isn't offered twice. */
-const RECENT_HEADER_MS = 15_000
 const RECENT_BYPASSED_MS = 15_000
 const CLICK_MODIFIER_MS = 5_000
 const recentHeaders = new Map()
@@ -118,10 +128,14 @@ const recentBypassed = new Map()
 let clickModifiers = []
 /** Active browser downloads mapped to their offer IDs (`downloadId -> offerId`). */
 const offerByDownloadId = new Map()
+/** Header-held offers tracked into `downloads.onCreated` / `downloads.onChanged` for Phase 2 late take. */
+const headerDownloads = createHeaderDownloadTracker({ maxEntries: KEPT_REQUESTS })
 /** Confirmation contexts remembered per offer so delayed `adopted` messages target the originating tab. */
 const offerContext = new Map()
-/** Offers whose `settleTake` already toasted (avoid double toasts if `adopted` also arrives). */
-const notifiedOffers = new Set()
+/** Offers that already emitted a success/duplicate toast (avoid double success toasts if `adopted` also arrives). */
+const notifiedSuccessOffers = new Set()
+/** Offers already confirmed as adopted by Tsundoku before Phase 2 settled. */
+const adoptedOffers = new Set()
 /** The sites a download was offered from: the only ones Tsundoku is given cookies for. */
 let offeredHosts = []
 const offeredHostSet = new Set()
@@ -638,6 +652,15 @@ function trim(map, most) {
   while (map.size > most) map.delete(map.keys().next().value)
 }
 
+function addBounded(set, value, most = KEPT_REQUESTS) {
+  set.add(value)
+  while (set.size > most) {
+    const oldest = set.values().next().value
+    if (oldest === undefined) break
+    set.delete(oldest)
+  }
+}
+
 // Tsundoku ------------------------------------------------------------------------------------------------------------
 
 function connect({ launch = true } = {}) {
@@ -809,9 +832,19 @@ function fromApp(opened, message) {
   if (message.type === 'adopted' && typeof message.offerId === 'string') {
     const ctx = offerContext.get(message.offerId)
     offerContext.delete(message.offerId)
-    const alreadyNotified = notifiedOffers.delete(message.offerId)
+    headerDownloads.forget(message.offerId)
+    addBounded(adoptedOffers, message.offerId)
     const duplicate = message.duplicate === true
+    records = upsertAdoptedRecord(records, {
+      offerId: message.offerId,
+      name: message.name,
+      duplicate,
+      maxRecords: KEPT_RECORDS,
+    })
+    browser.storage.session.set({ records }).catch(() => null)
+    const alreadyNotified = shouldSuppressAdoptedToast(message.offerId, notifiedSuccessOffers)
     if (!alreadyNotified) {
+      addBounded(notifiedSuccessOffers, message.offerId)
       const toast = adoptedToast({ name: message.name, duplicate })
       void notifyConfirmation(ctx?.tabId ?? -1, toast, { afterClose: ctx?.afterClose })
     }
@@ -1166,41 +1199,41 @@ async function settleLook(offer) {
   tell('decision', { offerId: offer.id, cancelled: false, answered, ms, holdMs })
 }
 
-/** Offers a download in Take mode, holding up to `holdMs`, and cancels the browser's copy only if Tsundoku matched. */
-async function settleTake(offer, holdMs, cancelBrowsers, confirmContext = {}) {
-  offerContext.set(offer.id, {
-    tabId: confirmContext.tabId ?? -1,
-    afterClose: confirmContext.afterClose,
-  })
-  trim(offerContext, KEPT_REQUESTS)
-  const started = performance.now()
-  const verdict = await ask('offer', { offer, mode: 'take' }, holdMs)
-  const ms = Math.round(performance.now() - started)
+/** Records, notifies Tsundoku, and displays the final Take/Leave confirmation for an offer. */
+function finalizeTakeDecision(offer, verdict, outcome = { cancelled: false }, { ms, holdMs, confirmContext = {} } = {}) {
   const answered = verdict !== null && !verdict.error
-  let outcome = { cancelled: false }
-  if (verdict?.take === true && verdict?.match === true) {
-    outcome = await cancelBrowsers()
-  }
   const cancelled = outcome.cancelled === true
+  const duplicate = verdict?.duplicate === true
+  const browserFinished = outcome.browserFinished === true
+  const pickedFolder = outcome.pickedFolder === true
+  const userCancelled = outcome.userCancelled === true
+  const alreadyAdopted = outcome.alreadyAdopted === true || adoptedOffers.has(offer.id)
   const reason = answered
-    ? !cancelled && verdict?.take === true && verdict?.match === true
-      ? 'the browser had finished'
-      : verdict.reason
+    ? pickedFolder
+      ? 'you picked a folder for this download'
+      : userCancelled
+        ? 'cancelled in the browser'
+        : !cancelled && verdict?.take === true && verdict?.match === true
+          ? 'the browser had finished'
+          : verdict.reason
     : verdict?.error === 'noApp'
       ? "Tsundoku isn't running"
       : 'no answer in time'
-  const duplicate = verdict?.duplicate === true
-  const browserFinished = outcome.browserFinished === true
-  record('decision', {
-    name: offer.name,
-    answered,
-    taken: cancelled,
-    duplicate,
-    match: answered ? verdict.match === true : null,
-    reason,
-    ms,
-    late: ms > holdMs,
-  })
+
+  if (!alreadyAdopted) {
+    record('decision', {
+      offerId: offer.id,
+      name: offer.name,
+      answered,
+      taken: cancelled,
+      duplicate,
+      browserFinished,
+      match: answered ? verdict.match === true : null,
+      reason,
+      ms,
+      late: !cancelled && !browserFinished && !pickedFolder && !userCancelled && ms > holdMs,
+    })
+  }
   tell('decision', {
     offerId: offer.id,
     cancelled,
@@ -1208,6 +1241,8 @@ async function settleTake(offer, holdMs, cancelBrowsers, confirmContext = {}) {
     ms,
     holdMs,
     browserFinished,
+    pickedFolder,
+    userCancelled,
     path: outcome.path ?? null,
     bytes: outcome.bytes ?? null,
     downloadId: outcome.downloadId ?? null,
@@ -1218,14 +1253,15 @@ async function settleTake(offer, holdMs, cancelBrowsers, confirmContext = {}) {
     taken: cancelled,
     duplicate,
     browserFinished,
+    pickedFolder,
+    userCancelled,
+    alreadyAdopted,
     verdict,
     reason,
   })
   if (toast) {
-    notifiedOffers.add(offer.id)
-    if (notifiedOffers.size > KEPT_REQUESTS) {
-      const oldest = notifiedOffers.values().next().value
-      if (oldest !== undefined) notifiedOffers.delete(oldest)
+    if (isSuccessNotification(toast, { taken: cancelled, duplicate, browserFinished, verdict })) {
+      addBounded(notifiedSuccessOffers, offer.id)
     }
     void notifyConfirmation(confirmContext.tabId ?? -1, toast, {
       afterClose: confirmContext.afterClose,
@@ -1240,6 +1276,23 @@ async function settleTake(offer, holdMs, cancelBrowsers, confirmContext = {}) {
     void broadcastUrlStatuses(confirmContext.tabId ?? -1, updates, confirmContext.afterClose)
   }
   return cancelled
+}
+
+/** Offers a download in Take mode (`via: "downloads"`), cancelling the browser's copy only if Tsundoku matched. */
+async function settleTake(offer, holdMs, cancelBrowsers, confirmContext = {}) {
+  offerContext.set(offer.id, {
+    tabId: confirmContext.tabId ?? -1,
+    afterClose: confirmContext.afterClose,
+  })
+  trim(offerContext, KEPT_REQUESTS)
+  const started = performance.now()
+  const verdict = await ask('offer', { offer, mode: 'take' }, holdMs)
+  const ms = Math.round(performance.now() - started)
+  let outcome = { cancelled: false }
+  if (verdict?.take === true && verdict?.match === true) {
+    outcome = await cancelBrowsers()
+  }
+  return finalizeTakeDecision(offer, verdict, outcome, { ms, holdMs, confirmContext })
 }
 
 /** A tab opened only for a download stays empty once the download is cancelled: close it as the browser would. */
@@ -1313,22 +1366,63 @@ async function handleHeaders(details, offer) {
     void settleLook(offer)
     return {}
   }
-  let finishClose = () => {}
-  const afterClose = new Promise((resolve) => {
-    finishClose = resolve
-  })
-  const cancelled = await settleTake(
+  const holdMs = holdFor(offer)
+  offerContext.set(offer.id, { tabId: details.tabId })
+  trim(offerContext, KEPT_REQUESTS)
+  headerDownloads.track(offer.id)
+
+  const started = performance.now()
+  const verdictPromise = ask('offer', { offer, mode: 'take' }, LATE_TAKE_MS)
+
+  const result = await runTwoPhaseHeaderTake({
     offer,
-    holdFor(offer),
-    async () => ({ cancelled: true }),
-    { tabId: details.tabId, afterClose },
-  )
-  if (!cancelled) {
-    finishClose(false)
-    return {}
-  }
-  void closeIfLeftBlank(details).then(finishClose)
-  return { cancel: true }
+    holdMs,
+    verdictPromise,
+    isAlreadyAdopted: (offerId) => adoptedOffers.has(offerId),
+    onPhase1Result: (verdict, cancelAtHeaders) => {
+      headerDownloads.forget(offer.id)
+      const ms = Math.round(performance.now() - started)
+      if (!cancelAtHeaders) {
+        finalizeTakeDecision(offer, verdict, { cancelled: false }, { ms, holdMs, confirmContext: { tabId: details.tabId } })
+        return
+      }
+      const afterClose = closeIfLeftBlank(details)
+      offerContext.set(offer.id, { tabId: details.tabId, afterClose })
+      finalizeTakeDecision(offer, verdict, { cancelled: true }, { ms, holdMs, confirmContext: { tabId: details.tabId, afterClose } })
+    },
+    onPhase2Take: async () => {
+      const dl = await headerDownloads.waitForDownload(offer.id, DOWNLOAD_CREATE_WAIT_MS)
+      if (!dl?.downloadId) return { cancelled: false }
+      if (dl.state === 'complete') {
+        return {
+          cancelled: false,
+          browserFinished: true,
+          path: dl.filename || null,
+          bytes: dl.fileSize,
+          downloadId: dl.downloadId,
+        }
+      }
+      if (dl.state === 'interrupted' && dl.error === 'USER_CANCELED') {
+        return { cancelled: false, userCancelled: true }
+      }
+      return cancelBrowserDownload(dl.downloadId, { checkPickedFolder: true })
+    },
+    onPhase2Settled: (verdict, outcome) => {
+      headerDownloads.forget(offer.id)
+      const ms = Math.round(performance.now() - started)
+      const afterClose = outcome.cancelled ? closeIfLeftBlank(details) : Promise.resolve(false)
+      offerContext.set(offer.id, { tabId: details.tabId, afterClose })
+      finalizeTakeDecision(offer, verdict, outcome, {
+        ms,
+        holdMs: LATE_TAKE_MS,
+        confirmContext: { tabId: details.tabId, afterClose },
+      })
+    },
+  })
+
+  if (result.cancelAtHeaders) return { cancel: true }
+  void result.phase2
+  return {}
 }
 
 /** Extracts a `magnet:` redirect target from a 3xx response. */
@@ -1470,32 +1564,31 @@ function fileName(filePath) {
   return String(filePath ?? '').split(/[\\/]/).at(-1) || 'download'
 }
 
-async function cancelBrowserDownload(id) {
+async function cancelBrowserDownload(id, { checkPickedFolder = false } = {}) {
   const [latest] = await browser.downloads.search({ id })
-  if (latest?.state === 'in_progress') {
+  const decision = await classifyBrowserDownload(latest, {
+    isPickedFolder: checkPickedFolder
+      ? async (filePath) => (await ask('isPickedFolder', { path: filePath }, 2000))?.picked === true
+      : null,
+  })
+  if (decision.action === 'cancel') {
+    // Drop the download mapping before cancelling so our own Phase 2 cancel never emits `browserInterrupted`.
+    offerByDownloadId.delete(id)
     await browser.downloads.cancel(id)
     await browser.downloads.erase({ id })
-    return { cancelled: true }
   }
-  if (latest?.state === 'complete') {
-    return {
-      cancelled: false,
-      browserFinished: true,
-      path: latest.filename || null,
-      bytes: latest.fileSize,
-      downloadId: id,
-    }
-  }
-  return { cancelled: false }
+  return decision.outcome
 }
 
 async function created(item) {
   if (item.incognito || !/^https?:/i.test(item.url)) return
   if (isRecentBypassed([item.url])) return
-  const headerOfferId = takeRecentHeaderOffer(item.url)
+  const headerOfferId =
+    takeRecentHeaderOffer(item.url) ?? (item.finalUrl ? takeRecentHeaderOffer(item.finalUrl) : null)
   if (headerOfferId) {
     offerByDownloadId.set(item.id, headerOfferId)
     trim(offerByDownloadId, KEPT_REQUESTS)
+    headerDownloads.noteCreated(headerOfferId, item)
     return
   }
   if (!(await isEnabled())) return
@@ -1552,6 +1645,7 @@ async function changed(delta) {
   const offerId =
     offerByDownloadId.get(delta.id) ?? (item ? takeRecentHeaderOffer(item.url) : null)
   if (!offerId) return
+  headerDownloads.noteChanged(offerId, delta, item)
   if (delta.state.current === 'complete') {
     offerByDownloadId.delete(delta.id)
     tell('browserFinished', {

@@ -225,6 +225,12 @@ struct AdoptMeta {
     conn_id: u64,
 }
 
+#[derive(Default)]
+struct TakeState {
+    pending: HashMap<String, PendingTake>,
+    closed_offers: VecDeque<String>,
+}
+
 /// The app's end of every helper's connection.
 pub struct Bridge {
     seen: SeenList,
@@ -243,7 +249,7 @@ pub struct Bridge {
     next_question_id: AtomicU64,
     connections: Mutex<HashMap<u64, Arc<dyn FrameSender>>>,
     pending_questions: Mutex<HashMap<String, mpsc::SyncSender<Value>>>,
-    pending_takes: Mutex<HashMap<String, PendingTake>>,
+    take_state: Mutex<TakeState>,
     adoptable: Mutex<VecDeque<(String, AdoptMeta)>>,
     picked_check: fn(&str, Option<&str>) -> bool,
 }
@@ -278,7 +284,7 @@ impl Bridge {
             next_question_id: AtomicU64::new(1),
             connections: Mutex::new(HashMap::new()),
             pending_questions: Mutex::new(HashMap::new()),
-            pending_takes: Mutex::new(HashMap::new()),
+            take_state: Mutex::new(TakeState::default()),
             adoptable: Mutex::new(VecDeque::new()),
             picked_check: picked_folder::is_picked_folder,
         }))
@@ -410,9 +416,10 @@ impl Bridge {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&conn_id);
-        self.pending_takes
+        self.take_state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .pending
             .retain(|_, pending| pending.conn_id != conn_id);
         self.open.fetch_sub(1, Ordering::SeqCst);
         self.listener.connections_changed();
@@ -468,6 +475,7 @@ impl Bridge {
                     reply(connection, id, json!({ "error": "not an offer" }));
                     return;
                 };
+                self.reopen_offer(&offer.id);
                 let browser_name = browser.clone();
                 if offer.via == OfferVia::Downloads
                     && let Some(path) = offer.path.as_deref()
@@ -627,6 +635,11 @@ impl Bridge {
             }
             "decision" => {
                 self.decision(message);
+            }
+            "isPickedFolder" => {
+                let picked =
+                    text("path").is_some_and(|path| (self.picked_check)(&path, browser.as_deref()));
+                reply(connection, id, json!({ "picked": picked }));
             }
             "browserFinished" => {
                 if let Some(offer_id) = text("offerId") {
@@ -910,15 +923,25 @@ impl Bridge {
         };
         let cancelled = message.get("cancelled").and_then(Value::as_bool) == Some(true);
         let answered = message.get("answered").and_then(Value::as_bool) == Some(true);
+        let picked_folder = message.get("pickedFolder").and_then(Value::as_bool) == Some(true);
+        let user_cancelled = message.get("userCancelled").and_then(Value::as_bool) == Some(true);
         let ms = message
             .get("ms")
             .and_then(Value::as_u64)
             .filter(|_| answered);
-        let pending = self
-            .pending_takes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(offer_id);
+        let pending = {
+            let mut state = self
+                .take_state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let removed = state.pending.remove(offer_id);
+            state.closed_offers.retain(|id| id != offer_id);
+            state.closed_offers.push_back(offer_id.to_owned());
+            while state.closed_offers.len() > SEEN_KEPT {
+                state.closed_offers.pop_front();
+            }
+            removed
+        };
         let hold_ms = message
             .get("holdMs")
             .and_then(Value::as_u64)
@@ -928,6 +951,24 @@ impl Bridge {
                     .map(|p| u64::try_from(p.offer.hold_duration().as_millis()).unwrap_or(u64::MAX))
             })
             .unwrap_or_else(|| u64::try_from(look::HOLD.as_millis()).unwrap_or(u64::MAX));
+
+        if picked_folder {
+            drop(pending);
+            self.forget_adoptable(offer_id);
+            self.changed(
+                self.seen
+                    .looked(offer_id, &LookAnswer::Left(LeftReason::PickedFolder)),
+            );
+            self.changed(self.seen.decided(offer_id, ms, hold_ms, false));
+            return;
+        }
+        if user_cancelled {
+            drop(pending);
+            self.forget_adoptable(offer_id);
+            self.changed(self.seen.browser_ended(offer_id, BrowserOutcome::Cancelled));
+            self.changed(self.seen.decided(offer_id, ms, hold_ms, false));
+            return;
+        }
 
         if cancelled && let Some(pending) = pending {
             self.forget_adoptable(offer_id);
@@ -1335,20 +1376,43 @@ impl Bridge {
         adoptable.remove(pos).map(|(_, meta)| meta)
     }
 
-    fn insert_pending_take(self: &Arc<Self>, pending: PendingTake) {
-        let id = pending.offer.id.clone();
-        self.pending_takes
+    fn reopen_offer(&self, offer_id: &str) {
+        self.take_state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(id.clone(), pending);
+            .closed_offers
+            .retain(|id| id != offer_id);
+    }
+
+    fn insert_pending_take(self: &Arc<Self>, pending: PendingTake) {
+        let id = pending.offer.id.clone();
+        let conn_id = pending.conn_id;
+        {
+            let connections = self
+                .connections
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if !connections.contains_key(&conn_id) {
+                return;
+            }
+            let mut state = self
+                .take_state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if state.closed_offers.iter().any(|closed| closed == &id) {
+                return;
+            }
+            state.pending.insert(id.clone(), pending);
+        }
         let bridge = Arc::downgrade(self);
         thread::spawn(move || {
             thread::sleep(PENDING_TAKE_TIMEOUT);
             if let Some(bridge) = bridge.upgrade() {
                 bridge
-                    .pending_takes
+                    .take_state
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
+                    .pending
                     .remove(&id);
             }
         });
@@ -2500,5 +2564,160 @@ mod tests {
         let seen = heard.seen.lock().unwrap();
         assert_eq!(seen[0].name, "Example Episode 1");
         assert_eq!(seen[0].verdict, SeenVerdict::Sent);
+    }
+
+    #[test]
+    fn drops_late_pending_take_when_decided_or_disconnected_and_handles_phase2_flags() {
+        let folder = tempfile::tempdir().unwrap();
+        let (bridge, heard, _sink, helper) =
+            connected_with(folder.path(), true, |path, _| path.contains("Picked"));
+        let server = TestServer::start(|_| {
+            Reply::new(200, vec![9u8; 64])
+                .with("Content-Type", "application/zip")
+                .with("Content-Disposition", "attachment; filename=\"a.zip\"")
+        });
+
+        // 1. isPickedFolder RPC respects picked_check.
+        send(
+            &helper,
+            json!({ "id": "pk1", "type": "isPickedFolder", "path": "D:\\Picked\\a.zip" }),
+        );
+        let picked_reply = answer(&helper);
+        assert_eq!(picked_reply["replyTo"], "pk1");
+        assert_eq!(picked_reply["picked"], true);
+
+        send(
+            &helper,
+            json!({ "id": "pk2", "type": "isPickedFolder", "path": "D:\\Downloads\\a.zip" }),
+        );
+        let default_reply = answer(&helper);
+        assert_eq!(default_reply["replyTo"], "pk2");
+        assert_eq!(default_reply["picked"], false);
+
+        // 2. pickedFolder: true drops pending take, forgets adoptable, and records Left(PickedFolder).
+        let picked_url = server.url("/picked.zip");
+        send(
+            &helper,
+            json!({ "id": "o1", "type": "offer", "offer": offer("o-picked", &picked_url, 64) }),
+        );
+        let verdict = answer(&helper);
+        assert_eq!(verdict["take"], true);
+        assert_eq!(
+            bridge.take_state.lock().unwrap().pending.len(),
+            1,
+            "held pending until decision"
+        );
+        send(
+            &helper,
+            json!({
+                "type": "decision",
+                "offerId": "o-picked",
+                "cancelled": false,
+                "answered": true,
+                "pickedFolder": true,
+                "ms": 4200,
+                "holdMs": 30000
+            }),
+        );
+        wait_for(|| {
+            heard.seen.lock().unwrap().iter().any(|entry| {
+                entry.id == "o-picked"
+                    && matches!(
+                        entry.verdict,
+                        SeenVerdict::Left {
+                            reason: LeftReason::PickedFolder
+                        }
+                    )
+            })
+        });
+        assert!(bridge.take_state.lock().unwrap().pending.is_empty());
+        assert!(bridge.forget_adoptable("o-picked").is_none());
+
+        // 3. userCancelled: true drops pending take, forgets adoptable, and records BrowserOutcome::Cancelled.
+        let cancelled_url = server.url("/cancelled.zip");
+        send(
+            &helper,
+            json!({ "id": "o2", "type": "offer", "offer": offer("o-cancel", &cancelled_url, 64) }),
+        );
+        let _ = answer(&helper);
+        send(
+            &helper,
+            json!({
+                "type": "decision",
+                "offerId": "o-cancel",
+                "cancelled": false,
+                "answered": true,
+                "userCancelled": true,
+                "ms": 4200,
+                "holdMs": 30000
+            }),
+        );
+        wait_for(|| {
+            heard.seen.lock().unwrap().iter().any(|entry| {
+                entry.id == "o-cancel" && entry.browser == Some(BrowserOutcome::Cancelled)
+            })
+        });
+        assert!(bridge.take_state.lock().unwrap().pending.is_empty());
+        assert!(bridge.forget_adoptable("o-cancel").is_none());
+
+        // 4. Late insert_pending_take for an already-decided offer drops immediately instead of dangling for 15s.
+        send(
+            &helper,
+            json!({ "type": "decision", "offerId": "o-already-decided", "cancelled": false, "answered": false, "ms": 3000, "holdMs": 3000 }),
+        );
+        wait_for(|| {
+            bridge
+                .take_state
+                .lock()
+                .unwrap()
+                .closed_offers
+                .iter()
+                .any(|id| id == "o-already-decided")
+        });
+        let client = look::client().unwrap();
+        let (_, stream) = look::probe(
+            &client,
+            &serde_json::from_value::<Offer>(offer("o-already-decided", &picked_url, 64)).unwrap(),
+            true,
+        );
+        bridge.insert_pending_take(PendingTake {
+            offer: serde_json::from_value(offer("o-already-decided", &picked_url, 64)).unwrap(),
+            browser: None,
+            size: 64,
+            body: stream.map(ProbeBody::Stream),
+            previous: None,
+            conn_id: 1,
+        });
+        assert!(
+            !bridge
+                .take_state
+                .lock()
+                .unwrap()
+                .pending
+                .contains_key("o-already-decided")
+        );
+
+        // 5. Late insert_pending_take for a disconnected connection drops immediately.
+        let (_, stream2) = look::probe(
+            &client,
+            &serde_json::from_value::<Offer>(offer("o-closed-conn", &picked_url, 64)).unwrap(),
+            true,
+        );
+        bridge.insert_pending_take(PendingTake {
+            offer: serde_json::from_value(offer("o-closed-conn", &picked_url, 64)).unwrap(),
+            browser: None,
+            size: 64,
+            body: stream2.map(ProbeBody::Stream),
+            previous: None,
+            conn_id: 999_999,
+        });
+        assert!(
+            !bridge
+                .take_state
+                .lock()
+                .unwrap()
+                .pending
+                .contains_key("o-closed-conn")
+        );
     }
 }

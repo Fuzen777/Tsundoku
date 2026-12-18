@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.188 · 2026-12-18
+
+### Fixed
+
+- **Two-Phase Browser Hand-Over on Slow Connections (TSUN-117, Extension `0.5.6`)**: `onHeadersReceived` still caps blocking header holds at `3 s` direct / `6 s` redirected, but instead of aborting the probe at `3 s` it now stays quiet while Phase 2 waits up to `30 s` (`look::ANSWER_WAIT` raised to `25 s` with blocking per-operation `read`/header timeouts, dropping late `PendingTake` streams immediately when abandoned/disconnected) to cancel and take over the in-progress browser download (including `onCreated` timing races and `isPickedFolder` checks) or adopt it cleanly once finished—fixing premature `"Left to the browser (no answer in time)"` toasts, un-suppressing delayed `"Adopted by Tsundoku"` toasts after warnings, and updating popup records in place.
+
 ## 0.2.187 · 2026-12-18
 
 ### Improved

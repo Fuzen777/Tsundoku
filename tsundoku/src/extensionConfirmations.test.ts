@@ -6,6 +6,7 @@ import {
   downloadToast,
   isOlderVersion,
   magnetToast,
+  recordSentence,
   resolveActionBadge,
   sendLinkToast,
   streamToast,
@@ -92,6 +93,82 @@ describe("downloadToast", () => {
         verdict: { take: false, match: false, adopt: true },
       }),
     ).toBeNull()
+
+    expect(
+      downloadToast({
+        name: "repeat-fast.zip",
+        answered: true,
+        taken: false,
+        browserFinished: true,
+        duplicate: true,
+        verdict: { take: true, match: true },
+      }),
+    ).toEqual({
+      tone: "warning",
+      badge: "!",
+      title: "Already downloaded — sent to Pending",
+      detail: "repeat-fast.zip",
+    })
+
+    expect(
+      downloadToast({
+        name: "picked.zip",
+        answered: true,
+        taken: false,
+        pickedFolder: true,
+        verdict: { take: true, match: true },
+      }),
+    ).toBeNull()
+
+    expect(
+      downloadToast({
+        name: "cancelled.zip",
+        answered: true,
+        taken: false,
+        userCancelled: true,
+        verdict: { take: true, match: true },
+      }),
+    ).toBeNull()
+
+    expect(
+      downloadToast({
+        name: "already-adopted.zip",
+        answered: true,
+        taken: false,
+        alreadyAdopted: true,
+        verdict: { take: true, match: true },
+      }),
+    ).toBeNull()
+  })
+
+  it("formats popup record sentences for adopted and late-resolved offers", () => {
+    expect(recordSentence({ kind: "adopted", name: "pack.zip", duplicate: false })).toBe(
+      "pack.zip: adopted by Tsundoku",
+    )
+    expect(recordSentence({ kind: "adopted", name: "pack.zip", duplicate: true })).toBe(
+      "pack.zip: downloaded before (sent to Pending)",
+    )
+    expect(
+      recordSentence({
+        kind: "decision",
+        name: "slow.zip",
+        answered: true,
+        taken: true,
+        duplicate: false,
+        ms: 4200,
+      }),
+    ).toBe("slow.zip: taken by Tsundoku (answered in 4200 ms)")
+    expect(
+      recordSentence({
+        kind: "decision",
+        name: "fast-slow.zip",
+        answered: true,
+        taken: false,
+        browserFinished: true,
+        match: true,
+        ms: 4200,
+      }),
+    ).toBe("fast-slow.zip: adopted by Tsundoku (answered in 4200 ms)")
   })
 })
 

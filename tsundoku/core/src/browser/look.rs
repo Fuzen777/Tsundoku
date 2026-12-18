@@ -28,8 +28,9 @@ use crate::pending::files::MAX_FILE_BYTES;
 pub const HOLD: Duration = Duration::from_secs(3);
 /// How long the extension holds a redirected download's answer (GitHub releases took up to 2.2 s in Step 1).
 pub const REDIRECT_HOLD: Duration = Duration::from_secs(6);
-/// How long the site has to answer, each request.
-pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(15);
+/// How long the site has to answer, each request. Kept strictly inside the extension's `LATE_TAKE_MS` (30 s)
+/// window so server stalls report `LeftReason::NoAnswer` rather than a silent `NoReply`.
+pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(25);
 /// How many redirects are followed at most.
 pub(crate) const REDIRECTS_AT_MOST: usize = 5;
 /// The browser's request headers sent again. The rest belongs to the connection (hop-by-hop ones, `Host`) or to the
@@ -118,12 +119,19 @@ pub struct Look {
 }
 
 /// The client looks go through: it follows no redirect itself, so cookies never follow one to another site, and
-/// it sends no header of its own beyond the connection's. It sets `connect_timeout` only on the client (Look mode sets
-/// `ANSWER_WAIT` per request) so streaming responses handed over in Take mode never abort mid-body on large files.
+/// it sends no header of its own beyond the connection's. It sets `connect_timeout` and `timeout` (in `reqwest::blocking`,
+/// `ClientBuilder::timeout` governs header arrival and per-`read()` idle waits without imposing a total-transfer
+/// deadline, guarding post-connect header stalls during Take mode while letting slow-speed streaming bodies in
+/// `direct_runner` continue indefinitely as long as bytes arrive within each idle window).
 pub fn client() -> reqwest::Result<Client> {
+    client_with_timeouts(ANSWER_WAIT, ANSWER_WAIT)
+}
+
+pub(crate) fn client_with_timeouts(connect: Duration, read: Duration) -> reqwest::Result<Client> {
     Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(ANSWER_WAIT)
+        .connect_timeout(connect)
+        .timeout(read)
         .build()
 }
 
@@ -646,5 +654,69 @@ mod tests {
         let (page_look, _) =
             probe_with_torrent_check(&client().unwrap(), &page_offer, true, |_| true);
         assert_eq!(page_look.answer, LookAnswer::Left(LeftReason::Page));
+    }
+
+    #[test]
+    fn answer_wait_sits_inside_extension_late_take_window() {
+        assert_eq!(ANSWER_WAIT, Duration::from_secs(25));
+    }
+
+    #[test]
+    fn read_timeout_catches_post_connect_header_stall_in_take_mode() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf);
+                std::thread::sleep(Duration::from_millis(400));
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+        });
+
+        let client =
+            client_with_timeouts(Duration::from_secs(2), Duration::from_millis(150)).unwrap();
+        let sent = offer(&format!("http://{addr}/stalled.zip"), Some(100));
+        let (look, stream) = probe(&client, &sent, true);
+        assert_eq!(look.answer, LookAnswer::Left(LeftReason::NoAnswer));
+        assert!(stream.is_none());
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn slow_chunked_stream_keeps_flowing_under_read_timeout() {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 16\r\nConnection: close\r\n\r\n",
+                );
+                let _ = stream.flush();
+                for chunk in [b"aaaa", b"bbbb", b"cccc", b"dddd"] {
+                    std::thread::sleep(Duration::from_millis(100));
+                    let _ = stream.write_all(chunk);
+                    let _ = stream.flush();
+                }
+            }
+        });
+
+        let client =
+            client_with_timeouts(Duration::from_secs(2), Duration::from_millis(250)).unwrap();
+        let sent = offer(&format!("http://{addr}/slow.zip"), Some(16));
+        let (look, stream) = probe(&client, &sent, true);
+        assert_eq!(look.answer, LookAnswer::File { size: 16 });
+        let mut response = stream.expect("open stream");
+        let mut body = Vec::new();
+        response.read_to_end(&mut body).unwrap();
+        assert_eq!(body, b"aaaabbbbccccdddd");
+        let _ = handle.join();
     }
 }

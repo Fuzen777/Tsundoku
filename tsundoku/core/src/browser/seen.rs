@@ -550,4 +550,53 @@ mod tests {
         seen.clear();
         assert!(seen.list().is_empty());
     }
+
+    #[test]
+    fn preserves_two_phase_late_take_picked_folder_timeout_and_adopted() {
+        let seen = SeenList::default();
+
+        // Phase 2 late take (> 3s Phase 1 hold, <= 30s LATE_TAKE_MS) resolves as Taken.
+        seen.offered(&offer("late-take"), 100);
+        seen.looked("late-take", &LookAnswer::File { size: 10 });
+        assert_eq!(
+            seen.decided("late-take", Some(4500), 30_000, true)
+                .unwrap()
+                .verdict,
+            SeenVerdict::Taken
+        );
+
+        // Picked folder discovered in Phase 2 records Left(PickedFolder).
+        seen.offered(&offer("picked-late"), 200);
+        seen.looked("picked-late", &LookAnswer::Left(LeftReason::PickedFolder));
+        assert_eq!(
+            seen.decided("picked-late", Some(4500), 30_000, false)
+                .unwrap()
+                .verdict,
+            SeenVerdict::Left {
+                reason: LeftReason::PickedFolder
+            }
+        );
+
+        // 25s server stall reports Left(NoAnswer) when answered inside 30s LATE_TAKE_MS window.
+        seen.offered(&offer("stalled"), 300);
+        seen.looked("stalled", &LookAnswer::Left(LeftReason::NoAnswer));
+        assert_eq!(
+            seen.decided("stalled", Some(25_050), 30_000, false)
+                .unwrap()
+                .verdict,
+            SeenVerdict::Left {
+                reason: LeftReason::NoAnswer
+            }
+        );
+
+        // Decided arriving after Adopted never overwrites Adopted.
+        seen.offered(&offer("already-adopted"), 400);
+        seen.adopted("already-adopted");
+        assert_eq!(
+            seen.decided("already-adopted", Some(4500), 30_000, false)
+                .unwrap()
+                .verdict,
+            SeenVerdict::Adopted
+        );
+    }
 }

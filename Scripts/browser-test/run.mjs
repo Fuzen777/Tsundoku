@@ -50,6 +50,8 @@ if (!zenExe || !fs.existsSync(zenExe)) {
   throw new Error('Could not find Zen Browser exe. Pass --zen <path>.')
 }
 
+const manifestPath = path.join(repoRoot, 'tsundoku', 'browser-extension', 'manifest.json')
+const expectedExtensionVersion = JSON.parse(fs.readFileSync(manifestPath, 'utf8')).version
 const screenshotsDir = flag('--screenshots')
 const keepFiles = hasFlag('--keep')
 const workRoot = flag('--dir') ?? fs.mkdtempSync(path.join(os.tmpdir(), 'tsundoku-browser-test-'))
@@ -344,6 +346,7 @@ function startTestServer() {
     'picked-attr.txt': Buffer.from('picked-folder-untouched-content', 'utf8'),
     'post.bin': fileBytes('post.bin', 64 * 1024),
     'slow-slot.bin': fileBytes('slow-slot.bin', 512 * 1024),
+    'slow-direct.bin': fileBytes('slow-direct.bin', 512 * 1024),
     'wait-cookie.bin': fileBytes('wait-cookie.bin', 64 * 1024),
     'small-rule.bin': fileBytes('small-rule.bin', 32 * 1024),
     'leave-me.bin': fileBytes('leave-me.bin', 48 * 1024),
@@ -524,6 +527,12 @@ function startTestServer() {
         }
         return sendAttachment(res, 'slow-slot.bin', files['slow-slot.bin'])
       }
+      case '/file/slow-direct.bin': {
+        if (fromApp) {
+          return setTimeout(() => sendAttachment(res, 'slow-direct.bin', files['slow-direct.bin']), 4200)
+        }
+        return sendSlowFile(res, files['slow-direct.bin'], { name: 'slow-direct.bin', chunkDelayMs: 700, chunkSize: 64 * 1024 })
+      }
       case '/file/wait-cookie.bin': {
         if (!fromApp) return sendAttachment(res, 'wait-cookie.bin', files['wait-cookie.bin'])
         waitCookieHits.browserOrProbe += 1
@@ -702,8 +711,8 @@ async function main() {
   say(`App started (${spawnedAppPid}) on CDP ${devtools}.`)
   const started = await status()
   check(
-    'helper registered & shipped extension 0.3.0',
-    started.helper.kind === 'registered' && started.extension.version === '0.3.0',
+    `helper registered & shipped extension ${expectedExtensionVersion}`,
+    started.helper.kind === 'registered' && started.extension.version === expectedExtensionVersion,
     JSON.stringify({ helper: started.helper, version: started.extension?.version }),
   )
   check('Take starts ON by default', started.take === true, String(started.take))
@@ -868,6 +877,20 @@ async function main() {
         redirItem?.state === 'done' &&
         fs.existsSync(redirPath) &&
         sha256(fs.readFileSync(redirPath)) === sha256(testServer.files['take-redirect.bin']),
+    )
+
+    // 5b. Slow direct Late Take (4.2s > 3s Phase 1 hold, < 30s Phase 2 window)
+    await click(`${testServer.base}/file/slow-direct.bin`)
+    const slowDirectSeen = await waitForSeen('slow-direct.bin', (e) => e.verdict.kind === 'taken', 40_000)
+    const slowDirectItem = await waitForQueue('slow-direct.bin', (i) => i.state === 'done', 40_000)
+    const slowDirectPath = path.join(routedDownloads, 'slow-direct.bin')
+    check(
+      '5b. Slow direct Late Take (4.2s > 3s hold): Seen=Taken, browser cancelled & SHA-256 matches',
+      slowDirectSeen?.verdict.kind === 'taken' &&
+        slowDirectItem?.state === 'done' &&
+        !fs.existsSync(path.join(browserDownloads, 'slow-direct.bin')) &&
+        fs.existsSync(slowDirectPath) &&
+        sha256(fs.readFileSync(slowDirectPath)) === sha256(testServer.files['slow-direct.bin']),
     )
 
     // 6. <a download> Adopt race

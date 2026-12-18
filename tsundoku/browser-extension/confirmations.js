@@ -85,21 +85,38 @@ export function resolveActionBadge({ flash = null, streamCount = 0, updateAvaila
 }
 
 /**
- * Confirmation payload for Take-mode download offers; null stays silent (Leave rules, non-matching Rules mode).
+ * Confirmation payload for Take-mode download offers; null stays silent (Leave rules, non-matching Rules mode, picked
+ * folders, user-cancelled downloads, or offers already adopted in the meantime).
  * @param {{
  *   name?: string | null,
  *   answered: boolean,
  *   taken: boolean,
  *   duplicate?: boolean,
  *   browserFinished?: boolean,
+ *   pickedFolder?: boolean,
+ *   userCancelled?: boolean,
+ *   alreadyAdopted?: boolean,
  *   verdict?: { take?: boolean, match?: boolean, adopt?: boolean, error?: string } | null,
  *   reason?: string | null,
  * }} input
  * @returns {ConfirmationToast | null}
  */
-export function downloadToast({ name, answered, taken, duplicate, browserFinished, verdict, reason }) {
+export function downloadToast({
+  name,
+  answered,
+  taken,
+  duplicate,
+  browserFinished,
+  pickedFolder,
+  userCancelled,
+  alreadyAdopted,
+  verdict,
+  reason,
+}) {
+  if (alreadyAdopted || pickedFolder || userCancelled) return null
   const itemName = name || 'Download'
-  if (taken && duplicate) {
+  const matched = verdict?.take === true && verdict?.match === true
+  if ((taken || (!taken && browserFinished && matched)) && duplicate) {
     return {
       tone: 'warning',
       badge: '!',
@@ -107,7 +124,7 @@ export function downloadToast({ name, answered, taken, duplicate, browserFinishe
       detail: itemName,
     }
   }
-  if (taken || (!taken && browserFinished && verdict?.take === true && verdict?.match === true)) {
+  if (taken || (!taken && browserFinished && matched)) {
     return {
       tone: 'success',
       badge: '✓',
@@ -132,6 +149,34 @@ export function downloadToast({ name, answered, taken, duplicate, browserFinishe
       title: 'Left to the browser',
       detail: reason ? `${itemName} (${reason})` : itemName,
     }
+  }
+  return null
+}
+
+/**
+ * Formats one popup `records` entry into its human-readable sentence, or null if omitted.
+ * @param {Record<string, any>} entry
+ * @returns {string | null}
+ */
+export function recordSentence(entry) {
+  const name = entry?.name ?? 'A download'
+  if (entry?.kind === 'adopted') {
+    return entry.duplicate ? `${name}: downloaded before (sent to Pending)` : `${name}: adopted by Tsundoku`
+  }
+  if (entry?.kind === 'decision') {
+    if (!entry.answered) return `${name}: left to the browser (${entry.reason})`
+    if (entry.taken && entry.duplicate) return `${name}: downloaded before (sent to Pending)`
+    if (entry.taken) return `${name}: taken by Tsundoku (answered in ${entry.ms} ms)`
+    if (entry.browserFinished && entry.match) return `${name}: adopted by Tsundoku (answered in ${entry.ms} ms)`
+    if (entry.match && entry.late) return `${name}: Tsundoku could take it, but answered too late (${entry.ms} ms)`
+    if (entry.match) return `${name}: Tsundoku would take it (answered in ${entry.ms} ms)`
+    return `${name}: left to the browser (${entry.reason})`
+  }
+  if (entry?.kind === 'notOffered') return `${name}: left to the browser (a ${entry.method} request)`
+  if (entry?.kind === 'bypassed') return `${name}: left to the browser (Alt+click)`
+  if (entry?.kind === 'sent') {
+    const target = entry.outcome === 'torrents' ? 'Torrents' : 'Pending'
+    return `${name}: sent to ${target}`
   }
   return null
 }

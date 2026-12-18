@@ -1,6 +1,6 @@
 // The popup: whether Tsundoku answers, On/Off for this browser, Take / Rules / Look status, Send This Page, Page Restyling, and latest verdicts.
 
-import { isOlderVersion } from './confirmations.js'
+import { isOlderVersion, recordSentence } from './confirmations.js'
 import {
   RESTYLE_STORAGE_KEYS,
   isHostPaused,
@@ -14,26 +14,6 @@ const SHOWN = 12
 let currentHost = ''
 let currentPausedSites = []
 let currentTabId = -1
-
-/** One line for a record, or null for one the popup leaves out. */
-function sentence(entry) {
-  const name = entry.name ?? 'A download'
-  if (entry.kind === 'decision') {
-    if (!entry.answered) return `${name}: left to the browser (${entry.reason})`
-    if (entry.taken && entry.duplicate) return `${name}: downloaded before (sent to Pending)`
-    if (entry.taken) return `${name}: taken by Tsundoku (answered in ${entry.ms} ms)`
-    if (entry.match && entry.late) return `${name}: Tsundoku could take it, but answered too late (${entry.ms} ms)`
-    if (entry.match) return `${name}: Tsundoku would take it (answered in ${entry.ms} ms)`
-    return `${name}: left to the browser (${entry.reason})`
-  }
-  if (entry.kind === 'notOffered') return `${name}: left to the browser (a ${entry.method} request)`
-  if (entry.kind === 'bypassed') return `${name}: left to the browser (Alt+click)`
-  if (entry.kind === 'sent') {
-    const target = entry.outcome === 'torrents' ? 'Torrents' : 'Pending'
-    return `${name}: sent to ${target}`
-  }
-  return null
-}
 
 function outcomeText(reply) {
   if (!reply?.ok) return reply?.error || "Couldn't send page."
@@ -96,7 +76,7 @@ function show(state) {
 
   const latest = document.getElementById('latest')
   latest.replaceChildren()
-  const lines = state.records.map(sentence).filter(Boolean).slice(-SHOWN).reverse()
+  const lines = state.records.map(recordSentence).filter(Boolean).slice(-SHOWN).reverse()
   for (const line of lines.length ? lines : ['Nothing yet.']) {
     const item = document.createElement('li')
     item.textContent = line
