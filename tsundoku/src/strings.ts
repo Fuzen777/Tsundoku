@@ -1704,6 +1704,10 @@ export const strings = {
     },
     schedule: {
       nextCheck: (time: string) => `Next check: ${time}`,
+      nextCheckIn: (countdown: string) => `Next check in ${countdown}`,
+      countdownHoursMinutes: (hours: number, minutes: number) => `${hours}h ${minutes}m`,
+      countdownHours: (hours: number) => `${hours}h`,
+      countdownMinutes: (minutes: number) => `${minutes}m`,
       nextCheckSoon: "Next check soon",
       paused: "Scheduled checks paused",
       pausedHint: "Scheduled checks are paused. Resume them from the Pause button in the title bar.",

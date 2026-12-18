@@ -230,7 +230,7 @@ export function WatchedView() {
         scheduleStatus && (
           <span
             className={classes("text-xs tabular-nums", scheduleStatus.paused ? "text-warning" : "text-fg-muted")}
-            data-tooltip={scheduleStatus.paused ? text.schedule.pausedHint : undefined}
+            data-tooltip={scheduleStatus.tooltip}
           >
             {scheduleStatus.text}
           </span>

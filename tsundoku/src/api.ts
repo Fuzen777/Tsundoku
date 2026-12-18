@@ -1869,7 +1869,10 @@ export function getWatchedOptions(): Promise<WatchedSettings> {
 
 /** Saves Settings → Watched, and resolves to the options as saved. Rejects with a DownloadError. */
 export function saveWatchedOptions(options: WatchedSettings): Promise<WatchedSettings> {
-  if (!isTauri()) return outsideTauri()
+  if (!isTauri()) {
+    standIns.watchedOptions = { ...options }
+    return Promise.resolve({ ...standIns.watchedOptions })
+  }
   return invoke<WatchedSettings>("save_watched_options", { options })
 }
 

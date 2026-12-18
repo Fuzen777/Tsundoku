@@ -94,6 +94,23 @@ export function nextScheduledCheckMs(
   return anyDue ? nowMs : slotMs + DAY_MS
 }
 
+export interface WatchedScheduleStatus {
+  text: string
+  paused: boolean
+  tooltip?: string
+}
+
+/** Compact relative countdown for `deltaMs > 60_000` (e.g. `"2h 15m"`, `"45m"`, `"24h"`). */
+function formatRelativeCountdown(deltaMs: number): string {
+  const totalMinutes = Math.max(1, Math.round(deltaMs / 60_000))
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  const text = strings.watched.schedule
+  if (hours > 0 && minutes > 0) return text.countdownHoursMinutes(hours, minutes)
+  if (hours > 0) return text.countdownHours(hours)
+  return text.countdownMinutes(minutes)
+}
+
 /** Subtle status label shown in Settings → Watched and the Watched view header while a schedule is enabled. */
 export function describeWatchedSchedule(
   schedule: WatchedSchedule,
@@ -101,25 +118,34 @@ export function describeWatchedSchedule(
   paused: boolean,
   nowMs = Date.now(),
   locale?: string,
-): { text: string; paused: boolean } | null {
+): WatchedScheduleStatus | null {
   if (schedule.kind === "off") return null
   const text = strings.watched.schedule
-  if (paused) return { text: text.paused, paused: true }
+  if (paused) return { text: text.paused, paused: true, tooltip: text.pausedHint }
   if (sources.length === 0) return { text: text.noSources, paused: false }
   const nextMs = nextScheduledCheckMs(schedule, sources, nowMs)
   if (nextMs === null) return null
-  if (nextMs <= nowMs + 60_000) {
+  const deltaMs = nextMs - nowMs
+  if (deltaMs <= 60_000) {
     return { text: text.nextCheckSoon, paused: false }
   }
-  return { text: text.nextCheck(formatClockTime(nextMs, locale, undefined, nowMs)), paused: false }
+  const exactClock = text.nextCheck(formatClockTime(nextMs, locale, undefined, nowMs))
+  if (deltaMs <= DAY_MS) {
+    return {
+      text: text.nextCheckIn(formatRelativeCountdown(deltaMs)),
+      paused: false,
+      tooltip: exactClock,
+    }
+  }
+  return { text: exactClock, paused: false }
 }
 
-/** Subscribes to live 30-second refreshes so the subtle "Next check: …" hint stays accurate. */
+/** Subscribes to live 30-second refreshes so the subtle "Next check…" hint stays accurate. */
 export function useWatchedScheduleStatus(
   schedule: WatchedSchedule | undefined,
   sources: readonly Pick<WatchedSource, "lastCheckedAt" | "checking">[],
   paused: boolean,
-): { text: string; paused: boolean } | null {
+): WatchedScheduleStatus | null {
   const [nowMs, setNowMs] = useState(() => Date.now())
   const active = schedule !== undefined && schedule.kind !== "off" && !paused
   useEffect(() => {

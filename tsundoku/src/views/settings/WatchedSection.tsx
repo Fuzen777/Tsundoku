@@ -85,7 +85,7 @@ export function WatchedSection() {
           </div>
           {scheduleStatus && (
             <p className={classes("text-xs tabular-nums", scheduleStatus.paused ? "text-warning" : "text-fg-secondary")}>
-              {scheduleStatus.text}
+              <span data-tooltip={scheduleStatus.tooltip}>{scheduleStatus.text}</span>
             </p>
           )}
         </Field>

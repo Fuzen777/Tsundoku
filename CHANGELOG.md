@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.183 · 2026-12-18
+
+### Improved
+
+- **Relative Next-Check Time in Feeds (TSUN-112)**: the **Feeds** header and **Settings → Downloads → Feeds** scheduled check label now display a compact relative countdown when the next check is within 24 hours (e.g. `Next check in 2h 15m`, `Next check in 45m`, or `Next check in 24h`) with the exact local clock time in its hover tooltip.
+
 ## 0.2.182 · 2026-12-18
 
 ### Added
