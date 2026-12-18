@@ -198,7 +198,9 @@ fn download(
                 file.size = metadata.len();
                 meter.grow(file.size);
                 if let Some(name) = window_file.file_name() {
-                    file.path = PathBuf::from(hosts::safe_name(&name.to_string_lossy()));
+                    let raw = name.to_string_lossy();
+                    file.path =
+                        PathBuf::from(hosts::safe_name(super::runner::strip_part_suffix(&raw)));
                 }
             }
             let destination = destination_of(&job.folder, &file.path, single_name);
@@ -246,7 +248,8 @@ fn download(
             pause_between(pause.random(), cancel)?;
         }
         fetched_one = true;
-        let part = job.temp_folder.join(format!("{index}.part"));
+        let part = super::runner::part_path(&job.temp_folder, &index.to_string());
+        super::runner::migrate_legacy_part(&job.temp_folder.join(format!("{index}.part")), &part);
         let offset = fs::metadata(&part).map_or(0, |metadata| metadata.len());
         // The address the window offered, or one it gave before: asked first, and kept only when it's strictly the
         // file. Anything else leaves an offered file to the window, and a file it gave before to its host.
@@ -1090,12 +1093,24 @@ mod tests {
     #[test]
     fn places_a_file_in_its_folder() {
         let folder = tempfile::tempdir().unwrap();
-        let part = folder.path().join("0.part");
+        let part = super::super::runner::part_path(folder.path(), "0");
         fs::write(&part, "data").unwrap();
         let destination = folder.path().join("Shared").join("Sub").join("a.txt");
         assert_eq!(place(&part, &destination).unwrap(), destination);
         assert_eq!(fs::read_to_string(&destination).unwrap(), "data");
         assert!(!part.exists());
+
+        // Legacy `0.part` migrates cleanly to `0.tsundoku.part`, and strip_part_suffix cleans check-window names.
+        let legacy = folder.path().join("legacy.part");
+        let current = folder.path().join("legacy.tsundoku.part");
+        fs::write(&legacy, "resumed").unwrap();
+        super::super::runner::migrate_legacy_part(&legacy, &current);
+        assert!(!legacy.exists());
+        assert_eq!(fs::read_to_string(&current).unwrap(), "resumed");
+        assert_eq!(
+            super::super::runner::strip_part_suffix("Archive.zip.tsundoku.part"),
+            "Archive.zip"
+        );
     }
 
     #[test]

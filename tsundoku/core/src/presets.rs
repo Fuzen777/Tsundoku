@@ -127,6 +127,7 @@ const REFUSED_LONG_OPTIONS: &[&str] = &[
     "--print",
     "--print-to-file",
     "--progress-template",
+    "--no-part",
     "--quiet",
     "--no-progress",
     "--simulate",
@@ -862,6 +863,12 @@ mod tests {
         preset.extra_arguments = "--yes-playlist".to_owned();
         assert!(matches!(
             manager.save(preset),
+            Err(PresetError::RefusedArgument { .. })
+        ));
+        let mut no_part_preset = manager.get("best-video").unwrap();
+        no_part_preset.extra_arguments = "--no-part".to_owned();
+        assert!(matches!(
+            manager.save(no_part_preset),
             Err(PresetError::RefusedArgument { .. })
         ));
         assert_eq!(manager.get("best-video").unwrap().extra_arguments, "");

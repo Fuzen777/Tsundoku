@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::runner::{
     JobOutcome, JobSpec, KEPT_ERROR_LINES, PostJob, make_folders, open_log, seconds_since_epoch,
-    write_log,
+    shield_temp_files, unshield_temp_files, write_log,
 };
 use super::{DownloadError, DownloadProgress, DownloadStage};
 use crate::cancel::CancelToken;
@@ -42,6 +42,7 @@ pub(super) fn run(
     if let Err(error) = make_folders(job) {
         return JobOutcome::Failed(error);
     }
+    unshield_temp_files(&job.temp_folder);
     if let Some(error) = pixiv_warning::refusal(&job.url) {
         return JobOutcome::Failed(DownloadError::YtDlp { error });
     }
@@ -95,7 +96,7 @@ pub(super) fn run(
     });
 
     pixiv_warning::note_download(&job.url, u32::try_from(files.len()).unwrap_or(u32::MAX));
-    match result {
+    let outcome = match result {
         Err(RunError::Cancelled) => JobOutcome::Cancelled,
         Err(RunError::Start { source, .. }) => JobOutcome::Failed(DownloadError::YtDlp {
             error: PreviewError::Tool {
@@ -118,7 +119,11 @@ pub(super) fn run(
             format: None,
             shared: Vec::new(),
         },
+    };
+    if !matches!(outcome, JobOutcome::Finished { .. }) {
+        shield_temp_files(&job.temp_folder);
     }
+    outcome
 }
 
 /// gallery-dl's arguments for a post: its files straight into the item's folder under the names Settings gives,
@@ -142,6 +147,8 @@ pub(crate) fn arguments(
     .map(|arg| (*arg).to_owned())
     .collect();
     args.extend([
+        "-o".to_owned(),
+        "downloader.part=true".to_owned(),
         "-o".to_owned(),
         format!("downloader.part-directory={}", job.temp_folder.display()),
         // Exactly this folder, without gallery-dl's own subfolders.
@@ -423,6 +430,7 @@ mod tests {
             pair(&args, "--filename"),
             Some("{username|'natgeo'} 2026-11-04 DfPQchkG1tg {num|filename}.{extension}")
         );
+        assert!(args.contains(&"downloader.part=true".to_owned()));
         assert!(
             args.contains(
                 &r"downloader.part-directory=D:\Pictures\Instagram\.tsundoku-9".to_owned()

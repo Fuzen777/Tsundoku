@@ -2,8 +2,6 @@
 //! text as it is now, its cover is read as previews read Pixiv's pictures (with Pixiv's Referer), and the book is
 //! written into the item's folder, named after the novel, with a free name (" (2)") when one of its name is there.
 
-use std::path::PathBuf;
-
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
@@ -120,13 +118,23 @@ pub(super) fn run(
             .unwrap_or_else(|| hosts::safe_name(&novel.title))
     );
     let wanted = job.folder.join(&name);
-    let path: PathBuf = if job.overwrite {
-        wanted
+    let part = super::runner::part_path(&job.temp_folder, "novel");
+    let write_outcome = epub::write(&novel.book(cover), &part);
+    if let Err(error) = write_outcome {
+        let _ = std::fs::remove_file(&part);
+        return JobOutcome::Failed(DownloadError::Unexpected {
+            detail: format!("the book couldn't be written: {error}"),
+        });
+    }
+    let placed = if job.overwrite {
+        std::fs::rename(&part, &wanted)
+            .map(|()| wanted)
+            .map_err(|error| format!("the book couldn't be moved: {error}"))
     } else {
-        super::file_runner::free_name(&wanted)
+        super::file_runner::place(&part, &wanted).map_err(|error| error.to_string())
     };
-    match epub::write(&novel.book(cover), &path) {
-        Ok(()) => {
+    match placed {
+        Ok(path) => {
             write_log(&mut log, &format!("wrote {}", path.display()));
             JobOutcome::Finished {
                 files: vec![path],
@@ -134,8 +142,9 @@ pub(super) fn run(
                 shared: Vec::new(),
             }
         }
-        Err(error) => JobOutcome::Failed(DownloadError::Unexpected {
-            detail: format!("the book couldn't be written: {error}"),
-        }),
+        Err(detail) => {
+            let _ = std::fs::remove_file(&part);
+            JobOutcome::Failed(DownloadError::Unexpected { detail })
+        }
     }
 }

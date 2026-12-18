@@ -280,7 +280,7 @@ impl DownloadQueue {
             path: folder.display().to_string(),
             detail: error.to_string(),
         })?;
-        let path = folder.join(name);
+        let path = folder.join(format!("{name}{}", super::runner::PART_SUFFIX));
         let _ = fs::remove_file(&path);
         self.schedule();
         Ok(path)

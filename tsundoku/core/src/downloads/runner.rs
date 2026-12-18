@@ -2,6 +2,7 @@
 //! (`post_runner`), its progress read as it goes and its output kept in the item's log. A trait, so the queue's
 //! tests can use a runner that doesn't download.
 
+use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -28,6 +29,87 @@ use crate::tools::{ToolCacheFolder, ToolError, start_error};
 
 /// The most recent lines of a tool's error output kept to explain a failure.
 pub(super) const KEPT_ERROR_LINES: usize = 50;
+
+/// Suffix appended to all in-flight and paused partial files inside Tsundoku's per-download temp folders so
+/// recursive folder watchers never mistake incomplete media or archives for finished files.
+pub(super) const PART_SUFFIX: &str = ".tsundoku.part";
+
+/// Returns the `.tsundoku.part` path inside `temp_folder` for `stem`.
+pub(super) fn part_path(temp_folder: &Path, stem: &str) -> PathBuf {
+    temp_folder.join(format!("{stem}{PART_SUFFIX}"))
+}
+
+/// Migrates a pre-upgrade `.part` file into its new `.tsundoku.part` path before resuming, if present.
+pub(super) fn migrate_legacy_part(legacy: &Path, current: &Path) {
+    if !current.exists() && legacy.is_file() {
+        let _ = fs::rename(legacy, current);
+    }
+}
+
+/// Strips `.tsundoku.part` (case-insensitive) from a filename when present.
+pub(super) fn strip_part_suffix(name: &str) -> &str {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(PART_SUFFIX) {
+        &name[..name.len() - PART_SUFFIX.len()]
+    } else {
+        name
+    }
+}
+
+/// Shields every file inside `dir` (recursively) that does not already end in `.tsundoku.part` by appending
+/// `.tsundoku.part` so paused or failed downloads never leave final media extensions on disk.
+pub(super) fn shield_temp_files(dir: &Path) {
+    rewrite_temp_files(dir, true);
+}
+
+/// Restores shielded `.tsundoku.part` filenames inside `dir` back to their tool-native names before resuming.
+pub(super) fn unshield_temp_files(dir: &Path) {
+    rewrite_temp_files(dir, false);
+}
+
+fn rewrite_temp_files(dir: &Path, shield: bool) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            rewrite_temp_files(&path, shield);
+            continue;
+        }
+        if !file_type.is_file() {
+            continue;
+        }
+        let Some(name_os) = path.file_name() else {
+            continue;
+        };
+        let name = name_os.to_string_lossy();
+        let lower = name.to_ascii_lowercase();
+        let target = if shield {
+            if lower.ends_with(PART_SUFFIX) {
+                continue;
+            }
+            let mut next = OsString::from(name_os);
+            next.push(PART_SUFFIX);
+            path.with_file_name(next)
+        } else {
+            if !lower.ends_with(PART_SUFFIX) {
+                continue;
+            }
+            let trimmed = &name[..name.len() - PART_SUFFIX.len()];
+            if trimmed.is_empty() {
+                continue;
+            }
+            path.with_file_name(trimmed)
+        };
+        if !target.exists() {
+            let _ = fs::rename(&path, &target);
+        }
+    }
+}
 
 /// Everything one run of a download needs.
 #[derive(Clone)]
@@ -249,8 +331,10 @@ fn run_yt_dlp(
     if let Err(error) = make_folders(job) {
         return JobOutcome::Failed(error);
     }
+    unshield_temp_files(&job.temp_folder);
     let result_file = job.temp_folder.join("tsundoku-result.json");
     let _ = fs::remove_file(&result_file);
+    let _ = fs::remove_file(format!("{}{PART_SUFFIX}", result_file.display()));
     let resolved_headers = resolve_stream_headers(job);
     let args = match arguments_with_headers(job, &result_file, &resolved_headers) {
         Ok(args) => args,
@@ -289,7 +373,7 @@ fn run_yt_dlp(
         }
     });
 
-    match result {
+    let outcome = match result {
         Err(RunError::Cancelled) => JobOutcome::Cancelled,
         Err(RunError::Start { source, .. }) => JobOutcome::Failed(DownloadError::YtDlp {
             error: PreviewError::Tool {
@@ -307,7 +391,11 @@ fn run_yt_dlp(
             })
         }
         Ok(_) => read_result(&result_file),
+    };
+    if !matches!(outcome, JobOutcome::Finished { .. }) {
+        shield_temp_files(&job.temp_folder);
     }
+    outcome
 }
 
 /// yt-dlp's arguments for a download: Tsundoku's own (progress, paths, tools), then the preset's, then the link.
@@ -476,6 +564,8 @@ fn arguments_with_headers(
         ]);
     }
     args.extend(preset.to_args()?);
+    // Enforce `.part` temporary files even if a preset's extra arguments attempt something unusual.
+    args.push("--part".to_owned());
     if job.post.is_none()
         && job.direct.is_none()
         && job.files.is_none()
@@ -856,5 +946,38 @@ mod tests {
             logged.contains("Referer: https://vod.example.org/watch/1"),
             "{logged}"
         );
+    }
+
+    #[test]
+    fn enforces_part_flag_after_preset_and_shields_resumes_temp_files() {
+        let args = arguments(&job("best-video", false), Path::new("result.json")).unwrap();
+        let preset_end = args.iter().position(|arg| arg == "--").unwrap();
+        let part_pos = args.iter().rposition(|arg| arg == "--part").unwrap();
+        let preset_start = args.iter().position(|arg| arg == "-f").unwrap();
+        assert!(part_pos > preset_start && part_pos < preset_end);
+
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let raw_video = nested.join("clip.mp4");
+        let already_shielded = root.path().join("0.tsundoku.part");
+        let ytdlp_part = root.path().join("video.mp4.part");
+        fs::write(&raw_video, b"partial-mp4").unwrap();
+        fs::write(&already_shielded, b"partial-direct").unwrap();
+        fs::write(&ytdlp_part, b"partial-ytdlp").unwrap();
+
+        shield_temp_files(root.path());
+        assert!(!raw_video.exists());
+        assert!(!ytdlp_part.exists());
+        assert!(nested.join("clip.mp4.tsundoku.part").is_file());
+        assert!(root.path().join("video.mp4.part.tsundoku.part").is_file());
+        // Already `.tsundoku.part` files are not double-suffixed.
+        assert!(already_shielded.is_file());
+        assert!(!root.path().join("0.tsundoku.part.tsundoku.part").exists());
+
+        unshield_temp_files(root.path());
+        assert!(raw_video.is_file());
+        assert!(ytdlp_part.is_file());
+        assert!(root.path().join("0").is_file() || already_shielded.is_file());
     }
 }

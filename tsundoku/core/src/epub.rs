@@ -5,7 +5,7 @@
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -67,9 +67,11 @@ fn page_name(index: usize) -> String {
     format!("page-{index:04}.xhtml")
 }
 
-/// Writes the book to `path`, written beside it first, then moved into place.
+/// Writes the book to `path`, written beside it first under `.tsundoku.part`, then moved into place.
 pub fn write(book: &Book, path: &Path) -> std::io::Result<()> {
-    let written = path.with_extension("epub.part");
+    let mut partial_name = path.as_os_str().to_os_string();
+    partial_name.push(".tsundoku.part");
+    let written = PathBuf::from(partial_name);
     let result = write_to(book, &written).and_then(|()| fs::rename(&written, path));
     if result.is_err() {
         let _ = fs::remove_file(&written);
@@ -352,7 +354,7 @@ mod tests {
         ));
         assert!(read("OEBPS/nav.xhtml").contains("<li><a href=\"page-0001.xhtml\">One</a></li>"));
         assert!(read("OEBPS/page-0002.xhtml").contains("<p>Again</p>"));
-        assert!(!folder.path().join("book.epub.part").exists());
+        assert!(!folder.path().join("book.epub.tsundoku.part").exists());
     }
 
     #[test]

@@ -174,7 +174,8 @@ fn download(
         Path::new(&direct.file.file_name),
         job.shared_file_name.as_deref(),
     );
-    let part = job.temp_folder.join("0.part");
+    let part = super::runner::part_path(&job.temp_folder, "0");
+    super::runner::migrate_legacy_part(&job.temp_folder.join("0.part"), &part);
     let mut offset = fs::metadata(&part).map_or(0, |metadata| metadata.len());
     let expected = direct.file.expected_size;
     if let Some(total) = expected {
@@ -691,5 +692,96 @@ mod tests {
                 page: "https://example.com/source".to_owned(),
             })
         );
+    }
+
+    #[test]
+    fn interrupted_direct_download_keeps_tsundoku_part_and_resumes_cleanly() {
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpListener;
+
+        let payload = (0..2048u32).map(|i| (i % 251) as u8).collect::<Vec<u8>>();
+        let server_payload = payload.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for (attempt, stream) in listener.incoming().take(2).flatten().enumerate() {
+                let mut reader = BufReader::new(&stream);
+                let mut request_line = String::new();
+                let _ = reader.read_line(&mut request_line);
+                let mut range_start = None;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).is_err() || line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(rest) = line
+                        .to_ascii_lowercase()
+                        .strip_prefix("range:")
+                        .map(str::trim)
+                        && let Some(start) = rest
+                            .strip_prefix("bytes=")
+                            .and_then(|value| value.strip_suffix('-'))
+                            .and_then(|num| num.parse::<usize>().ok())
+                    {
+                        range_start = Some(start);
+                    }
+                }
+                let mut out = &stream;
+                if attempt == 0 {
+                    // Advertise full Content-Length (2048) then close after 600 bytes to simulate an interrupted run.
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n",
+                        server_payload.len()
+                    );
+                    let _ = out.write_all(head.as_bytes());
+                    let _ = out.write_all(&server_payload[..600]);
+                } else {
+                    let start = range_start.unwrap_or(0);
+                    let slice = &server_payload[start..];
+                    let head = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n",
+                        slice.len(),
+                        start,
+                        server_payload.len() - 1,
+                        server_payload.len()
+                    );
+                    let _ = out.write_all(head.as_bytes());
+                    let _ = out.write_all(slice);
+                }
+                let _ = out.flush();
+            }
+        });
+
+        let folder = tempfile::tempdir().unwrap();
+        let job = test_job(folder.path(), "https://example.com/page");
+        let direct = DirectJob {
+            file: test_file(
+                &format!("http://{addr}/archive.zip"),
+                "archive.zip",
+                Some(2048),
+                None,
+            ),
+            headers: Vec::new(),
+            opened: None,
+            opened_total: None,
+            browser_cookies: None,
+        };
+
+        let failed = run(&job, &direct, &CancelToken::new(), &mut |_| {});
+        assert!(matches!(failed, JobOutcome::Failed(_)));
+        assert!(!job.folder.join("archive.zip").exists());
+        assert_eq!(
+            fs::read(job.temp_folder.join("0.tsundoku.part")).unwrap(),
+            &payload[..600]
+        );
+        assert!(!job.temp_folder.join("0.part").exists());
+
+        let finished = run(&job, &direct, &CancelToken::new(), &mut |_| {});
+        let JobOutcome::Finished { files, .. } = finished else {
+            panic!("expected Finished after resume, got {finished:?}");
+        };
+        assert_eq!(files, vec![job.folder.join("archive.zip")]);
+        assert_eq!(fs::read(&files[0]).unwrap(), payload);
+        assert!(!job.temp_folder.join("0.tsundoku.part").exists());
     }
 }

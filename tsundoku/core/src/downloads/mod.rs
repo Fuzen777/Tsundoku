@@ -614,12 +614,14 @@ impl DownloadQueue {
             Arc::clone(&services.settings),
         );
         let mut items = store.load()?;
-        for item in items
-            .iter_mut()
-            .filter(|item| item.state == QueueState::Running)
-        {
-            item.state = QueueState::Stopped;
-            store.update(item)?;
+        for item in &mut items {
+            if item.state == QueueState::Running {
+                item.state = QueueState::Stopped;
+                store.update(item)?;
+            }
+            if matches!(item.state, QueueState::Stopped | QueueState::Failed) {
+                runner::shield_temp_files(&temp_folder(item));
+            }
         }
         prune_logs(&services.logs_folder, LOG_LIFETIME);
         let queue = Arc::new_cyclic(|myself| Self {

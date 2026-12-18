@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.179 · 2026-12-18
+
+### Fixed
+
+- **Dedicated `.tsundoku.part` Extension for In-Flight and Paused Downloads (TSUN-111)**: all download runners (yt-dlp, gallery-dl, direct HTTP hand-overs, file hosts, Pixiv EPUB novels, and check-window downloads) now keep incomplete and paused files under `.tsundoku.part` inside each download's temp folder until completion (shielding any leftover non-`.tsundoku.part` temp files on pause, failure, cancel, or app restart and migrating legacy `.part` files cleanly), so recursive watchers like Hydrus or media servers never import unfinished downloads.
+
 ## 0.2.178 · 2026-12-18
 
 ### Fixed

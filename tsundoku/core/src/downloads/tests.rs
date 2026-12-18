@@ -3132,8 +3132,8 @@ fn a_file_the_window_saves_is_handed_to_its_download() {
     );
     assert_eq!(
         path.file_name().unwrap(),
-        "Sample.png",
-        "under the site's name"
+        "Sample.png.tsundoku.part",
+        "under the site's name with a dedicated partial suffix"
     );
     assert_eq!(test.item(id).video.title, "Sample.png", "named at once");
     assert_eq!(
@@ -3203,7 +3203,7 @@ fn an_offer_no_run_takes_in_time_is_left_to_the_window() {
     wait_until("the wait runs out", || !lock(&answers).is_empty());
     assert!(matches!(
         lock(&answers).first(),
-        Some(WindowAnswer::SaveIn(path)) if path.ends_with("Sample.png")
+        Some(WindowAnswer::SaveIn(path)) if path.ends_with("Sample.png.tsundoku.part")
     ));
     assert_eq!(
         test.held(id),
@@ -4437,4 +4437,35 @@ fn persists_cookie_container_and_inherits_from_queue_source() {
             .and_then(|item| item.cookie_container.as_deref()),
         Some("firefox-default")
     );
+}
+
+#[test]
+fn opening_queue_shields_unshielded_partial_files_in_stopped_items() {
+    let test = Test::new();
+    let id = test.add("recover-partial");
+    test.queue.stop(id).unwrap();
+    let temp = test.temp_folder(id);
+    fs::create_dir_all(&temp).unwrap();
+    let stray = temp.join("video.mp4");
+    let ytdlp_part = temp.join("audio.m4a.part");
+    let already = temp.join("0.tsundoku.part");
+    fs::write(&stray, b"incomplete-video").unwrap();
+    fs::write(&ytdlp_part, b"incomplete-audio").unwrap();
+    fs::write(&already, b"incomplete-direct").unwrap();
+
+    let reopened = test.reopen();
+    assert_eq!(
+        reopened
+            .items()
+            .into_iter()
+            .find(|item| item.id == id)
+            .map(|item| item.state),
+        Some(QueueState::Stopped)
+    );
+    assert!(!stray.exists());
+    assert!(!ytdlp_part.exists());
+    assert!(temp.join("video.mp4.tsundoku.part").is_file());
+    assert!(temp.join("audio.m4a.part.tsundoku.part").is_file());
+    assert!(already.is_file());
+    assert!(!temp.join("0.tsundoku.part.tsundoku.part").exists());
 }
