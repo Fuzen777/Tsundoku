@@ -46,7 +46,7 @@ import type { HistoryVideo } from "../bindings/HistoryVideo"
 import type { MovedFiles } from "../bindings/MovedFiles"
 import type { PastDownload } from "../bindings/PastDownload"
 import { useChapters } from "../chapters"
-import { useCopyLink } from "../copyLink"
+import { useCopy, useCopyLink } from "../copyLink"
 import { ArrangeControls, GroupHeading } from "../components/ArrangedList"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
@@ -81,6 +81,7 @@ import { DATE_RANGES, dateBounds, type DateBounds, type DateRange } from "../his
 import {
   HISTORY_GROUPS,
   HISTORY_SORTS,
+  historyBatchMenuItems,
   historyChapters,
   historyEntries,
   historyGroups,
@@ -334,6 +335,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
     [bindContainer],
   )
   const tick = useCallback((id: number, on: boolean) => handleMarqueeToggle(String(id), on), [handleMarqueeToggle])
+  const copy = useCopy()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
   // In Masonry and Gallery, the video whose row shows in the details panel, kept across the list's blocks.
@@ -451,10 +453,28 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
     </>
   )
 
+  const batchMenu =
+    selected.size >= 2
+      ? {
+          label: text.batch.menu(selected.size),
+          items: () =>
+            historyBatchMenuItems({
+              selectedIds: selected,
+              loadedVideos: videos,
+              disabled: busy,
+              onShowInFolder: () => void showSelected(),
+              onCopyLinks: (urls) => copy(urls.join("\n"), strings.copyLinks(urls.length)),
+              onMoveFiles: (ids) => void moveFiles(ids),
+              onForget: () => void forgetSelected(),
+            }),
+        }
+      : null
+
   const historyRow = (video: HistoryVideo, onHide?: () => void) => (
     <HistoryRow
       video={video}
       selected={selected.has(video.id)}
+      batchMenu={!onHide && selected.has(video.id) ? batchMenu : null}
       onSelect={tick}
       filesOpen={openFiles.has(video.id)}
       onToggleFiles={toggleFiles}
@@ -502,6 +522,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                   place={place}
                   selected={selected.has(video.id)}
                   anySelected={selected.size > 0}
+                  batchMenu={selected.has(video.id) ? batchMenu : null}
                   onSelect={tick}
                   onShow={() => tileRows.show(video.id, null)}
                   onHide={tileRows.hide}
@@ -776,6 +797,7 @@ interface HistoryTileProps {
   selected: boolean
   /** Whether anything is ticked, which shows every picture's tick box. */
   anySelected: boolean
+  batchMenu: { label: string; items: () => MenuItem[] } | null
   onSelect: (videoId: number, selected: boolean) => void
   onShow: () => void
   onHide: () => void
@@ -792,6 +814,7 @@ function HistoryTile({
   place,
   selected,
   anySelected,
+  batchMenu,
   onSelect,
   onShow,
   onHide,
@@ -909,8 +932,8 @@ function HistoryTile({
         label: text.select,
         onSelect: (on) => onSelect(video.id, on),
       }}
-      menuLabel={strings.tiles.menu(video.title)}
-      menuItems={menuItems}
+      menuLabel={batchMenu ? batchMenu.label : strings.tiles.menu(video.title)}
+      menuItems={batchMenu ? batchMenu.items : menuItems}
       onToggle={place.shown ? onHide : onShow}
       onOpen={
         exists
@@ -943,6 +966,7 @@ interface HistoryRowProps {
   video: HistoryVideo
   /** Whether its tick box is ticked, for acting on several videos at once. */
   selected: boolean
+  batchMenu: { label: string; items: () => MenuItem[] } | null
   onSelect: (videoId: number, selected: boolean) => void
   /** Whether the list of a post's files is open. */
   filesOpen: boolean
@@ -980,6 +1004,7 @@ function movedFilesNotice({ moved, missing, failed }: MovedFiles): MoveNotice {
 const HistoryRow = memo(function HistoryRow({
   video,
   selected,
+  batchMenu,
   onSelect,
   filesOpen,
   onToggleFiles,
@@ -1166,7 +1191,12 @@ const HistoryRow = memo(function HistoryRow({
       {downloadsOpen && <DownloadList videoId={video.id} onError={setError} />}
       {error && <StatusMessage tone="danger" {...error} />}
       {menu.at && (
-        <ContextMenu label={strings.tiles.menu(video.title)} items={rowMenuItems()} at={menu.at} onClose={menu.close} />
+        <ContextMenu
+          label={batchMenu ? batchMenu.label : strings.tiles.menu(video.title)}
+          items={batchMenu ? batchMenu.items() : rowMenuItems()}
+          at={menu.at}
+          onClose={menu.close}
+        />
       )}
     </Card>
   )

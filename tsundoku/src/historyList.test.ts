@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import type { HistoryVideo } from "./bindings/HistoryVideo"
-import { historyChapters, historyEntries, historyGroups } from "./historyList"
+import { historyBatchMenuItems, historyChapters, historyEntries, historyGroups } from "./historyList"
 
 /** Stand-ins: only their IDs matter here. */
 function videos(count: number, from = 1): HistoryVideo[] {
@@ -102,5 +102,63 @@ describe("the history's entries", () => {
       "/site:x",
       "tiles:site:x:masonry",
     ])
+  })
+})
+
+describe("historyBatchMenuItems", () => {
+  it("builds counted batch menu actions and omits Copy Links if unloaded IDs are selected", () => {
+    const loaded = [
+      { id: 1, url: "https://example.com/1" } as HistoryVideo,
+      { id: 2, url: "https://example.com/2" } as HistoryVideo,
+    ]
+    const onShowInFolder = vi.fn()
+    const onCopyLinks = vi.fn()
+    const onMoveFiles = vi.fn()
+    const onForget = vi.fn()
+
+    const allLoadedItems = historyBatchMenuItems({
+      selectedIds: new Set([1, 2]),
+      loadedVideos: loaded,
+      onShowInFolder,
+      onCopyLinks,
+      onMoveFiles,
+      onForget,
+    })
+    expect(allLoadedItems.map((item) => item.label)).toEqual([
+      "Show 2 Items in Folder",
+      "Copy 2 Links",
+      "Move Files for 2 Items…",
+      "Forget 2 Items",
+    ])
+    allLoadedItems[1].onSelect()
+    expect(onCopyLinks).toHaveBeenCalledWith(["https://example.com/1", "https://example.com/2"])
+    allLoadedItems[3].onSelect()
+    expect(onForget).toHaveBeenCalledWith([1, 2])
+
+    const partialLoadedItems = historyBatchMenuItems({
+      selectedIds: new Set([1, 2, 99]),
+      loadedVideos: loaded,
+      onShowInFolder,
+      onCopyLinks,
+      onMoveFiles,
+      onForget,
+    })
+    expect(partialLoadedItems.map((item) => item.label)).toEqual([
+      "Show 3 Items in Folder",
+      "Move Files for 3 Items…",
+      "Forget 3 Items",
+    ])
+
+    expect(
+      historyBatchMenuItems({
+        selectedIds: new Set([1, 2]),
+        loadedVideos: loaded,
+        disabled: true,
+        onShowInFolder,
+        onCopyLinks,
+        onMoveFiles,
+        onForget,
+      }),
+    ).toEqual([])
   })
 })

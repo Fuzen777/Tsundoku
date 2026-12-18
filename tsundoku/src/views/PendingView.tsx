@@ -120,17 +120,15 @@ import { useHeldTicks } from "../heldTicks"
 import { describeSiteWait, useTimeLeft } from "../holds"
 import { useAppActions } from "../navigation"
 import { isPackageBundleKey, packageMap, pendingBundleKey, sharedBaseFolder } from "../packages"
-import { pendingDestinationMenuItems } from "../pendingBatch"
+import { pendingBatchMenuItems, pendingDestinationMenuItems } from "../pendingBatch"
 import { pendingRenameTarget } from "../rename"
 import {
   checkingCounts,
   nothingPickedIn,
   opensPickerOnDoubleClick,
-  pendingBatches,
   shownPendingLinks,
   startsFromTile,
   startsWithAll,
-  type PendingBatchKind,
 } from "../pendingLinks"
 import {
   useAppearanceOptions,
@@ -169,16 +167,6 @@ const PENDING_WAYS: readonly WayToAdd[] = ["watch", "shortcut", "bookmark", "sen
 
 /** The row's preset list's value for following Videos Start As. */
 const DEFAULT_PRESET = ""
-/** The icon of each of a heading's actions, as a row's own button has it. */
-const BATCH_ICONS: Record<PendingBatchKind, LucideIcon> = {
-  start: Download,
-  downloadAgain: Download,
-  prefetch: RefreshCw,
-  refetch: RefreshCw,
-  tryAgain: RefreshCw,
-  copyLinks: Link,
-  remove: Trash2,
-}
 
 /**
  * Links waiting to be started: pasted or dropped several at once, or copied while Watch Clipboard is on, each read in
@@ -404,47 +392,20 @@ export function PendingView() {
     await run(() => dissolvePackage(pkg.id))
   }
 
-  /** A group heading's actions, on the links of its whole group each fits: its right-click menu, the obvious ones also
-   * icons after it. */
-  function groupActions(group: ItemGroup<PendingLink>, path: string): HeadingAction[] {
-    const whole = wholeGroups.get(path) ?? group.items
-    const batches = pendingBatches(whole)
-    const batchActions: HeadingAction[] = batches.map(({ kind, links: these, inline }) => {
-      const ids = these.map((link) => link.id)
-      const act: Record<PendingBatchKind, () => void> = {
-        start: () => void start(these),
-        downloadAgain: () => void start(these),
-        prefetch: () => void run(() => prefetchPendingLinks(ids, false).then(() => undefined)),
-        refetch: () => void run(() => prefetchPendingLinks(ids, true).then(() => undefined)),
-        tryAgain: () =>
-          void run(async () => {
-            await Promise.all(ids.map(readPendingLinkAgain))
-          }),
-        copyLinks: () => copy(these.map(pageOf).join("\n"), strings.copyLinks(these.length)),
-        // As Remove Selected: Undo brings them back.
-        remove: () => void run(() => removeLinks(ids)),
-      }
-      return {
-        label: strings.pending.batches[kind](these.length),
-        icon: BATCH_ICONS[kind],
-        inline,
-        danger: kind === "remove",
-        confirmLabel: kind === "remove" ? strings.pending.confirmRemove(these.length) : undefined,
-        confirmTarget: kind === "remove" ? confirmTargetForIds(ids) : undefined,
-        disabled:
-          kind === "remove"
-            ? busy
-            : (kind === "start" || kind === "downloadAgain") && (busy || !presetId),
-        onSelect: act[kind],
-      }
-    })
-    const destinationActions = pendingDestinationMenuItems({
-      links: whole,
-      scope: "group",
+  /** Builds the shared batch menu for a group heading or multi-selected links. */
+  function buildBatchMenu(targetLinks: readonly PendingLink[]): HeadingAction[] {
+    return pendingBatchMenuItems({
+      links: targetLinks,
       rules,
       ruleLabel,
       packages: packagesOverview,
       disabled: busy,
+      canStart: Boolean(presetId),
+      onStart: (these) => void start(these),
+      onDownloadAgain: (these) => void start(these),
+      onPrefetch: (ids, forceRefresh) => void run(() => prefetchPendingLinks(ids, forceRefresh).then(() => undefined)),
+      onCancelPrefetch: (ids) => void run(() => cancelPendingPrefetch(ids)),
+      onTryAgain: (ids) => void run(() => Promise.all(ids.map(readPendingLinkAgain)).then(() => undefined)),
       onChooseRule: (ids, ruleId) => void run(() => setPendingRules(ids, ruleId)),
       onChooseFolder: (ids, defaultPath) => {
         void (async () => {
@@ -458,13 +419,26 @@ export function PendingView() {
       },
       onResetFolder: (ids) => void run(() => setPendingFolders(ids, null)),
       onSelectPackage: (ids, packageId) => void run(() => setPendingPackages(ids, packageId).then(() => undefined)),
-      onNewPackage: (targetLinks) => openNewPackageDialog(targetLinks),
+      onNewPackage: (pkgLinks) => openNewPackageDialog(pkgLinks),
+      onCopyLinks: (these) => copy(these.map(pageOf).join("\n"), strings.copyLinks(these.length)),
+      // As Remove Selected: Undo brings them back.
+      onRemove: (ids) => void run(() => removeLinks(ids)),
     })
-    const insertAt = batches.findIndex((batch) => batch.kind === "copyLinks" || batch.kind === "remove")
-    return insertAt === -1
-      ? [...batchActions, ...destinationActions]
-      : [...batchActions.slice(0, insertAt), ...destinationActions, ...batchActions.slice(insertAt)]
   }
+
+  /** A group heading's actions, on the links of its whole group each fits: its right-click menu, the obvious ones also
+   * icons after it. */
+  function groupActions(group: ItemGroup<PendingLink>, path: string): HeadingAction[] {
+    return buildBatchMenu(wholeGroups.get(path) ?? group.items)
+  }
+
+  const batchContextMenu =
+    selected.length >= 2
+      ? {
+          label: strings.pending.batch.menu(selected.length),
+          items: () => buildBatchMenu(selected),
+        }
+      : null
 
   /** A group heading's box: ticks or unticks every link in the group. */
   function selectAllOf(groupLinks: readonly PendingLink[], on: boolean) {
@@ -561,6 +535,7 @@ export function PendingView() {
       destinationResolved={needsDestinations}
       folderInHeading={group === "destination"}
       selected={selection.has(link.id)}
+      batchMenu={!shownFor && selection.has(link.id) ? batchContextMenu : null}
       onSelect={(on) => toggle(link.id, on)}
       onStart={() => void start([link])}
       onRename={() => setRenaming(link)}
@@ -587,6 +562,7 @@ export function PendingView() {
         selected: selection.has(link.id),
         anySelected: selected.length > 0,
         busy,
+        batchMenu: selection.has(link.id) ? batchContextMenu : null,
         onSelect: (on) => toggle(link.id, on),
         onStart: startsFromTile(link) && presetId && !busy ? () => void start([link]) : null,
       })}
@@ -837,6 +813,7 @@ interface PendingRowProps {
   /** Grouped by folder: the heading shows the folder, so the row shows only what picked it. */
   folderInHeading: boolean
   selected: boolean
+  batchMenu: { label: string; items: () => ContextMenuItem[] } | null
   onSelect: (selected: boolean) => void
   onStart: () => void
   onRename: () => void
@@ -865,6 +842,7 @@ function PendingRow({
   batchPresetId,
   folderInHeading,
   selected,
+  batchMenu,
   onSelect,
   onStart,
   onRename,
@@ -1222,7 +1200,12 @@ function PendingRow({
         {onHide && <IconButton label={strings.tiles.hideDetails} icon={PanelBottomClose} onClick={onHide} />}
       </div>
       {menu.at && (
-        <ContextMenu label={strings.tiles.menu(title)} items={rowMenuItems()} at={menu.at} onClose={menu.close} />
+        <ContextMenu
+          label={batchMenu ? batchMenu.label : strings.tiles.menu(title)}
+          items={batchMenu ? batchMenu.items() : rowMenuItems()}
+          at={menu.at}
+          onClose={menu.close}
+        />
       )}
     </Card>
   )
@@ -1338,6 +1321,7 @@ interface PendingTileFacts {
   /** Whether anything is ticked, which shows every picture's tick box. */
   anySelected: boolean
   busy: boolean
+  batchMenu: { label: string; items: () => ContextMenuItem[] } | null
   onSelect: (selected: boolean) => void
   /** Starts it, or null when it can't start from here now. */
   onStart: (() => void) | null
@@ -1584,8 +1568,8 @@ function PendingTile({
         label: strings.pending.select,
         onSelect: facts.onSelect,
       }}
-      menuLabel={strings.tiles.menu(title)}
-      menuItems={menuItems}
+      menuLabel={facts.batchMenu ? facts.batchMenu.label : strings.tiles.menu(title)}
+      menuItems={facts.batchMenu ? facts.batchMenu.items : menuItems}
       onToggle={place.shown ? onHide : () => onShow(null)}
       onOpen={opensPicker ? () => pickFromPending(link.id, link.link, link.cookieContainer) : undefined}
       onPreview={openGallery}

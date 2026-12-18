@@ -1018,6 +1018,13 @@ export const strings = {
     moveFailed: (count: number) => `${count} ${count === 1 ? "file" : "files"} couldn't be moved.`,
     moveFailure: (path: string, reason: string) => `${path}: ${reason}`,
     showSelectedInFolder: "Show Selected in Folder",
+    batch: {
+      menu: (count: number) => `Actions for ${counted(count, "Item", "Items")}`,
+      showInFolder: (count: number) => `Show ${counted(count, "Item", "Items")} in Folder`,
+      copyLinks: (count: number) => `Copy ${counted(count, "Link", "Links")}`,
+      moveFiles: (count: number) => `Move Files for ${counted(count, "Item", "Items")}…`,
+      forget: (count: number) => `Forget ${counted(count, "Item", "Items")}`,
+    },
     forgetManyTitle: (count: number) => (count === 1 ? "Forget 1 Item?" : `Forget ${count} Items?`),
     forgetManyMessage:
       "They'll leave the history, so Tsundoku won't warn before they're downloaded again. Their files stay where they are.",
@@ -1225,6 +1232,7 @@ export const strings = {
       tryAgain: (count: number) => `Try ${counted(count, "Link", "Links")} Again`,
       prefetch: (count: number) => `Pre-Fetch ${counted(count, "Profile", "Profiles")}`,
       refetch: (count: number) => `Re-Fetch ${counted(count, "Profile", "Profiles")}`,
+      cancelPrefetch: (count: number) => `Cancel Pre-Fetch for ${counted(count, "Profile", "Profiles")}`,
       applyRule: (count: number) => `Apply a Rule to ${counted(count, "Link", "Links")}…`,
       matchingRules: (count: number) => `Use the Matching Rules for ${counted(count, "Link", "Links")}`,
       chooseFolder: (count: number) => `Change Folder for ${counted(count, "Link", "Links")}…`,
@@ -1252,6 +1260,7 @@ export const strings = {
       refetch: "Re-Fetch",
       cancelPrefetch: "Cancel Pre-Fetch",
       clearSelection: "Clear Selection",
+      menu: (count: number) => `Actions for ${counted(count, "Link", "Links")}`,
     },
   },
   /** The preview card's list of a channel's, playlist's or account's items. */

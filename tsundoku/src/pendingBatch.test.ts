@@ -9,6 +9,7 @@ import {
   BATCH_MIXED_PRESET,
   acceptsBatchPreset,
   acceptsBatchRuleOrFolder,
+  pendingBatchMenuItems,
   pendingDestinationMenuItems,
   summarizePendingBatch,
 } from "./pendingBatch"
@@ -413,5 +414,92 @@ describe("pendingDestinationMenuItems", () => {
     expect(summary.unfetchedProfiles.map((l) => l.id)).toEqual([1])
     expect(summary.fetchedProfiles.map((l) => l.id)).toEqual([2])
     expect(summary.activePrefetches.map((l) => l.id)).toEqual([3, 4])
+  })
+})
+
+describe("pendingBatchMenuItems", () => {
+  it("builds full counted multi-select RMB actions with eligible destination IDs and two-step Remove", () => {
+    const onStart = vi.fn()
+    const onDownloadAgain = vi.fn()
+    const onPrefetch = vi.fn()
+    const onCancelPrefetch = vi.fn()
+    const onTryAgain = vi.fn()
+    const onChooseRule = vi.fn()
+    const onChooseFolder = vi.fn()
+    const onResetFolder = vi.fn()
+    const onSelectPackage = vi.fn()
+    const onNewPackage = vi.fn()
+    const onCopyLinks = vi.fn()
+    const onRemove = vi.fn()
+
+    const links = [
+      pendingLink(1, "ready", { preview: preview(), ruleId: "rule-1" }),
+      pendingLink(2, "ready", {
+        preview: { ...preview(), lastDownload: { downloadedAt: 1, preset: "Best Video" } } as unknown as VideoPreview,
+        folder: "D:\\Custom",
+      }),
+      pendingLink(3, "failed"),
+      pendingLink(4, "needsPicking", { prefetchState: "fetching" }),
+      pendingLink(5, "ready", { preview: preview({ inQueue: true }) }),
+    ]
+
+    const items = pendingBatchMenuItems({
+      links,
+      rules: RULES,
+      ruleLabel: (number) => `Rule ${number}`,
+      disabled: false,
+      canStart: true,
+      onStart,
+      onDownloadAgain,
+      onPrefetch,
+      onCancelPrefetch,
+      onTryAgain,
+      onChooseRule,
+      onChooseFolder,
+      onResetFolder,
+      onSelectPackage,
+      onNewPackage,
+      onCopyLinks,
+      onRemove,
+    })
+
+    expect(items.map((item) => item.label)).toEqual([
+      "Cancel Pre-Fetch for 1 Profile",
+      "Start 1 Link",
+      "Download 1 Link Again",
+      "Try 1 Link Again",
+      "Apply a Rule to 3 Links…",
+      "Use the Matching Rules for 1 Link",
+      "Change Folder for 3 Links…",
+      "Use the Usual Folder for 1 Link",
+      "Copy 5 Links",
+      "Remove 5 Links",
+    ])
+
+    const applyRule = items.find((item) => item.label === "Apply a Rule to 3 Links…")
+    expect(applyRule && "items" in applyRule).toBe(true)
+    if (applyRule && "items" in applyRule) {
+      const rule1 = applyRule.items[0]
+      if ("onSelect" in rule1) rule1.onSelect()
+      // Only eligible links (1, 2, 3) receive the rule; needsPicking (4) and inQueue (5) are skipped.
+      expect(onChooseRule).toHaveBeenCalledWith([1, 2, 3], "rule-1")
+    }
+
+    const changeFolder = items.find((item) => item.label === "Change Folder for 3 Links…")
+    if (changeFolder && "onSelect" in changeFolder) changeFolder.onSelect()
+    expect(onChooseFolder).toHaveBeenCalledWith([1, 2, 3], undefined)
+
+    const cancelPrefetch = items.find((item) => item.label === "Cancel Pre-Fetch for 1 Profile")
+    if (cancelPrefetch && "onSelect" in cancelPrefetch) cancelPrefetch.onSelect()
+    expect(onCancelPrefetch).toHaveBeenCalledWith([4])
+
+    const removeItem = items.at(-1)
+    expect(removeItem).toMatchObject({
+      label: "Remove 5 Links",
+      danger: true,
+      confirmLabel: "Click again to remove 5 links",
+    })
+    if (removeItem && "onSelect" in removeItem) removeItem.onSelect()
+    expect(onRemove).toHaveBeenCalledWith([1, 2, 3, 4, 5])
   })
 })

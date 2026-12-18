@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.178 · 2026-12-18
+
+### Fixed
+
+- **Multi-Select Right-Click Menu in Pending and History (TSUN-109)**: right-clicking a selected item while two or more are ticked in **Pending** or **History** (across List, Masonry, and Gallery) now opens a batch context menu acting on the whole selection (matching **Torrents**), while right-clicking an unselected item still acts on that item alone.
+
 ## 0.2.177 · 2026-12-18
 
 ### Fixed

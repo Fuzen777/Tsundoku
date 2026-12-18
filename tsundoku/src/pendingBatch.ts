@@ -1,12 +1,14 @@
-import { FolderPen, FolderTree, Undo2 } from "lucide-react"
+import { Download, FolderPen, FolderTree, Link, RefreshCw, Trash2, Undo2, X, type LucideIcon } from "lucide-react"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { PackagesOverview } from "./bindings/PackagesOverview"
 import type { PendingLink } from "./bindings/PendingLink"
 import type { PresetsOverview } from "./bindings/PresetsOverview"
 import type { HeadingAction } from "./components/ArrangedList"
 import { packageMenuItems } from "./packages"
+import { pendingBatches, type PendingBatchKind } from "./pendingLinks"
 import { ruleChoices } from "./ruleChoices"
 import { strings } from "./strings"
+import { confirmTargetForIds } from "./twoStepConfirm"
 
 /** Select value when every eligible video follows matching rules or Videos Start As. */
 export const BATCH_DEFAULT_PRESET = ""
@@ -214,4 +216,119 @@ export function pendingDestinationMenuItems({
       : []),
     ...pkgActions,
   ]
+}
+
+const PENDING_BATCH_ICONS: Record<PendingBatchKind, LucideIcon> = {
+  start: Download,
+  downloadAgain: Download,
+  prefetch: RefreshCw,
+  refetch: RefreshCw,
+  tryAgain: RefreshCw,
+  copyLinks: Link,
+  remove: Trash2,
+}
+
+/** Inputs for building the full Pending batch menu shared by group headings and multi-select item context menus. */
+export interface PendingBatchMenuOptions {
+  links: readonly PendingLink[]
+  rules: readonly FolderRule[] | undefined
+  ruleLabel: (number: number) => string
+  packages?: PackagesOverview
+  disabled?: boolean
+  canStart: boolean
+  onStart: (links: PendingLink[]) => void
+  onDownloadAgain: (links: PendingLink[]) => void
+  onPrefetch: (ids: number[], forceRefresh: boolean) => void
+  onCancelPrefetch?: (ids: number[]) => void
+  onTryAgain: (ids: number[]) => void
+  onChooseRule: (ids: number[], ruleId: string | null) => void
+  onChooseFolder: (ids: number[], defaultPath: string | undefined) => void
+  onResetFolder: (ids: number[]) => void
+  onSelectPackage?: (ids: number[], packageId: number | null) => void
+  onNewPackage?: (links: readonly PendingLink[]) => void
+  onCopyLinks: (links: PendingLink[]) => void
+  onRemove: (ids: number[]) => void
+}
+
+/**
+ * Builds the ordered list of batch actions for a Pending group heading or multi-selected links context menu.
+ */
+export function pendingBatchMenuItems({
+  links,
+  rules,
+  ruleLabel,
+  packages,
+  disabled = false,
+  canStart,
+  onStart,
+  onDownloadAgain,
+  onPrefetch,
+  onCancelPrefetch,
+  onTryAgain,
+  onChooseRule,
+  onChooseFolder,
+  onResetFolder,
+  onSelectPackage,
+  onNewPackage,
+  onCopyLinks,
+  onRemove,
+}: PendingBatchMenuOptions): HeadingAction[] {
+  const batches = pendingBatches(links)
+  const batchActions: HeadingAction[] = batches.map(({ kind, links: these, inline }) => {
+    const ids = these.map((link) => link.id)
+    const handlers: Record<PendingBatchKind, () => void> = {
+      start: () => onStart(these),
+      downloadAgain: () => onDownloadAgain(these),
+      prefetch: () => onPrefetch(ids, false),
+      refetch: () => onPrefetch(ids, true),
+      tryAgain: () => onTryAgain(ids),
+      copyLinks: () => onCopyLinks(these),
+      remove: () => onRemove(ids),
+    }
+    return {
+      label: strings.pending.batches[kind](these.length),
+      icon: PENDING_BATCH_ICONS[kind],
+      inline,
+      danger: kind === "remove",
+      confirmLabel: kind === "remove" ? strings.pending.confirmRemove(these.length) : undefined,
+      confirmTarget: kind === "remove" ? confirmTargetForIds(ids) : undefined,
+      disabled: kind === "remove" ? disabled : (kind === "start" || kind === "downloadAgain") && (disabled || !canStart),
+      onSelect: handlers[kind],
+    }
+  })
+
+  const activePrefetchIds = links.filter((link) => Boolean(link.prefetchState)).map((link) => link.id)
+  if (activePrefetchIds.length > 0 && onCancelPrefetch) {
+    const cancelAction: HeadingAction = {
+      label: strings.pending.batches.cancelPrefetch(activePrefetchIds.length),
+      icon: X,
+      disabled,
+      onSelect: () => onCancelPrefetch(activePrefetchIds),
+    }
+    const lastFetchIndex = batchActions.findLastIndex(
+      (action) =>
+        action.icon === RefreshCw &&
+        (action.label.startsWith("Pre-Fetch") || action.label.startsWith("Re-Fetch")),
+    )
+    const insertPrefetchAt = lastFetchIndex === -1 ? 0 : lastFetchIndex + 1
+    batchActions.splice(insertPrefetchAt, 0, cancelAction)
+  }
+
+  const destinationActions = pendingDestinationMenuItems({
+    links,
+    scope: "group",
+    rules,
+    ruleLabel,
+    packages,
+    disabled,
+    onChooseRule,
+    onChooseFolder,
+    onResetFolder,
+    onSelectPackage,
+    onNewPackage,
+  })
+  const insertAt = batchActions.findIndex((action) => action.icon === Link || action.icon === Trash2)
+  return insertAt === -1
+    ? [...batchActions, ...destinationActions]
+    : [...batchActions.slice(0, insertAt), ...destinationActions, ...batchActions.slice(insertAt)]
 }

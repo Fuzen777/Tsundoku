@@ -1,3 +1,4 @@
+import { FolderInput, FolderOpen, Link, Trash2 } from "lucide-react"
 import { folderName, groupPath, type GroupPlace } from "./arrange"
 import type { HistoryArrangement } from "./bindings/HistoryArrangement"
 import type { HistoryGroup } from "./bindings/HistoryGroup"
@@ -5,6 +6,7 @@ import type { HistoryGroupCount } from "./bindings/HistoryGroupCount"
 import type { HistorySort } from "./bindings/HistorySort"
 import type { HistoryVideo } from "./bindings/HistoryVideo"
 import type { Chapter } from "./chapters"
+import type { MenuItem } from "./components/Menu"
 import { formatMonth } from "./format"
 import { strings } from "./strings"
 
@@ -124,4 +126,59 @@ export function historyEntries({ videos, groups, folded, perBlock }: EntriesOpti
     if (videos.length < end) break
   }
   return entries
+}
+
+/** Inputs for building the multi-select right-click menu in History. */
+export interface HistoryBatchMenuOptions {
+  selectedIds: ReadonlySet<number>
+  loadedVideos: readonly HistoryVideo[]
+  disabled?: boolean
+  onShowInFolder: (ids: number[]) => void
+  onCopyLinks: (urls: string[]) => void
+  onMoveFiles: (ids: number[]) => void
+  onForget: (ids: number[]) => void
+}
+
+/** Builds right-click batch actions for multi-selected items in History. */
+export function historyBatchMenuItems({
+  selectedIds,
+  loadedVideos,
+  disabled = false,
+  onShowInFolder,
+  onCopyLinks,
+  onMoveFiles,
+  onForget,
+}: HistoryBatchMenuOptions): MenuItem[] {
+  const count = selectedIds.size
+  if (count === 0 || disabled) return []
+  const ids = [...selectedIds]
+  const loadedById = new Map(loadedVideos.map((video) => [video.id, video]))
+  const allLoaded = ids.every((id) => loadedById.has(id))
+  return [
+    {
+      label: strings.history.batch.showInFolder(count),
+      icon: FolderOpen,
+      onSelect: () => onShowInFolder(ids),
+    },
+    ...(allLoaded
+      ? [
+          {
+            label: strings.history.batch.copyLinks(count),
+            icon: Link,
+            onSelect: () => onCopyLinks(loadedVideos.filter((video) => selectedIds.has(video.id)).map((video) => video.url)),
+          },
+        ]
+      : []),
+    {
+      label: strings.history.batch.moveFiles(count),
+      icon: FolderInput,
+      onSelect: () => onMoveFiles(ids),
+    },
+    {
+      label: strings.history.batch.forget(count),
+      icon: Trash2,
+      danger: true,
+      onSelect: () => onForget(ids),
+    },
+  ]
 }
