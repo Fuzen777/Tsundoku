@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.184 · 2026-12-18
+
+### Improved
+
+- **Broader History Search (TSUN-092)**: **History** search now matches whitespace-separated terms across item URLs, site names, saved filenames, folder paths, and multi-file download entries (`download_files`) alongside titles and uploaders.
+
 ## 0.2.183 · 2026-12-18
 
 ### Improved

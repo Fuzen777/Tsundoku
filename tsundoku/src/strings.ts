@@ -925,7 +925,7 @@ export const strings = {
     emptyBody: "Everything you download is listed here, so you never download the same thing twice.",
     noMatchesTitle: "No Matches",
     noMatchesBody: "No download matches this search and these filters.",
-    searchPlaceholder: "Search Titles and Uploaders",
+    searchPlaceholder: "Search Titles, Uploaders, Links, Files, or Sites",
     allSites: "All Sites",
     allPresets: "All Presets",
     /** The filter of a watched source's items, which Show Downloads in History on its card picks. */

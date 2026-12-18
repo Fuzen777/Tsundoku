@@ -287,9 +287,19 @@ function matchingHistory(query: HistoryQuery, count: number | null): HistoryVide
       : count === null
         ? historyStandIns
         : manyHistoryStandIns(count)
+  const words = (query.search ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean)
   const found = videos.filter(
     (video) =>
-      video.title.toLowerCase().includes((query.search ?? "").toLowerCase()) &&
+      words.every((word) =>
+        [
+          video.title,
+          video.uploader ?? "",
+          video.url,
+          video.site,
+          video.siteName,
+          video.lastDownload.filePath,
+        ].some((field) => field.toLowerCase().includes(word)),
+      ) &&
       (query.kind === null || (query.kind === "post") === (video.post !== null)) &&
       (query.files === null || (query.files === "missing") !== video.lastDownload.fileExists),
   )

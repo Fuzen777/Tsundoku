@@ -1884,7 +1884,13 @@ fn filter_of(query: &HistoryQuery) -> (String, Vec<Value>) {
         values.push(Value::Text(format!("%{}%", escape_like(word))));
         let index = values.len();
         conditions.push(format!(
-            "(v.title LIKE ?{index} ESCAPE '\\' OR v.uploader LIKE ?{index} ESCAPE '\\')"
+            "(v.title LIKE ?{index} ESCAPE '\\' \
+             OR v.uploader LIKE ?{index} ESCAPE '\\' \
+             OR v.url LIKE ?{index} ESCAPE '\\' \
+             OR v.site LIKE ?{index} ESCAPE '\\' \
+             OR v.site_name LIKE ?{index} ESCAPE '\\' \
+             OR d.file_path LIKE ?{index} ESCAPE '\\' \
+             OR EXISTS (SELECT 1 FROM download_files f JOIN downloads df ON df.id = f.download WHERE df.video = v.id AND f.file_path LIKE ?{index} ESCAPE '\\'))"
         ));
     }
     if let Some(site) = &query.site {
@@ -2446,6 +2452,94 @@ mod tests {
         assert_eq!(search("100%"), ["100% Cats"], "% is matched literally");
         assert_eq!(search("_"), Vec::<String>::new(), "_ is matched literally");
         assert_eq!(search("   ").len(), 3);
+    }
+
+    #[test]
+    fn searches_across_urls_sites_and_file_paths() {
+        let test = TestHistory::new();
+        let mut yt = video("youtube", "dQw4w9WgXcQ", "First Clip", "Alpha", 42.0);
+        yt.url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_owned();
+        test.history
+            .record(
+                &yt,
+                &NewDownload {
+                    file_path: r"D:\Media\Clips\funny-cat_100%.mkv".to_owned(),
+                    ..download("best", 10, 100)
+                },
+            )
+            .unwrap();
+
+        let mut ig = video("instagram", "DfPQchkG1tg", "Spring Photos", "Bravo", 0.0);
+        ig.url = "https://www.instagram.com/p/DfPQchkG1tg/".to_owned();
+        ig.site_name = "instagram.com".to_owned();
+        ig.post = Some(PostContents {
+            images: 2,
+            videos: 0,
+            others: 0,
+        });
+        test.history
+            .record(
+                &ig,
+                &NewDownload {
+                    preset: String::new(),
+                    file_path: r"D:\Pictures\Instagram\cover.jpg".to_owned(),
+                    files: vec![
+                        SavedFile {
+                            path: r"D:\Pictures\Instagram\cover.jpg".to_owned(),
+                            size: Some(50),
+                        },
+                        SavedFile {
+                            path: r"D:\Pictures\Instagram\bonus_album\shot_02.png".to_owned(),
+                            size: Some(60),
+                        },
+                    ],
+                    file_size: Some(110),
+                    format: None,
+                    downloaded_at: 20,
+                    kind: DownloadKind::Post,
+                    share_paths: Vec::new(),
+                    rule_details: Default::default(),
+                },
+            )
+            .unwrap();
+
+        let mut px = video("pixiv", "99887766", "Landscape Sketch", "Charlie", 0.0);
+        px.url = "https://www.pixiv.net/artworks/99887766".to_owned();
+        px.site_name = "pixiv.net".to_owned();
+        test.history
+            .record(
+                &px,
+                &NewDownload {
+                    file_path: r"D:\Art\Pixiv\archive\99887766.zip".to_owned(),
+                    ..download("", 30, 200)
+                },
+            )
+            .unwrap();
+
+        let search = |text: &str| {
+            let query = HistoryQuery {
+                search: Some(text.to_owned()),
+                ..HistoryQuery::default()
+            };
+            titles(&test.history.search(&query).unwrap())
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(search("watch?v=dQw4w9WgXcQ"), ["First Clip"]);
+        assert_eq!(search("artworks/99887766"), ["Landscape Sketch"]);
+        assert_eq!(search("instagram.com"), ["Spring Photos"]);
+        assert_eq!(search("pixiv"), ["Landscape Sketch"]);
+        assert_eq!(search("funny-cat"), ["First Clip"]);
+        assert_eq!(search(r"Media\Clips"), ["First Clip"]);
+        assert_eq!(search("shot_02.png"), ["Spring Photos"]);
+        assert_eq!(search("bonus_album"), ["Spring Photos"]);
+        assert_eq!(search("bravo shot_02"), ["Spring Photos"]);
+        assert_eq!(search("clips youtube"), ["First Clip"]);
+        assert_eq!(search("100%"), ["First Clip"]);
+        assert_eq!(search("_100"), ["First Clip"]);
+        assert_eq!(search("pixiv cover.jpg"), Vec::<String>::new());
     }
 
     #[test]
