@@ -292,7 +292,8 @@ function MenuPanel({ label, items, anchor, focusFirst, onClose, onBack, onPointe
             ) : !opens && ((item.group === undefined && previousGroup !== undefined) || (item.separatorBefore && index > 0)) ? (
               <div key={`divider-${index}`} role="separator" className="my-1 border-t border-line" />
             ) : null
-          const isArmed = !opens && armedIndex === index
+          const isDisabled = !opens && Boolean(item.disabled)
+          const isArmed = !opens && !isDisabled && armedIndex === index
           const shownLabel = isArmed && !opens && item.confirmLabel ? item.confirmLabel : itemLabel
           return [
             heading,
@@ -302,10 +303,13 @@ function MenuPanel({ label, items, anchor, focusFirst, onClose, onBack, onPointe
               type="button"
               role="menuitem"
               tabIndex={-1}
+              aria-disabled={isDisabled || undefined}
               aria-haspopup={opens ? "menu" : undefined}
               aria-expanded={opens ? open?.index === index : undefined}
+              data-tooltip={!opens ? item.tooltip : undefined}
               onMouseEnter={() => (opens ? openSubmenu(index, false) : open && closeSubmenuSoon())}
               onClick={() => {
+                if (isDisabled) return
                 if (opens) {
                   setArmedKey(null)
                   openSubmenu(index, false)
@@ -324,10 +328,12 @@ function MenuPanel({ label, items, anchor, focusFirst, onClose, onBack, onPointe
               }}
               className={classes(
                 "flex items-center gap-2 rounded px-3 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent",
-                isArmed
-                  ? `${DANGER_ARMED_CLASSES} focus-visible:bg-danger/25`
-                  : "hover:bg-input focus-visible:bg-input",
-                !isArmed && (!opens && item.danger ? "text-danger" : "text-fg"),
+                isDisabled
+                  ? "cursor-default text-fg-muted opacity-50"
+                  : isArmed
+                    ? `${DANGER_ARMED_CLASSES} focus-visible:bg-danger/25`
+                    : "hover:bg-input focus-visible:bg-input",
+                !isDisabled && !isArmed && (!opens && item.danger ? "text-danger" : "text-fg"),
                 opens && open?.index === index && "bg-input",
               )}
             >

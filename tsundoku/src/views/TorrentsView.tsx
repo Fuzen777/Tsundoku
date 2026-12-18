@@ -377,12 +377,16 @@ export function TorrentsView() {
     if (confirmed) await removeTorrents(targets.map((torrent) => torrent.id), true)
   }
 
+  // Settings → Torrents → Torrent Folder not chosen yet: the banner asks, above everything (TSUN-083 / TSUN-095).
+  const { data: torrentOptions } = useTorrentOptions()
+  const rootNotChosen = torrentOptions?.root.kind === "notChosen"
   const batchMenuFor = (batchTorrents: readonly Torrent[]): HeadingAction[] =>
     torrentBatchActions({
       torrents: batchTorrents,
       rules,
       ruleLabel,
       disabled: batchBusy,
+      startBlocked: rootNotChosen,
       onStart: (ids) => void runBatch(() => startTorrents(ids)),
       onPause: (ids) => void runBatch(() => stopTorrents(ids)),
       onResume: (ids) => void runBatch(() => resumeTorrents(ids)),
@@ -419,9 +423,6 @@ export function TorrentsView() {
   // Gone from the list, its details close, and so does its files picker.
   const detailed = torrents.find((torrent) => torrent.id === detailsId) ?? null
   const filesShown = torrents.find((torrent) => torrent.id === filesOf) ?? null
-  // Settings → Torrents → Torrent Folder not chosen yet: the banner asks, above everything (TSUN-083).
-  const { data: torrentOptions } = useTorrentOptions()
-  const rootNotChosen = torrentOptions?.root.kind === "notChosen"
   const toggleDetails = (id: number) => setDetailsId((current) => (current === id ? null : id))
   const hasSearchQuery = debouncedSearch.trim() !== ""
   const renderTorrentRow = (torrent: Torrent) => (
@@ -431,6 +432,7 @@ export function TorrentsView() {
       selected={selection.has(torrent.id)}
       selectedCount={selected.length}
       batchMenuItems={selection.has(torrent.id) && selected.length >= 2 ? batchMenuFor(selected) : null}
+      startBlocked={rootNotChosen}
       detailsShown={torrent.id === detailsId}
       onSelect={(checked) => handleToggle(String(torrent.id), checked)}
       onToggleDetails={() => toggleDetails(torrent.id)}
@@ -478,6 +480,7 @@ export function TorrentsView() {
                 key={filesShown.id}
                 torrent={filesShown}
                 startFullPage={addingOptions?.pickInFullPage ?? true}
+                startBlocked={rootNotChosen}
                 onClose={() => setFilesOf(null)}
               />
             )}
@@ -607,6 +610,7 @@ export function TorrentsView() {
             <TorrentBatchPanel
               selected={selected}
               busy={batchBusy}
+              startBlocked={rootNotChosen}
               onRemoveKeepingFiles={(ids) => runBatch(() => removeKeepingFiles(ids))}
               onRemoveWithFiles={(targets) => runBatch(() => removeWithFiles(targets))}
               onClearSelection={() => setSelection(() => new Set())}
@@ -641,6 +645,8 @@ interface TorrentRowProps {
   selectedCount: number
   /** Multi-select menu when right-clicking any selected row while 2+ torrents are selected. */
   batchMenuItems: readonly HeadingAction[] | null
+  /** True while Settings → Torrents → Torrent Folder isn't chosen yet. */
+  startBlocked: boolean
   /** Whether the details panel shows it: its row is ringed. */
   detailsShown: boolean
   onSelect: (selected: boolean) => void
@@ -675,6 +681,7 @@ function TorrentRow({
   selected,
   selectedCount,
   batchMenuItems,
+  startBlocked,
   detailsShown,
   onSelect,
   onToggleDetails,
@@ -745,6 +752,8 @@ function TorrentRow({
             icon: Download,
             on: "button" as const,
             variant: "secondary" as const,
+            disabled: startBlocked,
+            tooltip: startBlocked ? strings.torrents.startNeedsRoot : undefined,
             onSelect: () => act(() => startTorrent(torrent.id)),
           },
         ]
@@ -895,9 +904,10 @@ function TorrentRow({
     readingLead ?? (!started && contents && <p className="truncate text-xs text-fg-secondary tabular-nums">{contents}</p>)
   const warnsDownloaded = Boolean(torrent.lastDownload) && !started
   const placing = Boolean(video) && torrent.state === "ready"
+  const waitingForRoot = torrent.state === "ready" && torrent.startWhenRead && startBlocked
   const problem = torrent.state === "needsAttention" ? torrent.problem : null
   const hasMessages = Boolean(
-    warnsDownloaded || placing || hold || filesChanged || problem || torrent.unpackProblem || actionError,
+    warnsDownloaded || placing || waitingForRoot || hold || filesChanged || problem || torrent.unpackProblem || actionError,
   )
   const messages = (
     <>
@@ -923,6 +933,7 @@ function TorrentRow({
           <PickedRuleWarning destination={destination} />
         </>
       )}
+      {waitingForRoot && <StatusMessage tone="neutral" message={strings.torrents.startsWhenRootChosen} />}
       {hold && <StatusMessage tone="neutral" message={hold} />}
       {filesChanged && <StatusMessage tone="warning" message={strings.torrents.filesChanged} detail={filesChanged} />}
       {problem && <StatusMessage tone="danger" {...describeTorrentError(problem)} />}
@@ -1067,9 +1078,10 @@ function RowButtons({ actions, layout }: { actions: readonly RowAction[]; layout
     .map((action) => (
       <IconButton
         key={action.label}
-        label={action.label}
+        label={action.tooltip ?? action.label}
         icon={action.icon}
         variant={torrentRowButtonVariant(layout, action.variant)}
+        disabled={action.disabled}
         onClick={action.onSelect}
       />
     ))

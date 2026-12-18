@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.191 · 2026-12-18
+
+### Improved
+
+- **Block Starting Torrents Until a Root Folder Is Chosen (TSUN-095)**: while **Settings → Torrents → Torrent Folder** is unset (`NotChosen`), manual **Start** / **Start All** / **Start When Read** and all automatic torrent starts (clipboard watcher, shortcut, watch folder, Windows file/magnet open, and browser hand-over) are blocked—even when a rule or per-torrent folder is set—while magnets and `.torrent` files still add and read their file lists into **Ready**, held auto-start torrents start automatically as soon as you pick a folder or **Use Download Folder**, and UI **Start** controls disable with tooltips pointing to the sticky setup banner.
+
 ## 0.2.190 · 2026-12-18
 
 ### Improved

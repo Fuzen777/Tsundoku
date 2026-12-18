@@ -323,6 +323,8 @@ export function describeDownloadError(error: unknown): ErrorDescription {
       return { message: text.directLinkExpired(error.site) }
     case "torrent":
       return describeTorrentError(error.error)
+    case "torrentRootNotChosen":
+      return { message: text.torrentRootNotChosen }
     case "invalidName":
       return { message: text.invalidName(error.detail) }
     case "nameTaken":

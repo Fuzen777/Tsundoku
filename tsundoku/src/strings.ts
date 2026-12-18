@@ -371,7 +371,7 @@ export const strings = {
     /** The sticky banner while Settings → Torrents → Torrent Folder isn't chosen (TorrentRoot notChosen). */
     rootBanner: {
       title: "Choose a Torrent Folder",
-      body: "Torrents and the archives they seed go to your download folder until you choose. Pick a drive with room for them.",
+      body: "Torrents won't start until you choose where they and the archives they seed go. Pick a drive with room for them.",
       chooseFolder: "Choose Folder…",
       useDownloadFolder: "Use Download Folder",
       chooseTitle: "Choose the Torrent Folder",
@@ -592,6 +592,10 @@ export const strings = {
     },
     /** Start pressed while its file list is read. */
     startsWhenRead: "Starts once its file list is read",
+    /** Auto-start torrent held because Settings → Torrents → Torrent Folder isn't chosen yet. */
+    startsWhenRootChosen: "Starts automatically once you choose a Torrent Folder above.",
+    /** Tooltip on disabled Start / Start All controls while Torrent Folder isn't chosen yet. */
+    startNeedsRoot: "Choose a Torrent Folder above to start",
     /** Its files changed since it last ran (a file gone, or of another size): the engine's words are the detail. */
     filesChanged: "Its files changed since it last ran, so they were checked again.",
     /** Held back by the title bar's Pause button, by state. */
@@ -873,6 +877,7 @@ export const strings = {
       invalidRateLimit:
         "Use a number of bytes per second, with K, M or G after it if you like, such as 500K, 2M or 1G.",
       invalidTorrentSetting: "Settings → Torrents can't take that value.",
+      torrentRootNotChosen: "Choose a Torrent Folder above (or in Settings → Torrents) before starting a torrent.",
       nothingPicked: "Tick at least one file to download it.",
       pickedFilesGone:
         "The files picked are no longer in the shared folder: they were moved, renamed or deleted. Paste the link again to pick from what it holds now.",
@@ -2995,7 +3000,7 @@ export const strings = {
     torrentRoot: "Torrent Folder",
     torrentRootHint:
       "Where torrents go when no rule places them, where archive-only torrents seed from while their contents unpack, and where Unfinished Torrents is by default. A rule can pick its own. Torrents already started stay where they are.",
-    torrentRootNotChosen: "Not chosen yet, so torrents use your download folder.",
+    torrentRootNotChosen: "Not chosen yet. Torrents won't start until you choose a folder.",
     torrentRootFollows: "Your download folder, following it if it changes.",
     torrentRootTitle: "Choose the Torrent Folder",
     useDownloadFolder: "Use Download Folder",

@@ -142,6 +142,8 @@ export interface TorrentBatchMenuOptions {
   rules: readonly FolderRule[] | undefined
   ruleLabel: (number: number) => string
   disabled?: boolean
+  /** True while Settings → Torrents → Torrent Folder isn't chosen: Start is disabled with a tooltip. */
+  startBlocked?: boolean
   onStart: (ids: number[]) => void
   onPause: (ids: number[]) => void
   onResume: (ids: number[]) => void
@@ -164,6 +166,7 @@ export function torrentBatchActions({
   rules,
   ruleLabel,
   disabled = false,
+  startBlocked = false,
   onStart,
   onPause,
   onResume,
@@ -188,7 +191,8 @@ export function torrentBatchActions({
             label: text.start(summary.startable.length),
             icon: Download,
             inline: true as const,
-            disabled,
+            disabled: disabled || startBlocked,
+            tooltip: !disabled && startBlocked ? strings.torrents.startNeedsRoot : undefined,
             onSelect: () => onStart(idsOf(summary.startable)),
           },
         ]

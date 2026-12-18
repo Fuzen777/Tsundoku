@@ -383,6 +383,9 @@ pub enum DownloadError {
     /// A torrent's engine couldn't do what was asked, such as deleting its files.
     #[error("{error}")]
     Torrent { error: TorrentError },
+    /// Settings → Torrents → Torrent Folder hasn't been chosen yet (`TorrentRoot::NotChosen`), so no torrent may start.
+    #[error("choose a torrent folder before starting a torrent")]
+    TorrentRootNotChosen,
     /// The clipboard shortcut picked in Settings → Adding Links is taken by another app, so Windows won't give it to
     /// Tsundoku.
     #[error("{keys} is taken by another app")]

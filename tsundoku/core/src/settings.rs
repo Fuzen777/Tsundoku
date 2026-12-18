@@ -137,9 +137,9 @@ fn default_after_seeding_archives() -> AfterUnpacking {
     AfterUnpacking::Keep
 }
 
-/// Settings → Torrents → Torrent Folder (TSUN-083): the root folder torrents use instead of the download folder.
-/// `NotChosen` and `DownloadFolder` both use the download folder as it is at the time (so it follows a change of it);
-/// only `NotChosen` makes the Torrents view ask.
+/// Settings → Torrents → Torrent Folder (TSUN-083 / TSUN-095): the root folder torrents use instead of the download
+/// folder. `NotChosen` blocks starting any torrent (auto-start ones wait until a choice is saved); `DownloadFolder`
+/// uses the download folder as it is at the time (so it follows a change of it).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 #[ts(export)]

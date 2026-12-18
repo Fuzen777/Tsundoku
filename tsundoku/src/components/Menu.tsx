@@ -10,6 +10,10 @@ export interface MenuItem {
   confirmLabel?: string
   /** Optional target identity for two-step confirmation so changing items disarms it automatically. */
   confirmTarget?: string
+  /** Disabled with `tooltip` explaining why; clicks and Enter do nothing. */
+  disabled?: boolean
+  /** Tooltip shown on the item (or why it's disabled). */
+  tooltip?: string
   /** Draws a hairline divider above this item when preceded by another item without a new group heading. */
   separatorBefore?: boolean
   /** Shown before the label in a right-click menu (ContextMenu), as the button it stands for. */

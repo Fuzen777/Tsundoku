@@ -351,10 +351,13 @@ impl Test {
         );
         let recycle_bin = Arc::new(FakeRecycleBin::default());
         let associations = Arc::new(FakeAssociations::default());
-        // Unfinished torrents straight into their folders, as before 0.2.74, except where a test tries them apart (in a
-        // download folder of its own, never the user's).
+        // Unfinished torrents straight into their folders and a chosen root folder by default, except where a test
+        // tries them apart or checks `TorrentRoot::NotChosen`.
         settings
-            .update(|settings| settings.torrents.unfinished.on = false)
+            .update(|settings| {
+                settings.torrents.unfinished.on = false;
+                settings.torrents.root = TorrentRoot::DownloadFolder;
+            })
             .unwrap();
         let torrents = open(&Opening {
             folder: &folder,
@@ -2905,7 +2908,7 @@ fn settings_are_kept_and_applied_at_once() {
                 .join("Unfinished Torrents")
                 .display()
                 .to_string(),
-            root: crate::settings::TorrentRoot::NotChosen,
+            root: crate::settings::TorrentRoot::DownloadFolder,
             download_folder: test
                 .settings
                 .get()
@@ -3421,7 +3424,7 @@ fn the_proxys_password_is_never_in_settings_json_nor_in_the_debug_log() {
     assert!(
         line.ends_with(
             "proxy proxy.example.org:1080, with a user name and a password, files from a folder off, unfinished \
-             torrents straight into their folders, torrent folder not chosen (the download folder)"
+             torrents straight into their folders, torrent folder the download folder"
         ),
         "{line}"
     );
@@ -6417,6 +6420,277 @@ fn concurrent_pure_archive_torrents_unpacking_into_same_folder_do_not_mix_conten
     assert!(!dest.join(".tsundoku-unpacking").exists());
     assert!(!dest.join(format!(".tsundoku-unpacking-{id_c}")).exists());
     assert!(!dest.join(format!(".tsundoku-unpacking-{id_d}")).exists());
+}
+
+#[test]
+fn blocks_all_torrent_starts_until_root_folder_is_chosen() {
+    assert_eq!(
+        crate::settings::TorrentSettings::default().root,
+        TorrentRoot::NotChosen,
+        "fresh installs start with TorrentRoot::NotChosen"
+    );
+
+    let test = Test::new();
+    // Record hash 82 in History first (while root is chosen) so a later auto-start add stays manual.
+    let completed = test.complete(&hash(82), Instant::now());
+    wait_until("recorded in history", || {
+        test.history
+            .last_download(SITE, &hash(82))
+            .unwrap()
+            .is_some()
+    });
+    test.torrents.remove(&[completed], false).unwrap();
+
+    test.settings
+        .update(|settings| {
+            settings.torrents.root = TorrentRoot::NotChosen;
+            settings.adding.download_right_away = true;
+        })
+        .unwrap();
+
+    // Even with a per-torrent folder and a matching folder rule carrying its own torrent_folder, starting is
+    // blocked until the global Torrent Folder is chosen.
+    let rule_root = test.folder.path().join("Rule Root");
+    let custom_dir = test.folder.path().join("Custom Pick");
+    test.settings
+        .update(|settings| {
+            settings.rules.list.push(FolderRule {
+                id: "ruled-torrent".to_owned(),
+                name: "Ruled".to_owned(),
+                manual: true,
+                folder: test.folder.path().join("Ruled Dest").display().to_string(),
+                torrent_folder: Some(rule_root.display().to_string()),
+                ..the_folder_rule()
+            });
+        })
+        .unwrap();
+
+    let manual_file = test.engine.torrent_file(holiday(Some(&hash(80)), None));
+    test.torrents
+        .add_file("Manual.torrent", &manual_file)
+        .unwrap();
+    let manual_id = test.only().id;
+    test.torrents
+        .set_folder(manual_id, Some(custom_dir.display().to_string()))
+        .unwrap();
+    test.torrents
+        .set_rule(manual_id, Some("ruled-torrent".to_owned()))
+        .unwrap();
+
+    assert_eq!(
+        test.torrents.start(manual_id),
+        Err(DownloadError::TorrentRootNotChosen)
+    );
+    assert_eq!(
+        test.torrents.start_many(&[manual_id]),
+        Err(DownloadError::TorrentRootNotChosen)
+    );
+    assert!(!test.torrent(manual_id).start_when_read);
+
+    // Pressing Start while a magnet's file list is still reading is also refused while NotChosen.
+    test.engine.hold(&hash(81));
+    test.torrents.add_magnets(&[magnet(&hash(81))]).unwrap();
+    let reading_id = test
+        .torrents
+        .list()
+        .into_iter()
+        .find(|torrent| torrent.info_hash.as_deref() == Some(hash(81).as_str()))
+        .unwrap()
+        .id;
+    assert_eq!(
+        test.torrents.start(reading_id),
+        Err(DownloadError::TorrentRootNotChosen)
+    );
+    assert!(!test.torrent(reading_id).start_when_read);
+    test.engine.release(&hash(81));
+    let read_manual = test.wait_for_state(reading_id, TorrentState::Ready);
+    assert!(!read_manual.start_when_read);
+
+    // Auto-start channels (copied, sent, opened, browser, watch folder) still add & read into Ready while NotChosen,
+    // marked start_when_read = true instead of starting in the engine.
+    test.torrents.catch(&[magnet(&hash(83))]).unwrap();
+    test.torrents.add_sent(&[magnet(&hash(84))]).unwrap();
+    test.torrents
+        .add_opened(&Opened::Magnet(magnet(&hash(85))))
+        .unwrap();
+    let browser_bytes = test.engine.torrent_file(holiday(Some(&hash(86)), None));
+    test.torrents
+        .add_browser_file("Browser.torrent", &browser_bytes, false)
+        .unwrap();
+    test.torrents
+        .add_browser_magnet(&magnet(&hash(87)), false)
+        .unwrap();
+    let duplicate_bytes = test.engine.torrent_file(holiday(Some(&hash(82)), None));
+    test.torrents
+        .add_browser_file("Duplicate.torrent", &duplicate_bytes, false)
+        .unwrap();
+
+    let watch_dir = test.folder.path().join("Watch");
+    std::fs::create_dir_all(&watch_dir).unwrap();
+    let opts = test.torrents.options();
+    test.torrents
+        .save_options(TorrentOptions {
+            folder: TorrentFolderSettings {
+                on: true,
+                folder: Some(watch_dir.display().to_string()),
+                recycle: false,
+            },
+            ..opts
+        })
+        .unwrap();
+    test.torrents.look_in_folder(Instant::now());
+    std::fs::write(
+        watch_dir.join("Watched.torrent"),
+        test.engine.torrent_file(holiday(Some(&hash(88)), None)),
+    )
+    .unwrap();
+    test.torrents.look_in_folder(Instant::now());
+
+    // Add one more auto-start torrent whose files get unticked before choosing root, so start_waiting_for_root
+    // clears its start_when_read flag cleanly.
+    let unticked_bytes = test.engine.torrent_file(holiday(Some(&hash(89)), None));
+    test.torrents
+        .add_browser_file("Unticked.torrent", &unticked_bytes, false)
+        .unwrap();
+
+    let id_for = |torrents: &Torrents, h: &str| {
+        torrents
+            .list()
+            .into_iter()
+            .find(|torrent| torrent.info_hash.as_deref() == Some(h))
+            .unwrap()
+            .id
+    };
+    let copied_id = id_for(&test.torrents, &hash(83));
+    let sent_id = id_for(&test.torrents, &hash(84));
+    let opened_id = id_for(&test.torrents, &hash(85));
+    let browser_file_id = id_for(&test.torrents, &hash(86));
+    let browser_mag_id = id_for(&test.torrents, &hash(87));
+    let dup_id = id_for(&test.torrents, &hash(82));
+    let watched_id = id_for(&test.torrents, &hash(88));
+    let unticked_id = id_for(&test.torrents, &hash(89));
+    test.torrents.set_shared_files(unticked_id, &[]).unwrap();
+
+    for auto_id in [
+        copied_id,
+        sent_id,
+        opened_id,
+        browser_file_id,
+        browser_mag_id,
+        watched_id,
+    ] {
+        let ready = test.wait_for_state(auto_id, TorrentState::Ready);
+        assert!(ready.start_when_read, "#{auto_id} held for root choice");
+    }
+    assert!(!test.torrent(dup_id).start_when_read);
+    assert_eq!(
+        test.engine.started_ids(),
+        [completed],
+        "nothing started while NotChosen"
+    );
+
+    // Reopening persists held start_when_read flags and still does not start anything.
+    let reopened = test.reopened();
+    for auto_id in [
+        copied_id,
+        sent_id,
+        opened_id,
+        browser_file_id,
+        browser_mag_id,
+        watched_id,
+    ] {
+        let torrent = reopened
+            .list()
+            .into_iter()
+            .find(|torrent| torrent.id == auto_id)
+            .unwrap();
+        assert_eq!(torrent.state, TorrentState::Ready);
+        assert!(torrent.start_when_read);
+    }
+    assert_eq!(test.engine.started_ids(), [completed]);
+
+    // Choosing a root folder automatically starts every held auto-start torrent (with files picked), while leaving
+    // manual torrents and History duplicates in Ready.
+    let chosen_root = test.folder.path().join("Chosen Torrents");
+    let opts = reopened.options();
+    reopened
+        .save_options(TorrentOptions {
+            root: TorrentRoot::Folder {
+                path: chosen_root.display().to_string(),
+            },
+            ..opts
+        })
+        .unwrap();
+
+    let state_in = |id: i64| {
+        reopened
+            .list()
+            .into_iter()
+            .find(|torrent| torrent.id == id)
+            .unwrap()
+    };
+    let mut downloading_count = 0usize;
+    let mut waiting_count = 0usize;
+    for auto_id in [
+        copied_id,
+        sent_id,
+        opened_id,
+        browser_file_id,
+        browser_mag_id,
+        watched_id,
+    ] {
+        let started = state_in(auto_id);
+        match started.state {
+            TorrentState::Downloading => downloading_count += 1,
+            TorrentState::Waiting => waiting_count += 1,
+            other => panic!("#{auto_id} expected Downloading or Waiting, got {other:?}"),
+        }
+        assert_eq!(
+            started.download_folder,
+            Some(chosen_root.join(SITE_NAME).display().to_string())
+        );
+    }
+    assert_eq!((downloading_count, waiting_count), (3, 3));
+    assert_eq!(state_in(manual_id).state, TorrentState::Ready);
+    assert_eq!(state_in(reading_id).state, TorrentState::Ready);
+    assert_eq!(state_in(dup_id).state, TorrentState::Ready);
+    assert_eq!(state_in(unticked_id).state, TorrentState::Ready);
+    assert!(!state_in(unticked_id).start_when_read);
+
+    // Manual start now succeeds (queued behind the 3 active slots).
+    reopened.start(manual_id).unwrap();
+    assert_eq!(state_in(manual_id).state, TorrentState::Waiting);
+}
+
+#[test]
+fn choosing_use_download_folder_also_releases_held_auto_start_torrents() {
+    let test = Test::new();
+    test.settings
+        .update(|settings| {
+            settings.torrents.root = TorrentRoot::NotChosen;
+            settings.adding.download_right_away = true;
+        })
+        .unwrap();
+
+    let bytes = test.engine.torrent_file(holiday(Some(&hash(90)), None));
+    test.torrents
+        .add_browser_file("Release.torrent", &bytes, false)
+        .unwrap();
+    let held_id = test.only().id;
+    assert_eq!(test.state_of(held_id), TorrentState::Ready);
+    assert!(test.torrent(held_id).start_when_read);
+    assert!(test.engine.started_ids().is_empty());
+
+    let opts = test.torrents.options();
+    test.torrents
+        .save_options(TorrentOptions {
+            root: TorrentRoot::DownloadFolder,
+            ..opts
+        })
+        .unwrap();
+
+    assert_eq!(test.state_of(held_id), TorrentState::Downloading);
+    assert!(!test.torrent(held_id).start_when_read);
 }
 
 /// Every file under a folder.

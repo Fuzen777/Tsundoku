@@ -36,10 +36,12 @@ import { Card } from "./Card"
 import { IconButton } from "./IconButton"
 import { MenuButton } from "./MenuButton"
 import { StatusMessage } from "./StatusMessage"
+import { Tooltip } from "./Tooltip"
 
 interface TorrentBatchPanelProps {
   selected: readonly Torrent[]
   busy: boolean
+  startBlocked?: boolean
   onRemoveKeepingFiles: (ids: number[]) => Promise<void>
   onRemoveWithFiles: (torrents: readonly Torrent[]) => Promise<void>
   onClearSelection: () => void
@@ -52,6 +54,7 @@ interface TorrentBatchPanelProps {
 export function TorrentBatchPanel({
   selected,
   busy,
+  startBlocked = false,
   onRemoveKeepingFiles,
   onRemoveWithFiles,
   onClearSelection,
@@ -183,15 +186,23 @@ export function TorrentBatchPanel({
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-          {lifecycleButtons.map(
-            ({ key, label, icon: Icon, ids, run }) =>
-              ids.length > 0 && (
-                <Button key={key} variant="secondary" disabled={disabled} onClick={() => void runBulk(() => run(ids))}>
-                  <Icon size={16} aria-hidden />
-                  {ids.length < summary.total ? text.batch.partialAction(label, ids.length) : label}
-                </Button>
-              ),
-          )}
+          {lifecycleButtons.map(({ key, label, icon: Icon, ids, run }) => {
+            if (ids.length === 0) return null
+            const isBlocked = key === "start" && startBlocked
+            const button = (
+              <Button variant="secondary" disabled={disabled || isBlocked} onClick={() => void runBulk(() => run(ids))}>
+                <Icon size={16} aria-hidden />
+                {ids.length < summary.total ? text.batch.partialAction(label, ids.length) : label}
+              </Button>
+            )
+            return isBlocked ? (
+              <Tooltip key={key} label={text.startNeedsRoot}>
+                {button}
+              </Tooltip>
+            ) : (
+              <span key={key}>{button}</span>
+            )
+          })}
           {summary.eligiblePlacement.length > 0 && (
             <>
               {rules && rules.length > 0 && (

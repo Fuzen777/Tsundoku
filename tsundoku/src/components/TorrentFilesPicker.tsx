@@ -33,6 +33,7 @@ import { SavedSharedFiles } from "./SavedSharedFiles"
 import { SharedFilesList } from "./SharedFilesList"
 import { StatusMessage } from "./StatusMessage"
 import { TorrentTile } from "./TorrentRowParts"
+import { Tooltip } from "./Tooltip"
 
 /** The views the files picker offers: a file has no picture of its own, so Masonry would only repeat Gallery. */
 const FILE_VIEWS: readonly PickerView[] = ["list", "gallery"]
@@ -41,6 +42,7 @@ interface TorrentFilesPickerProps {
   torrent: Torrent
   /** Opens in full page (Settings → Adding Links' Pick in Full Page, as a listing's picker does). */
   startFullPage: boolean
+  startBlocked?: boolean
   onClose: () => void
 }
 
@@ -53,7 +55,7 @@ interface TorrentFilesPickerProps {
  * itself over the whole window (View in Full Page, as it opens with Pick in Full Page), or sits as a card over the
  * torrents taking at most 60% of the window's height, its files scrolling inside; Escape leaves the full page.
  */
-export function TorrentFilesPicker({ torrent, startFullPage, onClose }: TorrentFilesPickerProps) {
+export function TorrentFilesPicker({ torrent, startFullPage, startBlocked = false, onClose }: TorrentFilesPickerProps) {
   const [fullPage, setFullPage] = useState(startFullPage)
   const { layout, change: changeLayout } = usePickerLayout("torrentFiles")
   const progress = useTorrentProgress(torrent)
@@ -101,7 +103,7 @@ export function TorrentFilesPicker({ torrent, startFullPage, onClose }: TorrentF
         <IconButton label={strings.preview.close} icon={X} onClick={onClose} />
       </div>
       {picking ? (
-        <PickedFiles torrent={torrent} view={view} size={layout.size} controls={controls} onClose={onClose} />
+        <PickedFiles torrent={torrent} view={view} size={layout.size} controls={controls} startBlocked={startBlocked} onClose={onClose} />
       ) : detailsError ? (
         <StatusMessage tone="danger" {...describeDownloadError(detailsError)} />
       ) : (
@@ -138,7 +140,14 @@ interface FilesProps {
 
 /** A torrent's files to tick before it starts, saved as they change, then Start (Download Again for one the history
  * has), which closes the picker, and Done. Start is off while nothing is ticked. */
-function PickedFiles({ torrent, view, size, controls, onClose }: FilesProps & { onClose: () => void }) {
+function PickedFiles({
+  torrent,
+  view,
+  size,
+  controls,
+  startBlocked,
+  onClose,
+}: FilesProps & { startBlocked: boolean; onClose: () => void }) {
   const [error, setError] = useState<ErrorDescription | null>(null)
   const [starting, setStarting] = useState(false)
   const video = torrent.video
@@ -171,11 +180,19 @@ function PickedFiles({ torrent, view, size, controls, onClose }: FilesProps & { 
         {error && <StatusMessage tone="danger" {...error} />}
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button onClick={onClose}>{strings.torrents.filesPicker.done}</Button>
-          {torrent.state === "ready" && (
-            <Button variant="primary" loading={starting} disabled={nothingPicked} onClick={start}>
-              {torrent.lastDownload ? strings.torrents.downloadAgain : strings.torrents.start}
-            </Button>
-          )}
+          {torrent.state === "ready" &&
+            (() => {
+              const startButton = (
+                <Button variant="primary" loading={starting} disabled={nothingPicked || startBlocked} onClick={start}>
+                  {torrent.lastDownload ? strings.torrents.downloadAgain : strings.torrents.start}
+                </Button>
+              )
+              return startBlocked ? (
+                <Tooltip label={strings.torrents.startNeedsRoot}>{startButton}</Tooltip>
+              ) : (
+                startButton
+              )
+            })()}
         </div>
       </div>
     </>

@@ -433,6 +433,9 @@ impl Torrents {
 
     /// Starts every startable torrent in `ids`, skipping entries in another state or with nothing picked.
     pub fn start_many(&self, ids: &[i64]) -> Result<usize, DownloadError> {
+        if self.root_not_chosen() {
+            return Err(DownloadError::TorrentRootNotChosen);
+        }
         let mut updated = 0usize;
         for id in super::unique_ids(ids) {
             match self.start_one(id, false) {
@@ -459,6 +462,9 @@ impl Torrents {
     }
 
     fn start_one(&self, id: i64, finish: bool) -> Result<(), DownloadError> {
+        if self.root_not_chosen() {
+            return Err(DownloadError::TorrentRootNotChosen);
+        }
         {
             let mut state = lock(&self.state);
             let entry = find(&mut state.entries, id)?;
@@ -2173,6 +2179,13 @@ impl Torrents {
         );
         // More at once starts those waiting in line; fewer stops nothing, and the next ones wait.
         self.schedule();
+        // Auto-start torrents held while Torrent Folder was NotChosen start once the user chooses one.
+        if before.root == TorrentRoot::NotChosen && saved.root != TorrentRoot::NotChosen {
+            self.start_waiting_for_root();
+        }
+        if saved.root != before.root {
+            self.notify();
+        }
         // Turned on, or another folder: what's there now is remembered at once, to be left alone.
         if saved.folder != before.folder {
             self.look_in_folder(Instant::now());
@@ -2219,6 +2232,41 @@ impl Torrents {
             settings.torrents.port.get_or_insert(picked);
         });
         self.settings.get().torrents.port.unwrap_or(picked)
+    }
+
+    /// Starts `Ready` torrents that were queued for auto-start while `TorrentRoot::NotChosen`, clearing
+    /// `start_when_read` on any that couldn't start (such as all files unticked before a root folder was chosen).
+    fn start_waiting_for_root(&self) {
+        let ids: Vec<i64> = {
+            let state = lock(&self.state);
+            state
+                .entries
+                .iter()
+                .filter(|entry| entry.state == TorrentState::Ready && entry.start_when_read)
+                .map(|entry| entry.id)
+                .collect()
+        };
+        if ids.is_empty() {
+            return;
+        }
+        let _ = self.start_many(&ids);
+        let mut cleared = false;
+        {
+            let mut state = lock(&self.state);
+            for entry in &mut state.entries {
+                if ids.contains(&entry.id)
+                    && entry.state == TorrentState::Ready
+                    && entry.start_when_read
+                {
+                    entry.start_when_read = false;
+                    let _ = self.store.update(entry);
+                    cleared = true;
+                }
+            }
+        }
+        if cleared {
+            self.notify();
+        }
     }
 
     /// Looks at the waiting torrents' room again now, as the line does every 30 seconds.
@@ -2306,7 +2354,7 @@ impl std::fmt::Display for SettingsLine<'_> {
                 (true, Some(folder)) => format!("apart in {folder}"),
             },
             match &saved.root {
-                TorrentRoot::NotChosen => "not chosen (the download folder)".to_owned(),
+                TorrentRoot::NotChosen => "not chosen (starts blocked)".to_owned(),
                 TorrentRoot::DownloadFolder => "the download folder".to_owned(),
                 TorrentRoot::Folder { path } => path.clone(),
             },

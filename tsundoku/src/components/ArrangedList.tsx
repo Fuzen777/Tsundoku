@@ -168,8 +168,10 @@ export interface HeadingDirectAction {
   confirmTarget?: string
   /** One of the group's obvious actions, also shown as a small icon after the heading, so it takes one click. */
   inline?: boolean
-  /** Can't be done now (an action of the view's is running): its icon is off, and the menu leaves it out. */
+  /** Can't be done now (an action of the view's is running): its icon is off, and without `tooltip` the menu leaves it out. */
   disabled?: boolean
+  /** Tooltip shown on the inline icon and menu item (for instance, why the action is disabled). */
+  tooltip?: string
 }
 
 /** A submenu action in a group heading's right-click menu. */
@@ -361,7 +363,7 @@ export function GroupHeading({
   const Chevron = folded ? ChevronRight : ChevronDown
   const foldButton = useRef<HTMLButtonElement>(null)
   const menu = useContextMenu(foldButton)
-  const menuItems = actions.filter((action) => !action.disabled)
+  const menuItems = actions.filter((action) => !action.disabled || ("tooltip" in action && action.tooltip !== undefined))
   const inline = actions.filter(isInlineAction)
   const surfaceClass =
     surface === "sticky"
@@ -420,7 +422,7 @@ export function GroupHeading({
  * in muted text until the pointer is on it, its label as its tooltip. With `confirmLabel`, the first click arms it in
  * danger red and shows `confirmLabel` until clicked again or reset. */
 function HeadingActionButton({ action }: { action: HeadingDirectAction }) {
-  const { label, icon: Icon, onSelect, disabled, confirmLabel, confirmTarget } = action
+  const { label, tooltip, icon: Icon, onSelect, disabled, confirmLabel, confirmTarget } = action
   const buttonRef = useRef<HTMLButtonElement>(null)
   const confirm = useTwoStepConfirm({
     targetKey: confirmTarget ?? label,
@@ -432,7 +434,7 @@ function HeadingActionButton({ action }: { action: HeadingDirectAction }) {
   }, [confirm.armed])
   const shownLabel = confirm.armed && confirmLabel ? confirmLabel : label
   return (
-    <Tooltip label={shownLabel}>
+    <Tooltip label={confirm.armed && confirmLabel ? confirmLabel : (tooltip ?? label)}>
       <button
         ref={buttonRef}
         type="button"

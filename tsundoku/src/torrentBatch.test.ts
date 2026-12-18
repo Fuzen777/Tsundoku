@@ -139,4 +139,34 @@ describe("torrentBatchActions", () => {
     if (start && "onSelect" in start) start.onSelect()
     expect(onStart).toHaveBeenCalledWith([4])
   })
+
+  it("disables Start with root-folder tooltip when startBlocked is true while leaving other actions enabled", () => {
+    const ready = byId(4)
+    const downloading = byId(9)
+    const actions = torrentBatchActions({
+      torrents: [ready, downloading],
+      rules: standIns.folderRules,
+      ruleLabel: (n) => `Rule ${n}`,
+      startBlocked: true,
+      onStart: vi.fn(),
+      onPause: vi.fn(),
+      onResume: vi.fn(),
+      onStopSeeding: vi.fn(),
+      onResumeSeeding: vi.fn(),
+      onTryAgain: vi.fn(),
+      onChooseRule: vi.fn(),
+      onChooseFolder: vi.fn(),
+      onResetFolder: vi.fn(),
+      onRemoveKeepingFiles: vi.fn(),
+      onRemoveWithFiles: vi.fn(),
+    })
+
+    const start = actions.find((action) => action.label === "Start 1 Torrent")
+    expect(start).toBeDefined()
+    expect(start && "tooltip" in start ? start.tooltip : undefined).toBe("Choose a Torrent Folder above to start")
+    expect(start?.disabled).toBe(true)
+
+    const pause = actions.find((action) => action.label === "Pause 1 Torrent")
+    expect(pause?.disabled).toBe(false)
+  })
 })

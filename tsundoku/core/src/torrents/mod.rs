@@ -80,7 +80,7 @@ use crate::pause::Paused;
 use crate::pending::files::MAX_FILE_BYTES;
 use crate::room::DiskSpace;
 use crate::rules::{self, Destination, RuleSubject};
-use crate::settings::SettingsStore;
+use crate::settings::{SettingsStore, TorrentRoot};
 use crate::sync::lock;
 
 /// How many magnet links have their file lists read at once.
@@ -923,7 +923,13 @@ impl Torrents {
                     entry.state = TorrentState::Ready;
                     entry.private = contents.private;
                     self.tick_left_out(&mut entry);
-                    start_now = self.starts_once_read(&entry);
+                    if self.starts_once_read(&entry) {
+                        if self.root_not_chosen() {
+                            entry.start_when_read = true;
+                        } else {
+                            start_now = true;
+                        }
+                    }
                     if matches!(origin, Origin::Copied | Origin::Folder | Origin::Browser) {
                         announce = Some(entry.clone());
                     }
@@ -1607,9 +1613,14 @@ impl Torrents {
                         if matches!(entry.origin, Origin::Copied | Origin::Browser) {
                             announce = Some(entry.clone());
                         }
-                        start_now = self.starts_once_read(entry);
-                        // Start pressed meanwhile is spent: one the history has waits for Download Again.
-                        if !start_now {
+                        if self.starts_once_read(entry) {
+                            if self.root_not_chosen() {
+                                entry.start_when_read = true;
+                            } else {
+                                start_now = true;
+                            }
+                        } else {
+                            // Start pressed meanwhile is spent: one the history has waits for Download Again.
                             entry.start_when_read = false;
                         }
                     }
@@ -1799,6 +1810,10 @@ impl Torrents {
             picked,
             &self.torrent_root(Some(video), picked),
         )
+    }
+
+    pub(super) fn root_not_chosen(&self) -> bool {
+        self.settings.get().torrents.root == TorrentRoot::NotChosen
     }
 
     /// A torrent's root folder (TSUN-083): the rules' Torrent Folder (the rule `picked` for it first), else Settings →
