@@ -76,6 +76,7 @@ title: AGENTS
 - `tsundoku_lib` is an rlib only: the `staticlib` and `cdylib` of Tauri's template are for iOS and Android, and cost a 1.3 GB `.lib` per build.
 - A thread working in a worktree lets it build into its own `tsundoku\target` (no `.cargo\config.toml` in it) rather than making a new `D:\Dev\tsundoku\target-*` folder.
 - Once its work is on main, the thread runs `Scripts\Remove-Worktree.ps1 <worktree>`. It refuses the main checkout, a worktree whose HEAD isn't in main and one with uncommitted changes. Otherwise it removes the links in it (only the links: `node_modules` is the checkout's), deletes its build folder when that's inside it or a `target-*` folder beside the checkout's that no other worktree builds into (never the checkout's own), then runs `git worktree remove` and `git worktree prune`.
+- A weekly scheduled task, Cap Build Folders (`PowerShell\Build Folders` in the Coding folder, since 2026-12-18), cleans any build folder under `D:\Dev` that is over 40 GB while no build holds its lock, third-party crates included, which the prune leaves alone.
 
 ## Data and Testing
 
