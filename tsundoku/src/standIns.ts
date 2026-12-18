@@ -965,6 +965,19 @@ export const standIns = {
   },
   historyIds: (query: HistoryQuery, count: number | null): number[] =>
     matchingHistory(query, count).map((video) => video.id),
+  exportHistoryLinks: (query: HistoryQuery, ids: number[] | null, count: number | null): string[] => {
+    const picked = ids ? new Set(ids) : null
+    const seen = new Set<string>()
+    const urls: string[] = []
+    for (const video of matchingHistory(query, count)) {
+      if (picked && !picked.has(video.id)) continue
+      if (video.url && !seen.has(video.url)) {
+        seen.add(video.url)
+        urls.push(video.url)
+      }
+    }
+    return urls
+  },
   historyGroups: (query: HistoryQuery, count: number | null): HistoryGroupCount[] =>
     query.group === "none" ? [] : historyGroupsOf(query, matchingHistory(query, count)),
   historyData: {

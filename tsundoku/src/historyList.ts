@@ -1,13 +1,14 @@
 import { FolderInput, FolderOpen, Link, Trash2 } from "lucide-react"
 import { folderName, groupPath, type GroupPlace } from "./arrange"
 import type { HistoryArrangement } from "./bindings/HistoryArrangement"
+import type { HistoryExportFormat } from "./bindings/HistoryExportFormat"
 import type { HistoryGroup } from "./bindings/HistoryGroup"
 import type { HistoryGroupCount } from "./bindings/HistoryGroupCount"
 import type { HistorySort } from "./bindings/HistorySort"
 import type { HistoryVideo } from "./bindings/HistoryVideo"
 import type { Chapter } from "./chapters"
 import type { MenuItem } from "./components/Menu"
-import { formatMonth } from "./format"
+import { formatFileDate, formatMonth } from "./format"
 import { strings } from "./strings"
 
 /*
@@ -181,4 +182,14 @@ export function historyBatchMenuItems({
       onSelect: () => onForget(ids),
     },
   ]
+}
+
+/** Label on History's header Export button: `Export Selected (N)` while rows are ticked, else `Export`. */
+export function historyExportButtonLabel(selectedCount: number): string {
+  return selectedCount > 0 ? strings.history.export.selectedLabel(selectedCount) : strings.history.export.label
+}
+
+/** Default file name suggested by the History export save dialog (`tsundoku-history-YYYY-MM-DD.<ext>`). */
+export function historyExportFilename(format: HistoryExportFormat, now = new Date()): string {
+  return `tsundoku-history-${formatFileDate(now)}.${format}`
 }

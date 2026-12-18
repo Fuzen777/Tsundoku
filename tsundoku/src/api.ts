@@ -42,6 +42,7 @@ import type { FolderRule } from "./bindings/FolderRule"
 import type { FoundLinks } from "./bindings/FoundLinks"
 import type { HandlersStatus } from "./bindings/HandlersStatus"
 import type { HistoryData } from "./bindings/HistoryData"
+import type { HistoryExportFormat } from "./bindings/HistoryExportFormat"
 import type { HistoryFile } from "./bindings/HistoryFile"
 import type { HistoryFilters } from "./bindings/HistoryFilters"
 import type { HistoryGroupCount } from "./bindings/HistoryGroupCount"
@@ -2188,6 +2189,34 @@ export function getHistoryGroups(query: HistoryQuery): Promise<HistoryGroupCount
 export function getHistoryIds(query: HistoryQuery): Promise<number[]> {
   if (!isTauri()) return Promise.resolve(standIns.historyIds(query, addressNumber("history")))
   return invoke<number[]>("history_ids", { query })
+}
+
+/** Deduplicated URLs for the selected History items, or all items matching `query` when `ids` is null. */
+export function exportHistoryLinks(query: HistoryQuery, ids: number[] | null): Promise<string[]> {
+  if (!isTauri()) return Promise.resolve(standIns.exportHistoryLinks(query, ids, addressNumber("history")))
+  return invoke<string[]>("export_history_links", { query, ids })
+}
+
+/** Asks where to save an exported History file. Resolves to its path, or null if cancelled. */
+export async function chooseHistoryExportPath(
+  title: string,
+  defaultName: string,
+  filterName: string,
+  format: HistoryExportFormat,
+): Promise<string | null> {
+  if (!isTauri()) return outsideTauri()
+  return save({ title, defaultPath: defaultName, filters: [{ name: filterName, extensions: [format] }] })
+}
+
+/** Writes the selected or filtered History items as `.txt` or `.csv` to `path` and returns the exported count. */
+export function exportHistoryFile(
+  query: HistoryQuery,
+  ids: number[] | null,
+  format: HistoryExportFormat,
+  path: string,
+): Promise<number> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<number>("export_history_file", { query, ids, format, path })
 }
 
 /** What the files of the videos a query matches take on the disk: every download's files still where they were saved.

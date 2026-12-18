@@ -1,8 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import {
+  Download,
   ExternalLink,
   Eye,
+  FileSpreadsheet,
+  FileText,
   Film,
   FolderInput,
   FolderSearch,
@@ -20,8 +23,11 @@ import {
   TriangleAlert,
 } from "lucide-react"
 import {
+  chooseHistoryExportPath,
   confirmWithUser,
   countHistoryFolders,
+  exportHistoryFile,
+  exportHistoryLinks,
   forgetVideo,
   forgetVideos,
   getHistoryIds,
@@ -40,6 +46,7 @@ import {
 } from "../api"
 import type { DownloadKind } from "../bindings/DownloadKind"
 import type { FileState } from "../bindings/FileState"
+import type { HistoryExportFormat } from "../bindings/HistoryExportFormat"
 import type { HistoryFile } from "../bindings/HistoryFile"
 import type { HistoryQuery } from "../bindings/HistoryQuery"
 import type { HistoryVideo } from "../bindings/HistoryVideo"
@@ -60,6 +67,7 @@ import { ImagesBadge } from "../components/ImagesBadge"
 import { ItemTile, ItemTiles, type TilePlace } from "../components/ItemTiles"
 import { TileLabel } from "../components/MediaTiles"
 import { Menu, type MenuItem } from "../components/Menu"
+import { MenuButton } from "../components/MenuButton"
 import { Page } from "../components/Page"
 import { PickerViewControls } from "../components/PickerViewControls"
 import { RenameDialog } from "../components/RenameDialog"
@@ -84,6 +92,8 @@ import {
   historyBatchMenuItems,
   historyChapters,
   historyEntries,
+  historyExportButtonLabel,
+  historyExportFilename,
   historyGroups,
   type HistoryEntry,
 } from "../historyList"
@@ -108,6 +118,7 @@ import { useMarqueeSelection } from "../marqueeSelection"
 import { MarqueeOverlay } from "../components/MarqueeOverlay"
 import { useContextMenu } from "../useContextMenu"
 import { useDebouncedValue } from "../useDebouncedValue"
+import { useOfferToast } from "../undo"
 import { useToggledIds, useVirtualRows } from "../virtualRows"
 import { sourceLabels } from "../watchedSources"
 import { DOWNLOAD_KINDS } from "./rules/ruleLabels"
@@ -336,6 +347,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
   )
   const tick = useCallback((id: number, on: boolean) => handleMarqueeToggle(String(id), on), [handleMarqueeToggle])
   const copy = useCopy()
+  const offerToast = useOfferToast()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
   // In Masonry and Gallery, the video whose row shows in the details panel, kept across the list's blocks.
@@ -439,17 +451,61 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
       await showVideosInFolders(ids)
     })
 
-  const selectionButtons = selected.size > 0 && (
+  const exportIds = selected.size > 0 ? [...selected] : null
+
+  const copyExportLinks = () =>
+    act(async () => {
+      const urls = await exportHistoryLinks(query, exportIds)
+      if (urls.length === 0) {
+        offerToast({ message: text.export.nothingToExport })
+        return
+      }
+      copy(urls.join("\n"), strings.copyLinks(urls.length))
+    })
+
+  const saveExportFile = (format: HistoryExportFormat) =>
+    act(async () => {
+      const title = format === "csv" ? text.export.saveCsvTitle : text.export.saveTxtTitle
+      const filterName = format === "csv" ? text.export.csvFilter : text.export.txtFilter
+      const path = await chooseHistoryExportPath(title, historyExportFilename(format), filterName, format)
+      if (!path) return
+      const count = await exportHistoryFile(query, exportIds, format, path)
+      offerToast({ message: text.export.exportedItems(count) })
+    })
+
+  const exportMenuItems: MenuItem[] = [
+    { label: text.export.copyLinks, icon: Link, onSelect: () => void copyExportLinks() },
+    { label: text.export.exportTxt, icon: FileText, onSelect: () => void saveExportFile("txt") },
+    { label: text.export.exportCsv, icon: FileSpreadsheet, onSelect: () => void saveExportFile("csv") },
+  ]
+
+  const canExport = selected.size > 0 || (total ?? 0) > 0
+  const headerActions = (selected.size > 0 || canExport) && (
     <>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void forgetSelected()}>
-        {text.forgetSelected}
-      </Button>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void moveFiles([...selected])}>
-        {text.moveSelected}
-      </Button>
-      <Button size="sm" variant="secondary" disabled={busy} onClick={() => void showSelected()}>
-        {text.showSelectedInFolder}
-      </Button>
+      {selected.size > 0 && (
+        <>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void forgetSelected()}>
+            {text.forgetSelected}
+          </Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void moveFiles([...selected])}>
+            {text.moveSelected}
+          </Button>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void showSelected()}>
+            {text.showSelectedInFolder}
+          </Button>
+        </>
+      )}
+      {canExport && (
+        <MenuButton
+          size="sm"
+          variant="secondary"
+          showLabel
+          label={historyExportButtonLabel(selected.size)}
+          icon={Download}
+          disabled={busy}
+          items={exportMenuItems}
+        />
+      )}
     </>
   )
 
@@ -541,7 +597,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
   return (
     <Page
       title={strings.nav.history}
-      actions={selectionButtons}
+      actions={headerActions}
       viewControls={<PickerViewControls layout={layout} onChange={changeLayout} />}
       scrollRef={scroller}
       onScroll={markShown}

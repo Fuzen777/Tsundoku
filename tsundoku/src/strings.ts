@@ -1018,6 +1018,19 @@ export const strings = {
     moveFailed: (count: number) => `${count} ${count === 1 ? "file" : "files"} couldn't be moved.`,
     moveFailure: (path: string, reason: string) => `${path}: ${reason}`,
     showSelectedInFolder: "Show Selected in Folder",
+    export: {
+      label: "Export",
+      selectedLabel: (count: number) => `Export Selected (${count.toLocaleString()})`,
+      copyLinks: "Copy Links",
+      exportTxt: "Export URLs (.txt)…",
+      exportCsv: "Export CSV (.csv)…",
+      saveTxtTitle: "Export History URLs",
+      saveCsvTitle: "Export History CSV",
+      txtFilter: "Text File",
+      csvFilter: "CSV File",
+      exportedItems: (count: number) => (count === 1 ? "Exported 1 item" : `Exported ${count.toLocaleString()} items`),
+      nothingToExport: "No links to export.",
+    },
     batch: {
       menu: (count: number) => `Actions for ${counted(count, "Item", "Items")}`,
       showInFolder: (count: number) => `Show ${counted(count, "Item", "Items")} in Folder`,
@@ -1045,6 +1058,7 @@ export const strings = {
       renameFailed: "Couldn't rename the file or folder on disk.",
       /** Locate Files… didn't find them in the folder picked. */
       notLocated: (folder: string) => `Its files aren't in ${folder}.`,
+      exportFailed: "Couldn't write the export file.",
     },
   },
   /** The Pending, Downloads and History views' items as pictures (Masonry and Gallery: `ItemTiles`). */

@@ -2045,7 +2045,8 @@ impl DownloadQueue {
                 }
                 HistoryError::Database { detail }
                 | HistoryError::Archive { detail }
-                | HistoryError::OpenFailed { detail } => DownloadError::Storage { detail },
+                | HistoryError::OpenFailed { detail }
+                | HistoryError::ExportFailed { detail } => DownloadError::Storage { detail },
                 HistoryError::NewerVersion { .. } | HistoryError::NotLocated { .. } => {
                     DownloadError::Storage {
                         detail: error.to_string(),

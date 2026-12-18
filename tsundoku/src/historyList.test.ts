@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest"
 import type { HistoryVideo } from "./bindings/HistoryVideo"
-import { historyBatchMenuItems, historyChapters, historyEntries, historyGroups } from "./historyList"
+import {
+  historyBatchMenuItems,
+  historyChapters,
+  historyEntries,
+  historyExportButtonLabel,
+  historyExportFilename,
+  historyGroups,
+} from "./historyList"
 
 /** Stand-ins: only their IDs matter here. */
 function videos(count: number, from = 1): HistoryVideo[] {
@@ -160,5 +167,15 @@ describe("historyBatchMenuItems", () => {
         onForget,
       }),
     ).toEqual([])
+  })
+})
+
+describe("History export helpers", () => {
+  it("formats Export button labels and default filenames", () => {
+    expect(historyExportButtonLabel(0)).toBe("Export")
+    expect(historyExportButtonLabel(3)).toBe("Export Selected (3)")
+    const day = new Date(2026, 11, 18, 9, 30, 0)
+    expect(historyExportFilename("txt", day)).toBe("tsundoku-history-2026-12-18.txt")
+    expect(historyExportFilename("csv", day)).toBe("tsundoku-history-2026-12-18.csv")
   })
 })

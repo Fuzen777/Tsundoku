@@ -817,6 +817,8 @@ pub fn run() {
             toast_overlay::open_toast_notification,
             toast_overlay::resize_toast_overlay,
             toast_overlay::hide_toast_overlay,
+            history::export_history_links,
+            history::export_history_file,
         ])
         .build(context)
         .expect("error while building tauri application")

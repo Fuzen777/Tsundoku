@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.186 · 2026-12-18
+
+### Added
+
+- **History Export (TSUN-094)**: added **Export** (and **Export Selected (N)** while items are ticked) in the **History** header to **Copy Links**, **Export URLs (.txt)…**, or **Export CSV (.csv)…** (UTF-8 BOM RFC 4180 CSV with Title, Uploader, Site, Origin, Kind, Preset, URL, Downloaded At, File Size, On Disk, and File Path) across all matching SQLite results or selected items in query order.
+
 ## 0.2.185 · 2026-12-18
 
 ### Added

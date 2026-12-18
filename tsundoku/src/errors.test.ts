@@ -71,6 +71,13 @@ describe("describeHistoryError", () => {
       detail: String.raw`D:\Videos\a.mkv`,
     })
   })
+
+  it("describes export write failures", () => {
+    expect(describeHistoryError({ kind: "exportFailed", detail: "disk full" })).toEqual({
+      message: strings.history.errors.exportFailed,
+      detail: "disk full",
+    })
+  })
 })
 
 describe("isCancelled", () => {

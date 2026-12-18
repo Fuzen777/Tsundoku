@@ -204,6 +204,8 @@ export function describeHistoryError(error: unknown): ErrorDescription {
       return { message: text.nameTaken(error.path), detail: error.path }
     case "renameFailed":
       return { message: text.renameFailed, detail: `${error.path}: ${error.detail}` }
+    case "exportFailed":
+      return { message: text.exportFailed, detail: error.detail }
   }
 }
 

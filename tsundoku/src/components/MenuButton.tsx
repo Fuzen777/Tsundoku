@@ -1,6 +1,6 @@
 import { useRef, useState } from "react"
 import { ChevronDown, type LucideIcon } from "lucide-react"
-import { Button, type ButtonVariant } from "./Button"
+import { Button, type ButtonSize, type ButtonVariant } from "./Button"
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu"
 import { IconButton } from "./IconButton"
 
@@ -12,6 +12,7 @@ interface MenuButtonProps {
   disabled?: boolean
   /** Shows the label beside the icon as a full button instead of an icon-only button. */
   showLabel?: boolean
+  size?: ButtonSize
   variant?: ButtonVariant
 }
 
@@ -26,6 +27,7 @@ export function MenuButton({
   items,
   disabled = false,
   showLabel = false,
+  size = "md",
   variant = "ghost",
 }: MenuButtonProps) {
   const button = useRef<HTMLButtonElement>(null)
@@ -45,8 +47,8 @@ export function MenuButton({
   return (
     <>
       {showLabel ? (
-        <Button size="md" variant={variant} {...triggerProps}>
-          <Icon size={16} aria-hidden />
+        <Button size={size} variant={variant} {...triggerProps}>
+          <Icon size={size === "sm" ? 14 : 16} aria-hidden />
           {label}
           <ChevronDown size={14} className="text-fg-muted" aria-hidden />
         </Button>

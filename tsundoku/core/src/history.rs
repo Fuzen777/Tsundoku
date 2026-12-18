@@ -55,6 +55,8 @@ pub enum HistoryError {
     /// Locate Files… didn't find the missing files in the folder picked.
     #[error("its files aren't in {folder}")]
     NotLocated { folder: String },
+    #[error("couldn't write the export file: {detail}")]
+    ExportFailed { detail: String },
 }
 
 impl From<rusqlite::Error> for HistoryError {
@@ -299,6 +301,32 @@ pub struct HistoryQuery {
     pub group: HistoryGroup,
     pub sort: HistorySort,
     pub descending: bool,
+}
+
+/// Supported file formats for History export (`TSUN-094`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum HistoryExportFormat {
+    Txt,
+    Csv,
+}
+
+/// One downloaded History entry shaped for TXT/CSV export (`TSUN-094`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryExportRow {
+    pub title: String,
+    pub uploader: Option<String>,
+    pub site: String,
+    pub site_name: String,
+    pub origin: &'static str,
+    pub kind: &'static str,
+    pub preset: String,
+    pub url: String,
+    pub downloaded_at: i64,
+    pub file_size: Option<i64>,
+    pub on_disk: bool,
+    pub file_path: String,
 }
 
 /// What the history view groups its videos by.
@@ -855,6 +883,142 @@ impl History {
             .query_map(params_from_iter(&values), |row| row.get(0))?
             .collect::<Result<_, _>>()?;
         Ok(ids)
+    }
+
+    /// Exports rows matching `query` (or the selected `ids` when `Some`, still in `query`'s sort order) without
+    /// requiring UI page loads.
+    pub fn export_rows(
+        &self,
+        query: &HistoryQuery,
+        ids: Option<&[i64]>,
+    ) -> Result<Vec<HistoryExportRow>, HistoryError> {
+        if let Some([]) = ids {
+            return Ok(Vec::new());
+        }
+        if ids.is_none() && query.files.is_some() {
+            self.note_missing(query)?;
+        }
+        struct RawRow {
+            title: String,
+            uploader: Option<String>,
+            site: String,
+            site_name: String,
+            kind_raw: String,
+            preset: String,
+            url: String,
+            downloaded_at: i64,
+            file_size: Option<i64>,
+            file_path: String,
+            rule_details: RuleDetails,
+        }
+        let raw_rows: Vec<RawRow> = {
+            let mut connection = self.database.lock();
+            let (filter, values) = if let Some(ids) = ids {
+                let transaction = connection.transaction()?;
+                transaction.execute_batch(
+                    "CREATE TEMP TABLE IF NOT EXISTS temp.export_ids (id INTEGER PRIMARY KEY);
+                     DELETE FROM temp.export_ids;",
+                )?;
+                {
+                    let mut insert = transaction
+                        .prepare("INSERT OR IGNORE INTO temp.export_ids (id) VALUES (?1)")?;
+                    for id in ids {
+                        insert.execute([id])?;
+                    }
+                }
+                transaction.commit()?;
+                (
+                    "WHERE v.id IN (SELECT id FROM temp.export_ids)".to_owned(),
+                    Vec::new(),
+                )
+            } else {
+                filter_of(query)
+            };
+            let mut statement = connection.prepare(&format!(
+                "SELECT v.title, v.uploader, v.site, v.site_name, d.kind, d.preset, v.url,
+                        d.downloaded_at, d.file_size, d.file_path, d.rule_details
+                {VIDEOS_WITH_LATEST_DOWNLOAD} {filter}
+                ORDER BY {groups}{column} {direction}, d.downloaded_at DESC, v.id DESC",
+                groups = query.group.row_order(query),
+                column = query.sort.column(),
+                direction = if query.descending { "DESC" } else { "ASC" },
+            ))?;
+            statement
+                .query_map(params_from_iter(&values), |row| {
+                    Ok(RawRow {
+                        title: row.get(0)?,
+                        uploader: row.get(1)?,
+                        site: row.get(2)?,
+                        site_name: row.get(3)?,
+                        kind_raw: row.get(4)?,
+                        preset: row.get(5)?,
+                        url: row.get(6)?,
+                        downloaded_at: row.get(7)?,
+                        file_size: row.get(8)?,
+                        file_path: row.get(9)?,
+                        rule_details: RuleDetails::from_column(row.get(10)?),
+                    })
+                })?
+                .collect::<Result<_, _>>()?
+        };
+
+        let existing = files_present(
+            &raw_rows
+                .iter()
+                .map(|row| row.file_path.clone())
+                .collect::<Vec<_>>(),
+        );
+        Ok(raw_rows
+            .into_iter()
+            .zip(existing)
+            .map(|(row, on_disk)| {
+                let (origin, kind) = export_origin_and_kind(&row.kind_raw, &row.rule_details);
+                HistoryExportRow {
+                    title: row.title,
+                    uploader: row.uploader,
+                    site: row.site,
+                    site_name: row.site_name,
+                    origin,
+                    kind,
+                    preset: row.preset,
+                    url: row.url,
+                    downloaded_at: row.downloaded_at,
+                    file_size: row.file_size,
+                    on_disk,
+                    file_path: row.file_path,
+                }
+            })
+            .collect())
+    }
+
+    /// Deduplicated item URLs matching `query` (or `ids` when `Some`) in query order.
+    pub fn export_links(
+        &self,
+        query: &HistoryQuery,
+        ids: Option<&[i64]>,
+    ) -> Result<Vec<String>, HistoryError> {
+        let rows = self.export_rows(query, ids)?;
+        Ok(dedup_export_urls(&rows))
+    }
+
+    /// Writes exported History URLs (TXT) or metadata (RFC 4180 CSV with UTF-8 BOM) atomically to `path` and returns
+    /// the number of exported lines/items.
+    pub fn export_to_file(
+        &self,
+        query: &HistoryQuery,
+        ids: Option<&[i64]>,
+        format: HistoryExportFormat,
+        path: &Path,
+    ) -> Result<u32, HistoryError> {
+        let rows = self.export_rows(query, ids)?;
+        let (content, count) = match format {
+            HistoryExportFormat::Txt => format_export_txt(&rows),
+            HistoryExportFormat::Csv => format_export_csv(&rows),
+        };
+        write_atomically(path, content.as_bytes()).map_err(|error| HistoryError::ExportFailed {
+            detail: error.to_string(),
+        })?;
+        Ok(count)
     }
 
     /// The query's groups, in the order `page` gives their videos, each with how many it holds; none ungrouped. A
@@ -1964,6 +2128,133 @@ fn missing_files(files: &[(i64, String)]) -> Vec<i64> {
             .flat_map(|check| check.join().unwrap_or_default())
             .collect()
     })
+}
+
+/// Checks file existence in parallel while off the database lock, keeping one boolean per path in input order.
+fn files_present(paths: &[String]) -> Vec<bool> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let chunk = paths.len().div_ceil(8).max(1);
+    std::thread::scope(|scope| {
+        let checks: Vec<_> = paths
+            .chunks(chunk)
+            .map(|part| {
+                scope.spawn(move || {
+                    part.iter()
+                        .map(|path| Path::new(path).exists())
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        checks
+            .into_iter()
+            .flat_map(|check| check.join().unwrap_or_default())
+            .collect()
+    })
+}
+
+fn export_origin_and_kind(kind: &str, details: &RuleDetails) -> (&'static str, &'static str) {
+    let kind_label = match kind {
+        "audio" => "Audio",
+        "post" => "Post",
+        "file" => "File",
+        "torrent" => "Torrent",
+        _ => "Video",
+    };
+    let origin = if kind == "torrent" {
+        "Torrent"
+    } else if details.from_browser == Some(true) {
+        "Browser"
+    } else if kind == "file" {
+        "File Host"
+    } else if kind == "post" {
+        "Post"
+    } else {
+        "Video Site"
+    };
+    (origin, kind_label)
+}
+
+fn dedup_export_urls(rows: &[HistoryExportRow]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut urls = Vec::new();
+    for row in rows {
+        if !row.url.is_empty() && seen.insert(row.url.clone()) {
+            urls.push(row.url.clone());
+        }
+    }
+    urls
+}
+
+/// Formats deduplicated URLs one per line for `.txt` export alongside the unique URL count.
+pub fn format_export_txt(rows: &[HistoryExportRow]) -> (String, u32) {
+    let urls = dedup_export_urls(rows);
+    let count = u32::try_from(urls.len()).unwrap_or(u32::MAX);
+    let content = if urls.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", urls.join("\n"))
+    };
+    (content, count)
+}
+
+/// Appends one RFC 4180 CSV field, doubling internal quotes and quoting when needed.
+fn push_csv_field(out: &mut String, field: &str) {
+    if field.contains([',', '"', '\r', '\n']) {
+        out.push('"');
+        for ch in field.chars() {
+            if ch == '"' {
+                out.push('"');
+            }
+            out.push(ch);
+        }
+        out.push('"');
+    } else {
+        out.push_str(field);
+    }
+}
+
+/// Formats History rows as UTF-8 BOM RFC 4180 CSV (`\r\n` line endings) compatible with Windows Excel.
+pub fn format_export_csv(rows: &[HistoryExportRow]) -> (String, u32) {
+    let mut out = String::from(
+        "\u{FEFF}Title,Uploader,Site,Origin,Kind,Preset,URL,Downloaded At,File Size (Bytes),On Disk,File Path\r\n",
+    );
+    for row in rows {
+        let site = if row.site_name.is_empty() {
+            row.site.as_str()
+        } else {
+            row.site_name.as_str()
+        };
+        let downloaded_at = crate::local_time::format_utc_iso8601(row.downloaded_at);
+        let file_size = row
+            .file_size
+            .map(|size| size.to_string())
+            .unwrap_or_default();
+        let on_disk = if row.on_disk { "Yes" } else { "No" };
+        let fields = [
+            row.title.as_str(),
+            row.uploader.as_deref().unwrap_or(""),
+            site,
+            row.origin,
+            row.kind,
+            row.preset.as_str(),
+            row.url.as_str(),
+            downloaded_at.as_str(),
+            file_size.as_str(),
+            on_disk,
+            row.file_path.as_str(),
+        ];
+        for (index, field) in fields.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            push_csv_field(&mut out, field);
+        }
+        out.push_str("\r\n");
+    }
+    let count = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+    (out, count)
 }
 
 /// How many of a folder's files `size_on_disk` asks the disk about one by one. A folder holding more is listed once
@@ -4333,5 +4624,120 @@ mod tests {
             RuleDetails::default(),
             "nothing known for one recorded without"
         );
+    }
+
+    #[test]
+    fn exports_filtered_and_selected_history_as_links_txt_and_csv() {
+        let test = TestHistory::new();
+        let existing_file = test.folder.path().join("present.mkv");
+        fs::write(&existing_file, b"video").unwrap();
+
+        let mut clip1 = video("youtube", "a1", "Alpha, \"Clip\"\nOne", "Alice", 12.0);
+        clip1.url = "https://www.youtube.com/watch?v=a1".to_owned();
+        let mut dl1 = download("Best Video", 100, 1024);
+        dl1.file_path = existing_file.display().to_string();
+        let id1 = test.history.record(&clip1, &dl1).unwrap();
+
+        let mut clip2 = video("instagram", "b2", "Beta Post", "Bob", 0.0);
+        clip2.url = "https://www.instagram.com/p/b2/".to_owned();
+        clip2.site_name = "instagram.com".to_owned();
+        let mut dl2 = download("", 200, 2048);
+        dl2.kind = DownloadKind::Post;
+        dl2.file_path = test.folder.path().join("missing.jpg").display().to_string();
+        let id2 = test.history.record(&clip2, &dl2).unwrap();
+
+        let mut browser_file = video("example", "c3", "Archive", "Carol", 0.0);
+        browser_file.url = "https://example.com/archive.zip".to_owned();
+        browser_file.site_name = "example.com".to_owned();
+        let mut dl3 = download("", 300, 4096);
+        dl3.kind = DownloadKind::File;
+        dl3.rule_details.from_browser = Some(true);
+        let id3 = test.history.record(&browser_file, &dl3).unwrap();
+
+        let mut torrent_dl = video("torrent", "d4", "Linux ISO", "", 0.0);
+        torrent_dl.uploader = None;
+        torrent_dl.site_name = "Torrent".to_owned();
+        torrent_dl.url = "magnet:?xt=urn:btih:d4".to_owned();
+        let mut dl4 = download("", 400, 8192);
+        dl4.kind = DownloadKind::Torrent;
+        let _id4 = test.history.record(&torrent_dl, &dl4).unwrap();
+
+        // Filtered query (downloaded DESC): torrent -> browser -> instagram -> youtube.
+        let desc_query = HistoryQuery {
+            descending: true,
+            ..HistoryQuery::default()
+        };
+        let links = test.history.export_links(&desc_query, None).unwrap();
+        assert_eq!(
+            links,
+            [
+                "magnet:?xt=urn:btih:d4",
+                "https://example.com/archive.zip",
+                "https://www.instagram.com/p/b2/",
+                "https://www.youtube.com/watch?v=a1",
+            ]
+        );
+
+        // Filtered query narrowed by site.
+        let filtered = HistoryQuery {
+            site: Some("instagram".to_owned()),
+            ..HistoryQuery::default()
+        };
+        assert_eq!(
+            test.history.export_links(&filtered, None).unwrap(),
+            ["https://www.instagram.com/p/b2/"]
+        );
+
+        // Selected IDs keep query sort order (ascending downloaded_at -> id1 then id3).
+        let asc_query = HistoryQuery {
+            descending: false,
+            ..HistoryQuery::default()
+        };
+        assert_eq!(
+            test.history
+                .export_links(&asc_query, Some(&[id3, id1]))
+                .unwrap(),
+            [
+                "https://www.youtube.com/watch?v=a1",
+                "https://example.com/archive.zip",
+            ]
+        );
+        assert!(
+            test.history
+                .export_links(&HistoryQuery::default(), Some(&[]))
+                .unwrap()
+                .is_empty()
+        );
+
+        // Duplicate URLs collapse cleanly in TXT output (keeping descending query order).
+        let mut rows = test
+            .history
+            .export_rows(&desc_query, Some(&[id1, id2]))
+            .unwrap();
+        rows.push(rows[0].clone());
+        let (txt, txt_count) = format_export_txt(&rows);
+        assert_eq!(txt_count, 2);
+        assert_eq!(
+            txt,
+            "https://www.instagram.com/p/b2/\nhttps://www.youtube.com/watch?v=a1\n"
+        );
+
+        // CSV output starts with UTF-8 BOM, escapes quotes/commas/newlines, maps Origin/Kind/On Disk cleanly,
+        // and writes atomically to disk.
+        let csv_path = test.folder.path().join("export.csv");
+        let count = test
+            .history
+            .export_to_file(&asc_query, None, HistoryExportFormat::Csv, &csv_path)
+            .unwrap();
+        assert_eq!(count, 4);
+        let written = fs::read_to_string(&csv_path).unwrap();
+        assert!(written.starts_with("\u{FEFF}Title,Uploader,Site,Origin,Kind,Preset,URL,Downloaded At,File Size (Bytes),On Disk,File Path\r\n"));
+        assert!(written.contains(&format!(
+            "\"Alpha, \"\"Clip\"\"\nOne\",Alice,youtube.com,Video Site,Video,Best Video,https://www.youtube.com/watch?v=a1,1970-01-01T00:01:40Z,1024,Yes,{}\r\n",
+            existing_file.display()
+        )));
+        assert!(written.contains("Beta Post,Bob,instagram.com,Post,Post,,https://www.instagram.com/p/b2/,1970-01-01T00:03:20Z,2048,No,"));
+        assert!(written.contains("Archive,Carol,example.com,Browser,File,,https://example.com/archive.zip,1970-01-01T00:05:00Z,4096,No,"));
+        assert!(written.contains("Linux ISO,,Torrent,Torrent,Torrent,,magnet:?xt=urn:btih:d4,1970-01-01T00:06:40Z,8192,No,"));
     }
 }

@@ -11,8 +11,8 @@ use tauri::{AppHandle, Manager, Runtime, State, UriSchemeContext, UriSchemeRespo
 use tsundoku_core::data_folder::{DataPaths, HistoryData};
 use tsundoku_core::downloads::DownloadQueue;
 use tsundoku_core::history::{
-    History, HistoryError, HistoryFile, HistoryFilters, HistoryGroupCount, HistoryPage,
-    HistoryQuery, HistorySize, PastDownload, folder_count,
+    History, HistoryError, HistoryExportFormat, HistoryFile, HistoryFilters, HistoryGroupCount,
+    HistoryPage, HistoryQuery, HistorySize, PastDownload, folder_count,
 };
 use tsundoku_core::listing::saved::{SavedPendingListing, SavedTicks};
 use tsundoku_core::listing::{self, ListingKind, ListingMore, ListingProgress, MoreRead};
@@ -775,4 +775,27 @@ fn open_failed(error: std::io::Error) -> HistoryError {
     HistoryError::OpenFailed {
         detail: error.to_string(),
     }
+}
+
+#[tauri::command]
+pub async fn export_history_links(
+    history: State<'_, Arc<History>>,
+    query: HistoryQuery,
+    ids: Option<Vec<i64>>,
+) -> Result<Vec<String>, HistoryError> {
+    let history = Arc::clone(&history);
+    blocking(move || history.export_links(&query, ids.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn export_history_file(
+    history: State<'_, Arc<History>>,
+    query: HistoryQuery,
+    ids: Option<Vec<i64>>,
+    format: HistoryExportFormat,
+    path: String,
+) -> Result<u32, HistoryError> {
+    let history = Arc::clone(&history);
+    blocking(move || history.export_to_file(&query, ids.as_deref(), format, &PathBuf::from(path)))
+        .await
 }

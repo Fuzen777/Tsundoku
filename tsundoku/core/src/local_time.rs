@@ -193,6 +193,16 @@ pub(crate) fn local_seconds_of_day() -> u32 {
     seconds_of_day().unwrap_or_else(|| now().milliseconds / 1000)
 }
 
+/// Formats seconds since Unix epoch as UTC ISO 8601 (`YYYY-MM-DDTHH:MM:SSZ`) for CSV exports.
+pub(crate) fn format_utc_iso8601(seconds: i64) -> String {
+    let day = Day(seconds.div_euclid(i64::from(DAY)));
+    let secs = seconds.rem_euclid(i64::from(DAY));
+    let hours = secs / 3600;
+    let minutes = (secs / 60) % 60;
+    let remaining = secs % 60;
+    format!("{day}T{hours:02}:{minutes:02}:{remaining:02}Z")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +250,14 @@ mod tests {
             milliseconds: ((14 * 60 + 3) * 60 + 22) * 1000 + 123,
         };
         assert_eq!(moment.to_string(), "2026-12-06 14:03:22.123");
+    }
+
+    #[test]
+    fn formats_utc_iso8601_timestamps() {
+        assert_eq!(format_utc_iso8601(0), "1970-01-01T00:00:00Z");
+        // 2026-12-18 14:35:09 UTC
+        let stamp = (Day::from_date(2026, 12, 18).unwrap().0 * 86_400) + 14 * 3600 + 35 * 60 + 9;
+        assert_eq!(format_utc_iso8601(stamp), "2026-12-18T14:35:09Z");
     }
 
     #[test]
