@@ -51,6 +51,7 @@ pub mod post_names;
 pub mod presets;
 pub mod preview;
 pub mod preview_thumbnails;
+pub mod primary_file;
 pub mod process;
 mod protected;
 pub mod relocate;

@@ -6099,11 +6099,63 @@ fn resolves_primary_and_per_file_paths_only_for_completed_existing_torrent_files
         test.torrents.primary_file_path(id).unwrap(),
         dl_dir.join("Media Pack").join("01.mkv")
     );
+    assert_eq!(
+        test.torrents.primary_open_target(id).unwrap(),
+        dl_dir.join("Media Pack").join("01.mkv")
+    );
     let (title, entries) = test.torrents.preview_entries(id).unwrap();
     assert_eq!(title, "Media Pack");
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].file_index, Some(0));
     assert_eq!(entries[1].file_index, Some(1));
+}
+
+#[test]
+fn primary_open_target_skips_leading_nfo_or_ico_in_multifile_torrent() {
+    let test = Test::new();
+    test.dont_seed();
+    let dl_dir = test.download_here().join("PackWithNfo");
+    std::fs::create_dir_all(&dl_dir).unwrap();
+    std::fs::write(dl_dir.join("00_readme.nfo"), b"nfo").unwrap();
+    std::fs::write(dl_dir.join("icon.ico"), b"ico").unwrap();
+    std::fs::write(dl_dir.join("episode.mp4"), b"12345678").unwrap();
+    let contents = TorrentContents {
+        name: "PackWithNfo".to_owned(),
+        files: vec![
+            TorrentFile {
+                path: "PackWithNfo/00_readme.nfo".to_owned(),
+                size: 3,
+            },
+            TorrentFile {
+                path: "PackWithNfo/icon.ico".to_owned(),
+                size: 3,
+            },
+            TorrentFile {
+                path: "PackWithNfo/episode.mp4".to_owned(),
+                size: 8,
+            },
+        ],
+        ..holiday(Some(&hash(76)), None)
+    };
+    let id = test.ready_with(contents);
+    test.torrents.start(id).unwrap();
+    test.engine.set(id, |s| {
+        s.phase = EnginePhase::Complete;
+        s.done = 14;
+        s.wanted = 14;
+    });
+    lock(&test.engine.file_bytes).insert(id, vec![3, 3, 8]);
+    test.torrents.tick(Instant::now());
+
+    // primary_file_path preserves torrent file order for Show in Folder; primary_open_target picks episode.mp4.
+    assert_eq!(
+        test.torrents.primary_file_path(id).unwrap(),
+        dl_dir.join("00_readme.nfo")
+    );
+    assert_eq!(
+        test.torrents.primary_open_target(id).unwrap(),
+        dl_dir.join("episode.mp4")
+    );
 }
 
 /// Whether a torrent is still in Torrents.

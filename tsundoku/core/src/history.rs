@@ -1182,6 +1182,67 @@ impl History {
         }
     }
 
+    /// Resolves the best path to open for **Open File** (or double-click) on a completed download: delegates to
+    /// `primary_file::choose_open_target` across all existing files of the download (returning the extracted/common
+    /// folder if ambiguous or support-only) while leaving `download_path` untouched for existence checks and Show in Folder.
+    pub fn open_target(&self, download_id: i64) -> Result<PathBuf, HistoryError> {
+        let connection = self.database.lock();
+        let (primary_path, title): (String, String) = connection
+            .query_row(
+                "SELECT d.file_path, v.title
+                FROM downloads d
+                JOIN videos v ON v.id = d.video
+                WHERE d.id = ?1",
+                [download_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(HistoryError::NotFound)?;
+
+        let mut statement = connection.prepare(
+            "SELECT file_path, file_size FROM download_files WHERE download = ?1 ORDER BY position",
+        )?;
+        let rows: Vec<(String, Option<i64>)> = statement
+            .query_map([download_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        drop(statement);
+        drop(connection);
+
+        let candidates: Vec<crate::primary_file::CandidateFile> = if rows.is_empty() {
+            let path = PathBuf::from(&primary_path);
+            if path.is_file() {
+                vec![crate::primary_file::CandidateFile { path, size: None }]
+            } else {
+                Vec::new()
+            }
+        } else {
+            rows.into_iter()
+                .filter_map(|(path, size)| {
+                    let path = PathBuf::from(path);
+                    path.is_file()
+                        .then_some(crate::primary_file::CandidateFile {
+                            path,
+                            size: size.and_then(|s| u64::try_from(s).ok()),
+                        })
+                })
+                .collect()
+        };
+
+        if candidates.is_empty() {
+            let path = PathBuf::from(&primary_path);
+            if path.exists() {
+                return Ok(path);
+            }
+            return Err(HistoryError::FileMissing { path: primary_path });
+        }
+
+        let fallback = Path::new(&primary_path).parent();
+        Ok(
+            crate::primary_file::choose_open_target(&candidates, Some(&title), fallback)
+                .unwrap_or_else(|| PathBuf::from(primary_path)),
+        )
+    }
+
     /// Every file of a download, in order, and whether each is still there. A video's download has one.
     pub fn files_of(&self, download_id: i64) -> Result<Vec<HistoryFile>, HistoryError> {
         let connection = self.database.lock();
@@ -4739,5 +4800,96 @@ mod tests {
         assert!(written.contains("Beta Post,Bob,instagram.com,Post,Post,,https://www.instagram.com/p/b2/,1970-01-01T00:03:20Z,2048,No,"));
         assert!(written.contains("Archive,Carol,example.com,Browser,File,,https://example.com/archive.zip,1970-01-01T00:05:00Z,4096,No,"));
         assert!(written.contains("Linux ISO,,Torrent,Torrent,Torrent,,magnet:?xt=urn:btih:d4,1970-01-01T00:06:40Z,8192,No,"));
+    }
+
+    #[test]
+    fn open_target_selects_primary_executable_or_folder_without_changing_download_path() {
+        let test = TestHistory::new();
+        let unpacked = test.folder.path().join("MyTool Release");
+        fs::create_dir_all(&unpacked).unwrap();
+        let ico = unpacked.join("app.ico");
+        let readme = unpacked.join("README.txt");
+        let uninst = unpacked.join("uninstall.exe");
+        let exe = unpacked.join("MyTool.exe");
+        for (path, bytes) in [
+            (&ico, b"ico".as_slice()),
+            (&readme, b"readme"),
+            (&uninst, b"uninstaller"),
+            (&exe, b"main-binary"),
+        ] {
+            fs::write(path, bytes).unwrap();
+        }
+        let info = video("github.com", "r1", "MyTool v1.0", "Author", 0.0);
+        let dl_id = test
+            .history
+            .record(
+                &info,
+                &NewDownload {
+                    preset: String::new(),
+                    file_path: ico.display().to_string(),
+                    files: vec![
+                        SavedFile {
+                            path: ico.display().to_string(),
+                            size: Some(3),
+                        },
+                        SavedFile {
+                            path: readme.display().to_string(),
+                            size: Some(6),
+                        },
+                        SavedFile {
+                            path: uninst.display().to_string(),
+                            size: Some(11),
+                        },
+                        SavedFile {
+                            path: exe.display().to_string(),
+                            size: Some(11),
+                        },
+                    ],
+                    file_size: Some(31),
+                    format: None,
+                    downloaded_at: 500,
+                    kind: DownloadKind::File,
+                    share_paths: Vec::new(),
+                    rule_details: RuleDetails::default(),
+                },
+            )
+            .unwrap();
+        assert_eq!(test.history.download_path(dl_id).unwrap(), ico);
+        assert_eq!(test.history.open_target(dl_id).unwrap(), exe);
+
+        // Ambiguous multiple top-level executables fall back to the extracted folder.
+        let ambig_dir = test.folder.path().join("Suite");
+        fs::create_dir_all(&ambig_dir).unwrap();
+        let a_exe = ambig_dir.join("Alpha.exe");
+        let b_exe = ambig_dir.join("Beta.exe");
+        fs::write(&a_exe, b"a").unwrap();
+        fs::write(&b_exe, b"b").unwrap();
+        let ambig_id = test
+            .history
+            .record(
+                &video("github.com", "r2", "Suite", "Author", 0.0),
+                &NewDownload {
+                    preset: String::new(),
+                    file_path: a_exe.display().to_string(),
+                    files: vec![
+                        SavedFile {
+                            path: a_exe.display().to_string(),
+                            size: Some(1),
+                        },
+                        SavedFile {
+                            path: b_exe.display().to_string(),
+                            size: Some(1),
+                        },
+                    ],
+                    file_size: Some(2),
+                    format: None,
+                    downloaded_at: 600,
+                    kind: DownloadKind::File,
+                    share_paths: Vec::new(),
+                    rule_details: RuleDetails::default(),
+                },
+            )
+            .unwrap();
+        assert_eq!(test.history.open_target(ambig_id).unwrap(), ambig_dir);
     }
 }

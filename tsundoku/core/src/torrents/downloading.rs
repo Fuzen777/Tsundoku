@@ -1180,6 +1180,80 @@ impl Torrents {
         Err(self.files_not_there(id, where_they_were.unwrap_or_else(|| root.to_path_buf())))
     }
 
+    /// Resolves a completed (`Finished` or `Seeding`) torrent's smart primary target for **Open File** (or double-click),
+    /// delegating to `primary_file::choose_open_target` across unpacked history files or picked torrent files.
+    pub fn primary_open_target(&self, id: i64) -> Result<PathBuf, DownloadError> {
+        let (
+            title,
+            download_folder,
+            files,
+            archives_unpacked,
+            archives_cleaned,
+            extracted_to,
+            history_id,
+        ) = {
+            let state = lock(&self.state);
+            let entry = state
+                .entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .ok_or(DownloadError::NotFound)?;
+            if !matches!(entry.state, TorrentState::Finished | TorrentState::Seeding) {
+                return Err(DownloadError::WrongState);
+            }
+            (
+                entry
+                    .custom_name
+                    .clone()
+                    .or_else(|| (!entry.name.trim().is_empty()).then(|| entry.name.clone())),
+                entry.download_folder.clone(),
+                entry.files.clone(),
+                entry.archives_unpacked,
+                entry.archives_cleaned,
+                entry.extracted_to.clone(),
+                entry.history_id,
+            )
+        };
+        let mut unpacked_at = None;
+        if archives_unpacked && let Some(hid) = history_id {
+            match self.history.open_target(hid) {
+                Ok(path) if path.exists() => return Ok(path),
+                Ok(path) => unpacked_at = Some(path),
+                Err(HistoryError::FileMissing { path }) => unpacked_at = Some(PathBuf::from(path)),
+                Err(_) => {}
+            }
+        }
+        let folder = download_folder.ok_or(DownloadError::WrongState)?;
+        let root = Path::new(&folder);
+        let mut first = None;
+        let mut candidates = Vec::new();
+        for file in files.iter().flatten().filter(|file| file.picked) {
+            let path = super::moving::inside(root, &file.path);
+            if path.is_file() {
+                candidates.push(crate::primary_file::CandidateFile {
+                    path,
+                    size: Some(file.size),
+                });
+            } else {
+                first.get_or_insert(path);
+            }
+        }
+        if !candidates.is_empty() {
+            let chosen =
+                crate::primary_file::choose_open_target(&candidates, title.as_deref(), Some(root))
+                    .unwrap_or_else(|| candidates[0].path.clone());
+            return Ok(chosen);
+        }
+        let where_they_were = if archives_cleaned {
+            unpacked_at
+                .or_else(|| extracted_to.map(PathBuf::from))
+                .or(first)
+        } else {
+            first
+        };
+        Err(self.files_not_there(id, where_they_were.unwrap_or_else(|| root.to_path_buf())))
+    }
+
     /// Open File or Show in Folder didn't find a finished torrent's file at `path`. Its files are looked at now (for one
     /// whose seeding archives were removed after unpacking, what it unpacked), and one whose files are gone leaves
     /// Torrents for History now rather than at the next look (`LeftForHistory`); otherwise (a drive that can't be told

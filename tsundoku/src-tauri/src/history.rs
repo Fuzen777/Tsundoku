@@ -352,7 +352,7 @@ pub async fn open_download(
 ) -> Result<(), HistoryError> {
     let history = Arc::clone(&history);
     blocking(move || {
-        let path = history.download_path(download_id)?;
+        let path = history.open_target(download_id)?;
         shell::open_file(&path).map_err(open_failed)
     })
     .await

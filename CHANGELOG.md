@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.190 · 2026-12-18
+
+### Improved
+
+- **Smart Primary File Selection on Open File (TSUN-097)**: clicking **Open File** (or double-clicking) on an unpacked multi-file archive or multi-file download/torrent across **Downloads**, **History**, and **Torrents** now ranks candidate files (`PrimaryExecutable` > `Media` > `Document` > `Image` > `Other` > `HelperExecutable` > `Support`, deprioritizing `.ico`, `.dll`, `.nfo`, `README*`, `unins*`, `crash*`, `updater`, and redistributables, breaking ties by shallower depth, download-title match, and size, and opening the extracted/common folder when multiple top-level executables or support-only files are ambiguous), leaving **Show in Folder** and explicit per-file actions unchanged.
+
 ## 0.2.189 · 2026-12-18
 
 ### Added

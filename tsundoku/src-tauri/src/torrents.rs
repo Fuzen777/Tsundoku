@@ -402,7 +402,7 @@ fn found_now(path: Result<PathBuf, DownloadError>) -> Result<Option<PathBuf>, Do
 pub async fn open_torrent(torrents: TorrentList<'_>, id: i64) -> Result<(), DownloadError> {
     let torrents = Arc::clone(&torrents);
     off_the_window(move || {
-        let Some(path) = found_now(torrents.primary_file_path(id))? else {
+        let Some(path) = found_now(torrents.primary_open_target(id))? else {
             return Ok(());
         };
         shell::open_file(&path).map_err(|error| DownloadError::Unexpected {
