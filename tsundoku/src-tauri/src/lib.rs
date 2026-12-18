@@ -79,6 +79,34 @@ pub(crate) struct DataFolder {
 }
 
 #[tauri::command]
+fn long_paths_status(
+    settings: State<'_, Arc<SettingsStore>>,
+) -> tsundoku_core::system::LongPathsStatus {
+    tsundoku_core::system::long_paths_status(settings.dismissed_long_paths_offer())
+}
+
+#[tauri::command]
+async fn enable_long_paths() -> tsundoku_core::system::EnableLongPathsOutcome {
+    tauri::async_runtime::spawn_blocking(tsundoku_core::system::enable_long_paths)
+        .await
+        .unwrap_or_else(
+            |error| tsundoku_core::system::EnableLongPathsOutcome::Failed {
+                detail: error.to_string(),
+            },
+        )
+}
+
+#[tauri::command]
+fn dismiss_long_paths_offer(
+    settings: State<'_, Arc<SettingsStore>>,
+) -> Result<tsundoku_core::system::LongPathsStatus, String> {
+    settings
+        .set_dismissed_long_paths_offer(true)
+        .map_err(|error| error.to_string())?;
+    Ok(tsundoku_core::system::long_paths_status(true))
+}
+
+#[tauri::command]
 fn app_info(
     app: AppHandle,
     backdrop: State<'_, appearance::Backdrop>,
@@ -820,6 +848,9 @@ pub fn run() {
             toast_overlay::hide_toast_overlay,
             history::export_history_links,
             history::export_history_file,
+            long_paths_status,
+            enable_long_paths,
+            dismiss_long_paths_offer,
         ])
         .build(context)
         .expect("error while building tauri application")
@@ -831,4 +862,16 @@ pub fn run() {
                 torrents.shut_down();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn windows_manifest_declares_common_controls_and_long_path_aware() {
+        let manifest = include_str!("../windows/app.manifest");
+        assert!(manifest.contains("Microsoft.Windows.Common-Controls"));
+        assert!(manifest.contains(
+            r#"<longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>"#
+        ));
+    }
 }

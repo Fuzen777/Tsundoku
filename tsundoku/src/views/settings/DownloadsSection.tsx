@@ -11,6 +11,7 @@ import { ContainerSelect } from "../../components/ContainerSelect"
 import { Field, SelectInput, TextInput } from "../../components/Field"
 import { HelpMenu } from "../../components/HelpMenu"
 import { IconButton } from "../../components/IconButton"
+import { LongPathsSettingsCard } from "../../components/LongPathsControl"
 import { DEFAULT_POST_FILE_NAME, PostNameInput } from "../../components/PostNameInput"
 import { Section } from "../../components/Section"
 import { SpeedLimitField } from "../../components/SpeedLimitInput"
@@ -221,6 +222,7 @@ export function PostsSection() {
             besideExample={saved && <StatusMessage tone="success" message={text.saved} />}
           />
         </Field>
+        <LongPathsSettingsCard />
       </Card>
     </Section>
   )

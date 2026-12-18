@@ -39,6 +39,7 @@ import {
   getLeftOutSharedFiles,
   getFirstRunOptions,
   getFolderRules,
+  getLongPathsStatus,
   getFileTypes,
   resetFileTypes,
   saveFileTypes,
@@ -1255,4 +1256,12 @@ export function useFolderFromGroupOf(enabled: boolean): ((from: FolderFrom, fold
 export function useRuleLabel(): (number: number) => string {
   const { data: rules } = useFolderRules()
   return (number) => ruleLabel(rules, number)
+}
+
+/** Live Windows Long Paths status and dismissal state (`TSUN-107`). */
+export function useLongPathsStatus() {
+  return useQuery({
+    queryKey: queryKeys.longPathsStatus,
+    queryFn: getLongPathsStatus,
+  })
 }

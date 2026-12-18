@@ -12,6 +12,7 @@ import { AppTitle } from "../components/AppTitle"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
 import { ChoiceOption } from "../components/ChoiceOption"
+import { LongPathsFirstRunCard } from "../components/LongPathsControl"
 import { StatusMessage } from "../components/StatusMessage"
 import { IconHeading, ToolHeading } from "../components/ToolHeading"
 import { ToolStageProgress } from "../components/ToolStageProgress"
@@ -202,6 +203,7 @@ function ChoicesScreen({ options }: { options: FirstRunOptions }) {
           detail={chosenDownloadFolder ?? text.noFolderChosen}
         />
       </ChoiceCard>
+      <LongPathsFirstRunCard />
       {error && <StatusMessage tone="danger" {...error} />}
     </SetupPage>
   )

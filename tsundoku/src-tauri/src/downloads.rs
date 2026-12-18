@@ -27,6 +27,7 @@ use tsundoku_core::rules::{
 use tsundoku_core::settings::{
     DownloadSettings, FoldedHeaders, ListArrangements, PickerLayouts, SettingsStore,
 };
+use tsundoku_core::system::LongPathsNotice;
 
 use crate::queue_status::QueueStatus;
 use crate::shell;
@@ -35,6 +36,8 @@ use crate::shell;
 const QUEUE_CHANGED_EVENT: &str = "queue-changed";
 /// Sent with a `DownloadProgressEvent` while a download runs.
 const DOWNLOAD_PROGRESS_EVENT: &str = "download-progress";
+/// Sent when Windows Long Paths disabled causes truncation or a path-too-long failure.
+const LONG_PATHS_NEEDED_EVENT: &str = "long-paths-needed";
 
 type Presets<'a> = State<'a, Arc<PresetManager>>;
 type Queue<'a> = State<'a, Arc<DownloadQueue>>;
@@ -62,6 +65,10 @@ impl QueueListener for EventListener {
             },
         );
         self.status.progress(&self.app, id, progress);
+    }
+
+    fn long_paths_needed(&self, notice: LongPathsNotice) {
+        let _ = self.app.emit(LONG_PATHS_NEEDED_EVENT, notice);
     }
 }
 

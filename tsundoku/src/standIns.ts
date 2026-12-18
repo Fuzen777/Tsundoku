@@ -82,7 +82,10 @@ import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UnpackingRule } from "./bindings/UnpackingRule"
 import type { VideoInfo } from "./bindings/VideoInfo"
 import type { AddedWatchedSource } from "./bindings/AddedWatchedSource"
+import type { EnableLongPathsOutcome } from "./bindings/EnableLongPathsOutcome"
 import type { ItemKey } from "./bindings/ItemKey"
+import type { LongPathsNotice } from "./bindings/LongPathsNotice"
+import type { LongPathsStatus } from "./bindings/LongPathsStatus"
 import type { NewWatchedSource } from "./bindings/NewWatchedSource"
 import type { WatchedFolderPreview } from "./bindings/WatchedFolderPreview"
 import type { WatchedFolderPreviewRequest } from "./bindings/WatchedFolderPreviewRequest"
@@ -686,6 +689,13 @@ function sortedLinks(links: string[], magnets: string[]): FoundLinks {
 }
 
 /** What api.ts returns when the UI runs in a plain browser, to check layouts without the app. */
+const STAND_IN_LONG_PATHS_COMMAND = String.raw`Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "LongPathsEnabled" -Value 1 -Type DWord`
+let standInLongPathsState: LongPathsStatus = {
+  enabled: false,
+  offerDismissed: false,
+  fallbackCommand: STAND_IN_LONG_PATHS_COMMAND,
+}
+
 export const standIns = {
   /** A newer release, with `?update` in the address. */
   appUpdate: {
@@ -806,6 +816,25 @@ export const standIns = {
     startedInTray: false,
     portable: false,
   } satisfies AppInfo,
+  getLongPathsStatus: (): LongPathsStatus => ({ ...standInLongPathsState }),
+  enableLongPaths: (): EnableLongPathsOutcome => {
+    const mode = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("longPaths")
+    if (mode === "cancelled") return { kind: "cancelled" }
+    if (mode === "failed") return { kind: "failed", detail: "Registry update exited with status 5." }
+    standInLongPathsState = { ...standInLongPathsState, enabled: true }
+    return { kind: "enabled" }
+  },
+  dismissLongPathsOffer: (): LongPathsStatus => {
+    standInLongPathsState = { ...standInLongPathsState, offerDismissed: true }
+    return { ...standInLongPathsState }
+  },
+  initialLongPathsNotice: (): LongPathsNotice | null => {
+    if (typeof window === "undefined") return null
+    const notice = new URLSearchParams(window.location.search).get("longPathsNotice")
+    if (notice === "truncated") return { kind: "truncated", itemTitle: "Summer Artwork Collection" }
+    if (notice === "error") return { kind: "pathTooLongError", itemTitle: "Deep Nested Archive" }
+    return null
+  },
   firstRunOptions: (portable: boolean): FirstRunOptions => {
     const dataFolder = portable ? String.raw`E:\Tsundoku\data` : String.raw`C:\Users\You\AppData\Local\io.github.fuzen777.tsundoku`
     return {

@@ -18,6 +18,160 @@ pub fn windows_version() -> String {
     std::env::consts::OS.to_owned()
 }
 
+use serde::Serialize;
+use ts_rs::TS;
+
+/// `reg.exe` arguments used under UAC elevation to enable Windows Win32 Long Paths (`TSUN-107`).
+pub const LONG_PATHS_REG_ARGS: &str = r#"add "HKLM\SYSTEM\CurrentControlSet\Control\FileSystem" /v LongPathsEnabled /t REG_DWORD /d 1 /f"#;
+
+/// Copyable elevated PowerShell fallback shown when UAC is declined or unavailable (`TSUN-107`).
+pub const LONG_PATHS_POWERSHELL_COMMAND: &str = r#"Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "LongPathsEnabled" -Value 1 -Type DWord"#;
+
+const LONG_PATHS_UAC_TIMEOUT_MS: u32 = 30_000;
+
+/// Live Windows Long Paths status exposed to Settings, First-Run Setup, and contextual banners (`TSUN-107`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LongPathsStatus {
+    pub enabled: bool,
+    pub offer_dismissed: bool,
+    pub fallback_command: String,
+}
+
+/// Outcome of attempting to enable Windows Long Paths via UAC elevation (`TSUN-107`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum EnableLongPathsOutcome {
+    Enabled,
+    Cancelled,
+    Failed { detail: String },
+}
+
+/// Why Tsundoku is prompting the user to enable Windows Long Paths (`TSUN-107`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum LongPathsNoticeKind {
+    Truncated,
+    PathTooLongError,
+}
+
+/// Event payload sent when a download truncates a filename for `MAX_PATH` or fails with a path-too-long error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LongPathsNotice {
+    pub kind: LongPathsNoticeKind,
+    pub item_title: String,
+}
+
+/// Returns current Windows Long Paths registry status and fallback command (`TSUN-107`).
+pub fn long_paths_status(offer_dismissed: bool) -> LongPathsStatus {
+    LongPathsStatus {
+        enabled: long_paths_enabled(),
+        offer_dismissed,
+        fallback_command: LONG_PATHS_POWERSHELL_COMMAND.to_owned(),
+    }
+}
+
+/// Attempts a single elevated `reg.exe` write to set `LongPathsEnabled = 1`, then re-reads the registry (`TSUN-107`).
+#[cfg(windows)]
+pub fn enable_long_paths() -> EnableLongPathsOutcome {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+    if long_paths_enabled() {
+        return EnableLongPathsOutcome::Enabled;
+    }
+
+    let verb: Vec<u16> = "runas\0".encode_utf16().collect();
+    let file: Vec<u16> = "reg.exe\0".encode_utf16().collect();
+    let parameters: Vec<u16> = LONG_PATHS_REG_ARGS.encode_utf16().chain([0]).collect();
+
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = parameters.as_ptr();
+    info.nShow = SW_HIDE;
+
+    // SAFETY: all wide string buffers outlive the synchronous ShellExecuteExW call and handle cleanup.
+    unsafe {
+        if ShellExecuteExW(&mut info) == 0 {
+            return classify_enable_result(Some(GetLastError()), None, long_paths_enabled());
+        }
+        let exit_code = if !info.hProcess.is_null() {
+            let wait_result = WaitForSingleObject(info.hProcess, LONG_PATHS_UAC_TIMEOUT_MS);
+            let mut code = 0u32;
+            let got_code = wait_result == 0 && GetExitCodeProcess(info.hProcess, &mut code) != 0;
+            CloseHandle(info.hProcess);
+            got_code.then_some(code)
+        } else {
+            None
+        };
+        classify_enable_result(None, exit_code, long_paths_enabled())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn enable_long_paths() -> EnableLongPathsOutcome {
+    EnableLongPathsOutcome::Failed {
+        detail: "Windows Long Paths is only available on Windows.".to_owned(),
+    }
+}
+
+fn classify_enable_result(
+    launch_error: Option<u32>,
+    exit_code: Option<u32>,
+    enabled_after: bool,
+) -> EnableLongPathsOutcome {
+    const WIN32_ERROR_CANCELLED: u32 = 1223;
+    if enabled_after {
+        return EnableLongPathsOutcome::Enabled;
+    }
+    if launch_error == Some(WIN32_ERROR_CANCELLED) {
+        return EnableLongPathsOutcome::Cancelled;
+    }
+    if let Some(error) = launch_error {
+        return EnableLongPathsOutcome::Failed {
+            detail: format!("Windows elevation failed (error {error})."),
+        };
+    }
+    if let Some(code) = exit_code.filter(|&code| code != 0) {
+        return EnableLongPathsOutcome::Failed {
+            detail: format!("Registry update exited with status {code}."),
+        };
+    }
+    EnableLongPathsOutcome::Failed {
+        detail: "LongPathsEnabled is still disabled after the registry command ran.".to_owned(),
+    }
+}
+
+/// Matches Windows/tool path-length error messages (`MAX_PATH` / WinError 206 / errno 36) (`TSUN-107`).
+pub fn is_path_too_long_message(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    [
+        "os error 206",
+        "winerror 206",
+        "errno 36",
+        "filename or extension is too long",
+        "file name too long",
+        "path too long",
+        "path is too long",
+        "exceeds 260",
+        "max_path",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 /// Whether Windows lets programs that ask for it use paths longer than MAX_PATH (260 characters): Group Policy's "Enable
 /// Win32 long paths", `LongPathsEnabled` under `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`, read and never
 /// changed. Read each time, which is cheap, so turning it on or off takes effect at the next download.
@@ -269,5 +423,45 @@ mod tests {
         assert_eq!(parse_windows_build(Some(" 26100 ")), Some(26100));
         assert_eq!(parse_windows_build(Some("")), None);
         assert_eq!(parse_windows_build(None), None);
+    }
+
+    #[test]
+    fn classifies_long_paths_uac_outcomes_and_path_errors() {
+        assert_eq!(
+            classify_enable_result(None, Some(0), true),
+            EnableLongPathsOutcome::Enabled
+        );
+        assert_eq!(
+            classify_enable_result(Some(1223), None, false),
+            EnableLongPathsOutcome::Cancelled
+        );
+        assert!(matches!(
+            classify_enable_result(Some(5), None, false),
+            EnableLongPathsOutcome::Failed { detail } if detail.contains("error 5")
+        ));
+        assert!(matches!(
+            classify_enable_result(None, Some(1), false),
+            EnableLongPathsOutcome::Failed { detail } if detail.contains("status 1")
+        ));
+        assert!(matches!(
+            classify_enable_result(None, Some(0), false),
+            EnableLongPathsOutcome::Failed { .. }
+        ));
+
+        assert!(is_path_too_long_message(
+            "The filename or extension is too long. (os error 206)"
+        ));
+        assert!(is_path_too_long_message(
+            "ERROR: [Errno 36] File name too long"
+        ));
+        assert!(is_path_too_long_message("WinError 206 while creating path"));
+        assert!(!is_path_too_long_message("HTTP Error 403: Forbidden"));
+
+        assert!(LONG_PATHS_REG_ARGS.contains("LongPathsEnabled"));
+        assert!(LONG_PATHS_POWERSHELL_COMMAND.contains("LongPathsEnabled"));
+        assert_eq!(
+            long_paths_status(true).fallback_command,
+            LONG_PATHS_POWERSHELL_COMMAND
+        );
     }
 }

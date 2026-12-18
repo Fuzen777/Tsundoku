@@ -2949,6 +2949,37 @@ export const strings = {
       ai: "AI when the artist marked the Pixiv work made by AI; nothing otherwise.",
       series: "The Pixiv series the work is part of; nothing otherwise.",
     },
+    longPaths: {
+      title: "Windows Long Paths",
+      enabled: "Enabled",
+      disabled: "Disabled",
+      enable: "Enable Long Paths",
+      dontAskAgain: "Don't Ask Again",
+      later: "Later",
+      manualCommand: "Manual Command",
+      copyCommand: "Copy Command",
+      copied: "Copied",
+      fallbackHeading: "Run Manually in Elevated PowerShell",
+      fallbackNote: "Open PowerShell as Administrator, paste and run this command, then try your action again.",
+      settingsDescription:
+        "Allow longer folder and file names (especially for posts with many tags) without hitting Windows' 260-character limit. Windows Explorer and some other apps may still struggle with paths past 260 characters.",
+      enabledConfirmation:
+        "Windows Long Paths is enabled. Longer file names take effect from the next download.",
+      cancelledMessage:
+        "Administrator permission was declined. You can try again or run this command manually in an elevated PowerShell window.",
+      failedMessage:
+        "Couldn't update the Windows registry automatically. You can run this command manually in an elevated PowerShell window.",
+      truncatedHeading: (title: string) =>
+        `Windows Long Paths is disabled — tags were shortened for ${title}`,
+      truncatedDetail:
+        "Enable Windows Long Paths so future posts in deep folders keep more of their tags. Windows Explorer and some apps may still struggle past 260 characters.",
+      errorHeading: (title: string) =>
+        `Windows Long Paths is disabled — ${title} hit Windows' path length limit`,
+      errorDetail:
+        "Enable Windows Long Paths so downloads in deep folders aren't blocked by Windows' 260-character limit.",
+      firstRunDetail:
+        "Optional: enable Windows Long Paths so deep folders and multi-tag post names don't get cut short or fail at 260 characters.",
+    },
     /** What the example under the field fills the placeholders with, and the extension it adds. */
     postNameSamples: {
       account: "natgeo",

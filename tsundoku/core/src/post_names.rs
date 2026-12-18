@@ -191,13 +191,13 @@ pub fn name_room(folder: &Path, extension: Option<&str>, long_paths: bool) -> us
 }
 
 /// Shortens the tag lists among `pieces` (those at `tag_lists`) until the joined name is at most `room` long
-/// (`rules::path_length`): the longest list loses its last tag, again and again, a list down to one tag is cut at its
-/// end, and one with nothing left is left out with its separator. Nothing else is shortened.
-fn fit_tag_lists(pieces: &mut [NamePart], tag_lists: &[usize], room: usize) {
+/// (`rules::path_length`): returns `true` when at least one tag was shortened or dropped.
+fn fit_tag_lists(pieces: &mut [NamePart], tag_lists: &[usize], room: usize) -> bool {
+    let mut trimmed = false;
     loop {
         let length = rules::path_length(&join_leaving_out(pieces));
         if length <= room {
-            return;
+            return trimmed;
         }
         let longest = tag_lists
             .iter()
@@ -207,13 +207,14 @@ fn fit_tag_lists(pieces: &mut [NamePart], tag_lists: &[usize], room: usize) {
             })
             .max_by_key(|(_, value_length)| *value_length);
         let Some((index, value_length)) = longest else {
-            return;
+            return trimmed;
         };
         let NamePart::Value(Some(value)) = &pieces[index] else {
-            return;
+            return trimmed;
         };
         let shorter = rules::one_tag_less(value, value_length - (length - room).min(value_length));
         pieces[index] = NamePart::Value((!shorter.is_empty()).then_some(shorter));
+        trimmed = true;
     }
 }
 
@@ -465,7 +466,9 @@ fn filled_file_name(
         })
         .collect();
     match room {
-        Some(room) => fit_tag_lists(&mut pieces, &tag_lists, room),
+        Some(room) => {
+            fit_tag_lists(&mut pieces, &tag_lists, room);
+        }
         None => {
             for &index in &tag_lists {
                 if let NamePart::Value(Some(value)) = &pieces[index] {
@@ -486,7 +489,12 @@ fn filled_file_name(
 /// placeholder whose value isn't known (a post without a date) is left out with the text that separates it from the one
 /// before, so no name has "None" or two spaces. Its tag lists lose their last tags when the name would be longer than
 /// `room` (`name_room`), gallery-dl's own fields counted at the longest value the preview knows for them.
+/// Like [`gallery_format`], also returning whether tag lists were truncated to fit `room` (`TSUN-107`).
 pub fn gallery_format(template: &str, post: &VideoInfo, room: usize) -> String {
+    gallery_format_checked(template, post, room).0
+}
+
+pub fn gallery_format_checked(template: &str, post: &VideoInfo, room: usize) -> (String, bool) {
     let template = template.trim();
     let numbered = |parts: &Vec<Part>| {
         parts.iter().any(|part| {
@@ -510,7 +518,7 @@ pub fn gallery_format(template: &str, post: &VideoInfo, room: usize) -> String {
             Part::Placeholder(placeholder) => NamePart::Value(shown_value(*placeholder, post)),
         })
         .collect();
-    fit_tag_lists(&mut shown, &tag_list_indexes(&parts), room);
+    let truncated = fit_tag_lists(&mut shown, &tag_list_indexes(&parts), room);
     let pieces: Vec<NamePart> = parts
         .iter()
         .zip(shown)
@@ -527,7 +535,7 @@ pub fn gallery_format(template: &str, post: &VideoInfo, room: usize) -> String {
         .collect();
     let mut format = join_leaving_out(&pieces);
     format.push_str(".{extension}");
-    format
+    (format, truncated)
 }
 
 /// gallery-dl's `-f` format for a single-file post with a custom stem, keeping the file's extension.
@@ -1037,5 +1045,24 @@ mod tests {
             "{post}",
             "no tag found, left out with its space"
         );
+    }
+
+    #[test]
+    fn reports_whether_long_path_limit_truncated_tags() {
+        let mut item = post("instagram", "https://www.instagram.com/p/DfPQchkG1tg/");
+        item.tags = (0..12)
+            .map(|index| crate::metadata::VideoTag::named(&format!("very_long_tag_{index:02}")))
+            .collect();
+        let deep_folder = Path::new(
+            r"C:\Users\Collector\Downloads\Tsundoku\VeryLongAccountFolderName\Archive\Subfolder\DeepNested",
+        );
+        let short_room = name_room(deep_folder, None, false);
+        let long_room = name_room(deep_folder, None, true);
+        let (_, short_truncated) =
+            gallery_format_checked("{tags} {post} {number}", &item, short_room);
+        let (_, long_truncated) =
+            gallery_format_checked("{tags} {post} {number}", &item, long_room);
+        assert!(short_truncated);
+        assert!(!long_truncated);
     }
 }

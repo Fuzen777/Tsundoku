@@ -484,6 +484,8 @@ pub trait QueueListener: Send + Sync {
     fn changed(&self, items: &[QueueItem]);
     /// A running item's progress. Frequent, so separate from `changed`.
     fn progress(&self, id: i64, progress: &DownloadProgress);
+    /// Emitted when Windows Long Paths disabled causes tag-list truncation or a path-too-long failure (`TSUN-107`).
+    fn long_paths_needed(&self, _notice: crate::system::LongPathsNotice) {}
 }
 
 /// What the source a download was picked from says of it, over the rules, asked when the download runs: a watched
@@ -2521,6 +2523,7 @@ impl DownloadQueue {
         let options = self.settings.get().downloads;
         let most_at_once = options.most_at_once();
         let mut started = Vec::new();
+        let mut long_path_notices = Vec::new();
         {
             let mut state = lock(&self.state);
             // Through a plain reference, so the items and the running map can be borrowed at once.
@@ -2585,7 +2588,10 @@ impl DownloadQueue {
                 if let Some((site, _)) = &limits[index] {
                     *running_on.entry(site).or_default() += 1;
                 }
-                let mut job = self.job_for(item);
+                let (mut job, long_path_notice) = self.job_spec_and_notice(item);
+                if let Some(notice) = long_path_notice {
+                    long_path_notices.push(notice);
+                }
                 job.window_offer = item
                     .recovery
                     .offer
@@ -2619,9 +2625,20 @@ impl DownloadQueue {
             self.start(job, cancel);
         }
         self.notify();
+        for notice in long_path_notices {
+            self.listener.long_paths_needed(notice);
+        }
     }
 
+    #[cfg(test)]
     fn job_for(&self, item: &QueueItem) -> JobSpec {
+        self.job_spec_and_notice(item).0
+    }
+
+    fn job_spec_and_notice(
+        &self,
+        item: &QueueItem,
+    ) -> (JobSpec, Option<crate::system::LongPathsNotice>) {
         let options = self.options();
         let pause = options.pause_for(&item.video.url);
         let post_count = item.video.post.map(|contents| {
@@ -2634,8 +2651,11 @@ impl DownloadQueue {
             (true, Some(custom)) => PathBuf::from(&item.folder).join(custom),
             _ => PathBuf::from(&item.folder),
         };
-        let name_room = post_names::name_room(&folder, None, crate::system::long_paths_enabled());
-        JobSpec {
+        let long_paths = crate::system::long_paths_enabled();
+        let name_room = post_names::name_room(&folder, None, long_paths);
+        let long_name_room = post_names::name_room(&folder, None, true);
+        let mut truncation_notice = None;
+        let job = JobSpec {
             id: item.id,
             url: item.video.url.clone(),
             preset: item.preset.clone(),
@@ -2662,11 +2682,16 @@ impl DownloadQueue {
                 file_name: if !post_multi_folder && let Some(custom) = item.custom_name.as_deref() {
                     post_names::literal_file_name(custom)
                 } else {
-                    post_names::gallery_format(
-                        item.file_name.as_deref().unwrap_or(&options.post_file_name),
-                        &item.video,
-                        name_room,
-                    )
+                    let template = item.file_name.as_deref().unwrap_or(&options.post_file_name);
+                    let (format, truncated) =
+                        post_names::gallery_format_checked(template, &item.video, name_room);
+                    if !long_paths && truncated && long_name_room > name_room {
+                        truncation_notice = Some(crate::system::LongPathsNotice {
+                            kind: crate::system::LongPathsNoticeKind::Truncated,
+                            item_title: item.video.title.clone(),
+                        });
+                    }
+                    format
                 },
             }),
             files: item.video.files,
@@ -2769,7 +2794,8 @@ impl DownloadQueue {
                 None
             },
             cookie_container: item.cookie_container.clone(),
-        }
+        };
+        (job, truncation_notice)
     }
 
     /// A password for an archive the download brought that none of the known ones opened: it's kept with the download
@@ -2901,6 +2927,7 @@ impl DownloadQueue {
     fn finish(&self, job: &JobSpec, outcome: JobOutcome) {
         // The links inside a post it downloaded, for Pending once the queue's lock is let go.
         let mut post_links = Vec::new();
+        let mut long_path_notice = None;
         let mut state = lock(&self.state);
         let running = state.running.remove(&job.id);
         let downloaded = running.as_ref().is_some_and(|running| running.downloaded);
@@ -3062,6 +3089,17 @@ impl DownloadQueue {
                     }
                 }
             }
+            if item.state == QueueState::Failed
+                && !crate::system::long_paths_enabled()
+                && item.error.as_ref().is_some_and(|error| {
+                    crate::system::is_path_too_long_message(&error.to_string())
+                })
+            {
+                long_path_notice = Some(crate::system::LongPathsNotice {
+                    kind: crate::system::LongPathsNoticeKind::PathTooLongError,
+                    item_title: item.video.title.clone(),
+                });
+            }
             log_finished(item, failure.as_deref());
             let _ = self.store.update(item);
             drop(state);
@@ -3072,6 +3110,9 @@ impl DownloadQueue {
             offer.settle(stopped);
         }
         crate::post_links::send(&post_links);
+        if let Some(notice) = long_path_notice {
+            self.listener.long_paths_needed(notice);
+        }
         self.schedule();
     }
 

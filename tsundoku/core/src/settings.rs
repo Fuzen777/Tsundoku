@@ -67,6 +67,8 @@ pub struct Settings {
     /// version, which this one can't read, resumes everything.
     #[serde(deserialize_with = "default_if_unreadable")]
     pub paused: Paused,
+    /// Whether the user clicked "Don't Ask Again" on Windows Long Paths offers (`TSUN-107`).
+    pub dismissed_long_paths_offer: bool,
     /// The version that ran last, so the first start on a newer one can say what changed (`changelog::whats_new`).
     pub last_run_version: Option<String>,
 }
@@ -1962,6 +1964,16 @@ impl SettingsStore {
         *current = changed;
         Ok(result)
     }
+
+    pub fn dismissed_long_paths_offer(&self) -> bool {
+        self.get().dismissed_long_paths_offer
+    }
+
+    pub fn set_dismissed_long_paths_offer(&self, dismissed: bool) -> Result<(), SettingsError> {
+        self.update(|settings| {
+            settings.dismissed_long_paths_offer = dismissed;
+        })
+    }
 }
 
 #[cfg(test)]
@@ -2990,5 +3002,17 @@ mod tests {
         );
         assert_eq!(kept.rules.skip_clipboard, crate::rules::SkipRule::default());
         assert_eq!(kept.rules.leave_browser, crate::rules::SkipRule::default());
+    }
+
+    #[test]
+    fn persists_dismissed_long_paths_offer() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = store_in(&folder);
+        assert!(!store.dismissed_long_paths_offer());
+        store.set_dismissed_long_paths_offer(true).unwrap();
+        let raw = fs::read_to_string(folder.path().join("settings.json")).unwrap();
+        assert!(raw.contains("\"dismissedLongPathsOffer\": true"));
+        let reopened = store_in(&folder);
+        assert!(reopened.dismissed_long_paths_offer());
     }
 }

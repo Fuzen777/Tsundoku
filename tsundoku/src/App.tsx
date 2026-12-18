@@ -40,6 +40,7 @@ import { PauseButton } from "./components/PauseButton"
 import { PixivWarningNotice } from "./components/PixivWarningNotice"
 import { ThemeButton } from "./components/ThemeButton"
 import { ExtensionUpdateBanner } from "./components/ExtensionUpdateBanner"
+import { LongPathsBanner } from "./components/LongPathsControl"
 import { UpdateBanner } from "./components/UpdateBanner"
 import { ViewTabs } from "./components/ViewTabs"
 import { WindowControls } from "./components/WindowControls"
@@ -614,6 +615,7 @@ export function App() {
               <PixivWarningNotice />
               <UpdateBanner />
               <ExtensionUpdateBanner />
+              <LongPathsBanner />
               <WhatsNewCard browsing={browsingWhatsNew} onStopBrowsing={() => setBrowsingWhatsNew(false)} />
               {addError && (
                 <Card className="flex items-start gap-3 p-4">

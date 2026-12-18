@@ -34,6 +34,7 @@ import type { DetectedTool } from "./bindings/DetectedTool"
 import type { DownloadLog } from "./bindings/DownloadLog"
 import type { DownloadProgressEvent } from "./bindings/DownloadProgressEvent"
 import type { DownloadSettings } from "./bindings/DownloadSettings"
+import type { EnableLongPathsOutcome } from "./bindings/EnableLongPathsOutcome"
 import type { EpubChapterContent } from "./bindings/EpubChapterContent"
 import type { FetchedTorrentLinks } from "./bindings/FetchedTorrentLinks"
 import type { FirstRunChoices } from "./bindings/FirstRunChoices"
@@ -58,6 +59,8 @@ import type { FoldedHeaders } from "./bindings/FoldedHeaders"
 import type { ListingKind } from "./bindings/ListingKind"
 import type { ListingMore } from "./bindings/ListingMore"
 import type { ListingProgress } from "./bindings/ListingProgress"
+import type { LongPathsNotice } from "./bindings/LongPathsNotice"
+import type { LongPathsStatus } from "./bindings/LongPathsStatus"
 import type { MaximizeButtonState } from "./bindings/MaximizeButtonState"
 import type { NotificationTarget } from "./bindings/NotificationTarget"
 import type { NotificationToast } from "./bindings/NotificationToast"
@@ -201,6 +204,7 @@ export const queryKeys = {
   whatsNew: ["whats-new"],
   releaseNotes: ["release-notes"],
   libtorrentRelease: ["libtorrent-release"],
+  longPathsStatus: ["long-paths-status"],
   downloadPreviewImages: (downloadId: number) => ["download-preview-images", downloadId] as const,
   fanboxPostImages: (url: string) => ["fanbox-post-images", url] as const,
 } as const
@@ -213,6 +217,8 @@ const TOOLS_CHANGED_EVENT = "tools-changed"
 const QUEUE_CHANGED_EVENT = "queue-changed"
 /** Sent by the core while a download runs. */
 const DOWNLOAD_PROGRESS_EVENT = "download-progress"
+/** Sent when Windows Long Paths disabled caused tag truncation or a path-too-long failure (`TSUN-107`). */
+const LONG_PATHS_NEEDED_EVENT = "long-paths-needed"
 /** Sent by the core with every pending link when they change. */
 const PENDING_CHANGED_EVENT = "pending-changed"
 /** Sent with PackagesOverview whenever active or recent packages change. */
@@ -2639,4 +2645,28 @@ export function getDownloadPreviewImages(downloadId: number): Promise<PostPrevie
 export function fetchFanboxPostImages(url: string): Promise<PostPreviewImage[]> {
   if (!isTauri()) return Promise.resolve(standIns.fetchFanboxPostImages(url))
   return invoke<PostPreviewImage[]>("fetch_fanbox_post_images", { url })
+}
+
+export function getLongPathsStatus(): Promise<LongPathsStatus> {
+  if (!isTauri()) return Promise.resolve(standIns.getLongPathsStatus())
+  return invoke<LongPathsStatus>("long_paths_status")
+}
+
+export function enableLongPaths(): Promise<EnableLongPathsOutcome> {
+  if (!isTauri()) return Promise.resolve(standIns.enableLongPaths())
+  return invoke<EnableLongPathsOutcome>("enable_long_paths")
+}
+
+export function dismissLongPathsOffer(): Promise<LongPathsStatus> {
+  if (!isTauri()) return Promise.resolve(standIns.dismissLongPathsOffer())
+  return invoke<LongPathsStatus>("dismiss_long_paths_offer")
+}
+
+export function onLongPathsNeeded(handler: (notice: LongPathsNotice) => void): Promise<UnlistenFn> {
+  if (!isTauri()) {
+    const initial = standIns.initialLongPathsNotice()
+    if (initial) queueMicrotask(() => handler(initial))
+    return Promise.resolve(() => {})
+  }
+  return listen<LongPathsNotice>(LONG_PATHS_NEEDED_EVENT, (event) => handler(event.payload))
 }

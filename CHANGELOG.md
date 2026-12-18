@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.195 · 2026-12-18
+
+### Added
+
+- **1-Click Enable Windows Long Paths & Application Manifest (TSUN-107)**: embedded an explicit Windows application manifest (`windows/app.manifest`) declaring `<longPathAware>true</longPathAware>` alongside Common Controls v6, added a live **Windows Long Paths** status badge (`Enabled` / `Disabled`), Explorer 260-character caveat, **Manual Command** toggle, and 1-click **Enable Long Paths** UAC elevation (`reg.exe add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f`) under **Settings → Downloads → Posts of Images**, surfaced a contextual dismissible banner (`Later` / `Don't Ask Again` persisted via `dismissedLongPathsOffer`) when tag truncation or a path-too-long failure occurs while disabled plus an optional **First-Run Setup** prompt, and displayed a copyable elevated PowerShell command whenever UAC is declined or fails.
+
 ## 0.2.194 · 2026-12-18
 
 ### Improved
