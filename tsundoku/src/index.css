@@ -11,6 +11,8 @@
   /* Windows' icon font, for the caption buttons' glyphs (WindowControls.tsx): Segoe MDL2 Assets on Windows 10 */
   --font-caption: "Segoe Fluent Icons", "Segoe MDL2 Assets";
 
+  /* Translucent overlay scrim behind floating previews (MultiImageGallery), keeping the underlying view faintly visible */
+  --color-scrim: light-dark(rgb(0 0 0 / 0.58), rgb(0 0 0 / 0.68));
   /* Window background, painted when Window Backdrop is Off (solid) */
   --color-bg: light-dark(#f3f3f3, #202020);
   /* The content area and panels: sunk below the window in both themes, a light gray well in light mode

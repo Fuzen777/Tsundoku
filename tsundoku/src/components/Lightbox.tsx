@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { ArrowLeft, ChevronLeft, ChevronRight, X } from "lucide-react"
+import { shouldDismissOnBackdropClick } from "../multiImagePreview"
 import { isTextEntry } from "../shortcuts"
 import { strings } from "../strings"
 import { IconButton } from "./IconButton"
@@ -43,6 +44,7 @@ export function Lightbox({
   children,
 }: LightboxProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
+  const pointerDownOnBackdrop = useRef(false)
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -109,8 +111,17 @@ export function Lightbox({
 
       <div
         className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden"
-        onMouseDown={(event) => {
-          if (event.target === event.currentTarget) onClose()
+        onPointerDown={(event) => {
+          pointerDownOnBackdrop.current = event.target === event.currentTarget
+        }}
+        onClick={(event) => {
+          const dismiss = shouldDismissOnBackdropClick(
+            pointerDownOnBackdrop.current,
+            event.target === event.currentTarget,
+            false,
+          )
+          pointerDownOnBackdrop.current = false
+          if (dismiss) onClose()
         }}
       >
         {hasPrev && onPrev && (

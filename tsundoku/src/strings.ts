@@ -123,6 +123,9 @@ export const strings = {
     imageLabel: (index: number, total: number) => `Image ${index.toLocaleString()} of ${total.toLocaleString()}`,
     countHint: (count: number) => `Preview ${count.toLocaleString()} Images`,
     fanboxHint: "Preview Images",
+    allImagesGrid: "All Images",
+    singleView: "Single Image",
+    gridCount: (count: number) => `${count.toLocaleString()} ${count === 1 ? "image" : "images"}`,
   },
   /** The buttons that put a placeholder in a field (PlaceholderButtons.tsx). */
   placeholders: {

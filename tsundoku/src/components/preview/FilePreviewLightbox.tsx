@@ -350,6 +350,7 @@ function FilePreviewLoader({
         onOpenNested={onOpenNested}
         onOpenExternal={onOpenExternal}
         onShowInFolder={onShowInFolder}
+        onClose={onClose}
       />
     </Lightbox>
   )
@@ -414,6 +415,7 @@ function PreviewBody({
   onOpenNested,
   onOpenExternal,
   onShowInFolder,
+  onClose,
 }: {
   descriptor: PreviewDescriptor
   zoom: ImageZoom
@@ -427,6 +429,7 @@ function PreviewBody({
   onOpenNested: (entryIndex: number, sessionToken: string | null) => void
   onOpenExternal: () => void
   onShowInFolder: () => void
+  onClose: () => void
 }) {
   const { content } = descriptor
   const needsPrepare =
@@ -491,6 +494,7 @@ function PreviewBody({
           fileName={descriptor.fileName}
           zoom={zoom}
           onZoomChange={onZoomChange}
+          onBackdropClick={onClose}
         />
       )
     }

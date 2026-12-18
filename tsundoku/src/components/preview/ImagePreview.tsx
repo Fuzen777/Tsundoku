@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import { Maximize2, Minus, Plus, Scan } from "lucide-react"
 import type { ImageZoom } from "../../filePreview"
 import { stepImageZoom } from "../../filePreview"
+import { shouldDismissOnBackdropClick } from "../../multiImagePreview"
 import { strings } from "../../strings"
 import { IconButton } from "../IconButton"
 import { classes } from "../styles"
@@ -12,6 +13,8 @@ interface ImagePreviewProps {
   zoom: ImageZoom
   onZoomChange: (zoom: ImageZoom) => void
   onError?: () => void
+  onBackdropClick?: () => void
+  paddingClassName?: string
 }
 
 export function ImagePreviewToolbar({
@@ -39,26 +42,42 @@ export function ImagePreviewToolbar({
 }
 
 /** Zoomable image canvas. SVGs stay strictly inside `<img>` (never inline DOM or scripts). */
-export function ImagePreview({ url, fileName, zoom, onZoomChange, onError }: ImagePreviewProps) {
+export function ImagePreview({
+  url,
+  fileName,
+  zoom,
+  onZoomChange,
+  onError,
+  onBackdropClick,
+  paddingClassName = "p-6",
+}: ImagePreviewProps) {
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const dragging = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
+  const pointerDownOnBackdrop = useRef(false)
+  const didDrag = useRef(false)
   const isZoomed = zoom !== "fit"
 
   return (
     <div
-      className="flex size-full items-center justify-center overflow-auto p-6"
-      onDoubleClick={() => {
+      className={classes("flex size-full items-center justify-center overflow-auto", paddingClassName)}
+      onDoubleClick={(event) => {
+        if (event.target === event.currentTarget) return
         setPan({ x: 0, y: 0 })
         onZoomChange(isZoomed ? "fit" : 1)
       }}
       onPointerDown={(event) => {
-        if (!isZoomed || event.button !== 0) return
+        pointerDownOnBackdrop.current = event.target === event.currentTarget
+        didDrag.current = false
+        if (!isZoomed || event.button !== 0 || pointerDownOnBackdrop.current) return
         event.currentTarget.setPointerCapture(event.pointerId)
         dragging.current = { startX: event.clientX, startY: event.clientY, origX: pan.x, origY: pan.y }
       }}
       onPointerMove={(event) => {
         const drag = dragging.current
         if (!drag) return
+        if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 4) {
+          didDrag.current = true
+        }
         setPan({ x: drag.origX + (event.clientX - drag.startX), y: drag.origY + (event.clientY - drag.startY) })
       }}
       onPointerUp={() => {
@@ -66,6 +85,17 @@ export function ImagePreview({ url, fileName, zoom, onZoomChange, onError }: Ima
       }}
       onPointerCancel={() => {
         dragging.current = null
+        pointerDownOnBackdrop.current = false
+      }}
+      onClick={(event) => {
+        const dismiss = shouldDismissOnBackdropClick(
+          pointerDownOnBackdrop.current,
+          event.target === event.currentTarget,
+          didDrag.current,
+        )
+        pointerDownOnBackdrop.current = false
+        didDrag.current = false
+        if (dismiss) onBackdropClick?.()
       }}
     >
       <img

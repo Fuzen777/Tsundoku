@@ -6,6 +6,9 @@ import {
   extractVideoPreviewImages,
   galleryImageSource,
   historyGalleryInfo,
+  shouldDismissGalleryOnKey,
+  shouldDismissOnBackdropClick,
+  stepGalleryIndex,
   videoGalleryInfo,
 } from "./multiImagePreview"
 
@@ -110,5 +113,24 @@ describe("multiImagePreview", () => {
       url: "https://cdn.example.com/1.png",
       fallbackUrl: null,
     })
+  })
+
+  it("handles backdrop clicks, keyboard dismissal, and gallery index stepping", () => {
+    expect(shouldDismissOnBackdropClick(true, true, false)).toBe(true)
+    expect(shouldDismissOnBackdropClick(false, true, false)).toBe(false)
+    expect(shouldDismissOnBackdropClick(true, false, false)).toBe(false)
+    expect(shouldDismissOnBackdropClick(true, true, true)).toBe(false)
+
+    expect(shouldDismissGalleryOnKey("Escape", { tagName: "BUTTON" }, false)).toBe(true)
+    expect(shouldDismissGalleryOnKey("Escape", { tagName: "INPUT" }, true)).toBe(true)
+    expect(shouldDismissGalleryOnKey(" ", { tagName: "DIV" }, false)).toBe(true)
+    expect(shouldDismissGalleryOnKey(" ", { tagName: "BUTTON" }, false)).toBe(false)
+    expect(shouldDismissGalleryOnKey(" ", { tagName: "A" }, false)).toBe(false)
+    expect(shouldDismissGalleryOnKey(" ", { tagName: "INPUT" }, true)).toBe(false)
+
+    expect(stepGalleryIndex(0, -1, 5)).toBe(0)
+    expect(stepGalleryIndex(2, 1, 5)).toBe(3)
+    expect(stepGalleryIndex(4, 3, 5)).toBe(4)
+    expect(stepGalleryIndex(0, 1, 0)).toBe(0)
   })
 })

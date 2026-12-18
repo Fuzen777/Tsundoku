@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.193 · 2026-12-18
+
+### Improved
+
+- **Borderless Floating Multi-Image Gallery & Click-Outside Dismissal (TSUN-009, TSUN-008)**: replaced the solid edge-to-edge header/footer lightbox in **Multi-Images Preview** with a borderless floating overlay over a translucent scrim (`--color-scrim`), featuring a floating top-right pill (counter, zoom controls, **All Images** contact-sheet grid toggle, local/source actions, and `×`), floating prev/next arrows, and a compact centered floating thumbnail strip; fixed `ImagePreview` and `Lightbox` so clicking empty space outside an image (without closing on zoomed pan-drag releases) dismisses immediately in both Multi-Images Preview and the single-file Lightbox (`Esc`, `Space`, and `×` also close).
+
 ## 0.2.192 · 2026-12-18
 
 ### Improved

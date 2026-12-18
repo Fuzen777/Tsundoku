@@ -102,3 +102,30 @@ export function galleryImageSource(image: PostPreviewImage, cacheOnDisk: boolean
   }
   return { url: sitePictureUrl(image.remoteUrl), fallbackUrl: null }
 }
+
+/** Whether a click on an overlay's empty backdrop should dismiss it (ignoring releases after panning/dragging). */
+export function shouldDismissOnBackdropClick(
+  pointerDownOnBackdrop: boolean,
+  clickOnBackdrop: boolean,
+  didDrag: boolean,
+): boolean {
+  return pointerDownOnBackdrop && clickOnBackdrop && !didDrag
+}
+
+/** Whether a key press in `MultiImageGallery` should dismiss the overlay without hijacking focused buttons or inputs. */
+export function shouldDismissGalleryOnKey(
+  key: string,
+  activeElement: { tagName?: string } | null,
+  isEditable: boolean,
+): boolean {
+  if (key === "Escape") return true
+  if (key !== " " || isEditable) return false
+  const tag = activeElement?.tagName?.toUpperCase()
+  return tag !== "BUTTON" && tag !== "A"
+}
+
+/** Clamps a step by `delta` within `[0, total - 1]`. */
+export function stepGalleryIndex(current: number, delta: number, total: number): number {
+  if (total <= 0) return 0
+  return Math.min(Math.max(current + delta, 0), total - 1)
+}
