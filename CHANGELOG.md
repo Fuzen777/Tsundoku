@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.194 · 2026-12-18
+
+### Improved
+
+- **History Dual Size Totals & Storage Insights (TSUN-093)**: extended `HistorySize` with deduplicated `totalBytes` (combining real on-disk bytes for present files with recorded SQLite `file_size` values for missing/deleted files), updated the History summary line to display `"X on disk · Y total"` (or `"No files on disk · Y total"`) whenever missing files exist along with a present-vs-missing hover breakdown, and added a clickable readout + **Insights** button beside Select All that opens a **Storage Insights** modal scoped to active filters with **By Site** (using sanitized canonical sites) and **By Folder** tabs, item counts, On Disk / Total Downloaded totals, two-tone relative bars, and click-through filtering (including a removable active folder filter chip via `HistoryQuery.folder`).
+
 ## 0.2.193 · 2026-12-18
 
 ### Improved

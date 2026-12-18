@@ -12,7 +12,7 @@ use tsundoku_core::data_folder::{DataPaths, HistoryData};
 use tsundoku_core::downloads::DownloadQueue;
 use tsundoku_core::history::{
     History, HistoryError, HistoryExportFormat, HistoryFile, HistoryFilters, HistoryGroupCount,
-    HistoryPage, HistoryQuery, HistorySize, PastDownload, folder_count,
+    HistoryInsights, HistoryPage, HistoryQuery, HistorySize, PastDownload, folder_count,
 };
 use tsundoku_core::listing::saved::{SavedPendingListing, SavedTicks};
 use tsundoku_core::listing::{self, ListingKind, ListingMore, ListingProgress, MoreRead};
@@ -489,6 +489,16 @@ pub async fn history_size(
 ) -> Result<HistorySize, HistoryError> {
     let history = Arc::clone(&history);
     blocking(move || history.size(&query)).await
+}
+
+/// Per-site and per-folder storage breakdown for videos matching `query` (`TSUN-093`).
+#[tauri::command]
+pub async fn history_insights(
+    history: State<'_, Arc<History>>,
+    query: HistoryQuery,
+) -> Result<HistoryInsights, HistoryError> {
+    let history = Arc::clone(&history);
+    blocking(move || history.insights(&query)).await
 }
 
 /// What the data folder holds for the history: the database, the kept thumbnails, the downloads' logs and yt-dlp's

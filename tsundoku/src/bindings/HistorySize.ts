@@ -9,10 +9,14 @@ export type HistorySize = {
  */
 bytes: number, 
 /**
+ * Recorded bytes across matching downloads: real on-disk bytes for present files plus recorded SQLite sizes for missing files (`TSUN-093`).
+ */
+totalBytes: number, 
+/**
  * How many files that is.
  */
 files: number, 
 /**
- * The files recorded that aren't where they were saved anymore, which count for nothing.
+ * The files recorded that aren't where they were saved anymore, which count for nothing on disk.
  */
 missing: number, };

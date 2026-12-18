@@ -46,6 +46,7 @@ import type { HistoryExportFormat } from "./bindings/HistoryExportFormat"
 import type { HistoryFile } from "./bindings/HistoryFile"
 import type { HistoryFilters } from "./bindings/HistoryFilters"
 import type { HistoryGroupCount } from "./bindings/HistoryGroupCount"
+import type { HistoryInsights } from "./bindings/HistoryInsights"
 import type { HistoryQuery } from "./bindings/HistoryQuery"
 import type { HistoryPage } from "./bindings/HistoryPage"
 import type { HistorySize } from "./bindings/HistorySize"
@@ -2224,6 +2225,12 @@ export function exportHistoryFile(
 export function getHistorySize(query: HistoryQuery): Promise<HistorySize> {
   if (!isTauri()) return Promise.resolve(standIns.historySize(query, addressNumber("history")))
   return invoke<HistorySize>("history_size", { query })
+}
+
+/** Per-site and per-folder storage breakdown for a History query (`TSUN-093`). */
+export function getHistoryInsights(query: HistoryQuery): Promise<HistoryInsights> {
+  if (!isTauri()) return Promise.resolve(standIns.historyInsights(query, addressNumber("history")))
+  return invoke<HistoryInsights>("history_insights", { query })
 }
 
 /** What Tsundoku's data folder holds for the history: its database, kept thumbnails, downloads' logs and archive. */

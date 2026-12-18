@@ -41,6 +41,7 @@ export const strings = {
   },
   dialogs: {
     cancel: "Cancel",
+    close: "Close",
   },
   rename: {
     renameFile: "Rename File…",
@@ -953,7 +954,23 @@ export const strings = {
     itemCount: (count: number) => (count === 1 ? "1 item" : `${count} items`),
     /** What the items listed take on the disk, after their count. */
     sizeOnDisk: (size: string) => `${size} on disk`,
+    sizeOnDiskAndTotal: (onDisk: string, total: string) => `${onDisk} on disk · ${total} total`,
     noFilesOnDisk: "no files left on disk",
+    noFilesOnDiskAndTotal: (total: string) => `No files on disk · ${total} total`,
+    insights: "Insights",
+    openStorageInsights: "Open Storage Insights",
+    storageInsightsTitle: "Storage Insights",
+    storageInsightsAllScope: "Across all downloads in History. Click a row to filter.",
+    storageInsightsFilteredScope: "Scoped to the active History filters. Click a row to filter.",
+    bySite: "By Site",
+    byFolder: "By Folder",
+    onDiskLabel: "On Disk",
+    totalDownloadedLabel: "Total Downloaded",
+    insightsLoading: "Calculating storage breakdown…",
+    insightsEmpty: "No downloads match the active filters.",
+    insightsMissingCount: (count: number, size: string) =>
+      `${count === 1 ? "1 missing file" : `${count} missing files`} (${size})`,
+    clearFolderFilter: "Clear Folder Filter",
     /** What Tsundoku keeps for the whole history in its data folder. */
     ownData: (size: string) => `Tsundoku's own data: ${size}`,
     ownDataHint: (parts: {
@@ -968,11 +985,29 @@ export const strings = {
       `${parts.thumbnailCount === 1 ? "1 kept thumbnail" : `${parts.thumbnailCount} kept thumbnails`} (${parts.thumbnails}), ` +
       `${parts.logCount === 1 ? "1 download log" : `${parts.logCount} download logs`}, kept 30 days (${parts.logs}), ` +
       `and yt-dlp's archive (${parts.archive}). The tools and settings aren't counted.`,
-    sizeOnDiskHint: (files: number, missing: number) =>
-      files === 0
-        ? "None of the files their downloads made is where it was saved anymore."
-        : `${files === 1 ? "1 file" : `${files} files`} from every download of these items, still where they were saved.` +
-          (missing === 0 ? "" : ` ${missing} more ${missing === 1 ? "isn't" : "aren't"} there anymore.`),
+    sizeOnDiskHint: ({
+      files,
+      missing,
+      onDisk,
+      missingSize,
+      total,
+    }: {
+      files: number
+      missing: number
+      onDisk: string
+      missingSize: string
+      total: string
+    }) => {
+      if (missing === 0) {
+        return files === 0
+          ? "None of the files their downloads made is where it was saved anymore."
+          : `${files === 1 ? "1 file" : `${files} files`} (${onDisk}) from every download of these items, still where they were saved. Click to open Storage Insights.`
+      }
+      if (files === 0) {
+        return `0 files on disk · ${missing} ${missing === 1 ? "missing file" : "missing files"} (${missingSize} recorded, ${total} total downloaded). Click to open Storage Insights.`
+      }
+      return `${files === 1 ? "1 file" : `${files} files`} on disk (${onDisk}) · ${missing} ${missing === 1 ? "missing file" : "missing files"} (${missingSize} recorded) · ${total} total downloaded. Click to open Storage Insights.`
+    },
     downloadCount: (count: number) => `${count} Downloads`,
     fileCount: (count: number) => `${count} Files`,
     fileMissing: "File Missing",

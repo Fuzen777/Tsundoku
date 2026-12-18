@@ -237,10 +237,40 @@ pub struct HistorySize {
     /// The files still where they were saved, together, in bytes.
     #[ts(type = "number")]
     pub bytes: u64,
+    /// Recorded bytes across matching downloads: real on-disk bytes for present files plus recorded SQLite sizes for missing files (`TSUN-093`).
+    #[ts(type = "number")]
+    pub total_bytes: u64,
     /// How many files that is.
     pub files: u32,
-    /// The files recorded that aren't where they were saved anymore, which count for nothing.
+    /// The files recorded that aren't where they were saved anymore, which count for nothing on disk.
     pub missing: u32,
+}
+
+/// One site or folder bucket in [`HistoryInsights`] (`TSUN-093`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HistoryStorageEntry {
+    /// Filter key matching `HistoryQuery::site` or `HistoryQuery::folder`.
+    pub key: String,
+    /// Display label (`canonical_site` label or download folder path).
+    pub label: String,
+    #[ts(type = "number")]
+    pub on_disk_bytes: u64,
+    #[ts(type = "number")]
+    pub total_bytes: u64,
+    pub files: u32,
+    pub missing: u32,
+    pub items: u32,
+}
+
+/// Per-site and per-folder storage breakdown for a History query (`History::insights`, `TSUN-093`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HistoryInsights {
+    pub by_site: Vec<HistoryStorageEntry>,
+    pub by_folder: Vec<HistoryStorageEntry>,
 }
 
 /// What the history can be filtered by.
@@ -296,6 +326,8 @@ pub struct HistoryQuery {
     /// Only the items of this watched source (`watched`), by its ID: what its checks or its adding met.
     #[ts(type = "number | null")]
     pub watched_source: Option<i64>,
+    /// Only videos downloaded into this folder, ignoring trailing separators and letter case (`TSUN-093`).
+    pub folder: Option<String>,
     /// What the videos are grouped by: each group's videos come together, in the groups' order (`History::groups`),
     /// sorted within it.
     pub group: HistoryGroup,
@@ -1073,27 +1105,119 @@ impl History {
 
     /// What the videos matching the query take on the disk: every file their downloads made (each download, not only
     /// the latest, and every file of a post or a shared folder) that's still where it was saved, each path counted
-    /// once. The disk is asked once the database is free, a folder at a time (`size_on_disk`).
+    /// once, plus recorded sizes for missing files (`total_bytes`). The disk is asked once the database is free, a
+    /// folder at a time (`probe_file_lengths`).
     pub fn size(&self, query: &HistoryQuery) -> Result<HistorySize, HistoryError> {
+        let rows = self.matching_file_rows(query)?;
+        let mut unique: HashMap<String, (String, Option<u64>)> = HashMap::new();
+        for row in rows {
+            let key = row.file_path.to_lowercase();
+            let recorded = non_negative_size(row.file_size);
+            unique
+                .entry(key)
+                .and_modify(|(_, existing)| *existing = max_recorded(*existing, recorded))
+                .or_insert((row.file_path, recorded));
+        }
+        let paths: Vec<String> = unique.values().map(|(path, _)| path.clone()).collect();
+        let probed = probe_file_lengths(&paths);
+        let mut size = HistorySize::default();
+        for (key, (_, recorded)) in unique {
+            match probed.get(&key).copied().flatten() {
+                Some(length) => {
+                    size.bytes += length;
+                    size.total_bytes += length;
+                    size.files += 1;
+                }
+                None => {
+                    size.total_bytes += recorded.unwrap_or(0);
+                    size.missing += 1;
+                }
+            }
+        }
+        Ok(size)
+    }
+
+    /// Storage breakdown by sanitized site and by download folder for videos matching `query` (`TSUN-093`).
+    pub fn insights(&self, query: &HistoryQuery) -> Result<HistoryInsights, HistoryError> {
+        let rows = self.matching_file_rows(query)?;
+        let mut unique_paths: HashMap<String, String> = HashMap::new();
+        for row in &rows {
+            unique_paths
+                .entry(row.file_path.to_lowercase())
+                .or_insert_with(|| row.file_path.clone());
+        }
+        let paths: Vec<String> = unique_paths.into_values().collect();
+        let probed = probe_file_lengths(&paths);
+
+        let mut by_site: HashMap<String, StorageBucketAccumulator> = HashMap::new();
+        let mut by_folder: HashMap<String, StorageBucketAccumulator> = HashMap::new();
+
+        for row in rows {
+            let recorded = non_negative_size(row.file_size);
+            let file_key = row.file_path.to_lowercase();
+            by_site
+                .entry(row.canonical_site)
+                .or_insert_with(|| StorageBucketAccumulator::new(row.site_label))
+                .record(row.video_id, &file_key, recorded);
+
+            if let Some((folder_key, folder_label)) = folder_key_and_label(&row.file_path) {
+                by_folder
+                    .entry(folder_key)
+                    .or_insert_with(|| StorageBucketAccumulator::new(folder_label))
+                    .record(row.video_id, &file_key, recorded);
+            }
+        }
+
+        let mut site_entries: Vec<HistoryStorageEntry> = by_site
+            .into_iter()
+            .map(|(key, bucket)| bucket.into_entry(key, &probed))
+            .collect();
+        let mut folder_entries: Vec<HistoryStorageEntry> = by_folder
+            .into_iter()
+            .map(|(key, bucket)| bucket.into_entry(key, &probed))
+            .collect();
+        sort_storage_entries(&mut site_entries);
+        sort_storage_entries(&mut folder_entries);
+
+        Ok(HistoryInsights {
+            by_site: site_entries,
+            by_folder: folder_entries,
+        })
+    }
+
+    fn matching_file_rows(
+        &self,
+        query: &HistoryQuery,
+    ) -> Result<Vec<MatchingFileRow>, HistoryError> {
         if query.files.is_some() {
             self.note_missing(query)?;
         }
         let (filter, values) = filter_of(query);
-        let paths: Vec<String> = {
-            let connection = self.database.lock();
-            let mut statement = connection.prepare(&format!(
-                "WITH shown AS (SELECT v.id {VIDEOS_WITH_LATEST_DOWNLOAD} {filter})
-                SELECT f.file_path FROM download_files f JOIN downloads a ON a.id = f.download
-                WHERE a.video IN shown
-                UNION ALL
-                SELECT a.file_path FROM downloads a
-                WHERE a.video IN shown AND NOT EXISTS (SELECT 1 FROM download_files f WHERE f.download = a.id)"
-            ))?;
-            statement
-                .query_map(params_from_iter(&values), |row| row.get(0))?
-                .collect::<Result<_, _>>()?
-        };
-        Ok(size_on_disk(&paths))
+        let connection = self.database.lock();
+        let mut statement = connection.prepare(&format!(
+            "WITH shown AS (SELECT v.id, v.canonical_site, {CANONICAL_SITE_LABEL} AS site_label {VIDEOS_WITH_LATEST_DOWNLOAD} {filter})
+            SELECT s.id, s.canonical_site, s.site_label, f.file_path, f.file_size
+            FROM shown s
+            JOIN downloads a ON a.video = s.id
+            JOIN download_files f ON f.download = a.id
+            UNION ALL
+            SELECT s.id, s.canonical_site, s.site_label, a.file_path, a.file_size
+            FROM shown s
+            JOIN downloads a ON a.video = s.id
+            WHERE NOT EXISTS (SELECT 1 FROM download_files f WHERE f.download = a.id)"
+        ))?;
+        let rows = statement
+            .query_map(params_from_iter(&values), |row| {
+                Ok(MatchingFileRow {
+                    video_id: row.get(0)?,
+                    canonical_site: row.get(1)?,
+                    site_label: row.get(2)?,
+                    file_path: row.get(3)?,
+                    file_size: row.get(4)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
     }
 
     /// Notes, in `missing_files`, which of the videos the query's other filters take have lost their latest
@@ -2209,6 +2333,22 @@ fn filter_of(query: &HistoryQuery) -> (String, Vec<Value>) {
             values.len()
         ));
     }
+    if let Some(folder) = query
+        .folder
+        .as_deref()
+        .map(normalize_folder_key)
+        .filter(|folder| !folder.is_empty())
+    {
+        values.push(Value::Text(folder));
+        let index = values.len();
+        let download_folder = sql_folder_expr("af.file_path");
+        let post_folder = sql_folder_expr("df.file_path");
+        conditions.push(format!(
+            "EXISTS (SELECT 1 FROM downloads af WHERE af.video = v.id \
+             AND (lower({download_folder}) = ?{index} \
+                  OR EXISTS (SELECT 1 FROM download_files df WHERE df.download = af.id AND lower({post_folder}) = ?{index})))"
+        ));
+    }
     let filter = if conditions.is_empty() {
         String::new()
     } else {
@@ -2367,20 +2507,130 @@ pub fn format_export_csv(rows: &[HistoryExportRow]) -> (String, u32) {
     (out, count)
 }
 
-/// How many of a folder's files `size_on_disk` asks the disk about one by one. A folder holding more is listed once
+fn sql_folder_expr(column: &str) -> String {
+    format!(r"rtrim(rtrim({column}, replace(replace({column}, '\', ''), '/', '')), '\/')")
+}
+
+fn normalize_folder_key(folder: &str) -> String {
+    folder.trim().trim_end_matches(['\\', '/']).to_lowercase()
+}
+
+fn folder_key_and_label(file_path: &str) -> Option<(String, String)> {
+    let pos = file_path.rfind(['\\', '/'])?;
+    let raw = file_path[..pos].trim_end_matches(['\\', '/']);
+    if raw.is_empty() {
+        return None;
+    }
+    let key = raw.to_lowercase();
+    let label =
+        if raw.len() == 2 && raw.as_bytes()[0].is_ascii_alphabetic() && raw.as_bytes()[1] == b':' {
+            format!("{raw}\\")
+        } else {
+            raw.to_owned()
+        };
+    Some((key, label))
+}
+
+fn non_negative_size(value: Option<i64>) -> Option<u64> {
+    value.filter(|&size| size >= 0).map(|size| size as u64)
+}
+
+fn max_recorded(current: Option<u64>, next: Option<u64>) -> Option<u64> {
+    match (current, next) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+struct StorageBucketAccumulator {
+    label: String,
+    videos: HashSet<i64>,
+    files: HashMap<String, Option<u64>>,
+}
+
+impl StorageBucketAccumulator {
+    fn new(label: String) -> Self {
+        Self {
+            label,
+            videos: HashSet::new(),
+            files: HashMap::new(),
+        }
+    }
+
+    fn record(&mut self, video_id: i64, file_key: &str, recorded: Option<u64>) {
+        self.videos.insert(video_id);
+        self.files
+            .entry(file_key.to_owned())
+            .and_modify(|existing| *existing = max_recorded(*existing, recorded))
+            .or_insert(recorded);
+    }
+
+    fn into_entry(self, key: String, probed: &HashMap<String, Option<u64>>) -> HistoryStorageEntry {
+        let mut on_disk_bytes = 0u64;
+        let mut total_bytes = 0u64;
+        let mut files = 0u32;
+        let mut missing = 0u32;
+        for (file_key, recorded) in self.files {
+            match probed.get(&file_key).copied().flatten() {
+                Some(length) => {
+                    on_disk_bytes += length;
+                    total_bytes += length;
+                    files += 1;
+                }
+                None => {
+                    total_bytes += recorded.unwrap_or(0);
+                    missing += 1;
+                }
+            }
+        }
+        HistoryStorageEntry {
+            key,
+            label: self.label,
+            on_disk_bytes,
+            total_bytes,
+            files,
+            missing,
+            items: u32::try_from(self.videos.len()).unwrap_or(u32::MAX),
+        }
+    }
+}
+
+fn sort_storage_entries(entries: &mut [HistoryStorageEntry]) {
+    entries.sort_by(|left, right| {
+        right
+            .on_disk_bytes
+            .cmp(&left.on_disk_bytes)
+            .then_with(|| right.total_bytes.cmp(&left.total_bytes))
+            .then_with(|| left.label.to_lowercase().cmp(&right.label.to_lowercase()))
+            .then_with(|| left.key.cmp(&right.key))
+    });
+}
+
+/// How many of a folder's files `probe_file_lengths` asks the disk about one by one. A folder holding more is listed once
 /// instead, which gives every file's size in one answer, and one request rather than one a file on a network drive.
 const ASKED_ONE_BY_ONE: usize = 4;
 
-/// The size of the files that are still there, each path counted once, ignoring letter case as Windows does. The files
-/// are grouped by folder, and several folders are read at a time, since a slow or network drive answers each slowly.
-fn size_on_disk(paths: &[String]) -> HistorySize {
-    let mut unnamed = 0;
-    // Each folder by its path in lowercase: the folder, and its files by their names in lowercase.
-    let mut by_folder: HashMap<String, (PathBuf, HashMap<String, PathBuf>)> = HashMap::new();
-    for path in paths {
-        let path = PathBuf::from(path);
+struct MatchingFileRow {
+    video_id: i64,
+    canonical_site: String,
+    site_label: String,
+    file_path: String,
+    file_size: Option<i64>,
+}
+
+type FolderFiles = HashMap<String, (String, PathBuf)>;
+
+/// Probes the on-disk size of each unique file path (keyed by lowercase path, ignoring letter case as Windows does).
+/// Files are grouped by folder, and up to 8 folders are read concurrently.
+fn probe_file_lengths(paths: &[String]) -> HashMap<String, Option<u64>> {
+    // Each folder by its path in lowercase: the folder, and its files by lowercase name -> (lowercase full path, PathBuf).
+    let mut by_folder: HashMap<String, (PathBuf, FolderFiles)> = HashMap::new();
+    let mut resolved = HashMap::new();
+    for raw in paths {
+        let key = raw.to_lowercase();
+        let path = PathBuf::from(raw);
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
-            unnamed += 1;
+            resolved.entry(key).or_insert(None);
             continue;
         };
         let (_, files) = by_folder
@@ -2388,79 +2638,92 @@ fn size_on_disk(paths: &[String]) -> HistorySize {
             .or_insert_with(|| (folder.to_path_buf(), HashMap::new()));
         files
             .entry(name.to_string_lossy().to_lowercase())
-            .or_insert(path);
+            .or_insert((key, path));
     }
-    let folders: Vec<(PathBuf, HashMap<String, PathBuf>)> = by_folder.into_values().collect();
-    // Each reader takes the next folder left, so one big folder doesn't hold up the others' share.
+    let folders: Vec<(PathBuf, FolderFiles)> = by_folder.into_values().collect();
     let next = AtomicUsize::new(0);
-    let total = std::thread::scope(|scope| {
+    let results: Vec<(String, Option<u64>)> = std::thread::scope(|scope| {
         let readers: Vec<_> = (0..folders.len().min(8))
             .map(|_| {
                 scope.spawn(|| {
-                    let mut size = HistorySize::default();
+                    let mut out = Vec::new();
                     while let Some((folder, files)) =
                         folders.get(next.fetch_add(1, Ordering::Relaxed))
                     {
-                        size = size.plus(folder_size(folder, files));
+                        out.extend(folder_lengths(folder, files));
                     }
-                    size
+                    out
                 })
             })
             .collect();
         readers
             .into_iter()
-            .map(|reader| reader.join().unwrap_or_default())
-            .fold(HistorySize::default(), HistorySize::plus)
+            .flat_map(|reader| reader.join().unwrap_or_default())
+            .collect()
     });
-    HistorySize {
-        missing: total.missing + unnamed,
-        ..total
+    for (key, length) in results {
+        resolved.insert(key, length);
     }
+    resolved
 }
 
-/// The size of a folder's files that are still there, `files` by their names in lowercase.
-fn folder_size(folder: &Path, files: &HashMap<String, PathBuf>) -> HistorySize {
-    let wanted = u32::try_from(files.len()).unwrap_or(u32::MAX);
+/// Probes each path once and returns on-disk `HistorySize` (used by the throughput benchmark test).
+#[cfg(test)]
+fn size_on_disk(paths: &[String]) -> HistorySize {
+    let mut unique_keys: HashSet<String> = HashSet::new();
+    let mut unique_paths = Vec::new();
+    for path in paths {
+        if unique_keys.insert(path.to_lowercase()) {
+            unique_paths.push(path.clone());
+        }
+    }
+    let probed = probe_file_lengths(&unique_paths);
+    let mut size = HistorySize::default();
+    for length in probed.into_values() {
+        match length {
+            Some(bytes) => {
+                size.bytes += bytes;
+                size.total_bytes += bytes;
+                size.files += 1;
+            }
+            None => size.missing += 1,
+        }
+    }
+    size
+}
+
+/// On-disk byte lengths for one folder's requested files (`files` keyed by lowercase filename).
+fn folder_lengths(folder: &Path, files: &FolderFiles) -> Vec<(String, Option<u64>)> {
     let listed = (files.len() > ASKED_ONE_BY_ONE)
         .then(|| std::fs::read_dir(folder).ok())
         .flatten();
     let Some(entries) = listed else {
-        // A few files, or a folder that can't be listed (gone, or not ours to list): each file is asked about.
-        let lengths: Vec<u64> = files
+        return files
             .values()
-            .filter_map(|path| file_length(path))
+            .map(|(key, path)| (key.clone(), file_length(path)))
             .collect();
-        let found = u32::try_from(lengths.len()).unwrap_or(u32::MAX);
-        return HistorySize {
-            bytes: lengths.iter().sum(),
-            files: found,
-            missing: wanted - found,
-        };
     };
-    let mut left: HashMap<&str, &PathBuf> = files
+    let mut left: HashMap<&str, (&str, &PathBuf)> = files
         .iter()
-        .map(|(name, path)| (name.as_str(), path))
+        .map(|(name, (key, path))| (name.as_str(), (key.as_str(), path)))
         .collect();
-    let mut size = HistorySize::default();
+    let mut found = Vec::with_capacity(files.len());
     for entry in entries.flatten() {
-        let Some(path) = left.remove(entry.file_name().to_string_lossy().to_lowercase().as_str())
+        let Some((key, path)) =
+            left.remove(entry.file_name().to_string_lossy().to_lowercase().as_str())
         else {
             continue;
         };
-        // A file's listing gives its size; anything else (a link) is asked about, and a folder doesn't count.
         let length = match entry.metadata() {
             Ok(metadata) if metadata.is_file() => Some(metadata.len()),
             _ => file_length(path),
         };
-        if let Some(length) = length {
-            size.bytes += length;
-            size.files += 1;
-        }
+        found.push((key.to_owned(), length));
     }
-    HistorySize {
-        missing: wanted - size.files,
-        ..size
+    for (key, _) in left.into_values() {
+        found.push((key.to_owned(), None));
     }
+    found
 }
 
 /// A file's size, if it's there and is a file.
@@ -2469,17 +2732,6 @@ fn file_length(path: &Path) -> Option<u64> {
         .ok()
         .filter(|metadata| metadata.is_file())
         .map(|metadata| metadata.len())
-}
-
-impl HistorySize {
-    /// Both sizes together.
-    fn plus(self, other: Self) -> Self {
-        Self {
-            bytes: self.bytes + other.bytes,
-            files: self.files + other.files,
-            missing: self.missing + other.missing,
-        }
-    }
 }
 
 /// How many folders the files are in, each counted once, ignoring letter case as Windows does.
@@ -4309,6 +4561,7 @@ mod tests {
             test.history.size(&HistoryQuery::default()).unwrap(),
             HistorySize {
                 bytes: 100 + 20 + 7 + (1 + 2 + 3 + 4 + 5),
+                total_bytes: 100 + 20 + 7 + (1 + 2 + 3 + 4 + 5) + 1 + 1,
                 files: 2 + 1 + 5,
                 missing: 2,
             }
@@ -4321,6 +4574,7 @@ mod tests {
             }),
             HistorySize {
                 bytes: 15,
+                total_bytes: 16,
                 files: 5,
                 missing: 1,
             }
@@ -4332,6 +4586,7 @@ mod tests {
             }),
             HistorySize {
                 bytes: 0,
+                total_bytes: 1,
                 files: 0,
                 missing: 1,
             }
@@ -4343,6 +4598,7 @@ mod tests {
             }),
             HistorySize {
                 bytes: 120,
+                total_bytes: 120,
                 files: 2,
                 missing: 0,
             }
@@ -5231,5 +5487,158 @@ mod tests {
                 site_name: "x".to_owned(),
             }]
         );
+    }
+
+    #[test]
+    fn size_reports_dual_totals_with_recorded_sizes_for_missing_files_and_deduplicates_paths() {
+        let test = TestHistory::new();
+        let present_path = test.folder.path().join("present.bin");
+        fs::write(&present_path, vec![b'a'; 150]).unwrap();
+        let deleted_path = test.folder.path().join("deleted.bin");
+        fs::write(&deleted_path, vec![b'b'; 300]).unwrap();
+        fs::remove_file(&deleted_path).unwrap();
+
+        let first = video("youtube", "v1", "Present", "x", 1.0);
+        let mut first_dl = download("p", 1, 150);
+        first_dl.file_path = present_path.display().to_string();
+        test.history.record(&first, &first_dl).unwrap();
+
+        // Re-downloaded deleted path twice with mixed casing: counted once using max recorded size (300).
+        let second = video("youtube", "v2", "Deleted", "x", 1.0);
+        let mut second_dl_a = download("p", 2, 200);
+        second_dl_a.file_path = deleted_path.display().to_string();
+        test.history.record(&second, &second_dl_a).unwrap();
+        let mut second_dl_b = download("p", 3, 300);
+        second_dl_b.file_path = deleted_path.display().to_string().to_uppercase();
+        test.history.record(&second, &second_dl_b).unwrap();
+
+        assert_eq!(
+            test.history.size(&HistoryQuery::default()).unwrap(),
+            HistorySize {
+                bytes: 150,
+                total_bytes: 450,
+                files: 1,
+                missing: 1,
+            }
+        );
+
+        let all_missing_only = test
+            .history
+            .size(&HistoryQuery {
+                files: Some(FileState::Missing),
+                ..HistoryQuery::default()
+            })
+            .unwrap();
+        assert_eq!(
+            all_missing_only,
+            HistorySize {
+                bytes: 0,
+                total_bytes: 300,
+                files: 0,
+                missing: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn insights_groups_by_sanitized_site_and_folder_and_supports_folder_filtering() {
+        let test = TestHistory::new();
+        let yt_dir = test.folder.path().join("YouTube");
+        let posts_dir = test.folder.path().join("Posts");
+        fs::create_dir_all(&yt_dir).unwrap();
+        fs::create_dir_all(&posts_dir).unwrap();
+
+        let yt_here = yt_dir.join("clip.mp4");
+        fs::write(&yt_here, vec![b'x'; 250]).unwrap();
+        let yt_gone = yt_dir.join("gone.mp4");
+
+        let post_a = posts_dir.join("1.jpg");
+        let post_b = posts_dir.join("2.jpg");
+        fs::write(&post_a, vec![b'p'; 100]).unwrap();
+        fs::write(&post_b, vec![b'p'; 80]).unwrap();
+
+        let v1 = video("youtube", "y1", "Clip", "x", 1.0);
+        let mut d1 = download("p", 1, 250);
+        d1.file_path = yt_here.display().to_string();
+        test.history.record(&v1, &d1).unwrap();
+
+        let v2 = video("youtube", "y2", "Gone", "x", 1.0);
+        let mut d2 = download("p", 2, 500);
+        d2.file_path = yt_gone.display().to_string();
+        test.history.record(&v2, &d2).unwrap();
+
+        let mut v3 = video("twitter", "tw1", "Post", "y", 0.0);
+        v3.site_name = "pbs.twimg.com".to_owned();
+        v3.url = "https://pbs.twimg.com/tw1.jpg".to_owned();
+        v3.post = Some(PostContents {
+            images: 2,
+            videos: 0,
+            others: 0,
+        });
+        let d3 = NewDownload {
+            file_path: post_a.display().to_string(),
+            files: vec![
+                SavedFile {
+                    path: post_a.display().to_string(),
+                    size: Some(100),
+                },
+                SavedFile {
+                    path: post_b.display().to_string(),
+                    size: Some(80),
+                },
+            ],
+            kind: DownloadKind::Post,
+            ..download("p", 3, 180)
+        };
+        test.history.record(&v3, &d3).unwrap();
+
+        let insights = test.history.insights(&HistoryQuery::default()).unwrap();
+        assert_eq!(insights.by_site.len(), 2);
+        assert_eq!(
+            insights.by_site[0],
+            HistoryStorageEntry {
+                key: "youtube.com".to_owned(),
+                label: "youtube".to_owned(),
+                on_disk_bytes: 250,
+                total_bytes: 750,
+                files: 1,
+                missing: 1,
+                items: 2,
+            }
+        );
+        assert_eq!(
+            insights.by_site[1],
+            HistoryStorageEntry {
+                key: "x.com".to_owned(),
+                label: "x".to_owned(),
+                on_disk_bytes: 180,
+                total_bytes: 180,
+                files: 2,
+                missing: 0,
+                items: 1,
+            }
+        );
+
+        assert_eq!(insights.by_folder.len(), 2);
+        assert_eq!(insights.by_folder[0].label, yt_dir.display().to_string());
+        assert_eq!(insights.by_folder[0].on_disk_bytes, 250);
+        assert_eq!(insights.by_folder[0].total_bytes, 750);
+        assert_eq!(insights.by_folder[1].label, posts_dir.display().to_string());
+        assert_eq!(insights.by_folder[1].on_disk_bytes, 180);
+
+        // Scoping insights to a folder filter returns only that folder's data.
+        let folder_filtered = HistoryQuery {
+            folder: Some(format!("{}\\", posts_dir.display())),
+            ..HistoryQuery::default()
+        };
+        let rows = test.history.search(&folder_filtered).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].video.video_id, "tw1");
+
+        let scoped_insights = test.history.insights(&folder_filtered).unwrap();
+        assert_eq!(scoped_insights.by_site.len(), 1);
+        assert_eq!(scoped_insights.by_site[0].key, "x.com");
+        assert_eq!(scoped_insights.by_folder.len(), 1);
+        assert_eq!(scoped_insights.by_folder[0].items, 1);
     }
 }

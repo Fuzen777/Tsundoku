@@ -50,6 +50,7 @@ import {
   getHistoryFilters,
   getHistoryDataSize,
   getHistoryGroups,
+  getHistoryInsights,
   getHistoryPage,
   getHistorySize,
   getVideoDownloads,
@@ -759,6 +760,15 @@ export function useHistorySize(query: HistoryQuery) {
     queryKey: [...queryKeys.history, "size", query],
     queryFn: () => getHistorySize(query),
     placeholderData: keepPreviousData,
+  })
+}
+
+/** Per-site and per-folder storage breakdown for the active History filters (`TSUN-093`). */
+export function useHistoryInsights(query: HistoryQuery, enabled: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.history, "insights", query],
+    queryFn: () => getHistoryInsights(query),
+    enabled,
   })
 }
 

@@ -4,11 +4,13 @@ import type { HistoryArrangement } from "./bindings/HistoryArrangement"
 import type { HistoryExportFormat } from "./bindings/HistoryExportFormat"
 import type { HistoryGroup } from "./bindings/HistoryGroup"
 import type { HistoryGroupCount } from "./bindings/HistoryGroupCount"
+import type { HistorySize } from "./bindings/HistorySize"
 import type { HistorySort } from "./bindings/HistorySort"
+import type { HistoryStorageEntry } from "./bindings/HistoryStorageEntry"
 import type { HistoryVideo } from "./bindings/HistoryVideo"
 import type { Chapter } from "./chapters"
 import type { MenuItem } from "./components/Menu"
-import { formatFileDate, formatMonth } from "./format"
+import { formatBytes, formatFileDate, formatMonth } from "./format"
 import { strings } from "./strings"
 
 /*
@@ -192,4 +194,27 @@ export function historyExportButtonLabel(selectedCount: number): string {
 /** Default file name suggested by the History export save dialog (`tsundoku-history-YYYY-MM-DD.<ext>`). */
 export function historyExportFilename(format: HistoryExportFormat, now = new Date()): string {
   return `tsundoku-history-${formatFileDate(now)}.${format}`
+}
+
+/** Dual-size readout shown beside History's item count (`TSUN-093`): hides total when nothing is missing. */
+export function formatHistorySizeSummary(size: Pick<HistorySize, "bytes" | "totalBytes" | "files" | "missing">): string {
+  if (size.missing === 0) {
+    return size.files === 0 ? strings.history.noFilesOnDisk : strings.history.sizeOnDisk(formatBytes(size.bytes))
+  }
+  const total = formatBytes(size.totalBytes)
+  return size.files === 0
+    ? strings.history.noFilesOnDiskAndTotal(total)
+    : strings.history.sizeOnDiskAndTotal(formatBytes(size.bytes), total)
+}
+
+/** Clamped [0, 100] bar percentages for a Storage Insights row relative to the largest bucket's total bytes. */
+export function storageBarPercents(
+  entry: Pick<HistoryStorageEntry, "onDiskBytes" | "totalBytes">,
+  maxTotalBytes: number,
+): { onDiskPercent: number; totalPercent: number } {
+  if (maxTotalBytes <= 0) return { onDiskPercent: 0, totalPercent: 0 }
+  const clamp = (value: number) => Math.max(0, Math.min(100, (value / maxTotalBytes) * 100))
+  const totalPercent = clamp(Math.max(entry.totalBytes, entry.onDiskBytes))
+  const onDiskPercent = clamp(entry.onDiskBytes)
+  return { onDiskPercent, totalPercent }
 }

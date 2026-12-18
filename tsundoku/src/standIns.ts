@@ -28,9 +28,11 @@ import type { HistoryFile } from "./bindings/HistoryFile"
 import type { HistoryData } from "./bindings/HistoryData"
 import type { HistoryFilters } from "./bindings/HistoryFilters"
 import type { HistoryGroupCount } from "./bindings/HistoryGroupCount"
+import type { HistoryInsights } from "./bindings/HistoryInsights"
 import type { HistoryPage } from "./bindings/HistoryPage"
 import type { HistoryQuery } from "./bindings/HistoryQuery"
 import type { HistorySize } from "./bindings/HistorySize"
+import type { HistoryStorageEntry } from "./bindings/HistoryStorageEntry"
 import type { HistoryVideo } from "./bindings/HistoryVideo"
 import type { LinkFileError } from "./bindings/LinkFileError"
 import type { LinkFileKind } from "./bindings/LinkFileKind"
@@ -278,8 +280,23 @@ function manyHistoryStandIns(count: number): HistoryVideo[] {
   })
 }
 
-/** The stand-in history the query matches, by the title, whether it's a post (any other kind is a video), and its
- * file being missing. */
+function normalizeHistoryFolderKey(folder: string): string {
+  return folder.trim().replace(/[\\/]+$/, "").toLowerCase()
+}
+
+function standInFolderPath(filePath: string): string {
+  const folder = filePath.replace(/[\\/][^\\/]*$/, "").replace(/[\\/]+$/, "")
+  return /^[A-Za-z]:$/.test(folder) ? `${folder}\\` : folder
+}
+
+function matchesStandInSite(videoSite: string, filterSite: string): boolean {
+  const a = videoSite.toLowerCase().replace(/\.[a-z]+$/, "")
+  const b = filterSite.toLowerCase().replace(/\.[a-z]+$/, "")
+  return videoSite.toLowerCase() === filterSite.toLowerCase() || a === b
+}
+
+/** The stand-in history the query matches, by the title, site, folder, whether it's a post (any other kind is a
+ * video), and its file being missing. */
 function matchingHistory(query: HistoryQuery, count: number | null): HistoryVideo[] {
   const videos =
     query.watchedSource !== null
@@ -288,6 +305,7 @@ function matchingHistory(query: HistoryQuery, count: number | null): HistoryVide
         ? historyStandIns
         : manyHistoryStandIns(count)
   const words = (query.search ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const wantedFolder = query.folder ? normalizeHistoryFolderKey(query.folder) : null
   const found = videos.filter(
     (video) =>
       words.every((word) =>
@@ -300,6 +318,8 @@ function matchingHistory(query: HistoryQuery, count: number | null): HistoryVide
           video.lastDownload.filePath,
         ].some((field) => field.toLowerCase().includes(word)),
       ) &&
+      (query.site === null || matchesStandInSite(video.site, query.site)) &&
+      (wantedFolder === null || normalizeHistoryFolderKey(standInFolderPath(video.lastDownload.filePath)) === wantedFolder) &&
       (query.kind === null || (query.kind === "post") === (video.post !== null)) &&
       (query.files === null || (query.files === "missing") !== video.lastDownload.fileExists),
   )
@@ -991,14 +1011,71 @@ export const standIns = {
   /** What the matching stand-ins' latest downloads take, their missing files counted apart. */
   historySize: (query: HistoryQuery, count: number | null): HistorySize =>
     matchingHistory(query, count).reduce(
-      (size, { lastDownload }) =>
-        lastDownload.fileExists
-          ? { ...size, bytes: size.bytes + (lastDownload.fileSize ?? 0), files: size.files + lastDownload.fileCount }
-          : { ...size, missing: size.missing + lastDownload.fileCount },
-      { bytes: 0, files: 0, missing: 0 },
+      (size, { lastDownload }) => {
+        const recorded = lastDownload.fileSize ?? 0
+        return lastDownload.fileExists
+          ? {
+              ...size,
+              bytes: size.bytes + recorded,
+              totalBytes: size.totalBytes + recorded,
+              files: size.files + lastDownload.fileCount,
+            }
+          : {
+              ...size,
+              totalBytes: size.totalBytes + recorded,
+              missing: size.missing + lastDownload.fileCount,
+            }
+      },
+      { bytes: 0, totalBytes: 0, files: 0, missing: 0 },
     ),
+  historyInsights: (query: HistoryQuery, count: number | null): HistoryInsights => {
+    const videos = matchingHistory(query, count)
+    const accumulate = (bucketKey: (video: HistoryVideo) => { key: string; label: string } | null): HistoryStorageEntry[] => {
+      const buckets = new Map<string, HistoryStorageEntry>()
+      for (const video of videos) {
+        const bucket = bucketKey(video)
+        if (!bucket) continue
+        const existing = buckets.get(bucket.key) ?? {
+          key: bucket.key,
+          label: bucket.label,
+          onDiskBytes: 0,
+          totalBytes: 0,
+          files: 0,
+          missing: 0,
+          items: 0,
+        }
+        const recorded = video.lastDownload.fileSize ?? 0
+        existing.totalBytes += recorded
+        existing.items += 1
+        if (video.lastDownload.fileExists) {
+          existing.onDiskBytes += recorded
+          existing.files += video.lastDownload.fileCount
+        } else {
+          existing.missing += video.lastDownload.fileCount
+        }
+        buckets.set(bucket.key, existing)
+      }
+      return [...buckets.values()].sort(
+        (left, right) =>
+          right.onDiskBytes - left.onDiskBytes ||
+          right.totalBytes - left.totalBytes ||
+          left.label.localeCompare(right.label),
+      )
+    }
+    return {
+      bySite: accumulate((video) => ({ key: video.site, label: video.site })),
+      byFolder: accumulate((video) => {
+        const folder = standInFolderPath(video.lastDownload.filePath)
+        const key = normalizeHistoryFolderKey(folder)
+        return key ? { key, label: folder } : null
+      }),
+    }
+  },
   historyFilters: {
-    sites: [{ site: "youtube", siteName: "youtube.com" }],
+    sites: [
+      { site: "youtube", siteName: "youtube.com" },
+      { site: "instagram", siteName: "instagram.com" },
+    ],
     presets: ["1080p MP4", "Audio MP3", "Best Audio", "Best Video"],
   } satisfies HistoryFilters,
   videoDownloads: pastDownloadStandIns,

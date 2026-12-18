@@ -41,6 +41,10 @@ downloadedUntil: number | null,
  */
 watchedSource: number | null, 
 /**
+ * Only videos downloaded into this folder, ignoring trailing separators and letter case (`TSUN-093`).
+ */
+folder: string | null, 
+/**
  * What the videos are grouped by: each group's videos come together, in the groups' order (`History::groups`),
  * sorted within it.
  */

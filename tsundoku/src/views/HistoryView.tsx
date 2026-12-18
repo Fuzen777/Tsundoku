@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import {
+  BarChart3,
   Download,
   ExternalLink,
   Eye,
@@ -21,6 +22,7 @@ import {
   Search,
   Trash2,
   TriangleAlert,
+  X,
 } from "lucide-react"
 import {
   chooseHistoryExportPath,
@@ -72,6 +74,7 @@ import { Page } from "../components/Page"
 import { PickerViewControls } from "../components/PickerViewControls"
 import { RenameDialog } from "../components/RenameDialog"
 import { StatusMessage, type StatusTone } from "../components/StatusMessage"
+import { StorageInsightsDialog } from "../components/StorageInsightsDialog"
 import { classes } from "../components/styles"
 import { Thumbnail } from "../components/Thumbnail"
 import { CreatorThumbnail } from "../components/CreatorThumbnail"
@@ -87,6 +90,7 @@ import { useFoldedGroups } from "../foldedGroups"
 import { formatBytes, formatContents, formatDay, formatDuration, joinDetails } from "../format"
 import { DATE_RANGES, dateBounds, type DateBounds, type DateRange } from "../historyDates"
 import {
+  formatHistorySizeSummary,
   HISTORY_GROUPS,
   HISTORY_SORTS,
   historyBatchMenuItems,
@@ -107,6 +111,7 @@ import {
   useHistoryDataSize,
   useHistoryFilters,
   useHistoryGroups,
+  useHistoryInsights,
   useHistorySize,
   usePickerLayout,
   useVideoDownloads,
@@ -164,6 +169,8 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
   const [preset, setPreset] = useState<string | null>(null)
   const [kind, setKind] = useState<DownloadKind | null>(null)
   const [files, setFiles] = useState<FileState | null>(null)
+  const [folder, setFolder] = useState<{ key: string; label: string } | null>(null)
+  const [insightsOpen, setInsightsOpen] = useState(false)
   const [dates, setDates] = useState<{ range: DateRange; from: string; to: string; bounds: DateBounds }>({
     range: "any",
     from: "",
@@ -183,6 +190,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
     downloadedFrom: dates.bounds.from,
     downloadedUntil: dates.bounds.until,
     watchedSource,
+    folder: folder?.key ?? null,
     group,
     sort,
     descending,
@@ -192,6 +200,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
   const { data: groupCounts, isPlaceholderData: groupsAreOld } = useHistoryGroups(query)
   const { data: filters } = useHistoryFilters()
   const { data: size, isPlaceholderData: sizeIsOld } = useHistorySize(query)
+  const { data: insights, isLoading: insightsLoading } = useHistoryInsights(query, insightsOpen)
   const { data: ownData } = useHistoryDataSize()
   const { layout, change: changeLayout } = usePickerLayout("history")
   const tiles = layout.view === "list" ? null : layout.view
@@ -202,7 +211,8 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
     kind !== null ||
     files !== null ||
     dates.range !== "any" ||
-    watchedSource !== null
+    watchedSource !== null ||
+    folder !== null
 
   // The dates are worked out when they're picked, so the query doesn't change while the view is open.
   const changeDates = (range: DateRange, from = dates.from, to = dates.to) =>
@@ -724,35 +734,78 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                 ))}
               </SelectInput>
             )}
+            {folder && (
+              <span className="inline-flex h-8 max-w-72 items-center gap-1.5 rounded-md border border-accent/40 bg-input px-2.5 text-xs font-medium text-fg">
+                <FolderOpen size={13} className="shrink-0 text-accent" />
+                <span className="truncate" data-tooltip={folder.label}>
+                  {folder.label}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFolder(null)}
+                  aria-label={text.clearFolderFilter}
+                  data-tooltip={text.clearFolderFilter}
+                  className="ml-0.5 rounded p-0.5 text-fg-muted transition-colors hover:bg-input-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            )}
           </div>
 
           {total !== undefined && total > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-fg-muted">
-              <label className="flex w-fit items-center gap-2">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-accent"
-                  aria-label={text.selectAll}
-                  data-tooltip={text.selectAll}
-                  checked={allSelected}
-                  disabled={busy}
-                  onChange={(event) => void tickAll(event.target.checked)}
-                />
-                <span>
-                  {text.itemCount(total)}
-                  {size && (
-                    // The last query's size, faded, until this one's is worked out.
-                    <span
-                      className={sizeIsOld ? "opacity-50" : undefined}
-                      data-tooltip={text.sizeOnDiskHint(size.files, size.missing)}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <label className="flex w-fit items-center gap-2">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-accent"
+                    aria-label={text.selectAll}
+                    data-tooltip={text.selectAll}
+                    checked={allSelected}
+                    disabled={busy}
+                    onChange={(event) => void tickAll(event.target.checked)}
+                  />
+                  <span>{text.itemCount(total)}</span>
+                </label>
+                {size && (
+                  <>
+                    <span aria-hidden="true">{strings.separator}</span>
+                    <button
+                      type="button"
+                      onClick={() => setInsightsOpen(true)}
+                      aria-label={text.openStorageInsights}
+                      data-tooltip={text.sizeOnDiskHint({
+                        files: size.files,
+                        missing: size.missing,
+                        onDisk: formatBytes(size.bytes),
+                        missingSize: formatBytes(Math.max(0, size.totalBytes - size.bytes)),
+                        total: formatBytes(size.totalBytes),
+                      })}
+                      className={classes(
+                        "cursor-pointer transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-accent",
+                        sizeIsOld && "opacity-50",
+                      )}
                     >
-                      {strings.separator}
-                      {size.files === 0 ? text.noFilesOnDisk : text.sizeOnDisk(formatBytes(size.bytes))}
-                    </span>
-                  )}
-                  {selected.size > 0 && strings.separator + text.selectedCount(selected.size)}
-                </span>
-              </label>
+                      {formatHistorySizeSummary(size)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInsightsOpen(true)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded border border-line bg-input px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary transition-colors hover:border-line-strong hover:bg-input-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+                    >
+                      <BarChart3 size={12} />
+                      {text.insights}
+                    </button>
+                  </>
+                )}
+                {selected.size > 0 && (
+                  <span>
+                    {strings.separator}
+                    {text.selectedCount(selected.size)}
+                  </span>
+                )}
+              </div>
               {ownData && (
                 <span
                   data-tooltip={text.ownDataHint({
@@ -821,6 +874,22 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
           onClose={() => setRenaming(null)}
         />
       )}
+      <StorageInsightsDialog
+        open={insightsOpen}
+        isFiltered={isFiltered}
+        isLoading={insightsLoading}
+        size={size}
+        insights={insights}
+        onSelectSite={(siteKey) => {
+          setSite(siteKey)
+          setInsightsOpen(false)
+        }}
+        onSelectFolder={(folderKey, folderLabel) => {
+          setFolder({ key: folderKey, label: folderLabel })
+          setInsightsOpen(false)
+        }}
+        onClose={() => setInsightsOpen(false)}
+      />
     </Page>
   )
 }

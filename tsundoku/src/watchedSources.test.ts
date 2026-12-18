@@ -332,6 +332,7 @@ describe("the latest downloads strip", () => {
       downloadedFrom: null,
       downloadedUntil: null,
       watchedSource: 7,
+      folder: null,
       group: "none",
       sort: "downloaded",
       descending: true,

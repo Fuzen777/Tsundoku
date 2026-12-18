@@ -382,6 +382,7 @@ export function latestDownloadsQuery(sourceId: number): HistoryQuery {
     downloadedFrom: null,
     downloadedUntil: null,
     watchedSource: sourceId,
+    folder: null,
     group: "none",
     sort: "downloaded",
     descending: true,

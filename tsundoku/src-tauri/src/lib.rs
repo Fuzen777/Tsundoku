@@ -615,6 +615,7 @@ pub fn run() {
             history::history_ids,
             history::history_groups,
             history::history_size,
+            history::history_insights,
             history::history_data_size,
             history::forget_videos,
             history::move_history_files,

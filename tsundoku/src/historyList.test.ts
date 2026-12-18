@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from "vitest"
 import type { HistoryVideo } from "./bindings/HistoryVideo"
 import {
+  formatHistorySizeSummary,
   historyBatchMenuItems,
   historyChapters,
   historyEntries,
   historyExportButtonLabel,
   historyExportFilename,
   historyGroups,
+  storageBarPercents,
 } from "./historyList"
 
 /** Stand-ins: only their IDs matter here. */
@@ -177,5 +179,35 @@ describe("History export helpers", () => {
     const day = new Date(2026, 11, 18, 9, 30, 0)
     expect(historyExportFilename("txt", day)).toBe("tsundoku-history-2026-12-18.txt")
     expect(historyExportFilename("csv", day)).toBe("tsundoku-history-2026-12-18.csv")
+  })
+})
+
+describe("History storage summary helpers", () => {
+  it("omits total when no files are missing and shows dual totals when missing > 0", () => {
+    const mb15 = 1_536 * 1024
+    const mb25 = 2_560 * 1024
+    expect(formatHistorySizeSummary({ bytes: mb15, totalBytes: mb15, files: 3, missing: 0 })).toBe("1.5 MB on disk")
+    expect(formatHistorySizeSummary({ bytes: 0, totalBytes: 0, files: 0, missing: 0 })).toBe("no files left on disk")
+    expect(formatHistorySizeSummary({ bytes: mb15, totalBytes: mb25, files: 2, missing: 1 })).toBe(
+      "1.5 MB on disk · 2.5 MB total",
+    )
+    expect(formatHistorySizeSummary({ bytes: 0, totalBytes: mb25, files: 0, missing: 2 })).toBe(
+      "No files on disk · 2.5 MB total",
+    )
+  })
+
+  it("clamps relative bar percentages safely including zero-byte baselines", () => {
+    expect(storageBarPercents({ onDiskBytes: 50, totalBytes: 100 }, 0)).toEqual({
+      onDiskPercent: 0,
+      totalPercent: 0,
+    })
+    expect(storageBarPercents({ onDiskBytes: 25, totalBytes: 75 }, 100)).toEqual({
+      onDiskPercent: 25,
+      totalPercent: 75,
+    })
+    expect(storageBarPercents({ onDiskBytes: 120, totalBytes: 100 }, 100)).toEqual({
+      onDiskPercent: 100,
+      totalPercent: 100,
+    })
   })
 })
