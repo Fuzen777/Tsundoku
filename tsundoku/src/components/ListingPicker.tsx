@@ -117,6 +117,7 @@ import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
 import { ImagesBadge } from "./ImagesBadge"
 import { MediaTiles, TileLabel, type MediaTile } from "./MediaTiles"
+import type { MenuItem } from "./Menu"
 import { MenuButton } from "./MenuButton"
 import { PackageDialog } from "./PackageDialog"
 import { PickerToolbar } from "./PickerToolbar"
@@ -1179,6 +1180,7 @@ interface ListedRowProps {
   selected: boolean
   disabled: boolean
   onSelect: (ticked: boolean) => void
+  extraMenuItems?: readonly MenuItem[]
   rowRef?: Ref<HTMLLIElement>
   rowKey?: string
 }
@@ -1199,6 +1201,7 @@ export function ListedRow({
   selected,
   disabled,
   onSelect,
+  extraMenuItems,
   rowRef,
   rowKey,
 }: ListedRowProps) {
@@ -1322,6 +1325,7 @@ export function ListedRow({
             ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
             { label: strings.openLink, icon: ExternalLink, onSelect: () => void openWebPage(video.url).catch(() => {}) },
             { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
+            ...(extraMenuItems ?? []),
           ]}
           at={menu.at}
           onClose={menu.close}
@@ -1347,6 +1351,7 @@ interface ListedItemsProps<Item extends ListedItem> {
   disabled: boolean
   onSelect: (item: Item, ticked: boolean) => void
   onSelectMany?: (items: Item[], ticked: boolean) => void
+  extraMenuItems?: (item: Item) => readonly MenuItem[]
   /** In All New Items and the listing picker: the items take what the height around them leaves (a column that shrinks
    * to the view, or the picker's card or full page), rather than at most 28 rem or half the window. */
   fill?: boolean
@@ -1371,6 +1376,7 @@ export function ListedItems<Item extends ListedItem>({
   disabled,
   onSelect,
   onSelectMany,
+  extraMenuItems,
   fill = false,
   scrollToItemRef,
 }: ListedItemsProps<Item>) {
@@ -1452,6 +1458,7 @@ export function ListedItems<Item extends ListedItem>({
                 selected={isSelected(item)}
                 disabled={disabled}
                 onSelect={(ticked) => handleToggle(key, ticked)}
+                extraMenuItems={extraMenuItems?.(item)}
                 rowRef={listRows.measure}
                 rowKey={key}
               />
@@ -1481,6 +1488,7 @@ export function ListedItems<Item extends ListedItem>({
             (ticked) => handleToggle(itemKey(item), ticked),
             copyLink,
             previewImages,
+            extraMenuItems?.(item),
           ),
         )}
         view={layout.view}
@@ -1507,6 +1515,7 @@ function listedTile(
   onToggle: (ticked: boolean) => void,
   copyLink: (url: string) => void,
   previewImages: (request: MultiImageRequest) => void,
+  extraMenuItems?: readonly MenuItem[],
 ): MediaTile {
   const { video, lastDownload } = item
   const queued = isQueued(item)
@@ -1579,6 +1588,7 @@ function listedTile(
       ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
       { label: strings.openLink, icon: ExternalLink, onSelect: () => void openWebPage(video.url).catch(() => {}) },
       { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
+      ...(extraMenuItems ?? []),
     ],
     onToggle,
     onPreview: openGallery,

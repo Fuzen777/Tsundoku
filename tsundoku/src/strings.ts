@@ -1621,6 +1621,8 @@ export const strings = {
     name: "Name",
     nameHint: "Shown instead of the site's name. Leave it empty to use the site's.",
     remove: "Unfollow",
+    unfollowSource: (name: string) => `Unfollow ${name}`,
+    confirmUnfollowSource: (name: string) => `Click again to unfollow ${name}`,
     removeTitle: "Unfollow?",
     removeMessage: (name: string) =>
       `${name} leaves Feeds, with what it found. Its downloads stay in Downloads and the history.`,

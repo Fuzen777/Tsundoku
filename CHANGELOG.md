@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.185 · 2026-12-18
+
+### Added
+
+- **Double-Confirmed Unfollow in Feeds → All New Items (TSUN-102)**: right-clicking any item in **Feeds → All New Items** (across List, Masonry, Gallery, and Requires Subscription) now offers a separated danger **Unfollow `<Source>`** action that arms red (`Click again to unfollow <Source>`) on the first click and opens the **Unfollow?** confirmation dialog on the second.
+
 ## 0.2.184 · 2026-12-18
 
 ### Improved

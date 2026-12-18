@@ -8,6 +8,7 @@ import type { WatchedSort } from "./bindings/WatchedSort"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import type { VideoInfo } from "./bindings/VideoInfo"
 import { normalizeContainerId } from "./containers"
+import type { MenuItem } from "./components/Menu"
 import { itemKey } from "./listingPicker"
 import { strings } from "./strings"
 
@@ -432,4 +433,19 @@ export function formatWatchedPreviewTooltip(
 ): string {
   const sample = formatSampleItem(sampleTitle, sampleUploader, sampleAccount)
   return sample ? `${folder}\n${strings.watched.previewFrom(sample)}` : folder
+}
+
+/** Double-confirmed danger menu item fields for unfollowing an item's source from Feeds → All New Items. */
+export function allNewUnfollowMenuItem(
+  item: Pick<SourcedItem, "sourceId" | "sourceName">,
+  onUnfollow: () => void,
+): Pick<MenuItem, "label" | "confirmLabel" | "confirmTarget" | "danger" | "separatorBefore" | "onSelect"> {
+  return {
+    label: strings.watched.unfollowSource(item.sourceName),
+    confirmLabel: strings.watched.confirmUnfollowSource(item.sourceName),
+    confirmTarget: `unfollow-source:${item.sourceId}`,
+    danger: true,
+    separatorBefore: true,
+    onSelect: onUnfollow,
+  }
 }

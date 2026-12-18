@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest"
 import type { WatchedItem } from "./bindings/WatchedItem"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import { normalizeContainerId } from "./containers"
+import { stepTwoStepConfirm, menuConfirmTarget } from "./twoStepConfirm"
 import {
   allLockedItems,
   allNewItems,
+  allNewUnfollowMenuItem,
   arrangeSources,
   checkFoundItems,
   DEFAULT_WATCHED_ARRANGEMENT,
@@ -489,5 +491,33 @@ describe("watched source URL + container matching", () => {
     expect(findWatchedSource(sources, sharedUrl, "firefox-container-02")?.id).toBe(2)
     expect(findWatchedSource(sources, sharedUrl, "firefox-container-9")).toBeNull()
     expect(findWatchedSource(sources, sharedUrl, "firefox-default")).toBeNull()
+  })
+})
+
+describe("allNewUnfollowMenuItem", () => {
+  it("builds a separated two-step danger menu item keyed per source", () => {
+    let called = 0
+    const first = allNewUnfollowMenuItem({ sourceId: 42, sourceName: "NASA on x.com" }, () => {
+      called += 1
+    })
+    const second = allNewUnfollowMenuItem({ sourceId: 7, sourceName: "jawed" }, () => {})
+
+    expect(first.label).toBe("Unfollow NASA on x.com")
+    expect(first.confirmLabel).toBe("Click again to unfollow NASA on x.com")
+    expect(first.confirmTarget).toBe("unfollow-source:42")
+    expect(first.danger).toBe(true)
+    expect(first.separatorBefore).toBe(true)
+    expect(menuConfirmTarget(3, first)).toBe("3:unfollow-source:42")
+    expect(menuConfirmTarget(3, second)).toBe("3:unfollow-source:7")
+
+    const target = menuConfirmTarget(3, first)
+    const arm = stepTwoStepConfirm(null, target, true)
+    expect(arm.confirmed).toBe(false)
+    expect(arm.next).toBe(target)
+    const fire = stepTwoStepConfirm(arm.next, target, true)
+    expect(fire.confirmed).toBe(true)
+    expect(fire.next).toBeNull()
+    first.onSelect()
+    expect(called).toBe(1)
   })
 })

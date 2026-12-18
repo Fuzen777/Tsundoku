@@ -120,6 +120,7 @@ import { useWatchedCheckWave } from "../watchedCheckWave"
 import {
   allLockedItems,
   allNewItems,
+  allNewUnfollowMenuItem,
   arrangeSources,
   isExpanded,
   isSiteDisabled,
@@ -1090,14 +1091,33 @@ function AllNewItems({
   disabledSites: readonly string[]
 }) {
   const { data: options } = useWatchedOptions()
+  const [actionError, setActionError] = useState<ErrorDescription | null>(null)
   const newItems = allNewItems(sources, disabledSites)
   const lockedItems = allLockedItems(sources, disabledSites)
   if (newItems.length === 0 && lockedItems.length === 0) {
     return <p className="text-fg-secondary">{text.allNewNone}</p>
   }
   const byId = new Map(sources.map((source) => [source.id, source]))
+  const unfollowSource = async (item: SourcedItem) => {
+    setActionError(null)
+    const source = byId.get(item.sourceId)
+    const displayName = source ? sourceName(source) : item.sourceName
+    const confirmed = await confirmWithUser({
+      title: text.removeTitle,
+      message: text.removeMessage(displayName),
+      confirmLabel: text.removeConfirm,
+      cancelLabel: strings.dialogs.cancel,
+    })
+    if (!confirmed) return
+    try {
+      await removeWatchedSource(item.sourceId)
+    } catch (caught: unknown) {
+      setActionError(describeWatchedError(caught))
+    }
+  }
   return (
-    <Card className="flex min-h-0 flex-col p-4">
+    <Card className="flex min-h-0 flex-col gap-2 p-4">
+      {actionError && <StatusMessage tone="danger" {...actionError} />}
       <TabbedWatchedPicker
         scopeKey="allNew"
         fill
@@ -1110,6 +1130,12 @@ function AllNewItems({
         noun={strings.picker.nouns.item}
         showUploader={false}
         sourceOf={(item: SourcedItem) => item.sourceName}
+        extraMenuItems={(item) => [
+          {
+            ...allNewUnfollowMenuItem(item, () => void unfollowSource(item)),
+            icon: Trash2,
+          },
+        ]}
         lockedTab={
           lockedItems.length > 0
             ? {
@@ -1136,6 +1162,7 @@ interface TabbedWatchedPickerProps<Item extends WatchedItem> {
   noun: readonly [string, string]
   showUploader: boolean
   sourceOf?: (item: Item) => string
+  extraMenuItems?: (item: Item) => readonly MenuItem[]
   fill?: boolean
   /** Whether to show layout/size controls in the toolbar (true in All New Items; omitted in SourceCard where the
    * top-level Watched header owns them). */
@@ -1161,6 +1188,7 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
   noun,
   showUploader,
   sourceOf,
+  extraMenuItems,
   fill = false,
   showLayoutControls = false,
   lockedTab,
@@ -1346,6 +1374,7 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
           allowLocked
           showUploader={showUploader}
           sourceOf={sourceOf}
+          extraMenuItems={extraMenuItems}
           isSelected={(item) => lockedTicks.pickedSet.has(itemKey(item))}
           disabled={busy}
           onSelect={(item, on) => {
@@ -1447,6 +1476,7 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
           layout={layout}
           showUploader={showUploader}
           sourceOf={sourceOf}
+          extraMenuItems={extraMenuItems}
           isSelected={() => newTab === "selected"}
           disabled={busy}
           onSelect={tick}

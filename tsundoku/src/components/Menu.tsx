@@ -10,6 +10,8 @@ export interface MenuItem {
   confirmLabel?: string
   /** Optional target identity for two-step confirmation so changing items disarms it automatically. */
   confirmTarget?: string
+  /** Draws a hairline divider above this item when preceded by another item without a new group heading. */
+  separatorBefore?: boolean
   /** Shown before the label in a right-click menu (ContextMenu), as the button it stands for. */
   icon?: LucideIcon
   /** In a `Menu` or `ContextMenu` (submenus included), the heading of the items that share it, shown over the first

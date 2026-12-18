@@ -1877,7 +1877,10 @@ export function saveWatchedOptions(options: WatchedSettings): Promise<WatchedSet
 }
 
 export async function removeWatchedSource(id: number): Promise<void> {
-  if (!isTauri()) return outsideTauri()
+  if (!isTauri()) {
+    standIns.removeWatchedSource(id)
+    return
+  }
   await invoke("remove_watched_source", { id })
 }
 

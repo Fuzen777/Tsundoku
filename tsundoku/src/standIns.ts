@@ -1168,6 +1168,10 @@ export const standIns = {
     else standInPinnedSources.delete(id)
     notifyStandInWatched()
   },
+  removeWatchedSource(id: number) {
+    standInRemovedSources.add(id)
+    notifyStandInWatched()
+  },
   addWatchedSource(source: NewWatchedSource): AddedWatchedSource {
     const cookieContainer = normalizeContainerId(source.cookieContainer)
     if (findWatchedSource(watchedStandIns(), source.url, cookieContainer)) {
@@ -2595,6 +2599,7 @@ function isOnX(link: string): boolean {
  * an Instagram account whose last check failed and an X account with new posts, one of them found by the account too. */
 const standInDisabledSources = new Set<number>()
 const standInPinnedSources = new Set<number>()
+const standInRemovedSources = new Set<number>()
 const standInAddedWatched: WatchedSource[] = []
 let nextStandInWatchedId = 100
 
@@ -2843,11 +2848,13 @@ function watchedStandIns(): WatchedSource[] {
       cookieContainer: null,
     },
   ]
-  return [...sources, ...standInAddedWatched].map((source) => ({
-    ...source,
-    disabled: source.disabled || standInDisabledSources.has(source.id),
-    pinned: source.pinned || standInPinnedSources.has(source.id),
-  }))
+  return [...sources, ...standInAddedWatched]
+    .filter((source) => !standInRemovedSources.has(source.id))
+    .map((source) => ({
+      ...source,
+      disabled: source.disabled || standInDisabledSources.has(source.id),
+      pinned: source.pinned || standInPinnedSources.has(source.id),
+    }))
 }
 
 /** The stand-in's Load More or Load All in progress, which `cancelLoadingMore` stops. */
