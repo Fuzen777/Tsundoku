@@ -12,6 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { useChapters, type Chapter } from "../chapters"
+import { middleClickClearProps } from "../middleClickClear"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
 import { Page } from "../components/Page"
@@ -403,6 +404,14 @@ function SettingsSearchBox({ onPick }: { onPick: (entry: SettingsSearchEntry) =>
           setOpen(true)
         }}
         onKeyDown={handleKeyDown}
+        {...middleClickClearProps(
+          () => {
+            setQuery("")
+            setOpen(false)
+            setHighlighted(0)
+          },
+          { active: query.length > 0 },
+        )}
         className={classes(INPUT_CLASSES, "w-full pr-7 pl-8")}
       />
       {query && (

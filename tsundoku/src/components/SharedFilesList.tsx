@@ -15,6 +15,7 @@ import type { FileType } from "../bindings/FileType"
 import { typeOfFile } from "../fileTypes"
 import { FileTypeIcon } from "./FileTypeIcon"
 import { useFileTypes } from "../queries"
+import { middleClickClearProps } from "../middleClickClear"
 import { formatBytes } from "../format"
 import {
   FOLDED_ABOVE,
@@ -264,6 +265,7 @@ export function SharedFilesList({
                 aria-label={text.filter}
                 value={filter}
                 onChange={(event) => setFilter(event.target.value)}
+                {...middleClickClearProps(() => setFilter(""), { active: filter.length > 0 })}
               />
             )}
             {controls}

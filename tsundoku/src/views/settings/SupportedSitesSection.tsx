@@ -6,6 +6,7 @@ import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
 import { describeToolError } from "../../errors"
 import { useSupportedSites } from "../../queries"
+import { middleClickClearProps } from "../../middleClickClear"
 import { strings } from "../../strings"
 import { useVirtualRows } from "../../virtualRows"
 
@@ -44,6 +45,7 @@ export function SupportedSitesSection() {
               placeholder={text.search}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
+              {...middleClickClearProps(() => setSearch(""), { active: search.length > 0 })}
             />
             {signedIn.length > 0 && (
               <SiteGroup title={text.signedIn}>

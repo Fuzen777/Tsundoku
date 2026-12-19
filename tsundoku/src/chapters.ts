@@ -22,6 +22,8 @@ export interface Chapter {
   hint?: string
   /** How many things it holds, after its title. */
   count?: number
+  /** Filter ID to select on middle-click (`null` when already at the default filter; `undefined` for non-filters). */
+  resetTo?: string | null
   /** Its own parts, listed under it. */
   subchapters?: readonly Chapter[]
 }
@@ -188,6 +190,8 @@ interface FilterChaptersOptions {
   filters: readonly Chapter[]
   /** The filter picked, which the sidebar marks. */
   picked: string
+  /** Optional default filter ID that middle-clicking the active filter chapter resets to. */
+  defaultFilterId?: string
   /** Picks a filter the sidebar asked for. */
   onPick: (id: string) => void
   /** The view's scrolling area, which goes back to its top when the open view is clicked again. */
@@ -213,10 +217,21 @@ const NO_GROUPS: readonly Chapter[] = []
  * chapters, marking the one at the top as the view scrolls (`markShown`, for `Page`'s `onScroll`). The open view
  * clicked again takes it back to its top, as other views do.
  */
+/** Computes the middle-click reset target for a sidebar filter chapter. */
+export function filterChapterResetTarget(
+  filterId: string,
+  pickedId: string,
+  defaultFilterId?: string,
+): string | null | undefined {
+  if (defaultFilterId === undefined || filterId !== pickedId) return undefined
+  return filterId !== defaultFilterId ? defaultFilterId : null
+}
+
 export function useFilterChapters({
   view,
   filters,
   picked,
+  defaultFilterId,
   onPick,
   scrollRef,
   groups = NO_GROUPS,
@@ -225,9 +240,9 @@ export function useFilterChapters({
   topOffset = 0,
 }: FilterChaptersOptions) {
   const { publish, withdraw, target } = useContext(ChaptersContext)
-  const latest = useRef({ filters, groups, picked, onPick, reveal, place, topOffset })
+  const latest = useRef({ filters, groups, picked, defaultFilterId, onPick, reveal, place, topOffset })
   useLayoutEffect(() => {
-    latest.current = { filters, groups, picked, onPick, reveal, place, topOffset }
+    latest.current = { filters, groups, picked, defaultFilterId, onPick, reveal, place, topOffset }
   })
   // The group at the top of the view, null when the list isn't grouped.
   const shown = useRef<string | null>(null)
@@ -240,9 +255,11 @@ export function useFilterChapters({
     const current = latest.current
     publish({
       view,
-      chapters: current.filters.map((filter) =>
-        filter.id === current.picked && current.groups.length > 0 ? { ...filter, subchapters: current.groups } : filter,
-      ),
+      chapters: current.filters.map((filter) => {
+        const resetTo = filterChapterResetTarget(filter.id, current.picked, current.defaultFilterId)
+        const base = resetTo !== undefined ? { ...filter, resetTo } : filter
+        return filter.id === current.picked && current.groups.length > 0 ? { ...base, subchapters: current.groups } : base
+      }),
       shown: shown.current ?? current.picked,
     })
   }, [publish, view])

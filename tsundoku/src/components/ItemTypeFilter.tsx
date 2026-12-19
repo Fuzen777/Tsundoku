@@ -30,6 +30,7 @@ export function ItemTypeFilter({ counts, value, onChange, disabled = false }: It
       value={value}
       onChange={onChange}
       disabled={disabled}
+      middleClickClear={{ active: value !== "all", onClear: () => onChange("all") }}
     />
   )
 }

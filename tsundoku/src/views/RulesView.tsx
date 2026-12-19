@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { ArrowDown, ArrowUp, Copy, FolderTree, GripVertical, Pencil, Plus, Search } from "lucide-react"
 import { confirmWithUser, queryKeys, saveFolderRules, saveSkipRules } from "../api"
 import { useChapters, type Chapter } from "../chapters"
+import { middleClickClearProps } from "../middleClickClear"
 import type { FileType } from "../bindings/FileType"
 import type { FolderRule } from "../bindings/FolderRule"
 import type { Preset } from "../bindings/Preset"
@@ -832,6 +833,7 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
                   placeholder={text.searchPlaceholder}
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
+                  {...middleClickClearProps(() => setSearch(""), { active: search.length > 0 })}
                   className="w-full pl-8"
                 />
               </div>
@@ -839,6 +841,7 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
                 label={text.filters.label}
                 value={filter}
                 onChange={setFilter}
+                middleClickClear={{ active: filter !== "all", onClear: () => setFilter("all") }}
                 options={RULE_FILTERS.map((option) => ({
                   value: option,
                   label: text.filters.count(text.filters[option], filterCounts[option]),

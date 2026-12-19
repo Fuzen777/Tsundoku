@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { middleClickClearProps } from "../middleClickClear"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import {
   BarChart3,
@@ -250,9 +251,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
   // The dates are worked out when they're picked, so the query doesn't change while the view is open.
   const changeDates = (range: DateRange, from = dates.from, to = dates.to) =>
     setDates({ range, from, to, bounds: dateBounds(range, new Date(), from, to) })
-  const clearFilters = () => {
-    setOrigin(null)
-    setSearch("")
+  const clearSecondaryFilters = () => {
     setSite(null)
     setPreset(null)
     setKind(null)
@@ -261,6 +260,11 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
     setFiles(null)
     setFolder(null)
     setDatePopoverOpen(false)
+  }
+  const clearFilters = () => {
+    setOrigin(null)
+    setSearch("")
+    clearSecondaryFilters()
   }
   const activeChips = buildActiveFilterChips(
     { site, preset, kind, watchedSource, dates, files, folder },
@@ -708,6 +712,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
               label={text.origins.label}
               value={origin ?? "all"}
               onChange={(next) => setOrigin(next === "all" ? null : next)}
+              middleClickClear={{ active: origin !== null, onClear: () => setOrigin(null) }}
               options={[
                 { value: "all", label: text.origins.all },
                 { value: "tsundoku", label: text.origins.tsundoku },
@@ -726,6 +731,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                 placeholder={text.searchPlaceholder}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
+                {...middleClickClearProps(() => setSearch(""), { active: search.length > 0 })}
                 className="w-full pl-8"
               />
             </div>
@@ -734,6 +740,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
               variant="secondary"
               aria-expanded={filtersOpen}
               onClick={() => setFiltersOpen((open) => !open)}
+              {...middleClickClearProps(clearSecondaryFilters, { active: secondaryFilterCount > 0 })}
               className={filtersOpen || secondaryFilterCount > 0 ? "border-accent/50" : undefined}
             >
               <SlidersHorizontal
@@ -762,6 +769,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                 aria-label={text.allSites}
                 value={site ?? ""}
                 onChange={(event) => setSite(event.target.value || null)}
+                {...middleClickClearProps(() => setSite(null), { active: site !== null })}
               >
                 <option value="">{text.allSites}</option>
                 {filters?.sites.map((option) => (
@@ -774,6 +782,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                 aria-label={text.allPresets}
                 value={preset ?? ""}
                 onChange={(event) => setPreset(event.target.value || null)}
+                {...middleClickClearProps(() => setPreset(null), { active: preset !== null })}
               >
                 <option value="">{text.allPresets}</option>
                 {filters?.presets.map((name) => (
@@ -786,6 +795,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                 aria-label={text.allKinds}
                 value={kind ?? ""}
                 onChange={(event) => setKind((event.target.value || null) as DownloadKind | null)}
+                {...middleClickClearProps(() => setKind(null), { active: kind !== null })}
               >
                 <option value="">{text.allKinds}</option>
                 {DOWNLOAD_KINDS.map((option) => (
@@ -800,6 +810,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                   className="max-w-56"
                   value={watchedSource ?? ""}
                   onChange={(event) => setWatchedSource(event.target.value ? Number(event.target.value) : null)}
+                  {...middleClickClearProps(() => setWatchedSource(null), { active: watchedSource !== null })}
                 >
                   <option value="">{text.allSources}</option>
                   {watchedSources.map((source) => (
@@ -816,6 +827,13 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                 aria-label={text.datePicker.label}
                 data-tooltip={text.datePicker.label}
                 onClick={() => setDatePopoverOpen((open) => !open)}
+                {...middleClickClearProps(
+                  () => {
+                    changeDates("any", "", "")
+                    setDatePopoverOpen(false)
+                  },
+                  { active: dates.range !== "any" },
+                )}
                 className={classes(
                   "inline-flex h-8 items-center gap-1.5 rounded-md border bg-input px-2.5 text-sm font-medium text-fg transition-colors hover:bg-input-hover focus-visible:outline-2 focus-visible:outline-accent",
                   dates.range !== "any" || datePopoverOpen ? "border-accent/50" : "border-line",
@@ -841,6 +859,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                 label={text.fileStates.label}
                 value={files ?? "all"}
                 onChange={(next) => setFiles(next === "all" ? null : next)}
+                middleClickClear={{ active: files !== null, onClear: () => setFiles(null) }}
                 options={[
                   { value: "all", label: text.fileStates.any },
                   { value: "present", label: text.fileStates.present },
@@ -855,6 +874,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
               {activeChips.map((chip) => (
                 <span
                   key={chip.id}
+                  {...middleClickClearProps(() => removeChip(chip.id))}
                   className="inline-flex h-7 max-w-72 items-center gap-1.5 rounded-md border border-accent/40 bg-input px-2.5 text-xs font-medium text-fg"
                 >
                   {chip.id === "folder" && <FolderOpen size={13} className="shrink-0 text-accent" />}

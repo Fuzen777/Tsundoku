@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react"
+import { middleClickClearProps } from "../middleClickClear"
 import { useQueryClient } from "@tanstack/react-query"
 import {
   CircleStop,
@@ -240,6 +241,7 @@ export function TorrentsView() {
     view: "torrents",
     filters: TORRENT_FILTERS.map((id) => ({ id, title: strings.torrents.filters[id], count: counts[id] })),
     picked: filter,
+    defaultFilterId: "all",
     onPick: (id) => {
       if (isTorrentFilter(id)) setFilter(id)
     },
@@ -535,6 +537,7 @@ export function TorrentsView() {
                   placeholder={strings.torrents.searchPlaceholder}
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
+                  {...middleClickClearProps(() => setSearch(""), { active: search.length > 0 })}
                   className="w-full pl-8"
                 />
               </div>

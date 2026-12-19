@@ -119,6 +119,7 @@ export function PickerToolbar({
             pressed={hideDownloaded.pressed}
             disabled={hideDownloaded.disabled}
             onChange={hideDownloaded.onChange}
+            middleClickClear={{ active: hideDownloaded.pressed, onClear: () => hideDownloaded.onChange(false) }}
           />
         )}
         {tabs}

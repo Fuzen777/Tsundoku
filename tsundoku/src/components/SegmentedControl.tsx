@@ -1,4 +1,5 @@
 import type { LucideIcon } from "lucide-react"
+import { middleClickClearProps, type MiddleClickClearOption } from "../middleClickClear"
 import { Tooltip } from "./Tooltip"
 
 interface SegmentedOption<Value extends string> {
@@ -21,6 +22,7 @@ interface SegmentedControlProps<Value extends string> {
   value: Value
   onChange: (value: Value) => void
   disabled?: boolean
+  middleClickClear?: MiddleClickClearOption
 }
 
 /** A choice between a few options shown side by side, such as an update channel, as words or icons. */
@@ -30,9 +32,19 @@ export function SegmentedControl<Value extends string>({
   value,
   onChange,
   disabled = false,
+  middleClickClear,
 }: SegmentedControlProps<Value>) {
+  const middleClickProps =
+    middleClickClear && !disabled
+      ? middleClickClearProps(middleClickClear.onClear, { active: middleClickClear.active })
+      : undefined
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex w-fit rounded-md border border-line bg-input p-0.5">
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="inline-flex w-fit rounded-md border border-line bg-input p-0.5"
+      {...middleClickProps}
+    >
       {options.map((option) => {
         const selected = option.value === value
         const optionDisabled = disabled || Boolean(option.disabled)
@@ -78,10 +90,22 @@ interface ToggleButtonProps {
   pressed: boolean
   onChange: (pressed: boolean) => void
   disabled?: boolean
+  middleClickClear?: MiddleClickClearOption
 }
 
 /** One choice that is on or off, such as grouping by status, drawn like a segmented control's option in its frame. */
-export function ToggleButton({ label, hint, pressed, onChange, disabled = false }: ToggleButtonProps) {
+export function ToggleButton({
+  label,
+  hint,
+  pressed,
+  onChange,
+  disabled = false,
+  middleClickClear,
+}: ToggleButtonProps) {
+  const middleClickProps =
+    middleClickClear && !disabled
+      ? middleClickClearProps(middleClickClear.onClear, { active: middleClickClear.active })
+      : undefined
   return (
     <div className="inline-flex w-fit rounded-md border border-line bg-input p-0.5">
       <button
@@ -90,6 +114,7 @@ export function ToggleButton({ label, hint, pressed, onChange, disabled = false 
         data-tooltip={hint}
         disabled={disabled}
         onClick={() => onChange(!pressed)}
+        {...middleClickProps}
         className={`h-6 rounded px-3 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 ${
           pressed ? "bg-accent-fill text-on-accent" : "text-fg-secondary hover:text-fg"
         }`}

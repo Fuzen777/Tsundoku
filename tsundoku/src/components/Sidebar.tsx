@@ -1,4 +1,5 @@
 import { chapterHolding, type Chapter, type ShownChapters } from "../chapters"
+import { middleClickClearProps } from "../middleClickClear"
 import { strings } from "../strings"
 import { classes } from "./styles"
 
@@ -91,6 +92,15 @@ interface ChapterButtonProps {
 /** One of a view's chapters: a long title cut short, then how many it holds. A plain button rather than a `<Button>`,
  * since it's a full-width row (DESIGN.md → Buttons). */
 function ChapterButton({ chapter, shown, holdsShown, nested = false, onSelect }: ChapterButtonProps) {
+  const middleClickProps =
+    chapter.resetTo !== undefined
+      ? middleClickClearProps(
+          () => {
+            if (chapter.resetTo) onSelect(chapter.resetTo)
+          },
+          { active: chapter.resetTo !== null },
+        )
+      : undefined
   return (
     <button
       type="button"
@@ -98,6 +108,7 @@ function ChapterButton({ chapter, shown, holdsShown, nested = false, onSelect }:
       aria-current={shown ? "location" : undefined}
       data-tooltip={chapter.hint ?? chapter.title}
       onClick={() => onSelect(chapter.id)}
+      {...middleClickProps}
       className={classes(
         "flex h-7 w-full items-center gap-2 rounded-md pr-3 text-left text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-accent",
         nested ? "pl-7" : "pl-3",

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.212 · 2026-12-19
+
+### Added
+
+- **Middle-Click to Clear or Reset Filter Controls (TSUN-126)**: added a shared `middleClickClearProps` helper (suppressing Windows WebView2's 4-way autoscroll wheel) across **History** (active filter chips, **Site**/**Preset**/**Kind**/**Source** selects, **Date Range** trigger, **File State** & **Origin** segmented controls, **Filters [N]** button clearing active secondary filters without toggling the panel, and search input), **Torrents** (active sidebar filter chapter resetting to **All**, and search input), **Pickers & Feeds** (**Item Type** filters and **Hide Already Downloaded** toggle), **Shared Files** filter input, **Rules** filter tabs & search input, and **Settings** search & **Supported Sites** filter inputs while preserving existing middle-click item previews.
+
 ## 0.2.211 · 2026-12-19
 
 ### Fixed
