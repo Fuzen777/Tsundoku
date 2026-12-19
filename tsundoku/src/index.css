@@ -295,6 +295,26 @@ optgroup {
   opacity: 0.65;
 }
 
+/* Pending drag-and-drop visual states (`pendingDrag.ts`). */
+:root[data-pending-dragging="true"],
+:root[data-pending-dragging="true"] * {
+  cursor: grabbing !important;
+}
+[data-pending-dragging-item="true"] {
+  opacity: 0.45;
+}
+:root[data-pending-dragging="true"] [data-pending-drop-valid="true"]:not([data-pending-drop-over="true"]) {
+  outline: 1px dashed color-mix(in oklab, var(--color-accent) 45%, transparent);
+  outline-offset: -1px;
+  border-radius: 6px;
+}
+[data-pending-drop-over="true"] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  background-color: color-mix(in oklab, var(--color-accent) 14%, transparent);
+  border-radius: 6px;
+}
+
 /* Custom stacking notification overlay window (`ToastOverlay.tsx`). */
 :root[data-window="toasts"],
 :root[data-window="toasts"] body,

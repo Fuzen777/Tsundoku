@@ -42,6 +42,8 @@ export interface GroupPlace {
   rank: number
   /** The label is a folder's path, shown with a folder icon. */
   folder?: boolean
+  /** Raw folder path preserved for folder groups (such as Picked Folder) without formatted labels. */
+  folderPath?: string
   /** What the sidebar calls it, when the label is long: a folder's own name, a rule's name. */
   chapter?: string
 }
@@ -254,7 +256,14 @@ export function firstItems<Item>(groups: readonly ItemGroup<Item>[], count: numb
 
 /** The group of a folder. Windows doesn't tell letter case apart in paths, so neither do the groups. */
 export function folderGroup(folder: string): GroupPlace {
-  return { key: `folder:${folder.toLowerCase()}`, label: folder, rank: 0, folder: true, chapter: folderName(folder) }
+  return {
+    key: `folder:${folder.toLowerCase()}`,
+    label: folder,
+    rank: 0,
+    folder: true,
+    folderPath: folder,
+    chapter: folderName(folder),
+  }
 }
 
 /** A folder's own name, the last of its path: `Videos` for `D:\Downloads\Videos`, `D:` for `D:\`. */
@@ -397,6 +406,7 @@ export function chosenFolderGroup(folder: string): GroupPlace {
     key: `chosen:${folder.toLowerCase()}`,
     label: strings.lists.chosenFolderGroup(folder),
     rank: AFTER_RULES + 2,
+    folderPath: folder,
     chapter: strings.lists.chosenFolderGroup(folderName(folder)),
   }
 }

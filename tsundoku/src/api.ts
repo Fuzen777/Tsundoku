@@ -1312,14 +1312,20 @@ export async function setPendingSharedFiles(id: number, picked: number[]): Promi
 /** Picks one link's preset, or null for the one picked for them all. */
 /** Picks one pending link's folder, or `null` for the one the rules give. */
 export async function setPendingFolder(id: number, folder: string | null): Promise<void> {
-  if (!isTauri()) return outsideTauri()
+  if (!isTauri()) {
+    standIns.setPendingFolder(id, folder)
+    return
+  }
   await invoke("set_pending_folder", { id, folder })
 }
 
 /** Picks the rule that decides first what it sets for one link (its folder, preset and file name), or null for the
  * matching rules. */
 export async function setPendingRule(id: number, ruleId: string | null): Promise<void> {
-  if (!isTauri()) return outsideTauri()
+  if (!isTauri()) {
+    standIns.setPendingRule(id, ruleId)
+    return
+  }
   await invoke("set_pending_rule", { id, ruleId })
 }
 
@@ -1354,13 +1360,19 @@ export async function cancelPendingPrefetch(ids: number[]): Promise<void> {
 
 /** Picks one folder for every eligible pending link in `ids`, or `null` for the one the rules give. */
 export async function setPendingFolders(ids: number[], folder: string | null): Promise<void> {
-  if (!isTauri()) return outsideTauri()
+  if (!isTauri()) {
+    standIns.setPendingFolders(ids, folder)
+    return
+  }
   await invoke("set_pending_folders", { ids, folder })
 }
 
 /** Picks one rule for every eligible pending link in `ids`, or `null` for the matching rules. */
 export async function setPendingRules(ids: number[], ruleId: string | null): Promise<void> {
-  if (!isTauri()) return outsideTauri()
+  if (!isTauri()) {
+    standIns.setPendingRules(ids, ruleId)
+    return
+  }
   await invoke("set_pending_rules", { ids, ruleId })
 }
 

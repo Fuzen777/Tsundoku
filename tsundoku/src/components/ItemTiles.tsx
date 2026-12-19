@@ -97,6 +97,8 @@ export function ItemTiles<Item>({
 interface ItemTileProps {
   /** Its item's ID, which `useShownRow` finds it by. */
   id: number
+  /** Internal drag-and-drop identifier when this tile supports dragging (Pending). */
+  dragId?: string
   place: TilePlace
   title: string
   thumbnailUrl: string | null
@@ -148,6 +150,7 @@ interface ItemTileProps {
  */
 export function ItemTile({
   id,
+  dragId,
   place,
   title,
   thumbnailUrl,
@@ -184,6 +187,7 @@ export function ItemTile({
   return (
     <div
       data-select-key={selection ? String(id) : undefined}
+      data-pending-drag-id={dragId}
       className={classes("relative rounded-md", inGallery && "h-full", LIFTS_ON_HOVER)}
     >
       <div

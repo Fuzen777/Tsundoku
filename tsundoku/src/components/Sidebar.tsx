@@ -94,6 +94,7 @@ function ChapterButton({ chapter, shown, holdsShown, nested = false, onSelect }:
   return (
     <button
       type="button"
+      data-pending-drop-id={chapter.dropId}
       aria-current={shown ? "location" : undefined}
       data-tooltip={chapter.hint ?? chapter.title}
       onClick={() => onSelect(chapter.id)}

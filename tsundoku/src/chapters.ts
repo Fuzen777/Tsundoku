@@ -16,6 +16,8 @@ export interface Chapter {
   /** Its element's `data-chapter`. */
   id: string
   title: string
+  /** Optional internal drag-and-drop target identifier when the sidebar chapter accepts Pending drops. */
+  dropId?: string
   /** Its hover text, when the title is cut short or leaves something out (a folder's whole path). */
   hint?: string
   /** How many things it holds, after its title. */

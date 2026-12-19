@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.201 · 2026-12-19
+
+### Added
+
+- **Pending Drag-and-Drop onto Rule, Folder, Package, and Sidebar Headers (TSUN-101)**: added pointer-based internal drag-and-drop across Pending **List**, **Masonry**, and **Gallery** layouts without interfering with marquee box selection on padding, interactive controls, or external WebView2 link/file drops; drag any eligible single card/tile—or all eligible multi-selected links together with an `"N links"` badge pill—onto **Rule** group headings (assigning that rule and clearing custom folder/package overrides, or **Download Folder** to clear explicit rule/folder/package overrides), **Folder** / **Picked Folder** group headings, **Package** group headings and collapsible package cards, or matching **Sidebar** chapters, with dashed valid-target outlines, solid accent hover highlights, live cursor pill action labels, edge auto-scrolling in both the list and sidebar, and `Escape`/blur cancellation.
+
 ## 0.2.200 · 2026-12-19
 
 ### Improved

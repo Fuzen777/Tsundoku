@@ -19,6 +19,7 @@ interface VirtualGroupedListBodyProps<Item> {
   folds: FoldedGroups
   selection?: GroupSelection<Item>
   headingExtra?: (group: ItemGroup<Item>) => ReactNode
+  dropTargetId?: (group: ItemGroup<Item>, path: string) => string | undefined
   groupActions?: (group: ItemGroup<Item>, path: string) => readonly HeadingAction[]
   renderBundleHeader?: (bundle: {
     items: readonly Item[]
@@ -39,6 +40,7 @@ export function VirtualGroupedListBody<Item>({
   folds,
   selection,
   headingExtra,
+  dropTargetId,
   groupActions,
   renderBundleHeader,
   renderItem,
@@ -55,6 +57,7 @@ export function VirtualGroupedListBody<Item>({
       onFold={() => folds.toggle(entry.path)}
       nested={entry.nested}
       surface={surface}
+      dropId={dropTargetId?.(entry.group, entry.path)}
       className={extraClassName}
       before={selection && <GroupCheckbox items={entry.group.items} selection={selection} label={entry.group.label} />}
       after={headingExtra?.(entry.group)}

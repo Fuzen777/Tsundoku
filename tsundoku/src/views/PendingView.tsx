@@ -96,6 +96,7 @@ import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
 import { FailureFixes } from "../components/FailureFixes"
 import { PackageDialog } from "../components/PackageDialog"
+import { PendingDragOverlay } from "../components/PendingDragOverlay"
 import { PendingPackageGroup, PendingPackageHeader } from "../components/PackageGroup"
 import { PendingBatchPanel } from "../components/PendingBatchPanel"
 import { ImagesBadge } from "../components/ImagesBadge"
@@ -128,7 +129,14 @@ import { useHeldTicks } from "../heldTicks"
 import { describeSiteWait, useTimeLeft } from "../holds"
 import { useAppActions } from "../navigation"
 import { isPackageBundleKey, packageMap, pendingBundleKey, sharedBaseFolder } from "../packages"
-import { pendingBatchMenuItems, pendingDestinationMenuItems } from "../pendingBatch"
+import { acceptsBatchRuleOrFolder, pendingBatchMenuItems, pendingDestinationMenuItems } from "../pendingBatch"
+import {
+  annotateDropChapters,
+  collectPendingDropTargets,
+  isPendingDragElement,
+  packageDropTargetId,
+  usePendingDrag,
+} from "../pendingDrag"
 import { pendingRenameTarget } from "../rename"
 import {
   checkingCounts,
@@ -275,12 +283,20 @@ export function PendingView() {
   const headed = grouped || toPick.length > 0
   // Each heading's whole group, for batch heading actions.
   const wholeGroups = itemsByPath([...attentionGroups, ...groups])
+  const dropTargetsByPath = collectPendingDropTargets([...attentionGroups, ...groups], rules, packagesById)
+  const allDropTargets = new Map(dropTargetsByPath)
+  for (const pkg of packagesById.values()) {
+    allDropTargets.set(packageDropTargetId(pkg.id), { kind: "package", packageId: pkg.id, label: pkg.name })
+  }
 
   // Going to a group unfolds any status section holding it.
   const folds = useFoldedGroups("pending")
   const { scrollRef, markShown } = useChapters({
     view: "pending",
-    chapters: [...chaptersOf(attentionGroups), ...(headed ? chaptersOf(groups) : [])],
+    chapters: annotateDropChapters(
+      [...chaptersOf(attentionGroups), ...(headed ? chaptersOf(groups) : [])],
+      dropTargetsByPath,
+    ),
     reveal: (id) => {
       const holder = groupPath("", id.split("/")[1])
       if (holder !== id && folds.collapsed.has(holder)) folds.toggle(holder)
@@ -325,6 +341,7 @@ export function PendingView() {
     scrollRef,
     orderedKeys,
     isSelected: (key) => selection.has(Number(key)),
+    ignorePointerDown: isPendingDragElement,
     onCommit: (keys, on) => {
       setSelection((current) => {
         const next = new Set(current)
@@ -334,6 +351,25 @@ export function PendingView() {
           else next.delete(id)
         }
         return next
+      })
+    },
+  })
+
+  const { bindDragContainer, dragOverlayRef, activeDrag } = usePendingDrag({
+    enabled: links.length > 0 && !busy,
+    scrollRef,
+    links,
+    selection,
+    dropTargets: allDropTargets,
+    destinationOf,
+    rules,
+    onDrop: (_target, _dragged, plan) => {
+      void run(async () => {
+        if (plan.clearFolderIds.length > 0) await setPendingFolders(plan.clearFolderIds, null)
+        if (plan.clearPackageIds.length > 0) await setPendingPackages(plan.clearPackageIds, null)
+        if (plan.setRule) await setPendingRules(plan.setRule.ids, plan.setRule.ruleId)
+        if (plan.setFolder) await setPendingFolders(plan.setFolder.ids, plan.setFolder.folder)
+        if (plan.setPackage) await setPendingPackages(plan.setPackage.ids, plan.setPackage.packageId)
       })
     },
   })
@@ -527,9 +563,10 @@ export function PendingView() {
   const setListRef = useCallback(
     (node: HTMLDivElement | null) => {
       bindContainer(node)
+      bindDragContainer(node)
       bindList(node)
     },
-    [bindContainer, bindList],
+    [bindContainer, bindDragContainer, bindList],
   )
 
   const pendingRow = (link: PendingLink, shownFor?: { shown: ShownRow<PendingOpening>; hide: () => void }) => (
@@ -602,6 +639,7 @@ export function PendingView() {
           onRemoveItems={(ids) => void run(() => removeLinks(ids))}
           onEdit={(target) => setEditingPackage(target)}
           onDissolve={(target) => void handleDissolvePackage(target)}
+          dropId={packageDropTargetId(pkg.id)}
           rows={rows}
         />
       )
@@ -705,6 +743,7 @@ export function PendingView() {
                 rows={virtualRows}
                 folds={folds}
                 selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
+                dropTargetId={(_group, path) => (dropTargetsByPath.has(path) ? path : undefined)}
                 groupActions={groupActions}
                 renderBundleHeader={({ items: bundleItems, folded, onFold }) => {
                   const pkgId = bundleItems[0]?.packageId
@@ -726,6 +765,7 @@ export function PendingView() {
                       onRemoveItems={(ids) => void run(() => removeLinks(ids))}
                       onEdit={(target) => setEditingPackage(target)}
                       onDissolve={(target) => void handleDissolvePackage(target)}
+                      dropId={packageDropTargetId(pkg.id)}
                     />
                   )
                 }}
@@ -744,6 +784,7 @@ export function PendingView() {
                       grouped={section.grouped}
                       keyOf={(link) => link.id}
                       selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
+                      dropTargetId={(_group, path) => (dropTargetsByPath.has(path) ? path : undefined)}
                       groupActions={groupActions}
                       bundles={pendingBundle}
                       renderItem={(link) => pendingRow(link)}
@@ -755,6 +796,7 @@ export function PendingView() {
             )}
           </div>
           <MarqueeOverlay boxRef={bindOverlay} />
+          <PendingDragOverlay overlayRef={dragOverlayRef} active={activeDrag} />
         </div>
       )}
       <DetailsDock>
@@ -982,6 +1024,7 @@ function PendingRow({
   return (
     <Card
       data-select-key={onHide ? undefined : String(link.id)}
+      data-pending-drag-id={onHide || !acceptsBatchRuleOrFolder(link) ? undefined : String(link.id)}
       tabIndex={openGallery ? 0 : undefined}
       className={classes(
         "flex items-start gap-3 p-3",
@@ -1107,27 +1150,33 @@ function PendingRow({
         )}
         {preview?.inQueue && <StatusMessage tone="neutral" message={strings.pending.inQueue} />}
         {link.removedBefore && <StatusMessage tone="neutral" message={strings.pending.removedBeforeLabel} />}
-        {video && picksFiles && showsFiles && (sharedFiles.length > 0 ? (
-          <SavedSharedFiles
-            video={video}
-            downloadedBefore={!!preview?.lastDownload}
-            save={(picked) => setPendingSharedFiles(link.id, [...picked])}
-            onError={(error) => setActionError(describeDownloadError(error))}
-          />
-        ) : (
-          <PendingPostFiles
-            video={video}
-            downloadedBefore={!!preview?.lastDownload}
-            save={(picked) => setPendingPostFiles(link.id, [...picked])}
-            onError={(error) => setActionError(describeDownloadError(error))}
-          />
-        ))}
+        {video && picksFiles && showsFiles && (
+          <div data-pending-drag-ignore>
+            {sharedFiles.length > 0 ? (
+              <SavedSharedFiles
+                video={video}
+                downloadedBefore={!!preview?.lastDownload}
+                save={(picked) => setPendingSharedFiles(link.id, [...picked])}
+                onError={(error) => setActionError(describeDownloadError(error))}
+              />
+            ) : (
+              <PendingPostFiles
+                video={video}
+                downloadedBefore={!!preview?.lastDownload}
+                save={(picked) => setPendingPostFiles(link.id, [...picked])}
+                onError={(error) => setActionError(describeDownloadError(error))}
+              />
+            )}
+          </div>
+        )}
         {link.state === "needsPassword" && (
-          <PendingPassword
-            link={link}
-            autoFocus={opens === "password"}
-            onUnlock={(password) => act(() => unlockPendingLink(link.id, password))}
-          />
+          <div data-pending-drag-ignore>
+            <PendingPassword
+              link={link}
+              autoFocus={opens === "password"}
+              onUnlock={(password) => act(() => unlockPendingLink(link.id, password))}
+            />
+          </div>
         )}
         {link.state === "needsPicking" && (
           <div className="flex flex-col gap-0.5">
@@ -1612,6 +1661,7 @@ function PendingTile({
   return (
     <ItemTile
       id={link.id}
+      dragId={acceptsBatchRuleOrFolder(link) ? String(link.id) : undefined}
       place={place}
       title={title}
       thumbnailUrl={thumbnail?.url ?? null}

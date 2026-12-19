@@ -60,8 +60,10 @@ describe("marqueeSelection pure helpers", () => {
 
   it("treats real interactive controls as drag exclusions while allowing labels", () => {
     const buttonEl = { closest: (sel: string) => (sel.includes("button") ? {} : null) }
+    const ignoredEl = { closest: (sel: string) => (sel.includes("[data-marquee-ignore]") ? {} : null) }
     const labelEl = { closest: () => null }
     expect(isInteractiveTarget(buttonEl as unknown as EventTarget)).toBe(true)
+    expect(isInteractiveTarget(ignoredEl as unknown as EventTarget)).toBe(true)
     expect(isInteractiveTarget(labelEl as unknown as EventTarget)).toBe(false)
     expect(isInteractiveTarget(null)).toBe(false)
   })

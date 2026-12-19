@@ -141,6 +141,7 @@ export interface UseMarqueeSelectionOptions {
   orderedKeys: readonly string[]
   isSelected: (key: string) => boolean
   isDisabled?: (key: string) => boolean
+  ignorePointerDown?: (target: EventTarget | null) => boolean
   onCommit: (keys: string[], selected: boolean) => void
 }
 
@@ -388,6 +389,7 @@ export function useMarqueeSelection(options: UseMarqueeSelectionOptions): Marque
       shiftHeldRef.current = event.shiftKey
       if (event.button !== 0 || event.pointerType === "touch") return
       if (isInteractiveTarget(event.target)) return
+      if (optionsRef.current.ignorePointerDown?.(event.target)) return
 
       dragging = true
       active = false

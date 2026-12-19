@@ -2786,6 +2786,41 @@ export const standIns = {
     })
     if (changed) notifyStandInPending()
   },
+  setPendingRule(id: number, ruleId: string | null): void {
+    standIns.setPendingRules([id], ruleId)
+  },
+  setPendingRules(ids: number[], ruleId: string | null): void {
+    const idSet = new Set(ids)
+    const normalized = ruleId?.trim() || null
+    let changed = false
+    standIns.pendingLinks = standIns.pendingLinks.map((item) => {
+      if (!idSet.has(item.id) || item.state === "needsPicking" || item.preview?.inQueue) return item
+      changed = true
+      return { ...item, ruleId: normalized }
+    })
+    if (changed) notifyStandInPending()
+  },
+  setPendingFolder(id: number, folder: string | null): void {
+    standIns.setPendingFolders([id], folder)
+  },
+  setPendingFolders(ids: number[], folder: string | null): void {
+    const idSet = new Set(ids)
+    const normalized = folder?.trim() || null
+    let changed = false
+    standIns.pendingLinks = standIns.pendingLinks.map((item) => {
+      if (!idSet.has(item.id) || item.state === "needsPicking" || item.preview?.inQueue) return item
+      changed = true
+      return {
+        ...item,
+        folder: normalized,
+        packageId: normalized !== null ? null : item.packageId,
+      }
+    })
+    if (changed) {
+      notifyStandInPending()
+      notifyStandInPackages()
+    }
+  },
   setWatchedCookieSource(id: number, cookieSource: CookieSource | null): void {
     const normalized = normalizeCookieSource(cookieSource)
     const current = watchedStandIns()

@@ -1385,6 +1385,13 @@ export const strings = {
       removeMatching: (count: number) => `Remove All ${count} Matching Links from Pending`,
       save: "Add to Skip Rule",
     },
+    drag: {
+      links: (count: number) => `${count.toLocaleString()} ${count === 1 ? "link" : "links"}`,
+      assignRule: (rule: string) => `Assign Rule: ${rule}`,
+      clearRule: "Use Matching Rules",
+      assignFolder: (folder: string) => `Move to Folder: ${folder}`,
+      assignPackage: (name: string) => `Add to Package: ${name}`,
+    },
   },
   /** The preview card's list of a channel's, playlist's or account's items. */
   picker: {

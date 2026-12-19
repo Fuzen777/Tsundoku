@@ -202,6 +202,7 @@ interface PendingPackageGroupProps {
   onRemoveItems: (ids: number[]) => void
   onEdit: (pkg: Package) => void
   onDissolve: (pkg: Package) => void
+  dropId?: string
   rows: ReactNode
 }
 
@@ -221,6 +222,7 @@ export function PendingPackageHeader({
   onRemoveItems,
   onEdit,
   onDissolve,
+  dropId,
 }: PendingPackageHeaderProps) {
   const [error, setError] = useState<ErrorDescription | null>(null)
   const copy = useCopy()
@@ -288,7 +290,12 @@ export function PendingPackageHeader({
   ]
 
   return (
-    <Card className="flex flex-col gap-2 p-3" aria-label={pkg.name} onContextMenu={menu.onContextMenu}>
+    <Card
+      data-pending-drop-id={dropId}
+      className="flex flex-col gap-2 p-3"
+      aria-label={pkg.name}
+      onContextMenu={menu.onContextMenu}
+    >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-64 flex-1 items-center gap-3">
           {selection && (
@@ -404,6 +411,7 @@ export function PendingPackageGroup({
   onRemoveItems,
   onEdit,
   onDissolve,
+  dropId,
   rows,
 }: PendingPackageGroupProps) {
   return (
@@ -421,6 +429,7 @@ export function PendingPackageGroup({
         onRemoveItems={onRemoveItems}
         onEdit={onEdit}
         onDissolve={onDissolve}
+        dropId={dropId}
       />
       <Collapsible open={!folded} gap={2} className="ml-6 flex flex-col gap-2 border-l-2 border-line pl-2">
         {rows}

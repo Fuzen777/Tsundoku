@@ -120,6 +120,8 @@ interface GroupedListProps<Item> {
   selection?: GroupSelection<Item>
   /** What a heading shows after its count, such as a group's new items (Watched). */
   headingExtra?: (group: ItemGroup<Item>) => ReactNode
+  /** Optional internal drag-and-drop target ID assigned to a group heading. */
+  dropTargetId?: (group: ItemGroup<Item>, path: string) => string | undefined
   /** What can be done to a group's items at once: every action in its heading's right-click menu, the obvious ones
    * also as small icons after it. `path` names the heading as the sidebar's chapters do (`groupPath`), so a view whose
    * list shows only some of its items can act on the whole group. */
@@ -216,6 +218,7 @@ export function GroupedList<Item>({
   renderItems,
   selection,
   headingExtra,
+  dropTargetId,
   groupActions,
   folds,
   bundles,
@@ -299,6 +302,7 @@ export function GroupedList<Item>({
           onFold={() => toggle(key)}
           nested={nested}
           surface={stickyHeaders ? "sticky" : "plain"}
+          dropId={dropTargetId?.(group, key)}
           style={stickyHeaders ? { top: headingTop } : undefined}
           before={selection && <GroupCheckbox items={group.items} selection={selection} label={group.label} />}
           after={headingExtra?.(group)}
@@ -340,6 +344,7 @@ interface GroupHeadingProps {
   /** `"plain"` keeps transparent heading flow; `"sticky"` pins in `GroupedList`; `"bar"` draws an opaque bar for
    * virtualized lists and overlays. */
   surface?: "plain" | "sticky" | "bar"
+  dropId?: string
   style?: CSSProperties
   className?: string
 }
@@ -357,6 +362,7 @@ export function GroupHeading({
   after,
   actions = [],
   surface = "plain",
+  dropId,
   style,
   className,
 }: GroupHeadingProps) {
@@ -376,8 +382,14 @@ export function GroupHeading({
   return (
     <div
       style={style}
+      data-pending-drop-id={dropId}
       data-sticky-heading={surface !== "plain" ? (nested ? "nested" : "top") : undefined}
-      className={classes("flex min-w-0 items-center gap-2", surfaceClass, className)}
+      className={classes(
+        "flex min-w-0 items-center gap-2",
+        surface === "plain" && dropId && "-mx-1.5 rounded-md px-1.5 py-0.5",
+        surfaceClass,
+        className,
+      )}
       onContextMenu={menuItems.length > 0 ? menu.onContextMenu : undefined}
     >
       {before}
