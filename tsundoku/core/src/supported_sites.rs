@@ -13,6 +13,7 @@ use crate::browsers::{self, BrowserProfile, BrowserRoots, CookieUse};
 use crate::hosts::Host;
 use crate::process::{self, ProgramCommand};
 use crate::settings::CookiesBrowser;
+use crate::site_accounts;
 use crate::sites::SIGN_IN_SITES;
 
 /// How long a tool may take to list its sites.
@@ -178,13 +179,18 @@ fn sign_ins(
                 })
                 .collect();
             signed_in.sort_by_key(|(last_used, _)| std::cmp::Reverse(*last_used));
-            let profiles = signed_in
-                .into_iter()
-                .map(|(_, profile)| SignedInProfile {
-                    browser: profile.browser,
-                    profile: profile.name.clone(),
-                })
-                .collect();
+            let mut profiles: Vec<SignedInProfile> =
+                site_accounts::matching_sign_ins_for_domains(site.domains)
+                    .into_iter()
+                    .map(|entry| SignedInProfile {
+                        browser: CookiesBrowser::Tsundoku,
+                        profile: entry.label,
+                    })
+                    .collect();
+            profiles.extend(signed_in.into_iter().map(|(_, profile)| SignedInProfile {
+                browser: profile.browser,
+                profile: profile.name.clone(),
+            }));
             (site.name, profiles)
         })
         .collect()

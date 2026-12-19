@@ -119,6 +119,7 @@ export function PreviewCard({
                 {fixFor(state.error) && (
                   <FailureFixes
                     error={state.error}
+                    link={state.link}
                     onRetry={() => onRetry(state.link, null, state.cookieSource)}
                   />
                 )}

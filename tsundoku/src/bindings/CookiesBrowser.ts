@@ -5,4 +5,4 @@
  * Chrome, Edge and other Chromium browsers encrypt their cookies with a key only they can use (app-bound
  * encryption) and lock them while running, so they often can't be read; Firefox and its forks work.
  */
-export type CookiesBrowser = "automatic" | "firefox" | "zen" | "libreWolf" | "floorp" | "waterfox" | "chrome" | "edge" | "brave" | "opera" | "vivaldi" | "chromium";
+export type CookiesBrowser = "automatic" | "firefox" | "zen" | "libreWolf" | "floorp" | "waterfox" | "chrome" | "edge" | "brave" | "opera" | "vivaldi" | "chromium" | "tsundoku";

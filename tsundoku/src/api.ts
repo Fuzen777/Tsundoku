@@ -107,6 +107,8 @@ import type { SavedTicks } from "./bindings/SavedTicks"
 import type { RuleSuggestions } from "./bindings/RuleSuggestions"
 import type { RuleExamples } from "./bindings/RuleExamples"
 import type { ShownError } from "./bindings/ShownError"
+import type { SiteSignIn } from "./bindings/SiteSignIn"
+import type { SiteSignInSessionState } from "./bindings/SiteSignInSessionState"
 import type { SupportedSites } from "./bindings/SupportedSites"
 import type { TakeBrowserRule } from "./bindings/TakeBrowserRule"
 import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
@@ -141,6 +143,8 @@ import {
   subscribeStandInPackages,
   subscribeStandInPending,
   subscribeStandInQueue,
+  subscribeStandInSiteSignIns,
+  subscribeStandInSiteSignInSession,
   subscribeStandInWatched,
 } from "./standIns"
 
@@ -203,6 +207,8 @@ export const queryKeys = {
   pixivAccount: ["pixiv-account"],
   pixivWarning: ["pixiv-warning"],
   fanboxSignIn: ["fanbox-sign-in"],
+  siteSignIns: ["site-sign-ins"],
+  activeSiteSignIn: ["active-site-sign-in"],
   backgroundOptions: ["background-options"],
   watchedOptions: ["watched-options"],
   appearanceOptions: ["appearance-options"],
@@ -258,6 +264,8 @@ const PIXIV_SIGN_IN_FAILED_EVENT = "pixiv-sign-in-failed"
 const PIXIV_WARNING_CHANGED_EVENT = "pixiv-warning-changed"
 const FANBOX_SIGN_IN_CHANGED_EVENT = "fanbox-sign-in-changed"
 const FANBOX_SIGN_IN_FAILED_EVENT = "fanbox-sign-in-failed"
+const SITE_SIGN_INS_CHANGED_EVENT = "site-sign-ins-changed"
+const SITE_SIGN_IN_SESSION_EVENT = "site-sign-in-session-changed"
 /** Sent by the app when the pointer comes onto the maximize button, presses it or leaves: a window of the app's lies
  * over the button (`title_bar.rs`), so the WebView doesn't see the pointer there. */
 const MAXIMIZE_BUTTON_EVENT = "maximize-button"
@@ -1871,6 +1879,104 @@ export function onFanboxSignInChanged(handler: (signIn: FanboxSignIn | null) => 
 export function onFanboxSignInFailed(handler: (reason: string) => void): Promise<UnlistenFn> {
   if (!isTauri()) return Promise.resolve(() => {})
   return listen<string>(FANBOX_SIGN_IN_FAILED_EVENT, (event) => handler(event.payload))
+}
+
+/** Saved built-in site sign-ins and imported `cookies.txt` sessions. */
+export function getSiteSignIns(): Promise<SiteSignIn[]> {
+  if (!isTauri()) return Promise.resolve(standIns.listSiteSignIns())
+  return invoke<SiteSignIn[]>("site_sign_ins")
+}
+
+/** Active WebView2 site sign-in session (open window or captured cookies awaiting save). */
+export function getActiveSiteSignIn(): Promise<SiteSignInSessionState | null> {
+  if (!isTauri()) return Promise.resolve(standIns.getActiveSiteSignIn())
+  return invoke<SiteSignInSessionState | null>("active_site_sign_in")
+}
+
+/** Opens a WebView2 sign-in window for `url` so the user can log in and capture HttpOnly cookies. */
+export function startSiteSignIn(params: {
+  url: string
+  site?: string | null
+  label?: string | null
+  existingId?: string | null
+}): Promise<SiteSignInSessionState> {
+  if (!isTauri()) return Promise.resolve().then(() => standIns.startSiteSignIn(params))
+  return invoke<SiteSignInSessionState>("start_site_sign_in", {
+    url: params.url,
+    site: params.site ?? null,
+    label: params.label ?? null,
+    existingId: params.existingId ?? null,
+  })
+}
+
+/** Navigates the active WebView2 sign-in window to a different URL and focuses it. */
+export function navigateSiteSignIn(url: string): Promise<SiteSignInSessionState> {
+  if (!isTauri()) return Promise.resolve().then(() => standIns.navigateSiteSignIn(url))
+  return invoke<SiteSignInSessionState>("navigate_site_sign_in", { url })
+}
+
+/** Brings the open WebView2 site sign-in window to the foreground. */
+export function focusSiteSignIn(): Promise<void> {
+  if (!isTauri()) return Promise.resolve()
+  return invoke<void>("focus_site_sign_in")
+}
+
+/** Captures all cookies from the active sign-in session, encrypts and saves them, and closes the window. */
+export function finishSiteSignIn(label?: string | null): Promise<SiteSignIn> {
+  if (!isTauri()) return Promise.resolve().then(() => standIns.finishSiteSignIn(label ?? null))
+  return invoke<SiteSignIn>("finish_site_sign_in", { label: label ?? null })
+}
+
+/** Cancels and discards the active WebView2 site sign-in session without saving. */
+export function cancelSiteSignIn(): Promise<void> {
+  if (!isTauri()) return Promise.resolve().then(() => standIns.cancelSiteSignIn())
+  return invoke<void>("cancel_site_sign_in")
+}
+
+/** Opens Windows' file picker for a Netscape `cookies.txt` file, returning null when cancelled. */
+export function chooseCookiesFile(title: string, filterName: string): Promise<string | null> {
+  if (!isTauri()) return Promise.resolve("C:\\Users\\You\\Downloads\\exhentai-cookies.txt")
+  return open({ title, multiple: false, directory: false, filters: [{ name: filterName, extensions: ["txt"] }] })
+}
+
+/** Imports a Netscape `cookies.txt` file into Tsundoku's encrypted multi-site store. */
+export function importSiteCookies(params: {
+  path: string
+  site?: string | null
+  label?: string | null
+  existingId?: string | null
+}): Promise<SiteSignIn> {
+  if (!isTauri()) return Promise.resolve().then(() => standIns.importSiteCookies(params))
+  return invoke<SiteSignIn>("import_site_cookies", {
+    path: params.path,
+    site: params.site ?? null,
+    label: params.label ?? null,
+    existingId: params.existingId ?? null,
+  })
+}
+
+/** Renames a saved built-in or imported site sign-in. */
+export function renameSiteSignIn(id: string, label: string): Promise<SiteSignIn> {
+  if (!isTauri()) return Promise.resolve().then(() => standIns.renameSiteSignIn(id, label))
+  return invoke<SiteSignIn>("rename_site_sign_in", { id, label })
+}
+
+/** Deletes a saved site sign-in from encrypted storage. */
+export function removeSiteSignIn(id: string): Promise<void> {
+  if (!isTauri()) return Promise.resolve().then(() => standIns.removeSiteSignIn(id))
+  return invoke<void>("remove_site_sign_in", { id })
+}
+
+export function onSiteSignInsChanged(handler: (items: SiteSignIn[]) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(subscribeStandInSiteSignIns(handler))
+  return listen<SiteSignIn[]>(SITE_SIGN_INS_CHANGED_EVENT, (event) => handler(event.payload))
+}
+
+export function onSiteSignInSessionChanged(
+  handler: (session: SiteSignInSessionState | null) => void,
+): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(subscribeStandInSiteSignInSession(handler))
+  return listen<SiteSignInSessionState | null>(SITE_SIGN_IN_SESSION_EVENT, (event) => handler(event.payload))
 }
 
 /** Where the person reads their Pixiv messages. */

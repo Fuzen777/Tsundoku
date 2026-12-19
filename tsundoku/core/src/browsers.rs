@@ -25,6 +25,7 @@ use crate::debug_log::{self, Area};
 use crate::metadata::{PreviewError, SignInCookies};
 use crate::process::ProgramCommand;
 use crate::settings::CookiesBrowser;
+use crate::site_accounts::{self, SiteSignIn};
 use crate::sites::{self, PacedSite, SignInSite};
 
 /// Stable WebExtension `cookieStoreId` for Firefox/Zen's default (non-container) browsing context.
@@ -1131,14 +1132,39 @@ fn title_case_token(token: &str) -> String {
         .join(" ")
 }
 
-/// All discovered `(Browser, Profile, optional Container)` combinations across installed browsers on this PC.
+/// Built-in multi-site sign-ins formatted as selectable `DiscoveredCookieSource` entries (`CookiesBrowser::Tsundoku`).
+pub fn built_in_cookie_sources(sign_ins: &[SiteSignIn]) -> Vec<DiscoveredCookieSource> {
+    sign_ins
+        .iter()
+        .map(|entry| {
+            let profile_name = if entry.label.eq_ignore_ascii_case(&entry.site) {
+                entry.site.clone()
+            } else {
+                format!("{} ({})", entry.label, entry.site)
+            };
+            DiscoveredCookieSource {
+                source: CookieSource {
+                    browser: Some(CookiesBrowser::Tsundoku),
+                    profile: Some(entry.id.clone()),
+                    container: None,
+                },
+                profile_name,
+                container_name: None,
+                container_color: None,
+                is_default_profile: false,
+            }
+        })
+        .collect()
+}
+
+/// All discovered built-in site sign-ins and `(Browser, Profile, optional Container)` sources on this PC.
 pub fn available_cookie_sources() -> Vec<DiscoveredCookieSource> {
     let started = debug_log::verbose().then(Instant::now);
-    let Some(roots) = BrowserRoots::of_this_user() else {
-        return Vec::new();
-    };
-    let profiles = find_profiles(&roots);
-    let discovered = available_cookie_sources_in(&profiles);
+    let mut discovered = built_in_cookie_sources(&site_accounts::list());
+    let profiles = BrowserRoots::of_this_user()
+        .map(|roots| find_profiles(&roots))
+        .unwrap_or_default();
+    discovered.extend(available_cookie_sources_in(&profiles));
     if let Some(started) = started {
         debug_log::write_verbose(
             Area::Browser,
@@ -1667,39 +1693,66 @@ fn cookie_auth_for(
         .or_else(|| Some(CookieAuth::from_browser(profile.cookies_arg())))
 }
 
+fn site_sign_in_attribution(entry: &SiteSignIn) -> CookieAttribution {
+    CookieAttribution {
+        source: CookieSource {
+            browser: Some(CookiesBrowser::Tsundoku),
+            profile: Some(entry.id.clone()),
+            container: None,
+        },
+        profile_name: if entry.label.eq_ignore_ascii_case(&entry.site) {
+            entry.site.clone()
+        } else {
+            format!("{} ({})", entry.label, entry.site)
+        },
+        container_name: None,
+        container_color: None,
+    }
+}
+
 /// Resolves both `CookieAuth` and visible `CookieAttribution` for `link` using strict precedence:
-/// `explicit_source > rule_source > site_sources > global_choice`.
+/// `explicit_source > rule_source > site_sources > Built-In Site Sign-In > Automatic (global_choice)`.
 pub fn resolve_cookies(lookup: &CookieLookup<'_>, link: &str) -> Option<ResolvedCookies> {
     let started = debug_log::writing().then(Instant::now);
     let trace_profiles = debug_log::verbose();
     let profiles = BrowserRoots::of_this_user()
         .map(|roots| find_profiles(&roots))
         .unwrap_or_default();
-    let resolved = resolve_cookies_in(&profiles, lookup, link, |profile, domains| {
-        let probe_start = trace_profiles.then(Instant::now);
-        let result = cookie_uses(profile, domains);
-        if let Some(probe_start) = probe_start {
-            let outcome = match &result {
-                Ok(uses) if uses.is_empty() => "no matching cookies".to_owned(),
-                Ok(uses) => format!("{} cookie matches", uses.len()),
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    "cookie DB locked".to_owned()
-                }
-                Err(_) => "cookie DB unreadable/locked".to_owned(),
-            };
-            debug_log::write_verbose(
-                Area::Browser,
-                format_args!(
-                    "Probe {} ({}): {} in {}",
-                    profile.browser.display_name(),
-                    profile.name,
-                    outcome,
-                    debug_log::format_elapsed(probe_start.elapsed())
-                ),
-            );
-        }
-        result
-    });
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64);
+    let resolved = resolve_cookies_with(
+        &profiles,
+        lookup,
+        link,
+        |profile, domains| {
+            let probe_start = trace_profiles.then(Instant::now);
+            let result = cookie_uses(profile, domains);
+            if let Some(probe_start) = probe_start {
+                let outcome = match &result {
+                    Ok(uses) if uses.is_empty() => "no matching cookies".to_owned(),
+                    Ok(uses) => format!("{} cookie matches", uses.len()),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        "cookie DB locked".to_owned()
+                    }
+                    Err(_) => "cookie DB unreadable/locked".to_owned(),
+                };
+                debug_log::write_verbose(
+                    Area::Browser,
+                    format_args!(
+                        "Probe {} ({}): {} in {}",
+                        profile.browser.display_name(),
+                        profile.name,
+                        outcome,
+                        debug_log::format_elapsed(probe_start.elapsed())
+                    ),
+                );
+            }
+            result
+        },
+        |id| site_accounts::export_temp_jar_by_id(id, now_secs),
+        |target_link| site_accounts::export_temp_jar_for_link(target_link, now_secs),
+    );
     if let Some(started) = started {
         let host = Url::parse(link)
             .ok()
@@ -1709,9 +1762,19 @@ pub fn resolve_cookies(lookup: &CookieLookup<'_>, link: &str) -> Option<Resolved
             Some(found) => found
                 .attribution
                 .as_ref()
-                .map(|attr| match attr.container_name.as_deref() {
-                    Some(container) => format!("{} ({container})", attr.profile_name),
-                    None => attr.profile_name.clone(),
+                .map(|attr| {
+                    if attr.source.browser == Some(CookiesBrowser::Tsundoku) {
+                        format!(
+                            "{} ({})",
+                            CookiesBrowser::Tsundoku.display_name(),
+                            attr.profile_name
+                        )
+                    } else {
+                        match attr.container_name.as_deref() {
+                            Some(container) => format!("{} ({container})", attr.profile_name),
+                            None => attr.profile_name.clone(),
+                        }
+                    }
                 })
                 .unwrap_or_else(|| "browser fallback".to_owned()),
             None => "none".to_owned(),
@@ -1728,12 +1791,32 @@ pub fn resolve_cookies(lookup: &CookieLookup<'_>, link: &str) -> Option<Resolved
     resolved
 }
 
-fn resolve_cookies_in(
+fn resolve_cookies_with(
     profiles: &[BrowserProfile],
     lookup: &CookieLookup<'_>,
     link: &str,
     read: impl Fn(&BrowserProfile, &[String]) -> io::Result<Vec<CookieUse>>,
+    export_built_in_by_id: impl Fn(&str) -> Option<(Arc<TempCookieFile>, SiteSignIn)>,
+    export_built_in_for_link: impl Fn(&str) -> Option<(Arc<TempCookieFile>, SiteSignIn)>,
 ) -> Option<ResolvedCookies> {
+    if let Some(override_source) = effective_override(lookup, link) {
+        if override_source.browser == Some(CookiesBrowser::Tsundoku) {
+            let exported = match override_source.profile.as_deref() {
+                Some(id) => export_built_in_by_id(id),
+                None => export_built_in_for_link(link),
+            }?;
+            return Some(ResolvedCookies {
+                auth: CookieAuth::NetscapeFile(exported.0),
+                attribution: Some(site_sign_in_attribution(&exported.1)),
+            });
+        }
+    } else if let Some((jar, meta)) = export_built_in_for_link(link) {
+        return Some(ResolvedCookies {
+            auth: CookieAuth::NetscapeFile(jar),
+            attribution: Some(site_sign_in_attribution(&meta)),
+        });
+    }
+
     match choose_cookie_target(profiles, lookup, link, read) {
         Some((profile, ctx, explicit_default)) => {
             let auth = cookie_auth_for(profile, ctx, explicit_default)?;
@@ -1755,6 +1838,16 @@ fn resolve_cookies_in(
             })
         }
     }
+}
+
+#[cfg(test)]
+fn resolve_cookies_in(
+    profiles: &[BrowserProfile],
+    lookup: &CookieLookup<'_>,
+    link: &str,
+    read: impl Fn(&BrowserProfile, &[String]) -> io::Result<Vec<CookieUse>>,
+) -> Option<ResolvedCookies> {
+    resolve_cookies_with(profiles, lookup, link, read, |_| None, |_| None)
 }
 
 /// Resolves CLI browser cookies (`CookieAuth`) for `link` using unified `CookieLookup` precedence.
@@ -1819,12 +1912,19 @@ fn slow_down_if(error: PreviewError, link: &str, signed_in: impl FnOnce() -> boo
     }
 }
 
-/// Whether the resolved browser/profile/container is signed in to `link`'s site.
+/// Whether the resolved browser/profile/container or built-in sign-in is signed in to `link`'s site.
 pub fn sign_in_state_for_lookup(lookup: &CookieLookup<'_>, link: &str) -> SignInCookies {
     let profiles = BrowserRoots::of_this_user()
         .map(|roots| find_profiles(&roots))
         .unwrap_or_default();
-    sign_in_state_among(&profiles, lookup, link, cookie_uses)
+    sign_in_state_with(
+        &profiles,
+        lookup,
+        link,
+        cookie_uses,
+        site_accounts::has_id,
+        site_accounts::has_for_link,
+    )
 }
 
 /// Whether a browser profile (of the chosen browser) is signed in to `link`'s site, for the hint shown when the
@@ -1842,13 +1942,31 @@ pub fn sign_in_state(choice: Option<CookiesBrowser>, link: &str) -> SignInCookie
     )
 }
 
-fn sign_in_state_among(
+fn sign_in_state_with(
     profiles: &[BrowserProfile],
     lookup: &CookieLookup<'_>,
     link: &str,
     read: impl Fn(&BrowserProfile, &[String]) -> io::Result<Vec<CookieUse>>,
+    built_in_has_id: impl Fn(&str) -> bool,
+    built_in_has_for_link: impl Fn(&str) -> bool,
 ) -> SignInCookies {
     let override_source = effective_override(lookup, link);
+    if let Some(source) = override_source.as_ref() {
+        if source.browser == Some(CookiesBrowser::Tsundoku) {
+            let signed = match source.profile.as_deref() {
+                Some(id) => built_in_has_id(id),
+                None => built_in_has_for_link(link),
+            };
+            return if signed {
+                SignInCookies::SignedIn
+            } else {
+                SignInCookies::NotSignedIn
+            };
+        }
+    } else if built_in_has_for_link(link) {
+        return SignInCookies::SignedIn;
+    }
+
     if override_source.as_ref().and_then(|s| s.browser).is_none() && lookup.global_choice.is_none()
     {
         return SignInCookies::Off;
@@ -1899,6 +2017,16 @@ fn sign_in_state_among(
     } else {
         SignInCookies::NotSignedIn
     }
+}
+
+#[cfg(test)]
+fn sign_in_state_among(
+    profiles: &[BrowserProfile],
+    lookup: &CookieLookup<'_>,
+    link: &str,
+    read: impl Fn(&BrowserProfile, &[String]) -> io::Result<Vec<CookieUse>>,
+) -> SignInCookies {
+    sign_in_state_with(profiles, lookup, link, read, |_| false, |_| false)
 }
 
 #[cfg(test)]
@@ -2658,6 +2786,172 @@ mod tests {
         assert_eq!(
             explicit_resolved.attribution.unwrap().source,
             chrome_src.unwrap()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn built_in_site_sign_in_precedence_and_explicit_override() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = site_accounts::SiteAccountStore::open(temp.path());
+        let first = store
+            .save(
+                None,
+                "x.com",
+                "Work X",
+                site_accounts::SiteSignInKind::BuiltIn,
+                vec![site_accounts::SiteCookie {
+                    domain: ".x.com".to_owned(),
+                    include_subdomains: true,
+                    path: "/".to_owned(),
+                    secure: true,
+                    expires: 0,
+                    name: "auth_token".to_owned(),
+                    value: "work_tok".to_owned(),
+                    http_only: true,
+                }],
+                1_700_000_000_000,
+            )
+            .unwrap();
+        let second = store
+            .save(
+                None,
+                "x.com",
+                "Alt X",
+                site_accounts::SiteSignInKind::Imported,
+                vec![site_accounts::SiteCookie {
+                    domain: ".x.com".to_owned(),
+                    include_subdomains: true,
+                    path: "/".to_owned(),
+                    secure: true,
+                    expires: 0,
+                    name: "auth_token".to_owned(),
+                    value: "alt_tok".to_owned(),
+                    http_only: true,
+                }],
+                1_700_000_100_000,
+            )
+            .unwrap();
+
+        let zen_dir = temp.path().join("zen-main");
+        fs::create_dir_all(&zen_dir).unwrap();
+        let profiles = vec![BrowserProfile {
+            browser: CookiesBrowser::Zen,
+            name: "Main".to_owned(),
+            path: zen_dir,
+            default: true,
+        }];
+        let read = |_: &BrowserProfile, _: &[String]| -> io::Result<Vec<CookieUse>> {
+            Ok(vec![CookieUse {
+                host: ".x.com".to_owned(),
+                name: "auth_token".to_owned(),
+                last_used: 999,
+                context_id: None,
+            }])
+        };
+        let link = "https://x.com/someone/status/1";
+
+        // 1. Built-in site sign-in beats Automatic browser detection and works even when global browser cookies = None.
+        let resolved_auto = resolve_cookies_with(
+            &profiles,
+            &CookieLookup {
+                global_choice: None,
+                site_sources: &HashMap::new(),
+                rule_source: None,
+                explicit_source: None,
+            },
+            link,
+            read,
+            |id| store.export_temp_jar_by_id(id, 1_700_000_000),
+            |l| store.export_temp_jar_for_link(l, 1_700_000_000),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved_auto.attribution.as_ref().unwrap().source.browser,
+            Some(CookiesBrowser::Tsundoku)
+        );
+        assert_eq!(
+            resolved_auto
+                .attribution
+                .as_ref()
+                .unwrap()
+                .source
+                .profile
+                .as_deref(),
+            Some(second.id.as_str())
+        );
+
+        // 2. Explicit browser override beats Built-In site sign-in.
+        let zen_override =
+            CookieSource::from_parts(Some(CookiesBrowser::Zen), Some("zen-main"), None);
+        let resolved_override = resolve_cookies_with(
+            &profiles,
+            &CookieLookup {
+                global_choice: Some(CookiesBrowser::Automatic),
+                site_sources: &HashMap::new(),
+                rule_source: None,
+                explicit_source: zen_override.as_ref(),
+            },
+            link,
+            read,
+            |id| store.export_temp_jar_by_id(id, 1_700_000_000),
+            |l| store.export_temp_jar_for_link(l, 1_700_000_000),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved_override
+                .attribution
+                .as_ref()
+                .unwrap()
+                .source
+                .browser,
+            Some(CookiesBrowser::Zen)
+        );
+
+        // 3. Explicit CookiesBrowser::Tsundoku override selects the pinned built-in account (`first`).
+        let pinned =
+            CookieSource::from_parts(Some(CookiesBrowser::Tsundoku), Some(&first.id), None);
+        let resolved_pinned = resolve_cookies_with(
+            &profiles,
+            &CookieLookup {
+                global_choice: Some(CookiesBrowser::Automatic),
+                site_sources: &HashMap::new(),
+                rule_source: None,
+                explicit_source: pinned.as_ref(),
+            },
+            link,
+            read,
+            |id| store.export_temp_jar_by_id(id, 1_700_000_000),
+            |l| store.export_temp_jar_for_link(l, 1_700_000_000),
+        )
+        .unwrap();
+        assert_eq!(
+            resolved_pinned
+                .attribution
+                .as_ref()
+                .unwrap()
+                .source
+                .profile
+                .as_deref(),
+            Some(first.id.as_str())
+        );
+
+        // 4. Sign-in state sees SignedIn when built-in site sign-in exists.
+        assert_eq!(
+            sign_in_state_with(
+                &profiles,
+                &CookieLookup {
+                    global_choice: None,
+                    site_sources: &HashMap::new(),
+                    rule_source: None,
+                    explicit_source: None,
+                },
+                link,
+                read,
+                |id| store.has_id(id),
+                |l| store.has_for_link(l),
+            ),
+            SignInCookies::SignedIn
         );
     }
 }

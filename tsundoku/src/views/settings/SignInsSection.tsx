@@ -1,23 +1,39 @@
 import { useEffect, useState } from "react"
+import { Globe } from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
+  cancelSiteSignIn,
   checkPixivMessages,
+  chooseCookiesFile,
+  finishSiteSignIn,
+  focusSiteSignIn,
+  importSiteCookies,
+  navigateSiteSignIn,
   onFanboxSignInChanged,
   onFanboxSignInFailed,
   onPixivSignInFailed,
   queryKeys,
+  removeSiteSignIn,
+  renameSiteSignIn,
   signInToFanbox,
   signInToPixiv,
   signOutOfFanbox,
   signOutOfPixiv,
+  startSiteSignIn,
 } from "../../api"
 import type { AccountError } from "../../bindings/AccountError"
+import type { SiteSignIn } from "../../bindings/SiteSignIn"
+import type { SiteSignInSessionState } from "../../bindings/SiteSignInSessionState"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
+import { TextInput } from "../../components/Field"
 import { Section } from "../../components/Section"
+import { SiteIcon } from "../../components/SiteIcon"
 import { StatusMessage } from "../../components/StatusMessage"
+import type { ErrorDescription } from "../../errors"
 import { formatTimeAgo } from "../../format"
-import { useFanboxSignIn, usePixivAccount, usePixivWarning } from "../../queries"
+import { useActiveSiteSignIn, useFanboxSignIn, usePixivAccount, usePixivWarning, useSiteSignIns } from "../../queries"
+import { describeSiteSignInError, isDistinctLabel } from "../../siteSignIns"
 import { strings } from "../../strings"
 
 const text = strings.settings.signIns
@@ -65,7 +81,8 @@ export function SignInsSection() {
 
   return (
     <Section title={text.title}>
-      <Card className="flex flex-col gap-3 p-4">
+      <SiteSignInsCard />
+      <Card className="mt-3 flex flex-col gap-3 p-4">
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <p className="font-medium">{text.pixiv}</p>
@@ -207,6 +224,450 @@ function WarningCheck({ onSignIn }: { onSignIn: () => void }) {
         <StatusMessage tone="warning" message={text.checkFailed} detail={status.problem.detail} />
       )}
       {failed && <StatusMessage tone="danger" message={text.checkFailed} detail={failed} />}
+    </div>
+  )
+}
+
+function SiteSignInsCard() {
+  const queryClient = useQueryClient()
+  const { data: signIns = [] } = useSiteSignIns()
+  const { data: activeSession = null } = useActiveSiteSignIn()
+  const [panel, setPanel] = useState<"web" | "import" | null>(null)
+  const [targetId, setTargetId] = useState<string | null>(null)
+  const [siteUrl, setSiteUrl] = useState("")
+  const [siteDomainOverride, setSiteDomainOverride] = useState("")
+  const [labelInput, setLabelInput] = useState("")
+  const [importPath, setImportPath] = useState<string | null>(null)
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState("")
+  const [busy, setBusy] = useState<"opening" | "navigating" | "saving" | "importing" | null>(null)
+  const [error, setError] = useState<ErrorDescription | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  function refreshCaches() {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.siteSignIns })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.activeSiteSignIn })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.browserCookieSources })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.supportedSites })
+  }
+
+  function openWebForm(entry?: SiteSignIn) {
+    setError(null)
+    setNotice(null)
+    setPanel("web")
+    setTargetId(entry?.id ?? null)
+    setSiteDomainOverride(entry?.site ?? "")
+    setSiteUrl(entry ? `https://${entry.site}/` : "")
+    setLabelInput(entry ? entry.label : "")
+  }
+
+  async function openImportForm(entry?: SiteSignIn) {
+    setError(null)
+    setNotice(null)
+    const picked = await chooseCookiesFile(text.chooseCookiesFileTitle, text.cookiesFileFilter)
+    if (!picked && !entry) return
+    setPanel("import")
+    setTargetId(entry?.id ?? null)
+    setSiteDomainOverride(entry?.site ?? "")
+    setLabelInput(entry ? entry.label : "")
+    setImportPath(picked)
+  }
+
+  function closePanel() {
+    setPanel(null)
+    setTargetId(null)
+  }
+
+  async function startWebSignIn() {
+    setError(null)
+    setNotice(null)
+    setBusy("opening")
+    try {
+      const session = await startSiteSignIn({
+        url: siteUrl,
+        site: siteDomainOverride || null,
+        label: labelInput || null,
+        existingId: targetId,
+      })
+      queryClient.setQueryData(queryKeys.activeSiteSignIn, session)
+      closePanel()
+    } catch (caught) {
+      setError(describeSiteSignInError(caught))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function saveActiveSession() {
+    setError(null)
+    setNotice(null)
+    setBusy("saving")
+    try {
+      const saved = await finishSiteSignIn()
+      queryClient.setQueryData(queryKeys.activeSiteSignIn, null)
+      refreshCaches()
+      setNotice(text.siteSignInSaved(saved.label))
+    } catch (caught) {
+      setError(describeSiteSignInError(caught))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function discardActiveSession() {
+    setError(null)
+    try {
+      await cancelSiteSignIn()
+      queryClient.setQueryData(queryKeys.activeSiteSignIn, null)
+    } catch (caught) {
+      setError(describeSiteSignInError(caught))
+    }
+  }
+
+  async function pickImportFile() {
+    const picked = await chooseCookiesFile(text.chooseCookiesFileTitle, text.cookiesFileFilter)
+    if (picked) setImportPath(picked)
+  }
+
+  async function runImport() {
+    if (!importPath) {
+      setError({ message: text.siteErrors.chooseFileFirst })
+      return
+    }
+    setError(null)
+    setNotice(null)
+    setBusy("importing")
+    try {
+      const saved = await importSiteCookies({
+        path: importPath,
+        site: siteDomainOverride || null,
+        label: labelInput || null,
+        existingId: targetId,
+      })
+      refreshCaches()
+      closePanel()
+      setImportPath(null)
+      setNotice(text.siteSignInSaved(saved.label))
+    } catch (caught) {
+      setError(describeSiteSignInError(caught))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function saveRename(entry: SiteSignIn) {
+    setError(null)
+    try {
+      await renameSiteSignIn(entry.id, renameValue)
+      setRenamingId(null)
+      refreshCaches()
+    } catch (caught) {
+      setError(describeSiteSignInError(caught))
+    }
+  }
+
+  async function removeEntry(entry: SiteSignIn) {
+    setError(null)
+    setNotice(null)
+    try {
+      await removeSiteSignIn(entry.id)
+      refreshCaches()
+      setNotice(text.siteSignInRemoved(entry.label))
+    } catch (caught) {
+      setError(describeSiteSignInError(caught))
+    }
+  }
+
+  return (
+    <Card className="flex flex-col gap-3 p-4">
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-0 flex-1 basis-64">
+          <p className="font-medium">{text.siteSignIns}</p>
+          <p className="text-xs text-fg-muted">{text.siteSignInsHint}</p>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Button size="sm" variant="primary" onClick={() => openWebForm()}>
+            {text.signInToSite}
+          </Button>
+          <Button size="sm" onClick={() => void openImportForm()}>
+            {text.importCookiesFile}
+          </Button>
+        </div>
+      </div>
+
+      {activeSession && (
+        <ActiveSiteSessionBanner
+          session={activeSession}
+          busy={busy}
+          onNavigate={async (url) => {
+            setError(null)
+            setBusy("navigating")
+            try {
+              const updated = await navigateSiteSignIn(url)
+              queryClient.setQueryData(queryKeys.activeSiteSignIn, updated)
+            } catch (caught) {
+              setError(describeSiteSignInError(caught))
+            } finally {
+              setBusy(null)
+            }
+          }}
+          onFocus={() => {
+            void focusSiteSignIn().catch((caught) => setError(describeSiteSignInError(caught)))
+          }}
+          onSave={() => void saveActiveSession()}
+          onCancel={() => void discardActiveSession()}
+        />
+      )}
+
+      {panel === "web" && (
+        <div className="flex flex-col gap-2.5 rounded-md border border-line bg-surface p-3">
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="site-sign-in-url" className="text-xs font-medium text-fg-secondary">
+                {text.siteUrlLabel}
+              </label>
+              <TextInput
+                id="site-sign-in-url"
+                className="font-mono"
+                placeholder={text.siteUrlPlaceholder}
+                value={siteUrl}
+                onChange={(event) => setSiteUrl(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && siteUrl.trim()) {
+                    event.preventDefault()
+                    void startWebSignIn()
+                  }
+                }}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="site-sign-in-label" className="text-xs font-medium text-fg-secondary">
+                {text.labelFieldLabel}
+              </label>
+              <TextInput
+                id="site-sign-in-label"
+                placeholder={text.labelPlaceholder}
+                value={labelInput}
+                onChange={(event) => setLabelInput(event.target.value)}
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              loading={busy === "opening"}
+              disabled={!siteUrl.trim()}
+              onClick={() => void startWebSignIn()}
+            >
+              {text.openSignInWindow}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={closePanel}>
+              {text.cancelAction}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {panel === "import" && (
+        <div className="flex flex-col gap-2.5 rounded-md border border-line bg-surface p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => void pickImportFile()}>
+              {text.chooseFileButton}
+            </Button>
+            <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-secondary">
+              {importPath ? text.chosenFileLabel(importPath) : text.siteErrors.chooseFileFirst}
+            </span>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="import-site-domain" className="text-xs font-medium text-fg-secondary">
+                {text.siteDomainOptionalLabel}
+              </label>
+              <TextInput
+                id="import-site-domain"
+                className="font-mono"
+                placeholder={text.siteDomainOptionalPlaceholder}
+                value={siteDomainOverride}
+                onChange={(event) => setSiteDomainOverride(event.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="import-site-label" className="text-xs font-medium text-fg-secondary">
+                {text.labelFieldLabel}
+              </label>
+              <TextInput
+                id="import-site-label"
+                placeholder={text.labelPlaceholder}
+                value={labelInput}
+                onChange={(event) => setLabelInput(event.target.value)}
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              loading={busy === "importing"}
+              disabled={!importPath}
+              onClick={() => void runImport()}
+            >
+              {text.importAction}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={closePanel}>
+              {text.cancelAction}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {error && <StatusMessage tone="danger" {...error} />}
+      {notice && <StatusMessage tone="success" message={notice} />}
+
+      <div className="flex flex-col gap-2 border-t border-line pt-3">
+        {signIns.length === 0 ? (
+          <p className="text-xs text-fg-muted">{text.emptySiteSignIns}</p>
+        ) : (
+          signIns.map((entry) => (
+            <div
+              key={entry.id}
+              className="flex flex-wrap items-center gap-3 rounded-md border border-line bg-surface px-3 py-2"
+            >
+              <SiteIcon
+                page={`https://${entry.site}/`}
+                site={entry.site}
+                className="size-4"
+                fallback={<Globe size={16} className="shrink-0 text-fg-muted" />}
+              />
+              <div className="min-w-0 flex-1 basis-48">
+                {renamingId === entry.id ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <TextInput
+                      aria-label={text.labelFieldLabel}
+                      className="w-48"
+                      value={renameValue}
+                      onChange={(event) => setRenameValue(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault()
+                          void saveRename(entry)
+                        } else if (event.key === "Escape") {
+                          setRenamingId(null)
+                        }
+                      }}
+                    />
+                    <Button size="sm" variant="primary" onClick={() => void saveRename(entry)}>
+                      {text.saveNameAction}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setRenamingId(null)}>
+                      {text.cancelAction}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate font-medium">{entry.label}</span>
+                    {isDistinctLabel(entry) && (
+                      <span className="truncate font-mono text-xs text-fg-secondary">{entry.site}</span>
+                    )}
+                    <span className="rounded bg-input px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
+                      {entry.kind === "builtIn" ? text.builtInBadge : text.importedBadge}
+                    </span>
+                  </div>
+                )}
+                <p className="text-xs text-fg-muted">
+                  {text.cookieCount(entry.cookieCount)} · {text.updatedAgo(formatTimeAgo(entry.updatedAt / 1000))}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-1">
+                <Button size="sm" variant="ghost" onClick={() => openWebForm(entry)}>
+                  {text.refreshAction}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => void openImportForm(entry)}>
+                  {text.replaceAction}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setRenamingId(entry.id)
+                    setRenameValue(entry.label)
+                  }}
+                >
+                  {text.renameAction}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => void removeEntry(entry)}>
+                  {text.removeAction}
+                </Button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </Card>
+  )
+}
+
+function ActiveSiteSessionBanner({
+  session,
+  busy,
+  onNavigate,
+  onFocus,
+  onSave,
+  onCancel,
+}: {
+  session: SiteSignInSessionState
+  busy: "opening" | "navigating" | "saving" | "importing" | null
+  onNavigate: (url: string) => Promise<void>
+  onFocus: () => void
+  onSave: () => void
+  onCancel: () => void
+}) {
+  const [navEdit, setNavEdit] = useState<{ baseUrl: string; value: string } | null>(null)
+  const navUrl = navEdit && navEdit.baseUrl === session.url ? navEdit.value : session.url
+
+  return (
+    <div className="flex flex-col gap-2.5 rounded-md border border-line bg-surface p-3">
+      <p className="text-xs text-fg-secondary">
+        {session.windowOpen
+          ? text.activeWindowNotice(session.site)
+          : text.closedWindowCaptured(session.site, session.capturedCount)}
+      </p>
+      {session.windowOpen && (
+        <div className="flex flex-wrap items-center gap-2">
+          <TextInput
+            aria-label={text.navigateUrlLabel}
+            placeholder={text.navigateUrlPlaceholder}
+            className="min-w-48 flex-1 font-mono"
+            value={navUrl}
+            onChange={(event) => setNavEdit({ baseUrl: session.url, value: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && navUrl.trim()) {
+                event.preventDefault()
+                void onNavigate(navUrl)
+              }
+            }}
+          />
+          <Button
+            size="sm"
+            loading={busy === "navigating"}
+            disabled={!navUrl.trim()}
+            onClick={() => void onNavigate(navUrl)}
+          >
+            {text.goAction}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onFocus}>
+            {text.showWindowAction}
+          </Button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="primary" loading={busy === "saving"} onClick={onSave}>
+          {text.saveSignInAction}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          {session.windowOpen ? text.cancelAction : text.discardAction}
+        </Button>
+      </div>
     </div>
   )
 }

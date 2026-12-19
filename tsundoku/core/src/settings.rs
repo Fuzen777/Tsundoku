@@ -1443,6 +1443,8 @@ pub enum CookiesBrowser {
     Opera,
     Vivaldi,
     Chromium,
+    /// Built-in site sign-ins stored encrypted by Tsundoku itself (WebView2 / cookies.txt import).
+    Tsundoku,
 }
 
 impl CookiesBrowser {
@@ -1462,6 +1464,7 @@ impl CookiesBrowser {
             Self::Opera => "opera",
             Self::Vivaldi => "vivaldi",
             Self::Chromium => "chromium",
+            Self::Tsundoku => "tsundoku",
         }
     }
 
@@ -1477,7 +1480,12 @@ impl CookiesBrowser {
     pub fn known_to_yt_dlp(self) -> bool {
         !matches!(
             self,
-            Self::Automatic | Self::Zen | Self::LibreWolf | Self::Floorp | Self::Waterfox
+            Self::Automatic
+                | Self::Zen
+                | Self::LibreWolf
+                | Self::Floorp
+                | Self::Waterfox
+                | Self::Tsundoku
         )
     }
 
@@ -1496,6 +1504,7 @@ impl CookiesBrowser {
             Self::Opera => "opera",
             Self::Vivaldi => "vivaldi",
             Self::Chromium => "chromium",
+            Self::Tsundoku => "tsundoku",
         }
     }
 
@@ -1514,6 +1523,7 @@ impl CookiesBrowser {
             "opera" => Some(Self::Opera),
             "vivaldi" => Some(Self::Vivaldi),
             "chromium" => Some(Self::Chromium),
+            "tsundoku" => Some(Self::Tsundoku),
             _ => None,
         }
     }
@@ -1533,6 +1543,7 @@ impl CookiesBrowser {
             Self::Opera => "Opera",
             Self::Vivaldi => "Vivaldi",
             Self::Chromium => "Chromium",
+            Self::Tsundoku => "Tsundoku Sign-In",
         }
     }
 }

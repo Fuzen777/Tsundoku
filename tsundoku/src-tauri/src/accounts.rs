@@ -7,20 +7,26 @@
 //! `pixiv-sign-in-failed` says why it didn't work.
 
 use std::fs;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 
 use tauri::webview::{NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse};
-use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 use tsundoku_core::data_folder::DataPaths;
 use tsundoku_core::debug_log::{self, Area};
 use tsundoku_core::fanbox_account::{self, FanboxSignIn};
 use tsundoku_core::pixiv_account::{self, AccountError, PixivAccount, PixivLogin};
+use tsundoku_core::site_accounts::{
+    self, SiteCookie, SiteSignIn, SiteSignInError, SiteSignInKind, SiteSignInSessionState,
+};
 use tsundoku_core::site_limits::now_ms;
 
 use crate::DataFolder;
-use crate::web_reader::{KeptReader, PageReader};
+use crate::web_reader::{self, KeptReader, PageReader};
 
 const LABEL: &str = "pixiv-sign-in";
 const WIDTH: f64 = 520.0;
@@ -66,6 +72,55 @@ static FANBOX_READER: OnceLock<Arc<KeptReader>> = OnceLock::new();
 const FANBOX_PAUSE_MS: (u64, u64) = (1000, 2000);
 const FANBOX_CHANGED_EVENT: &str = "fanbox-sign-in-changed";
 const FANBOX_FAILED_EVENT: &str = "fanbox-sign-in-failed";
+
+const SITE_SIGN_IN_LABEL: &str = "site-sign-in";
+const SITE_SIGN_IN_WIDTH: f64 = 960.0;
+const SITE_SIGN_IN_HEIGHT: f64 = 740.0;
+const SITE_SIGN_INS_CHANGED_EVENT: &str = "site-sign-ins-changed";
+const SITE_SIGN_IN_SESSION_EVENT: &str = "site-sign-in-session-changed";
+static NEXT_SITE_SESSION: AtomicU64 = AtomicU64::new(1);
+
+struct ActiveSiteSignIn {
+    session_id: String,
+    window_label: String,
+    site: String,
+    label: String,
+    url: String,
+    existing_id: Option<String>,
+    profile_dir: PathBuf,
+    window_open: bool,
+    buffered_cookies: Option<Vec<SiteCookie>>,
+}
+
+impl ActiveSiteSignIn {
+    fn snapshot(&self) -> SiteSignInSessionState {
+        SiteSignInSessionState {
+            session_id: self.session_id.clone(),
+            site: self.site.clone(),
+            label: self.label.clone(),
+            url: self.url.clone(),
+            window_open: self.window_open,
+            captured_count: self.buffered_cookies.as_ref().map_or(0, |cookies| {
+                u32::try_from(cookies.len()).unwrap_or(u32::MAX)
+            }),
+            existing_id: self.existing_id.clone(),
+        }
+    }
+}
+
+/// Active general-purpose WebView2 site sign-in session state managed by Tauri.
+#[derive(Default)]
+pub struct SiteSignInSessions(Mutex<Option<ActiveSiteSignIn>>);
+
+impl SiteSignInSessions {
+    fn snapshot(&self) -> Option<SiteSignInSessionState> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(ActiveSiteSignIn::snapshot)
+    }
+}
 
 /// The pixiv account Tsundoku is signed in to, if any.
 #[tauri::command]
@@ -378,12 +433,428 @@ fn permission(_kind: PermissionKind) -> PermissionResponse {
     PermissionResponse::Deny
 }
 
-/// Reads the sign-in kept in the data folder, and deletes config files a run left when the app stopped mid-run.
+/// Reads the sign-ins kept in the data folder, and deletes stale temp files left by an earlier run.
 pub fn open(paths: &DataPaths) {
     let folder = paths.accounts_folder();
     pixiv_account::remove_left_configs(&folder);
     pixiv_account::open(&folder);
     fanbox_account::open(&folder);
+    let _ = fs::remove_dir_all(folder.join("site-sessions"));
+    site_accounts::open(&folder);
+}
+
+#[tauri::command]
+pub fn site_sign_ins() -> Vec<SiteSignIn> {
+    site_accounts::list()
+}
+
+#[tauri::command]
+pub fn active_site_sign_in(
+    sessions: State<'_, SiteSignInSessions>,
+) -> Option<SiteSignInSessionState> {
+    sessions.snapshot()
+}
+
+fn parse_site_sign_in_url(raw: &str) -> Result<Url, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Enter a site domain or login URL.".to_owned());
+    }
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_owned()
+    } else {
+        format!("https://{trimmed}")
+    };
+    let parsed = Url::parse(&with_scheme).map_err(|_| "Enter a valid website URL.".to_owned())?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err("Only http and https websites are supported.".to_owned());
+    }
+    Ok(parsed)
+}
+
+fn emit_site_sign_ins(app: &AppHandle) {
+    let _ = app.emit(SITE_SIGN_INS_CHANGED_EVENT, site_accounts::list());
+}
+
+fn emit_site_session(app: &AppHandle, state: Option<SiteSignInSessionState>) {
+    let _ = app.emit(SITE_SIGN_IN_SESSION_EVENT, state);
+}
+
+fn remove_dir_in_background(path: PathBuf) {
+    thread::spawn(move || {
+        for _ in 0..8 {
+            if fs::remove_dir_all(&path).is_ok() {
+                return;
+            }
+            thread::sleep(std::time::Duration::from_millis(250));
+        }
+    });
+}
+
+/// Opens a clean WebView2 sign-in window for any site (allowing OAuth/SSO popups) so the user can sign in and capture
+/// cookies (including `HttpOnly`). Async because building a WebviewWindow synchronously on the main thread deadlocks on Windows.
+#[tauri::command]
+pub async fn start_site_sign_in(
+    app: AppHandle,
+    data_folder: State<'_, DataFolder>,
+    sessions: State<'_, SiteSignInSessions>,
+    url: String,
+    site: Option<String>,
+    label: Option<String>,
+    existing_id: Option<String>,
+) -> Result<SiteSignInSessionState, String> {
+    let parsed = parse_site_sign_in_url(&url)?;
+    let url_site = parsed
+        .host_str()
+        .and_then(site_accounts::normalize_site_domain);
+    let normalized_site = site
+        .as_deref()
+        .and_then(site_accounts::normalize_site_domain)
+        .or(url_site)
+        .ok_or_else(|| "Enter a valid site domain or URL.".to_owned())?;
+    let chosen_label = label
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| normalized_site.clone());
+
+    let prev = {
+        let mut guard = sessions.0.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.take()
+    };
+    if let Some(prev) = prev {
+        if let Some(existing_window) = app.get_webview_window(&prev.window_label) {
+            let _ = existing_window.destroy();
+        }
+        remove_dir_in_background(prev.profile_dir);
+    }
+
+    let seq = NEXT_SITE_SESSION.fetch_add(1, Ordering::Relaxed);
+    let session_id = format!("site-session-{seq}");
+    let window_label = format!("{SITE_SIGN_IN_LABEL}-{seq}");
+    let profile_dir = DataPaths::new(data_folder.path.clone())
+        .accounts_folder()
+        .join("site-sessions")
+        .join(&session_id);
+    fs::create_dir_all(&profile_dir).map_err(|error| error.to_string())?;
+
+    let state = SiteSignInSessionState {
+        session_id: session_id.clone(),
+        site: normalized_site.clone(),
+        label: chosen_label.clone(),
+        url: parsed.to_string(),
+        window_open: true,
+        captured_count: 0,
+        existing_id: existing_id.clone(),
+    };
+    {
+        let mut guard = sessions.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *guard = Some(ActiveSiteSignIn {
+            session_id: session_id.clone(),
+            window_label: window_label.clone(),
+            site: normalized_site.clone(),
+            label: chosen_label,
+            url: parsed.to_string(),
+            existing_id,
+            profile_dir,
+            window_open: true,
+            buffered_cookies: None,
+        });
+    }
+
+    let nav_app = app.clone();
+    let nav_session_id = session_id.clone();
+    let window = WebviewWindowBuilder::new(&app, &window_label, WebviewUrl::External(parsed))
+        .title(format!("Sign In to {normalized_site}"))
+        .inner_size(SITE_SIGN_IN_WIDTH, SITE_SIGN_IN_HEIGHT)
+        .min_inner_size(480.0, 400.0)
+        .center()
+        .data_directory(
+            DataPaths::new(data_folder.path.clone())
+                .accounts_folder()
+                .join("site-sessions")
+                .join(&session_id),
+        )
+        .on_navigation(|target| {
+            matches!(target.scheme(), "http" | "https") || target.as_str() == "about:blank"
+        })
+        .on_page_load(move |_, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                let sessions = nav_app.state::<SiteSignInSessions>();
+                let mut guard = sessions.0.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(active) = guard.as_mut()
+                    && active.session_id == nav_session_id
+                {
+                    active.url = payload.url().to_string();
+                    let snapshot = active.snapshot();
+                    drop(guard);
+                    emit_site_session(&nav_app, Some(snapshot));
+                }
+            }
+        })
+        .on_new_window(|target, _| {
+            if matches!(target.scheme(), "http" | "https") {
+                NewWindowResponse::Allow
+            } else {
+                NewWindowResponse::Deny
+            }
+        })
+        .on_permission_request(|_, kind| permission(kind))
+        .on_download(|_, _| false)
+        .build()
+        .map_err(|error| {
+            let mut guard = sessions.0.lock().unwrap_or_else(PoisonError::into_inner);
+            *guard = None;
+            error.to_string()
+        })?;
+
+    let close_app = app.clone();
+    let close_window = window.clone();
+    let close_session_id = session_id;
+    let closing = Arc::new(AtomicBool::new(false));
+    window.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            if closing.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            let app_bg = close_app.clone();
+            let win_bg = close_window.clone();
+            let expected_id = close_session_id.clone();
+            thread::spawn(move || {
+                let captured = web_reader::all_cookies(&win_bg).unwrap_or_default();
+                let _ = win_bg.destroy();
+                let sessions = app_bg.state::<SiteSignInSessions>();
+                let mut guard = sessions.0.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut cleanup_dir = None;
+                let snapshot = if let Some(active) = guard.as_mut()
+                    && active.session_id == expected_id
+                {
+                    if captured.is_empty() {
+                        cleanup_dir = guard.take().map(|prev| prev.profile_dir);
+                        None
+                    } else {
+                        active.window_open = false;
+                        active.buffered_cookies = Some(captured);
+                        Some(active.snapshot())
+                    }
+                } else {
+                    None
+                };
+                drop(guard);
+                if let Some(dir) = cleanup_dir {
+                    remove_dir_in_background(dir);
+                    emit_site_session(&app_bg, None);
+                } else if let Some(snapshot) = snapshot {
+                    emit_site_session(&app_bg, Some(snapshot));
+                }
+            });
+        }
+    });
+
+    emit_site_session(&app, Some(state.clone()));
+    Ok(state)
+}
+
+#[tauri::command]
+pub async fn navigate_site_sign_in(
+    app: AppHandle,
+    sessions: State<'_, SiteSignInSessions>,
+    url: String,
+) -> Result<SiteSignInSessionState, String> {
+    let parsed = parse_site_sign_in_url(&url)?;
+    let window_label = {
+        let guard = sessions.0.lock().unwrap_or_else(PoisonError::into_inner);
+        guard
+            .as_ref()
+            .filter(|active| active.window_open)
+            .map(|active| active.window_label.clone())
+            .ok_or_else(|| "The sign-in window is no longer open.".to_owned())?
+    };
+    let window = app
+        .get_webview_window(&window_label)
+        .ok_or_else(|| "The sign-in window is no longer open.".to_owned())?;
+    window
+        .navigate(parsed.clone())
+        .map_err(|error| error.to_string())?;
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    let snapshot = {
+        let mut guard = sessions.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let active = guard
+            .as_mut()
+            .ok_or_else(|| "There is no active sign-in session.".to_owned())?;
+        active.url = parsed.to_string();
+        active.snapshot()
+    };
+    emit_site_session(&app, Some(snapshot.clone()));
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn focus_site_sign_in(
+    app: AppHandle,
+    sessions: State<'_, SiteSignInSessions>,
+) -> Result<(), String> {
+    let window_label = {
+        let guard = sessions.0.lock().unwrap_or_else(PoisonError::into_inner);
+        guard
+            .as_ref()
+            .filter(|active| active.window_open)
+            .map(|active| active.window_label.clone())
+            .ok_or_else(|| "The sign-in window is no longer open.".to_owned())?
+    };
+    let window = app
+        .get_webview_window(&window_label)
+        .ok_or_else(|| "The sign-in window is no longer open.".to_owned())?;
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+/// Extracts cookies from the active WebView2 sign-in session (or buffered close capture), encrypts them via DPAPI,
+/// closes the window, and notifies the UI.
+#[tauri::command]
+pub async fn finish_site_sign_in(
+    app: AppHandle,
+    sessions: State<'_, SiteSignInSessions>,
+    label: Option<String>,
+) -> Result<SiteSignIn, SiteSignInError> {
+    let (window_label, existing_id, site, default_label, window_open, buffered_cookies) = {
+        let guard = sessions.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let active = guard.as_ref().ok_or(SiteSignInError::NotFound)?;
+        (
+            active.window_label.clone(),
+            active.existing_id.clone(),
+            active.site.clone(),
+            active.label.clone(),
+            active.window_open,
+            active.buffered_cookies.clone(),
+        )
+    };
+
+    let open_window = app.get_webview_window(&window_label);
+    let cookies = if let Some(window) = open_window.clone().filter(|_| window_open) {
+        tauri::async_runtime::spawn_blocking(move || web_reader::all_cookies(&window))
+            .await
+            .map_err(|error| SiteSignInError::Storage {
+                detail: error.to_string(),
+            })?
+            .map_err(|detail| SiteSignInError::Storage { detail })?
+    } else {
+        buffered_cookies.unwrap_or_default()
+    };
+
+    let final_label = label
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .unwrap_or(&default_label);
+
+    let saved = site_accounts::save(
+        existing_id.as_deref(),
+        &site,
+        final_label,
+        SiteSignInKind::BuiltIn,
+        cookies,
+        now_ms(),
+    )?;
+
+    if let Some(window) = open_window {
+        let _ = window.destroy();
+    }
+    let profile_dir = {
+        let mut guard = sessions.0.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.take().map(|active| active.profile_dir)
+    };
+    if let Some(dir) = profile_dir {
+        remove_dir_in_background(dir);
+    }
+    debug_log::write(
+        Area::Window,
+        format_args!(
+            "Saved built-in site sign-in for {} ({} cookies)",
+            saved.site, saved.cookie_count
+        ),
+    );
+    emit_site_session(&app, None);
+    emit_site_sign_ins(&app);
+    Ok(saved)
+}
+
+#[tauri::command]
+pub async fn cancel_site_sign_in(
+    app: AppHandle,
+    sessions: State<'_, SiteSignInSessions>,
+) -> Result<(), String> {
+    let prev = {
+        let mut guard = sessions.0.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.take()
+    };
+    if let Some(prev) = prev {
+        if let Some(window) = app.get_webview_window(&prev.window_label) {
+            let _ = window.destroy();
+        }
+        remove_dir_in_background(prev.profile_dir);
+    }
+    emit_site_session(&app, None);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn import_site_cookies(
+    app: AppHandle,
+    path: String,
+    site: Option<String>,
+    label: Option<String>,
+    existing_id: Option<String>,
+) -> Result<SiteSignIn, SiteSignInError> {
+    let raw_site = site.unwrap_or_default();
+    let raw_label = label.unwrap_or_default();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        site_accounts::import_file(
+            std::path::Path::new(&path),
+            existing_id.as_deref(),
+            &raw_site,
+            &raw_label,
+            now_ms(),
+        )
+    })
+    .await
+    .map_err(|error| SiteSignInError::Storage {
+        detail: error.to_string(),
+    })??;
+    debug_log::write(
+        Area::Window,
+        format_args!(
+            "Imported site sign-in for {} ({} cookies)",
+            saved.site, saved.cookie_count
+        ),
+    );
+    emit_site_sign_ins(&app);
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn rename_site_sign_in(
+    app: AppHandle,
+    id: String,
+    label: String,
+) -> Result<SiteSignIn, SiteSignInError> {
+    let updated = site_accounts::rename(&id, &label)?;
+    emit_site_sign_ins(&app);
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn remove_site_sign_in(app: AppHandle, id: String) -> Result<(), SiteSignInError> {
+    let removed = site_accounts::remove(&id)?;
+    if !removed {
+        return Err(SiteSignInError::NotFound);
+    }
+    emit_site_sign_ins(&app);
+    Ok(())
 }
 
 #[cfg(test)]

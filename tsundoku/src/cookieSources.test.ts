@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { DiscoveredCookieSource } from "./bindings/DiscoveredCookieSource"
 import {
   DEFAULT_CONTAINER_STORE_ID,
+  browserDisplayName,
   containerColorDotClass,
   cookieSourceKey,
   findDiscoveredCookieSource,
@@ -111,5 +112,35 @@ describe("cookieSources", () => {
     expect(normalizeSiteCookieKey("https://www.X.com/i/likes")).toBe("x.com")
     expect(containerColorDotClass("pink")).toBe("bg-pink-500")
     expect(containerColorDotClass(null)).toBeNull()
+  })
+
+  it("formats and groups built-in Tsundoku site sign-ins as Cookie Sources", () => {
+    const builtIn: DiscoveredCookieSource = {
+      source: { browser: "tsundoku", profile: "exhentai.org" },
+      profileName: "Main EH (exhentai.org)",
+      containerName: null,
+      containerColor: null,
+      isDefaultProfile: false,
+    }
+    expect(browserDisplayName("tsundoku")).toBe("Tsundoku Sign-In")
+    expect(formatCookieSourceLabel(builtIn.source, [builtIn])).toBe("Tsundoku Sign-In · Main EH (exhentai.org)")
+    expect(
+      formatCookieAttributionLabel(
+        {
+          source: builtIn.source,
+          profileName: builtIn.profileName,
+          containerName: null,
+          containerColor: null,
+        },
+        [builtIn],
+      ),
+    ).toBe("Tsundoku Sign-In · Main EH (exhentai.org)")
+
+    const groups = groupDiscoveredCookieSources([builtIn, ...DISCOVERED])
+    expect(groups.map((group) => [group.label, group.items.length])).toEqual([
+      ["Tsundoku Sign-In", 1],
+      ["Zen", 2],
+      ["Chrome", 1],
+    ])
   })
 })

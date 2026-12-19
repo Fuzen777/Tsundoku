@@ -695,7 +695,9 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
       </Collapsible>
       {source.lastError && !source.checking && (
         <StatusMessage tone="danger" {...describePreviewError(source.lastError)}>
-          {fixFor(source.lastError) && <FailureFixes error={source.lastError} onRetry={check} />}
+          {fixFor(source.lastError) && (
+            <FailureFixes error={source.lastError} link={source.url} onRetry={check} />
+          )}
         </StatusMessage>
       )}
       {error && <StatusMessage tone="danger" {...error} />}

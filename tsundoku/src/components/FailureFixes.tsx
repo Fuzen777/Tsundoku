@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import {
+  cancelSiteSignIn,
+  finishSiteSignIn,
+  focusSiteSignIn,
   installTool,
   onFanboxSignInChanged,
   onFanboxSignInFailed,
   onPixivAccountChanged,
   onPixivSignInFailed,
   openWebPage,
+  queryKeys,
   setYtDlpChannel,
   signInToFanbox,
   signInToPixiv,
+  startSiteSignIn,
   updateGalleryDl,
   updateYtDlp,
 } from "../api"
@@ -16,7 +22,8 @@ import type { DownloadError } from "../bindings/DownloadError"
 import type { ToolId } from "../bindings/ToolId"
 import { describeToolError, fixFor, isCancelled, isCoreError, type ErrorDescription } from "../errors"
 import { useAppActions } from "../navigation"
-import { useDownloadOptions, useStoreToolStatus, useStoreYtDlpChannel, useToolsOverview } from "../queries"
+import { useActiveSiteSignIn, useDownloadOptions, useStoreToolStatus, useStoreYtDlpChannel, useToolsOverview } from "../queries"
+import { describeSiteSignInError, siteSignInTarget, type SiteSignInTarget } from "../siteSignIns"
 import { strings } from "../strings"
 import { Button } from "./Button"
 import { PasswordForm } from "./PasswordForm"
@@ -34,30 +41,40 @@ import { StatusMessage } from "./StatusMessage"
  */
 export function FailureFixes({
   error,
+  link,
   onRetry,
+  onSignInDone,
   onArchivePassword,
 }: {
   error: unknown
+  link?: string
   onRetry?: () => void
+  onSignInDone?: () => void
   onArchivePassword?: (password: string) => void
 }) {
   const fix = fixFor(error)
   const { navigate } = useAppActions()
+  const siteTarget = fix === "cookies" || fix === "signIn" ? siteSignInTarget(error, link) : null
+  const completeSignIn = onSignInDone ?? onRetry
   if (fix === "cookies") {
     return (
-      <Button size="sm" onClick={() => navigate("settings", "settings-cookies")}>
-        {strings.queue.fixes.setUpCookies}
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        {siteTarget && <SiteSignInFix target={siteTarget} onDone={completeSignIn} />}
+        <Button size="sm" variant={siteTarget ? "ghost" : "secondary"} onClick={() => navigate("settings", "settings-cookies")}>
+          {strings.queue.fixes.setUpCookies}
+        </Button>
+      </div>
     )
   }
   if (fix === "signIn") {
     return (
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {onRetry && (
           <Button size="sm" onClick={onRetry}>
             {strings.queue.fixes.tryAgain}
           </Button>
         )}
+        {siteTarget && <SiteSignInFix target={siteTarget} onDone={completeSignIn} />}
         <Button size="sm" variant="ghost" onClick={() => navigate("settings", "settings-cookies")}>
           {strings.queue.fixes.cookieSettings}
         </Button>
@@ -83,6 +100,97 @@ export function FailureFixes({
     )
   }
   return null
+}
+
+function SiteSignInFix({ target, onDone }: { target: SiteSignInTarget; onDone?: () => void }) {
+  const queryClient = useQueryClient()
+  const { data: activeSession = null } = useActiveSiteSignIn()
+  const [busy, setBusy] = useState<"opening" | "saving" | null>(null)
+  const [failed, setFailed] = useState<ErrorDescription | null>(null)
+
+  const matchesSite =
+    activeSession !== null &&
+    (activeSession.site === target.site ||
+      activeSession.site.endsWith(`.${target.site}`) ||
+      target.site.endsWith(`.${activeSession.site}`))
+
+  async function openWindow() {
+    setFailed(null)
+    setBusy("opening")
+    try {
+      const session = await startSiteSignIn({
+        url: target.loginUrl,
+        site: target.site,
+        label: target.displayName,
+      })
+      queryClient.setQueryData(queryKeys.activeSiteSignIn, session)
+    } catch (caught) {
+      setFailed(describeSiteSignInError(caught))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function saveSession() {
+    setFailed(null)
+    setBusy("saving")
+    try {
+      await finishSiteSignIn()
+      queryClient.setQueryData(queryKeys.activeSiteSignIn, null)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.siteSignIns })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.browserCookieSources })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.supportedSites })
+      onDone?.()
+    } catch (caught) {
+      setFailed(describeSiteSignInError(caught))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function cancelSession() {
+    setFailed(null)
+    await cancelSiteSignIn().catch(() => {})
+    queryClient.setQueryData(queryKeys.activeSiteSignIn, null)
+  }
+
+  if (!matchesSite) {
+    return (
+      <div className="flex flex-col gap-1.5">
+        <Button size="sm" loading={busy === "opening"} onClick={() => void openWindow()}>
+          {strings.queue.fixes.signInToSite(target.displayName)}
+        </Button>
+        {failed && <StatusMessage tone="danger" {...failed} />}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="primary" loading={busy === "saving"} onClick={() => void saveSession()}>
+          {strings.queue.fixes.saveSignIn}
+        </Button>
+        {activeSession.windowOpen && (
+          <Button size="sm" variant="ghost" onClick={() => void focusSiteSignIn().catch(() => {})}>
+            {strings.queue.fixes.siteSignInShowWindow}
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" onClick={() => void cancelSession()}>
+          {strings.queue.fixes.cancelSignIn}
+        </Button>
+      </div>
+      <StatusMessage
+        tone="neutral"
+        message={
+          activeSession.windowOpen
+            ? strings.queue.fixes.siteSignInWaiting(target.displayName)
+            : strings.queue.fixes.siteSignInCaptured(activeSession.capturedCount)
+        }
+      />
+      {failed && <StatusMessage tone="danger" {...failed} />}
+    </div>
+  )
 }
 
 /** Each site's sign-in window and what it says once it ends. */

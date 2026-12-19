@@ -1309,10 +1309,12 @@ function PendingRow({
             {fixFor(link.error) && (
               <FailureFixes
                 error={link.error}
+                link={link.link}
                 // The row has Try Again of its own; setting up gallery-dl reads the link again by itself.
                 onRetry={
                   fixFor(link.error) === "signIn" ? undefined : () => act(() => readPendingLinkAgain(link.id))
                 }
+                onSignInDone={() => act(() => readPendingLinkAgain(link.id))}
               />
             )}
           </StatusMessage>

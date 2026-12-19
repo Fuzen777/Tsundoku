@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.206 · 2026-12-19
+
+### Added
+
+- **General-Purpose Built-In Site Sign-In & `cookies.txt` Import (TSUN-115)**: added an encrypted multi-site credential store (`site_accounts.rs`, backed by Windows DPAPI under `accounts/sites/<id>.json`, never persisted in `settings.json`, backups, or debug logs) that captures full cookies—including `HttpOnly`—from isolated WebView2 sign-in windows (`ICoreWebView2CookieManager::GetCookies`, with inline URL navigation and close-time buffering) or imports standard Netscape `cookies.txt` files (`#HttpOnly_` supported), exporting ephemeral Netscape jars (`--cookies`) cleaned up immediately on drop; integrated saved **Tsundoku Sign-In** (`CookiesBrowser::Tsundoku`) entries into **Cookie Source** selectors and **Supported Sites**, wired precedence (**Explicit Override > Matching Rule > Per-Site Default > Built-In Site Sign-In > Automatic Browser**, working even when global browser cookies are `Off`), built the **Site Sign-Ins** management card (`Sign In to a Site…`, `Import cookies.txt…`, `Refresh…`, `Replace…`, `Rename`, `Remove`) in **Settings → Accounts → Sign-Ins**, and added 1-click **`Sign In to <site>`** triggers with inline `Save Sign-In` directly on **Needs an Account** errors across **Pending**, **Downloads**, **Feeds**, and the **Preview Card**.
+
 ## 0.2.205 · 2026-12-19
 
 ### Added

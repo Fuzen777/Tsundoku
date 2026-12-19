@@ -493,6 +493,126 @@ fn delete_cookies(window: &WebviewWindow, address: &str, domain: &str) -> Result
         .map_err(|_| "the window didn't answer".to_owned())?
 }
 
+/// Extracts every cookie stored in `window`'s WebView2 profile (including `HttpOnly` cookies). Never logs values.
+#[cfg(windows)]
+pub fn all_cookies(
+    window: &WebviewWindow,
+) -> Result<Vec<tsundoku_core::site_accounts::SiteCookie>, String> {
+    let (answered, answer) =
+        mpsc::channel::<Result<Vec<tsundoku_core::site_accounts::SiteCookie>, String>>();
+    window
+        .with_webview(move |webview| {
+            // SAFETY: WebView2 calls run on the window's thread inside `with_webview`.
+            if let Err(error) = unsafe { read_all_cookies(&webview.controller(), answered.clone()) }
+            {
+                let _ = answered.send(Err(error.to_string()));
+            }
+        })
+        .map_err(|error| error.to_string())?;
+    answer
+        .recv_timeout(ANSWER_WAIT)
+        .map_err(|_| "the sign-in window didn't answer".to_owned())?
+}
+
+#[cfg(not(windows))]
+pub fn all_cookies(
+    _window: &WebviewWindow,
+) -> Result<Vec<tsundoku_core::site_accounts::SiteCookie>, String> {
+    Err("WebView2 cookie extraction is only available on Windows".to_owned())
+}
+
+#[cfg(windows)]
+unsafe fn read_all_cookies(
+    controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
+    answered: Sender<Result<Vec<tsundoku_core::site_accounts::SiteCookie>, String>>,
+) -> windows::core::Result<()> {
+    use tsundoku_core::site_accounts::SiteCookie;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_2, ICoreWebView2CookieList};
+    use webview2_com::{GetCookiesCompletedHandler, take_pwstr};
+    use windows::core::{BOOL, HSTRING, Interface, PWSTR};
+
+    let collect =
+        move |list: Option<ICoreWebView2CookieList>| -> windows::core::Result<Vec<SiteCookie>> {
+            let Some(list) = list else {
+                return Ok(Vec::new());
+            };
+            let mut out = Vec::new();
+            // SAFETY: WebView2 calls run on the window's thread inside the completed handler.
+            unsafe {
+                let mut count = 0;
+                list.Count(&mut count)?;
+                for index in 0..count {
+                    let cookie = list.GetValueAtIndex(index)?;
+                    let mut raw_domain = PWSTR::null();
+                    cookie.Domain(&mut raw_domain)?;
+                    let domain = take_pwstr(raw_domain);
+
+                    let mut raw_path = PWSTR::null();
+                    cookie.Path(&mut raw_path)?;
+                    let path = take_pwstr(raw_path);
+
+                    let mut raw_name = PWSTR::null();
+                    cookie.Name(&mut raw_name)?;
+                    let name = take_pwstr(raw_name);
+
+                    let mut raw_value = PWSTR::null();
+                    cookie.Value(&mut raw_value)?;
+                    let value = take_pwstr(raw_value);
+
+                    let mut raw_expires = 0.0f64;
+                    cookie.Expires(&mut raw_expires)?;
+                    let mut raw_http_only = BOOL::default();
+                    cookie.IsHttpOnly(&mut raw_http_only)?;
+                    let mut raw_secure = BOOL::default();
+                    cookie.IsSecure(&mut raw_secure)?;
+                    let mut raw_session = BOOL::default();
+                    cookie.IsSession(&mut raw_session)?;
+
+                    if domain.trim().is_empty() || name.trim().is_empty() {
+                        continue;
+                    }
+                    let is_session = raw_session.as_bool();
+                    let expires = if is_session || !raw_expires.is_finite() || raw_expires <= 0.0 {
+                        0
+                    } else {
+                        raw_expires.floor() as i64
+                    };
+                    out.push(SiteCookie {
+                        include_subdomains: domain.starts_with('.'),
+                        domain,
+                        path: if path.is_empty() {
+                            "/".to_owned()
+                        } else {
+                            path
+                        },
+                        secure: raw_secure.as_bool(),
+                        expires,
+                        name,
+                        value,
+                        http_only: raw_http_only.as_bool(),
+                    });
+                }
+            }
+            Ok(out)
+        };
+
+    // SAFETY: the caller is on the window's thread.
+    unsafe {
+        let webview: ICoreWebView2_2 = controller.CoreWebView2()?.cast()?;
+        webview.CookieManager()?.GetCookies(
+            &HSTRING::from(""),
+            &GetCookiesCompletedHandler::create(Box::new(move |result, list| {
+                let _ = answered.send(
+                    result
+                        .and_then(|()| collect(list))
+                        .map_err(|error| error.to_string()),
+                );
+                Ok(())
+            })),
+        )
+    }
+}
+
 unsafe fn delete_cookies_of(
     controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
     address: &str,

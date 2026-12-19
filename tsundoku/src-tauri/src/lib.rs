@@ -409,6 +409,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     app.manage(rules);
     app.manage(file_type_manager);
     app.manage(queue);
+    app.manage(accounts::SiteSignInSessions::default());
     // Fanbox's API, read from the sign-in window's session.
     accounts::start_fanbox(app.handle(), accounts_profile.clone());
     // Patreon's API, read the same way: Patreon answers it only to a browser.
@@ -625,6 +626,16 @@ pub fn run() {
             accounts::fanbox_sign_in,
             accounts::sign_in_to_fanbox,
             accounts::sign_out_of_fanbox,
+            accounts::site_sign_ins,
+            accounts::active_site_sign_in,
+            accounts::start_site_sign_in,
+            accounts::navigate_site_sign_in,
+            accounts::focus_site_sign_in,
+            accounts::finish_site_sign_in,
+            accounts::cancel_site_sign_in,
+            accounts::import_site_cookies,
+            accounts::rename_site_sign_in,
+            accounts::remove_site_sign_in,
             pixiv_messages::pixiv_warning_status,
             pixiv_messages::check_pixiv_messages,
             pixiv_messages::dismiss_pixiv_warning,

@@ -326,12 +326,14 @@ export function QueueRow({
             {fixFor(item.error) && (
               <FailureFixes
                 error={item.error}
+                link={item.video.url}
                 // Unpacking again, or downloading once Pixiv's or Fanbox's sign-in window is done.
                 onRetry={
                   item.error.kind === "unpack" || ["pixivSignIn", "fanboxSignIn"].includes(fixFor(item.error) ?? "")
                     ? () => act(retryDownload)
                     : undefined
                 }
+                onSignInDone={() => act(retryDownload)}
                 // An archive's password, once entered, retries at once: it only unpacks.
                 onArchivePassword={(password) => act((id) => enterArchivePassword(id, password))}
               />

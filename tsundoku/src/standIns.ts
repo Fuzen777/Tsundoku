@@ -2,6 +2,8 @@ import type { FanboxSignIn } from "./bindings/FanboxSignIn"
 import type { RuleTrial } from "./bindings/RuleTrial"
 import type { PixivAccount } from "./bindings/PixivAccount"
 import type { PixivWarningStatus } from "./bindings/PixivWarningStatus"
+import type { SiteSignIn } from "./bindings/SiteSignIn"
+import type { SiteSignInSessionState } from "./bindings/SiteSignInSessionState"
 import type { AddingSettings } from "./bindings/AddingSettings"
 import type { AppInfo } from "./bindings/AppInfo"
 import type { DebugLogStatus } from "./bindings/DebugLogStatus"
@@ -3016,7 +3018,122 @@ export const standIns = {
     return null
   },
   browserCookieSources(): DiscoveredCookieSource[] {
-    return [...STAND_IN_COOKIE_SOURCES]
+    const builtIn: DiscoveredCookieSource[] = standInSiteSignIns.map((entry) => ({
+      source: { browser: "tsundoku", profile: entry.id },
+      profileName:
+        entry.label.toLowerCase() === entry.site.toLowerCase() ? entry.site : `${entry.label} (${entry.site})`,
+      containerName: null,
+      containerColor: null,
+      isDefaultProfile: false,
+    }))
+    return [...builtIn, ...STAND_IN_COOKIE_SOURCES]
+  },
+  listSiteSignIns(): SiteSignIn[] {
+    return [...standInSiteSignIns]
+  },
+  getActiveSiteSignIn(): SiteSignInSessionState | null {
+    return standInActiveSiteSession
+  },
+  startSiteSignIn(params: {
+    url: string
+    site?: string | null
+    label?: string | null
+    existingId?: string | null
+  }): SiteSignInSessionState {
+    const normalizedSite = normalizeStandInSite(params.site ?? params.url) ?? "example.com"
+    const cleanUrl = params.url.includes("://") ? params.url.trim() : `https://${normalizedSite}/`
+    const label = params.label?.trim() || normalizedSite
+    standInActiveSiteSession = {
+      sessionId: `standin-session-${Date.now()}`,
+      site: normalizedSite,
+      label,
+      url: cleanUrl,
+      windowOpen: true,
+      capturedCount: 0,
+      existingId: params.existingId ?? null,
+    }
+    notifyStandInSiteSession()
+    return standInActiveSiteSession
+  },
+  navigateSiteSignIn(url: string): SiteSignInSessionState {
+    if (!standInActiveSiteSession) throw new Error("No active sign-in session.")
+    const cleanUrl = url.includes("://") ? url.trim() : `https://${url.trim()}`
+    standInActiveSiteSession = { ...standInActiveSiteSession, url: cleanUrl }
+    notifyStandInSiteSession()
+    return standInActiveSiteSession
+  },
+  finishSiteSignIn(label: string | null): SiteSignIn {
+    if (!standInActiveSiteSession) throw new Error("No active sign-in session.")
+    const active = standInActiveSiteSession
+    const existingIndex = active.existingId
+      ? standInSiteSignIns.findIndex((item) => item.id === active.existingId)
+      : -1
+    const id =
+      existingIndex >= 0
+        ? standInSiteSignIns[existingIndex].id
+        : allocateStandInSiteId(active.site)
+    const entry: SiteSignIn = {
+      id,
+      site: active.site,
+      label: label?.trim() || active.label || active.site,
+      kind: "builtIn",
+      cookieCount: 6,
+      domains: [active.site],
+      updatedAt: Date.now(),
+    }
+    if (existingIndex >= 0) standInSiteSignIns[existingIndex] = entry
+    else standInSiteSignIns.push(entry)
+    standInActiveSiteSession = null
+    notifyStandInSiteSession()
+    notifyStandInSiteSignIns()
+    return entry
+  },
+  cancelSiteSignIn(): void {
+    standInActiveSiteSession = null
+    notifyStandInSiteSession()
+  },
+  importSiteCookies(params: {
+    path: string
+    site?: string | null
+    label?: string | null
+    existingId?: string | null
+  }): SiteSignIn {
+    const inferred =
+      normalizeStandInSite(params.site ?? "") ??
+      (params.path.toLowerCase().includes("exhentai") ? "exhentai.org" : "imported-site.org")
+    const existingIndex = params.existingId
+      ? standInSiteSignIns.findIndex((item) => item.id === params.existingId)
+      : -1
+    const id =
+      existingIndex >= 0
+        ? standInSiteSignIns[existingIndex].id
+        : allocateStandInSiteId(inferred)
+    const entry: SiteSignIn = {
+      id,
+      site: inferred,
+      label: params.label?.trim() || (existingIndex >= 0 ? standInSiteSignIns[existingIndex].label : inferred),
+      kind: "imported",
+      cookieCount: 4,
+      domains: [inferred],
+      updatedAt: Date.now(),
+    }
+    if (existingIndex >= 0) standInSiteSignIns[existingIndex] = entry
+    else standInSiteSignIns.push(entry)
+    notifyStandInSiteSignIns()
+    return entry
+  },
+  renameSiteSignIn(id: string, label: string): SiteSignIn {
+    const index = standInSiteSignIns.findIndex((item) => item.id === id)
+    if (index < 0) throw new Error("Not found")
+    const updated: SiteSignIn = { ...standInSiteSignIns[index], label: label.trim() || standInSiteSignIns[index].site }
+    standInSiteSignIns[index] = updated
+    notifyStandInSiteSignIns()
+    return updated
+  },
+  removeSiteSignIn(id: string): void {
+    const next = standInSiteSignIns.filter((item) => item.id !== id)
+    standInSiteSignIns.splice(0, standInSiteSignIns.length, ...next)
+    notifyStandInSiteSignIns()
   },
   setPendingCookieSource(id: number, cookieSource: CookieSource | null): void {
     const normalized = normalizeCookieSource(cookieSource)
@@ -3663,6 +3780,57 @@ export function subscribeStandInPackages(handler: (overview: PackagesOverview) =
 export function subscribeStandInWatched(handler: (sources: WatchedSource[], scheduled: boolean) => void): () => void {
   standInWatchedListeners.add(handler)
   return () => standInWatchedListeners.delete(handler)
+}
+
+const standInSiteSignIns: SiteSignIn[] = [
+  {
+    id: "exhentai.org",
+    site: "exhentai.org",
+    label: "ExHentai",
+    kind: "builtIn",
+    cookieCount: 5,
+    domains: ["exhentai.org", "e-hentai.org"],
+    updatedAt: Date.now() - 2 * 3_600_000,
+  },
+]
+let standInActiveSiteSession: SiteSignInSessionState | null = null
+const standInSiteSignInListeners = new Set<(items: SiteSignIn[]) => void>()
+const standInSiteSessionListeners = new Set<(session: SiteSignInSessionState | null) => void>()
+
+function notifyStandInSiteSignIns() {
+  const snapshot = [...standInSiteSignIns]
+  for (const listener of standInSiteSignInListeners) listener(snapshot)
+}
+
+function notifyStandInSiteSession() {
+  for (const listener of standInSiteSessionListeners) listener(standInActiveSiteSession)
+}
+
+export function subscribeStandInSiteSignIns(handler: (items: SiteSignIn[]) => void): () => void {
+  standInSiteSignInListeners.add(handler)
+  return () => standInSiteSignInListeners.delete(handler)
+}
+
+export function subscribeStandInSiteSignInSession(
+  handler: (session: SiteSignInSessionState | null) => void,
+): () => void {
+  standInSiteSessionListeners.add(handler)
+  return () => standInSiteSessionListeners.delete(handler)
+}
+
+function normalizeStandInSite(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase()
+  if (!trimmed) return null
+  const withoutScheme = trimmed.includes("://") ? trimmed.split("://", 2)[1] : trimmed
+  const host = (withoutScheme.split(/[/?#]/, 1)[0] ?? "").split(":", 1)[0]?.replace(/^www\./, "") ?? ""
+  return host.includes(".") ? host : null
+}
+
+function allocateStandInSiteId(site: string): string {
+  if (!standInSiteSignIns.some((item) => item.id === site)) return site
+  let suffix = 2
+  while (standInSiteSignIns.some((item) => item.id === `${site}-${suffix}`)) suffix += 1
+  return `${site}-${suffix}`
 }
 
 export const standInPackageActions = {

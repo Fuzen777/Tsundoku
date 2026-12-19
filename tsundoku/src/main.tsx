@@ -20,6 +20,8 @@ import {
   onPausedChanged,
   onPixivAccountChanged,
   onPixivWarningChanged,
+  onSiteSignInSessionChanged,
+  onSiteSignInsChanged,
   onToolsChanged,
   queryKeys,
   writeUiDebugLog,
@@ -93,6 +95,12 @@ if (windowKind === "toasts") {
   void onPixivAccountChanged((account) => queryClient.setQueryData(queryKeys.pixivAccount, account))
   void onPixivWarningChanged((status) => queryClient.setQueryData(queryKeys.pixivWarning, status))
   void onFanboxSignInChanged((signIn) => queryClient.setQueryData(queryKeys.fanboxSignIn, signIn))
+  void onSiteSignInsChanged((items) => {
+    queryClient.setQueryData(queryKeys.siteSignIns, items)
+    void queryClient.invalidateQueries({ queryKey: queryKeys.browserCookieSources })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.supportedSites })
+  })
+  void onSiteSignInSessionChanged((session) => queryClient.setQueryData(queryKeys.activeSiteSignIn, session))
 
   createRoot(document.getElementById("root")!).render(
     <StrictMode>

@@ -173,6 +173,12 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   entry("click-n-load", "settings-adding", text.clickNLoad, ["clicknload", "click'n'load", "filecrypt", "jdownloader", "9666"]),
 
   // Accounts
+  entry(
+    "sign-ins-sites",
+    "settings-sign-ins",
+    text.signIns.siteSignIns,
+    ["site", "login", "sign in", "cookies.txt", "import", "webview", "exhentai", "account"],
+  ),
   entry("sign-ins-pixiv", "settings-sign-ins", text.signIns.pixiv, ["pixiv", "login", "account", "warning", "messages", "oauth"]),
   entry("sign-ins-fanbox", "settings-sign-ins", text.signIns.fanbox, ["fanbox", "pixiv", "login", "account", "supporter"]),
   entry("cookies", "settings-cookies", text.cookies, ["cookies", "browser", "firefox", "zen", "chrome", "edge", "signed in", "age"]),

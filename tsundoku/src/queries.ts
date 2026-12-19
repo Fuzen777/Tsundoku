@@ -16,10 +16,12 @@ import {
   getBrowserCookieSources,
   getBrowserSeen,
   getBrowserStatus,
+  getActiveSiteSignIn,
   getFanboxSignIn,
   getPaused,
   getPixivAccount,
   getPixivWarningStatus,
+  getSiteSignIns,
   getAppInfo,
   getAppearanceOptions,
   getBackgroundOptions,
@@ -960,6 +962,16 @@ export function usePixivAccount() {
 /** Whether Tsundoku is signed in to Fanbox; the app's event keeps it current (main.tsx). */
 export function useFanboxSignIn() {
   return useQuery({ queryKey: queryKeys.fanboxSignIn, queryFn: getFanboxSignIn, staleTime: Infinity })
+}
+
+/** Saved built-in site sign-ins and imported cookies.txt sessions (Settings → Sign-Ins). */
+export function useSiteSignIns() {
+  return useQuery({ queryKey: queryKeys.siteSignIns, queryFn: getSiteSignIns, staleTime: Infinity })
+}
+
+/** Active WebView2 site sign-in session while a sign-in window is open or awaiting confirmation. */
+export function useActiveSiteSignIn() {
+  return useQuery({ queryKey: queryKeys.activeSiteSignIn, queryFn: getActiveSiteSignIn, staleTime: Infinity })
 }
 
 /** The check of Pixiv's messages for a warning; the app's event keeps it current (main.tsx). */
