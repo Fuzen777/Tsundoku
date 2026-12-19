@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.222 · 2026-12-19
+
+### Added
+
+- **Live Downloads Tab & Toolbar Progress Indicator (TSUN-135)**: updated Tsundoku's browser extension (`0.5.12`) to complete the shared 4-tab popup shell (**Overview | Downloads | Images | Streams**). The **Downloads** tab shows both active/recent queue **Downloads** and started **Torrents** with live progress bars, speed, size, search filtering, status chips (`All`, `Active`, `Finished`), a **Pause All / Resume All** toggle synced with Tsundoku's Pause Everything, and per-row **Pause**/**Resume**, **Retry**, two-step **Cancel** → **Confirm**, **Show in Folder**, and **Open in Tsundoku** controls. Opening the popup strictly uses non-launching native-messaging probes (`downloadsSnapshot`, `subscribeDownloads`, `unsubscribeDownloads`, `noLaunch: true`) so a closed Tsundoku is never launched unexpectedly, pushes live snapshot diffs every 800 ms only while a popup port is open, and draws a connected-only bottom progress bar onto the toolbar icon (`browser.action.setIcon` via `OffscreenCanvas`, matching the active accent and turning red on failure, restoring `icon.svg` when idle or disconnected) without changing badge text priority (`Extension Update > Flash Toast > Per-Tab Stream Count`).
+
 ## 0.2.221 · 2026-12-19
 
 ### Added

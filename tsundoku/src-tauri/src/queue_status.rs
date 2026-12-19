@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{AppHandle, Manager};
+use tsundoku_core::browser::ExtensionProgressIndicator;
 use tsundoku_core::downloads::{DownloadProgress, QueueItem, QueueRun, TaskbarProgress};
 use tsundoku_core::torrents::{Torrent, TorrentProgress};
 
@@ -110,8 +111,11 @@ impl QueueStatus {
         if wanted == state.wanted {
             return;
         }
-        state.wanted = wanted;
+        state.wanted = wanted.clone();
         drop(state);
+        if let Some(browser) = app.try_state::<crate::browser::Browser>() {
+            browser.download_progress_changed(extension_progress(wanted.taskbar));
+        }
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(status) = handle.try_state::<Arc<QueueStatus>>() {
@@ -135,6 +139,31 @@ impl QueueStatus {
             background::set_tray_tooltip(app, wanted.tooltip.as_deref());
         }
         self.lock().shown = wanted;
+    }
+}
+
+fn extension_progress(taskbar: TaskbarProgress) -> ExtensionProgressIndicator {
+    match taskbar {
+        TaskbarProgress::Hidden => ExtensionProgressIndicator {
+            active: false,
+            percent: None,
+            failed: false,
+        },
+        TaskbarProgress::Indeterminate => ExtensionProgressIndicator {
+            active: true,
+            percent: None,
+            failed: false,
+        },
+        TaskbarProgress::Normal(percent) => ExtensionProgressIndicator {
+            active: true,
+            percent: Some(percent.min(100) as u8),
+            failed: false,
+        },
+        TaskbarProgress::Failed(percent) => ExtensionProgressIndicator {
+            active: true,
+            percent: Some(percent.min(100) as u8),
+            failed: true,
+        },
     }
 }
 

@@ -9,18 +9,21 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tsundoku_core::browser::{
     Bridge, BridgeListener, BrowserImageBatch, BrowserStatus, BrowserStream, ExtensionAppearance,
-    HelperRegistration, Offer, SeenDownload, SentImagesOutcome, SentLinkOutcome, ShippedExtension,
-    TakeSink, UrlStatus, extension, host_name, resolve_url_statuses,
+    ExtensionDownloadControl, ExtensionDownloadItem, ExtensionDownloadKind, ExtensionDownloadState,
+    ExtensionDownloadsSnapshot, ExtensionProgressIndicator, HelperRegistration, Offer,
+    SeenDownload, SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink, UrlStatus,
+    extension, host_name, resolve_url_statuses,
 };
 use tsundoku_core::downloads::{
-    AdoptedDirect, BrowserCookies, DownloadQueue, TakenDirect, video_for_direct,
+    AdoptedDirect, BrowserCookies, DownloadQueue, QueueState, TakenDirect, video_for_direct,
 };
 use tsundoku_core::history::{History, PastDownload};
 use tsundoku_core::metadata::{DirectDetails, VideoInfo};
 use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::rules::{self, RuleSubject, TakeBrowserRule};
 use tsundoku_core::settings::{AppearanceSettings, BrowserSettings, SettingsStore};
-use tsundoku_core::torrents::{self, Torrents};
+use tsundoku_core::toast_stack::NotificationTarget;
+use tsundoku_core::torrents::{self, TorrentState, Torrents};
 
 /// Sent with a download in Seen in the Browser whenever it changes.
 const SEEN_EVENT: &str = "browser-seen";
@@ -71,6 +74,13 @@ impl Browser {
     pub fn appearance_changed(&self, appearance: &AppearanceSettings) {
         if let Some(bridge) = &self.bridge {
             bridge.set_appearance(ExtensionAppearance::from(appearance));
+        }
+    }
+
+    /// Updates connected extensions' toolbar icon progress indicator.
+    pub fn download_progress_changed(&self, indicator: ExtensionProgressIndicator) {
+        if let Some(bridge) = &self.bridge {
+            bridge.set_download_progress(indicator);
         }
     }
 }
@@ -325,6 +335,340 @@ impl TakeSink for QueueTakeSink {
             queue.as_deref(),
             torrents.as_deref(),
         )
+    }
+
+    fn downloads_snapshot(&self) -> ExtensionDownloadsSnapshot {
+        let mut items: Vec<ExtensionDownloadItem> = Vec::new();
+        let mut finished_downloads: Vec<ExtensionDownloadItem> = Vec::new();
+
+        if let Some(queue) = self.queue.upgrade() {
+            for item in queue.items() {
+                let state = match item.state {
+                    QueueState::Running => ExtensionDownloadState::Downloading,
+                    QueueState::Waiting => ExtensionDownloadState::Waiting,
+                    QueueState::Stopped => ExtensionDownloadState::Paused,
+                    QueueState::Done => ExtensionDownloadState::Finished,
+                    QueueState::Failed => ExtensionDownloadState::Failed,
+                };
+                let (percent, downloaded_bytes, total_bytes, speed) = match &item.progress {
+                    Some(progress) => {
+                        let pct = progress.fraction.map(|f| (f * 100.0).clamp(0.0, 100.0));
+                        let spd = if state == ExtensionDownloadState::Downloading {
+                            progress
+                                .speed
+                                .filter(|s| s.is_finite() && *s > 0.0)
+                                .map(|s| s.round() as u64)
+                        } else {
+                            None
+                        };
+                        (pct, progress.downloaded_bytes, progress.total_bytes, spd)
+                    }
+                    None if state == ExtensionDownloadState::Finished => {
+                        let size = item
+                            .result
+                            .as_ref()
+                            .and_then(|r| r.file_size)
+                            .and_then(|s| u64::try_from(s).ok());
+                        (Some(100.0), size, size, None)
+                    }
+                    None => (None, None, None, None),
+                };
+                let mapped = ExtensionDownloadItem {
+                    id: item.id,
+                    kind: ExtensionDownloadKind::Download,
+                    title: item.custom_name.clone().unwrap_or(item.video.title),
+                    site: if item.video.site_name.trim().is_empty() {
+                        item.video.site
+                    } else {
+                        item.video.site_name
+                    },
+                    state,
+                    percent,
+                    downloaded_bytes,
+                    total_bytes,
+                    speed,
+                    error: item.error.as_ref().map(ToString::to_string),
+                    added_at: item.added_at,
+                    can_show_in_folder: state == ExtensionDownloadState::Finished
+                        && item.result.is_some(),
+                };
+                if state == ExtensionDownloadState::Finished {
+                    finished_downloads.push(mapped);
+                } else {
+                    items.push(mapped);
+                }
+            }
+        }
+        finished_downloads.sort_by_key(|item| std::cmp::Reverse(item.added_at));
+        finished_downloads.truncate(40);
+        items.extend(finished_downloads);
+
+        if let Some(torrents) = self.torrents.upgrade() {
+            for torrent in torrents.list() {
+                if torrent.state == TorrentState::Ready {
+                    continue;
+                }
+                let state = match torrent.state {
+                    TorrentState::GettingFileList
+                    | TorrentState::Waiting
+                    | TorrentState::Moving => ExtensionDownloadState::Waiting,
+                    TorrentState::Checking | TorrentState::Downloading => {
+                        ExtensionDownloadState::Downloading
+                    }
+                    TorrentState::Stopped => ExtensionDownloadState::Paused,
+                    TorrentState::Seeding => ExtensionDownloadState::Seeding,
+                    TorrentState::Finished => ExtensionDownloadState::Finished,
+                    TorrentState::FilesMissing | TorrentState::NeedsAttention => {
+                        ExtensionDownloadState::Failed
+                    }
+                    TorrentState::Ready => continue,
+                };
+                let (percent, downloaded_bytes, total_bytes, speed) = match &torrent.progress {
+                    Some(progress) => {
+                        let pct = if torrent.state == TorrentState::Checking {
+                            progress
+                                .checked
+                                .map(|c| (f64::from(c) * 100.0).clamp(0.0, 100.0))
+                        } else if progress.wanted > 0 {
+                            Some(
+                                (progress.done as f64 / progress.wanted as f64 * 100.0)
+                                    .clamp(0.0, 100.0),
+                            )
+                        } else {
+                            None
+                        };
+                        let spd = if state == ExtensionDownloadState::Downloading
+                            && progress.download_speed > 0
+                        {
+                            Some(progress.download_speed)
+                        } else {
+                            None
+                        };
+                        (
+                            pct,
+                            Some(progress.done),
+                            (progress.wanted > 0).then_some(progress.wanted),
+                            spd,
+                        )
+                    }
+                    None if matches!(
+                        state,
+                        ExtensionDownloadState::Finished | ExtensionDownloadState::Seeding
+                    ) =>
+                    {
+                        (Some(100.0), None, None, None)
+                    }
+                    None => (None, None, None, None),
+                };
+                let title = torrent
+                    .custom_name
+                    .clone()
+                    .or(torrent.name)
+                    .unwrap_or_else(|| "Torrent".to_owned());
+                let site = torrent
+                    .trackers
+                    .first()
+                    .map(|tracker| tracker.name.clone())
+                    .unwrap_or_else(|| torrents::SITE_NAME.to_owned());
+                items.push(ExtensionDownloadItem {
+                    id: torrent.id,
+                    kind: ExtensionDownloadKind::Torrent,
+                    title,
+                    site,
+                    state,
+                    percent,
+                    downloaded_bytes,
+                    total_bytes,
+                    speed,
+                    error: torrent.problem.as_ref().map(ToString::to_string),
+                    added_at: torrent.added_at,
+                    can_show_in_folder: matches!(
+                        state,
+                        ExtensionDownloadState::Finished | ExtensionDownloadState::Seeding
+                    ),
+                });
+            }
+        }
+
+        let bucket = |state: ExtensionDownloadState| match state {
+            ExtensionDownloadState::Downloading => 0u8,
+            ExtensionDownloadState::Waiting => 1,
+            ExtensionDownloadState::Paused => 2,
+            ExtensionDownloadState::Failed => 3,
+            ExtensionDownloadState::Seeding => 4,
+            ExtensionDownloadState::Finished => 5,
+        };
+        items.sort_by(|a, b| {
+            bucket(a.state)
+                .cmp(&bucket(b.state))
+                .then_with(|| b.added_at.cmp(&a.added_at))
+        });
+
+        let active_count = u32::try_from(
+            items
+                .iter()
+                .filter(|item| {
+                    matches!(
+                        item.state,
+                        ExtensionDownloadState::Downloading
+                            | ExtensionDownloadState::Waiting
+                            | ExtensionDownloadState::Paused
+                    )
+                })
+                .count(),
+        )
+        .unwrap_or(u32::MAX);
+        let has_failed = items
+            .iter()
+            .any(|item| item.state == ExtensionDownloadState::Failed);
+        let downloading_percents: Vec<f64> = items
+            .iter()
+            .filter(|item| item.state == ExtensionDownloadState::Downloading)
+            .filter_map(|item| item.percent)
+            .collect();
+        let overall_percent = if downloading_percents.is_empty() {
+            None
+        } else {
+            let avg = downloading_percents.iter().sum::<f64>() / downloading_percents.len() as f64;
+            Some(avg.round().clamp(0.0, 100.0) as u8)
+        };
+        let paused_everything = self.settings.get().paused.any();
+
+        ExtensionDownloadsSnapshot {
+            items,
+            active_count,
+            paused_everything,
+            overall_percent,
+            has_failed,
+        }
+    }
+
+    fn control_download(&self, control: ExtensionDownloadControl) -> Result<(), String> {
+        let is_torrent = control.kind.as_deref() == Some("torrent");
+        match control.action.as_str() {
+            "togglePauseAll" => crate::pause::toggle(&self.app)
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            "openInApp" => {
+                let target = if is_torrent {
+                    NotificationTarget::Torrents
+                } else {
+                    NotificationTarget::Queue
+                };
+                crate::focus_main_window(&self.app);
+                let _ = self.app.emit_to("main", "navigate-to-view", target);
+                Ok(())
+            }
+            "pause" => {
+                let id = control.id.ok_or_else(|| "missing id".to_owned())?;
+                if is_torrent {
+                    let torrents = self
+                        .torrents
+                        .upgrade()
+                        .ok_or_else(|| "the torrent list is closed".to_owned())?;
+                    let is_seeding = torrents
+                        .list()
+                        .into_iter()
+                        .find(|t| t.id == id)
+                        .is_some_and(|t| t.state == TorrentState::Seeding);
+                    if is_seeding {
+                        torrents.stop_seeding(id).map_err(|e| e.to_string())
+                    } else {
+                        torrents.stop(id).map_err(|e| e.to_string())
+                    }
+                } else {
+                    let queue = self
+                        .queue
+                        .upgrade()
+                        .ok_or_else(|| "the download queue is closed".to_owned())?;
+                    queue.stop(id).map_err(|e| e.to_string())
+                }
+            }
+            "resume" => {
+                let id = control.id.ok_or_else(|| "missing id".to_owned())?;
+                if is_torrent {
+                    let torrents = self
+                        .torrents
+                        .upgrade()
+                        .ok_or_else(|| "the torrent list is closed".to_owned())?;
+                    let is_finished = torrents
+                        .list()
+                        .into_iter()
+                        .find(|t| t.id == id)
+                        .is_some_and(|t| t.state == TorrentState::Finished);
+                    if is_finished {
+                        torrents.resume_seeding(id).map_err(|e| e.to_string())
+                    } else {
+                        torrents.resume(id).map_err(|e| e.to_string())
+                    }
+                } else {
+                    let queue = self
+                        .queue
+                        .upgrade()
+                        .ok_or_else(|| "the download queue is closed".to_owned())?;
+                    queue.resume(id).map_err(|e| e.to_string())
+                }
+            }
+            "retry" => {
+                let id = control.id.ok_or_else(|| "missing id".to_owned())?;
+                if is_torrent {
+                    let torrents = self
+                        .torrents
+                        .upgrade()
+                        .ok_or_else(|| "the torrent list is closed".to_owned())?;
+                    torrents.try_again(id).map_err(|e| e.to_string())
+                } else {
+                    let queue = self
+                        .queue
+                        .upgrade()
+                        .ok_or_else(|| "the download queue is closed".to_owned())?;
+                    queue.retry(id).map_err(|e| e.to_string())
+                }
+            }
+            "cancel" => {
+                let id = control.id.ok_or_else(|| "missing id".to_owned())?;
+                if is_torrent {
+                    let torrents = self
+                        .torrents
+                        .upgrade()
+                        .ok_or_else(|| "the torrent list is closed".to_owned())?;
+                    torrents
+                        .remove(&[id], false)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                } else {
+                    let queue = self
+                        .queue
+                        .upgrade()
+                        .ok_or_else(|| "the download queue is closed".to_owned())?;
+                    queue.cancel(id).map_err(|e| e.to_string())
+                }
+            }
+            "showInFolder" => {
+                let id = control.id.ok_or_else(|| "missing id".to_owned())?;
+                let path = if is_torrent {
+                    let torrents = self
+                        .torrents
+                        .upgrade()
+                        .ok_or_else(|| "the torrent list is closed".to_owned())?;
+                    torrents.primary_file_path(id).map_err(|e| e.to_string())?
+                } else {
+                    let queue = self
+                        .queue
+                        .upgrade()
+                        .ok_or_else(|| "the download queue is closed".to_owned())?;
+                    let item = queue
+                        .items()
+                        .into_iter()
+                        .find(|entry| entry.id == id)
+                        .ok_or_else(|| "download not found".to_owned())?;
+                    let raw = item.result.map(|r| r.file_path).unwrap_or(item.folder);
+                    PathBuf::from(raw)
+                };
+                crate::shell::show_in_folders(&[path]).map_err(|e| e.to_string())
+            }
+            other => Err(format!("unknown action: {other}")),
+        }
     }
 
     fn browser_connected(&self) {

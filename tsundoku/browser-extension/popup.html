@@ -64,8 +64,8 @@
       .popup-tabs {
         display: flex;
         align-items: stretch;
-        gap: 4px;
-        padding: 0 12px;
+        gap: 2px;
+        padding: 0 10px;
         background: var(--color-bg);
         border-bottom: 1px solid var(--color-line);
         flex-shrink: 0;
@@ -78,14 +78,15 @@
         background: transparent;
         color: var(--color-fg-secondary);
         font: inherit;
-        font-size: 12.5px;
+        font-size: 12px;
         font-weight: 500;
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 5px;
         height: 34px;
-        padding: 0 10px;
+        padding: 0 8px;
         cursor: pointer;
+        white-space: nowrap;
         border-bottom: 2px solid transparent;
         transition: color 120ms ease, border-color 120ms ease;
       }
@@ -572,6 +573,218 @@
       .images-footer .feedback-line {
         margin: 0;
       }
+
+      /* Downloads tab */
+      .tab-panel-downloads {
+        padding: 0;
+        gap: 0;
+        flex: 1;
+        min-height: 0;
+      }
+
+      .downloads-toolbar {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 10px 12px 9px;
+        background: var(--color-bg);
+        border-bottom: 1px solid var(--color-line);
+        flex-shrink: 0;
+      }
+
+      .downloads-search-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .downloads-search-row .ts-input {
+        flex: 1;
+        height: 28px;
+        font-size: 12px;
+      }
+
+      .downloads-list-wrap {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 10px 12px;
+      }
+
+      .downloads-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .dl-row {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding: 9px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--color-line);
+        background: var(--color-card);
+      }
+
+      .dl-row-top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .dl-title {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--color-fg);
+        overflow-wrap: anywhere;
+        line-height: 1.3;
+      }
+
+      .dl-badges {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+
+      .dl-tag {
+        display: inline-flex;
+        align-items: center;
+        height: 17px;
+        padding: 0 6px;
+        border-radius: 9999px;
+        font-size: 10px;
+        font-weight: 600;
+        background: var(--color-input-hover);
+        color: var(--color-fg-secondary);
+        white-space: nowrap;
+      }
+
+      .dl-tag[data-tone="accent"] {
+        background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+        color: var(--color-accent);
+      }
+
+      .dl-tag[data-tone="success"] {
+        background: color-mix(in srgb, var(--color-success) 18%, transparent);
+        color: var(--color-success);
+      }
+
+      .dl-tag[data-tone="warning"] {
+        background: color-mix(in srgb, var(--color-warning) 18%, transparent);
+        color: var(--color-warning);
+      }
+
+      .dl-tag[data-tone="danger"] {
+        background: color-mix(in srgb, var(--color-danger) 18%, transparent);
+        color: var(--color-danger);
+      }
+
+      .dl-bar-track {
+        width: 100%;
+        height: 4px;
+        border-radius: 9999px;
+        background: var(--color-input-hover);
+        overflow: hidden;
+      }
+
+      .dl-bar-fill {
+        height: 100%;
+        border-radius: 9999px;
+        background: var(--color-accent);
+        transition: width 180ms ease;
+      }
+
+      .dl-bar-fill[data-tone="success"] {
+        background: var(--color-success);
+      }
+
+      .dl-bar-fill[data-tone="warning"] {
+        background: var(--color-warning);
+      }
+
+      .dl-bar-fill[data-tone="danger"] {
+        background: var(--color-danger);
+      }
+
+      .dl-bar-fill[data-indeterminate="true"] {
+        width: 38%;
+        animation: dl-indeterminate 1.2s ease-in-out infinite;
+      }
+
+      @keyframes dl-indeterminate {
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(280%); }
+      }
+
+      .dl-meta {
+        font-size: 11px;
+        color: var(--color-fg-secondary);
+        overflow-wrap: anywhere;
+      }
+
+      .dl-error {
+        font-size: 11px;
+        color: var(--color-danger);
+        overflow-wrap: anywhere;
+      }
+
+      .dl-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 4px;
+        margin-top: 2px;
+      }
+
+      .dl-action-btn {
+        appearance: none;
+        border: 1px solid var(--color-line);
+        background: var(--color-input);
+        color: var(--color-fg);
+        font: inherit;
+        font-size: 11px;
+        font-weight: 500;
+        height: 22px;
+        padding: 0 7px;
+        border-radius: 5px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+
+      .dl-action-btn:hover {
+        background: var(--color-input-hover);
+      }
+
+      .dl-action-btn[data-danger="true"] {
+        border-color: var(--color-danger);
+        color: var(--color-danger);
+        background: color-mix(in srgb, var(--color-danger) 12%, var(--color-card));
+      }
+
+      .dl-action-btn:focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 1px;
+      }
+
+      .downloads-feedback {
+        padding: 6px 12px 9px;
+        margin: 0;
+        border-top: 1px solid var(--color-line);
+        background: var(--color-bg);
+        flex-shrink: 0;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .dl-bar-fill,
+        .dl-bar-fill[data-indeterminate="true"] {
+          transition: none !important;
+          animation: none !important;
+        }
+      }
     </style>
   </head>
   <body>
@@ -593,6 +806,10 @@
       <nav class="popup-tabs" role="tablist" aria-label="Extension Views">
         <button id="tab-overview" class="popup-tab" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
           Overview
+        </button>
+        <button id="tab-downloads" class="popup-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-downloads" data-tab="downloads">
+          <span>Downloads</span>
+          <span id="tab-downloads-badge" class="tab-badge" hidden>0</span>
         </button>
         <button id="tab-images" class="popup-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-images" data-tab="images">
           <span>Images</span>
@@ -722,6 +939,25 @@
             </div>
             <ul id="latest" class="list-reset latest-list"></ul>
           </section>
+        </div>
+
+        <div id="panel-downloads" class="tab-panel tab-panel-downloads" role="tabpanel" aria-labelledby="tab-downloads" hidden>
+          <div class="downloads-toolbar">
+            <div class="downloads-search-row">
+              <input id="downloads-search" class="ts-input" type="text" placeholder="Filter Downloads…" />
+              <button id="downloads-pause-all" class="ts-btn ts-btn-secondary ts-btn-sm" type="button">
+                Pause All
+              </button>
+            </div>
+            <div id="downloads-filter-chips" class="chip-row" aria-label="Downloads Status Filter"></div>
+          </div>
+
+          <div class="downloads-list-wrap">
+            <div id="downloads-empty" class="images-empty">No downloads yet.</div>
+            <ul id="downloads-list" class="list-reset downloads-list" hidden></ul>
+          </div>
+
+          <p id="downloads-result" class="feedback-line downloads-feedback" hidden></p>
         </div>
 
         <div id="panel-images" class="tab-panel tab-panel-images" role="tabpanel" aria-labelledby="tab-images" hidden>

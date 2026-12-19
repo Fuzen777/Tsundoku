@@ -1,7 +1,16 @@
-// The popup: live theme/accent sync, shared tab shell (Overview, Images, Streams), connection status pill, capture controls,
-// on-demand bulk image scanner with package grouping, Detected Videos, Page Restyling, and latest verdicts.
+// The popup: live theme/accent sync, shared 4-tab shell (Overview, Downloads, Images, Streams), connection status pill,
+// capture controls, live Downloads + Torrents monitor, on-demand bulk image scanner with package grouping,
+// Detected Videos, Page Restyling, and latest verdicts.
 
 import { isOlderVersion, recordSentence } from './confirmations.js'
+import {
+  DEFAULT_DOWNLOAD_FILTER,
+  DOWNLOAD_FILTERS,
+  availableRowActions,
+  downloadStateLabel,
+  filterDownloads,
+  formatSizeProgress,
+} from './downloads.js'
 import {
   DEFAULT_MIN_DIMENSION,
   IMAGE_FORMATS,
@@ -126,6 +135,78 @@ let imageFilters = {
 }
 let packageNameEdited = false
 
+let downloadsSnapshot = null
+let downloadsFilter = DEFAULT_DOWNLOAD_FILTER
+let downloadsQuery = ''
+let armedCancelKey = null
+let armedCancelTimer = null
+let downloadsFeedbackTimer = null
+
+const PREVIEW_DOWNLOADS_SNAPSHOT = {
+  items: [
+    {
+      id: 101,
+      kind: 'download',
+      title: 'Mountain Timelapse (1080p).mkv',
+      site: 'YouTube',
+      state: 'downloading',
+      percent: 64,
+      downloadedBytes: 128 * 1024 * 1024,
+      totalBytes: 200 * 1024 * 1024,
+      speed: 8.4 * 1024 * 1024,
+      error: null,
+      addedAt: Math.floor(Date.now() / 1000) - 90,
+      canShowInFolder: false,
+    },
+    {
+      id: 202,
+      kind: 'torrent',
+      title: 'Blender Open Movie Archive.iso',
+      site: 'tracker.example.org',
+      state: 'paused',
+      percent: 42,
+      downloadedBytes: 420 * 1024 * 1024,
+      totalBytes: 1000 * 1024 * 1024,
+      speed: null,
+      error: null,
+      addedAt: Math.floor(Date.now() / 1000) - 240,
+      canShowInFolder: false,
+    },
+    {
+      id: 103,
+      kind: 'download',
+      title: 'Design System Assets.zip',
+      site: 'Direct',
+      state: 'finished',
+      percent: 100,
+      downloadedBytes: 54 * 1024 * 1024,
+      totalBytes: 54 * 1024 * 1024,
+      speed: null,
+      error: null,
+      addedAt: Math.floor(Date.now() / 1000) - 600,
+      canShowInFolder: true,
+    },
+    {
+      id: 104,
+      kind: 'download',
+      title: 'Expired CDN Clip.mp4',
+      site: 'cdn.example.net',
+      state: 'failed',
+      percent: 18,
+      downloadedBytes: 9 * 1024 * 1024,
+      totalBytes: 50 * 1024 * 1024,
+      speed: null,
+      error: 'Link expired (HTTP 410).',
+      addedAt: Math.floor(Date.now() / 1000) - 420,
+      canShowInFolder: false,
+    },
+  ],
+  activeCount: 2,
+  pausedEverything: false,
+  overallPercent: 64,
+  hasFailed: true,
+}
+
 const standalonePreviewState = {
   enabled: true,
   take: true,
@@ -155,9 +236,10 @@ const standalonePreviewState = {
   restyleEnabled: true,
   restylePausedSites: [],
   appearance: appearanceFromSearch(globalThis.location?.search ?? '') ?? normalizeAppearance(null),
-  app: { version: '0.2.221', extension: '0.5.11', take: true },
+  app: { version: '0.2.222', extension: '0.5.12', take: true },
   appError: null,
-  version: '0.5.11',
+  downloadsSnapshot: PREVIEW_DOWNLOADS_SNAPSHOT,
+  version: '0.5.12',
   records: [
     { at: Date.now() - 120000, kind: 'taken', name: 'Sample_Archive.zip' },
     { at: Date.now() - 60000, kind: 'sent', name: 'Mountain Timelapse (1080p)', outcome: 'pending' },
@@ -213,13 +295,25 @@ function switchTab(nextTab) {
     const selected = button.dataset.tab === nextTab
     button.setAttribute('aria-selected', selected ? 'true' : 'false')
   }
-  for (const panel of ['overview', 'images', 'streams']) {
+  for (const panel of ['overview', 'downloads', 'images', 'streams']) {
     const el = document.getElementById(`panel-${panel}`)
     if (el) el.hidden = panel !== nextTab
   }
   if (nextTab === 'images' && !imagesScanned && !imagesScanning) {
     void scanImages()
   }
+}
+
+function updateDownloadsBadge() {
+  const badge = document.getElementById('tab-downloads-badge')
+  if (!badge) return
+  const count = currentAppConnected ? Number(downloadsSnapshot?.activeCount) || 0 : 0
+  if (count <= 0) {
+    badge.hidden = true
+    return
+  }
+  badge.hidden = false
+  badge.textContent = String(count)
 }
 
 function updateImagesBadge() {
@@ -322,6 +416,11 @@ function show(state) {
 
   showStreams(state)
   updateStreamsBadge(state)
+  if ('downloadsSnapshot' in state) {
+    downloadsSnapshot = state.downloadsSnapshot ?? null
+  }
+  updateDownloadsBadge()
+  renderDownloads()
   updateImagesSendButton()
   showFloatingVideoControls({
     enabled: state.floatingVideoButton !== false,
@@ -912,8 +1011,289 @@ extBrowser?.storage?.onChanged?.addListener((changes, area) => {
   }
 })
 
+function showDownloadsFeedback(text) {
+  const el = document.getElementById('downloads-result')
+  if (!el) return
+  el.textContent = text
+  el.hidden = !text
+  if (downloadsFeedbackTimer) clearTimeout(downloadsFeedbackTimer)
+  if (text) {
+    downloadsFeedbackTimer = setTimeout(() => {
+      el.hidden = true
+    }, 2400)
+  }
+}
+
+function recomputePreviewSnapshot() {
+  if (!downloadsSnapshot) return
+  const items = downloadsSnapshot.items ?? []
+  const activeCount = items.filter(
+    (item) => item.state === 'downloading' || item.state === 'waiting' || item.state === 'paused',
+  ).length
+  downloadsSnapshot = {
+    ...downloadsSnapshot,
+    activeCount,
+    hasFailed: items.some((item) => item.state === 'failed'),
+  }
+}
+
+function renderDownloadsFilterChips() {
+  const wrap = document.getElementById('downloads-filter-chips')
+  if (!wrap) return
+  wrap.replaceChildren()
+  const labels = { all: 'All', active: 'Active', finished: 'Finished' }
+  for (const key of DOWNLOAD_FILTERS) {
+    const chip = document.createElement('button')
+    chip.type = 'button'
+    chip.className = 'filter-chip'
+    chip.setAttribute('aria-pressed', downloadsFilter === key ? 'true' : 'false')
+    chip.textContent = labels[key]
+    chip.addEventListener('click', () => {
+      downloadsFilter = key
+      renderDownloadsFilterChips()
+      renderDownloads()
+    })
+    wrap.append(chip)
+  }
+}
+
+function downloadStateTone(state) {
+  if (state === 'downloading') return 'accent'
+  if (state === 'finished' || state === 'seeding') return 'success'
+  if (state === 'paused' || state === 'waiting') return 'warning'
+  if (state === 'failed') return 'danger'
+  return 'neutral'
+}
+
+async function sendDownloadControl(control) {
+  if (!extBrowser?.runtime) {
+    if (control.action === 'togglePauseAll' && downloadsSnapshot) {
+      const nextPaused = !downloadsSnapshot.pausedEverything
+      downloadsSnapshot.pausedEverything = nextPaused
+      downloadsSnapshot.items = downloadsSnapshot.items.map((item) => {
+        if (nextPaused && (item.state === 'downloading' || item.state === 'waiting')) {
+          return { ...item, state: 'paused', speed: null }
+        }
+        if (!nextPaused && item.state === 'paused') {
+          return { ...item, state: 'downloading', speed: item.kind === 'torrent' ? 2.1 * 1024 * 1024 : 8.4 * 1024 * 1024 }
+        }
+        return item
+      })
+      recomputePreviewSnapshot()
+      updateDownloadsBadge()
+      renderDownloads()
+      showDownloadsFeedback(nextPaused ? 'Paused all downloads.' : 'Resumed all downloads.')
+      return
+    }
+    if (control.action === 'openInApp') {
+      showDownloadsFeedback(control.kind === 'torrent' ? 'Opened Torrents in Tsundoku.' : 'Opened Downloads in Tsundoku.')
+      return
+    }
+    if (control.action === 'showInFolder') {
+      showDownloadsFeedback('Opened file folder.')
+      return
+    }
+    if (downloadsSnapshot && typeof control.id === 'number') {
+      if (control.action === 'cancel') {
+        downloadsSnapshot.items = downloadsSnapshot.items.filter(
+          (item) => !(item.id === control.id && item.kind === control.kind),
+        )
+        showDownloadsFeedback('Cancelled item.')
+      } else {
+        downloadsSnapshot.items = downloadsSnapshot.items.map((item) => {
+          if (item.id !== control.id || item.kind !== control.kind) return item
+          if (control.action === 'pause') return { ...item, state: 'paused', speed: null }
+          if (control.action === 'resume') return { ...item, state: 'downloading', speed: 4.5 * 1024 * 1024 }
+          if (control.action === 'retry') return { ...item, state: 'waiting', error: null }
+          return item
+        })
+      }
+      recomputePreviewSnapshot()
+      updateDownloadsBadge()
+      renderDownloads()
+    }
+    return
+  }
+
+  const reply = await extBrowser.runtime
+    .sendMessage({ type: 'controlDownload', control })
+    .catch((error) => ({ ok: false, error: error?.message ?? 'Failed' }))
+  if (!reply?.ok) {
+    showDownloadsFeedback(reply?.error || "Couldn't complete action.")
+    return
+  }
+  if (reply.snapshot) {
+    downloadsSnapshot = reply.snapshot
+    updateDownloadsBadge()
+    renderDownloads()
+  }
+}
+
+function renderDownloads() {
+  const empty = document.getElementById('downloads-empty')
+  const list = document.getElementById('downloads-list')
+  const pauseAllBtn = document.getElementById('downloads-pause-all')
+  if (!empty || !list) return
+
+  const pausedAll = Boolean(downloadsSnapshot?.pausedEverything)
+  if (pauseAllBtn) {
+    pauseAllBtn.textContent = pausedAll ? 'Resume All' : 'Pause All'
+    pauseAllBtn.disabled = !currentAppConnected
+  }
+
+  if (!currentAppConnected) {
+    empty.hidden = false
+    empty.textContent = "Open Tsundoku to see live downloads."
+    list.hidden = true
+    list.replaceChildren()
+    return
+  }
+
+  const allItems = Array.isArray(downloadsSnapshot?.items) ? downloadsSnapshot.items : []
+  const shown = filterDownloads(allItems, { filter: downloadsFilter, query: downloadsQuery })
+
+  if (shown.length === 0) {
+    empty.hidden = false
+    empty.textContent = allItems.length === 0 ? 'No active or recent downloads.' : 'No downloads match the current filter.'
+    list.hidden = true
+    list.replaceChildren()
+    return
+  }
+
+  empty.hidden = true
+  list.hidden = false
+  list.replaceChildren()
+
+  const actionLabels = {
+    pause: 'Pause',
+    resume: 'Resume',
+    retry: 'Retry',
+    cancel: 'Cancel',
+    showInFolder: 'Show in Folder',
+    openInApp: 'Open in Tsundoku',
+  }
+
+  for (const item of shown) {
+    const li = document.createElement('li')
+    li.className = 'dl-row'
+
+    const top = document.createElement('div')
+    top.className = 'dl-row-top'
+    const title = document.createElement('span')
+    title.className = 'dl-title'
+    title.textContent = item.title || 'Download'
+
+    const badges = document.createElement('div')
+    badges.className = 'dl-badges'
+    if (item.kind === 'torrent') {
+      const torrentTag = document.createElement('span')
+      torrentTag.className = 'dl-tag'
+      torrentTag.textContent = 'Torrent'
+      badges.append(torrentTag)
+    }
+    const stateTag = document.createElement('span')
+    stateTag.className = 'dl-tag'
+    stateTag.setAttribute('data-tone', downloadStateTone(item.state))
+    stateTag.textContent = downloadStateLabel(item.state)
+    badges.append(stateTag)
+    top.append(title, badges)
+
+    const track = document.createElement('div')
+    track.className = 'dl-bar-track'
+    const fill = document.createElement('div')
+    fill.className = 'dl-bar-fill'
+    fill.setAttribute('data-tone', downloadStateTone(item.state))
+    const hasPercent = typeof item.percent === 'number' && Number.isFinite(item.percent)
+    if (item.state === 'downloading' && !hasPercent) {
+      fill.setAttribute('data-indeterminate', 'true')
+    } else {
+      const pct = item.state === 'finished' || item.state === 'seeding' ? 100 : hasPercent ? item.percent : 0
+      fill.style.width = `${Math.round(Math.min(100, Math.max(0, pct)))}%`
+    }
+    track.append(fill)
+
+    const meta = document.createElement('div')
+    meta.className = 'dl-meta'
+    const progressText = formatSizeProgress(item)
+    meta.textContent = progressText ? `${item.site || 'Direct'} · ${progressText}` : item.site || 'Direct'
+
+    li.append(top, track, meta)
+
+    if (item.error) {
+      const err = document.createElement('div')
+      err.className = 'dl-error'
+      err.textContent = item.error
+      li.append(err)
+    }
+
+    const actions = document.createElement('div')
+    actions.className = 'dl-actions'
+    const itemKey = `${item.kind}:${item.id}`
+    for (const action of availableRowActions(item)) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'dl-action-btn'
+      const isArmed = action === 'cancel' && armedCancelKey === itemKey
+      if (isArmed) {
+        btn.setAttribute('data-danger', 'true')
+        btn.textContent = 'Confirm'
+      } else {
+        btn.textContent = actionLabels[action] ?? action
+      }
+      btn.addEventListener('click', () => {
+        if (action === 'cancel' && armedCancelKey !== itemKey) {
+          armedCancelKey = itemKey
+          if (armedCancelTimer) clearTimeout(armedCancelTimer)
+          armedCancelTimer = setTimeout(() => {
+            armedCancelKey = null
+            renderDownloads()
+          }, 3000)
+          renderDownloads()
+          return
+        }
+        if (action === 'cancel') {
+          armedCancelKey = null
+          if (armedCancelTimer) {
+            clearTimeout(armedCancelTimer)
+            armedCancelTimer = null
+          }
+        }
+        void sendDownloadControl({ action, kind: item.kind, id: item.id })
+      })
+      actions.append(btn)
+    }
+    li.append(actions)
+    list.append(li)
+  }
+}
+
+document.getElementById('downloads-search')?.addEventListener('input', (event) => {
+  downloadsQuery = event.target.value ?? ''
+  renderDownloads()
+})
+
+document.getElementById('downloads-pause-all')?.addEventListener('click', () => {
+  void sendDownloadControl({ action: 'togglePauseAll' })
+})
+
+renderDownloadsFilterChips()
 renderFilterChips()
 if (extBrowser?.runtime) {
+  const popupPort = extBrowser.runtime.connect?.({ name: 'popup' }) ?? null
+  popupPort?.onMessage?.addListener((message) => {
+    if (message?.type === 'downloadsSnapshot' && message.snapshot) {
+      downloadsSnapshot = message.snapshot
+      currentAppConnected = true
+      updateDownloadsBadge()
+      renderDownloads()
+    } else if (message?.type === 'disconnected') {
+      currentAppConnected = false
+      downloadsSnapshot = null
+      updateDownloadsBadge()
+      renderDownloads()
+      updateStatusPill({ enabled: true, app: null })
+    }
+  })
   void refreshSettingsFromStorage()
   extBrowser.runtime.sendMessage({ type: 'state' }).then(show, (error) => {
     const app = document.getElementById('app')

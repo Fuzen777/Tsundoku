@@ -11,7 +11,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 /// The extension's files, as the browser reads them.
-const FILES: [(&str, &str); 21] = [
+const FILES: [(&str, &str); 22] = [
     (
         "manifest.json",
         include_str!("../../../browser-extension/manifest.json"),
@@ -23,6 +23,10 @@ const FILES: [(&str, &str); 21] = [
     (
         "confirmations.js",
         include_str!("../../../browser-extension/confirmations.js"),
+    ),
+    (
+        "downloads.js",
+        include_str!("../../../browser-extension/downloads.js"),
     ),
     (
         "handover.js",
@@ -188,12 +192,13 @@ mod tests {
             .map(|name| name.unwrap().into_owned())
             .collect();
         names.sort_unstable();
-        assert_eq!(version(), "0.5.11");
+        assert_eq!(version(), "0.5.12");
         assert_eq!(
             names,
             [
                 "background.js",
                 "confirmations.js",
+                "downloads.js",
                 "handover.js",
                 "icon.svg",
                 "imageScan.js",
@@ -217,6 +222,7 @@ mod tests {
         );
         assert!(read_back(&packed, "handover.js").contains(HOST_LINE));
         for script in [
+            "downloads.js",
             "imageScan.js",
             "images.js",
             "mediaProbe.js",

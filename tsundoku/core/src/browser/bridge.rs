@@ -11,7 +11,7 @@
 //!   or a form it never offered.
 //! - `getCookies` / `eraseDownload` / `config`: app-to-extension messages over active connections.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -180,6 +180,78 @@ pub struct SentImagesOutcome {
     pub package_id: Option<i64>,
 }
 
+/// Whether a live item shown in the extension popup's Downloads tab is a queue download or a torrent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExtensionDownloadKind {
+    Download,
+    Torrent,
+}
+
+/// Normalized state shown in the extension popup's Downloads tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExtensionDownloadState {
+    Downloading,
+    Waiting,
+    Paused,
+    Seeding,
+    Finished,
+    Failed,
+}
+
+/// Lightweight summary row sent to the browser extension popup's Downloads tab.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionDownloadItem {
+    pub id: i64,
+    pub kind: ExtensionDownloadKind,
+    pub title: String,
+    pub site: String,
+    pub state: ExtensionDownloadState,
+    pub percent: Option<f64>,
+    pub downloaded_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    pub speed: Option<u64>,
+    pub error: Option<String>,
+    pub added_at: i64,
+    pub can_show_in_folder: bool,
+}
+
+/// Snapshot of active and recent Tsundoku downloads and torrents for the extension popup.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionDownloadsSnapshot {
+    pub items: Vec<ExtensionDownloadItem>,
+    pub active_count: u32,
+    pub paused_everything: bool,
+    pub overall_percent: Option<u8>,
+    pub has_failed: bool,
+}
+
+/// Connected-only aggregate progress pushed to the browser extension's toolbar icon.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionProgressIndicator {
+    pub active: bool,
+    pub percent: Option<u8>,
+    pub failed: bool,
+}
+
+/// Quick control action sent from the extension popup's Downloads tab.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionDownloadControl {
+    pub action: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub id: Option<i64>,
+}
+
+/// How often the live Downloads subscriber pump checks for changes while a popup is open.
+const SUBSCRIBER_POLL_INTERVAL: Duration = Duration::from_millis(800);
+
 /// What the bridge tells the app's UI.
 pub trait BridgeListener: Send + Sync {
     /// A download in Seen changed.
@@ -244,6 +316,12 @@ pub trait TakeSink: Send + Sync {
     fn check_urls(&self, _urls: &[String]) -> HashMap<String, super::UrlStatus> {
         HashMap::new()
     }
+    fn downloads_snapshot(&self) -> ExtensionDownloadsSnapshot {
+        ExtensionDownloadsSnapshot::default()
+    }
+    fn control_download(&self, _control: ExtensionDownloadControl) -> Result<(), String> {
+        Ok(())
+    }
     fn browser_connected(&self);
 }
 
@@ -297,6 +375,9 @@ pub struct Bridge {
     take: AtomicBool,
     hold_rules: AtomicBool,
     appearance: Mutex<ExtensionAppearance>,
+    progress_indicator: Mutex<ExtensionProgressIndicator>,
+    subscribed_connections: Mutex<HashSet<u64>>,
+    subscriber_pump_running: AtomicBool,
     open: AtomicUsize,
     next_conn_id: AtomicU64,
     next_question_id: AtomicU64,
@@ -333,6 +414,9 @@ impl Bridge {
             take: AtomicBool::new(take),
             hold_rules: AtomicBool::new(false),
             appearance: Mutex::new(ExtensionAppearance::default()),
+            progress_indicator: Mutex::new(ExtensionProgressIndicator::default()),
+            subscribed_connections: Mutex::new(HashSet::new()),
+            subscriber_pump_running: AtomicBool::new(false),
             open: AtomicUsize::new(0),
             next_conn_id: AtomicU64::new(1),
             next_question_id: AtomicU64::new(1),
@@ -433,6 +517,118 @@ impl Bridge {
         self.broadcast_config();
     }
 
+    /// Current aggregate progress indicator shared with connected extensions.
+    pub fn download_progress(&self) -> ExtensionProgressIndicator {
+        *self
+            .progress_indicator
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Updates the toolbar progress indicator and broadcasts `{ "type": "downloadProgress", ... }` when changed.
+    pub fn set_download_progress(&self, indicator: ExtensionProgressIndicator) {
+        let mut guard = self
+            .progress_indicator
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *guard == indicator {
+            return;
+        }
+        *guard = indicator;
+        drop(guard);
+        let msg = json!({
+            "type": "downloadProgress",
+            "progress": indicator,
+        });
+        let senders: Vec<Arc<dyn FrameSender>> = self
+            .connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        for sender in senders {
+            sender.send_json(&msg);
+        }
+    }
+
+    fn broadcast_snapshot(&self, snapshot: &ExtensionDownloadsSnapshot) {
+        let subscribed: Vec<u64> = self
+            .subscribed_connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .copied()
+            .collect();
+        if subscribed.is_empty() {
+            return;
+        }
+        let msg = json!({
+            "type": "downloadsSnapshot",
+            "snapshot": snapshot,
+        });
+        let senders: Vec<Arc<dyn FrameSender>> = {
+            let guard = self
+                .connections
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            subscribed
+                .into_iter()
+                .filter_map(|conn_id| guard.get(&conn_id).cloned())
+                .collect()
+        };
+        for sender in senders {
+            sender.send_json(&msg);
+        }
+    }
+
+    fn start_subscriber_pump(self: &Arc<Self>, initial: ExtensionDownloadsSnapshot) {
+        if self
+            .subscriber_pump_running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let bridge = Arc::clone(self);
+        thread::spawn(move || {
+            let mut last = initial;
+            loop {
+                thread::sleep(SUBSCRIBER_POLL_INTERVAL);
+                let has_subscribers = !bridge
+                    .subscribed_connections
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty();
+                if !has_subscribers {
+                    bridge
+                        .subscriber_pump_running
+                        .store(false, Ordering::SeqCst);
+                    // Re-check once after releasing flag to avoid missing a concurrent subscriber.
+                    let reappeared = !bridge
+                        .subscribed_connections
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .is_empty();
+                    if reappeared
+                        && bridge
+                            .subscriber_pump_running
+                            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_ok()
+                    {
+                        continue;
+                    }
+                    break;
+                }
+                let next = bridge.sink.downloads_snapshot();
+                if next != last {
+                    bridge.broadcast_snapshot(&next);
+                    last = next;
+                }
+            }
+        });
+    }
+
     fn broadcast_config(&self) {
         let msg = json!({
             "type": "config",
@@ -493,6 +689,10 @@ impl Bridge {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&conn_id);
+        self.subscribed_connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&conn_id);
         self.take_state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -540,6 +740,7 @@ impl Bridge {
                     "take": self.take_enabled(),
                     "hold": self.hold_enabled(),
                     "appearance": self.appearance(),
+                    "progress": self.download_progress(),
                 });
                 reply(connection, id, answer);
                 self.sink.browser_connected();
@@ -816,6 +1017,68 @@ impl Bridge {
                 thread::spawn(move || {
                     let statuses = bridge.sink.check_urls(&urls);
                     reply(&connection, id, json!({ "statuses": statuses }));
+                });
+            }
+            "downloadsSnapshot" => {
+                let bridge = Arc::clone(self);
+                let connection = Arc::clone(connection);
+                thread::spawn(move || {
+                    let snapshot = bridge.sink.downloads_snapshot();
+                    reply(&connection, id, json!({ "snapshot": snapshot }));
+                });
+            }
+            "subscribeDownloads" => {
+                self.subscribed_connections
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(conn_id);
+                let bridge = Arc::clone(self);
+                let connection = Arc::clone(connection);
+                thread::spawn(move || {
+                    let snapshot = bridge.sink.downloads_snapshot();
+                    if id.is_some() {
+                        reply(&connection, id, json!({ "snapshot": snapshot }));
+                    } else {
+                        let msg = json!({
+                            "type": "downloadsSnapshot",
+                            "snapshot": snapshot,
+                        });
+                        connection.send_json(&msg);
+                    }
+                    bridge.start_subscriber_pump(snapshot);
+                });
+            }
+            "unsubscribeDownloads" => {
+                self.subscribed_connections
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&conn_id);
+                if id.is_some() {
+                    reply(connection, id, json!({ "ok": true }));
+                }
+            }
+            "controlDownload" => {
+                let Some(control) = message.get("control").and_then(|value| {
+                    serde_json::from_value::<ExtensionDownloadControl>(value.clone()).ok()
+                }) else {
+                    reply(
+                        connection,
+                        id,
+                        json!({ "ok": false, "error": "invalid download control" }),
+                    );
+                    return;
+                };
+                let bridge = Arc::clone(self);
+                let connection = Arc::clone(connection);
+                thread::spawn(move || match bridge.sink.control_download(control) {
+                    Ok(()) => {
+                        let snapshot = bridge.sink.downloads_snapshot();
+                        bridge.broadcast_snapshot(&snapshot);
+                        reply(&connection, id, json!({ "ok": true, "snapshot": snapshot }));
+                    }
+                    Err(error) => {
+                        reply(&connection, id, json!({ "ok": false, "error": error }));
+                    }
                 });
             }
             _ => {
@@ -1877,6 +2140,8 @@ mod tests {
         sent_links: Mutex<Vec<(String, Option<crate::browsers::CookieSource>)>>,
         sent_streams: Mutex<Vec<(BrowserStream, Option<String>)>>,
         sent_images: Mutex<Vec<(BrowserImageBatch, Option<String>)>>,
+        downloads_snapshot_state: Mutex<ExtensionDownloadsSnapshot>,
+        download_controls: Mutex<Vec<ExtensionDownloadControl>>,
         send_outcome: Mutex<Option<SentLinkOutcome>>,
         url_statuses: Mutex<HashMap<String, super::super::UrlStatus>>,
         connected: AtomicUsize,
@@ -1995,6 +2260,13 @@ mod tests {
             urls.iter()
                 .filter_map(|url| map.get(url).map(|status| (url.clone(), *status)))
                 .collect()
+        }
+        fn downloads_snapshot(&self) -> ExtensionDownloadsSnapshot {
+            self.downloads_snapshot_state.lock().unwrap().clone()
+        }
+        fn control_download(&self, control: ExtensionDownloadControl) -> Result<(), String> {
+            self.download_controls.lock().unwrap().push(control);
+            Ok(())
         }
         fn browser_connected(&self) {
             self.connected.fetch_add(1, Ordering::SeqCst);
@@ -2996,5 +3268,85 @@ mod tests {
             config["appearance"],
             json!({ "theme": "light", "accent": "custom", "customAccent": "#abcdef" })
         );
+    }
+
+    #[test]
+    fn handles_downloads_snapshot_subscribe_control_and_progress_broadcasts() {
+        let folder = tempfile::tempdir().unwrap();
+        let (bridge, _heard, sink, helper) = connected_with(folder.path(), false, |_, _| false);
+
+        *sink.downloads_snapshot_state.lock().unwrap() = ExtensionDownloadsSnapshot {
+            items: vec![ExtensionDownloadItem {
+                id: 42,
+                kind: ExtensionDownloadKind::Download,
+                title: "Sample Video.mp4".to_owned(),
+                site: "example.com".to_owned(),
+                state: ExtensionDownloadState::Downloading,
+                percent: Some(64.0),
+                downloaded_bytes: Some(640),
+                total_bytes: Some(1000),
+                speed: Some(120),
+                error: None,
+                added_at: 100,
+                can_show_in_folder: false,
+            }],
+            active_count: 1,
+            paused_everything: false,
+            overall_percent: Some(64),
+            has_failed: false,
+        };
+
+        send(&helper, json!({ "id": "d1", "type": "downloadsSnapshot" }));
+        let snap = answer(&helper);
+        assert_eq!(snap["replyTo"], "d1");
+        assert_eq!(snap["snapshot"]["activeCount"], 1);
+        assert_eq!(snap["snapshot"]["items"][0]["title"], "Sample Video.mp4");
+
+        send(&helper, json!({ "id": "d2", "type": "subscribeDownloads" }));
+        let sub = answer(&helper);
+        assert_eq!(sub["replyTo"], "d2");
+        assert_eq!(sub["snapshot"]["overallPercent"], 64);
+
+        send(
+            &helper,
+            json!({
+                "id": "d3",
+                "type": "controlDownload",
+                "control": { "action": "pause", "kind": "download", "id": 42 }
+            }),
+        );
+        let ctrl = answer(&helper);
+        // Control broadcasts an updated snapshot too; read past push if it arrived first.
+        let ctrl_reply = if ctrl.get("replyTo").is_some() {
+            ctrl
+        } else {
+            answer(&helper)
+        };
+        assert_eq!(ctrl_reply["replyTo"], "d3");
+        assert_eq!(ctrl_reply["ok"], true);
+        assert_eq!(sink.download_controls.lock().unwrap()[0].action, "pause");
+
+        send(
+            &helper,
+            json!({ "id": "d4", "type": "unsubscribeDownloads" }),
+        );
+        let unsub = answer(&helper);
+        let unsub_reply = if unsub.get("replyTo").is_some() {
+            unsub
+        } else {
+            answer(&helper)
+        };
+        assert_eq!(unsub_reply["replyTo"], "d4");
+        assert_eq!(unsub_reply["ok"], true);
+
+        bridge.set_download_progress(ExtensionProgressIndicator {
+            active: true,
+            percent: Some(55),
+            failed: false,
+        });
+        let progress_msg = answer(&helper);
+        assert_eq!(progress_msg["type"], "downloadProgress");
+        assert_eq!(progress_msg["progress"]["active"], true);
+        assert_eq!(progress_msg["progress"]["percent"], 55);
     }
 }

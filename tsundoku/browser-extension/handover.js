@@ -28,6 +28,7 @@ import {
   normalizeRestyleSettings,
   shouldScanUrl,
 } from './restyle.js'
+import { accentColorForAppearance, renderProgressIconImageData } from './downloads.js'
 import {
   MAX_SCANNED_IMAGES,
   dedupeScannedImages,
@@ -111,6 +112,65 @@ let detectStreams = null
 let badgeTimer = null
 let extensionUpdateAvailable = false
 let port = null
+/** Active popup ports subscribed to live Downloads snapshots. */
+const popupPorts = new Set()
+let latestDownloadsSnapshot = null
+let currentProgressIndicator = { active: false, percent: null, failed: false }
+let currentAppearance = { theme: 'auto', accent: 'indigo', customAccent: '#165e83' }
+let toolbarIconShowingProgress = false
+
+function updateToolbarProgressIcon() {
+  if (!browser.action?.setIcon) return
+  if (app && currentProgressIndicator?.active) {
+    const imageData = renderProgressIconImageData({
+      percent: currentProgressIndicator.percent,
+      failed: currentProgressIndicator.failed === true,
+      accentColor: accentColorForAppearance(currentAppearance),
+      size: 32,
+    })
+    if (imageData) {
+      toolbarIconShowingProgress = true
+      void browser.action.setIcon({ imageData: { 32: imageData } }).catch(() => null)
+      return
+    }
+  }
+  if (toolbarIconShowingProgress) {
+    toolbarIconShowingProgress = false
+    void browser.action.setIcon({ path: 'icon.svg' }).catch(() => null)
+  }
+}
+
+function broadcastPopupMessage(message) {
+  for (const popupPort of popupPorts) {
+    try {
+      popupPort.postMessage(message)
+    } catch {
+      popupPorts.delete(popupPort)
+    }
+  }
+}
+
+browser.runtime.onConnect?.addListener((connectedPort) => {
+  if (connectedPort?.name !== 'popup') return
+  popupPorts.add(connectedPort)
+  if (app && port && popupPorts.size === 1) {
+    tell('subscribeDownloads')
+  }
+  if (latestDownloadsSnapshot) {
+    try {
+      connectedPort.postMessage({ type: 'downloadsSnapshot', snapshot: latestDownloadsSnapshot })
+    } catch {
+      /* ignore */
+    }
+  }
+  connectedPort.onDisconnect.addListener(() => {
+    popupPorts.delete(connectedPort)
+    if (popupPorts.size === 0 && app && port) {
+      tell('unsubscribeDownloads')
+    }
+  })
+})
+
 /** Tsundoku's greeting: its version, the shipped extension version, and whether Take is enabled. */
 let app = null
 let appError = null
@@ -690,6 +750,10 @@ function connect({ launch = true } = {}) {
       port = null
       app = null
       portNoLaunch = false
+      latestDownloadsSnapshot = null
+      currentProgressIndicator = { active: false, percent: null, failed: false }
+      updateToolbarProgressIcon()
+      broadcastPopupMessage({ type: 'disconnected' })
     }
     if (error) appError = error
     for (const [id, entry] of waiting) {
@@ -724,7 +788,15 @@ async function greet(opened, { noLaunch = false } = {}) {
     void refreshActiveStreamBadge()
     const updates = { lastTake: take, lastHold: hold }
     if (answer.appearance) {
-      updates[APPEARANCE_STORAGE_KEY] = normalizeAppearance(answer.appearance)
+      currentAppearance = normalizeAppearance(answer.appearance)
+      updates[APPEARANCE_STORAGE_KEY] = currentAppearance
+    }
+    if (answer.progress) {
+      currentProgressIndicator = answer.progress
+    }
+    updateToolbarProgressIcon()
+    if (popupPorts.size > 0) {
+      tell('subscribeDownloads')
     }
     void browser.storage.local.set(updates).catch(() => null)
   } else if (answer?.error === 'noApp') {
@@ -736,6 +808,21 @@ async function greet(opened, { noLaunch = false } = {}) {
   } else if (!noLaunch) {
     appError ??= "Tsundoku didn't answer"
   }
+}
+
+/** Connects quietly without ever launching a closed Tsundoku (used when opening the popup). */
+async function reachQuietly() {
+  if (app) return app
+  let opened
+  try {
+    opened = connect({ launch: false })
+  } catch {
+    return null
+  }
+  if (opened === port && greeting) {
+    await greeting
+  }
+  return app
 }
 
 /** Tsundoku's greeting, starting the helper when it isn't running. Null when Tsundoku can't be reached. */
@@ -847,11 +934,23 @@ function fromApp(opened, message) {
       updates.lastHold = hold
     }
     if (message.appearance) {
-      updates[APPEARANCE_STORAGE_KEY] = normalizeAppearance(message.appearance)
+      currentAppearance = normalizeAppearance(message.appearance)
+      updates[APPEARANCE_STORAGE_KEY] = currentAppearance
+      updateToolbarProgressIcon()
     }
     if (Object.keys(updates).length > 0) {
       void browser.storage.local.set(updates).catch(() => null)
     }
+    return
+  }
+  if (message.type === 'downloadProgress' && message.progress) {
+    currentProgressIndicator = message.progress
+    updateToolbarProgressIcon()
+    return
+  }
+  if (message.type === 'downloadsSnapshot' && message.snapshot) {
+    latestDownloadsSnapshot = message.snapshot
+    broadcastPopupMessage({ type: 'downloadsSnapshot', snapshot: message.snapshot })
     return
   }
   if (message.type === 'eraseDownload' && typeof message.downloadId === 'number') {
@@ -2023,10 +2122,33 @@ browser.runtime.onMessage.addListener((message, sender) => {
     }
     return checkUrlsQuietly(Array.isArray(message.urls) ? message.urls : [])
   }
+  if (message?.type === 'controlDownload') {
+    return (async () => {
+      const reached = await reachQuietly()
+      if (!reached || !port) {
+        return { ok: false, error: "Tsundoku isn't running" }
+      }
+      const reply = await askOn(port, 'controlDownload', { control: message.control ?? {} }, 10_000)
+      if (!reply) return { ok: false, error: "Tsundoku didn't answer." }
+      if (reply.snapshot) {
+        latestDownloadsSnapshot = reply.snapshot
+        broadcastPopupMessage({ type: 'downloadsSnapshot', snapshot: reply.snapshot })
+      }
+      return reply
+    })()
+  }
   if (message?.type !== 'state') return undefined
   return (async () => {
     const on = await isEnabled()
-    const reached = await reach()
+    const reached = await reachQuietly()
+    let downloadsSnapshot = latestDownloadsSnapshot
+    if (reached && port) {
+      const snapReply = await askOn(port, 'downloadsSnapshot', {}, 3_000)
+      if (snapReply?.snapshot) {
+        downloadsSnapshot = snapReply.snapshot
+        latestDownloadsSnapshot = snapReply.snapshot
+      }
+    }
     const taking = await currentTake()
     const holding = await currentHold()
     const confirming = await shouldConfirmInPage()
@@ -2081,6 +2203,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
       appearance,
       app: reached,
       appError,
+      downloadsSnapshot,
       version: browser.runtime.getManifest().version,
       records: records.slice(-KEPT_RECORDS),
     }
