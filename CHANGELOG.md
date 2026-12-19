@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.199 · 2026-12-19
+
+### Improved
+
+- **History Origin Tabs, Collapsible Filter Bar, and Reworked Date/File Filters (TSUN-086)**: added persisted `downloads.origin` (`tsundoku` | `browser` | `torrent`) in SQLite migration 53 (backfilling existing entries from `kind`, `rule_details.fromBrowser`, and `queue_items`, recording origin live on new queue and torrent finishes, and exporting `Origin` in CSV); promoted **Origin** to a first-class segmented control (`All` | `Tsundoku` | `Browser` | `Torrents`) beside the search input; moved secondary filters (**Site**, **Preset**, **Kind**, **Followed Source**, **Date Range**, and **File State**) into a collapsible **Filters** drawer with an active-filter badge count; replaced the file existence dropdown with a 3-way **File State** segmented control (`All` | `On Disk` | `Missing`); replaced the date preset selector and inline custom inputs with a portaled calendar-style **Date Range** popover (`Any Time`, `Today`, `Last 7 Days`, `Last 30 Days`, `This Year`, plus `From`/`To` date inputs and interactive month calendar); and added removable inline active filter chips alongside 1-click **Clear Filters** inline and on empty search/filter results.
+
 ## 0.2.198 · 2026-12-18
 
 ### Improved

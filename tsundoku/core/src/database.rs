@@ -465,6 +465,26 @@ const MIGRATIONS: &[&str] = &[
     CREATE UNIQUE INDEX idx_removed_links_url ON removed_links (url);
     CREATE INDEX idx_removed_links_site_video ON removed_links (site, video_id)
         WHERE site IS NOT NULL AND video_id IS NOT NULL;",
+    // 53: download origin ('tsundoku' | 'browser' | 'torrent') on `downloads` for first-class Origin tabs in
+    // History (TSUN-086). Backfill existing torrents by `kind` and best-effort browser origin from
+    // `rule_details.fromBrowser` or matching `queue_items` entries.
+    "ALTER TABLE downloads ADD COLUMN origin TEXT NOT NULL DEFAULT 'tsundoku';
+    UPDATE downloads SET origin = 'torrent' WHERE kind = 'torrent';
+    UPDATE downloads SET origin = 'browser'
+        WHERE kind <> 'torrent'
+          AND (
+            json_extract(rule_details, '$.fromBrowser') = 1
+            OR EXISTS (
+                SELECT 1 FROM queue_items q
+                WHERE json_extract(q.result, '$.downloadId') = downloads.id
+                  AND (
+                    json_extract(q.direct, '$.fromBrowser') = 1
+                    OR json_extract(q.direct, '$.browser') IS NOT NULL
+                    OR json_extract(q.video, '$.direct.fromBrowser') = 1
+                  )
+            )
+          );
+    CREATE INDEX idx_downloads_origin ON downloads (origin);",
 ];
 
 pub struct Database {
@@ -1066,6 +1086,61 @@ mod tests {
                 )
                 .is_err(),
             "duplicate (url, container) must be rejected"
+        );
+    }
+
+    #[test]
+    fn backfills_download_origin_column_from_kind_rule_details_and_queue_items() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tsundoku.db");
+        let origin_migration = MIGRATIONS
+            .iter()
+            .position(|migration| migration.contains("ADD COLUMN origin TEXT"))
+            .unwrap();
+        {
+            let connection = Connection::open(&path).unwrap();
+            for migration in &MIGRATIONS[..origin_migration] {
+                connection.execute_batch(migration).unwrap();
+            }
+            connection
+                .pragma_update(None, "user_version", origin_migration as i64)
+                .unwrap();
+            connection
+                .execute_batch(
+                    "INSERT INTO videos (id, site, site_name, video_id, url, title, first_downloaded_at)
+                    VALUES (1, 'youtube', 'YouTube', 'v1', 'https://v1', 'Normal Video', 1),
+                        (2, 'example', 'example.com', 'b1', 'https://example.com/a.zip', 'Rule Browser File', 1),
+                        (3, 'example', 'example.com', 'b2', 'https://example.com/stream.mp4', 'Queue Browser Stream', 1),
+                        (4, 'torrent', 'Torrent', 't1', 'magnet:?xt=urn:btih:1', 'Linux ISO', 1);
+                    INSERT INTO downloads (id, video, preset, file_path, downloaded_at, kind, rule_details)
+                    VALUES (1, 1, 'Best', 'v1.mp4', 1, 'video', NULL),
+                        (2, 2, '', 'a.zip', 1, 'file', '{\"fromBrowser\":true}'),
+                        (3, 3, 'Best', 'stream.mp4', 1, 'video', NULL),
+                        (4, 4, '', 'iso', 1, 'torrent', NULL);
+                    INSERT INTO queue_items (id, video, preset, folder, state, overwrite, added_at, result, direct)
+                    VALUES (10, '{\"direct\":{\"fromBrowser\":true}}', 'Best', 'C:\\DL', 'Done', 0, 1,
+                        '{\"downloadId\":3}', NULL);",
+                )
+                .unwrap();
+        }
+
+        let database = Database::open(&path).unwrap();
+        let connection = database.lock();
+        let origins: Vec<(i64, String)> = connection
+            .prepare("SELECT id, origin FROM downloads ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            origins,
+            [
+                (1, "tsundoku".to_owned()),
+                (2, "browser".to_owned()),
+                (3, "browser".to_owned()),
+                (4, "torrent".to_owned()),
+            ]
         );
     }
 

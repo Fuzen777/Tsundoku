@@ -3147,6 +3147,19 @@ impl DownloadQueue {
             .collect();
         let sizes: Vec<i64> = saved.iter().filter_map(|file| file.size).collect();
         let file_size = (!sizes.is_empty()).then(|| sizes.iter().sum());
+        let origin = if video
+            .direct
+            .as_ref()
+            .is_some_and(|direct| direct.from_browser)
+            || item
+                .direct
+                .as_ref()
+                .is_some_and(|direct| direct.browser.is_some())
+        {
+            crate::history::HistoryOrigin::Browser
+        } else {
+            crate::history::HistoryOrigin::Tsundoku
+        };
         let download = NewDownload {
             preset: item
                 .preset
@@ -3162,6 +3175,7 @@ impl DownloadQueue {
             file_size,
             format,
             downloaded_at: seconds_since_epoch(),
+            origin,
             kind,
             share_paths,
             rule_details: RuleDetails::of(video, item.preset.as_ref()),

@@ -379,6 +379,7 @@ impl Test {
                     file_size: None,
                     format: None,
                     downloaded_at: 1,
+                    origin: Default::default(),
                     kind: DownloadKind::Video,
                     share_paths: Vec::new(),
                     rule_details: Default::default(),

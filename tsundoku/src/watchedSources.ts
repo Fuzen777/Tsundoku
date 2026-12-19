@@ -375,6 +375,7 @@ export const LATEST_DOWNLOADS = 16
 export function latestDownloadsQuery(sourceId: number): HistoryQuery {
   return {
     search: null,
+    origin: null,
     site: null,
     preset: null,
     kind: null,

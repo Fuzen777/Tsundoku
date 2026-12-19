@@ -324,6 +324,7 @@ describe("checkFoundItems", () => {
 describe("the latest downloads strip", () => {
   it("asks the history for what the source met, the latest downloaded first, ungrouped, with no other filter", () => {
     expect(latestDownloadsQuery(7)).toEqual({
+      origin: null,
       search: null,
       site: null,
       preset: null,

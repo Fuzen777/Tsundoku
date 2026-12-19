@@ -72,7 +72,7 @@ describe("target helpers", () => {
   })
 
   it("resolves History targets only when files exist and distinguishes folders", () => {
-    const page = standIns.historyPage({ search: null, site: null, preset: null, kind: null, files: null, downloadedFrom: null, downloadedUntil: null, watchedSource: null, folder: null, sort: "downloaded", descending: true, group: "none" }, 0, 10, null)
+    const page = standIns.historyPage({ origin: null, search: null, site: null, preset: null, kind: null, files: null, downloadedFrom: null, downloadedUntil: null, watchedSource: null, folder: null, sort: "downloaded", descending: true, group: "none" }, 0, 10, null)
     const missing = page.videos.find((v) => !v.lastDownload.fileExists)!
     expect(historyRenameTarget(missing)).toBeNull()
 

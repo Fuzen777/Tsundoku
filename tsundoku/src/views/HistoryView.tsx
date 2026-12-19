@@ -2,6 +2,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import {
   BarChart3,
+  Calendar,
+  ChevronDown,
   Download,
   ExternalLink,
   Eye,
@@ -20,6 +22,7 @@ import {
   Play,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Trash2,
   TriangleAlert,
   X,
@@ -50,6 +53,7 @@ import type { DownloadKind } from "../bindings/DownloadKind"
 import type { FileState } from "../bindings/FileState"
 import type { HistoryExportFormat } from "../bindings/HistoryExportFormat"
 import type { HistoryFile } from "../bindings/HistoryFile"
+import type { HistoryOrigin } from "../bindings/HistoryOrigin"
 import type { HistoryQuery } from "../bindings/HistoryQuery"
 import type { HistoryVideo } from "../bindings/HistoryVideo"
 import type { MovedFiles } from "../bindings/MovedFiles"
@@ -62,6 +66,7 @@ import { Card } from "../components/Card"
 import { ContextMenu } from "../components/ContextMenu"
 import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
+import { HistoryDatePopover } from "../components/HistoryDatePopover"
 import { ExpandToggle } from "../components/LinkButton"
 import { SelectInput, TextInput } from "../components/Field"
 import { IconButton } from "../components/IconButton"
@@ -73,6 +78,7 @@ import { MenuButton } from "../components/MenuButton"
 import { Page } from "../components/Page"
 import { PickerViewControls } from "../components/PickerViewControls"
 import { RenameDialog } from "../components/RenameDialog"
+import { SegmentedControl } from "../components/SegmentedControl"
 import { StatusMessage, type StatusTone } from "../components/StatusMessage"
 import { StorageInsightsDialog } from "../components/StorageInsightsDialog"
 import { classes } from "../components/styles"
@@ -88,7 +94,15 @@ import { describeHistoryError, type ErrorDescription } from "../errors"
 import { groupPath } from "../arrange"
 import { useFoldedGroups } from "../foldedGroups"
 import { formatBytes, formatContents, formatDay, formatDuration, joinDetails } from "../format"
-import { DATE_RANGES, dateBounds, type DateBounds, type DateRange } from "../historyDates"
+import { dateBounds, formatCustomDateSummary, type DateBounds, type DateRange } from "../historyDates"
+import {
+  buildActiveFilterChips,
+  countSecondaryFilters,
+  hasAnyActiveFilter,
+  type FileStateChoice,
+  type HistoryFilterChipId,
+  type HistoryOriginTab,
+} from "../historyFilters"
 import {
   formatHistorySizeSummary,
   HISTORY_GROUPS,
@@ -132,7 +146,6 @@ import { SiteThumbnail } from "../components/SiteThumbnail"
 
 const text = strings.history
 
-const FILE_STATES: readonly FileState[] = ["present", "missing"]
 /** Showing more folders than this asks first, since each opens a window. */
 const FOLDERS_WITHOUT_ASKING = 5
 
@@ -164,12 +177,16 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
   const watchedLabels = sourceLabels(watchedSources)
   const [watchedSource, setWatchedSource] = useState<number | null>(target?.watchedSource ?? null)
   const [renaming, setRenaming] = useState<HistoryVideo | null>(null)
+  const [origin, setOrigin] = useState<HistoryOrigin | null>(null)
   const [search, setSearch] = useState("")
   const [site, setSite] = useState<string | null>(null)
   const [preset, setPreset] = useState<string | null>(null)
   const [kind, setKind] = useState<DownloadKind | null>(null)
   const [files, setFiles] = useState<FileState | null>(null)
   const [folder, setFolder] = useState<{ key: string; label: string } | null>(null)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [datePopoverOpen, setDatePopoverOpen] = useState(false)
+  const dateButtonRef = useRef<HTMLButtonElement>(null)
   const [insightsOpen, setInsightsOpen] = useState(false)
   const [dates, setDates] = useState<{ range: DateRange; from: string; to: string; bounds: DateBounds }>({
     range: "any",
@@ -182,6 +199,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
   // The search runs once typing pauses rather than on every key.
   const settledSearch = useDebouncedValue(search.trim(), 250)
   const query: HistoryQuery = {
+    origin,
     search: settledSearch || null,
     site,
     preset,
@@ -204,19 +222,84 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
   const { data: ownData } = useHistoryDataSize()
   const { layout, change: changeLayout } = usePickerLayout("history")
   const tiles = layout.view === "list" ? null : layout.view
-  const isFiltered =
-    query.search !== null ||
-    site !== null ||
-    preset !== null ||
-    kind !== null ||
-    files !== null ||
-    dates.range !== "any" ||
-    watchedSource !== null ||
-    folder !== null
+  const secondaryFilterCount = countSecondaryFilters({
+    site,
+    preset,
+    kind,
+    watchedSource,
+    dates,
+    files,
+    folder,
+  })
+  const hasActiveFilters = hasAnyActiveFilter({
+    origin,
+    search,
+    site,
+    preset,
+    kind,
+    watchedSource,
+    dates,
+    files,
+    folder,
+  })
+  const isFiltered = origin !== null || query.search !== null || secondaryFilterCount > 0
 
   // The dates are worked out when they're picked, so the query doesn't change while the view is open.
   const changeDates = (range: DateRange, from = dates.from, to = dates.to) =>
     setDates({ range, from, to, bounds: dateBounds(range, new Date(), from, to) })
+  const clearFilters = () => {
+    setOrigin(null)
+    setSearch("")
+    setSite(null)
+    setPreset(null)
+    setKind(null)
+    setWatchedSource(null)
+    setDates({ range: "any", from: "", to: "", bounds: { from: null, until: null } })
+    setFiles(null)
+    setFolder(null)
+    setDatePopoverOpen(false)
+  }
+  const activeChips = buildActiveFilterChips(
+    { site, preset, kind, watchedSource, dates, files, folder },
+    {
+      filterLabels: text.filterLabels,
+      siteName: filters?.sites.find((option) => option.site === site)?.siteName,
+      kindLabel: kind ? text.kinds[kind] : null,
+      sourceLabel: watchedSource !== null ? watchedLabels.get(watchedSource) : null,
+      dateLabel: text.dateRanges[dates.range],
+      customDateLabels: text.datePicker,
+      fileLabel: files ? text.fileStates[files] : null,
+    },
+  )
+  const removeChip = (id: HistoryFilterChipId) => {
+    switch (id) {
+      case "site":
+        setSite(null)
+        break
+      case "preset":
+        setPreset(null)
+        break
+      case "kind":
+        setKind(null)
+        break
+      case "source":
+        setWatchedSource(null)
+        break
+      case "dates":
+        changeDates("any", "", "")
+        break
+      case "files":
+        setFiles(null)
+        break
+      case "folder":
+        setFolder(null)
+        break
+    }
+  }
+  const dateButtonSummary =
+    dates.range === "custom"
+      ? formatCustomDateSummary(dates.from, dates.to, text.datePicker)
+      : text.dateRanges[dates.range]
   const videos = useMemo(() => uniqueVideos(data?.pages.flatMap((page) => page.videos) ?? []), [data])
   const total = data?.pages[0]?.total
   const [openFiles, toggleFiles] = useToggledIds()
@@ -615,6 +698,17 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
       <div className="flex flex-col gap-3">
         <div ref={head} className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
+            <SegmentedControl<HistoryOriginTab>
+              label={text.origins.label}
+              value={origin ?? "all"}
+              onChange={(next) => setOrigin(next === "all" ? null : next)}
+              options={[
+                { value: "all", label: text.origins.all },
+                { value: "tsundoku", label: text.origins.tsundoku },
+                { value: "browser", label: text.origins.browser },
+                { value: "torrent", label: text.origins.torrent },
+              ]}
+            />
             <div className="relative min-w-48 flex-1">
               <Search
                 size={14}
@@ -629,6 +723,24 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
                 className="w-full pl-8"
               />
             </div>
+            <Button
+              size="md"
+              variant="secondary"
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen((open) => !open)}
+              className={filtersOpen || secondaryFilterCount > 0 ? "border-accent/50" : undefined}
+            >
+              <SlidersHorizontal
+                size={14}
+                className={secondaryFilterCount > 0 ? "text-accent" : "text-fg-secondary"}
+              />
+              <span>{text.filtersButton}</span>
+              {secondaryFilterCount > 0 && (
+                <span className="rounded-full bg-accent-fill px-1.5 py-0.5 text-[11px] leading-none font-medium text-on-accent tabular-nums">
+                  {secondaryFilterCount}
+                </span>
+              )}
+            </Button>
             <ArrangeControls
               arrangement={arrangement}
               groups={HISTORY_GROUPS}
@@ -637,121 +749,131 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
               onChange={(changes) => void changeArrangement(changes)}
             />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <SelectInput
-              aria-label={text.allSites}
-              value={site ?? ""}
-              onChange={(event) => setSite(event.target.value || null)}
-            >
-              <option value="">{text.allSites}</option>
-              {filters?.sites.map((option) => (
-                <option key={option.site} value={option.site}>
-                  {option.siteName}
-                </option>
-              ))}
-            </SelectInput>
-            <SelectInput
-              aria-label={text.allPresets}
-              value={preset ?? ""}
-              onChange={(event) => setPreset(event.target.value || null)}
-            >
-              <option value="">{text.allPresets}</option>
-              {filters?.presets.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </SelectInput>
-            <SelectInput
-              aria-label={text.allKinds}
-              value={kind ?? ""}
-              onChange={(event) => setKind((event.target.value || null) as DownloadKind | null)}
-            >
-              <option value="">{text.allKinds}</option>
-              {DOWNLOAD_KINDS.map((option) => (
-                <option key={option} value={option}>
-                  {text.kinds[option]}
-                </option>
-              ))}
-            </SelectInput>
-            <SelectInput
-              aria-label={text.dateRange}
-              data-tooltip={text.dateRange}
-              value={dates.range}
-              onChange={(event) => changeDates(event.target.value as DateRange)}
-            >
-              {DATE_RANGES.map((option) => (
-                <option key={option} value={option}>
-                  {text.dateRanges[option]}
-                </option>
-              ))}
-            </SelectInput>
-            {dates.range === "custom" && (
-              <>
-                <TextInput
-                  type="date"
-                  aria-label={text.dateFrom}
-                  data-tooltip={text.dateFrom}
-                  value={dates.from}
-                  max={dates.to || undefined}
-                  onChange={(event) => changeDates("custom", event.target.value, dates.to)}
-                />
-                <TextInput
-                  type="date"
-                  aria-label={text.dateTo}
-                  data-tooltip={text.dateTo}
-                  value={dates.to}
-                  min={dates.from || undefined}
-                  onChange={(event) => changeDates("custom", dates.from, event.target.value)}
-                />
-              </>
-            )}
-            <SelectInput
-              aria-label={text.fileStates.label}
-              data-tooltip={text.fileStates.label}
-              value={files ?? ""}
-              onChange={(event) => setFiles((event.target.value || null) as FileState | null)}
-            >
-              <option value="">{text.fileStates.any}</option>
-              {FILE_STATES.map((option) => (
-                <option key={option} value={option}>
-                  {text.fileStates[option]}
-                </option>
-              ))}
-            </SelectInput>
-            {(watchedSources.length > 0 || watchedSource !== null) && (
+
+          {filtersOpen && (
+            <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-line bg-card p-3">
               <SelectInput
-                aria-label={text.allSources}
-                className="max-w-56"
-                value={watchedSource ?? ""}
-                onChange={(event) => setWatchedSource(event.target.value ? Number(event.target.value) : null)}
+                aria-label={text.allSites}
+                value={site ?? ""}
+                onChange={(event) => setSite(event.target.value || null)}
               >
-                <option value="">{text.allSources}</option>
-                {watchedSources.map((source) => (
-                  <option key={source.id} value={source.id}>
-                    {watchedLabels.get(source.id)}
+                <option value="">{text.allSites}</option>
+                {filters?.sites.map((option) => (
+                  <option key={option.site} value={option.site}>
+                    {option.siteName}
                   </option>
                 ))}
               </SelectInput>
-            )}
-            {folder && (
-              <span className="inline-flex h-8 max-w-72 items-center gap-1.5 rounded-md border border-accent/40 bg-input px-2.5 text-xs font-medium text-fg">
-                <FolderOpen size={13} className="shrink-0 text-accent" />
-                <span className="truncate" data-tooltip={folder.label}>
-                  {folder.label}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setFolder(null)}
-                  aria-label={text.clearFolderFilter}
-                  data-tooltip={text.clearFolderFilter}
-                  className="ml-0.5 rounded p-0.5 text-fg-muted transition-colors hover:bg-input-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+              <SelectInput
+                aria-label={text.allPresets}
+                value={preset ?? ""}
+                onChange={(event) => setPreset(event.target.value || null)}
+              >
+                <option value="">{text.allPresets}</option>
+                {filters?.presets.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </SelectInput>
+              <SelectInput
+                aria-label={text.allKinds}
+                value={kind ?? ""}
+                onChange={(event) => setKind((event.target.value || null) as DownloadKind | null)}
+              >
+                <option value="">{text.allKinds}</option>
+                {DOWNLOAD_KINDS.map((option) => (
+                  <option key={option} value={option}>
+                    {text.kinds[option]}
+                  </option>
+                ))}
+              </SelectInput>
+              {(watchedSources.length > 0 || watchedSource !== null) && (
+                <SelectInput
+                  aria-label={text.allSources}
+                  className="max-w-56"
+                  value={watchedSource ?? ""}
+                  onChange={(event) => setWatchedSource(event.target.value ? Number(event.target.value) : null)}
                 >
-                  <X size={12} />
-                </button>
-              </span>
-            )}
-          </div>
+                  <option value="">{text.allSources}</option>
+                  {watchedSources.map((source) => (
+                    <option key={source.id} value={source.id}>
+                      {watchedLabels.get(source.id)}
+                    </option>
+                  ))}
+                </SelectInput>
+              )}
+              <button
+                ref={dateButtonRef}
+                type="button"
+                aria-expanded={datePopoverOpen}
+                aria-label={text.datePicker.label}
+                data-tooltip={text.datePicker.label}
+                onClick={() => setDatePopoverOpen((open) => !open)}
+                className={classes(
+                  "inline-flex h-8 items-center gap-1.5 rounded-md border bg-input px-2.5 text-sm font-medium text-fg transition-colors hover:bg-input-hover focus-visible:outline-2 focus-visible:outline-accent",
+                  dates.range !== "any" || datePopoverOpen ? "border-accent/50" : "border-line",
+                )}
+              >
+                <Calendar size={14} className={dates.range !== "any" ? "text-accent" : "text-fg-secondary"} />
+                <span className="whitespace-nowrap">{dateButtonSummary}</span>
+                <ChevronDown size={14} className="text-fg-muted" />
+              </button>
+              {datePopoverOpen && (
+                <HistoryDatePopover
+                  anchorRef={dateButtonRef}
+                  range={dates.range}
+                  from={dates.from}
+                  to={dates.to}
+                  onSelectRange={(nextRange, nextFrom = "", nextTo = "") =>
+                    changeDates(nextRange, nextFrom, nextTo)
+                  }
+                  onClose={() => setDatePopoverOpen(false)}
+                />
+              )}
+              <SegmentedControl<FileStateChoice>
+                label={text.fileStates.label}
+                value={files ?? "all"}
+                onChange={(next) => setFiles(next === "all" ? null : next)}
+                options={[
+                  { value: "all", label: text.fileStates.any },
+                  { value: "present", label: text.fileStates.present },
+                  { value: "missing", label: text.fileStates.missing },
+                ]}
+              />
+            </div>
+          )}
+
+          {(activeChips.length > 0 || hasActiveFilters) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {activeChips.map((chip) => (
+                <span
+                  key={chip.id}
+                  className="inline-flex h-7 max-w-72 items-center gap-1.5 rounded-md border border-accent/40 bg-input px-2.5 text-xs font-medium text-fg"
+                >
+                  {chip.id === "folder" && <FolderOpen size={13} className="shrink-0 text-accent" />}
+                  <span className="text-fg-muted">{chip.label}:</span>
+                  <span className="truncate" data-tooltip={chip.value}>
+                    {chip.value}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => removeChip(chip.id)}
+                    aria-label={text.removeFilter(chip.label)}
+                    data-tooltip={text.removeFilter(chip.label)}
+                    className="ml-0.5 rounded p-0.5 text-fg-muted transition-colors hover:bg-input-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+                  >
+                    <X size={12} />
+                  </button>
+                </span>
+              ))}
+              {hasActiveFilters && (
+                <Button size="sm" variant="ghost" onClick={clearFilters}>
+                  {text.clearFilters}
+                </Button>
+              )}
+            </div>
+          )}
 
           {total !== undefined && total > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-fg-muted">
@@ -829,7 +951,11 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
           {moveNotice && <StatusMessage {...moveNotice} />}
           {total === 0 &&
             (isFiltered ? (
-              <EmptyState icon={Search} title={text.noMatchesTitle} body={text.noMatchesBody} />
+              <EmptyState icon={Search} title={text.noMatchesTitle} body={text.noMatchesBody}>
+                <Button size="sm" variant="secondary" onClick={clearFilters}>
+                  {text.clearFilters}
+                </Button>
+              </EmptyState>
             ) : (
               <EmptyState icon={History} title={text.emptyTitle} body={text.emptyBody} />
             ))}

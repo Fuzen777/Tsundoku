@@ -2,6 +2,7 @@
 import type { DownloadKind } from "./DownloadKind";
 import type { FileState } from "./FileState";
 import type { HistoryGroup } from "./HistoryGroup";
+import type { HistoryOrigin } from "./HistoryOrigin";
 import type { HistorySort } from "./HistorySort";
 
 /**
@@ -12,6 +13,10 @@ export type HistoryQuery = {
  * Words that must each appear in the title or the uploader.
  */
 search: string | null, 
+/**
+ * Only downloads from this origin tab (`Tsundoku`, `Browser`, or `Torrent`).
+ */
+origin: HistoryOrigin | null, 
 /**
  * Only this site (`VideoInfo::site`).
  */

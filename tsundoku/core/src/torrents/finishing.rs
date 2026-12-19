@@ -244,6 +244,7 @@ impl Torrents {
             file_size: i64::try_from(recorded.iter().map(|(_, _, size)| size).sum::<u64>()).ok(),
             format: None,
             downloaded_at: entry.finished_at.unwrap_or_else(seconds_since_epoch),
+            origin: crate::history::HistoryOrigin::Torrent,
             kind: rules::download_kind(video, None),
             share_paths,
             rule_details: RuleDetails::of(video, None),

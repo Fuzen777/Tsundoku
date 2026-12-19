@@ -67,6 +67,31 @@ impl From<rusqlite::Error> for HistoryError {
     }
 }
 
+/// Where a recorded History download came from, powering the top-level Origin tabs (`All` | `Tsundoku` | `Browser` |
+/// `Torrents`, `TSUN-086`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum HistoryOrigin {
+    /// Regular Tsundoku downloads (`yt-dlp`, `gallery-dl`, pasted/sent links, and non-browser file hosts).
+    #[default]
+    Tsundoku,
+    /// Downloads taken from the browser hand-over, adopted browser downloads, or captured browser video streams.
+    Browser,
+    /// Finished torrent downloads (`kind = 'torrent'`).
+    Torrent,
+}
+
+impl HistoryOrigin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tsundoku => "tsundoku",
+            Self::Browser => "browser",
+            Self::Torrent => "torrent",
+        }
+    }
+}
+
 /// A finished download, to record.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewDownload {
@@ -79,6 +104,8 @@ pub struct NewDownload {
     pub format: Option<String>,
     /// In seconds since 1970.
     pub downloaded_at: i64,
+    /// Where this download originated (`Tsundoku`, `Browser`, or `Torrent`).
+    pub origin: HistoryOrigin,
     /// Video or audio by its preset, a post, or a file host's files: what the history's Kind filter matches.
     pub kind: DownloadKind,
     /// For a file host's link, the paths in the share (`hosts::shared_path`) of the files it took: what
@@ -86,6 +113,20 @@ pub struct NewDownload {
     pub share_paths: Vec<String>,
     /// What its rules matched on that the history keeps nowhere else (`RuleDetails::of`).
     pub rule_details: RuleDetails,
+}
+
+impl NewDownload {
+    fn resolved_origin(&self) -> HistoryOrigin {
+        if self.kind == DownloadKind::Torrent {
+            HistoryOrigin::Torrent
+        } else if self.origin == HistoryOrigin::Browser
+            || self.rule_details.from_browser == Some(true)
+        {
+            HistoryOrigin::Browser
+        } else {
+            self.origin
+        }
+    }
 }
 
 /// What a download's rules matched on that the history keeps nowhere else (`downloads.rule_details`, migration 50),
@@ -309,6 +350,8 @@ pub enum FileState {
 pub struct HistoryQuery {
     /// Words that must each appear in the title or the uploader.
     pub search: Option<String>,
+    /// Only downloads from this origin tab (`Tsundoku`, `Browser`, or `Torrent`).
+    pub origin: Option<HistoryOrigin>,
     /// Only this site (`VideoInfo::site`).
     pub site: Option<String>,
     /// Only videos downloaded at least once with this preset.
@@ -580,9 +623,9 @@ impl History {
             |row| row.get(0),
         )?;
         let download_id: i64 = transaction.query_row(
-            "INSERT INTO downloads (video, preset, file_path, file_size, format, downloaded_at, kind, share_paths,
-                rule_details)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id",
+            "INSERT INTO downloads (video, preset, file_path, file_size, format, downloaded_at, origin, kind,
+                share_paths, rule_details)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) RETURNING id",
             params![
                 video_row,
                 download.preset,
@@ -590,6 +633,7 @@ impl History {
                 download.file_size,
                 download.format,
                 download.downloaded_at,
+                download.resolved_origin().as_str(),
                 download.kind.as_str(),
                 // A JSON list, which can't fail to write.
                 (!download.share_paths.is_empty())
@@ -948,6 +992,7 @@ impl History {
             uploader: Option<String>,
             site: String,
             site_name: String,
+            origin_raw: String,
             kind_raw: String,
             preset: String,
             url: String,
@@ -980,7 +1025,7 @@ impl History {
                 filter_of(query)
             };
             let mut statement = connection.prepare(&format!(
-                "SELECT v.title, v.uploader, v.site, v.site_name, d.kind, d.preset, v.url,
+                "SELECT v.title, v.uploader, v.site, v.site_name, d.origin, d.kind, d.preset, v.url,
                         d.downloaded_at, d.file_size, d.file_path, d.rule_details
                 {VIDEOS_WITH_LATEST_DOWNLOAD} {filter}
                 ORDER BY {groups}{column} {direction}, d.downloaded_at DESC, v.id DESC",
@@ -995,13 +1040,14 @@ impl History {
                         uploader: row.get(1)?,
                         site: row.get(2)?,
                         site_name: row.get(3)?,
-                        kind_raw: row.get(4)?,
-                        preset: row.get(5)?,
-                        url: row.get(6)?,
-                        downloaded_at: row.get(7)?,
-                        file_size: row.get(8)?,
-                        file_path: row.get(9)?,
-                        rule_details: RuleDetails::from_column(row.get(10)?),
+                        origin_raw: row.get(4)?,
+                        kind_raw: row.get(5)?,
+                        preset: row.get(6)?,
+                        url: row.get(7)?,
+                        downloaded_at: row.get(8)?,
+                        file_size: row.get(9)?,
+                        file_path: row.get(10)?,
+                        rule_details: RuleDetails::from_column(row.get(11)?),
                     })
                 })?
                 .collect::<Result<_, _>>()?
@@ -1017,7 +1063,8 @@ impl History {
             .into_iter()
             .zip(existing)
             .map(|(row, on_disk)| {
-                let (origin, kind) = export_origin_and_kind(&row.kind_raw, &row.rule_details);
+                let (origin, kind) =
+                    export_origin_and_kind(&row.kind_raw, &row.origin_raw, &row.rule_details);
                 HistoryExportRow {
                     title: row.title,
                     uploader: row.uploader,
@@ -2291,6 +2338,13 @@ fn filter_of(query: &HistoryQuery) -> (String, Vec<Value>) {
              OR EXISTS (SELECT 1 FROM download_files f JOIN downloads df ON df.id = f.download WHERE df.video = v.id AND f.file_path LIKE ?{index} ESCAPE '\\'))"
         ));
     }
+    if let Some(origin) = query.origin {
+        values.push(Value::Text(origin.as_str().to_owned()));
+        conditions.push(format!(
+            "EXISTS (SELECT 1 FROM downloads o WHERE o.video = v.id AND o.origin = ?{})",
+            values.len()
+        ));
+    }
     if let Some(site) = &query.site {
         values.push(Value::Text(crate::sites::canonical_site_key(site)));
         conditions.push(format!("v.canonical_site = ?{}", values.len()));
@@ -2404,7 +2458,11 @@ fn files_present(paths: &[String]) -> Vec<bool> {
     })
 }
 
-fn export_origin_and_kind(kind: &str, details: &RuleDetails) -> (&'static str, &'static str) {
+fn export_origin_and_kind(
+    kind: &str,
+    origin_raw: &str,
+    details: &RuleDetails,
+) -> (&'static str, &'static str) {
     let kind_label = match kind {
         "audio" => "Audio",
         "post" => "Post",
@@ -2412,9 +2470,9 @@ fn export_origin_and_kind(kind: &str, details: &RuleDetails) -> (&'static str, &
         "torrent" => "Torrent",
         _ => "Video",
     };
-    let origin = if kind == "torrent" {
+    let origin = if kind == "torrent" || origin_raw == "torrent" {
         "Torrent"
-    } else if details.from_browser == Some(true) {
+    } else if origin_raw == "browser" || details.from_browser == Some(true) {
         "Browser"
     } else if kind == "file" {
         "File Host"
@@ -2889,6 +2947,7 @@ mod tests {
             format: Some("1080p · avc1 + mp4a".to_owned()),
             files: Vec::new(),
             downloaded_at,
+            origin: HistoryOrigin::Tsundoku,
             kind: DownloadKind::Video,
             share_paths: Vec::new(),
             rule_details: Default::default(),
@@ -3149,6 +3208,7 @@ mod tests {
                     file_size: Some(110),
                     format: None,
                     downloaded_at: 20,
+                    origin: HistoryOrigin::Tsundoku,
                     kind: DownloadKind::Post,
                     share_paths: Vec::new(),
                     rule_details: Default::default(),
@@ -3627,6 +3687,7 @@ mod tests {
             file_size: Some(15),
             format: None,
             downloaded_at: 1,
+            origin: HistoryOrigin::Tsundoku,
             kind: DownloadKind::Post,
             share_paths: Vec::new(),
             rule_details: Default::default(),
@@ -3958,6 +4019,7 @@ mod tests {
             file_size: Some(6),
             format: None,
             downloaded_at: 1,
+            origin: HistoryOrigin::Tsundoku,
             kind: DownloadKind::File,
             share_paths: Vec::new(),
             rule_details: Default::default(),
@@ -5158,6 +5220,7 @@ mod tests {
                     file_size: Some(31),
                     format: None,
                     downloaded_at: 500,
+                    origin: HistoryOrigin::Tsundoku,
                     kind: DownloadKind::File,
                     share_paths: Vec::new(),
                     rule_details: RuleDetails::default(),
@@ -5194,6 +5257,7 @@ mod tests {
                     file_size: Some(2),
                     format: None,
                     downloaded_at: 600,
+                    origin: HistoryOrigin::Tsundoku,
                     kind: DownloadKind::File,
                     share_paths: Vec::new(),
                     rule_details: RuleDetails::default(),
@@ -5640,5 +5704,76 @@ mod tests {
         assert_eq!(scoped_insights.by_site[0].key, "x.com");
         assert_eq!(scoped_insights.by_folder.len(), 1);
         assert_eq!(scoped_insights.by_folder[0].items, 1);
+    }
+
+    #[test]
+    fn filters_and_exports_history_by_origin() {
+        let test = TestHistory::new();
+        let file_a = test.folder.path().join("tsundoku.mp4");
+        let file_b = test.folder.path().join("browser.zip");
+        let file_c = test.folder.path().join("torrent.iso");
+        fs::write(&file_a, vec![1u8; 100]).unwrap();
+        fs::write(&file_b, vec![2u8; 200]).unwrap();
+        fs::write(&file_c, vec![3u8; 300]).unwrap();
+
+        let mut tsundoku_dl = download("Best Video", 10, 100);
+        tsundoku_dl.file_path = file_a.display().to_string();
+        tsundoku_dl.origin = HistoryOrigin::Tsundoku;
+        test.history
+            .record(&video("youtube", "y1", "Normal", "u1", 10.0), &tsundoku_dl)
+            .unwrap();
+
+        let mut browser_dl = download("", 20, 200);
+        browser_dl.kind = DownloadKind::File;
+        browser_dl.origin = HistoryOrigin::Browser;
+        browser_dl.file_path = file_b.display().to_string();
+        test.history
+            .record(
+                &video("example.com", "b1", "BrowserZip", "u2", 0.0),
+                &browser_dl,
+            )
+            .unwrap();
+
+        let mut torrent_dl = download("", 30, 300);
+        torrent_dl.kind = DownloadKind::Torrent;
+        torrent_dl.origin = HistoryOrigin::Torrent;
+        torrent_dl.file_path = file_c.display().to_string();
+        test.history
+            .record(&video("torrent", "t1", "LinuxISO", "", 0.0), &torrent_dl)
+            .unwrap();
+
+        let check_origin = |origin: Option<HistoryOrigin>, expected: &[&str]| {
+            let query = HistoryQuery {
+                origin,
+                ..HistoryQuery::default()
+            };
+            let found = test.history.search(&query).unwrap();
+            assert_eq!(titles(&found), expected);
+        };
+
+        check_origin(None, &["Normal", "BrowserZip", "LinuxISO"]);
+        check_origin(Some(HistoryOrigin::Tsundoku), &["Normal"]);
+        check_origin(Some(HistoryOrigin::Browser), &["BrowserZip"]);
+        check_origin(Some(HistoryOrigin::Torrent), &["LinuxISO"]);
+
+        let browser_query = HistoryQuery {
+            origin: Some(HistoryOrigin::Browser),
+            ..HistoryQuery::default()
+        };
+        assert_eq!(test.history.size(&browser_query).unwrap().total_bytes, 200);
+        assert_eq!(
+            test.history
+                .groups(&HistoryQuery {
+                    group: HistoryGroup::Site,
+                    ..browser_query.clone()
+                })
+                .unwrap()
+                .len(),
+            1
+        );
+        let exported = test.history.export_rows(&browser_query, None).unwrap();
+        assert_eq!(exported.len(), 1);
+        assert_eq!(exported[0].origin, "Browser");
+        assert_eq!(exported[0].title, "BrowserZip");
     }
 }

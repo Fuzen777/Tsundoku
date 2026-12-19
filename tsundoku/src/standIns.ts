@@ -265,11 +265,58 @@ const downloadFileStandIns: HistoryFile[] = ["3780_1.jpg", "3780_2.mp4", "3780_3
   exists: position !== 2,
 }))
 
+const browserHistoryStandIn: HistoryVideo = {
+  ...historyStandIn(5, "Ubuntu_Installer.zip", "", 1),
+  site: "example.com",
+  siteName: "example.com",
+  uploader: null,
+  durationSeconds: null,
+  bestHeight: null,
+  files: { count: 1, bytes: 24_000_000 },
+  direct: {
+    fromBrowser: true,
+    page: "https://example.com/downloads",
+    sizeUnknown: false,
+  },
+  lastDownload: {
+    id: 5,
+    preset: "",
+    filePath: String.raw`C:\Users\You\Downloads\Tsundoku\example.com\Ubuntu_Installer.zip`,
+    fileSize: 24_000_000,
+    format: null,
+    downloadedAt: Math.floor(Date.now() / 1000) - 3_600,
+    fileExists: true,
+    fileCount: 1,
+  },
+}
+
+const torrentHistoryStandIn: HistoryVideo = {
+  ...historyStandIn(6, "Ubuntu 26.04.1 Live Server", "", 1),
+  site: "torrent",
+  siteName: "Torrents",
+  uploader: null,
+  durationSeconds: null,
+  bestHeight: null,
+  url: "magnet:?xt=urn:btih:ubuntu2604",
+  lastDownload: {
+    id: 6,
+    preset: "",
+    filePath: String.raw`C:\Users\You\Downloads\Tsundoku\Torrents\ubuntu-26.04.1.iso`,
+    fileSize: 2_800_000_000,
+    format: null,
+    downloadedAt: 1_793_250_000,
+    fileExists: true,
+    fileCount: 1,
+  },
+}
+
 const historyStandIns: HistoryVideo[] = [
   postHistoryStandIn,
   historyStandIn(3, "Big Buck Bunny 60fps 4K", "1080p MP4", 2),
   historyStandIn(2, "Me at the zoo", "Best Video", 1),
   historyStandIn(1, "A Song Saved as MP3", "Audio MP3", 1, false),
+  browserHistoryStandIn,
+  torrentHistoryStandIn,
 ]
 
 /** A long history, to check how the view copes: a third of it posts, one in ten with its file missing. */
@@ -298,8 +345,13 @@ function matchesStandInSite(videoSite: string, filterSite: string): boolean {
   return videoSite.toLowerCase() === filterSite.toLowerCase() || a === b
 }
 
-/** The stand-in history the query matches, by the title, site, folder, whether it's a post (any other kind is a
- * video), and its file being missing. */
+function standInOriginOf(video: HistoryVideo): "tsundoku" | "browser" | "torrent" {
+  if (video.site === "torrent") return "torrent"
+  if (video.direct?.fromBrowser) return "browser"
+  return "tsundoku"
+}
+
+/** The stand-in history the query matches, by origin, title, site, preset, folder, date bounds, kind, and missing file. */
 function matchingHistory(query: HistoryQuery, count: number | null): HistoryVideo[] {
   const videos =
     query.watchedSource !== null
@@ -321,10 +373,21 @@ function matchingHistory(query: HistoryQuery, count: number | null): HistoryVide
           video.lastDownload.filePath,
         ].some((field) => field.toLowerCase().includes(word)),
       ) &&
+      (query.origin === null || standInOriginOf(video) === query.origin) &&
       (query.site === null || matchesStandInSite(video.site, query.site)) &&
+      (query.preset === null || video.lastDownload.preset === query.preset) &&
       (wantedFolder === null || normalizeHistoryFolderKey(standInFolderPath(video.lastDownload.filePath)) === wantedFolder) &&
-      (query.kind === null || (query.kind === "post") === (video.post !== null)) &&
-      (query.files === null || (query.files === "missing") !== video.lastDownload.fileExists),
+      (query.kind === null ||
+        (query.kind === "post" && video.post !== null) ||
+        (query.kind === "torrent" && video.site === "torrent") ||
+        (query.kind === "file" && video.post === null && video.site !== "torrent" && video.files !== null) ||
+        ((query.kind === "video" || query.kind === "audio") &&
+          video.post === null &&
+          video.site !== "torrent" &&
+          video.files === null)) &&
+      (query.files === null || (query.files === "missing") !== video.lastDownload.fileExists) &&
+      (query.downloadedFrom === null || video.lastDownload.downloadedAt >= query.downloadedFrom) &&
+      (query.downloadedUntil === null || video.lastDownload.downloadedAt < query.downloadedUntil),
   )
   // Grouped, each group's videos come together, as the core gives them.
   if (query.group === "none") return found
@@ -1106,6 +1169,8 @@ export const standIns = {
     sites: [
       { site: "youtube", siteName: "youtube.com" },
       { site: "instagram", siteName: "instagram.com" },
+      { site: "example.com", siteName: "example.com" },
+      { site: "torrent", siteName: "Torrents" },
     ],
     presets: ["1080p MP4", "Audio MP3", "Best Audio", "Best Video"],
   } satisfies HistoryFilters,
