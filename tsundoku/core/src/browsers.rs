@@ -13,7 +13,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::Url;
 use rusqlite::Connection;
@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::debug_log::{self, Area};
 use crate::metadata::{PreviewError, SignInCookies};
 use crate::process::ProgramCommand;
 use crate::settings::CookiesBrowser;
@@ -1132,10 +1133,24 @@ fn title_case_token(token: &str) -> String {
 
 /// All discovered `(Browser, Profile, optional Container)` combinations across installed browsers on this PC.
 pub fn available_cookie_sources() -> Vec<DiscoveredCookieSource> {
+    let started = debug_log::verbose().then(Instant::now);
     let Some(roots) = BrowserRoots::of_this_user() else {
         return Vec::new();
     };
-    available_cookie_sources_in(&find_profiles(&roots))
+    let profiles = find_profiles(&roots);
+    let discovered = available_cookie_sources_in(&profiles);
+    if let Some(started) = started {
+        debug_log::write_verbose(
+            Area::Browser,
+            format_args!(
+                "Scanned {} browser profiles -> {} cookie sources in {}",
+                profiles.len(),
+                discovered.len(),
+                debug_log::format_elapsed(started.elapsed())
+            ),
+        );
+    }
+    discovered
 }
 
 /// Discovered cookie sources built from `profiles` without deduplicating containers across distinct profiles or
@@ -1655,10 +1670,62 @@ fn cookie_auth_for(
 /// Resolves both `CookieAuth` and visible `CookieAttribution` for `link` using strict precedence:
 /// `explicit_source > rule_source > site_sources > global_choice`.
 pub fn resolve_cookies(lookup: &CookieLookup<'_>, link: &str) -> Option<ResolvedCookies> {
+    let started = debug_log::writing().then(Instant::now);
+    let trace_profiles = debug_log::verbose();
     let profiles = BrowserRoots::of_this_user()
         .map(|roots| find_profiles(&roots))
         .unwrap_or_default();
-    resolve_cookies_in(&profiles, lookup, link, cookie_uses)
+    let resolved = resolve_cookies_in(&profiles, lookup, link, |profile, domains| {
+        let probe_start = trace_profiles.then(Instant::now);
+        let result = cookie_uses(profile, domains);
+        if let Some(probe_start) = probe_start {
+            let outcome = match &result {
+                Ok(uses) if uses.is_empty() => "no matching cookies".to_owned(),
+                Ok(uses) => format!("{} cookie matches", uses.len()),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    "cookie DB locked".to_owned()
+                }
+                Err(_) => "cookie DB unreadable/locked".to_owned(),
+            };
+            debug_log::write_verbose(
+                Area::Browser,
+                format_args!(
+                    "Probe {} ({}): {} in {}",
+                    profile.browser.display_name(),
+                    profile.name,
+                    outcome,
+                    debug_log::format_elapsed(probe_start.elapsed())
+                ),
+            );
+        }
+        result
+    });
+    if let Some(started) = started {
+        let host = Url::parse(link)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_else(|| "link".to_owned());
+        let picked = match &resolved {
+            Some(found) => found
+                .attribution
+                .as_ref()
+                .map(|attr| match attr.container_name.as_deref() {
+                    Some(container) => format!("{} ({container})", attr.profile_name),
+                    None => attr.profile_name.clone(),
+                })
+                .unwrap_or_else(|| "browser fallback".to_owned()),
+            None => "none".to_owned(),
+        };
+        debug_log::write(
+            Area::Browser,
+            format_args!(
+                "Cookies for {host}: {picked} ({} profiles scanned in {})",
+                profiles.len(),
+                debug_log::format_elapsed(started.elapsed())
+            ),
+        );
+    }
+    resolved
 }
 
 fn resolve_cookies_in(

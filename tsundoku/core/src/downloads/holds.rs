@@ -327,7 +327,12 @@ impl DownloadQueue {
     /// Starts the site's wait without scheduling, for a run that ends while the queue is locked.
     pub(super) fn note_slow_down(&self, link: &str) -> Option<SiteWait> {
         let site = sites::site_of(link)?;
-        Some(self.limits.slow_down(&site, now_ms()))
+        let wait = self.limits.slow_down(&site, now_ms());
+        crate::debug_log::write_verbose(
+            crate::debug_log::Area::Downloads,
+            format_args!("Rate-limit hold on {} until {} ms", wait.site, wait.until),
+        );
+        Some(wait)
     }
 
     /// Works out each waiting item's hold at `now`, and clears every other item's. An item's own wait that ended is

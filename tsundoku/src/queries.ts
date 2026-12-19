@@ -91,6 +91,7 @@ import {
   saveAppearanceOptions,
   saveBackgroundOptions,
   saveDebugLogMode,
+  saveDebugLogVerbose,
   saveDownloadOptions,
   saveTorrentOptions,
   saveListArrangements,
@@ -1166,7 +1167,15 @@ export function useDebugLog() {
       setError(String(caught))
     }
   }
-  return { status, save, error }
+  const saveVerbose = async (verbose: boolean) => {
+    setError(null)
+    try {
+      queryClient.setQueryData(queryKeys.debugLog, await saveDebugLogVerbose(verbose))
+    } catch (caught) {
+      setError(String(caught))
+    }
+  }
+  return { status, save, saveVerbose, error }
 }
 
 /** Light, dark or Windows' theme. main.tsx reads it before the first render, so it's always there. */

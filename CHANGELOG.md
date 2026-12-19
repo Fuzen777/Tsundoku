@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.205 · 2026-12-19
+
+### Added
+
+- **Debug Log Subsystem Timings, Diagnostic Summaries & Verbose Toggle (TSUN-119)**: added a persistent **Verbose Logging** setting (`debug_log_verbose`, exposed as a dedicated checkbox in **Settings → Advanced → Data & Maintenance** when **Debug Log** is `On` or `Advanced`) backed by atomic core gating (`debug_log::verbose()`, `write_verbose`) and sanitized frontend IPC/error reporting under `Area::Ui` (`ErrorBoundary`, global window error/unhandled rejection hooks, and verbose slow-IPC tracing above `500 ms` with sensitive URL tokens redacted); instrumented subsystem timings and structured diagnostic summaries across startup phases, cookie profile resolution (never logging cookie names or values), **Feeds** per-source check durations and multi-source wave totals (`scanned`, `new`, `known`, rate-limited flags), link previews, **Pending** batch processing, folder rule routing decisions, downloads (duration, transferred bytes, throughput rate, slow-down/disk holds, and multi-archive unpacking summaries), and libtorrent metadata/missing/move/relocate operations.
+
 ## 0.2.204 · 2026-12-19
 
 ### Added

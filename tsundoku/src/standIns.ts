@@ -1688,7 +1688,21 @@ export const standIns = {
     firstDay: "2026-12-06",
     lastDay: "2026-12-12",
     hasLog: true,
-  } satisfies DebugLogStatus,
+    verbose: false,
+  } as DebugLogStatus,
+  saveDebugLogMode: (mode: DebugLogStatus["mode"]): DebugLogStatus => {
+    standIns.debugLog = {
+      ...standIns.debugLog,
+      mode,
+      firstDay: mode === "off" ? null : (standIns.debugLog.firstDay ?? "2026-12-06"),
+      lastDay: mode === "off" ? null : (standIns.debugLog.lastDay ?? "2026-12-12"),
+    }
+    return standIns.debugLog
+  },
+  saveDebugLogVerbose: (verbose: boolean): DebugLogStatus => {
+    standIns.debugLog = { ...standIns.debugLog, verbose }
+    return standIns.debugLog
+  },
   appearanceOptions: {
     theme: "auto",
     backdrop: "off",

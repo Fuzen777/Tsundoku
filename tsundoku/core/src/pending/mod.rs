@@ -2252,6 +2252,7 @@ impl PendingLinks {
             id: turn.id,
         };
 
+        let started = Instant::now();
         debug_log::write(
             Area::Pending,
             format_args!(
@@ -2290,11 +2291,12 @@ impl PendingLinks {
         if let Some(password) = &opened {
             self.queue.passwords().remember(&turn.link, password);
         }
+        let elapsed = debug_log::format_elapsed(started.elapsed());
         match &outcome {
             Ok(fetched) => debug_log::write(
                 Area::Pending,
                 format_args!(
-                    "#{} read: {}{}",
+                    "#{} read in {elapsed}: {}{}",
                     turn.id,
                     debug_log::described_video(&fetched.video),
                     if opened.is_some() {
@@ -2307,7 +2309,7 @@ impl PendingLinks {
             Err(error) => debug_log::write(
                 Area::Pending,
                 format_args!(
-                    "#{} couldn't read it: {}",
+                    "#{} couldn't read it after {elapsed}: {}",
                     turn.id,
                     debug_log::described(error)
                 ),

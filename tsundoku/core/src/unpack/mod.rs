@@ -18,6 +18,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -41,6 +42,7 @@ pub struct ArchiveListing {
     pub password_index: Option<usize>,
 }
 use crate::cancel::CancelToken;
+use crate::debug_log::{self, Area};
 use crate::room::{self, DiskSpace};
 use crate::settings::{AfterUnpacking, UnpackPlace};
 use crate::sync::lock;
@@ -188,6 +190,18 @@ pub fn unpack(
     request: &Request,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Unpacked, UnpackError> {
+    let started = Instant::now();
+    let archive_name = request
+        .set
+        .first()
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| request.set.stem.clone());
+    let format_label = match request.set.format {
+        Format::Zip => "ZIP",
+        Format::SevenZip => "7z",
+        Format::Rar => "RAR",
+    };
     let candidates = std::iter::once(None).chain(
         request
             .passwords
@@ -199,6 +213,19 @@ pub fn unpack(
         match (password, attempt(request, password, progress)) {
             (_, Ok(mut unpacked)) => {
                 unpacked.password = password.map(|_| index);
+                debug_log::write(
+                    Area::Downloads,
+                    format_args!(
+                        "Unpacked {format_label} {archive_name} ({} files, {}) in {}",
+                        unpacked.files.len(),
+                        if password.is_some() {
+                            format!("password #{index}")
+                        } else {
+                            "no password".to_owned()
+                        },
+                        debug_log::format_elapsed(started.elapsed())
+                    ),
+                );
                 return Ok(unpacked);
             }
             (_, Err(Failure::Cancelled)) => return Err(UnpackError::Cancelled),
@@ -210,14 +237,33 @@ pub fn unpack(
             ) => {
                 tried += 1;
             }
-            (_, Err(failure)) => return Err(UnpackError::Problem(problem(failure))),
+            (_, Err(failure)) => {
+                let err = problem(failure);
+                debug_log::write(
+                    Area::Downloads,
+                    format_args!(
+                        "Unpack failed for {format_label} {archive_name} after {}: {}",
+                        debug_log::format_elapsed(started.elapsed()),
+                        debug_log::described(&err)
+                    ),
+                );
+                return Err(UnpackError::Problem(err));
+            }
         }
     }
-    Err(UnpackError::Problem(if tried == 0 {
+    let err = if tried == 0 {
         UnpackProblem::NeedsPassword
     } else {
         UnpackProblem::WrongPassword { tried }
-    }))
+    };
+    debug_log::write(
+        Area::Downloads,
+        format_args!(
+            "Unpack failed for {format_label} {archive_name} after {} ({tried} passwords tried)",
+            debug_log::format_elapsed(started.elapsed())
+        ),
+    );
+    Err(UnpackError::Problem(err))
 }
 
 /// One try at unpacking, with `password` or none: listed, checked for room, unpacked into the work folder and put

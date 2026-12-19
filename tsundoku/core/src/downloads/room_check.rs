@@ -62,6 +62,13 @@ impl DownloadQueue {
         let key = drive_key(&item.folder);
         let others = reserved.0.get(&key).copied().unwrap_or(0);
         if let Some(short) = room::shortfall(&space, bytes, others) {
+            crate::debug_log::write_verbose(
+                crate::debug_log::Area::Downloads,
+                format_args!(
+                    "Disk hold on {} for #{}: {} free, {} needed",
+                    short.drive, item.id, short.free, short.needed
+                ),
+            );
             return Some(Hold::NotEnoughRoom {
                 drive: short.drive,
                 free: short.free,

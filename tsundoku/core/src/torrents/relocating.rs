@@ -559,6 +559,7 @@ impl Torrents {
                 },
             });
         }
+        let started = debug_log::verbose().then(Instant::now);
         let cancel = CancelToken::new();
         for name in names {
             let src = old_path.join(name);
@@ -574,6 +575,17 @@ impl Torrents {
                     },
                 });
             }
+        }
+        if let Some(started) = started {
+            debug_log::write_verbose(
+                Area::Torrents,
+                format_args!(
+                    "#{id} relocated {} extracted entry/entries to {} in {}",
+                    names.len(),
+                    to_path.display(),
+                    debug_log::format_elapsed(started.elapsed())
+                ),
+            );
         }
         {
             let mut state = lock(&self.state);

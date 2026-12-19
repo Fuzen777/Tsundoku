@@ -21,7 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -581,6 +581,8 @@ struct Running {
     /// Bytes arrived during this run (its progress gave a speed), so if it fails, its retries start over
     /// (`Recovery::after_failure`).
     downloaded: bool,
+    started_at: Instant,
+    transferred_bytes: u64,
 }
 
 #[derive(Default)]
@@ -1565,7 +1567,7 @@ impl DownloadQueue {
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
         log_added(&item);
-        log_finished(&item, None);
+        log_finished(&item, None, Duration::ZERO, 0);
         lock(&self.state).items.push(item);
         self.notify();
         Ok(true)
@@ -2573,6 +2575,22 @@ impl DownloadQueue {
             DestinationSource::DownloadFolder => Some(FolderFrom::DownloadFolder),
             DestinationSource::Chosen | DestinationSource::Package { .. } => None,
         };
+        if debug_log::verbose() {
+            let via = match &from {
+                Some(FolderFrom::Rule { id }) => format!("rule {id}"),
+                Some(FolderFrom::Preset) => "preset folder".to_owned(),
+                Some(FolderFrom::DownloadFolder) => "download folder".to_owned(),
+                Some(FolderFrom::Package { name, .. }) => format!("package {name}"),
+                None => "chosen/default".to_owned(),
+            };
+            debug_log::write_verbose(
+                Area::Downloads,
+                format_args!(
+                    "Destination for {} via {via} -> {}",
+                    video.video_id, destination.folder
+                ),
+            );
+        }
         (destination.folder, from)
     }
 
@@ -2738,6 +2756,8 @@ impl DownloadQueue {
                         cancel: cancel.clone(),
                         end_request: None,
                         downloaded: false,
+                        started_at: Instant::now(),
+                        transferred_bytes: 0,
                     },
                 );
                 started.push((job, cancel));
@@ -3086,10 +3106,16 @@ impl DownloadQueue {
                 }
                 item.progress = Some(emitted.clone());
             }
-            if emitted.speed.is_some_and(|speed| speed > 0.0)
+            if (emitted.speed.is_some_and(|speed| speed > 0.0)
+                || emitted.downloaded_bytes.is_some())
                 && let Some(running) = state.running.get_mut(&id)
             {
-                running.downloaded = true;
+                if emitted.speed.is_some_and(|speed| speed > 0.0) {
+                    running.downloaded = true;
+                }
+                if let Some(bytes) = emitted.downloaded_bytes {
+                    running.transferred_bytes = running.transferred_bytes.max(bytes);
+                }
             }
         }
         self.listener.progress(id, &emitted);
@@ -3102,6 +3128,12 @@ impl DownloadQueue {
         let mut long_path_notice = None;
         let mut state = lock(&self.state);
         let running = state.running.remove(&job.id);
+        let elapsed = running
+            .as_ref()
+            .map_or(Duration::ZERO, |running| running.started_at.elapsed());
+        let transferred_bytes = running
+            .as_ref()
+            .map_or(0, |running| running.transferred_bytes);
         let downloaded = running.as_ref().is_some_and(|running| running.downloaded);
         let end_request = running.and_then(|running| running.end_request);
         let stopped = end_request.is_some() || outcome == JobOutcome::Cancelled;
@@ -3277,7 +3309,13 @@ impl DownloadQueue {
                     item_title: item.video.title.clone(),
                 });
             }
-            log_finished(item, failure.as_deref());
+            let reported_bytes = item
+                .result
+                .as_ref()
+                .and_then(|result| result.file_size)
+                .and_then(|size| u64::try_from(size).ok())
+                .unwrap_or(transferred_bytes);
+            log_finished(item, failure.as_deref(), elapsed, reported_bytes);
             let _ = self.store.update(item);
             drop(state);
         }
@@ -3493,30 +3531,42 @@ fn log_added(item: &QueueItem) {
 
 /// Writes in the debug log where a run left a download: done with its files, failed and why, stopped, or waiting to
 /// run again, after `failure` (the run's error) when it failed.
-fn log_finished(item: &QueueItem, failure: Option<&str>) {
+fn log_finished(item: &QueueItem, failure: Option<&str>, elapsed: Duration, bytes: u64) {
     if !debug_log::writing() {
         return;
     }
+    let summary = debug_log::format_bytes_rate(bytes, elapsed);
+    let elapsed_text = debug_log::format_elapsed(elapsed);
     let how = match item.state {
-        QueueState::Done if item.direct.is_some() => "done".to_owned(),
+        QueueState::Done if item.direct.is_some() => format!("done ({summary})"),
         QueueState::Done => item.result.as_ref().map_or_else(
-            || "done".to_owned(),
-            |result| format!("done: {}", debug_log::described(result)),
+            || format!("done ({summary})"),
+            |result| format!("done ({summary}): {}", debug_log::described(result)),
         ),
         QueueState::Failed if item.direct.is_some() => item.error.as_ref().map_or_else(
-            || "failed".to_owned(),
-            |error| format!("failed: {}", direct_failure_text(error)),
+            || format!("failed after {elapsed_text}"),
+            |error| {
+                format!(
+                    "failed after {elapsed_text}: {}",
+                    direct_failure_text(error)
+                )
+            },
         ),
         QueueState::Failed => item.error.as_ref().map_or_else(
-            || "failed".to_owned(),
-            |error| format!("failed: {}", debug_log::described(error)),
+            || format!("failed after {elapsed_text}"),
+            |error| {
+                format!(
+                    "failed after {elapsed_text}: {}",
+                    debug_log::described(error)
+                )
+            },
         ),
-        QueueState::Stopped => "stopped".to_owned(),
+        QueueState::Stopped => format!("stopped after {elapsed_text}"),
         QueueState::Waiting => match failure {
-            Some(failure) => format!("waits to run again, after: {failure}"),
-            None => "waits to run again".to_owned(),
+            Some(failure) => format!("waits to run again after {elapsed_text}, after: {failure}"),
+            None => format!("waits to run again after {elapsed_text}"),
         },
-        QueueState::Running => "still running".to_owned(),
+        QueueState::Running => format!("still running after {elapsed_text}"),
     };
     debug_log::write(
         Area::Downloads,

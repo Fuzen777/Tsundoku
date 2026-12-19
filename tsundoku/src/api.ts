@@ -1,8 +1,9 @@
-import { Channel, convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core"
+import { Channel, convertFileSrc, invoke as tauriInvoke, isTauri, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core"
 import { listen, type UnlistenFn } from "@tauri-apps/api/event"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { ask, open, save } from "@tauri-apps/plugin-dialog"
 import { openUrl } from "@tauri-apps/plugin-opener"
+import { formatSlowIpcMessage, SLOW_IPC_THRESHOLD_MS } from "./debugLog"
 import type { FileType } from "./bindings/FileType"
 import { DEFAULT_FILE_TYPES } from "./fileTypes"
 import { relaunch } from "@tauri-apps/plugin-process"
@@ -296,17 +297,66 @@ export async function openDataFolder(): Promise<void> {
   await invoke("open_data_folder")
 }
 
+/** Live debug-log state mirrored from the core for zero-overhead slow-IPC & UI-error reporting. */
+let debugWriting = false
+let debugVerbose = false
+
+/** Synchronizes frontend debug-log flags with `DebugLogStatus` returned by the core. */
+export function syncDebugLogFlags(status: Pick<DebugLogStatus, "mode" | "verbose">): void {
+  debugWriting = status.mode !== "off"
+  debugVerbose = debugWriting && status.verbose
+}
+
+async function invoke<T>(command: string, args?: InvokeArgs | Uint8Array | ArrayBuffer, options?: InvokeOptions): Promise<T> {
+  if (!debugVerbose || command === "write_ui_debug_log") {
+    return tauriInvoke<T>(command, args, options)
+  }
+  const started = performance.now()
+  let succeeded = true
+  try {
+    return await tauriInvoke<T>(command, args, options)
+  } catch (error) {
+    succeeded = false
+    throw error
+  } finally {
+    const elapsedMs = performance.now() - started
+    if (elapsedMs >= SLOW_IPC_THRESHOLD_MS) {
+      writeUiDebugLog(formatSlowIpcMessage(command, elapsedMs, succeeded), true)
+    }
+  }
+}
+
 /** Settings → About → Debug Log: whether it's written, and the days of the log being written. */
-export function getDebugLogStatus(): Promise<DebugLogStatus> {
-  if (!isTauri()) return Promise.resolve(standIns.debugLog)
-  return invoke<DebugLogStatus>("debug_log_status")
+export async function getDebugLogStatus(): Promise<DebugLogStatus> {
+  const status = !isTauri() ? standIns.debugLog : await invoke<DebugLogStatus>("debug_log_status")
+  syncDebugLogFlags(status)
+  return status
 }
 
 /** Turns the debug log off, on or to Advanced, and resolves to where it stands now. Rejects with the reason as a
  * string when the settings can't be saved. */
-export function saveDebugLogMode(mode: DebugLogMode): Promise<DebugLogStatus> {
-  if (!isTauri()) return outsideTauri()
-  return invoke<DebugLogStatus>("save_debug_log_mode", { mode })
+export async function saveDebugLogMode(mode: DebugLogMode): Promise<DebugLogStatus> {
+  const status = !isTauri()
+    ? standIns.saveDebugLogMode(mode)
+    : await invoke<DebugLogStatus>("save_debug_log_mode", { mode })
+  syncDebugLogFlags(status)
+  return status
+}
+
+/** Saves whether detailed verbose traces and slow-IPC timings are written while debug logging is enabled. */
+export async function saveDebugLogVerbose(verbose: boolean): Promise<DebugLogStatus> {
+  const status = !isTauri()
+    ? standIns.saveDebugLogVerbose(verbose)
+    : await invoke<DebugLogStatus>("save_debug_log_verbose", { verbose })
+  syncDebugLogFlags(status)
+  return status
+}
+
+/** Writes a sanitized UI error or slow-IPC message to the core debug log under `Area::Ui` when active. */
+export function writeUiDebugLog(message: string, verbose = false): void {
+  if (!isTauri()) return
+  if (verbose ? !debugVerbose : !debugWriting) return
+  void invoke("write_ui_debug_log", { verbose, message }).catch(() => {})
 }
 
 /** Opens the latest debug log in the default text editor. Rejects with the reason as a string. */

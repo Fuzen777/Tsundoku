@@ -1508,6 +1508,7 @@ impl Torrents {
     /// read that fails or finds no peer in time needs attention. Whether its thread goes on with the next one: not
     /// once the engine stopped for the app closing.
     fn read(&self, turn: &Turn) -> bool {
+        let started = Instant::now();
         debug_log::write(
             Area::Torrents,
             format_args!("#{} asking peers for its file list", turn.id),
@@ -1518,11 +1519,12 @@ impl Torrents {
         if let Err(TorrentError::NoPeers { without_dht, .. }) = &mut outcome {
             *without_dht = !self.dht_on();
         }
+        let elapsed = debug_log::format_elapsed(started.elapsed());
         match &outcome {
             Ok(contents) => debug_log::write(
                 Area::Torrents,
                 format_args!(
-                    "#{} read: {}, {} files, {} bytes",
+                    "#{} read in {elapsed}: {}, {} files, {} bytes",
                     turn.id,
                     contents.name,
                     contents.files.len(),
@@ -1531,7 +1533,10 @@ impl Torrents {
             ),
             Err(error) => debug_log::write(
                 Area::Torrents,
-                format_args!("#{} couldn't read its file list: {error}", turn.id),
+                format_args!(
+                    "#{} couldn't read its file list after {elapsed}: {error}",
+                    turn.id
+                ),
             ),
         }
         let mut announce = None;

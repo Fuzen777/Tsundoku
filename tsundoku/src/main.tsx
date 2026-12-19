@@ -2,10 +2,12 @@ import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { App } from "./App"
+import { ErrorBoundary } from "./components/ErrorBoundary"
 import { ToastOverlay } from "./components/ToastOverlay"
 import {
   getAppInfo,
   getAppearanceOptions,
+  getDebugLogStatus,
   getFirstRunOptions,
   getFoldedHeaders,
   getToolsNeedSetup,
@@ -20,9 +22,11 @@ import {
   onPixivWarningChanged,
   onToolsChanged,
   queryKeys,
+  writeUiDebugLog,
 } from "./api"
 import type { SeenDownload } from "./bindings/SeenDownload"
 import { withSeen } from "./browserSeen"
+import { formatUiError } from "./debugLog"
 import { trackQueue } from "./queueEvents"
 import { limitPageMenu } from "./shortcuts"
 import { applyAccent, applyAppearance, applyTheme } from "./theme"
@@ -56,6 +60,13 @@ if (windowKind === "toasts") {
     getToolsNeedSetup(),
     getFoldedHeaders(),
   ])
+  void getDebugLogStatus()
+  window.addEventListener("error", (event) => {
+    writeUiDebugLog(formatUiError("Uncaught UI error", event.error ?? event.message), false)
+  })
+  window.addEventListener("unhandledrejection", (event) => {
+    writeUiDebugLog(formatUiError("Unhandled promise rejection", event.reason), false)
+  })
   hydrateFoldedGroups(foldedHeaders)
   queryClient.setQueryData(queryKeys.appInfo, appInfo)
   queryClient.setQueryData(queryKeys.appearanceOptions, appearance)
@@ -85,9 +96,11 @@ if (windowKind === "toasts") {
 
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <App />
-      </QueryClientProvider>
+      <ErrorBoundary>
+        <QueryClientProvider client={queryClient}>
+          <App />
+        </QueryClientProvider>
+      </ErrorBoundary>
     </StrictMode>,
   )
 }

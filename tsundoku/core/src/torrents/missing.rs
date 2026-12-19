@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::moving::drive_root;
 use super::{Entry, TorrentError, TorrentState, Torrents, find, shown_name};
@@ -464,6 +464,7 @@ impl Torrents {
             candidates.push(parent.to_path_buf());
         }
         let paths: Vec<&str> = files.iter().map(|(_, path, _)| path.as_str()).collect();
+        let scan_started = debug_log::verbose().then(Instant::now);
         let mut located = None;
         for candidate in &candidates {
             let found = look_at(candidate, &paths);
@@ -478,6 +479,16 @@ impl Torrents {
                 located = Some(candidate.clone());
                 break;
             }
+        }
+        if let Some(scan_started) = scan_started {
+            debug_log::write_verbose(
+                Area::Torrents,
+                format_args!(
+                    "#{id} missing-file scan checked {} folder candidate(s) in {}",
+                    candidates.len(),
+                    debug_log::format_elapsed(scan_started.elapsed())
+                ),
+            );
         }
         let Some(located) = located else {
             debug_log::write(

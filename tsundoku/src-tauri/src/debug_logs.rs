@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use tauri::State;
-use tsundoku_core::debug_log::{DebugLog, DebugLogMode, DebugLogStatus};
+use tsundoku_core::debug_log::{self, Area, DebugLog, DebugLogMode, DebugLogStatus};
 use tsundoku_core::settings::SettingsStore;
 
 use crate::shell;
@@ -22,6 +22,36 @@ pub fn save_debug_log_mode(
 ) -> Result<DebugLogStatus, String> {
     log.set_mode(mode, &settings)
         .map_err(|error| error.to_string())
+}
+
+/// Saves whether verbose diagnostic tracing is written while debug logging is enabled.
+#[tauri::command]
+pub fn save_debug_log_verbose(
+    log: State<'_, Arc<DebugLog>>,
+    settings: State<'_, Arc<SettingsStore>>,
+    verbose: bool,
+) -> Result<DebugLogStatus, String> {
+    log.set_verbose(verbose, &settings)
+        .map_err(|error| error.to_string())
+}
+
+/// Records a sanitized frontend UI error or slow-IPC trace in the debug log under `Area::Ui`.
+#[tauri::command]
+pub fn write_ui_debug_log(verbose: bool, message: String) {
+    let should_log = if verbose {
+        debug_log::verbose()
+    } else {
+        debug_log::writing()
+    };
+    if !should_log {
+        return;
+    }
+    let clean = debug_log::sanitize_ui_message(&message);
+    if verbose {
+        debug_log::write_verbose(Area::Ui, format_args!("{clean}"));
+    } else {
+        debug_log::write(Area::Ui, format_args!("{clean}"));
+    }
 }
 
 /// Opens the latest log in the default text editor, off the window's thread. Fails when there's none, or with

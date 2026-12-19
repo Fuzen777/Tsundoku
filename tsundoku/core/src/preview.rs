@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE, LOCATION};
@@ -207,6 +207,7 @@ impl PreviewService {
         let own = password.or_else(|| history.password_for_link(&link).ok().flatten());
         let explicit_source = cookie_source.cloned().and_then(CookieSource::normalized);
         let cancel = self.begin_fetch();
+        let started = Instant::now();
         debug_log::write(
             Area::Preview,
             format_args!(
@@ -276,24 +277,28 @@ impl PreviewService {
                 .ok_or(PreviewError::ListingPaused { site }),
             other => other,
         };
+        let elapsed = debug_log::format_elapsed(started.elapsed());
         match &fetched {
             Ok(Found::One(fetched)) => debug_log::write(
                 Area::Preview,
                 format_args!(
-                    "{link} read: {}",
+                    "{link} read in {elapsed}: {}",
                     debug_log::described_video(&fetched.video)
                 ),
             ),
             Ok(Found::Listing(listing)) => debug_log::write(
                 Area::Preview,
                 format_args!(
-                    "{link} read: a channel, playlist or account, {} items listed",
+                    "{link} read in {elapsed}: a channel, playlist or account, {} items listed",
                     listing.items.len()
                 ),
             ),
             Err(error) => debug_log::write(
                 Area::Preview,
-                format_args!("{link} couldn't read it: {}", debug_log::described(error)),
+                format_args!(
+                    "{link} couldn't read it after {elapsed}: {}",
+                    debug_log::described(error)
+                ),
             ),
         }
         if self.finish_fetch(&cancel) {
@@ -1363,19 +1368,31 @@ impl Followed {
 /// itself is a mirror page, its mirror's link (`mirrors`). Everything after sees only that address, as if it had
 /// been pasted.
 fn follow(link: &str, cancel: &CancelToken) -> Result<Followed, PreviewError> {
+    let short_start = Instant::now();
     let short_link = short_links::resolve(link, cancel).transpose()?;
     if let Some(short_link) = &short_link {
         debug_log::write(
             Area::Web,
-            format_args!("Short link {link} leads to {}", short_link.target),
+            format_args!(
+                "Short link {link} leads to {} in {}",
+                short_link.target,
+                debug_log::format_elapsed(short_start.elapsed())
+            ),
         );
     }
     let link = short_link
         .as_ref()
         .map_or(link, |short_link| short_link.target.as_str());
+    let mirror_start = Instant::now();
     let mirror = mirrors::resolve(link, cancel).transpose()?;
     if let Some(mirror) = &mirror {
-        debug_log::write(Area::Web, format_args!("Mirror page {link} gives {mirror}"));
+        debug_log::write(
+            Area::Web,
+            format_args!(
+                "Mirror page {link} gives {mirror} in {}",
+                debug_log::format_elapsed(mirror_start.elapsed())
+            ),
+        );
     }
     Ok(Followed {
         link: mirror.unwrap_or_else(|| link.to_owned()),
@@ -1508,15 +1525,36 @@ fn read_link<T>(
     has_gallery_dl: bool,
 ) -> Result<T, PreviewError> {
     let prefers_images = sites::prefers_images(link);
+    let started = debug_log::verbose().then(Instant::now);
 
     if prefers_images && has_gallery_dl {
-        return gallery_dl(link, cancel)
-            .or_else(|error| read_after_first(error, || yt_dlp(link, cancel)));
+        let outcome = gallery_dl(link, cancel).or_else(|error| {
+            debug_log::write_verbose(
+                Area::Preview,
+                format_args!("{link} gallery-dl declined; falling back to yt-dlp"),
+            );
+            read_after_first(error, || yt_dlp(link, cancel))
+        });
+        if let Some(started) = started {
+            debug_log::write_verbose(
+                Area::Preview,
+                format_args!(
+                    "{link} routed image-first -> {} in {}",
+                    if outcome.is_ok() { "ok" } else { "err" },
+                    debug_log::format_elapsed(started.elapsed())
+                ),
+            );
+        }
+        return outcome;
     }
 
-    match yt_dlp(link, cancel) {
+    let outcome = match yt_dlp(link, cancel) {
         Err(error @ (PreviewError::UnsupportedSite | PreviewError::NoVideo { .. })) => {
             if has_gallery_dl {
+                debug_log::write_verbose(
+                    Area::Preview,
+                    format_args!("{link} yt-dlp declined; falling back to gallery-dl"),
+                );
                 gallery_dl(link, cancel).map_err(|gallery_error| match gallery_error {
                     // Neither tool knows the link: yt-dlp's answer says it best.
                     PreviewError::UnsupportedSite => error,
@@ -1529,7 +1567,18 @@ fn read_link<T>(
             }
         }
         other => other,
+    };
+    if let Some(started) = started {
+        debug_log::write_verbose(
+            Area::Preview,
+            format_args!(
+                "{link} routed video-first -> {} in {}",
+                if outcome.is_ok() { "ok" } else { "err" },
+                debug_log::format_elapsed(started.elapsed())
+            ),
+        );
     }
+    outcome
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@ import { useState } from "react"
 import type { DebugLogMode } from "../../bindings/DebugLogMode"
 import { openDebugLog, showDebugLog } from "../../api"
 import { Button } from "../../components/Button"
+import { Checkbox } from "../../components/Field"
 import { SegmentedControl } from "../../components/SegmentedControl"
 import { StatusMessage } from "../../components/StatusMessage"
 import { formatCalendarDate } from "../../format"
@@ -21,9 +22,10 @@ const MODE_OPTIONS = [
  * of the log being written, and Open Log and Show in Folder for the latest one.
  */
 export function DebugLogRow() {
-  const { status, save, error } = useDebugLog()
+  const { status, save, saveVerbose, error } = useDebugLog()
   const [openError, setOpenError] = useState<string | null>(null)
   const mode = status?.mode ?? "off"
+  const verbose = status?.verbose ?? false
 
   async function open(action: () => Promise<void>) {
     setOpenError(null)
@@ -65,6 +67,17 @@ export function DebugLogRow() {
           {text.showDebugLog}
         </Button>
       </div>
+      {mode !== "off" && (
+        <div className="mt-2.5 flex flex-col gap-1 pl-0.5">
+          <Checkbox
+            label={text.debugLogVerbose}
+            checked={verbose}
+            disabled={!status}
+            onChange={(checked) => void saveVerbose(checked)}
+          />
+          <p className="pl-6 text-xs text-fg-muted">{text.debugLogVerboseHint}</p>
+        </div>
+      )}
       {error !== null && <StatusMessage tone="danger" message={text.debugLogSaveFailed} detail={error} />}
       {openError !== null && <StatusMessage tone="danger" message={text.debugLogOpenFailed} detail={openError} />}
     </>

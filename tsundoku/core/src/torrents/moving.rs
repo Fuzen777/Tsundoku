@@ -554,6 +554,7 @@ impl Torrents {
                 job.to.display()
             ),
         );
+        let move_started = debug_log::verbose().then(Instant::now);
         let outcome = self.room_to_move(&job).and_then(|()| {
             job.run(cancel, &mut |moved| {
                 if let Some(mover) = lock(&self.state).moving.get_mut(&id) {
@@ -562,6 +563,16 @@ impl Torrents {
                 self.notify();
             })
         });
+        if let Some(move_started) = move_started {
+            debug_log::write_verbose(
+                Area::Torrents,
+                format_args!(
+                    "#{id} {name} move finished ({}) in {}",
+                    if outcome.is_ok() { "ok" } else { "err" },
+                    debug_log::format_elapsed(move_started.elapsed())
+                ),
+            );
+        }
         if outcome.is_ok()
             && let Some(top) = &top
         {

@@ -36,7 +36,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::utils::config::AppDirectoriesOverride;
 use tauri::{App, AppHandle, Manager, RunEvent, State, WebviewWindow};
@@ -192,6 +192,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     let (accounts_folder, accounts_profile) =
         (paths.accounts_folder(), paths.accounts_browser_folder());
 
+    let startup_started = Instant::now();
     let settings = Arc::new(SettingsStore::open(paths.settings_file())?);
     // Settings → About → Debug Log, which every part of the app writes to while it's on.
     let debug_logs = Arc::new(DebugLog::new(
@@ -215,8 +216,10 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
             ),
         );
     }
+    let db_started = Instant::now();
     let browser_folder = paths.browser_extension_folder();
     let database = Arc::new(Database::open(&paths.database_file())?);
+    let db_elapsed = db_started.elapsed();
     // For Back Up and Restore, which copy the history out of it and back in.
     app.manage(Arc::clone(&database));
     let thumbnails_folder = paths.thumbnails_folder();
@@ -237,11 +240,13 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     // Sites' icons, for the `siteicon` protocol.
     let site_icons = Arc::new(SiteIcons::new(paths.site_icons_folder()));
     app.manage(Arc::clone(&site_icons));
+    let tools_started = Instant::now();
     let tools = Arc::new(ToolManager::new(
         paths,
         Arc::clone(&settings),
         app.package_info().version.to_string(),
     ));
+    let tools_elapsed = tools_started.elapsed();
     // The history's thumbnails, made in the background and kept in the data folder.
     Thumbnails::new(
         thumbnails_folder.clone(),
@@ -291,6 +296,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     app.manage(Arc::clone(&queue_status));
     // The torrents count in the same run.
     let torrent_status = Arc::clone(&queue_status);
+    let queue_started = Instant::now();
     let queue = DownloadQueue::open(QueueServices {
         database: Arc::clone(&database),
         history: Arc::clone(&history),
@@ -305,6 +311,8 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         }),
         source_choices: Arc::new(WatchedChoices::new(Arc::clone(&database))),
     })?;
+    let queue_elapsed = queue_started.elapsed();
+    let watched_started = Instant::now();
     let watched_sources = WatchedSources::open(WatchedServices {
         database: Arc::clone(&database),
         history: Arc::clone(&history),
@@ -322,6 +330,8 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     });
     watched_sources.start_scheduler(tsundoku_core::watched::schedule::STARTUP_WAKE_SETTLE);
     app.manage(watched::PicturesFolder(pictures_folder));
+    let watched_elapsed = watched_started.elapsed();
+    let pending_started = Instant::now();
     let pending = PendingLinks::open(PendingServices {
         database: Arc::clone(&database),
         history: Arc::clone(&history),
@@ -351,6 +361,8 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         }
     }));
     // Magnet links and .torrent files, each read on its own threads, apart from Pending's links.
+    let pending_elapsed = pending_started.elapsed();
+    let torrents_started = Instant::now();
     let torrents = Torrents::open(TorrentServices {
         database: Arc::clone(&database),
         settings: Arc::clone(&settings),
@@ -370,7 +382,9 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         associations: Arc::new(WindowsAssociations),
         exe: std::env::current_exe()?,
     })?;
+    let torrents_elapsed = torrents_started.elapsed();
     // The browser's downloads and torrents: registered as the browser's helper, and listening on its pipe.
+    let browser_started = Instant::now();
     browser::start(
         app.handle(),
         browser_folder,
@@ -380,6 +394,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         Arc::clone(&torrents),
         Arc::clone(&history),
     );
+    let browser_elapsed = browser_started.elapsed();
     // Links copied in other apps, while Settings → Adding Links has the watcher on: magnet links go to the torrents.
     #[cfg(windows)]
     tsundoku_core::pending::watcher::watch_clipboard(
@@ -427,6 +442,30 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         Arc::clone(&settings),
     )));
     app.manage(settings);
+    if debug_log::verbose() {
+        debug_log::write_verbose(
+            Area::App,
+            format_args!(
+                "Startup phases: db {}, tools {}, queue {}, feeds {}, pending {}, torrents {}, browser {}",
+                debug_log::format_elapsed(db_elapsed),
+                debug_log::format_elapsed(tools_elapsed),
+                debug_log::format_elapsed(queue_elapsed),
+                debug_log::format_elapsed(watched_elapsed),
+                debug_log::format_elapsed(pending_elapsed),
+                debug_log::format_elapsed(torrents_elapsed),
+                debug_log::format_elapsed(browser_elapsed),
+            ),
+        );
+    }
+    if debug_log::writing() {
+        debug_log::write(
+            Area::App,
+            format_args!(
+                "Tsundoku core ready in {}",
+                debug_log::format_elapsed(startup_started.elapsed())
+            ),
+        );
+    }
     Ok(tools)
 }
 
@@ -600,6 +639,8 @@ pub fn run() {
             browser::show_browser_extension,
             debug_logs::debug_log_status,
             debug_logs::save_debug_log_mode,
+            debug_logs::save_debug_log_verbose,
+            debug_logs::write_ui_debug_log,
             debug_logs::open_debug_log,
             debug_logs::show_debug_log,
             backup::save_backup,

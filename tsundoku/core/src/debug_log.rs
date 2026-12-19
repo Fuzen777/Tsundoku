@@ -16,7 +16,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -55,6 +55,8 @@ pub struct DebugLogSettings {
     /// The day the first log began, as YYYY-MM-DD in local time: On's only log, and the day Advanced's logs are
     /// counted from, 7 days each. Kept when it's turned off.
     pub began: Option<String>,
+    /// Whether detailed diagnostic traces and slow-IPC timings are written when logging is active (`TSUN-119`).
+    pub verbose: bool,
 }
 
 /// What Settings shows of the debug log.
@@ -69,6 +71,8 @@ pub struct DebugLogStatus {
     pub last_day: Option<String>,
     /// Whether there's a log to open, written now or before.
     pub has_log: bool,
+    /// Whether detailed diagnostic traces and slow-IPC timings are written while logging is active.
+    pub verbose: bool,
 }
 
 /// Which part of the app a line is about, written at its start.
@@ -94,6 +98,8 @@ pub enum Area {
     Window,
     /// The browser's downloads, offered by Tsundoku's browser extension: the site, the status and the verdict only.
     Browser,
+    /// Frontend UI errors and slow IPC timing diagnostics (`TSUN-119`).
+    Ui,
 }
 
 impl Area {
@@ -110,6 +116,7 @@ impl Area {
             Self::Web => "Web",
             Self::Window => "Window",
             Self::Browser => "Browser",
+            Self::Ui => "UI",
         }
     }
 }
@@ -119,6 +126,8 @@ pub struct DebugLog {
     folder: PathBuf,
     /// Whether lines are written: a quick look for `write`, which every part of the app calls.
     writing: AtomicBool,
+    /// Whether detailed verbose traces are enabled (`writing && settings.verbose`).
+    verbose: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -140,9 +149,11 @@ impl DebugLog {
     /// The debug log in `folder` (`logs\debug`), as `settings` says.
     pub fn new(folder: PathBuf, settings: DebugLogSettings) -> Self {
         let writing = log_start(&settings, local_time::now().day).is_some();
+        let verbose = writing && settings.verbose;
         Self {
             folder,
             writing: AtomicBool::new(writing),
+            verbose: AtomicBool::new(verbose),
             state: Mutex::new(State {
                 settings,
                 open: None,
@@ -168,6 +179,7 @@ impl DebugLog {
             first_day: first_day.map(|day| day.to_string()),
             last_day: first_day.map(|day| last_day(day).to_string()),
             has_log: self.latest().is_some(),
+            verbose: settings.verbose,
         }
     }
 
@@ -193,8 +205,11 @@ impl DebugLog {
         }
         settings.update(|all| all.debug_log = next.clone())?;
         let first_day = log_start(&next, now.day);
+        let is_writing = first_day.is_some();
+        let is_verbose = is_writing && next.verbose;
         lock(&self.state).settings = next;
-        self.writing.store(first_day.is_some(), Ordering::Relaxed);
+        self.writing.store(is_writing, Ordering::Relaxed);
+        self.verbose.store(is_verbose, Ordering::Relaxed);
         if let Some(first_day) = first_day {
             let mode = match mode {
                 DebugLogMode::On => "On, until the log's last day",
@@ -204,8 +219,36 @@ impl DebugLog {
                 now,
                 Area::App,
                 format_args!(
-                    "Debug log set to {mode} (this log: {first_day} to {})",
+                    "Debug log set to {mode}{} (this log: {first_day} to {})",
+                    if is_verbose { " (verbose)" } else { "" },
                     last_day(first_day)
+                ),
+            );
+        }
+        Ok(self.status_on(now.day))
+    }
+
+    /// Enables or disables detailed verbose logging without changing retention mode or start date.
+    pub fn set_verbose(
+        &self,
+        verbose: bool,
+        settings: &SettingsStore,
+    ) -> Result<DebugLogStatus, SettingsError> {
+        let now = local_time::now();
+        let mut next = lock(&self.state).settings.clone();
+        next.verbose = verbose;
+        settings.update(|all| all.debug_log = next.clone())?;
+        let is_writing = log_start(&next, now.day).is_some();
+        lock(&self.state).settings = next;
+        self.writing.store(is_writing, Ordering::Relaxed);
+        self.verbose.store(is_writing && verbose, Ordering::Relaxed);
+        if is_writing {
+            self.write_at(
+                now,
+                Area::App,
+                format_args!(
+                    "Debug log verbose tracing turned {}",
+                    if verbose { "on" } else { "off" }
                 ),
             );
         }
@@ -220,6 +263,7 @@ impl DebugLog {
             // On's 7 days are over: nothing more is written until it's turned on again.
             state.open = None;
             self.writing.store(false, Ordering::Relaxed);
+            self.verbose.store(false, Ordering::Relaxed);
             return;
         };
         if state
@@ -262,6 +306,13 @@ pub fn writing() -> bool {
         .is_some_and(|log| log.writing.load(Ordering::Relaxed))
 }
 
+/// Whether detailed verbose tracing is active (`writing() && settings.verbose`).
+pub fn verbose() -> bool {
+    ACTIVE
+        .get()
+        .is_some_and(|log| log.verbose.load(Ordering::Relaxed))
+}
+
 /// Writes a line in the debug log, when it's on: `message` is only put together then. Its lines after the first are
 /// indented under it.
 pub fn write(area: Area, message: fmt::Arguments<'_>) {
@@ -270,6 +321,147 @@ pub fn write(area: Area, message: fmt::Arguments<'_>) {
     {
         log.write_at(local_time::now(), area, message);
     }
+}
+
+/// Writes a detailed diagnostic trace line only when debug logging is active AND `verbose` is enabled.
+pub fn write_verbose(area: Area, message: fmt::Arguments<'_>) {
+    if let Some(log) = ACTIVE.get()
+        && log.verbose.load(Ordering::Relaxed)
+    {
+        log.write_at(local_time::now(), area, message);
+    }
+}
+
+/// Formats an elapsed duration consistently (`240 ms` below 1 s, `3.4 s` at or above 1 s).
+pub fn format_elapsed(elapsed: Duration) -> String {
+    let ms = elapsed.as_millis();
+    if ms < 1000 {
+        format!("{ms} ms")
+    } else {
+        format!("{:.1} s", elapsed.as_secs_f64())
+    }
+}
+
+fn format_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let value = bytes as f64;
+    if value >= GB {
+        format!("{:.1} GB", value / GB)
+    } else if value >= MB {
+        format!("{:.1} MB", value / MB)
+    } else if value >= KB {
+        format!("{:.1} KB", value / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// Formats transferred bytes, duration, and average speed when duration is non-trivial (`52.4 MB in 3.2 s (16.4 MB/s)`).
+pub fn format_bytes_rate(bytes: u64, elapsed: Duration) -> String {
+    let total = format_size(bytes);
+    let duration = format_elapsed(elapsed);
+    let secs = elapsed.as_secs_f64();
+    if bytes > 0 && secs >= 0.05 {
+        let rate = format_size((bytes as f64 / secs).round() as u64);
+        format!("{total} in {duration} ({rate}/s)")
+    } else if bytes > 0 {
+        format!("{total} in {duration}")
+    } else {
+        format!("in {duration}")
+    }
+}
+
+const SENSITIVE_QUERY_KEYS: &[&str] = &[
+    "token",
+    "passkey",
+    "key",
+    "apikey",
+    "api_key",
+    "auth",
+    "sig",
+    "signature",
+    "cookie",
+    "cookies",
+    "password",
+    "secret",
+    "access_token",
+    "session",
+    "sid",
+    "phpsessid",
+];
+
+fn is_sensitive_param(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    SENSITIVE_QUERY_KEYS.contains(&lower.as_str())
+}
+
+/// Redacts embedded credentials (`user:pass@`) and sensitive query values (tokens, passkeys, auth) in URLs.
+pub fn redact_url(raw: &str) -> String {
+    let Ok(mut parsed) = reqwest::Url::parse(raw) else {
+        return raw.to_owned();
+    };
+    let has_user = !parsed.username().is_empty();
+    let has_password = parsed.password().is_some();
+    if has_user {
+        let _ = parsed.set_username("REDACTED");
+    }
+    if has_password {
+        let _ = parsed.set_password(Some("REDACTED"));
+    }
+    if parsed.query().is_some() {
+        let pairs: Vec<(String, String)> = parsed
+            .query_pairs()
+            .map(|(key, value)| {
+                if is_sensitive_param(&key) {
+                    (key.into_owned(), "REDACTED".to_owned())
+                } else {
+                    (key.into_owned(), value.into_owned())
+                }
+            })
+            .collect();
+        if !pairs.is_empty() {
+            let mut serializer = parsed.query_pairs_mut();
+            serializer.clear();
+            for (key, value) in &pairs {
+                serializer.append_pair(key, value);
+            }
+        }
+    }
+    parsed.to_string()
+}
+
+const MAX_UI_LOG_CHARS: usize = 2000;
+
+/// Sanitizes an arbitrary UI error or IPC summary string for `Area::Ui`: redacts sensitive URL tokens and caps length.
+pub fn sanitize_ui_message(raw: &str) -> String {
+    let mut cleaned = String::with_capacity(raw.len().min(MAX_UI_LOG_CHARS));
+    for word in raw.split_inclusive(char::is_whitespace) {
+        let trimmed = word.trim_end();
+        let trailing = &word[trimmed.len()..];
+        let stripped = trimmed.trim_end_matches([',', '.', ')', ']', '"', '\'']);
+        let suffix = &trimmed[stripped.len()..];
+        if stripped.starts_with("http://") || stripped.starts_with("https://") {
+            cleaned.push_str(&redact_url(stripped));
+            cleaned.push_str(suffix);
+        } else {
+            cleaned.push_str(trimmed);
+        }
+        cleaned.push_str(trailing);
+        if cleaned.chars().count() >= MAX_UI_LOG_CHARS {
+            break;
+        }
+    }
+    if cleaned.chars().count() > MAX_UI_LOG_CHARS {
+        let mut end = MAX_UI_LOG_CHARS;
+        while !cleaned.is_char_boundary(end) {
+            end -= 1;
+        }
+        cleaned.truncate(end);
+        cleaned.push('…');
+    }
+    cleaned
 }
 
 /// Sends a web request Tsundoku makes itself and gives its answer, writing both in the debug log while it's on: the
@@ -352,7 +544,11 @@ fn next_settings(current: &DebugLogSettings, mode: DebugLogMode, today: Day) -> 
             Some(log_start(current, today).unwrap_or(today).to_string())
         }
     };
-    DebugLogSettings { mode, began }
+    DebugLogSettings {
+        mode,
+        began,
+        verbose: current.verbose,
+    }
 }
 
 fn last_day(first_day: Day) -> Day {
@@ -437,6 +633,7 @@ mod tests {
         DebugLogSettings {
             mode,
             began: Some(began.to_owned()),
+            verbose: false,
         }
     }
 
@@ -640,5 +837,60 @@ mod tests {
         let text = fs::read_to_string(log.latest().unwrap()).unwrap();
         assert!(text.contains("Debug log set to On"), "{text}");
         assert!(text.contains("Debug log turned off"), "{text}");
+    }
+
+    #[test]
+    fn verbose_setting_gates_and_persists_separately_from_mode() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = SettingsStore::open(folder.path().join("settings.json")).unwrap();
+        let log = log_in(folder.path(), DebugLogSettings::default());
+        assert!(!log.writing.load(Ordering::Relaxed));
+        assert!(!log.verbose.load(Ordering::Relaxed));
+
+        // Toggling verbose while Off persists the preference without activating writes.
+        let status = log.set_verbose(true, &store).unwrap();
+        assert_eq!(status.mode, DebugLogMode::Off);
+        assert!(status.verbose);
+        assert!(!log.writing.load(Ordering::Relaxed));
+        assert!(!log.verbose.load(Ordering::Relaxed));
+
+        // Switching to On activates both writing and verbose.
+        let status = log.set_mode(DebugLogMode::On, &store).unwrap();
+        assert_eq!(status.mode, DebugLogMode::On);
+        assert!(status.verbose);
+        assert!(log.writing.load(Ordering::Relaxed));
+        assert!(log.verbose.load(Ordering::Relaxed));
+
+        // Toggling verbose off leaves mode On intact and writes the toggle line.
+        let status = log.set_verbose(false, &store).unwrap();
+        assert_eq!(status.mode, DebugLogMode::On);
+        assert!(!status.verbose);
+        assert!(log.writing.load(Ordering::Relaxed));
+        assert!(!log.verbose.load(Ordering::Relaxed));
+        let text = fs::read_to_string(log.latest().unwrap()).unwrap();
+        assert!(text.contains("verbose tracing turned off"), "{text}");
+    }
+
+    #[test]
+    fn formats_durations_rates_ui_area_and_redacts_secrets() {
+        assert_eq!(format_elapsed(Duration::from_millis(245)), "245 ms");
+        assert_eq!(format_elapsed(Duration::from_millis(1250)), "1.2 s");
+        assert!(format_bytes_rate(52_428_800, Duration::from_secs(2)).contains("/s"));
+
+        let ui_line = line(moment("2026-12-19"), Area::Ui, format_args!("Slow IPC"));
+        assert_eq!(ui_line, "2026-12-19 14:03:22.005  UI        Slow IPC\n");
+        assert_eq!(INDENT.len(), "2026-12-19 14:03:22.005  UI        ".len());
+
+        let redacted =
+            redact_url("https://alice:hunter2@example.com/dl?v=12&token=secret123&passkey=abc");
+        assert!(!redacted.contains("alice"));
+        assert!(!redacted.contains("hunter2"));
+        assert!(!redacted.contains("secret123"));
+        assert!(!redacted.contains("=abc"));
+        assert!(redacted.contains("v=12"), "{redacted}");
+
+        let sanitized =
+            sanitize_ui_message("Fetch failed at https://tracker.org/announce?passkey=topsecret.");
+        assert!(!sanitized.contains("topsecret"), "{sanitized}");
     }
 }

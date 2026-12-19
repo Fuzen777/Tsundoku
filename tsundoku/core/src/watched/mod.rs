@@ -422,6 +422,14 @@ struct ScheduledBatch {
     sources_with_new: usize,
 }
 
+#[derive(Default)]
+struct CheckWaveStats {
+    started_at: Option<Instant>,
+    sources: usize,
+    new_items: usize,
+    failed: usize,
+}
+
 pub struct WatchedSources {
     store: WatchedStore,
     history: Arc<History>,
@@ -433,6 +441,8 @@ pub struct WatchedSources {
     pictures_folder: PathBuf,
     /// Sources whose check is running or waiting.
     checking: Mutex<HashSet<i64>>,
+    /// Elapsed stats across an active check wave, summarized once `checking` empties.
+    check_wave: Mutex<CheckWaveStats>,
     /// Active scheduled check batch, summarized into one notification when `pending` empties.
     scheduled_batch: Mutex<ScheduledBatch>,
     /// Each site's checks' thread, by the site's key (`check_site`), started with its first check.
@@ -464,6 +474,7 @@ impl WatchedSources {
             listener: services.listener,
             pictures_folder: services.pictures_folder,
             checking: Mutex::default(),
+            check_wave: Mutex::default(),
             scheduled_batch: Mutex::default(),
             to_check: Mutex::default(),
             scheduler_wake: Arc::new((Mutex::new(false), Condvar::new())),
@@ -1096,6 +1107,12 @@ impl WatchedSources {
         if !lock(&self.checking).insert(source.id) {
             return false;
         }
+        {
+            let mut wave = lock(&self.check_wave);
+            if wave.started_at.is_none() {
+                wave.started_at = Some(Instant::now());
+            }
+        }
         let mut threads = lock(&self.to_check);
         let sender = threads.entry(check_site(&source.url)).or_insert_with(|| {
             let (sender, receiver) = mpsc::channel();
@@ -1573,17 +1590,20 @@ impl WatchedSources {
         Ok(())
     }
 
-    /// Reads a source and keeps what's new, returning how many newly visible `New` items were added or unlocked. Runs
-    /// on its site's checks' thread.
-    fn run_check(&self, id: i64) -> usize {
+    /// Reads a source and keeps what's new, returning `(new_items_added, failed)`. Runs on its site's checks' thread.
+    fn run_check_with_status(&self, id: i64) -> (usize, bool) {
         let Ok(Some(source)) = self.store.source(id) else {
-            return 0;
+            return (0, false);
         };
+        let started = Instant::now();
         debug_log::write(Area::Watched, format_args!("Checking {}", source.url));
         self.listener.progress(&WatchedProgressEvent {
             id,
             progress: Some(ListingProgress::Connecting),
         });
+        let mut scanned_count = 0_usize;
+        let mut early_stop = false;
+        let mut rate_limited = false;
         let outcome = self.known_items(id).and_then(|known| {
             let is_known = |item: &listing::ListedItem| self.is_known(&known, item);
             // Where the check can stop: past what it knows, as `keep_new` takes it. A playlist is read whole.
@@ -1593,11 +1613,14 @@ impl WatchedSources {
                         .reached_known
             };
             let read = match self.queue.site_wait(&source.url) {
-                Some(wait) => Err(PreviewError::TooManyRequests {
-                    detail: String::new(),
-                    site: Some(wait.site),
-                    until: Some(wait.until),
-                }),
+                Some(wait) => {
+                    rate_limited = true;
+                    Err(PreviewError::TooManyRequests {
+                        detail: String::new(),
+                        site: Some(wait.site),
+                        until: Some(wait.until),
+                    })
+                }
                 None => self.reader.read_with_progress(
                     &source.url,
                     source.cookie_source.as_ref(),
@@ -1614,12 +1637,17 @@ impl WatchedSources {
             match read {
                 Ok(found) => {
                     self.queue.site_worked(&source.url);
+                    scanned_count = found.items.len();
+                    early_stop = found.kind != ListingKind::Playlist
+                        && listing::before_known_ground(found.items.iter(), |item| is_known(item))
+                            .reached_known;
                     let _ = self
                         .store
                         .set_resolved_cookies(id, found.resolved_cookies.as_ref());
                     self.keep_new(&source, &found, &known, |item| is_known(item))
                 }
                 Err(PreviewError::TooManyRequests { detail, .. }) => {
+                    rate_limited = true;
                     let wait = self.queue.slow_down(&source.url);
                     Err(PreviewError::TooManyRequests {
                         detail,
@@ -1630,21 +1658,31 @@ impl WatchedSources {
                 Err(error) => Err(error),
             }
         });
-        let new_found = match &outcome {
+        let elapsed = debug_log::format_elapsed(started.elapsed());
+        let (new_found, failed) = match &outcome {
             Ok(count) => {
-                debug_log::write(Area::Watched, format_args!("Checked {}", source.url));
-                *count
+                let known_count = scanned_count.saturating_sub(*count);
+                debug_log::write(
+                    Area::Watched,
+                    format_args!(
+                        "Checked {} in {elapsed}: {scanned_count} scanned, {count} new, {known_count} known{}",
+                        source.url,
+                        if early_stop { " (early-stop)" } else { "" }
+                    ),
+                );
+                (*count, false)
             }
             Err(error) => {
                 debug_log::write(
                     Area::Watched,
                     format_args!(
-                        "Couldn't check {}: {}",
+                        "Couldn't check {} after {elapsed}{}: {}",
                         source.url,
+                        if rate_limited { " (rate-limited)" } else { "" },
                         debug_log::described(error)
                     ),
                 );
-                0
+                (0, true)
             }
         };
         self.listener
@@ -1652,7 +1690,7 @@ impl WatchedSources {
         let _ = self
             .store
             .set_checked(id, now_seconds(), outcome.err().as_ref());
-        new_found
+        (new_found, failed)
     }
 
     /// The items a source has met, by key, with their current state and whether their stored metadata is locked.
@@ -1965,8 +2003,37 @@ fn run_checks(sources: &Weak<WatchedSources>, receiver: &Receiver<i64>) {
         let Some(sources) = sources.upgrade() else {
             return;
         };
-        let found = sources.run_check(id);
-        lock(&sources.checking).remove(&id);
+        let (found, failed) = sources.run_check_with_status(id);
+        let wave_summary = {
+            let mut checking = lock(&sources.checking);
+            checking.remove(&id);
+            let done = checking.is_empty();
+            let mut wave = lock(&sources.check_wave);
+            wave.sources += 1;
+            wave.new_items += found;
+            if failed {
+                wave.failed += 1;
+            }
+            if done {
+                let completed = std::mem::take(&mut *wave);
+                (completed.sources > 1).then_some(completed)
+            } else {
+                None
+            }
+        };
+        if let Some(wave) = wave_summary {
+            let elapsed = wave.started_at.map_or_else(
+                || "0 ms".to_owned(),
+                |start| debug_log::format_elapsed(start.elapsed()),
+            );
+            debug_log::write(
+                Area::Watched,
+                format_args!(
+                    "Check wave finished in {elapsed}: {} sources, {} new items, {} failed",
+                    wave.sources, wave.new_items, wave.failed
+                ),
+            );
+        }
         let (from_schedule, summary) = {
             let mut batch = lock(&sources.scheduled_batch);
             let from_schedule = batch.pending.remove(&id);

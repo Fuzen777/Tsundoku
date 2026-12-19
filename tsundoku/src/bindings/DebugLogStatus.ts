@@ -16,4 +16,8 @@ firstDay: string | null, lastDay: string | null,
 /**
  * Whether there's a log to open, written now or before.
  */
-hasLog: boolean, };
+hasLog: boolean, 
+/**
+ * Whether detailed diagnostic traces and slow-IPC timings are written while logging is active.
+ */
+verbose: boolean, };
