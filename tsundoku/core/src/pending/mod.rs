@@ -26,7 +26,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use self::store::PendingStore;
-use crate::browser::{BrowserStream, SentHeader, SentLinkOutcome};
+use crate::browser::{
+    BrowserImageBatch, BrowserStream, MAX_SEND_IMAGES, SentHeader, SentImagesOutcome,
+    SentLinkOutcome,
+};
 use crate::browsers::{self, CookieSource};
 use crate::cancel::CancelToken;
 use crate::change_notices::{self, ChangeNotices};
@@ -850,6 +853,163 @@ impl PendingLinks {
             }
         }
         self.notify();
+        Ok(outcome)
+    }
+
+    /// Adds a batch of scanned images from the browser extension popup to Pending as `Ready` (`StartWhenRead::No`),
+    /// optionally grouping them into a named package (reusing an active case-insensitive match or creating/resurrecting
+    /// one in the default download folder). Request headers stay strictly in memory.
+    pub fn add_browser_images(
+        &self,
+        batch: BrowserImageBatch,
+        browser: Option<String>,
+    ) -> Result<SentImagesOutcome, DownloadError> {
+        let mut seen_urls = HashSet::new();
+        let mut images = Vec::new();
+        for mut image in batch.images {
+            let trimmed = image.url.trim().to_owned();
+            let lower = trimmed.to_ascii_lowercase();
+            if !lower.starts_with("http://") && !lower.starts_with("https://") {
+                continue;
+            }
+            if !seen_urls.insert(trimmed.clone()) {
+                continue;
+            }
+            image.url = trimmed;
+            images.push(image);
+            if images.len() >= MAX_SEND_IMAGES {
+                break;
+            }
+        }
+        if images.is_empty() {
+            return Ok(SentImagesOutcome::default());
+        }
+
+        let package_id = if let Some(raw_name) = batch
+            .package_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            let overview = self.packages.overview()?;
+            if let Some(active) = overview
+                .active
+                .into_iter()
+                .find(|pkg| pkg.name.eq_ignore_ascii_case(raw_name))
+            {
+                let _ = self.packages.touch(active.id);
+                Some(active.id)
+            } else {
+                Some(
+                    self.packages
+                        .create_or_resurrect(raw_name, "", true, None)?
+                        .id,
+                )
+            }
+        } else {
+            None
+        };
+
+        let cookie_source = CookieSource::from_parts(
+            browser.as_deref().and_then(browsers::browser_named),
+            None,
+            batch.store_id.as_deref(),
+        );
+        let page_url = batch
+            .page_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let store_id = batch.store_id.as_deref();
+        let batch_id = (images.len() >= 2).then(|| NEXT_BATCH_ID.fetch_add(1, Ordering::Relaxed));
+        let added_at = seconds_since_epoch();
+
+        let mut outcome = SentImagesOutcome {
+            added: 0,
+            already_here: 0,
+            package_id,
+        };
+        let mut changed = false;
+
+        {
+            let mut state = lock(&self.state);
+            let Contents {
+                entries,
+                direct_headers,
+                ..
+            } = &mut *state;
+
+            for image in &images {
+                let (video, direct_file) = crate::downloads::video_for_browser_image(
+                    image,
+                    page_url,
+                    store_id,
+                    browser.clone(),
+                );
+                if let Some(entry) = entries.iter_mut().find(|entry| {
+                    entry.link == image.url
+                        || entry
+                            .fetched
+                            .as_ref()
+                            .is_some_and(|known| same_video(&known.video, &video))
+                }) {
+                    let mut updated_entry = false;
+                    if entry.package_id.is_none()
+                        && let Some(pkg_id) = package_id
+                    {
+                        entry.package_id = Some(pkg_id);
+                        updated_entry = true;
+                    }
+                    if !batch.headers.is_empty() {
+                        direct_headers.insert(entry.id, batch.headers.clone());
+                    }
+                    if updated_entry {
+                        self.store.update(entry)?;
+                        changed = true;
+                    }
+                    outcome.already_here += 1;
+                } else {
+                    let mut entry = Entry {
+                        id: 0,
+                        link: image.url.clone(),
+                        state: PendingState::Ready,
+                        fetched: Some(Fetched {
+                            video,
+                            missing_js_runtime: false,
+                            mirrors: Vec::new(),
+                        }),
+                        error: None,
+                        preset_id: None,
+                        folder: None,
+                        rule_id: None,
+                        start_when_read: StartWhenRead::No,
+                        added_at,
+                        origin: LinkOrigin::Added,
+                        password: None,
+                        creator: None,
+                        custom_name: None,
+                        cookie_source: cookie_source.clone(),
+                        direct: Some(direct_file),
+                        package_id,
+                        clear_removed_on_read: false,
+                        mirrors: Vec::new(),
+                        batch_id,
+                        user_selected_mirror: false,
+                    };
+                    entry.id = self.store.insert(&entry)?;
+                    if !batch.headers.is_empty() {
+                        direct_headers.insert(entry.id, batch.headers.clone());
+                    }
+                    entries.push(entry);
+                    outcome.added += 1;
+                    changed = true;
+                }
+            }
+        }
+
+        if changed {
+            self.notify();
+        }
         Ok(outcome)
     }
 

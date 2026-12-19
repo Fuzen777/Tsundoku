@@ -4381,3 +4381,80 @@ fn inspect_remote_zip_populates_shared_files_and_respects_history_left_out() {
     );
     assert!(inspected.shared_files[1].picked, "sub/b.txt left out");
 }
+
+#[test]
+fn add_browser_images_deduplicates_keeps_headers_in_memory_and_reuses_package() {
+    let test = Test::new();
+    let batch = crate::browser::BrowserImageBatch {
+        images: vec![
+            crate::browser::BrowserImage {
+                url: "https://cdn.example.com/gallery/01.jpg".to_owned(),
+                name: "01.jpg".to_owned(),
+                format: "jpg".to_owned(),
+                width: Some(1920),
+                height: Some(1080),
+            },
+            crate::browser::BrowserImage {
+                url: "https://cdn.example.com/gallery/02.png".to_owned(),
+                name: "02.png".to_owned(),
+                format: "png".to_owned(),
+                width: Some(800),
+                height: Some(600),
+            },
+            crate::browser::BrowserImage {
+                url: "https://cdn.example.com/gallery/01.jpg".to_owned(),
+                name: "01-dup.jpg".to_owned(),
+                format: "jpg".to_owned(),
+                width: Some(1920),
+                height: Some(1080),
+            },
+            crate::browser::BrowserImage {
+                url: "data:image/png;base64,iVBORw0KGgo=".to_owned(),
+                name: "icon.png".to_owned(),
+                format: "png".to_owned(),
+                width: Some(16),
+                height: Some(16),
+            },
+        ],
+        page_url: Some("https://gallery.example.org/post/1".to_owned()),
+        page_title: Some("Gallery Post".to_owned()),
+        store_id: Some("firefox-default".to_owned()),
+        package_name: Some("Gallery Post".to_owned()),
+        headers: vec![crate::browser::SentHeader {
+            name: "Referer".to_owned(),
+            value: "https://gallery.example.org/post/1".to_owned(),
+        }],
+    };
+
+    let first = test
+        .links
+        .add_browser_images(batch.clone(), Some("Zen".to_owned()))
+        .unwrap();
+    assert_eq!(first.added, 2);
+    assert_eq!(first.already_here, 0);
+    let pkg_id = first.package_id.expect("package created");
+
+    let list = test.links.list();
+    assert_eq!(list.len(), 2);
+    assert!(list.iter().all(|entry| entry.state == PendingState::Ready));
+    assert!(list.iter().all(|entry| entry.package_id == Some(pkg_id)));
+
+    {
+        let state = crate::sync::lock(&test.links.state);
+        for entry in &list {
+            let headers = state.direct_headers.get(&entry.id).unwrap();
+            assert_eq!(headers[0].name, "Referer");
+        }
+    }
+
+    // Resending the same URLs with a case-variant package name deduplicates and reuses the active package.
+    let mut second_batch = batch;
+    second_batch.package_name = Some("gallery post".to_owned());
+    let second = test
+        .links
+        .add_browser_images(second_batch, Some("Zen".to_owned()))
+        .unwrap();
+    assert_eq!(second.added, 0);
+    assert_eq!(second.already_here, 2);
+    assert_eq!(second.package_id, Some(pkg_id));
+}

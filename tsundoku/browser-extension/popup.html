@@ -9,16 +9,18 @@
       body {
         margin: 0;
         padding: 0;
-        width: 356px;
-        overflow-x: hidden;
+        width: 400px;
+        max-height: 560px;
+        overflow: hidden;
         background: var(--color-bg);
       }
 
       .popup-shell {
         display: flex;
         flex-direction: column;
-        width: 356px;
-        min-height: 100%;
+        width: 400px;
+        height: 560px;
+        max-height: 560px;
       }
 
       .popup-header {
@@ -26,8 +28,9 @@
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        padding: 12px 14px 10px;
+        padding: 11px 14px 9px;
         background: var(--color-bg);
+        flex-shrink: 0;
       }
 
       .brand {
@@ -58,13 +61,93 @@
         color: var(--color-fg-muted);
       }
 
+      .popup-tabs {
+        display: flex;
+        align-items: stretch;
+        gap: 4px;
+        padding: 0 12px;
+        background: var(--color-bg);
+        border-bottom: 1px solid var(--color-line);
+        flex-shrink: 0;
+      }
+
+      .popup-tab {
+        position: relative;
+        appearance: none;
+        border: 0;
+        background: transparent;
+        color: var(--color-fg-secondary);
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 500;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 34px;
+        padding: 0 10px;
+        cursor: pointer;
+        border-bottom: 2px solid transparent;
+        transition: color 120ms ease, border-color 120ms ease;
+      }
+
+      .popup-tab:hover {
+        color: var(--color-fg);
+      }
+
+      .popup-tab:focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: -2px;
+        border-radius: 5px;
+      }
+
+      .popup-tab[aria-selected="true"] {
+        color: var(--color-fg);
+        font-weight: 600;
+        border-bottom-color: var(--color-accent);
+      }
+
+      .tab-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 17px;
+        height: 16px;
+        padding: 0 5px;
+        border-radius: 9999px;
+        font-size: 10.5px;
+        font-weight: 600;
+        line-height: 1;
+        background: var(--color-input-hover);
+        color: var(--color-fg-secondary);
+      }
+
+      .popup-tab[aria-selected="true"] .tab-badge {
+        background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+        color: var(--color-accent);
+      }
+
       .popup-content {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        background: var(--color-surface);
+        display: flex;
+        flex-direction: column;
+      }
+
+      .tab-panel {
         display: flex;
         flex-direction: column;
         gap: 10px;
         padding: 12px;
-        background: var(--color-surface);
-        border-top: 1px solid var(--color-line);
+        min-height: 100%;
+      }
+
+      .tab-panel-images {
+        padding: 0;
+        gap: 0;
+        flex: 1;
+        min-height: 0;
       }
 
       .card-pad {
@@ -158,6 +241,9 @@
         margin: 0;
         padding: 0;
         list-style: none;
+      }
+
+      .latest-list {
         max-height: 180px;
         overflow-y: auto;
       }
@@ -246,6 +332,246 @@
         font-size: 12px;
         color: var(--color-fg-muted);
       }
+
+      /* Images tab */
+      .images-toolbar {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 10px 12px 9px;
+        background: var(--color-bg);
+        border-bottom: 1px solid var(--color-line);
+        flex-shrink: 0;
+      }
+
+      .images-search-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .images-search-row .ts-input {
+        flex: 1;
+        height: 28px;
+        font-size: 12px;
+      }
+
+      .chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .filter-chip {
+        appearance: none;
+        border: 1px solid var(--color-line);
+        background: var(--color-input);
+        color: var(--color-fg-secondary);
+        font: inherit;
+        font-size: 11px;
+        font-weight: 500;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 9999px;
+        cursor: pointer;
+        transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+      }
+
+      .filter-chip:hover {
+        background: var(--color-input-hover);
+        color: var(--color-fg);
+      }
+
+      .filter-chip[aria-pressed="true"] {
+        border-color: var(--color-accent);
+        background: color-mix(in srgb, var(--color-accent) 16%, var(--color-card));
+        color: var(--color-accent);
+        font-weight: 600;
+      }
+
+      .filter-chip:focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 1px;
+      }
+
+      .images-select-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+
+      .images-select-btns {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .mini-link-btn {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        color: var(--color-accent);
+        font: inherit;
+        font-size: 11.5px;
+        font-weight: 500;
+        padding: 2px 5px;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+
+      .mini-link-btn:hover {
+        background: var(--color-input-hover);
+      }
+
+      .images-count {
+        font-size: 11.5px;
+        color: var(--color-fg-muted);
+        white-space: nowrap;
+      }
+
+      .images-grid-wrap {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 10px 12px;
+      }
+
+      .images-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      .image-tile {
+        position: relative;
+        appearance: none;
+        border: 1px solid var(--color-line);
+        background: var(--color-card);
+        border-radius: 7px;
+        padding: 0;
+        overflow: hidden;
+        cursor: pointer;
+        text-align: left;
+        display: flex;
+        flex-direction: column;
+        transition: border-color 120ms ease, box-shadow 120ms ease, opacity 120ms ease;
+      }
+
+      .image-tile:hover {
+        border-color: var(--color-line-strong);
+      }
+
+      .image-tile:focus-visible {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 1px;
+      }
+
+      .image-tile[data-selected="true"] {
+        border-color: var(--color-accent);
+        box-shadow: 0 0 0 1px var(--color-accent);
+      }
+
+      .image-thumb-box {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        background: var(--color-input);
+        overflow: hidden;
+      }
+
+      .image-thumb-box img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+
+      .image-check {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9999px;
+        border: 1.5px solid rgb(255 255 255 / 0.85);
+        background: rgb(0 0 0 / 0.45);
+        color: #ffffff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 1;
+      }
+
+      .image-tile[data-selected="true"] .image-check {
+        background: var(--color-accent-fill);
+        border-color: var(--color-accent-fill);
+      }
+
+      .image-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px;
+        padding: 4px 6px;
+        font-size: 10.5px;
+        color: var(--color-fg-secondary);
+        background: var(--color-card);
+      }
+
+      .image-meta-ext {
+        font-weight: 600;
+        text-transform: uppercase;
+        color: var(--color-fg-muted);
+      }
+
+      .images-empty {
+        padding: 28px 12px;
+        text-align: center;
+        font-size: 12.5px;
+        color: var(--color-fg-muted);
+      }
+
+      .images-footer {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 9px 12px 11px;
+        background: var(--color-bg);
+        border-top: 1px solid var(--color-line);
+        flex-shrink: 0;
+      }
+
+      .package-toggle-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12px;
+        color: var(--color-fg);
+        cursor: pointer;
+      }
+
+      .package-toggle-row input[type="checkbox"] {
+        margin: 0;
+        accent-color: var(--color-accent);
+      }
+
+      .images-package-input {
+        width: 100%;
+        height: 28px;
+        font-size: 12px;
+      }
+
+      .images-footer .ts-btn-primary {
+        width: 100%;
+      }
+
+      .images-footer .feedback-line {
+        margin: 0;
+      }
     </style>
   </head>
   <body>
@@ -264,137 +590,196 @@
         </span>
       </header>
 
+      <nav class="popup-tabs" role="tablist" aria-label="Extension Views">
+        <button id="tab-overview" class="popup-tab" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
+          Overview
+        </button>
+        <button id="tab-images" class="popup-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-images" data-tab="images">
+          <span>Images</span>
+          <span id="tab-images-badge" class="tab-badge" hidden>0</span>
+        </button>
+        <button id="tab-streams" class="popup-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-streams" data-tab="streams">
+          <span>Streams</span>
+          <span id="tab-streams-badge" class="tab-badge" hidden>0</span>
+        </button>
+      </nav>
+
       <main class="popup-content">
-        <div id="update" class="ts-callout-warning" role="alert" hidden>
-          <strong id="update-title">Extension Update Available</strong>
-          <p id="update-detail"></p>
-        </div>
+        <div id="panel-overview" class="tab-panel" role="tabpanel" aria-labelledby="tab-overview">
+          <div id="update" class="ts-callout-warning" role="alert" hidden>
+            <strong id="update-title">Extension Update Available</strong>
+            <p id="update-detail"></p>
+          </div>
 
-        <section class="ts-card card-pad" aria-label="Status">
-          <p id="app" class="status-text">Looking for Tsundoku…</p>
-          <p id="mode-hint" class="mode-hint" hidden></p>
-          <div id="send-row" class="action-row" hidden>
-            <button id="send-page" class="ts-btn ts-btn-primary" type="button" hidden>Send This Page</button>
-          </div>
-          <p id="send-result" class="feedback-line" hidden></p>
-        </section>
-
-        <section id="streams-section" class="ts-card card-pad" hidden>
-          <div class="card-head">
-            <h2 class="section-title">Detected Videos</h2>
-          </div>
-          <p id="streams-suppressed" class="mode-hint" hidden></p>
-          <div class="action-row" id="reveal-row" hidden>
-            <button id="reveal-streams" class="ts-btn ts-btn-secondary ts-btn-sm" type="button">
-              Show Raw Streams
-            </button>
-          </div>
-          <ul id="streams-list" class="list-reset"></ul>
-          <p id="stream-result" class="feedback-line" hidden></p>
-        </section>
-
-        <section class="ts-card card-pad">
-          <div class="card-head">
-            <h2 class="section-title">This Browser</h2>
-          </div>
-          <div class="mode-bar">
-            <div class="ts-switch-text">
-              <span class="ts-switch-title">Extension Capture</span>
-              <span id="modes-hint" class="ts-switch-desc">Send downloads from this browser to Tsundoku.</span>
+          <section class="ts-card card-pad" aria-label="Status">
+            <p id="app" class="status-text">Looking for Tsundoku…</p>
+            <p id="mode-hint" class="mode-hint" hidden></p>
+            <div id="send-row" class="action-row" hidden>
+              <button id="send-page" class="ts-btn ts-btn-primary" type="button" hidden>Send This Page</button>
             </div>
-            <form id="modes" class="ts-segmented" aria-label="Extension Capture">
-              <label><input type="radio" name="enabled" value="on" checked /> On</label>
-              <label><input type="radio" name="enabled" value="off" /> Off</label>
-            </form>
-          </div>
+            <p id="send-result" class="feedback-line" hidden></p>
+          </section>
 
-          <div class="switch-stack">
-            <label class="ts-switch-row" for="confirm-in-page">
-              <span class="ts-switch-text">
-                <span class="ts-switch-title">Show In-Page Confirmations</span>
-                <span class="ts-switch-desc">Confirms taken downloads, magnets, and sent links in the tab.</span>
-              </span>
-              <span class="ts-switch">
-                <input id="confirm-in-page" type="checkbox" checked />
-                <span class="ts-switch-track" aria-hidden="true"></span>
-              </span>
-            </label>
-
-            <label class="ts-switch-row" for="detect-streams">
-              <span class="ts-switch-text">
-                <span class="ts-switch-title">Detect Video Streams</span>
-                <span class="ts-switch-desc">Finds HLS, DASH, and video files on pages to send to Pending.</span>
-              </span>
-              <span class="ts-switch">
-                <input id="detect-streams" type="checkbox" checked />
-                <span class="ts-switch-track" aria-hidden="true"></span>
-              </span>
-            </label>
-
-            <label class="ts-switch-row" for="floating-video-button">
-              <span class="ts-switch-text">
-                <span class="ts-switch-title">Show Floating Video Button</span>
-                <span class="ts-switch-desc">Shows a draggable Download button over videos when hovered.</span>
-              </span>
-              <span class="ts-switch">
-                <input id="floating-video-button" type="checkbox" checked />
-                <span class="ts-switch-track" aria-hidden="true"></span>
-              </span>
-            </label>
-
-            <div id="floating-video-site-row" hidden>
-              <div class="ts-switch-row">
-                <span class="ts-switch-text">
-                  <span class="ts-switch-title">Hidden on This Site</span>
-                  <span id="floating-video-site-host" class="site-chip"></span>
-                </span>
-                <button id="floating-video-show-site" class="ts-btn ts-btn-secondary ts-btn-sm" type="button">
-                  Show
-                </button>
+          <section class="ts-card card-pad">
+            <div class="card-head">
+              <h2 class="section-title">This Browser</h2>
+            </div>
+            <div class="mode-bar">
+              <div class="ts-switch-text">
+                <span class="ts-switch-title">Extension Capture</span>
+                <span id="modes-hint" class="ts-switch-desc">Send downloads from this browser to Tsundoku.</span>
               </div>
+              <form id="modes" class="ts-segmented" aria-label="Extension Capture">
+                <label><input type="radio" name="enabled" value="on" checked /> On</label>
+                <label><input type="radio" name="enabled" value="off" /> Off</label>
+              </form>
             </div>
-          </div>
-        </section>
 
-        <section class="ts-card card-pad">
-          <div class="card-head">
-            <h2 class="section-title">Page Restyling</h2>
-            <button id="restyle-options" class="ts-btn ts-btn-ghost ts-btn-sm" type="button">Options…</button>
-          </div>
-          <div class="compact-stack">
-            <label class="ts-switch-row" for="restyle-enabled">
-              <span class="ts-switch-text">
-                <span class="ts-switch-title">Restyle Downloaded Links &amp; Images</span>
-                <span class="ts-switch-desc">Marks items already in History, Pending, Downloads, or Torrents.</span>
-              </span>
-              <span class="ts-switch">
-                <input id="restyle-enabled" type="checkbox" />
-                <span class="ts-switch-track" aria-hidden="true"></span>
-              </span>
-            </label>
-
-            <div id="restyle-site-row" hidden>
-              <label class="ts-switch-row" for="restyle-pause-site">
+            <div class="switch-stack">
+              <label class="ts-switch-row" for="confirm-in-page">
                 <span class="ts-switch-text">
-                  <span class="ts-switch-title">Pause on This Site</span>
-                  <span id="restyle-site-host" class="site-chip"></span>
+                  <span class="ts-switch-title">Show In-Page Confirmations</span>
+                  <span class="ts-switch-desc">Confirms taken downloads, magnets, and sent links in the tab.</span>
                 </span>
                 <span class="ts-switch">
-                  <input id="restyle-pause-site" type="checkbox" />
+                  <input id="confirm-in-page" type="checkbox" checked />
                   <span class="ts-switch-track" aria-hidden="true"></span>
                 </span>
               </label>
+
+              <label class="ts-switch-row" for="detect-streams">
+                <span class="ts-switch-text">
+                  <span class="ts-switch-title">Detect Video Streams</span>
+                  <span class="ts-switch-desc">Finds HLS, DASH, and video files on pages to send to Pending.</span>
+                </span>
+                <span class="ts-switch">
+                  <input id="detect-streams" type="checkbox" checked />
+                  <span class="ts-switch-track" aria-hidden="true"></span>
+                </span>
+              </label>
+
+              <label class="ts-switch-row" for="floating-video-button">
+                <span class="ts-switch-text">
+                  <span class="ts-switch-title">Show Floating Video Button</span>
+                  <span class="ts-switch-desc">Shows a draggable Download button over videos when hovered.</span>
+                </span>
+                <span class="ts-switch">
+                  <input id="floating-video-button" type="checkbox" checked />
+                  <span class="ts-switch-track" aria-hidden="true"></span>
+                </span>
+              </label>
+
+              <div id="floating-video-site-row" hidden>
+                <div class="ts-switch-row">
+                  <span class="ts-switch-text">
+                    <span class="ts-switch-title">Hidden on This Site</span>
+                    <span id="floating-video-site-host" class="site-chip"></span>
+                  </span>
+                  <button id="floating-video-show-site" class="ts-btn ts-btn-secondary ts-btn-sm" type="button">
+                    Show
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="ts-card card-pad">
+            <div class="card-head">
+              <h2 class="section-title">Page Restyling</h2>
+              <button id="restyle-options" class="ts-btn ts-btn-ghost ts-btn-sm" type="button">Options…</button>
+            </div>
+            <div class="compact-stack">
+              <label class="ts-switch-row" for="restyle-enabled">
+                <span class="ts-switch-text">
+                  <span class="ts-switch-title">Restyle Downloaded Links &amp; Images</span>
+                  <span class="ts-switch-desc">Marks items already in History, Pending, Downloads, or Torrents.</span>
+                </span>
+                <span class="ts-switch">
+                  <input id="restyle-enabled" type="checkbox" />
+                  <span class="ts-switch-track" aria-hidden="true"></span>
+                </span>
+              </label>
+
+              <div id="restyle-site-row" hidden>
+                <label class="ts-switch-row" for="restyle-pause-site">
+                  <span class="ts-switch-text">
+                    <span class="ts-switch-title">Pause on This Site</span>
+                    <span id="restyle-site-host" class="site-chip"></span>
+                  </span>
+                  <span class="ts-switch">
+                    <input id="restyle-pause-site" type="checkbox" />
+                    <span class="ts-switch-track" aria-hidden="true"></span>
+                  </span>
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <section class="ts-card card-pad">
+            <div class="card-head">
+              <h2 class="section-title">Latest</h2>
+              <span id="latest-count" class="version-chip"></span>
+            </div>
+            <ul id="latest" class="list-reset latest-list"></ul>
+          </section>
+        </div>
+
+        <div id="panel-images" class="tab-panel tab-panel-images" role="tabpanel" aria-labelledby="tab-images" hidden>
+          <div class="images-toolbar">
+            <div class="images-search-row">
+              <input id="images-search" class="ts-input" type="text" placeholder="Filter by Name or Host…" />
+              <button id="images-rescan" class="ts-btn ts-btn-secondary ts-btn-sm" type="button">Rescan</button>
+            </div>
+            <div id="images-format-chips" class="chip-row" aria-label="Image Format Filter"></div>
+            <div id="images-size-chips" class="chip-row" aria-label="Minimum Dimension Filter"></div>
+            <div class="images-select-row">
+              <div class="images-select-btns">
+                <button id="images-select-all" class="mini-link-btn" type="button">Select All</button>
+                <button id="images-invert" class="mini-link-btn" type="button">Invert</button>
+                <button id="images-clear" class="mini-link-btn" type="button">Clear</button>
+              </div>
+              <span id="images-count" class="images-count">0 Shown</span>
             </div>
           </div>
-        </section>
 
-        <section class="ts-card card-pad">
-          <div class="card-head">
-            <h2 class="section-title">Latest</h2>
-            <span id="latest-count" class="version-chip"></span>
+          <div class="images-grid-wrap">
+            <div id="images-empty" class="images-empty">Open this tab on a web page to scan its images.</div>
+            <div id="images-grid" class="images-grid" hidden></div>
           </div>
-          <ul id="latest" class="list-reset"></ul>
-        </section>
+
+          <div class="images-footer">
+            <label class="package-toggle-row" for="images-package-toggle">
+              <input id="images-package-toggle" type="checkbox" />
+              <span>Group into Package</span>
+            </label>
+            <input
+              id="images-package-name"
+              class="ts-input images-package-input"
+              type="text"
+              placeholder="Package Name"
+              hidden
+            />
+            <button id="images-send" class="ts-btn ts-btn-primary" type="button" disabled>Send to Pending (0)</button>
+            <p id="images-result" class="feedback-line" hidden></p>
+          </div>
+        </div>
+
+        <div id="panel-streams" class="tab-panel" role="tabpanel" aria-labelledby="tab-streams" hidden>
+          <section id="streams-section" class="ts-card card-pad">
+            <div class="card-head">
+              <h2 class="section-title">Detected Videos</h2>
+            </div>
+            <p id="streams-empty" class="latest-empty">No video streams detected on this page.</p>
+            <p id="streams-suppressed" class="mode-hint" hidden></p>
+            <div class="action-row" id="reveal-row" hidden>
+              <button id="reveal-streams" class="ts-btn ts-btn-secondary ts-btn-sm" type="button">
+                Show Raw Streams
+              </button>
+            </div>
+            <ul id="streams-list" class="list-reset"></ul>
+            <p id="stream-result" class="feedback-line" hidden></p>
+          </section>
+        </div>
       </main>
     </div>
     <script type="module" src="popup.js"></script>

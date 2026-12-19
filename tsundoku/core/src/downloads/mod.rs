@@ -4594,6 +4594,105 @@ fn progressive_stream_file_name(title: &str, stream_name: &str, mime: &str) -> S
     }
 }
 
+/// Converts an image discovered by the browser extension's bulk scanner into a `VideoInfo` and `DirectFile`.
+pub fn video_for_browser_image(
+    image: &crate::browser::BrowserImage,
+    page_url: Option<&str>,
+    store_id: Option<&str>,
+    browser: Option<String>,
+) -> (VideoInfo, DirectFile) {
+    let site = page_url
+        .and_then(crate::browser::host_of)
+        .or_else(|| crate::browser::host_of(&image.url))
+        .unwrap_or_else(|| "direct".to_owned());
+    let ext = match image.format.trim().to_ascii_lowercase().as_str() {
+        "jpeg" | "jpg" => Some("jpg"),
+        "png" => Some("png"),
+        "webp" => Some("webp"),
+        "gif" => Some("gif"),
+        "avif" => Some("avif"),
+        "bmp" => Some("bmp"),
+        "svg" => Some("svg"),
+        "ico" => Some("ico"),
+        _ => None,
+    };
+    let raw_name = {
+        let trimmed = image.name.trim();
+        if !trimmed.is_empty() {
+            trimmed.to_owned()
+        } else {
+            reqwest::Url::parse(&image.url)
+                .ok()
+                .and_then(|url| {
+                    url.path_segments()
+                        .and_then(|mut segments| segments.rfind(|part| !part.is_empty()))
+                        .map(str::to_owned)
+                })
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| format!("image.{}", ext.unwrap_or("jpg")))
+        }
+    };
+    let has_image_ext = raw_name.rsplit_once('.').is_some_and(|(_, existing)| {
+        matches!(
+            existing.to_ascii_lowercase().as_str(),
+            "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif" | "bmp" | "svg" | "ico"
+        )
+    });
+    let with_ext = if has_image_ext {
+        raw_name
+    } else {
+        format!("{raw_name}.{}", ext.unwrap_or("jpg"))
+    };
+    let file_name = {
+        let safe = crate::hosts::safe_name(&with_ext);
+        if safe.trim().is_empty() {
+            format!("image.{}", ext.unwrap_or("jpg"))
+        } else {
+            safe
+        }
+    };
+    let video_id = direct_video_id(&image.url, &file_name);
+    let direct_file = DirectFile {
+        download_url: image.url.clone(),
+        file_name: file_name.clone(),
+        expected_size: None,
+        browser,
+        store_id: store_id.map(str::to_owned),
+    };
+    let video = VideoInfo {
+        site: site.clone(),
+        site_name: site,
+        video_id,
+        url: image.url.clone(),
+        title: file_name,
+        uploader: None,
+        account: None,
+        duration_seconds: None,
+        upload_date: None,
+        thumbnail_url: Some(image.url.clone()),
+        best_height: image.height.filter(|h| *h > 0),
+        post: None,
+        files: Some(crate::metadata::FileContents { count: 1, bytes: 0 }),
+        post_files: Vec::new(),
+        shared_files: Vec::new(),
+        playlist: None,
+        tags: Vec::new(),
+        pixiv: None,
+        fanbox: None,
+        links: Vec::new(),
+        trackers: Vec::new(),
+        direct: Some(DirectDetails {
+            from_browser: true,
+            page: page_url.map(str::to_owned),
+            size_unknown: true,
+            store_id: store_id.map(str::to_owned),
+            ..DirectDetails::default()
+        }),
+        checksum: None,
+    };
+    (video, direct_file)
+}
+
 pub(crate) fn direct_video_id(page_or_url: &str, safe_name: &str) -> String {
     let canonical = canonical_url(page_or_url);
     let mut hasher = Sha256::new();

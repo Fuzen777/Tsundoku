@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tsundoku",
-  "version": "0.5.10",
+  "version": "0.5.11",
   "description": "Shows Tsundoku the browser's downloads, torrents, and magnets, hands them over when Take Browser Downloads is on, and optionally restyles links already in Tsundoku.",
   "browser_specific_settings": {
     "gecko": {
@@ -38,7 +38,7 @@
     },
     {
       "matches": ["<all_urls>"],
-      "js": ["restyleOverlay.js", "videoOverlay.js", "page.js"],
+      "js": ["restyleOverlay.js", "videoOverlay.js", "imageScan.js", "page.js"],
       "all_frames": true,
       "run_at": "document_start"
     }

@@ -1,6 +1,19 @@
-// The popup: live theme/accent sync, connection status pill, On/Off capture control, Send This Page, Detected Videos, Page Restyling, and latest verdicts.
+// The popup: live theme/accent sync, shared tab shell (Overview, Images, Streams), connection status pill, capture controls,
+// on-demand bulk image scanner with package grouping, Detected Videos, Page Restyling, and latest verdicts.
 
 import { isOlderVersion, recordSentence } from './confirmations.js'
+import {
+  DEFAULT_MIN_DIMENSION,
+  IMAGE_FORMATS,
+  MIN_DIMENSION_PRESETS,
+  clearVisibleSelection,
+  dedupeScannedImages,
+  filterScannedImages,
+  formatDimensions,
+  invertVisibleSelection,
+  selectAllVisible,
+  toggleImageSelection,
+} from './images.js'
 import {
   RESTYLE_STORAGE_KEYS,
   isHostPaused,
@@ -10,25 +23,108 @@ import {
 } from './restyle.js'
 import { STREAM_STORAGE_KEYS, formatStreamBadge, normalizeStreamSettings } from './streams.js'
 import {
-  FLOATING_VIDEO_STORAGE_KEYS,
-  isFloatingVideoHidden,
-  normalizeFloatingVideoSettings,
-  toggleHiddenSite,
-} from './videoButton.js'
-import {
   APPEARANCE_STORAGE_KEY,
   appearanceFromSearch,
   applyAppearanceToRoot,
   normalizeAppearance,
 } from './theme.js'
+import {
+  FLOATING_VIDEO_STORAGE_KEYS,
+  isFloatingVideoHidden,
+  normalizeFloatingVideoSettings,
+  toggleHiddenSite,
+} from './videoButton.js'
 
 const extBrowser = typeof globalThis.browser !== 'undefined' ? globalThis.browser : null
 const SHOWN = 12
 
+function makeSampleThumbUrl(colorA, colorB, label) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${colorA}"/><stop offset="100%" stop-color="${colorB}"/></linearGradient></defs><rect width="160" height="120" fill="url(#g)"/><text x="80" y="65" text-anchor="middle" fill="#ffffff" font-family="Segoe UI, sans-serif" font-size="14" font-weight="600">${label}</text></svg>`
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
+const PREVIEW_SAMPLE_IMAGES = [
+  {
+    url: 'https://images.example.com/photos/sunset-ridge.jpg',
+    previewUrl: makeSampleThumbUrl('#7c2d12', '#d97706', 'JPG 1920'),
+    name: 'sunset-ridge.jpg',
+    alt: 'Sunset Ridge',
+    host: 'images.example.com',
+    format: 'jpg',
+    width: 1920,
+    height: 1080,
+  },
+  {
+    url: 'https://images.example.com/art/diagram-v2.png',
+    previewUrl: makeSampleThumbUrl('#1e3a8a', '#0284c7', 'PNG 1200'),
+    name: 'diagram-v2.png',
+    alt: 'Architecture Diagram',
+    host: 'images.example.com',
+    format: 'png',
+    width: 1200,
+    height: 900,
+  },
+  {
+    url: 'https://cdn.example.org/assets/coastal-mist.webp',
+    previewUrl: makeSampleThumbUrl('#065f46', '#10b981', 'WebP 800'),
+    name: 'coastal-mist.webp',
+    alt: 'Coastal Mist',
+    host: 'cdn.example.org',
+    format: 'webp',
+    width: 800,
+    height: 600,
+  },
+  {
+    url: 'https://cdn.example.org/loops/wave.gif',
+    previewUrl: makeSampleThumbUrl('#581c87', '#9333ea', 'GIF 480'),
+    name: 'wave.gif',
+    alt: 'Wave Animation',
+    host: 'cdn.example.org',
+    format: 'gif',
+    width: 480,
+    height: 360,
+  },
+  {
+    url: 'https://images.example.com/wallpapers/aurora.avif',
+    previewUrl: makeSampleThumbUrl('#0f172a', '#0f766e', 'AVIF 2560'),
+    name: 'aurora.avif',
+    alt: 'Aurora Wallpaper',
+    host: 'images.example.com',
+    format: 'avif',
+    width: 2560,
+    height: 1440,
+  },
+  {
+    url: 'https://images.example.com/ui/tiny-badge.png',
+    previewUrl: makeSampleThumbUrl('#3f3f46', '#71717a', '48px'),
+    name: 'tiny-badge.png',
+    alt: 'Tiny UI Icon',
+    host: 'images.example.com',
+    format: 'png',
+    width: 48,
+    height: 48,
+  },
+]
+
 let currentHost = ''
+let currentPageTitle = ''
+let currentPageUrl = ''
 let currentPausedSites = []
 let currentHiddenVideoSites = []
 let currentTabId = -1
+let currentAppConnected = false
+
+let imagesScanned = false
+let imagesScanning = false
+let imagesScanError = ''
+let scannedImages = []
+let selectedImageUrls = new Set()
+let imageFilters = {
+  query: '',
+  format: 'all',
+  minDimension: DEFAULT_MIN_DIMENSION,
+}
+let packageNameEdited = false
 
 const standalonePreviewState = {
   enabled: true,
@@ -41,6 +137,8 @@ const standalonePreviewState = {
   tabId: 1,
   canSendPage: true,
   currentHost: 'example.com',
+  pageTitle: 'Example Gallery Page',
+  pageUrl: 'https://example.com/gallery',
   streamsSuppressed: false,
   streamsSuppressedCount: 0,
   streams: [
@@ -57,9 +155,9 @@ const standalonePreviewState = {
   restyleEnabled: true,
   restylePausedSites: [],
   appearance: appearanceFromSearch(globalThis.location?.search ?? '') ?? normalizeAppearance(null),
-  app: { version: '0.2.220', extension: '0.5.10', take: true },
+  app: { version: '0.2.221', extension: '0.5.11', take: true },
   appError: null,
-  version: '0.5.10',
+  version: '0.5.11',
   records: [
     { at: Date.now() - 120000, kind: 'taken', name: 'Sample_Archive.zip' },
     { at: Date.now() - 60000, kind: 'sent', name: 'Mountain Timelapse (1080p)', outcome: 'pending' },
@@ -110,6 +208,47 @@ function updateStatusPill(state) {
   pillText.textContent = 'Disconnected'
 }
 
+function switchTab(nextTab) {
+  for (const button of document.querySelectorAll('.popup-tab')) {
+    const selected = button.dataset.tab === nextTab
+    button.setAttribute('aria-selected', selected ? 'true' : 'false')
+  }
+  for (const panel of ['overview', 'images', 'streams']) {
+    const el = document.getElementById(`panel-${panel}`)
+    if (el) el.hidden = panel !== nextTab
+  }
+  if (nextTab === 'images' && !imagesScanned && !imagesScanning) {
+    void scanImages()
+  }
+}
+
+function updateImagesBadge() {
+  const badge = document.getElementById('tab-images-badge')
+  if (!badge) return
+  if (!imagesScanned || scannedImages.length === 0) {
+    badge.hidden = true
+    return
+  }
+  badge.hidden = false
+  badge.textContent = String(scannedImages.length)
+}
+
+function updateStreamsBadge(state) {
+  const badge = document.getElementById('tab-streams-badge')
+  if (!badge) return
+  const count = state.streamsSuppressed
+    ? Number(state.streamsSuppressedCount) || 0
+    : Array.isArray(state.streams)
+      ? state.streams.length
+      : 0
+  if (state.detectStreams === false || count <= 0) {
+    badge.hidden = true
+    return
+  }
+  badge.hidden = false
+  badge.textContent = String(count)
+}
+
 function show(state) {
   if (state.appearance) {
     applyAppearanceToRoot(document.documentElement, state.appearance)
@@ -119,6 +258,7 @@ function show(state) {
   if (versionChip) {
     versionChip.textContent = state.version ? `Extension ${state.version}` : 'Extension'
   }
+  currentAppConnected = Boolean(state.app)
   updateStatusPill(state)
 
   const app = document.getElementById('app')
@@ -173,7 +313,16 @@ function show(state) {
 
   if (typeof state.tabId === 'number') currentTabId = state.tabId
   if (typeof state.currentHost === 'string') currentHost = normalizeHost(state.currentHost)
+  if (typeof state.pageTitle === 'string') currentPageTitle = state.pageTitle
+  if (typeof state.pageUrl === 'string') currentPageUrl = state.pageUrl
+  const pkgInput = document.getElementById('images-package-name')
+  if (pkgInput && !packageNameEdited && !pkgInput.value && currentPageTitle) {
+    pkgInput.value = currentPageTitle
+  }
+
   showStreams(state)
+  updateStreamsBadge(state)
+  updateImagesSendButton()
   showFloatingVideoControls({
     enabled: state.floatingVideoButton !== false,
     hiddenSites: Array.isArray(state.floatingVideoHiddenSites)
@@ -218,25 +367,31 @@ function show(state) {
 }
 
 function showStreams(state) {
-  const section = document.getElementById('streams-section')
+  const empty = document.getElementById('streams-empty')
   const suppressedNote = document.getElementById('streams-suppressed')
   const revealRow = document.getElementById('reveal-row')
   const revealButton = document.getElementById('reveal-streams')
   const list = document.getElementById('streams-list')
-  if (!section || !suppressedNote || !revealButton || !list) return
+  if (!suppressedNote || !revealButton || !list) return
 
   const streams = Array.isArray(state.streams) ? state.streams : []
   const suppressed = state.streamsSuppressed === true
   const suppressedCount = Number(state.streamsSuppressedCount) || 0
-  const shouldShowStreams =
-    state.detectStreams !== false && state.canSendPage === true && (suppressed || streams.length > 0)
-  section.hidden = !shouldShowStreams
-  if (!shouldShowStreams) {
+
+  if (state.detectStreams === false) {
+    if (empty) {
+      empty.hidden = false
+      empty.textContent = 'Video stream detection is off.'
+    }
+    suppressedNote.hidden = true
+    if (revealRow) revealRow.hidden = true
+    revealButton.hidden = true
     list.replaceChildren()
     return
   }
 
   if (suppressed) {
+    if (empty) empty.hidden = true
     suppressedNote.hidden = false
     suppressedNote.textContent = currentHost
       ? `Quiet on ${currentHost} — use Send This Page.`
@@ -253,8 +408,17 @@ function showStreams(state) {
   if (revealRow) revealRow.hidden = true
   revealButton.hidden = true
   list.replaceChildren()
-  const result = document.getElementById('stream-result')
 
+  if (streams.length === 0) {
+    if (empty) {
+      empty.hidden = false
+      empty.textContent = 'No video streams detected on this page.'
+    }
+    return
+  }
+  if (empty) empty.hidden = true
+
+  const result = document.getElementById('stream-result')
   for (const stream of streams) {
     const item = document.createElement('li')
     item.className = 'stream-row'
@@ -300,6 +464,178 @@ function showStreams(state) {
     item.append(title, meta, actions)
     list.append(item)
   }
+}
+
+function visibleImages() {
+  return filterScannedImages(scannedImages, imageFilters)
+}
+
+function updateImagesSendButton() {
+  const sendBtn = document.getElementById('images-send')
+  if (!sendBtn) return
+  const count = selectedImageUrls.size
+  sendBtn.textContent = `Send to Pending (${count})`
+  sendBtn.disabled = count === 0 || !currentAppConnected
+}
+
+function renderFilterChips() {
+  const formatWrap = document.getElementById('images-format-chips')
+  if (formatWrap) {
+    formatWrap.replaceChildren()
+    for (const fmt of IMAGE_FORMATS) {
+      const chip = document.createElement('button')
+      chip.type = 'button'
+      chip.className = 'filter-chip'
+      chip.setAttribute('aria-pressed', imageFilters.format === fmt ? 'true' : 'false')
+      chip.textContent = fmt === 'all' ? 'All' : fmt === 'webp' ? 'WebP' : fmt.toUpperCase()
+      chip.addEventListener('click', () => {
+        imageFilters.format = fmt
+        renderFilterChips()
+        renderImagesGrid()
+      })
+      formatWrap.append(chip)
+    }
+  }
+
+  const sizeWrap = document.getElementById('images-size-chips')
+  if (sizeWrap) {
+    sizeWrap.replaceChildren()
+    for (const preset of MIN_DIMENSION_PRESETS) {
+      const chip = document.createElement('button')
+      chip.type = 'button'
+      chip.className = 'filter-chip'
+      chip.setAttribute('aria-pressed', imageFilters.minDimension === preset ? 'true' : 'false')
+      chip.textContent = preset === 0 ? 'All Sizes' : `>= ${preset}px`
+      chip.addEventListener('click', () => {
+        imageFilters.minDimension = preset
+        renderFilterChips()
+        renderImagesGrid()
+      })
+      sizeWrap.append(chip)
+    }
+  }
+}
+
+function renderImagesGrid() {
+  const empty = document.getElementById('images-empty')
+  const grid = document.getElementById('images-grid')
+  const countEl = document.getElementById('images-count')
+  if (!empty || !grid) return
+
+  const shown = visibleImages()
+  if (countEl) {
+    countEl.textContent = `${shown.length} Shown · ${selectedImageUrls.size} Selected`
+  }
+  updateImagesSendButton()
+
+  if (imagesScanning) {
+    empty.hidden = false
+    empty.textContent = 'Scanning images on this page…'
+    grid.hidden = true
+    grid.replaceChildren()
+    return
+  }
+
+  if (imagesScanError) {
+    empty.hidden = false
+    empty.textContent = imagesScanError
+    grid.hidden = true
+    grid.replaceChildren()
+    return
+  }
+
+  if (shown.length === 0) {
+    empty.hidden = false
+    empty.textContent =
+      scannedImages.length === 0 ? 'No downloadable images found on this page.' : 'No images match the current filters.'
+    grid.hidden = true
+    grid.replaceChildren()
+    return
+  }
+
+  empty.hidden = true
+  grid.hidden = false
+  grid.replaceChildren()
+
+  for (const item of shown) {
+    const selected = selectedImageUrls.has(item.url)
+    const tile = document.createElement('button')
+    tile.type = 'button'
+    tile.className = 'image-tile'
+    tile.setAttribute('data-selected', selected ? 'true' : 'false')
+    tile.setAttribute('title', item.alt || item.name || item.url)
+
+    const thumbBox = document.createElement('div')
+    thumbBox.className = 'image-thumb-box'
+    const img = document.createElement('img')
+    img.src = item.previewUrl || item.url
+    img.alt = item.alt || item.name || ''
+    img.loading = 'lazy'
+    img.decoding = 'async'
+    const check = document.createElement('span')
+    check.className = 'image-check'
+    check.setAttribute('aria-hidden', 'true')
+    check.textContent = selected ? '✓' : ''
+    thumbBox.append(img, check)
+
+    const meta = document.createElement('div')
+    meta.className = 'image-meta'
+    const dimText = document.createElement('span')
+    dimText.textContent = formatDimensions(item.width, item.height) || '—'
+    const extText = document.createElement('span')
+    extText.className = 'image-meta-ext'
+    extText.textContent = item.format && item.format !== 'other' ? item.format : 'img'
+    meta.append(dimText, extText)
+
+    tile.append(thumbBox, meta)
+    tile.addEventListener('click', () => {
+      selectedImageUrls = toggleImageSelection(selectedImageUrls, item.url)
+      renderImagesGrid()
+    })
+    grid.append(tile)
+  }
+}
+
+async function scanImages() {
+  imagesScanning = true
+  imagesScanError = ''
+  renderImagesGrid()
+  const result = document.getElementById('images-result')
+  if (result) result.hidden = true
+
+  if (!extBrowser?.runtime) {
+    scannedImages = PREVIEW_SAMPLE_IMAGES.slice()
+    imagesScanned = true
+    imagesScanning = false
+    updateImagesBadge()
+    renderImagesGrid()
+    return
+  }
+
+  const reply = await extBrowser.runtime
+    .sendMessage({ type: 'scanTabImages', tabId: currentTabId })
+    .catch((error) => ({ ok: false, error: error?.message ?? 'Could not scan images.', images: [] }))
+  imagesScanning = false
+  imagesScanned = true
+  if (!reply?.ok) {
+    imagesScanError = reply?.error || "This page can't be scanned for images."
+    scannedImages = []
+    selectedImageUrls = new Set()
+    updateImagesBadge()
+    renderImagesGrid()
+    return
+  }
+  if (reply.pageUrl) currentPageUrl = reply.pageUrl
+  if (reply.pageTitle) {
+    currentPageTitle = reply.pageTitle
+    const pkgInput = document.getElementById('images-package-name')
+    if (pkgInput && !packageNameEdited) pkgInput.value = currentPageTitle
+  }
+  scannedImages = dedupeScannedImages(reply.images ?? [])
+  const validUrls = new Set(scannedImages.map((img) => img.url))
+  selectedImageUrls = new Set(Array.from(selectedImageUrls).filter((url) => validUrls.has(url)))
+  updateImagesBadge()
+  renderImagesGrid()
 }
 
 function showFloatingVideoControls({ enabled, hiddenSites }) {
@@ -354,6 +690,102 @@ async function refreshSettingsFromStorage() {
   const detectToggle = document.getElementById('detect-streams')
   if (detectToggle) detectToggle.checked = streamSettings.detectStreams
 }
+
+for (const button of document.querySelectorAll('.popup-tab')) {
+  button.addEventListener('click', () => {
+    const nextTab = button.dataset.tab
+    if (nextTab) switchTab(nextTab)
+  })
+}
+
+document.getElementById('images-search')?.addEventListener('input', (event) => {
+  imageFilters.query = event.target.value ?? ''
+  renderImagesGrid()
+})
+
+document.getElementById('images-rescan')?.addEventListener('click', () => {
+  void scanImages()
+})
+
+document.getElementById('images-select-all')?.addEventListener('click', () => {
+  selectedImageUrls = selectAllVisible(selectedImageUrls, visibleImages())
+  renderImagesGrid()
+})
+
+document.getElementById('images-invert')?.addEventListener('click', () => {
+  selectedImageUrls = invertVisibleSelection(selectedImageUrls, visibleImages())
+  renderImagesGrid()
+})
+
+document.getElementById('images-clear')?.addEventListener('click', () => {
+  selectedImageUrls = clearVisibleSelection(selectedImageUrls, visibleImages())
+  renderImagesGrid()
+})
+
+document.getElementById('images-package-toggle')?.addEventListener('change', (event) => {
+  const checked = event.target.checked
+  const input = document.getElementById('images-package-name')
+  if (input) {
+    input.hidden = !checked
+    if (checked && !packageNameEdited && !input.value && currentPageTitle) {
+      input.value = currentPageTitle
+    }
+  }
+})
+
+document.getElementById('images-package-name')?.addEventListener('input', () => {
+  packageNameEdited = true
+})
+
+document.getElementById('images-send')?.addEventListener('click', async () => {
+  const button = document.getElementById('images-send')
+  const result = document.getElementById('images-result')
+  const selected = scannedImages.filter((item) => selectedImageUrls.has(item.url))
+  if (selected.length === 0) return
+
+  const pkgChecked = Boolean(document.getElementById('images-package-toggle')?.checked)
+  const pkgName = pkgChecked ? document.getElementById('images-package-name')?.value?.trim() || '' : ''
+
+  if (!extBrowser?.runtime) {
+    if (result) {
+      result.hidden = false
+      result.textContent = pkgName
+        ? `Sent ${selected.length} ${selected.length === 1 ? 'image' : 'images'} to "${pkgName}".`
+        : `Sent ${selected.length} ${selected.length === 1 ? 'image' : 'images'} to Pending.`
+    }
+    return
+  }
+
+  button.disabled = true
+  const reply = await extBrowser.runtime
+    .sendMessage({
+      type: 'sendImages',
+      tabId: currentTabId,
+      pageUrl: currentPageUrl,
+      pageTitle: currentPageTitle,
+      packageName: pkgName || null,
+      images: selected,
+    })
+    .catch((error) => ({ ok: false, error: error?.message ?? 'Failed' }))
+
+  if (result) {
+    result.hidden = false
+    if (!reply?.ok) {
+      result.textContent = reply?.error || "Couldn't send images."
+    } else if (reply.added > 0 && reply.alreadyHere > 0) {
+      result.textContent = `Sent ${reply.added} to Pending (${reply.alreadyHere} already there).`
+    } else if (reply.added > 0) {
+      result.textContent = `Sent ${reply.added} ${reply.added === 1 ? 'image' : 'images'} to Pending.`
+    } else if (reply.alreadyHere > 0) {
+      result.textContent = 'Selected images are already in Pending.'
+    } else {
+      result.textContent = 'Nothing to send.'
+    }
+  }
+  updateImagesSendButton()
+  const refreshed = await extBrowser.runtime.sendMessage({ type: 'state' }).catch(() => null)
+  if (refreshed) show(refreshed)
+})
 
 document.getElementById('modes')?.addEventListener('change', (event) => {
   if (event.target.name === 'enabled') {
@@ -480,6 +912,7 @@ extBrowser?.storage?.onChanged?.addListener((changes, area) => {
   }
 })
 
+renderFilterChips()
 if (extBrowser?.runtime) {
   void refreshSettingsFromStorage()
   extBrowser.runtime.sendMessage({ type: 'state' }).then(show, (error) => {

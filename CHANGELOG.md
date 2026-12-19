@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.221 · 2026-12-19
+
+### Added
+
+- **Bulk Page Image Scanner Tab & Popup Tab Shell (TSUN-134)**: updated Tsundoku's browser extension (`0.5.11`) with a shared `400px` tabbed popup shell (`max-height: 560px`, sticky header + tab bar) hosting **Overview | Images | Streams** (live count badge on **Streams** and **Images** once scanned). Opening the **Images** tab scans the active non-private tab on demand via `imageScan.js` (zero background scanning), collecting `<img>` (highest-res `srcset`, lazy-load attributes, and full-res parent `<a href>` image links), `<picture><source>`, and CSS `background-image` URLs while skipping inline `data:` icons and deduplicating by normalized URL. Includes search/host filtering, format chips (`All`, `JPG`, `PNG`, `WebP`, `GIF`, `AVIF`), min-dimension presets (`>= 150px` default, `All Sizes`, `>= 500px`, `>= 1000px`), `Select All` / `Invert` / `Clear`, a 3-column preview grid, an opt-in **Group into Package** checkbox (unchecked by default) with editable **Package Name** pre-filled from the tab title, and a new `sendImages` native-messaging batch route into **Pending** (`Ready`) keeping `Referer`, `Origin`, and container cookies strictly in memory.
+
 ## 0.2.220 · 2026-12-19
 
 ### Added

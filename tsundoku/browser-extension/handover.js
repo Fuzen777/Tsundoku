@@ -29,6 +29,10 @@ import {
   shouldScanUrl,
 } from './restyle.js'
 import {
+  MAX_SCANNED_IMAGES,
+  dedupeScannedImages,
+} from './images.js'
+import {
   FLOATING_VIDEO_STORAGE_KEYS,
   getDomainPlacement,
   isFloatingVideoHidden,
@@ -1874,6 +1878,129 @@ browser.runtime.onMessage.addListener((message, sender) => {
       return reply
     })()
   }
+  if (message?.type === 'scanTabImages') {
+    return (async () => {
+      let tab = null
+      if (typeof message.tabId === 'number' && message.tabId >= 0) {
+        tab = await browser.tabs.get(message.tabId).catch(() => null)
+      }
+      if (!tab) {
+        const [active] = await browser.tabs.query({ active: true, currentWindow: true }).catch(() => [])
+        tab = active ?? null
+      }
+      if (!tab || tab.incognito || !/^https?:/i.test(tab.url ?? '')) {
+        return { ok: false, error: "This page can't be scanned for images.", images: [] }
+      }
+      try {
+        const scanned = await browser.tabs.sendMessage(tab.id, { type: 'scanPageImages' }, { frameId: 0 })
+        const images = dedupeScannedImages(scanned?.images ?? [], MAX_SCANNED_IMAGES)
+        return {
+          ok: true,
+          pageUrl: scanned?.pageUrl || tab.url,
+          pageTitle: scanned?.pageTitle || tab.title || '',
+          images,
+        }
+      } catch {
+        return {
+          ok: false,
+          error: 'Reload this tab to scan its images.',
+          images: [],
+        }
+      }
+    })()
+  }
+  if (message?.type === 'sendImages') {
+    return (async () => {
+      let tab = null
+      if (typeof message.tabId === 'number' && message.tabId >= 0) {
+        tab = await browser.tabs.get(message.tabId).catch(() => null)
+      }
+      if (!tab) {
+        const [active] = await browser.tabs.query({ active: true, currentWindow: true }).catch(() => [])
+        tab = active ?? null
+      }
+      if (!tab || tab.incognito) {
+        return { ok: false, error: 'Images cannot be sent from a private window.' }
+      }
+      const rawImages = Array.isArray(message.images) ? message.images : []
+      const cleaned = dedupeScannedImages(rawImages, MAX_SCANNED_IMAGES).map((img) => ({
+        url: img.url,
+        name: img.name || '',
+        format: img.format || '',
+        width: img.width > 0 ? img.width : null,
+        height: img.height > 0 ? img.height : null,
+      }))
+      if (cleaned.length === 0) {
+        return { ok: false, error: 'Select at least one image to send.' }
+      }
+      const pageUrl =
+        typeof message.pageUrl === 'string' && /^https?:/i.test(message.pageUrl)
+          ? message.pageUrl
+          : /^https?:/i.test(tab.url ?? '')
+            ? tab.url
+            : ''
+      const pageTitle = typeof message.pageTitle === 'string' ? message.pageTitle : tab.title ?? ''
+      const packageName =
+        typeof message.packageName === 'string' && message.packageName.trim()
+          ? message.packageName.trim()
+          : null
+
+      rememberHost(pageUrl)
+      for (const img of cleaned) {
+        rememberHost(img.url)
+      }
+
+      const headers = []
+      if (pageUrl) {
+        headers.push({ name: 'Referer', value: pageUrl })
+        try {
+          headers.push({ name: 'Origin', value: new URL(pageUrl).origin })
+        } catch {
+          /* ignore */
+        }
+      }
+
+      const batch = {
+        images: cleaned,
+        pageUrl: pageUrl || null,
+        pageTitle: pageTitle || null,
+        storeId: tab.cookieStoreId ?? null,
+        packageName,
+        headers,
+      }
+      const reply = await ask('sendImages', { batch }, 15_000)
+      if (!reply || reply.error) {
+        const rawError = reply?.error ?? null
+        return {
+          ok: false,
+          error:
+            rawError === 'noApp'
+              ? "Tsundoku isn't running"
+              : rawError ?? "Tsundoku didn't answer.",
+        }
+      }
+      const added = Number(reply.added) || 0
+      const alreadyHere = Number(reply.alreadyHere) || 0
+      const packageId = typeof reply.packageId === 'number' ? reply.packageId : null
+      if (added > 0) {
+        record('sent', {
+          name: added === 1 ? cleaned[0].name || '1 image' : `${added} images`,
+          outcome: 'pending',
+        })
+        const statusUpdates = {}
+        for (const img of cleaned) {
+          statusUpdates[img.url] = 'queued'
+        }
+        void broadcastUrlStatuses(tab.id ?? -1, statusUpdates)
+      }
+      return {
+        ok: true,
+        added,
+        alreadyHere,
+        packageId,
+      }
+    })()
+  }
   if (message?.type === 'restyleConfig') {
     return (async () => {
       const stored = await browser.storage.local.get(RESTYLE_STORAGE_KEYS)
@@ -1944,6 +2071,8 @@ browser.runtime.onMessage.addListener((message, sender) => {
       tabId,
       canSendPage,
       currentHost,
+      pageTitle: !tab?.incognito && tab?.title ? tab.title : '',
+      pageUrl: !tab?.incognito && /^https?:/i.test(tab?.url ?? '') ? tab.url : '',
       streamsSuppressed: suppressed,
       streamsSuppressedCount: suppressed ? rawStreams.length : 0,
       streams: shownStreams,

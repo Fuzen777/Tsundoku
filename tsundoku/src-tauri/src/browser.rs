@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tsundoku_core::browser::{
-    Bridge, BridgeListener, BrowserStatus, BrowserStream, ExtensionAppearance, HelperRegistration,
-    Offer, SeenDownload, SentLinkOutcome, ShippedExtension, TakeSink, UrlStatus, extension,
-    host_name, resolve_url_statuses,
+    Bridge, BridgeListener, BrowserImageBatch, BrowserStatus, BrowserStream, ExtensionAppearance,
+    HelperRegistration, Offer, SeenDownload, SentImagesOutcome, SentLinkOutcome, ShippedExtension,
+    TakeSink, UrlStatus, extension, host_name, resolve_url_statuses,
 };
 use tsundoku_core::downloads::{
     AdoptedDirect, BrowserCookies, DownloadQueue, TakenDirect, video_for_direct,
@@ -301,6 +301,14 @@ impl TakeSink for QueueTakeSink {
         browser: Option<String>,
     ) -> SentLinkOutcome {
         crate::background::send_stream_from_extension(&self.app, stream, browser)
+    }
+
+    fn send_browser_images(
+        &self,
+        batch: BrowserImageBatch,
+        browser: Option<String>,
+    ) -> SentImagesOutcome {
+        crate::background::send_images_from_extension(&self.app, batch, browser)
     }
 
     fn check_urls(&self, urls: &[String]) -> HashMap<String, UrlStatus> {

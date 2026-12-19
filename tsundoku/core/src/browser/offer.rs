@@ -194,6 +194,65 @@ impl fmt::Debug for BrowserStream {
     }
 }
 
+/// Maximum images accepted in a single `sendImages` batch from the browser extension.
+pub const MAX_SEND_IMAGES: usize = 500;
+
+/// An image discovered on a page by the browser extension's bulk image scanner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserImage {
+    pub url: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub format: String,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+}
+
+/// A batch of scanned images sent from the extension popup's Images tab via `sendImages`.
+/// Request headers (`Referer`, `Origin`, `Cookie`, etc.) stay strictly in memory.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserImageBatch {
+    #[serde(default)]
+    pub images: Vec<BrowserImage>,
+    #[serde(default)]
+    pub page_url: Option<String>,
+    #[serde(default)]
+    pub page_title: Option<String>,
+    #[serde(default)]
+    pub store_id: Option<String>,
+    #[serde(default)]
+    pub package_name: Option<String>,
+    #[serde(default)]
+    pub headers: Vec<SentHeader>,
+}
+
+impl BrowserImageBatch {
+    /// The site this batch came from: the page's host, else the first image's, without "www.".
+    pub fn site(&self) -> String {
+        self.page_url
+            .as_deref()
+            .and_then(host_of)
+            .or_else(|| self.images.first().and_then(|img| host_of(&img.url)))
+            .unwrap_or_default()
+    }
+}
+
+impl fmt::Debug for BrowserImageBatch {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("BrowserImageBatch")
+            .field("count", &self.images.len())
+            .field("site", &self.site())
+            .field("has_package", &self.package_name.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// A web address's host, without "www.".
 pub(crate) fn host_of(address: &str) -> Option<String> {
     let url = Url::parse(address).ok()?;
@@ -258,5 +317,37 @@ mod tests {
         assert_eq!(stream.stream_site(), "cdn.example.com");
         let debug = format!("{stream:?}");
         assert!(!debug.contains("secret"), "{debug}");
+    }
+
+    #[test]
+    fn reads_browser_image_batch_without_leaking_headers_in_debug() {
+        let batch: BrowserImageBatch = serde_json::from_str(
+            r#"{
+                "images": [
+                    {
+                        "url": "https://cdn.example.com/img/01.jpg?token=secret",
+                        "name": "01.jpg",
+                        "format": "jpg",
+                        "width": 1920,
+                        "height": 1080
+                    }
+                ],
+                "pageUrl": "https://www.gallery.example.org/album/7",
+                "pageTitle": "Album 7",
+                "storeId": "firefox-default",
+                "packageName": "Album 7",
+                "headers": [
+                    { "name": "Referer", "value": "https://www.gallery.example.org/album/7" },
+                    { "name": "Cookie", "value": "session=secret" }
+                ]
+            }"#,
+        )
+        .expect("an image batch");
+        assert_eq!(batch.images.len(), 1);
+        assert_eq!(batch.site(), "gallery.example.org");
+        assert_eq!(batch.package_name.as_deref(), Some("Album 7"));
+        let debug = format!("{batch:?}");
+        assert!(!debug.contains("secret"), "{debug}");
+        assert!(!debug.contains("session="), "{debug}");
     }
 }

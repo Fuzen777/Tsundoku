@@ -416,6 +416,28 @@ pub(crate) fn send_stream_from_extension(
         .unwrap_or(SentLinkOutcome::Nothing)
 }
 
+/// Adds a batch of scanned images sent from the browser extension popup directly to Pending.
+pub(crate) fn send_images_from_extension(
+    app: &AppHandle,
+    batch: tsundoku_core::browser::BrowserImageBatch,
+    browser: Option<String>,
+) -> tsundoku_core::browser::SentImagesOutcome {
+    use tsundoku_core::browser::SentImagesOutcome;
+
+    let Some(pending) = app.try_state::<Arc<PendingLinks>>() else {
+        return SentImagesOutcome::default();
+    };
+    let outcome = pending
+        .add_browser_images(batch, browser)
+        .unwrap_or_default();
+    if outcome.package_id.is_some()
+        && let Some(packages) = app.try_state::<Arc<tsundoku_core::packages::PackageStore>>()
+    {
+        crate::packages::emit_packages(app, &packages);
+    }
+    outcome
+}
+
 /// Announces that a browser download matched Downloaded Before and was sent to Pending, when not in front.
 pub(crate) fn browser_duplicate(app: &AppHandle, name: &str, _downloaded_at: i64) {
     tell(

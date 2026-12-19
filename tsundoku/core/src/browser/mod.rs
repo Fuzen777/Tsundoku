@@ -22,12 +22,15 @@ mod seen;
 mod url_status;
 
 pub use self::bridge::{
-    Bridge, BridgeListener, BrowserConnection, BrowserStatus, ExtensionAppearance, SentLinkOutcome,
-    ShippedExtension, TakeSink,
+    Bridge, BridgeListener, BrowserConnection, BrowserStatus, ExtensionAppearance,
+    SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink,
 };
 pub use self::look::{HOLD, LeftReason, Look, LookAnswer, REDIRECT_HOLD, client, look};
 pub(crate) use self::offer::host_of;
-pub use self::offer::{BrowserStream, Offer, OfferVia, SentHeader, StreamKind};
+pub use self::offer::{
+    BrowserImage, BrowserImageBatch, BrowserStream, MAX_SEND_IMAGES, Offer, OfferVia, SentHeader,
+    StreamKind,
+};
 #[cfg(windows)]
 pub use self::pipe::pipe_name;
 pub use self::registration::{EXTENSION_ID, HelperRegistration, host_name, inspect, register};

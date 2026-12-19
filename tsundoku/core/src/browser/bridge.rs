@@ -28,7 +28,7 @@ use ts_rs::TS;
 
 use super::frames::{read_frame, write_frame};
 use super::look::{self, LeftReason, LookAnswer, ProbeBody, reason_in_words};
-use super::offer::{BrowserStream, Offer, OfferVia, host_of};
+use super::offer::{BrowserImageBatch, BrowserStream, MAX_SEND_IMAGES, Offer, OfferVia, host_of};
 use super::picked_folder;
 use super::registration::HelperRegistration;
 use super::seen::{BrowserOutcome, SEEN_KEPT, SeenDownload, SeenList};
@@ -171,6 +171,15 @@ pub enum SentLinkOutcome {
     Nothing,
 }
 
+/// What sending a batch of scanned images from the browser extension resulted in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentImagesOutcome {
+    pub added: u32,
+    pub already_here: u32,
+    pub package_id: Option<i64>,
+}
+
 /// What the bridge tells the app's UI.
 pub trait BridgeListener: Send + Sync {
     /// A download in Seen changed.
@@ -224,6 +233,13 @@ pub trait TakeSink: Send + Sync {
         _browser: Option<String>,
     ) -> SentLinkOutcome {
         SentLinkOutcome::Nothing
+    }
+    fn send_browser_images(
+        &self,
+        _batch: BrowserImageBatch,
+        _browser: Option<String>,
+    ) -> SentImagesOutcome {
+        SentImagesOutcome::default()
     }
     fn check_urls(&self, _urls: &[String]) -> HashMap<String, super::UrlStatus> {
         HashMap::new()
@@ -757,6 +773,30 @@ impl Bridge {
                 thread::spawn(move || {
                     let outcome = bridge.handle_send_stream(stream, browser_name);
                     reply(&connection, id, json!({ "outcome": outcome }));
+                });
+            }
+            "sendImages" => {
+                let Some(mut batch) = message.get("batch").and_then(|value| {
+                    serde_json::from_value::<BrowserImageBatch>(value.clone()).ok()
+                }) else {
+                    reply(connection, id, json!({ "error": "not an image batch" }));
+                    return;
+                };
+                batch.images.truncate(MAX_SEND_IMAGES);
+                let bridge = Arc::clone(self);
+                let connection = Arc::clone(connection);
+                let browser_name = browser.clone();
+                thread::spawn(move || {
+                    let outcome = bridge.handle_send_images(batch, browser_name);
+                    reply(
+                        &connection,
+                        id,
+                        json!({
+                            "added": outcome.added,
+                            "alreadyHere": outcome.already_here,
+                            "packageId": outcome.package_id,
+                        }),
+                    );
                 });
             }
             "checkUrls" => {
@@ -1293,6 +1333,44 @@ impl Bridge {
         outcome
     }
 
+    fn handle_send_images(
+        &self,
+        batch: BrowserImageBatch,
+        browser: Option<String>,
+    ) -> SentImagesOutcome {
+        let page_or_url = batch
+            .page_url
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| batch.images.first().map(|img| img.url.clone()))
+            .unwrap_or_default();
+        let page_title = batch
+            .page_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let outcome = self.sink.send_browser_images(batch, browser);
+        if outcome.added > 0 {
+            let count_label = if outcome.added == 1 {
+                "1 image".to_owned()
+            } else {
+                format!("{} images", outcome.added)
+            };
+            let label = match page_title {
+                Some(title) => format!("{title} ({count_label})"),
+                None => count_label,
+            };
+            let id = format!(
+                "i{}-{}",
+                now_ms(),
+                self.next_question_id.fetch_add(1, Ordering::SeqCst)
+            );
+            self.changed(Some(self.seen.sent_link(id, &page_or_url, label, now_ms())));
+        }
+        outcome
+    }
+
     fn maybe_adopt(
         self: &Arc<Self>,
         offer_id: &str,
@@ -1798,6 +1876,7 @@ mod tests {
         magnet_rule: Mutex<Option<TakeBrowserRule>>,
         sent_links: Mutex<Vec<(String, Option<crate::browsers::CookieSource>)>>,
         sent_streams: Mutex<Vec<(BrowserStream, Option<String>)>>,
+        sent_images: Mutex<Vec<(BrowserImageBatch, Option<String>)>>,
         send_outcome: Mutex<Option<SentLinkOutcome>>,
         url_statuses: Mutex<HashMap<String, super::super::UrlStatus>>,
         connected: AtomicUsize,
@@ -1897,6 +1976,19 @@ mod tests {
                 .lock()
                 .unwrap()
                 .unwrap_or(SentLinkOutcome::Pending)
+        }
+        fn send_browser_images(
+            &self,
+            batch: BrowserImageBatch,
+            browser: Option<String>,
+        ) -> SentImagesOutcome {
+            let added = u32::try_from(batch.images.len()).unwrap_or(0);
+            self.sent_images.lock().unwrap().push((batch, browser));
+            SentImagesOutcome {
+                added,
+                already_here: 0,
+                package_id: Some(7),
+            }
         }
         fn check_urls(&self, urls: &[String]) -> HashMap<String, super::super::UrlStatus> {
             let map = self.url_statuses.lock().unwrap();
@@ -2657,6 +2749,48 @@ mod tests {
         wait_for(|| !heard.seen.lock().unwrap().is_empty());
         let seen = heard.seen.lock().unwrap();
         assert_eq!(seen[0].name, "Example Episode 1");
+        assert_eq!(seen[0].verdict, SeenVerdict::Sent);
+    }
+
+    #[test]
+    fn send_images_routes_to_sink_and_records_seen_entry() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_bridge, heard, sink, helper) = connected_with(folder.path(), false, |_, _| false);
+        send(&helper, json!({ "type": "helper", "browser": "Zen" }));
+
+        send(
+            &helper,
+            json!({
+                "id": "i1",
+                "type": "sendImages",
+                "batch": {
+                    "images": [
+                        { "url": "https://cdn.example.com/a.jpg", "name": "a.jpg", "format": "jpg", "width": 1200, "height": 800 },
+                        { "url": "https://cdn.example.com/b.png", "name": "b.png", "format": "png", "width": 900, "height": 900 }
+                    ],
+                    "pageUrl": "https://gallery.example.org/album",
+                    "pageTitle": "Spring Photos",
+                    "storeId": "firefox-default",
+                    "packageName": "Spring Photos",
+                    "headers": [{ "name": "Referer", "value": "https://gallery.example.org/album" }]
+                }
+            }),
+        );
+        let reply = answer(&helper);
+        assert_eq!(reply["replyTo"], "i1");
+        assert_eq!(reply["added"], 2);
+        assert_eq!(reply["alreadyHere"], 0);
+        assert_eq!(reply["packageId"], 7);
+
+        let sent = sink.sent_images.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0.images.len(), 2);
+        assert_eq!(sent[0].0.package_name.as_deref(), Some("Spring Photos"));
+        assert_eq!(sent[0].1.as_deref(), Some("Zen"));
+
+        wait_for(|| !heard.seen.lock().unwrap().is_empty());
+        let seen = heard.seen.lock().unwrap();
+        assert_eq!(seen[0].name, "Spring Photos (2 images)");
         assert_eq!(seen[0].verdict, SeenVerdict::Sent);
     }
 
