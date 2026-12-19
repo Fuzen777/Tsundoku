@@ -143,6 +143,7 @@ pub(super) fn read_with_progress(
         cursor: Some(cursor),
         channel_id: None,
         media: None,
+        cookie_source: None,
         cookie_container: None,
     });
     Ok(Listing {
@@ -159,6 +160,7 @@ pub(super) fn read_with_progress(
         items,
         more,
         also_read: Vec::new(),
+        resolved_cookies: None,
     })
 }
 
@@ -599,6 +601,7 @@ mod tests {
             cursor: Some("https://api.fanbox.cc/p2".to_owned()),
             channel_id: None,
             media: None,
+            cookie_source: None,
             cookie_container: None,
         };
         let cancel = CancelToken::new();

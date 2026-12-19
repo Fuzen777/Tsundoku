@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { KeyRound, Loader2, X } from "lucide-react"
 import { addPostToQueue, addToQueue, confirmWithUser } from "../api"
+import type { CookieSource } from "../bindings/CookieSource"
 import type { VideoPreview } from "../bindings/VideoPreview"
 import {
   describeDownloadError,
@@ -13,7 +14,7 @@ import { formatCalendarDate, formatContents, formatDuration, joinDetails } from 
 import { defaultPick, listsPostFiles, postLeftOutMessage, withPicked } from "../postFiles"
 import { packageMap } from "../packages"
 import {
-  useBrowserContainers,
+  useBrowserCookieSources,
   useDownloadDestination,
   useLeftOutFiles,
   useLeftOutSharedFiles,
@@ -28,7 +29,7 @@ import type { PreviewState } from "../usePreview"
 import { AlreadyDownloaded } from "./AlreadyDownloaded"
 import { Button } from "./Button"
 import { Card } from "./Card"
-import { ContainerSelect } from "./ContainerSelect"
+import { CookieSourceSelect } from "./CookieSourceSelect"
 import { DestinationLine, PickedRuleWarning } from "./DestinationLine"
 import { FailureFixes, InstallTool } from "./FailureFixes"
 import { SelectInput } from "./Field"
@@ -63,8 +64,8 @@ interface PreviewCardProps {
   /** The listing is watched now. */
   onWatched: () => void
   onFullPageChange?: (open: boolean) => void
-  /** Fetch the link again, after a fix such as setting up gallery-dl or changing container. */
-  onRetry: (link: string, password: string | null, cookieContainer: string | null) => void
+  /** Fetch the link again, after a fix such as setting up gallery-dl or changing cookie source. */
+  onRetry: (link: string, password: string | null, cookieSource: CookieSource | null) => void
   /** Read a link that needs a password again with the one typed. */
   onUnlock: (password: string) => void
 }
@@ -86,7 +87,7 @@ export function PreviewCard({
   onRetry,
   onUnlock,
 }: PreviewCardProps) {
-  const { data: containers = [] } = useBrowserContainers()
+  const { data: cookieSources = [] } = useBrowserCookieSources()
   const picking = state.stage === "ready" && state.preview.kind === "listing"
   return (
     // A picker's items scroll in their own column, so the card stays within 60% of the window; with notices above it
@@ -115,16 +116,16 @@ export function PreviewCard({
                 {fixFor(state.error) && (
                   <FailureFixes
                     error={state.error}
-                    onRetry={() => onRetry(state.link, null, state.cookieContainer)}
+                    onRetry={() => onRetry(state.link, null, state.cookieSource)}
                   />
                 )}
               </StatusMessage>
-              {(containers.length > 0 || state.cookieContainer !== null) && (
+              {(cookieSources.length > 0 || state.cookieSource !== null) && (
                 <div className="flex items-center gap-2">
-                  <ContainerSelect
-                    className="w-48"
-                    value={state.cookieContainer}
-                    containers={containers}
+                  <CookieSourceSelect
+                    className="w-56"
+                    value={state.cookieSource}
+                    cookieSources={cookieSources}
                     onChange={(next) => onRetry(state.link, null, next)}
                   />
                 </div>
@@ -144,7 +145,7 @@ export function PreviewCard({
             savedTicks={state.savedTicks ?? null}
             pendingId={pendingId}
             pendingLink={pendingLink}
-            cookieContainer={state.cookieContainer}
+            cookieSource={state.cookieSource}
             startFullPage={startFullPage}
             hidden={hidden}
             onClose={onClose}
@@ -152,7 +153,7 @@ export function PreviewCard({
             onSkipped={onSkipped}
             onWatched={onWatched}
             onFullPageChange={onFullPageChange}
-            onChangeContainer={(next) => {
+            onChangeCookieSource={(next) => {
               if (state.preview.kind === "listing") onRetry(pendingLink || state.preview.listing.url, null, next)
             }}
           />
@@ -160,7 +161,7 @@ export function PreviewCard({
           <VideoDetails
             preview={state.preview}
             password={state.password}
-            cookieContainer={state.cookieContainer}
+            cookieSource={state.cookieSource}
             onClose={onClose}
             onAdded={onAdded}
             onRetry={onRetry}
@@ -199,17 +200,17 @@ interface VideoDetailsProps {
   preview: VideoPreview
   /** The password typed that opened the link, which its download takes too. */
   password: string | null
-  cookieContainer: string | null
+  cookieSource: CookieSource | null
   onClose: () => void
   onAdded: () => void
-  /** Read the link again, once Deno is set up or the container changes. */
-  onRetry: (link: string, password: string | null, cookieContainer: string | null) => void
+  /** Read the link again, once Deno is set up or the cookie source changes. */
+  onRetry: (link: string, password: string | null, cookieSource: CookieSource | null) => void
 }
 
 function VideoDetails({
   preview,
   password,
-  cookieContainer,
+  cookieSource,
   onClose,
   onAdded,
   onRetry,
@@ -241,7 +242,7 @@ function VideoDetails({
           <InstallTool
             tool="deno"
             label={strings.preview.setUpDeno}
-            onDone={() => onRetry(video.url, password, cookieContainer)}
+            onDone={() => onRetry(video.url, password, cookieSource)}
           />
         </StatusMessage>
       )}
@@ -251,16 +252,16 @@ function VideoDetails({
         <PostDownloadControls
           preview={preview}
           password={password}
-          cookieContainer={cookieContainer}
-          onChangeContainer={(next) => onRetry(video.url, password, next)}
+          cookieSource={cookieSource}
+          onChangeCookieSource={(next) => onRetry(video.url, password, next)}
           onAdded={onAdded}
         />
       ) : (
         <DownloadControls
           preview={preview}
           password={password}
-          cookieContainer={cookieContainer}
-          onChangeContainer={(next) => onRetry(video.url, password, next)}
+          cookieSource={cookieSource}
+          onChangeCookieSource={(next) => onRetry(video.url, password, next)}
           onAdded={onAdded}
         />
       )}
@@ -272,8 +273,8 @@ interface DownloadControlsProps {
   preview: VideoPreview
   /** The password typed that opened the link: the download keeps it. */
   password: string | null
-  cookieContainer: string | null
-  onChangeContainer: (next: string | null) => void
+  cookieSource: CookieSource | null
+  onChangeCookieSource: (next: CookieSource | null) => void
   onAdded: () => void
 }
 
@@ -283,13 +284,13 @@ interface DownloadControlsProps {
 function DownloadControls({
   preview,
   password,
-  cookieContainer,
-  onChangeContainer,
+  cookieSource,
+  onChangeCookieSource,
   onAdded,
 }: DownloadControlsProps) {
   const { data: presets } = usePresets()
   const { data: packages } = usePackages()
-  const { data: containers = [] } = useBrowserContainers()
+  const { data: cookieSources = [] } = useBrowserCookieSources()
   // A rule picked for this download, which decides what it sets before the matching rules.
   const [chosenRuleId, setChosenRuleId] = useState<string | null>(null)
   const { data: rulePreset, isPending: pickingPreset } = useRulePreset(preview.video, chosenRuleId)
@@ -332,7 +333,7 @@ function DownloadControls({
         chosenRuleId,
         password,
         chosenFolder ? null : chosenPackageId,
-        cookieContainer,
+        cookieSource,
       )
       onAdded()
     } catch (caught) {
@@ -364,13 +365,13 @@ function DownloadControls({
           disabled={adding}
           className="flex-1"
         />
-        {(containers.length > 0 || cookieContainer !== null) && (
-          <ContainerSelect
-            className="w-36"
-            value={cookieContainer}
-            containers={containers}
+        {(cookieSources.length > 0 || cookieSource !== null) && (
+          <CookieSourceSelect
+            className="w-48"
+            value={cookieSource}
+            cookieSources={cookieSources}
             disabled={adding}
-            onChange={onChangeContainer}
+            onChange={onChangeCookieSource}
           />
         )}
         <PresetRuleLink rule={pickedByRule} />
@@ -413,14 +414,14 @@ function DownloadControls({
 function PostDownloadControls({
   preview,
   password,
-  cookieContainer,
-  onChangeContainer,
+  cookieSource,
+  onChangeCookieSource,
   onAdded,
 }: DownloadControlsProps) {
   const { video, lastDownload } = preview
   const { data: presets } = usePresets()
   const { data: packages } = usePackages()
-  const { data: containers = [] } = useBrowserContainers()
+  const { data: cookieSources = [] } = useBrowserCookieSources()
   const files = video.postFiles ?? []
   const sharedFiles = video.sharedFiles ?? []
   // A post of one file has nothing to pick; a file host's link lists its files only when it holds several.
@@ -455,7 +456,7 @@ function PostDownloadControls({
         chosenRuleId,
         password,
         chosenFolder ? null : chosenPackageId,
-        cookieContainer,
+        cookieSource,
       )
       onAdded()
     } catch (caught) {
@@ -515,13 +516,13 @@ function PostDownloadControls({
             disabled={adding}
             className="flex-1"
           />
-          {(containers.length > 0 || cookieContainer !== null) && (
-            <ContainerSelect
-              className="w-36"
-              value={cookieContainer}
-              containers={containers}
+          {(cookieSources.length > 0 || cookieSource !== null) && (
+            <CookieSourceSelect
+              className="w-48"
+              value={cookieSource}
+              cookieSources={cookieSources}
               disabled={adding}
-              onChange={onChangeContainer}
+              onChange={onChangeCookieSource}
             />
           )}
           <Button

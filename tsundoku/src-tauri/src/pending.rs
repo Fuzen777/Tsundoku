@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, State};
+use tsundoku_core::browsers::CookieSource;
 use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::found_links::{self, FoundLinks};
 use tsundoku_core::listing::ListingKind;
@@ -182,20 +183,20 @@ pub fn unlock_pending_link(
 pub fn add_link_to_pick(
     pending: Pending<'_>,
     link: String,
-    cookie_container: Option<String>,
+    cookie_source: Option<CookieSource>,
 ) -> Result<i64, DownloadError> {
-    pending.add_to_pick_with_container(&link, cookie_container.as_deref())
+    pending.add_to_pick_with_source(&link, cookie_source.as_ref())
 }
 
-/// Picks the browser cookie container for a Pending link, forgetting any stale cached listing if it changed.
+/// Picks the unified browser cookie source for a Pending link, forgetting any stale cached listing if it changed.
 #[tauri::command]
-pub fn set_pending_cookie_container(
+pub fn set_pending_cookie_source(
     pending: Pending<'_>,
     previews: State<'_, Arc<PreviewService>>,
     id: i64,
-    cookie_container: Option<String>,
+    cookie_source: Option<CookieSource>,
 ) -> Result<(), DownloadError> {
-    if pending.set_cookie_container(id, cookie_container)? {
+    if pending.set_cookie_source(id, cookie_source)? {
         previews
             .forget_pending_listing(id)
             .map_err(|error| DownloadError::Storage {

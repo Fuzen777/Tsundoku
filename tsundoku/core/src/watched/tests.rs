@@ -38,6 +38,8 @@ struct FakeReader {
     progress: Mutex<Vec<ListingProgress>>,
     /// Per-URL listing override when testing multiple sources in parallel.
     by_url: Mutex<HashMap<String, Vec<String>>>,
+    /// Optional resolved cookie attribution to stamp onto returned listings.
+    resolved_cookies: Mutex<Option<crate::browsers::CookieAttribution>>,
 }
 
 impl FakeReader {
@@ -79,17 +81,17 @@ impl ListingReader for FakeReader {
     fn read(
         &self,
         url: &str,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
         _cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
     ) -> Result<Listing, PreviewError> {
-        self.read_with_progress(url, cookie_container, _cancel, reached, &|_| {})
+        self.read_with_progress(url, cookie_source, _cancel, reached, &|_| {})
     }
 
     fn read_with_progress(
         &self,
         url: &str,
-        _cookie_container: Option<&str>,
+        _cookie_source: Option<&CookieSource>,
         _cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
         on_progress: &(dyn Fn(ListingProgress) + Sync),
@@ -143,6 +145,7 @@ impl ListingReader for FakeReader {
                 .collect(),
             more: None,
             also_read: lock(&self.also_read).iter().map(read).collect(),
+            resolved_cookies: lock(&self.resolved_cookies).clone(),
         };
         *lock(&self.reached) = Some(reached(&listing));
         Ok(listing)
@@ -305,7 +308,8 @@ impl Test {
                 first,
                 folder: None,
                 preset_id: None,
-                cookie_container: None,
+                cookie_source: None,
+                resolved_cookies: None,
             })
             .unwrap()
     }
@@ -497,7 +501,8 @@ fn adding_downloads_what_was_asked_and_knows_the_rest() {
             first: FirstItems::All,
             folder: None,
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         }),
         Err(WatchedError::AlreadyWatched)
     ));
@@ -545,7 +550,8 @@ fn adding_downloads_the_items_ticked_with_the_sources_choices() {
             },
             folder: Some("Channels\\{uploader}".to_owned()),
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
     let queued: Vec<(String, bool, bool)> = test
@@ -720,7 +726,7 @@ fn downloading_queues_the_picked_and_skips_the_rest() {
             name: "Someone".to_owned(),
             site_name: "youtube.com".to_owned(),
             thumbnail_url: None,
-            cookie_container: None,
+            cookie_source: None,
         }),
         "the Queue shows it under the source"
     );
@@ -806,7 +812,8 @@ fn a_source_says_how_many_of_its_items_were_downloaded_and_when_it_last_posted()
             first: FirstItems::FromNow,
             folder: None,
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
     let source = test.source(id);
@@ -1123,7 +1130,8 @@ impl Test {
                 first: FirstItems::All,
                 folder: None,
                 preset_id: None,
-                cookie_container: None,
+                cookie_source: None,
+                resolved_cookies: None,
             })
             .unwrap()
     }
@@ -1500,7 +1508,8 @@ fn a_custom_name_survives_checks_and_clears_back_to_the_sites_name() {
             first: FirstItems::All,
             folder: None,
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
     let source = test.source(id);
@@ -1694,7 +1703,8 @@ fn adding_source_with_latest_or_all_keeps_locked_posts_out_of_queue() {
             first: FirstItems::Latest { count: 2 },
             folder: None,
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
     assert_eq!(test.queued_ids(), ["open1"]);
@@ -1722,7 +1732,8 @@ fn adding_source_with_latest_or_all_keeps_locked_posts_out_of_queue() {
             first: FirstItems::All,
             folder: None,
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
     assert_eq!(test.queued_ids(), ["open1", "open2"]);
@@ -1744,7 +1755,8 @@ fn adding_source_with_latest_or_all_keeps_locked_posts_out_of_queue() {
             first: FirstItems::FromNow,
             folder: None,
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
     assert!(test.locked_ids(from_now_id).is_empty());
@@ -1848,7 +1860,8 @@ fn persisted_ticks_survive_reopen_and_sync_across_sources_in_same_bucket() {
                 first: FirstItems::FromNow,
                 folder: None,
                 preset_id: None,
-                cookie_container: None,
+                cookie_source: None,
+                resolved_cookies: None,
             })
             .unwrap();
         let second_id = sources
@@ -1866,7 +1879,8 @@ fn persisted_ticks_survive_reopen_and_sync_across_sources_in_same_bucket() {
                 first: FirstItems::FromNow,
                 folder: None,
                 preset_id: None,
-                cookie_container: None,
+                cookie_source: None,
+                resolved_cookies: None,
             })
             .unwrap();
         sources
@@ -2438,7 +2452,8 @@ fn disabling_sources_and_sites_independently_skips_batch_and_scheduled_checks() 
                 approximate_date: None,
             }],
             first: FirstItems::FromNow,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
     let id_c = test
@@ -2457,7 +2472,8 @@ fn disabling_sources_and_sites_independently_skips_batch_and_scheduled_checks() 
                 approximate_date: None,
             }],
             first: FirstItems::FromNow,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
 
@@ -2608,7 +2624,8 @@ fn pinning_source_persists_across_reopen_and_survives_disable_toggle() {
                 first: FirstItems::FromNow,
                 folder: None,
                 preset_id: None,
-                cookie_container: None,
+                cookie_source: None,
+                resolved_cookies: None,
             })
             .unwrap();
         let added = sources
@@ -2710,7 +2727,8 @@ fn allows_watching_same_listing_in_distinct_containers_and_forwards_container_to
             first: FirstItems::All,
             folder: None,
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
     let alt_id = test
@@ -2729,34 +2747,115 @@ fn allows_watching_same_listing_in_distinct_containers_and_forwards_container_to
             first: FirstItems::All,
             folder: None,
             preset_id: None,
-            cookie_container: Some("firefox-container-6".to_owned()),
+            cookie_source: CookieSource::from_container(Some("firefox-container-6")),
+            resolved_cookies: None,
         })
         .unwrap();
     assert_ne!(default_id, alt_id);
     assert_eq!(
-        test.source(alt_id).cookie_container.as_deref(),
-        Some("firefox-container-6")
+        test.source(alt_id).cookie_source,
+        CookieSource::from_container(Some("firefox-container-6"))
     );
     let queued = test.queue.items();
     assert_eq!(
         queued
             .iter()
             .find(|item| item.video.video_id == "alt1")
-            .and_then(|item| item.cookie_container.as_deref()),
-        Some("firefox-container-6")
+            .and_then(|item| item.cookie_source.as_ref()),
+        CookieSource::from_container(Some("firefox-container-6")).as_ref()
     );
-    // Changing container via edit_source to an existing (url, container) conflicts cleanly.
+    // Changing cookie source via edit_source to an existing (url, cookie_source) conflicts cleanly.
     assert_eq!(
         test.sources
             .edit_source(
                 alt_id,
                 WatchedEditParams {
-                    cookie_container: None,
+                    cookie_source: None,
                     ..WatchedEditParams::default()
                 }
             )
             .unwrap_err(),
         WatchedError::AlreadyWatched
+    );
+
+    // Same URL can also be watched simultaneously across Zen Profile A container, Zen Profile B container, and Chrome.
+    let zen_b = CookieSource::from_parts(
+        Some(crate::settings::CookiesBrowser::Zen),
+        Some("work"),
+        Some("firefox-container-2"),
+    )
+    .unwrap();
+    let chrome_p1 = CookieSource::from_parts(
+        Some(crate::settings::CookiesBrowser::Chrome),
+        Some("Profile 1"),
+        None,
+    )
+    .unwrap();
+    let zen_b_id = test
+        .sources
+        .add(NewWatchedSource {
+            url: likes.to_owned(),
+            kind: ListingKind::Account,
+            name: "X Likes".to_owned(),
+            custom_name: Some("Zen Work".to_owned()),
+            site_name: "x.com".to_owned(),
+            thumbnail_url: None,
+            items: Vec::new(),
+            first: FirstItems::FromNow,
+            folder: None,
+            preset_id: None,
+            cookie_source: Some(zen_b.clone()),
+            resolved_cookies: None,
+        })
+        .unwrap();
+    let chrome_id = test
+        .sources
+        .add(NewWatchedSource {
+            url: likes.to_owned(),
+            kind: ListingKind::Account,
+            name: "X Likes".to_owned(),
+            custom_name: Some("Chrome".to_owned()),
+            site_name: "x.com".to_owned(),
+            thumbnail_url: None,
+            items: Vec::new(),
+            first: FirstItems::FromNow,
+            folder: None,
+            preset_id: None,
+            cookie_source: Some(chrome_p1.clone()),
+            resolved_cookies: None,
+        })
+        .unwrap();
+    assert_eq!(test.source(zen_b_id).cookie_source, Some(zen_b.clone()));
+    assert_eq!(test.source(chrome_id).cookie_source, Some(chrome_p1));
+    assert_eq!(
+        test.sources.set_cookie_source(chrome_id, None).unwrap_err(),
+        WatchedError::AlreadyWatched
+    );
+    let updated_chrome = CookieSource::from_parts(
+        Some(crate::settings::CookiesBrowser::Chrome),
+        Some("Profile 2"),
+        None,
+    )
+    .unwrap();
+    test.sources
+        .set_cookie_source(chrome_id, Some(updated_chrome.clone()))
+        .unwrap();
+    assert_eq!(test.source(chrome_id).cookie_source, Some(updated_chrome));
+    assert_eq!(test.source(chrome_id).resolved_cookies, None);
+
+    // A check persists Listing::resolved_cookies onto the watched source.
+    let expected_attribution = crate::browsers::CookieAttribution {
+        source: zen_b,
+        profile_name: "Work".to_owned(),
+        container_name: Some("R-18".to_owned()),
+        container_color: Some("pink".to_owned()),
+    };
+    *lock(&test.reader.resolved_cookies) = Some(expected_attribution.clone());
+    test.reader.lists_for(likes, &["fresh1"]);
+    test.check(zen_b_id);
+    assert_eq!(
+        test.source(zen_b_id).resolved_cookies,
+        Some(expected_attribution)
     );
 }
 
@@ -2826,7 +2925,8 @@ fn previews_watched_folder_for_saved_source_cycling_unlocked_first_and_seen_item
             first: FirstItems::FromNow,
             folder: None,
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
     test.sources
@@ -3082,7 +3182,8 @@ fn add_with_queued_reports_exact_queued_keys_across_first_items() {
             first: FirstItems::FromNow,
             folder: None,
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
     assert!(from_now.queued.is_empty());
@@ -3118,7 +3219,8 @@ fn add_with_queued_reports_exact_queued_keys_across_first_items() {
             first: FirstItems::Latest { count: 3 },
             folder: None,
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
     assert_eq!(latest.queued, vec![key("latest-1")]);
@@ -3139,7 +3241,8 @@ fn add_with_queued_reports_exact_queued_keys_across_first_items() {
             },
             folder: None,
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
     assert_eq!(picked.queued, vec![key("picked-1")]);
@@ -3175,7 +3278,8 @@ fn add_with_queued_reports_exact_queued_keys_across_first_items() {
             first: FirstItems::All,
             folder: None,
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
     assert_eq!(all.queued, vec![key("all-1"), key("all-2")]);
@@ -3226,7 +3330,8 @@ fn picker_downloads_inherit_watched_save_in_and_preset_with_container_isolation(
             first: FirstItems::FromNow,
             folder: Some("Watched\\{uploader}\\{preset}".to_owned()),
             preset_id: Some(audio_preset.id.clone()),
-            cookie_container: Some("firefox-container-2".to_owned()),
+            cookie_source: CookieSource::from_container(Some("firefox-container-2")),
+            resolved_cookies: None,
         })
         .unwrap();
     test.sources
@@ -3241,7 +3346,8 @@ fn picker_downloads_inherit_watched_save_in_and_preset_with_container_isolation(
             first: FirstItems::FromNow,
             folder: None,
             preset_id: None,
-            cookie_container: None,
+            cookie_source: None,
+            resolved_cookies: None,
         })
         .unwrap();
 
@@ -3251,7 +3357,7 @@ fn picker_downloads_inherit_watched_save_in_and_preset_with_container_isolation(
         name: "Someone".to_owned(),
         site_name: "youtube.com".to_owned(),
         thumbnail_url: None,
-        cookie_container: container.map(str::to_owned),
+        cookie_source: CookieSource::from_container(container),
     };
 
     // 1. Container 2 download with no explicit preset/folder inherits watched Save In and Videos Start As.

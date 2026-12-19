@@ -35,7 +35,7 @@ function pendingLink(id: number, state: PendingState, fields: Partial<PendingLin
     creatorPicture: null,
     savedListing: null,
     packageId: null,
-    cookieContainer: null,
+    cookieSource: null,
     removedBefore: false,
     ...fields,
   }

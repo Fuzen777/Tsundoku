@@ -26,7 +26,8 @@ impl PendingStore {
         let mut statement = connection
             .prepare(
                 "SELECT id, link, state, video, missing_js_runtime, error, preset, start_when_read, added_at, caught,
-                    folder, rule, password, creator, custom_name, direct, package_id, cookie_container
+                    folder, rule, password, creator, custom_name, direct, package_id, cookie_browser, cookie_profile,
+                    cookie_container
                 FROM pending_links ORDER BY id",
             )
             .map_err(storage_error)?;
@@ -51,6 +52,8 @@ impl PendingStore {
                     row.get::<_, Option<String>>(15)?,
                     row.get::<_, Option<i64>>(16)?,
                     row.get::<_, Option<String>>(17)?,
+                    row.get::<_, Option<String>>(18)?,
+                    row.get::<_, Option<String>>(19)?,
                 ))
             })
             .map_err(storage_error)?;
@@ -75,6 +78,8 @@ impl PendingStore {
                 custom_name,
                 direct,
                 package_id,
+                cookie_browser,
+                cookie_profile,
                 cookie_container,
             ) = row.map_err(storage_error)?;
             let fetched = video
@@ -109,7 +114,11 @@ impl PendingStore {
                 custom_name,
                 direct: direct.and_then(|json| serde_json::from_str(&json).ok()),
                 package_id,
-                cookie_container,
+                cookie_source: crate::browsers::CookieSource::from_sql_parts(
+                    cookie_browser,
+                    cookie_profile,
+                    cookie_container,
+                ),
                 clear_removed_on_read: false,
             });
         }
@@ -152,12 +161,15 @@ impl PendingStore {
 
     /// Saves everything about a link except when it was added.
     pub fn update(&self, entry: &Entry) -> Result<(), DownloadError> {
+        let (cookie_browser, cookie_profile, cookie_container) =
+            crate::browsers::CookieSource::to_sql_parts(entry.cookie_source.as_ref());
         let connection = self.database.lock();
         connection
             .execute(
                 "UPDATE pending_links SET link = ?2, state = ?3, video = ?4, missing_js_runtime = ?5, error = ?6,
                     preset = ?7, start_when_read = ?8, folder = ?9, rule = ?10, password = ?11, creator = ?12,
-                    custom_name = ?13, direct = ?14, package_id = ?15, cookie_container = ?16
+                    custom_name = ?13, direct = ?14, package_id = ?15, cookie_browser = ?16, cookie_profile = ?17,
+                    cookie_container = ?18
                 WHERE id = ?1",
                 params![
                     entry.id,
@@ -175,7 +187,9 @@ impl PendingStore {
                     entry.custom_name,
                     entry.direct.as_ref().map(to_json),
                     entry.package_id,
-                    entry.cookie_container,
+                    cookie_browser,
+                    cookie_profile,
+                    cookie_container,
                 ],
             )
             .map_err(storage_error)?;
@@ -431,12 +445,16 @@ fn normalize_removed_url(url: &str) -> String {
 }
 
 fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadError> {
+    let (cookie_browser, cookie_profile, cookie_container) =
+        crate::browsers::CookieSource::to_sql_parts(entry.cookie_source.as_ref());
     connection
         .query_row(
             "INSERT INTO pending_links
                 (id, link, state, video, missing_js_runtime, error, preset, start_when_read, added_at, caught, folder,
-                rule, password, creator, custom_name, direct, package_id, cookie_container)
-            VALUES (?10, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) RETURNING id",
+                rule, password, creator, custom_name, direct, package_id, cookie_browser, cookie_profile,
+                cookie_container)
+            VALUES (?10, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+            RETURNING id",
             params![
                 entry.link,
                 state_name(entry.state),
@@ -455,7 +473,9 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
                 entry.custom_name,
                 entry.direct.as_ref().map(to_json),
                 entry.package_id,
-                entry.cookie_container,
+                cookie_browser,
+                cookie_profile,
+                cookie_container,
             ],
             |row| row.get(0),
         )

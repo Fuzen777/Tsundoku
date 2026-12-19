@@ -57,6 +57,27 @@ describe("describeActions", () => {
     expect(describeActions({ ...newRule(), takeBrowser: undefined }, [audioMp3])).toEqual([])
   })
 
+  it("describes cookie source overrides with discovered labels or fallbacks", () => {
+    expect(
+      describeActions(
+        {
+          ...newRule(),
+          cookiesFrom: { browser: "zen", profile: "abc.Default (release)", container: "firefox-container-7" },
+        },
+        [audioMp3],
+        [
+          {
+            source: { browser: "zen", profile: "abc.Default (release)", container: "firefox-container-7" },
+            profileName: "Default (release)",
+            containerName: "R-18",
+            containerColor: "pink",
+            isDefaultProfile: true,
+          },
+        ],
+      ),
+    ).toEqual(["Cookies from Zen · Default (release) · R-18"])
+  })
+
   it("says nothing for a rule that only picks a folder", () => {
     expect(describeActions({ ...newRule(), folder: "D:\\Music" }, [audioMp3])).toEqual([])
   })

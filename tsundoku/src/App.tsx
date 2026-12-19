@@ -19,6 +19,7 @@ import {
   takeOpenedTorrents,
 } from "./api"
 import type { AddedTorrents } from "./bindings/AddedTorrents"
+import type { CookieSource } from "./bindings/CookieSource"
 import type { FoundLinks } from "./bindings/FoundLinks"
 import type { ListingKind } from "./bindings/ListingKind"
 import type { PreviewSource } from "./bindings/PreviewSource"
@@ -192,16 +193,16 @@ export function App() {
   // with its ticks (`keptPickers` in memory and `pending_listings` in SQLite), so opening it again shows it at once,
   // without reading it again.
   const pickFromPending = useCallback(
-    (id: number, shown: string, cookieContainer: string | null = null) => {
+    (id: number, shown: string, cookieSource: CookieSource | null = null) => {
       shownCount.current += 1
       pickingFor.current = id
       setPickingId(id)
       setLink(shown)
-      void openPending(id, cookieContainer).then((opened) => {
+      void openPending(id, cookieSource).then((opened) => {
         if (opened || pickingFor.current !== id) return
         const kept = keptPicker(id)
-        if (kept?.listing) showListing(kept.listing, [...kept.skipped], cookieContainer)
-        else void showPreview(shown, null, id, cookieContainer)
+        if (kept?.listing) showListing(kept.listing, [...kept.skipped], cookieSource)
+        else void showPreview(shown, null, id, cookieSource)
       })
     },
     [openPending, showPreview, showListing],
@@ -224,13 +225,13 @@ export function App() {
       kind: ListingKind | null,
       shown: boolean,
       current = true,
-      cookieContainer: string | null = null,
+      cookieSource: CookieSource | null = null,
     ) => {
       try {
-        const id = await addLinkToPick(added, cookieContainer)
+        const id = await addLinkToPick(added, cookieSource)
         if (current && viewNow.current === "pending") {
           if (!shown) {
-            pickFromPending(id, added, cookieContainer)
+            pickFromPending(id, added, cookieSource)
             return
           }
           pickingFor.current = id
@@ -248,7 +249,7 @@ export function App() {
             label: strings.addBar.openInPending,
             run: () => {
               setView("pending")
-              pickFromPending(id, added, cookieContainer)
+              pickFromPending(id, added, cookieSource)
             },
           },
         })
@@ -282,7 +283,7 @@ export function App() {
   useEffect(() => {
     if (shownState.stage !== "ready" || shownState.preview.kind !== "listing" || pickingFor.current !== null) return
     const { listing } = shownState.preview
-    void addToPick(listing.url, listing.kind, true, true, shownState.cookieContainer)
+    void addToPick(listing.url, listing.kind, true, true, shownState.cookieSource)
   }, [shownState, addToPick])
   // A picker shows above Pending only; elsewhere it stays as it is, out of sight.
   const picking = pickingId !== null || (shownState.stage === "ready" && shownState.preview.kind === "listing")
@@ -651,8 +652,8 @@ export function App() {
                   startFullPage={addingOptions?.pickInFullPage ?? true}
                   hidden={previewHidden}
                   onClose={closeCard}
-                  onRetry={(retryLink, password, cookieContainer) =>
-                    void preview.show(retryLink, password, pickingFor.current, cookieContainer)
+                  onRetry={(retryLink, password, cookieSource) =>
+                    void preview.show(retryLink, password, pickingFor.current, cookieSource)
                   }
                   onUnlock={(password) => void preview.unlock(password)}
                   onAdded={() => {

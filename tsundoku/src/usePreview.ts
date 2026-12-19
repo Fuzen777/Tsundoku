@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { cancelPreview, fetchPreview, listingKind, openPendingListing } from "./api"
+import type { CookieSource } from "./bindings/CookieSource"
 import type { ItemKey } from "./bindings/ItemKey"
 import type { LinkPreview } from "./bindings/LinkPreview"
 import type { Listing } from "./bindings/Listing"
@@ -16,7 +17,7 @@ export type PreviewState =
       link: string
       listing: ListingKind | null
       progress: ListingProgress | null
-      cookieContainer: string | null
+      cookieSource: CookieSource | null
     }
   /** `password` is the one typed that opened the link, which its download takes too. */
   | {
@@ -24,7 +25,7 @@ export type PreviewState =
       preview: LinkPreview
       password: string | null
       savedTicks?: SavedTicks | null
-      cookieContainer: string | null
+      cookieSource: CookieSource | null
     }
   /** For a link that needs a password: `unlocking` while a typed one is tried, and `tries` counts the wrong ones. */
   | {
@@ -33,7 +34,7 @@ export type PreviewState =
       error: unknown
       unlocking: boolean
       tries: number
-      cookieContainer: string | null
+      cookieSource: CookieSource | null
     }
 
 /**
@@ -49,11 +50,11 @@ export function usePreview() {
       link: string,
       password: string | null = null,
       pendingId: number | null = null,
-      cookieContainer: string | null = null,
+      cookieSource: CookieSource | null = null,
     ) => {
       latestRequest.current += 1
       const request = latestRequest.current
-      setState({ stage: "loading", link, listing: null, progress: null, cookieContainer })
+      setState({ stage: "loading", link, listing: null, progress: null, cookieSource })
       listingKind(link)
         .then((listing) => {
           if (listing && request === latestRequest.current) {
@@ -73,17 +74,17 @@ export function usePreview() {
               setState((current) => (current.stage === "loading" ? { ...current, progress } : current))
             }
           },
-          cookieContainer,
+          cookieSource,
         )
         if (request === latestRequest.current) {
-          setState({ stage: "ready", preview, password, savedTicks: null, cookieContainer })
+          setState({ stage: "ready", preview, password, savedTicks: null, cookieSource })
         }
       } catch (error) {
         if (request !== latestRequest.current) return
         setState(
           isCancelled(error)
             ? { stage: "idle" }
-            : { stage: "failed", link, error, unlocking: false, tries: 0, cookieContainer },
+            : { stage: "failed", link, error, unlocking: false, tries: 0, cookieSource },
         )
       }
     },
@@ -92,7 +93,7 @@ export function usePreview() {
 
   /** Opens a Pending link's saved listing from disk without flashing the loading state. Returns `true` if opened
    * or superseded by a newer request, `false` when nothing is saved yet so the caller can fall back to fetching. */
-  const openPending = useCallback(async (id: number, cookieContainer: string | null = null): Promise<boolean> => {
+  const openPending = useCallback(async (id: number, cookieSource: CookieSource | null = null): Promise<boolean> => {
     latestRequest.current += 1
     const request = latestRequest.current
     void cancelPreview()
@@ -105,7 +106,7 @@ export function usePreview() {
           preview: { kind: "listing", listing: saved.listing, skipped: saved.skipped },
           password: null,
           savedTicks: saved.ticks,
-          cookieContainer: saved.listing.more?.cookieContainer ?? cookieContainer,
+          cookieSource: saved.listing.more?.cookieSource ?? cookieSource,
         })
         return true
       }
@@ -120,21 +121,21 @@ export function usePreview() {
   const unlock = useCallback(
     async (password: string) => {
       if (state.stage !== "failed" || !needsPassword(state.error)) return
-      const { link, tries, cookieContainer } = state
+      const { link, tries, cookieSource } = state
       latestRequest.current += 1
       const request = latestRequest.current
       setState({ ...state, unlocking: true })
       try {
-        const preview = await fetchPreview(link, password, null, () => {}, cookieContainer)
+        const preview = await fetchPreview(link, password, null, () => {}, cookieSource)
         if (request === latestRequest.current) {
-          setState({ stage: "ready", preview, password, cookieContainer })
+          setState({ stage: "ready", preview, password, cookieSource })
         }
       } catch (error) {
         if (request !== latestRequest.current) return
         setState(
           isCancelled(error)
             ? { stage: "idle" }
-            : { stage: "failed", link, error, unlocking: false, tries: tries + 1, cookieContainer },
+            : { stage: "failed", link, error, unlocking: false, tries: tries + 1, cookieSource },
         )
       }
     },
@@ -143,14 +144,14 @@ export function usePreview() {
 
   /** Shows a listing as it was kept (`keptPickers`), loaded items and all, without reading it again; a fetch in
    * progress stops. */
-  const showListing = useCallback((listing: Listing, skipped: ItemKey[], cookieContainer: string | null = null) => {
+  const showListing = useCallback((listing: Listing, skipped: ItemKey[], cookieSource: CookieSource | null = null) => {
     latestRequest.current += 1
     void cancelPreview()
     setState({
       stage: "ready",
       preview: { kind: "listing", listing, skipped },
       password: null,
-      cookieContainer: listing.more?.cookieContainer ?? cookieContainer,
+      cookieSource: listing.more?.cookieSource ?? cookieSource,
     })
   }, [])
 

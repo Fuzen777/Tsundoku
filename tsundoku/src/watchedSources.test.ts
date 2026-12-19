@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { WatchedItem } from "./bindings/WatchedItem"
 import type { WatchedSource } from "./bindings/WatchedSource"
-import { normalizeContainerId } from "./containers"
+import { normalizeContainerId } from "./cookieSources"
 import { stepTwoStepConfirm, menuConfirmTarget } from "./twoStepConfirm"
 import {
   allLockedItems,
@@ -78,7 +78,8 @@ function source(id: number, facts: Partial<WatchedSource> = {}): WatchedSource {
     skippedItems: [],
     disabled: false,
     pinned: false,
-    cookieContainer: null,
+    cookieSource: null,
+    resolvedCookies: null,
     ...facts,
   }
 }
@@ -472,7 +473,7 @@ describe("Save In preview sample helpers", () => {
   })
 })
 
-describe("watched source URL + container matching", () => {
+describe("watched source URL + cookie source matching", () => {
   it("normalizes container IDs equivalently to the core", () => {
     expect(normalizeContainerId(null)).toBeNull()
     expect(normalizeContainerId(undefined)).toBeNull()
@@ -483,16 +484,30 @@ describe("watched source URL + container matching", () => {
     expect(normalizeContainerId("invalid")).toBeNull()
   })
 
-  it("matches by exact URL and normalized cookie container, keeping distinct containers isolated", () => {
+  it("matches by exact URL and normalized cookie source across browsers, profiles, and containers", () => {
     const sharedUrl = "https://x.com/i/history/likes"
-    const defaultSource = source(1, { url: sharedUrl, cookieContainer: null })
-    const workSource = source(2, { url: sharedUrl, cookieContainer: "firefox-container-2" })
-    const sources = [defaultSource, workSource]
+    const defaultSource = source(1, { url: sharedUrl, cookieSource: null })
+    const zenR18 = source(2, {
+      url: sharedUrl,
+      cookieSource: { browser: "zen", profile: "abc.Default (release)", container: "firefox-container-7" },
+    })
+    const chromeWork = source(3, {
+      url: sharedUrl,
+      cookieSource: { browser: "chrome", profile: "Profile 1" },
+    })
+    const sources = [defaultSource, zenR18, chromeWork]
 
     expect(findWatchedSource(sources, sharedUrl, null)?.id).toBe(1)
-    expect(findWatchedSource(sources, sharedUrl, "firefox-container-02")?.id).toBe(2)
-    expect(findWatchedSource(sources, sharedUrl, "firefox-container-9")).toBeNull()
-    expect(findWatchedSource(sources, sharedUrl, "firefox-default")).toBeNull()
+    expect(
+      findWatchedSource(sources, sharedUrl, {
+        browser: "zen",
+        profile: "abc.Default (release)",
+        container: "firefox-container-07",
+      })?.id,
+    ).toBe(2)
+    expect(findWatchedSource(sources, sharedUrl, { browser: "chrome", profile: "Profile 1" })?.id).toBe(3)
+    expect(findWatchedSource(sources, sharedUrl, { container: "firefox-container-9" })).toBeNull()
+    expect(findWatchedSource(sources, sharedUrl, { browser: "zen", container: "firefox-default" })).toBeNull()
   })
 })
 

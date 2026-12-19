@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.200 · 2026-12-19
+
+### Improved
+
+- **Unified Multi-Browser, Profile, and Container Cookie Selection (TSUN-088)**: replaced container-only overrides with a unified `CookieSource` (`{ browser, profile, container }`) selector grouped by browser across the **Preview Card**, **Listing Picker**, **Pending**, **Feeds**, **Rules** (**Cookies From** on the Advanced tab), and **Settings → Accounts → Cookies** (**Per-Site Cookie Sources**, migrated automatically from legacy `siteContainers`); fixed Zen/Firefox custom container discovery (such as `R-18`) across all installed profiles with a `moz_cookies` `userContextId` fallback without dropping containers on global `store_id` collisions; added SQLite migration 54 (`cookie_browser`, `cookie_profile`, and `resolved_cookies` plus multi-source Feed uniqueness across `(url, browser, profile, container)`) so the same URL can be followed simultaneously from different browsers, profiles, or containers; enforced strict 4-tier cookie precedence (**Explicit > Folder Rule > Per-Site Default > Automatic**); and added clickable 1-click cookie attribution switcher pills (`Browser · Profile · Container` with container dot and `Auto` badge) directly on **Feeds** cards (outside the accordion toggle), **Listing Picker** headers (with immediate reload), and **Pending** rows/context menus.
+
 ## 0.2.199 · 2026-12-19
 
 ### Improved

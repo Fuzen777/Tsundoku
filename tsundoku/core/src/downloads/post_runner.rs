@@ -385,7 +385,8 @@ mod tests {
             stream_referer: None,
             stream_title: None,
             browser_cookies: None,
-            cookie_container: None,
+            cookie_source: None,
+            rule_cookies: None,
         };
         let post = PostJob {
             gallery_dl: Some(PathBuf::from("gallery-dl.exe")),

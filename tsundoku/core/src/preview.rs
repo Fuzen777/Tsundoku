@@ -12,7 +12,7 @@ use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE, LOCATION};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::browsers::{self, CookieAuth};
+use crate::browsers::{self, CookieAttribution, CookieAuth, CookieLookup, CookieSource};
 use crate::cancel::CancelToken;
 use crate::database::Database;
 use crate::debug_log::{self, Area};
@@ -31,7 +31,8 @@ use crate::passwords::{self, Password};
 use crate::patreon;
 use crate::pending::LinkReader;
 use crate::pixiv_account;
-use crate::settings::{CookiesBrowser, SettingsStore};
+use crate::rules;
+use crate::settings::{CookiesBrowser, Settings, SettingsStore};
 use crate::short_links::{self, ShortLink};
 use crate::sites;
 use crate::sync::lock;
@@ -105,7 +106,8 @@ pub struct PreviewParams {
     pub password: Option<String>,
     #[ts(type = "number | null")]
     pub pending_id: Option<i64>,
-    pub cookie_container: Option<String>,
+    #[serde(default)]
+    pub cookie_source: Option<CookieSource>,
 }
 
 /// Fetches previews one at a time: starting one cancels the one before, so only the latest link is ever shown. A
@@ -176,18 +178,20 @@ impl PreviewService {
         password: Option<Password>,
         pending_id: Option<i64>,
     ) -> Result<LinkPreview, PreviewError> {
-        self.fetch_with_progress(deps, text, password, pending_id, None, &|_| {})
+        self.fetch_with_progress(deps, text, password, pending_id, None, None, &|_| {})
     }
 
     /// As `fetch`, streaming granular listing progress via `on_progress` and optionally overriding the browser
-    /// container (`cookie_container`).
+    /// cookie source (`cookie_source`) or manually picked rule (`rule_id`).
+    #[expect(clippy::too_many_arguments)]
     pub fn fetch_with_progress(
         &self,
         deps: PreviewDeps<'_>,
         text: &str,
         password: Option<Password>,
         pending_id: Option<i64>,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
+        rule_id: Option<&str>,
         on_progress: &(dyn Fn(ListingProgress) + Sync),
     ) -> Result<LinkPreview, PreviewError> {
         let PreviewDeps {
@@ -198,7 +202,7 @@ impl PreviewService {
         let link = metadata::normalize_link(text).ok_or(PreviewError::InvalidLink)?;
         let typed = password.is_some();
         let own = password.or_else(|| history.password_for_link(&link).ok().flatten());
-        let cookie_container = browsers::normalize_container_id(cookie_container);
+        let explicit_source = cookie_source.cloned().and_then(CookieSource::normalized);
         let cancel = self.begin_fetch();
         debug_log::write(
             Area::Preview,
@@ -214,7 +218,8 @@ impl PreviewService {
         let fetched = match queue.site_wait(&link) {
             Some(_) => Err(PreviewError::too_many_requests(String::new())),
             None => {
-                let options = queue.options();
+                let settings = queue.settings_snapshot();
+                let rule_source = rule_cookie_source(&settings, &link, rule_id);
                 passwords::read_trying(
                     own,
                     typed,
@@ -224,9 +229,10 @@ impl PreviewService {
                         read_for_preview(
                             tools,
                             CookieContext {
-                                choice: options.cookies_browser,
-                                site_containers: &options.site_containers,
-                                container: cookie_container.as_deref(),
+                                choice: settings.downloads.cookies_browser,
+                                site_sources: &settings.downloads.site_cookie_sources,
+                                rule_source: rule_source.as_ref(),
+                                explicit_source: explicit_source.as_ref(),
                             },
                             &link,
                             password,
@@ -361,7 +367,7 @@ impl PreviewService {
         pending_id: i64,
         text: &str,
     ) -> Result<SavedPendingListing, PreviewError> {
-        self.refresh_pending_listing_with_progress(deps, pending_id, text, None, &|_| {})
+        self.refresh_pending_listing_with_progress(deps, pending_id, text, None, None, &|_| {})
     }
 
     /// As `refresh_pending_listing`, streaming granular listing progress via `on_progress`.
@@ -370,7 +376,8 @@ impl PreviewService {
         deps: PreviewDeps<'_>,
         pending_id: i64,
         text: &str,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
+        rule_id: Option<&str>,
         on_progress: &(dyn Fn(ListingProgress) + Sync),
     ) -> Result<SavedPendingListing, PreviewError> {
         let PreviewDeps {
@@ -379,19 +386,21 @@ impl PreviewService {
             queue,
         } = deps;
         let link = metadata::normalize_link(text).ok_or(PreviewError::InvalidLink)?;
-        let cookie_container = browsers::normalize_container_id(cookie_container);
+        let explicit_source = cookie_source.cloned().and_then(CookieSource::normalized);
         let cancel = self.begin_fetch();
         debug_log::write(Area::Preview, format_args!("{link} refreshing listing"));
         let found = match queue.site_wait(&link) {
             Some(_) => Err(PreviewError::too_many_requests(String::new())),
             None => {
-                let options = queue.options();
+                let settings = queue.settings_snapshot();
+                let rule_source = rule_cookie_source(&settings, &link, rule_id);
                 read_for_preview(
                     tools,
                     CookieContext {
-                        choice: options.cookies_browser,
-                        site_containers: &options.site_containers,
-                        container: cookie_container.as_deref(),
+                        choice: settings.downloads.cookies_browser,
+                        site_sources: &settings.downloads.site_cookie_sources,
+                        rule_source: rule_source.as_ref(),
+                        explicit_source: explicit_source.as_ref(),
                     },
                     &link,
                     None,
@@ -487,11 +496,14 @@ impl PreviewService {
             previous.cancel();
         }
         let site = listing::shown_site(link);
-        let options = queue.options();
+        let settings = queue.settings_snapshot();
+        let explicit_source = more.effective_cookie_source();
+        let rule_source = rule_cookie_source(&settings, link, None);
         let cookies = CookieContext {
-            choice: options.cookies_browser,
-            site_containers: &options.site_containers,
-            container: more.cookie_container.as_deref(),
+            choice: settings.downloads.cookies_browser,
+            site_sources: &settings.downloads.site_cookie_sources,
+            rule_source: rule_source.as_ref(),
+            explicit_source: explicit_source.as_ref(),
         };
         let answer = match queue.site_wait(link) {
             Some(_) => Err(PreviewError::too_many_requests(String::new())),
@@ -575,13 +587,16 @@ impl PreviewService {
         let answer = match queue.site_wait(link) {
             Some(_) => Err(PreviewError::too_many_requests(String::new())),
             None => {
-                let options = queue.options();
+                let settings = queue.settings_snapshot();
+                let explicit_source = more.effective_cookie_source();
+                let rule_source = rule_cookie_source(&settings, link, None);
                 let set = LinkTools::new(
                     tools,
                     CookieContext {
-                        choice: options.cookies_browser,
-                        site_containers: &options.site_containers,
-                        container: more.cookie_container.as_deref(),
+                        choice: settings.downloads.cookies_browser,
+                        site_sources: &settings.downloads.site_cookie_sources,
+                        rule_source: rule_source.as_ref(),
+                        explicit_source: explicit_source.as_ref(),
                     },
                     link,
                 );
@@ -689,17 +704,20 @@ impl LinkReader for ToolReader {
         link: &str,
         any_page: bool,
         password: Option<&Password>,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
+        rule_id: Option<&str>,
         cancel: &CancelToken,
     ) -> Result<Fetched, PreviewError> {
         let settings = self.settings.get();
-        let container = browsers::normalize_container_id(cookie_container);
+        let explicit_source = cookie_source.cloned().and_then(CookieSource::normalized);
+        let rule_source = rule_cookie_source(&settings, link, rule_id);
         read_with_tools(
             &self.tools,
             CookieContext {
                 choice: settings.downloads.cookies_browser,
-                site_containers: &settings.downloads.site_containers,
-                container: container.as_deref(),
+                site_sources: &settings.downloads.site_cookie_sources,
+                rule_source: rule_source.as_ref(),
+                explicit_source: explicit_source.as_ref(),
             },
             link,
             any_page,
@@ -711,17 +729,20 @@ impl LinkReader for ToolReader {
     fn read_listing(
         &self,
         link: &str,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
+        rule_id: Option<&str>,
         cancel: &CancelToken,
     ) -> Result<Listing, PreviewError> {
         let settings = self.settings.get();
-        let container = browsers::normalize_container_id(cookie_container);
+        let explicit_source = cookie_source.cloned().and_then(CookieSource::normalized);
+        let rule_source = rule_cookie_source(&settings, link, rule_id);
         match read_for_preview(
             &self.tools,
             CookieContext {
                 choice: settings.downloads.cookies_browser,
-                site_containers: &settings.downloads.site_containers,
-                container: container.as_deref(),
+                site_sources: &settings.downloads.site_cookie_sources,
+                rule_source: rule_source.as_ref(),
+                explicit_source: explicit_source.as_ref(),
             },
             link,
             None,
@@ -741,29 +762,31 @@ impl crate::watched::ListingReader for ToolReader {
     fn read(
         &self,
         url: &str,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
         cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
     ) -> Result<Listing, PreviewError> {
-        self.read_with_progress(url, cookie_container, cancel, reached, &|_| {})
+        self.read_with_progress(url, cookie_source, cancel, reached, &|_| {})
     }
 
     fn read_with_progress(
         &self,
         url: &str,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
         cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
         on_progress: &(dyn Fn(ListingProgress) + Sync),
     ) -> Result<Listing, PreviewError> {
         let settings = self.settings.get();
-        let container = browsers::normalize_container_id(cookie_container);
+        let explicit_source = cookie_source.cloned().and_then(CookieSource::normalized);
+        let rule_source = rule_cookie_source(&settings, url, None);
         match read_for_preview(
             &self.tools,
             CookieContext {
                 choice: settings.downloads.cookies_browser,
-                site_containers: &settings.downloads.site_containers,
-                container: container.as_deref(),
+                site_sources: &settings.downloads.site_cookie_sources,
+                rule_source: rule_source.as_ref(),
+                explicit_source: explicit_source.as_ref(),
             },
             url,
             None,
@@ -827,12 +850,33 @@ fn preview_of(
     }
 }
 
-/// Cookie settings and per-item override resolved together when running yt-dlp / gallery-dl for a link.
+/// Cookie settings and per-item/rule overrides resolved together when running yt-dlp / gallery-dl for a link.
 #[derive(Clone, Copy)]
 struct CookieContext<'a> {
     choice: Option<CookiesBrowser>,
-    site_containers: &'a HashMap<String, String>,
-    container: Option<&'a str>,
+    site_sources: &'a HashMap<String, CookieSource>,
+    rule_source: Option<&'a CookieSource>,
+    explicit_source: Option<&'a CookieSource>,
+}
+
+impl<'a> CookieContext<'a> {
+    fn as_lookup(&self) -> CookieLookup<'a> {
+        CookieLookup {
+            global_choice: self.choice,
+            site_sources: self.site_sources,
+            rule_source: self.rule_source,
+            explicit_source: self.explicit_source,
+        }
+    }
+}
+
+fn rule_cookie_source(
+    settings: &Settings,
+    link: &str,
+    rule_id: Option<&str>,
+) -> Option<CookieSource> {
+    rules::cookies_from_link(&settings.rules.list, &settings.file_types.0, link, rule_id)
+        .map(|matched| matched.cookies_from)
 }
 
 /// The tools set up, and the cookies for one link, as the readers take them.
@@ -842,22 +886,20 @@ struct LinkTools {
     ffmpeg: Option<PathBuf>,
     gallery_dl: Option<PathBuf>,
     cookies: Option<CookieAuth>,
+    resolved_cookies: Option<CookieAttribution>,
     caches: Option<ToolCacheFolder>,
 }
 
 impl LinkTools {
     fn new(tools: &ToolManager, cookies: CookieContext<'_>, link: &str) -> Self {
+        let resolved = browsers::resolve_cookies(&cookies.as_lookup(), link);
         Self {
             yt_dlp: tools.executable(ToolId::YtDlp),
             deno: tools.executable(ToolId::Deno),
             ffmpeg: tools.executable(ToolId::Ffmpeg),
             gallery_dl: tools.executable(ToolId::GalleryDl),
-            cookies: browsers::cookies_for_with_container(
-                cookies.choice,
-                cookies.site_containers,
-                link,
-                cookies.container,
-            ),
+            cookies: resolved.as_ref().map(|item| item.auth.clone()),
+            resolved_cookies: resolved.and_then(|item| item.attribution),
             caches: tools.cache_folder(),
         }
     }
@@ -1055,11 +1097,13 @@ fn read_for_preview(
     };
     let mut found =
         found.map_err(|error| followed.explain(with_sign_in_state(error, cookies, link)))?;
-    if let Found::Listing(listing) = &mut found
-        && let Some(more) = &mut listing.more
-        && more.cookie_container.is_none()
-    {
-        more.cookie_container = cookies.container.map(str::to_owned);
+    if let Found::Listing(listing) = &mut found {
+        listing.resolved_cookies = set.resolved_cookies.clone();
+        if let Some(more) = &mut listing.more
+            && more.cookie_source.is_none()
+        {
+            more.cookie_source = cookies.explicit_source.cloned();
+        }
     }
     Ok(found)
 }
@@ -1290,25 +1334,15 @@ fn read_host(
 /// A sign-in error says which site and whether a browser is signed in to it, for the hint on the card; Instagram's
 /// "rate-limit reached or login required" is a slow-down instead while a browser is signed in to it.
 fn with_sign_in_state(error: PreviewError, cookies: CookieContext<'_>, link: &str) -> PreviewError {
+    let lookup = cookies.as_lookup();
     match pixiv_account::explain(
-        browsers::slow_down_if_signed_in_with_container(
-            error,
-            cookies.choice,
-            cookies.site_containers,
-            link,
-            cookies.container,
-        ),
+        browsers::slow_down_if_signed_in_for_lookup(error, &lookup, link),
         link,
     ) {
         PreviewError::SignInRequired { detail, .. } => PreviewError::SignInRequired {
             detail,
             site: sites::sign_in_site(link).map(|site| site.name.to_owned()),
-            cookies: browsers::sign_in_state_with_container(
-                cookies.choice,
-                cookies.site_containers,
-                link,
-                cookies.container,
-            ),
+            cookies: browsers::sign_in_state_for_lookup(&lookup, link),
         },
         other => other,
     }

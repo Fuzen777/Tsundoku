@@ -374,7 +374,7 @@ fn nasa() -> QueueSource {
         name: "NASA".to_owned(),
         site_name: "youtube.com".to_owned(),
         thumbnail_url: Some("https://yt3.ggpht.com/nasa.jpg".to_owned()),
-        cookie_container: None,
+        cookie_source: None,
     }
 }
 
@@ -993,7 +993,7 @@ pub(super) fn item_in(state: QueueState) -> QueueItem {
         direct: None,
         previous_download: None,
         package_id: None,
-        cookie_container: None,
+        cookie_source: None,
     }
 }
 
@@ -1192,7 +1192,7 @@ fn checks_and_saves_the_options() {
             site_at_once: 11,
             rate_limit: Some(" 4.2m ".to_owned()),
             cookies_browser: Some(crate::settings::CookiesBrowser::Firefox),
-            site_containers: std::collections::HashMap::new(),
+            site_cookie_sources: std::collections::HashMap::new(),
             post_file_name: "  {site} {post} {number} ".to_owned(),
             pacing: SitePacing {
                 instagram: SitePace {
@@ -2399,6 +2399,7 @@ fn a_rule_picks_the_folder() {
                 seed: None,
                 torrent_folder: None,
                 take_browser: None,
+                cookies_from: None,
                 join: crate::rules::ConditionJoin::All,
             });
         })
@@ -4397,7 +4398,7 @@ fn package_queue_lifecycle_relocation_and_dissolve() {
 }
 
 #[test]
-fn persists_cookie_container_and_inherits_from_queue_source() {
+fn persists_cookie_source_and_inherits_from_queue_source() {
     let test = Test::new();
     let picks = vec![QueuePick {
         video: video("picked_one"),
@@ -4405,8 +4406,14 @@ fn persists_cookie_container_and_inherits_from_queue_source() {
         overwrite: false,
         folder: None,
     }];
+    let zen_source = crate::browsers::CookieSource::from_parts(
+        Some(crate::settings::CookiesBrowser::Zen),
+        Some("Work"),
+        Some("firefox-container-6"),
+    );
+    let default_source = crate::browsers::CookieSource::from_container(Some("firefox-default"));
     let source = QueueSource {
-        cookie_container: Some("firefox-container-6".to_owned()),
+        cookie_source: zen_source.clone(),
         ..nasa()
     };
     assert_eq!(test.queue.add_many(picks, Some(source)).unwrap(), 1);
@@ -4417,26 +4424,26 @@ fn persists_cookie_container_and_inherits_from_queue_source() {
             "best-video",
             false,
             QueueAddOptions {
-                cookie_container: Some("firefox-default".to_owned()),
+                cookie_source: default_source.clone(),
                 ..QueueAddOptions::default()
             },
         )
         .unwrap();
-    assert_eq!(single.cookie_container.as_deref(), Some("firefox-default"));
+    assert_eq!(single.cookie_source, default_source);
     let reloaded = test.queue.store.load().unwrap();
     assert_eq!(
         reloaded
             .iter()
             .find(|item| item.video.video_id == "picked_one")
-            .and_then(|item| item.cookie_container.as_deref()),
-        Some("firefox-container-6")
+            .and_then(|item| item.cookie_source.clone()),
+        zen_source
     );
     assert_eq!(
         reloaded
             .iter()
             .find(|item| item.video.video_id == "single_one")
-            .and_then(|item| item.cookie_container.as_deref()),
-        Some("firefox-default")
+            .and_then(|item| item.cookie_source.clone()),
+        default_source
     );
 }
 

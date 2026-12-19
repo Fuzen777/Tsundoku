@@ -9,6 +9,7 @@ use serde::de::DeserializeOwned;
 
 use super::picture::SourcePicture;
 use super::{ItemKey, NewItemsStart, WatchedError, WatchedTickChange};
+use crate::browsers::{CookieAttribution, CookieSource};
 use crate::database::Database;
 use crate::listing::ListingKind;
 use crate::metadata::{PreviewError, VideoInfo};
@@ -21,7 +22,7 @@ pub(super) struct StoredChoices {
     pub preset_id: Option<String>,
     pub new_items_start: Option<NewItemsStart>,
     pub unpack: Option<RuleUnpacking>,
-    pub cookie_container: Option<Option<String>>,
+    pub cookie_source: Option<Option<CookieSource>>,
 }
 
 /// Where an item of a source stands.
@@ -83,7 +84,8 @@ pub(super) struct StoredSource {
     pub last_error: Option<PreviewError>,
     pub disabled: bool,
     pub pinned: bool,
-    pub cookie_container: Option<String>,
+    pub cookie_source: Option<CookieSource>,
+    pub resolved_cookies: Option<CookieAttribution>,
 }
 
 impl StoredSource {
@@ -110,7 +112,7 @@ pub(super) struct WatchedStore {
     database: Arc<Database>,
 }
 
-const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack, custom_name, disabled, cookie_container, pinned";
+const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack, custom_name, disabled, cookie_browser, cookie_profile, cookie_container, pinned, resolved_cookies";
 
 impl WatchedStore {
     pub fn new(database: Arc<Database>) -> Self {
@@ -155,54 +157,70 @@ impl WatchedStore {
             .map_err(storage_error)
     }
 
-    pub fn find_by_url_and_container(
+    pub fn find_by_url_and_source(
         &self,
         url: &str,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
     ) -> Result<Option<i64>, WatchedError> {
+        let (browser, profile, container) = CookieSource::to_sql_parts(cookie_source);
         let connection = self.database.lock();
         connection
             .query_row(
-                "SELECT id FROM watched_sources WHERE url = ?1 AND COALESCE(cookie_container, '') = COALESCE(?2, '')",
-                params![url, cookie_container],
+                "SELECT id FROM watched_sources
+                WHERE url = ?1
+                  AND COALESCE(cookie_browser, '') = COALESCE(?2, '')
+                  AND COALESCE(cookie_profile, '') = COALESCE(?3, '')
+                  AND COALESCE(cookie_container, '') = COALESCE(?4, '')",
+                params![url, browser, profile, container],
                 |row| row.get(0),
             )
             .optional()
             .map_err(storage_error)
     }
 
-    pub fn source_by_url_and_container(
+    pub fn source_by_url_and_source(
         &self,
         url: &str,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
     ) -> Result<Option<StoredSource>, WatchedError> {
-        let normalized = crate::browsers::normalize_container_id(cookie_container);
+        let normalized = cookie_source.cloned().and_then(CookieSource::normalized);
+        let (browser, profile, container) = CookieSource::to_sql_parts(normalized.as_ref());
         let connection = self.database.lock();
         connection
             .query_row(
                 &format!(
-                    "SELECT {SOURCE_COLUMNS} FROM watched_sources WHERE url = ?1 AND COALESCE(cookie_container, '') = COALESCE(?2, '')"
+                    "SELECT {SOURCE_COLUMNS} FROM watched_sources
+                    WHERE url = ?1
+                      AND COALESCE(cookie_browser, '') = COALESCE(?2, '')
+                      AND COALESCE(cookie_profile, '') = COALESCE(?3, '')
+                      AND COALESCE(cookie_container, '') = COALESCE(?4, '')"
                 ),
-                params![url, normalized],
+                params![url, browser, profile, container],
                 source_from_row,
             )
             .optional()
             .map_err(storage_error)
     }
 
-    /// The Unpack Archives of the source whose listing's page is `url` (and optional `cookie_container`), or `None`
+    /// The Unpack Archives of the source whose listing's page is `url` (and optional `cookie_source`), or `None`
     /// when it has none or no source matches.
     pub fn unpacking_of_in(
         &self,
         url: &str,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
     ) -> Result<Option<RuleUnpacking>, WatchedError> {
+        let normalized = cookie_source.cloned().and_then(CookieSource::normalized);
         let connection = self.database.lock();
-        let exact: Option<Option<String>> = if cookie_container.is_some() {
+        let exact: Option<Option<String>> = if normalized.is_some() {
+            let (browser, profile, container) = CookieSource::to_sql_parts(normalized.as_ref());
             connection
                 .query_row(
-                    "SELECT unpack FROM watched_sources WHERE url = ?1 AND COALESCE(cookie_container, '') = COALESCE(?2, '')",
-                    params![url, cookie_container],
+                    "SELECT unpack FROM watched_sources
+                    WHERE url = ?1
+                      AND COALESCE(cookie_browser, '') = COALESCE(?2, '')
+                      AND COALESCE(cookie_profile, '') = COALESCE(?3, '')
+                      AND COALESCE(cookie_container, '') = COALESCE(?4, '')",
+                    params![url, browser, profile, container],
                     |row| row.get(0),
                 )
                 .optional()
@@ -342,13 +360,16 @@ impl WatchedStore {
         source: &StoredSource,
         items: &[StoredItem],
     ) -> Result<i64, WatchedError> {
+        let (cookie_browser, cookie_profile, cookie_container) =
+            CookieSource::to_sql_parts(source.cookie_source.as_ref());
         let mut connection = self.database.lock();
         let transaction = connection.transaction().map_err(storage_error)?;
         transaction
             .execute(
                 "INSERT INTO watched_sources (url, kind, name, custom_name, site_name, thumbnail_url, folder, preset,
-                    added_at, last_checked_at, last_error, new_items_start, unpack, cookie_container)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, ?13)",
+                    added_at, last_checked_at, last_error, new_items_start, unpack, cookie_browser, cookie_profile,
+                    cookie_container, resolved_cookies)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, ?13, ?14, ?15, ?16)",
                 params![
                     source.url,
                     kind_name(source.kind),
@@ -362,7 +383,10 @@ impl WatchedStore {
                     source.last_checked_at,
                     source.new_items_start.map(NewItemsStart::name),
                     source.unpack.map(unpacking_name),
-                    source.cookie_container,
+                    cookie_browser,
+                    cookie_profile,
+                    cookie_container,
+                    source.resolved_cookies.as_ref().map(to_json),
                 ],
             )
             .map_err(storage_error)?;
@@ -450,22 +474,31 @@ impl WatchedStore {
             preset_id,
             new_items_start,
             unpack,
-            cookie_container,
+            cookie_source,
         } = choices;
         let connection = self.database.lock();
-        let changed = match cookie_container {
-            Some(container) => connection.execute(
-                "UPDATE watched_sources SET custom_name = ?2, folder = ?3, preset = ?4, new_items_start = ?5, unpack = ?6, cookie_container = ?7 WHERE id = ?1",
-                params![
-                    source,
-                    custom_name,
-                    folder,
-                    preset_id,
-                    new_items_start.map(NewItemsStart::name),
-                    unpack.map(unpacking_name),
-                    container,
-                ],
-            ),
+        let changed = match cookie_source {
+            Some(next_source) => {
+                let (browser, profile, container) =
+                    CookieSource::to_sql_parts(next_source.as_ref());
+                connection.execute(
+                    "UPDATE watched_sources
+                    SET custom_name = ?2, folder = ?3, preset = ?4, new_items_start = ?5, unpack = ?6,
+                        cookie_browser = ?7, cookie_profile = ?8, cookie_container = ?9
+                    WHERE id = ?1",
+                    params![
+                        source,
+                        custom_name,
+                        folder,
+                        preset_id,
+                        new_items_start.map(NewItemsStart::name),
+                        unpack.map(unpacking_name),
+                        browser,
+                        profile,
+                        container,
+                    ],
+                )
+            }
             None => connection.execute(
                 "UPDATE watched_sources SET custom_name = ?2, folder = ?3, preset = ?4, new_items_start = ?5, unpack = ?6 WHERE id = ?1",
                 params![
@@ -482,6 +515,43 @@ impl WatchedStore {
         if changed == 0 {
             return Err(WatchedError::NotFound);
         }
+        Ok(())
+    }
+
+    pub fn set_cookie_source(
+        &self,
+        source: i64,
+        cookie_source: Option<&CookieSource>,
+    ) -> Result<(), WatchedError> {
+        let (browser, profile, container) = CookieSource::to_sql_parts(cookie_source);
+        let changed = self
+            .database
+            .lock()
+            .execute(
+                "UPDATE watched_sources
+                SET cookie_browser = ?2, cookie_profile = ?3, cookie_container = ?4, resolved_cookies = NULL
+                WHERE id = ?1",
+                params![source, browser, profile, container],
+            )
+            .map_err(storage_error)?;
+        if changed == 0 {
+            return Err(WatchedError::NotFound);
+        }
+        Ok(())
+    }
+
+    pub fn set_resolved_cookies(
+        &self,
+        source: i64,
+        resolved: Option<&CookieAttribution>,
+    ) -> Result<(), WatchedError> {
+        self.database
+            .lock()
+            .execute(
+                "UPDATE watched_sources SET resolved_cookies = ?2 WHERE id = ?1",
+                params![source, resolved.map(to_json)],
+            )
+            .map_err(storage_error)?;
         Ok(())
     }
 
@@ -719,8 +789,11 @@ fn source_from_row(row: &Row<'_>) -> rusqlite::Result<StoredSource> {
             .and_then(unpacking_from_name),
         custom_name: row.get(14)?,
         disabled: row.get::<_, i64>(15)? != 0,
-        cookie_container: row.get(16)?,
-        pinned: row.get::<_, i64>(17)? != 0,
+        cookie_source: CookieSource::from_sql_parts(row.get(16)?, row.get(17)?, row.get(18)?),
+        pinned: row.get::<_, i64>(19)? != 0,
+        resolved_cookies: row
+            .get::<_, Option<String>>(20)?
+            .and_then(|json| from_json(&json)),
     })
 }
 

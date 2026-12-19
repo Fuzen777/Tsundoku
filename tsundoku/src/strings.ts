@@ -2026,20 +2026,31 @@ export const strings = {
       failed: "Couldn't read this link.",
     },
   },
-  containers: {
-    label: "Container",
-    useSetting: "Use Setting",
+  cookieSources: {
+    label: "Cookie Source",
+    automatic: "Automatic",
+    useSetting: "Automatic",
+    leaveAsIs: "Leave as Is",
+    autoTag: "Auto",
     noContainer: "No Container",
-    fallback: (id: number) => `Container ${id}`,
-    badgeHint: (name: string) => `Uses ${name} container cookies`,
-    perSiteHeading: "Per-Site Containers",
+    fallbackContainer: (id: number) => `Container ${id}`,
+    switchHint: "Click to switch which browser, profile, or container provides cookies.",
+    resolvedHint: (label: string, automatic: boolean) =>
+      automatic
+        ? `Automatic (currently using ${label}). Click to switch.`
+        : `Uses ${label}. Click to switch.`,
+    automaticUnresolvedHint: "Automatic (picks the most recently active signed-in browser/container). Click to switch.",
+    badgeHint: (label: string) => `Uses ${label} cookies`,
+    menuLabel: "Cookies From",
+    perSiteHeading: "Per-Site Cookie Sources",
     perSiteHint:
-      "Always use a specific container for links on these sites unless a download or source overrides it.",
+      "Always use a specific browser, profile, or container for links on these sites unless a link, Feed, or rule overrides it.",
     sitePlaceholder: "Site Domain (e.g. x.com)",
     addSite: "Add",
-    removeSite: "Remove Container Rule",
-    alreadyAdded: "That site already has a container rule above — change it directly in the list.",
+    removeSite: "Remove Site Cookie Source",
+    alreadyAdded: "That site already has a cookie source rule above — change it directly in the list.",
     invalidSite: "Enter a site domain, such as x.com or bsky.app.",
+    noSourcesFound: "No browser profiles found.",
   },
   presets: {
     defaultBadge: "Default",
@@ -2306,6 +2317,7 @@ export const strings = {
         rightAway: "Right Away",
         browser: "Browser",
         archives: "Archives",
+        cookies: "Cookies",
       },
       readAs: "Read As",
       readAsHint: "What each condition compares: a condition matches when any of a field's values fits.",
@@ -2331,6 +2343,8 @@ export const strings = {
       leftPacked: "Left as they are",
       unpackedTo: (place: string) => `Unpacked: ${place}`,
       asArchiveSettingsSay: "As Settings → Archives says",
+      cookies: "Cookies",
+      asCookieSettingsSay: "As Settings → Cookies says",
       listing: "This is a channel, playlist or account. Each item picked from it is matched on its own, so test one of its links instead.",
       nothingDownloaded: "Nothing is downloaded.",
     },
@@ -2491,6 +2505,9 @@ export const strings = {
     takeBrowserChoices: { take: "Take", adopt: "Adopt", leave: "Leave" },
     takeBrowserHint:
       "Overrides Settings → Browser: Adopt lets the browser download with zero probe, then moves and records the finished file.",
+    cookiesFrom: "Cookies From",
+    cookiesFromHint:
+      "Overrides Settings → Cookies per-site defaults and Automatic when reading or downloading matching links.",
     /** What a rule does besides picking a folder, under its folder in the list. */
     actions: {
       namesFiles: (name: string) => `Names files “${name}”`,
@@ -2505,6 +2522,7 @@ export const strings = {
       takeBrowser: "Takes browser downloads",
       adoptBrowser: "Adopts browser downloads once finished",
       leaveBrowser: "Leaves browser downloads to the browser",
+      cookiesFrom: (source: string) => `Cookies from ${source}`,
     },
     fields: {
       site: "Site",

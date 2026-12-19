@@ -1,4 +1,6 @@
 import { describeUnpacking } from "../../archives"
+import type { CookieSource } from "../../bindings/CookieSource"
+import type { DiscoveredCookieSource } from "../../bindings/DiscoveredCookieSource"
 import type { DownloadKind } from "../../bindings/DownloadKind"
 import type { DownloadSource } from "../../bindings/DownloadSource"
 import type { FileType } from "../../bindings/FileType"
@@ -11,6 +13,7 @@ import type { RuleOperator } from "../../bindings/RuleOperator"
 import type { RuleSuggestions } from "../../bindings/RuleSuggestions"
 import type { TagChoice } from "../../components/TagInput"
 import { DEFAULT_FILE_TYPES, findType } from "../../fileTypes"
+import { formatCookieSourceLabel, normalizeCookieSource } from "../../cookieSources"
 import { FOLDER_PLACEHOLDERS } from "../../placeholders"
 import { strings } from "../../strings"
 
@@ -299,7 +302,11 @@ export function canPickPreset(
 /** What a rule does besides picking a folder, as short phrases: how it names files, whether it leaves out placeholders
  * without a value (when it has a folder or a file name for them), the preset it starts videos with, whether matching
  * links download right away, whether and where their archives are unpacked, and whether torrents seed. */
-export function describeActions(rule: FolderRule, presets: readonly Preset[]): string[] {
+export function describeActions(
+  rule: FolderRule,
+  presets: readonly Preset[],
+  cookieSources: readonly DiscoveredCookieSource[] = [],
+): string[] {
   const actions = text.actions
   const phrases: string[] = []
   if (rule.fileName.trim()) phrases.push(actions.namesFiles(rule.fileName.trim()))
@@ -319,6 +326,11 @@ export function describeActions(rule: FolderRule, presets: readonly Preset[]): s
           ? actions.adoptBrowser
           : actions.leaveBrowser,
     )
+  }
+  const cookiesFrom = normalizeCookieSource(rule.cookiesFrom)
+  if (cookiesFrom) {
+    const label = formatCookieSourceLabel(cookiesFrom as CookieSource, cookieSources)
+    if (label) phrases.push(actions.cookiesFrom(label))
   }
   if (rule.unpack !== null) phrases.push(describeUnpacking(rule.unpack))
   if (rule.seed !== undefined) phrases.push(rule.seed ? actions.seeds : actions.doesntSeed)

@@ -98,7 +98,8 @@ impl LinkReader for FakeReader {
         link: &str,
         any_page: bool,
         password: Option<&Password>,
-        _cookie_container: Option<&str>,
+        _cookie_source: Option<&crate::browsers::CookieSource>,
+        _rule_id: Option<&str>,
         cancel: &CancelToken,
     ) -> Result<Fetched, PreviewError> {
         lock(&self.reads).push((link.to_owned(), Instant::now(), any_page));
@@ -129,7 +130,8 @@ impl LinkReader for FakeReader {
     fn read_listing(
         &self,
         link: &str,
-        _cookie_container: Option<&str>,
+        _cookie_source: Option<&crate::browsers::CookieSource>,
+        _rule_id: Option<&str>,
         cancel: &CancelToken,
     ) -> Result<Listing, PreviewError> {
         lock(&self.listing_reads).push(link.to_owned());
@@ -848,6 +850,7 @@ fn no_actions() -> rules::FolderRule {
         seed: None,
         torrent_folder: None,
         take_browser: None,
+        cookies_from: None,
         join: rules::ConditionJoin::All,
     }
 }
@@ -2218,6 +2221,7 @@ fn saved_listings_survive_remove_undo_and_clean_up_when_picked_or_orphaned() {
         }],
         more: None,
         also_read: Vec::new(),
+        resolved_cookies: None,
     };
     listings
         .save(id1, &sample(ch1, "First Channel"), 100)
@@ -3218,6 +3222,7 @@ fn sample_listing(link: &str) -> Listing {
         items,
         more: None,
         also_read: Vec::new(),
+        resolved_cookies: None,
     }
 }
 
@@ -3546,6 +3551,7 @@ fn browser_detected_streams_route_through_pending_rules_history_and_queue() {
         unpack: None,
         seed: None,
         torrent_folder: None,
+        cookies_from: None,
     });
     rules.save(list).unwrap();
 
@@ -3719,6 +3725,7 @@ fn package_assignment_precedence_detach_dissolve_and_start_in_pending() {
                 seed: None,
                 torrent_folder: None,
                 take_browser: None,
+                cookies_from: None,
             });
         })
         .unwrap();

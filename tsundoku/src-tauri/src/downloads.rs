@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, State};
-use tsundoku_core::browsers::BrowserContainer;
+use tsundoku_core::browsers::DiscoveredCookieSource;
 use tsundoku_core::database::Database;
 use tsundoku_core::downloads::{
     DownloadError, DownloadLog, DownloadProgress, DownloadProgressEvent, DownloadQueue,
@@ -20,9 +20,9 @@ use tsundoku_core::rules::examples::RuleExamples;
 use tsundoku_core::rules::suggestions::{self, RuleSuggestions};
 use tsundoku_core::rules::trial::RuleTrial;
 use tsundoku_core::rules::{
-    self, Destination, DestinationQuery, FolderRule, RightAwayRule, RuleError, RuleManager,
-    RulePreset, RulePresetQuery, RuleSubject, SkipRules, TakeBrowserAction, TakeBrowserRule,
-    UnpackingRule,
+    self, CookiesFromRule, Destination, DestinationQuery, FolderRule, RightAwayRule, RuleError,
+    RuleManager, RulePreset, RulePresetQuery, RuleSubject, SkipRules, TakeBrowserAction,
+    TakeBrowserRule, UnpackingRule,
 };
 use tsundoku_core::settings::{
     DownloadSettings, FoldedHeaders, ListArrangements, PickerLayouts, SettingsStore,
@@ -606,10 +606,23 @@ pub async fn save_download_options(
     Ok(saved)
 }
 
-/// Firefox/Zen containers discovered in the active browser setting's profile (`containers.json`).
+/// Browser profiles and Firefox/Zen containers discovered across all supported browsers on this machine.
 #[tauri::command]
-pub fn browser_containers(queue: Queue<'_>) -> Vec<BrowserContainer> {
-    tsundoku_core::browsers::available_containers(queue.options().cookies_browser)
+pub fn browser_cookie_sources() -> Vec<DiscoveredCookieSource> {
+    tsundoku_core::browsers::available_cookie_sources()
+}
+
+/// Which rule overrides cookie source selection for a video link, if any, for Rules' Test a Link.
+#[tauri::command]
+pub fn rule_cookies_from(
+    manager: Rules<'_>,
+    presets: Presets<'_>,
+    video: VideoInfo,
+    preset_id: Option<String>,
+    rule_id: Option<String>,
+) -> Option<CookiesFromRule> {
+    let preset = preset_id.and_then(|id| presets.get(&id));
+    manager.cookies_from(&video, preset.as_ref(), rule_id.as_deref())
 }
 
 /// How the Pending and Queue views group and sort their lists.

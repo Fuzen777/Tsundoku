@@ -22,6 +22,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use self::progress::{GalleryTracker, YtDlpTracker};
+use crate::browsers::{CookieAttribution, CookieSource};
 use crate::cancel::CancelToken;
 use crate::gallery::{self, AccountInfo, GalleryTools};
 use crate::history::PastDownload;
@@ -270,6 +271,9 @@ pub struct Listing {
     #[serde(skip)]
     #[ts(skip)]
     pub also_read: Vec<VideoInfo>,
+    /// Concrete `Browser · Profile · Container` identity resolved and used for this listing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_cookies: Option<CookieAttribution>,
 }
 
 /// How far a site lets a listing be read at a time: X answers so many requests for an account's posts every 15
@@ -285,7 +289,7 @@ pub struct ListingPace {
 }
 
 /// Where a listing's next items start, for the picker's Load More, Load New and Load All (`read_more`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ListingMore {
@@ -304,9 +308,23 @@ pub struct ListingMore {
     /// Where an X account's two lists of posts, with photos and with videos, were read up to (`x_media`): its next
     /// posts are read from there rather than from `read`.
     pub media: Option<MediaPlaces>,
-    /// Browser cookie container used to read this listing, kept for Load More / Load New / Load All.
-    #[serde(default)]
+    /// Unified browser cookie source used to read this listing, kept for Load More / Load New / Load All.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cookie_source: Option<CookieSource>,
+    /// Legacy container-only cookie field read back from pre-0.2.200 saved listings.
+    #[serde(default, skip_serializing)]
+    #[ts(skip)]
     pub cookie_container: Option<String>,
+}
+
+impl ListingMore {
+    /// Effective normalized cookie source (upgrading legacy `cookie_container` when `cookie_source` is unset).
+    pub fn effective_cookie_source(&self) -> Option<CookieSource> {
+        self.cookie_source
+            .clone()
+            .and_then(CookieSource::normalized)
+            .or_else(|| CookieSource::from_container(self.cookie_container.as_deref()))
+    }
 }
 
 /// Where an X account's posts with photos and its posts with videos were read up to, each list on its own
@@ -985,6 +1003,7 @@ fn read_x_account(
             cursor: None,
             channel_id: None,
             media: Some(places),
+            cookie_source: None,
             cookie_container: None,
         })
     });
@@ -1902,6 +1921,7 @@ fn from_yt_dlp_window(
                 .flatten()
                 .filter(|id| videos_playlist(id).is_some()),
             media: None,
+            cookie_source: None,
             cookie_container: None,
         })
         .filter(|more| total.is_none_or(|total| more.read < total));
@@ -1925,6 +1945,7 @@ fn from_yt_dlp_window(
         items,
         more,
         also_read: Vec::new(),
+        resolved_cookies: None,
     })
 }
 
@@ -2081,6 +2102,7 @@ fn from_found_posts(found: gallery::FoundPosts, link: &str, asked: u32, limited:
                 cursor: None,
                 channel_id: None,
                 media: None,
+                cookie_source: None,
                 cookie_container: None,
             })
             .filter(|more| total.is_none_or(|total| more.read < total))
@@ -2140,6 +2162,7 @@ fn account_listing(
         items,
         more,
         also_read: Vec::new(),
+        resolved_cookies: None,
     }
 }
 

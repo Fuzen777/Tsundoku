@@ -532,6 +532,7 @@ mod tests {
             seed: None,
             torrent_folder: None,
             take_browser: None,
+            cookies_from: None,
         }
     }
 

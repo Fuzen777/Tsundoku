@@ -13,6 +13,7 @@ import type { RuleOperator } from "../../bindings/RuleOperator"
 import type { TakeBrowserAction } from "../../bindings/TakeBrowserAction"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
+import { CookieSourceSelect } from "../../components/CookieSourceSelect"
 import { Field, SelectInput, TextInput } from "../../components/Field"
 import { IconButton } from "../../components/IconButton"
 import { PlaceholderButtons } from "../../components/PlaceholderButtons"
@@ -24,7 +25,7 @@ import { TagInput, type TagChoice } from "../../components/TagInput"
 import { Tooltip } from "../../components/Tooltip"
 import { classes } from "../../components/styles"
 import type { ErrorDescription } from "../../errors"
-import { useDownloadOptions, useFileTypes, useRuleSuggestions, useSupportedSites } from "../../queries"
+import { useBrowserCookieSources, useDownloadOptions, useFileTypes, useRuleSuggestions, useSupportedSites } from "../../queries"
 import { strings } from "../../strings"
 import { RuleExamples } from "./RuleExamples"
 import type { RuleEditorTab, RuleSaveStatus } from "./ruleEditing"
@@ -396,6 +397,7 @@ interface RuleActionsProps {
  * seed once complete (not for a folder another app takes files from), and their Torrent Folder (TSUN-083). A rule that checks
  * the kind or the preset can't pick the preset, so Start As is off for it, or says why it can't stay. */
 function RuleActions({ draft, presets, onChange }: RuleActionsProps) {
+  const { data: cookieSources = [] } = useBrowserCookieSources()
   const presetAllowed = canPickPreset(draft.conditions, draft.folderOverrides)
   const presetMissing = draft.presetId !== null && !presets.some((preset) => preset.id === draft.presetId)
   const rightAway: RightAwayChoice = draft.downloadRightAway === null ? "unset" : draft.downloadRightAway ? "on" : "off"
@@ -477,6 +479,18 @@ function RuleActions({ draft, presets, onChange }: RuleActionsProps) {
           </Button>
         </div>
       </Field>
+      {(cookieSources.length > 0 || draft.cookiesFrom !== undefined) && (
+        <Field label={text.cookiesFrom} hint={text.cookiesFromHint} htmlFor="rule-cookies-from">
+          <CookieSourceSelect
+            id="rule-cookies-from"
+            className="self-start"
+            defaultLabel={strings.cookieSources.leaveAsIs}
+            value={draft.cookiesFrom ?? null}
+            cookieSources={cookieSources}
+            onChange={(next) => onChange({ cookiesFrom: next ?? undefined })}
+          />
+        </Field>
+      )}
     </>
   )
 }

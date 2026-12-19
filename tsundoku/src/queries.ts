@@ -13,7 +13,7 @@ import {
   dismissWhatsNew,
   getAddingOptions,
   getClickNLoadStatus,
-  getBrowserContainers,
+  getBrowserCookieSources,
   getBrowserSeen,
   getBrowserStatus,
   getFanboxSignIn,
@@ -47,6 +47,7 @@ import {
   getPickerLayouts,
   getSupportedSites,
   getRuleSuggestions,
+  getRuleCookiesFrom,
   getRuleExamples,
   getHistoryFilters,
   getHistoryDataSize,
@@ -438,6 +439,20 @@ export function useRuleTakeBrowser(video: VideoInfo | null, presetId: string | n
   return useQuery({
     queryKey: [...queryKeys.ruleTakeBrowser, video?.site, video?.videoId, presetId],
     queryFn: () => (video ? getRuleTakeBrowser(video, presetId) : null),
+    enabled: enabled && video !== null,
+  })
+}
+
+/** Whether a rule overrides Settings → Cookies for matching links, and which rule: null when Settings decides. */
+export function useRuleCookiesFrom(
+  video: VideoInfo | null,
+  presetId: string | null,
+  enabled: boolean,
+  ruleId: string | null = null,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.ruleCookiesFrom, video?.site, video?.videoId, presetId, ruleId],
+    queryFn: () => (video ? getRuleCookiesFrom(video, presetId, ruleId) : null),
     enabled: enabled && video !== null,
   })
 }
@@ -845,8 +860,8 @@ export function useDownloadOptions() {
   return useQuery({ queryKey: queryKeys.downloadOptions, queryFn: getDownloadOptions, staleTime: Infinity })
 }
 
-export function useBrowserContainers() {
-  return useQuery({ queryKey: queryKeys.browserContainers, queryFn: getBrowserContainers, staleTime: Infinity })
+export function useBrowserCookieSources() {
+  return useQuery({ queryKey: queryKeys.browserCookieSources, queryFn: getBrowserCookieSources, staleTime: Infinity })
 }
 
 /** Whether double-clicking finished files opens Tsundoku's built-in previewer instead of the OS default app. */
@@ -872,8 +887,8 @@ export function useSaveDownloadOptions() {
   const save = useCallback(
     async (patch: Partial<DownloadSettings>) => {
       const ok = await saved.save(patch)
-      if (ok && "cookiesBrowser" in patch) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.browserContainers })
+      if (ok && ("cookiesBrowser" in patch || "siteCookieSources" in patch)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.browserCookieSources })
       }
       return ok
     },

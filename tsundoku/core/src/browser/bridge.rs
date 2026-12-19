@@ -213,7 +213,11 @@ pub trait TakeSink: Send + Sync {
         link: &str,
         page: Option<&str>,
     ) -> Option<TakeBrowserRule>;
-    fn send_browser_link(&self, url: &str, cookie_container: Option<&str>) -> SentLinkOutcome;
+    fn send_browser_link(
+        &self,
+        url: &str,
+        cookie_source: Option<&crate::browsers::CookieSource>,
+    ) -> SentLinkOutcome;
     fn send_browser_stream(
         &self,
         _stream: BrowserStream,
@@ -729,10 +733,12 @@ impl Bridge {
             "sendLink" => {
                 let url = text("url").unwrap_or_default();
                 let store_id = text("storeId");
+                let browser_name = browser.clone();
                 let bridge = Arc::clone(self);
                 let connection = Arc::clone(connection);
                 thread::spawn(move || {
-                    let outcome = bridge.handle_send_link(&url, store_id.as_deref());
+                    let outcome =
+                        bridge.handle_send_link(&url, browser_name.as_deref(), store_id.as_deref());
                     reply(&connection, id, json!({ "outcome": outcome }));
                 });
             }
@@ -1204,10 +1210,36 @@ impl Bridge {
         }
     }
 
-    fn handle_send_link(&self, url: &str, store_id: Option<&str>) -> SentLinkOutcome {
+    fn handle_send_link(
+        &self,
+        url: &str,
+        browser_name: Option<&str>,
+        store_id: Option<&str>,
+    ) -> SentLinkOutcome {
         let trimmed = url.trim();
-        let container = crate::browsers::normalize_container_id(store_id);
-        let outcome = self.sink.send_browser_link(trimmed, container.as_deref());
+        let source = crate::browsers::normalize_container_id(store_id).and_then(|container| {
+            let browser = browser_name.and_then(|raw| {
+                let trimmed = raw.trim();
+                crate::settings::CookiesBrowser::from_storage_str(trimmed).or_else(|| {
+                    let lower = trimmed.to_ascii_lowercase();
+                    if lower.contains("zen") {
+                        Some(crate::settings::CookiesBrowser::Zen)
+                    } else if lower.contains("librewolf") {
+                        Some(crate::settings::CookiesBrowser::LibreWolf)
+                    } else if lower.contains("floorp") {
+                        Some(crate::settings::CookiesBrowser::Floorp)
+                    } else if lower.contains("waterfox") {
+                        Some(crate::settings::CookiesBrowser::Waterfox)
+                    } else if lower.contains("firefox") {
+                        Some(crate::settings::CookiesBrowser::Firefox)
+                    } else {
+                        None
+                    }
+                })
+            });
+            crate::browsers::CookieSource::from_parts(browser, None, Some(container.as_str()))
+        });
+        let outcome = self.sink.send_browser_link(trimmed, source.as_ref());
         if matches!(
             outcome,
             SentLinkOutcome::Torrents | SentLinkOutcome::Pending
@@ -1764,7 +1796,7 @@ mod tests {
         rule_decision_for_size: Mutex<Option<(u64, TakeBrowserRule)>>,
         depends_on_size: AtomicBool,
         magnet_rule: Mutex<Option<TakeBrowserRule>>,
-        sent_links: Mutex<Vec<(String, Option<String>)>>,
+        sent_links: Mutex<Vec<(String, Option<crate::browsers::CookieSource>)>>,
         sent_streams: Mutex<Vec<(BrowserStream, Option<String>)>>,
         send_outcome: Mutex<Option<SentLinkOutcome>>,
         url_statuses: Mutex<HashMap<String, super::super::UrlStatus>>,
@@ -1841,11 +1873,15 @@ mod tests {
         ) -> Option<TakeBrowserRule> {
             self.magnet_rule.lock().unwrap().clone()
         }
-        fn send_browser_link(&self, url: &str, cookie_container: Option<&str>) -> SentLinkOutcome {
+        fn send_browser_link(
+            &self,
+            url: &str,
+            cookie_source: Option<&crate::browsers::CookieSource>,
+        ) -> SentLinkOutcome {
             self.sent_links
                 .lock()
                 .unwrap()
-                .push((url.to_owned(), cookie_container.map(str::to_owned)));
+                .push((url.to_owned(), cookie_source.cloned()));
             self.send_outcome
                 .lock()
                 .unwrap()
@@ -2350,7 +2386,7 @@ mod tests {
             sink.sent_links.lock().unwrap().as_slice(),
             [(
                 "https://x.com/i/history/likes".to_owned(),
-                Some("firefox-container-6".to_owned())
+                crate::browsers::CookieSource::from_container(Some("firefox-container-6"))
             )]
         );
         send(

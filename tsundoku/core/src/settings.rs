@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::atomic_file::write_atomically;
+use crate::browsers::{self, CookieSource};
 use crate::data_folder;
 use crate::debug_log::DebugLogSettings;
 use crate::file_types::FileTypeList;
@@ -631,8 +632,36 @@ impl Settings {
                 .push(REMOVED_BEFORE_HEADER_KEY.to_owned());
             settings.folded_headers = std::mem::take(&mut settings.folded_headers).normalized();
         }
+        if let Ok(before) = serde_json::from_slice::<BeforeSiteCookieSources>(contents) {
+            for (site, container) in before.downloads.site_containers {
+                if let Some(key) = browsers::normalize_site_key(&site)
+                    && let Some(source) = CookieSource::from_container(Some(&container))
+                {
+                    settings
+                        .downloads
+                        .site_cookie_sources
+                        .entry(key)
+                        .or_insert(source);
+                }
+            }
+        }
+        settings.downloads.site_cookie_sources = browsers::normalize_site_cookie_sources(
+            std::mem::take(&mut settings.downloads.site_cookie_sources),
+        );
         Some(settings)
     }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct BeforeSiteCookieSources {
+    downloads: DownloadsBeforeSiteCookieSources,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct DownloadsBeforeSiteCookieSources {
+    site_containers: HashMap<String, String>,
 }
 
 /// The version Pixiv's pace started with `SitePace::PIXIV`.
@@ -1020,10 +1049,10 @@ pub struct DownloadSettings {
     /// the browser profile signed in to the link's site (`browsers::cookies_for`), a browser its profile, `None`
     /// none at all.
     pub cookies_browser: Option<CookiesBrowser>,
-    /// Optional per-site Firefox/Zen container overrides (`SignInSite::extractor -> cookieStoreId`), overriding
-    /// automatic container selection unless a specific link/source sets its own container.
+    /// Optional per-site cookie source overrides (`site_key -> CookieSource`), overriding automatic selection
+    /// unless a matching Folder Rule or explicit link/Feed choice sets its own Cookie Source.
     #[serde(default)]
-    pub site_containers: HashMap<String, String>,
+    pub site_cookie_sources: HashMap<String, CookieSource>,
     /// How the files of a post are named, with placeholders such as `{account}` and `{number}` (`post_names`).
     /// The extension is added to it.
     pub post_file_name: String,
@@ -1121,7 +1150,7 @@ impl Default for DownloadSettings {
             site_at_once: NO_LIMIT,
             rate_limit: None,
             cookies_browser: Some(CookiesBrowser::Automatic),
-            site_containers: HashMap::new(),
+            site_cookie_sources: HashMap::new(),
             post_file_name: post_names::DEFAULT_POST_FILE_NAME.to_owned(),
             pacing: SitePacing::default(),
             hourly_file_limit: None,
@@ -1383,7 +1412,7 @@ impl Default for PauseRange {
 /// The browsers cookies can be read from on Windows, or `Automatic` for whichever is signed in to the link's site.
 /// Chrome, Edge and other Chromium browsers encrypt their cookies with a key only they can use (app-bound
 /// encryption) and lock them while running, so they often can't be read; Firefox and its forks work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum CookiesBrowser {
@@ -1435,6 +1464,61 @@ impl CookiesBrowser {
             self,
             Self::Automatic | Self::Zen | Self::LibreWolf | Self::Floorp | Self::Waterfox
         )
+    }
+
+    /// Canonical camelCase string stored in SQLite (`cookie_browser`) and JSON.
+    pub fn as_storage_str(self) -> &'static str {
+        match self {
+            Self::Automatic => "automatic",
+            Self::Firefox => "firefox",
+            Self::Zen => "zen",
+            Self::LibreWolf => "libreWolf",
+            Self::Floorp => "floorp",
+            Self::Waterfox => "waterfox",
+            Self::Chrome => "chrome",
+            Self::Edge => "edge",
+            Self::Brave => "brave",
+            Self::Opera => "opera",
+            Self::Vivaldi => "vivaldi",
+            Self::Chromium => "chromium",
+        }
+    }
+
+    /// Parses a stored browser identifier (case-insensitive camelCase or kebab-case).
+    pub fn from_storage_str(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "automatic" => Some(Self::Automatic),
+            "firefox" => Some(Self::Firefox),
+            "zen" => Some(Self::Zen),
+            "librewolf" => Some(Self::LibreWolf),
+            "floorp" => Some(Self::Floorp),
+            "waterfox" => Some(Self::Waterfox),
+            "chrome" => Some(Self::Chrome),
+            "edge" => Some(Self::Edge),
+            "brave" => Some(Self::Brave),
+            "opera" => Some(Self::Opera),
+            "vivaldi" => Some(Self::Vivaldi),
+            "chromium" => Some(Self::Chromium),
+            _ => None,
+        }
+    }
+
+    /// Human-readable browser name shown in UI labels and attribution pills.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Automatic => "Automatic",
+            Self::Firefox => "Firefox",
+            Self::Zen => "Zen",
+            Self::LibreWolf => "LibreWolf",
+            Self::Floorp => "Floorp",
+            Self::Waterfox => "Waterfox",
+            Self::Chrome => "Chrome",
+            Self::Edge => "Edge",
+            Self::Brave => "Brave",
+            Self::Opera => "Opera",
+            Self::Vivaldi => "Vivaldi",
+            Self::Chromium => "Chromium",
+        }
     }
 }
 
@@ -3075,5 +3159,39 @@ mod tests {
         .unwrap();
         let unfolded = store_in(&folder).get();
         assert!(unfolded.folded_headers.pending.is_empty());
+    }
+
+    #[test]
+    fn migrates_legacy_site_containers_to_site_cookie_sources_without_overwriting() {
+        let parsed = Settings::from_json(
+            br#"{
+                "downloads": {
+                    "siteContainers": {
+                        "https://www.X.com/i/history/likes": "firefox-container-6",
+                        "bsky.app": "firefox-container-2"
+                    },
+                    "siteCookieSources": {
+                        "bsky.app": { "browser": "chrome", "profile": "Profile 1" }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.downloads.site_cookie_sources.get("x.com"),
+            Some(&CookieSource {
+                browser: None,
+                profile: None,
+                container: Some("firefox-container-6".to_owned()),
+            })
+        );
+        assert_eq!(
+            parsed.downloads.site_cookie_sources.get("bsky.app"),
+            Some(&CookieSource {
+                browser: Some(CookiesBrowser::Chrome),
+                profile: Some("Profile 1".to_owned()),
+                container: None,
+            })
+        );
     }
 }

@@ -27,6 +27,7 @@ import { joinDetails } from "../format"
 import { useAppActions, type RulesTarget } from "../navigation"
 import {
   refreshDestinations,
+  useBrowserCookieSources,
   useDefaultDownloadFolder,
   useDownloadOptions,
   useFileTypes,
@@ -1058,13 +1059,14 @@ function RuleRow({
   onSetManual,
   onDelete,
 }: RuleRowProps) {
+  const { data: cookieSources = [] } = useBrowserCookieSources()
   const isCatchAll = rule.id === CATCH_ALL_RULE_ID
   const sentence = isCatchAll
     ? text.sentence.everythingElse
     : rule.manual
       ? describeManualConditions(rule.conditions, presets, fileTypes)
       : describeConditions(rule.conditions, presets, fileTypes)
-  const actions = describeActions(rule, presets)
+  const actions = describeActions(rule, presets, cookieSources)
   const overrideSummaries = (rule.folderOverrides ?? []).map((override) =>
     describeOverrideSummary(override, rule.folder, downloadFolder, presets, fileTypes),
   )

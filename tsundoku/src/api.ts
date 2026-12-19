@@ -19,7 +19,9 @@ import type { ButtonPlace } from "./bindings/ButtonPlace"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
 import type { LibtorrentNotice } from "./bindings/LibtorrentNotice"
 import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
-import type { BrowserContainer } from "./bindings/BrowserContainer"
+import type { CookieSource } from "./bindings/CookieSource"
+import type { CookiesFromRule } from "./bindings/CookiesFromRule"
+import type { DiscoveredCookieSource } from "./bindings/DiscoveredCookieSource"
 import type { BrowserSettings } from "./bindings/BrowserSettings"
 import type { BrowserStatus } from "./bindings/BrowserStatus"
 import type { SeenDownload } from "./bindings/SeenDownload"
@@ -159,6 +161,7 @@ export const queryKeys = {
   rulePreset: ["rule-preset"],
   ruleRightAway: ["rule-right-away"],
   ruleTakeBrowser: ["rule-take-browser"],
+  ruleCookiesFrom: ["rule-cookies-from"],
   ruleSkipClipboard: ["rule-skip-clipboard"],
   ruleUnpacking: ["rule-unpacking"],
   ruleTrial: ["rule-trial"],
@@ -190,7 +193,7 @@ export const queryKeys = {
   clickNLoad: ["click-n-load"],
   browserStatus: ["browser-status"],
   browserSeen: ["browser-seen"],
-  browserContainers: ["browser-containers"],
+  browserCookieSources: ["browser-cookie-sources"],
   paused: ["paused"],
   pixivAccount: ["pixiv-account"],
   pixivWarning: ["pixiv-warning"],
@@ -514,15 +517,17 @@ export function fetchPreview(
   password: string | null = null,
   pendingId: number | null = null,
   onProgress: (progress: ListingProgress) => void = () => {},
-  cookieContainer: string | null = null,
+  cookieSource: CookieSource | null = null,
 ): Promise<LinkPreview> {
   // `?folder=2000` gives a MEGA link that many files, `?listing=400` a listing that many items.
-  if (!isTauri()) return standIns.fetchPreview(link, password, addressNumber("folder"), addressNumber("listing"))
+  if (!isTauri()) {
+    return standIns.fetchPreview(link, password, addressNumber("folder"), addressNumber("listing"), cookieSource)
+  }
   const channel = new Channel<ListingProgress>()
   channel.onmessage = onProgress
   return invoke<LinkPreview>("fetch_preview", {
     link,
-    params: { password, pendingId, cookieContainer },
+    params: { password, pendingId, cookieSource },
     onProgress: channel,
   })
 }
@@ -538,7 +543,7 @@ export function refreshPendingListing(
   id: number,
   link: string,
   onProgress: (progress: ListingProgress) => void = () => {},
-  cookieContainer: string | null = null,
+  cookieSource: CookieSource | null = null,
 ): Promise<SavedPendingListing> {
   if (!isTauri()) return outsideTauri()
   const channel = new Channel<ListingProgress>()
@@ -546,7 +551,7 @@ export function refreshPendingListing(
   return invoke<SavedPendingListing>("refresh_pending_listing", {
     id,
     link,
-    cookieContainer,
+    cookieSource,
     onProgress: channel,
   })
 }
@@ -715,14 +720,14 @@ export function addToQueue(
   ruleId: string | null = null,
   password: string | null = null,
   packageId: number | null = null,
-  cookieContainer: string | null = null,
+  cookieSource: CookieSource | null = null,
 ): Promise<QueueItem> {
-  if (!isTauri()) return Promise.resolve(standInPackageActions.addToQueue(video, presetId, overwrite, folder, ruleId, packageId, cookieContainer))
+  if (!isTauri()) return Promise.resolve(standInPackageActions.addToQueue(video, presetId, overwrite, folder, ruleId, packageId, cookieSource))
   return invoke<QueueItem>("add_to_queue", {
     video,
     presetId,
     overwrite,
-    options: { folder, ruleId, password, packageId, cookieContainer },
+    options: { folder, ruleId, password, packageId, cookieSource },
   })
 }
 
@@ -734,12 +739,12 @@ export function addPostToQueue(
   ruleId: string | null = null,
   password: string | null = null,
   packageId: number | null = null,
-  cookieContainer: string | null = null,
+  cookieSource: CookieSource | null = null,
 ): Promise<QueueItem> {
-  if (!isTauri()) return Promise.resolve(standInPackageActions.addToQueue(video, "best-video", false, folder, ruleId, packageId, cookieContainer))
+  if (!isTauri()) return Promise.resolve(standInPackageActions.addToQueue(video, "best-video", false, folder, ruleId, packageId, cookieSource))
   return invoke<QueueItem>("add_post_to_queue", {
     video,
-    options: { folder, ruleId, password, packageId, cookieContainer },
+    options: { folder, ruleId, password, packageId, cookieSource },
   })
 }
 
@@ -947,6 +952,16 @@ export function getRuleRightAway(video: VideoInfo, presetId: string | null): Pro
 export function getRuleTakeBrowser(video: VideoInfo, presetId: string | null): Promise<TakeBrowserRule | null> {
   if (!isTauri()) return Promise.resolve(standIns.ruleTakeBrowser(video))
   return invoke<TakeBrowserRule | null>("rule_take_browser", { video, presetId })
+}
+
+/** Which rule picks the browser cookie source for a video, the one picked for it (`ruleId`) first, or null. */
+export function getRuleCookiesFrom(
+  video: VideoInfo,
+  presetId: string | null,
+  ruleId: string | null = null,
+): Promise<CookiesFromRule | null> {
+  if (!isTauri()) return Promise.resolve(standIns.ruleCookiesFrom(video, ruleId))
+  return invoke<CookiesFromRule | null>("rule_cookies_from", { video, presetId, ruleId })
 }
 
 /** Whether a rule unpacks a video's archives, and where, and which rule, `ruleId`'s first when one was picked for
@@ -1246,26 +1261,26 @@ export async function skipListingItems(
   listing: string,
   skipped: ItemKey[],
   picked: ItemKey[],
-  cookieContainer: string | null = null,
+  cookieSource: CookieSource | null = null,
 ): Promise<void> {
   if (!isTauri()) return
-  await invoke("skip_listing_items", { listing, skipped, picked, cookieContainer })
+  await invoke("skip_listing_items", { listing, skipped, picked, cookieSource })
 }
 
 /** A channel, playlist or account added in the window: it waits in Pending's Needs Attention to be picked from (one
  * waiting already is kept), and resolves to its ID there. Rejects with a DownloadError. */
-export function addLinkToPick(link: string, cookieContainer: string | null = null): Promise<number> {
+export function addLinkToPick(link: string, cookieSource: CookieSource | null = null): Promise<number> {
   if (!isTauri()) return outsideTauri()
-  return invoke<number>("add_link_to_pick", { link, cookieContainer })
+  return invoke<number>("add_link_to_pick", { link, cookieSource })
 }
 
-/** Sets a Pending link's Firefox/Zen cookie container override (`null` uses Settings), dropping cached listing items. */
-export async function setPendingCookieContainer(id: number, cookieContainer: string | null): Promise<void> {
+/** Sets a Pending link's unified cookie source override (`null` follows Rules / Settings), dropping cached listings. */
+export async function setPendingCookieSource(id: number, cookieSource: CookieSource | null): Promise<void> {
   if (!isTauri()) {
-    standIns.setPendingCookieContainer(id, cookieContainer)
+    standIns.setPendingCookieSource(id, cookieSource)
     return
   }
-  await invoke("set_pending_cookie_container", { id, cookieContainer })
+  await invoke("set_pending_cookie_source", { id, cookieSource })
 }
 
 /** A pending link that lists several items was dealt with in the preview card's picker (items picked from it joined
@@ -1876,6 +1891,15 @@ export async function editWatchedSource(id: number, params: WatchedEditParams): 
   await invoke("edit_watched_source", { id, params })
 }
 
+/** Updates an existing watched source's cookie source override (`null` for Automatic). */
+export async function setWatchedCookieSource(id: number, cookieSource: CookieSource | null): Promise<void> {
+  if (!isTauri()) {
+    standIns.setWatchedCookieSource(id, cookieSource)
+    return
+  }
+  await invoke("set_watched_cookie_source", { id, cookieSource })
+}
+
 /** Resolves a live Save In folder preview for a watched source or a listing being watched. */
 export function previewWatchedFolder(request: WatchedFolderPreviewRequest): Promise<WatchedFolderPreview | null> {
   if (!isTauri()) return Promise.resolve(standIns.watchedFolderPreview(request))
@@ -2335,10 +2359,10 @@ export function getSupportedSites(): Promise<SupportedSites> {
   return invoke<SupportedSites>("supported_sites")
 }
 
-/** Firefox/Zen cookie containers discovered for the active cookie browser setting. */
-export function getBrowserContainers(): Promise<BrowserContainer[]> {
-  if (!isTauri()) return Promise.resolve(standIns.browserContainers())
-  return invoke<BrowserContainer[]>("browser_containers")
+/** Browser profiles and Firefox/Zen containers discovered across all supported browsers on this machine. */
+export function getBrowserCookieSources(): Promise<DiscoveredCookieSource[]> {
+  if (!isTauri()) return Promise.resolve(standIns.browserCookieSources())
+  return invoke<DiscoveredCookieSource[]>("browser_cookie_sources")
 }
 
 /** How downloads run: the download folder, how many at once, the speed limit, the cookies browser and the pause

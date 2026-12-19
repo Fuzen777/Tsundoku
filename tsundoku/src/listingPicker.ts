@@ -1,4 +1,5 @@
 import type { ItemKey } from "./bindings/ItemKey"
+import type { CookieSource } from "./bindings/CookieSource"
 import type { ListedItem } from "./bindings/ListedItem"
 import type { Listing } from "./bindings/Listing"
 import type { ListingKind } from "./bindings/ListingKind"
@@ -478,14 +479,14 @@ export function listedDetails(
 }
 
 /** What Download Selected's picks come from, which the Queue shows them together under. */
-export function sourceOf(listing: Listing, cookieContainer: string | null = null): QueueSource {
+export function sourceOf(listing: Listing, cookieSource: CookieSource | null = null): QueueSource {
   return {
     url: listing.url,
     kind: listing.kind,
     name: listing.title,
     siteName: listing.siteName,
     thumbnailUrl: listing.thumbnailUrl,
-    cookieContainer,
+    cookieSource,
   }
 }
 

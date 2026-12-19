@@ -12,14 +12,17 @@ import { TextInput } from "../../components/Field"
 import { MenuButton } from "../../components/MenuButton"
 import { StatusMessage } from "../../components/StatusMessage"
 import { describePreviewError, type ErrorDescription } from "../../errors"
+import { formatCookieSourceLabel } from "../../cookieSources"
 import { typeName } from "../../fileTypes"
 import { formatBytes, joinDetails } from "../../format"
 import { useAppActions } from "../../navigation"
 import {
+  useBrowserCookieSources,
   useDownloadDestination,
   useFileTypes,
   useFolderRules,
   usePresets,
+  useRuleCookiesFrom,
   useRuleLabel,
   useRulePreset,
   useRuleRightAway,
@@ -220,6 +223,7 @@ function TrialOutcome({
   const { navigate, showLink } = useAppActions()
   const { data: presets } = usePresets()
   const { data: rules } = useFolderRules()
+  const { data: cookieSources = [] } = useBrowserCookieSources()
   const hasPreset = !video.post && !video.files
   const { data: rulePreset, isPending: pickingPreset } = useRulePreset(video, ruleId)
   const presetId = hasPreset ? (rulePreset?.presetId ?? presets?.defaultId ?? null) : null
@@ -228,6 +232,7 @@ function TrialOutcome({
   const { data: skippedClipboard } = useRuleSkipClipboard(link, true)
   const { data: rightAway } = useRuleRightAway(video, presetId, ready)
   const { data: takeBrowser } = useRuleTakeBrowser(video, presetId, ready)
+  const { data: ruleCookies } = useRuleCookiesFrom(video, presetId, ready, ruleId)
   const { data: unpacking } = useRuleUnpacking(video, presetId, ready, ruleId)
   const { data: trial } = useRuleTrial(video, presetId, ready, ruleId)
   const ruleLabel = useRuleLabel()
@@ -275,6 +280,7 @@ function TrialOutcome({
   decides(rulePreset?.rule, text.aspects.preset)
   decides(skippedClipboard ? null : rightAway?.rule, text.aspects.rightAway)
   decides(takeBrowser?.rule, text.aspects.browser)
+  decides(ruleCookies?.rule, text.aspects.cookies)
   decides(unpacking?.rule, text.aspects.archives)
   const pickedNumber = (rules?.findIndex((rule) => rule.id === ruleId) ?? -1) + 1
 
@@ -393,6 +399,16 @@ function TrialOutcome({
             </span>
           ) : (
             <span className="text-fg-secondary">{text.asBrowserSettingsSay}</span>
+          )}
+        </Row>
+        <Row label={text.cookies}>
+          {ruleCookies ? (
+            <span className="flex items-center gap-1.5 text-fg-secondary">
+              {formatCookieSourceLabel(ruleCookies.cookiesFrom, cookieSources) ?? strings.cookieSources.automatic}
+              {ruleLink(ruleCookies.rule)}
+            </span>
+          ) : (
+            <span className="text-fg-secondary">{text.asCookieSettingsSay}</span>
           )}
         </Row>
         <Row label={text.archives}>

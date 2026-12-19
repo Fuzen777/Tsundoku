@@ -485,6 +485,23 @@ const MIGRATIONS: &[&str] = &[
             )
           );
     CREATE INDEX idx_downloads_origin ON downloads (origin);",
+    // 54: unified CookieSource (cookie_browser, cookie_profile, cookie_container) on pending_links, queue_items,
+    // and watched_sources, plus persisted resolved_cookies attribution on watched_sources (TSUN-088).
+    "ALTER TABLE pending_links ADD COLUMN cookie_browser TEXT;
+    ALTER TABLE pending_links ADD COLUMN cookie_profile TEXT;
+    ALTER TABLE queue_items ADD COLUMN cookie_browser TEXT;
+    ALTER TABLE queue_items ADD COLUMN cookie_profile TEXT;
+    ALTER TABLE watched_sources ADD COLUMN cookie_browser TEXT;
+    ALTER TABLE watched_sources ADD COLUMN cookie_profile TEXT;
+    ALTER TABLE watched_sources ADD COLUMN resolved_cookies TEXT;
+    DROP INDEX IF EXISTS watched_sources_url_container;
+    CREATE UNIQUE INDEX watched_sources_url_cookie_source
+        ON watched_sources (
+            url,
+            COALESCE(cookie_browser, ''),
+            COALESCE(cookie_profile, ''),
+            COALESCE(cookie_container, '')
+        );",
 ];
 
 pub struct Database {
@@ -1142,6 +1159,82 @@ mod tests {
                 (4, "torrent".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn migrates_cookie_sources_and_allows_same_watched_url_across_browsers_and_profiles() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tsundoku.db");
+        let cookie_migration = MIGRATIONS
+            .iter()
+            .position(|migration| migration.contains("watched_sources_url_cookie_source"))
+            .unwrap();
+        {
+            let connection = Connection::open(&path).unwrap();
+            for migration in &MIGRATIONS[..cookie_migration] {
+                connection.execute_batch(migration).unwrap();
+            }
+            connection
+                .pragma_update(None, "user_version", cookie_migration as i64)
+                .unwrap();
+            connection
+                .execute_batch(
+                    "INSERT INTO pending_links (link, state, added_at, cookie_container)
+                     VALUES ('https://x.com/i/history/likes', 'needsPicking', 1, 'firefox-container-6');
+                     INSERT INTO queue_items (video, preset, folder, state, overwrite, added_at, cookie_container)
+                     VALUES ('{}', 'null', 'D:\\', 'waiting', 0, 1, 'firefox-container-6');
+                     INSERT INTO watched_sources (url, kind, name, site_name, added_at, cookie_container)
+                     VALUES ('https://x.com/i/history/likes', 'account', 'X Likes', 'x.com', 1, 'firefox-container-6');",
+                )
+                .unwrap();
+        }
+
+        let database = Database::open(&path).unwrap();
+        let connection = database.lock();
+        let (p_browser, p_profile, p_container): (Option<String>, Option<String>, Option<String>) =
+            connection
+                .query_row(
+                    "SELECT cookie_browser, cookie_profile, cookie_container FROM pending_links",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap();
+        assert_eq!(p_browser, None);
+        assert_eq!(p_profile, None);
+        assert_eq!(p_container.as_deref(), Some("firefox-container-6"));
+
+        let (q_browser, q_container): (Option<String>, Option<String>) = connection
+            .query_row(
+                "SELECT cookie_browser, cookie_container FROM queue_items",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(q_browser, None);
+        assert_eq!(q_container.as_deref(), Some("firefox-container-6"));
+
+        // Same URL across distinct (browser, profile, container) tuples succeeds.
+        connection
+            .execute_batch(
+                "INSERT INTO watched_sources (url, kind, name, site_name, added_at, cookie_browser, cookie_profile, cookie_container)
+                 VALUES
+                    ('https://x.com/i/history/likes', 'account', 'X Likes (Zen Main)', 'x.com', 2, 'zen', 'Default', 'firefox-container-6'),
+                    ('https://x.com/i/history/likes', 'account', 'X Likes (Zen Work)', 'x.com', 3, 'zen', 'Work', 'firefox-container-6'),
+                    ('https://x.com/i/history/likes', 'account', 'X Likes (Chrome)', 'x.com', 4, 'chrome', 'Profile 1', NULL);",
+            )
+            .unwrap();
+        let count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM watched_sources", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 4);
+
+        // Exact duplicate 4-tuple is rejected.
+        let dup = connection.execute(
+            "INSERT INTO watched_sources (url, kind, name, site_name, added_at, cookie_browser, cookie_profile, cookie_container)
+             VALUES ('https://x.com/i/history/likes', 'account', 'Dup', 'x.com', 5, 'zen', 'Work', 'firefox-container-6')",
+            [],
+        );
+        assert!(dup.is_err());
     }
 
     #[test]

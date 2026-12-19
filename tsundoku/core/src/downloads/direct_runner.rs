@@ -310,10 +310,14 @@ fn open_response(
             Ok((response, Some(total)))
         }
         Err(not) if needs_auth_cookies(&not) => {
-            if let Some(cookie_header) = browsers::firefox_cookie_header(
+            let effective_source = job
+                .cookie_source
+                .clone()
+                .or_else(|| job.rule_cookies.clone());
+            if let Some(cookie_header) = browsers::firefox_cookie_header_for_source(
                 &direct.file.download_url,
                 direct.file.browser.as_deref(),
-                direct.file.store_id.as_deref(),
+                effective_source.as_ref(),
             ) {
                 let mut retry_headers = HeaderMap::new();
                 retry_headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
@@ -495,7 +499,8 @@ mod tests {
             stream_referer: None,
             stream_title: None,
             browser_cookies: None,
-            cookie_container: None,
+            cookie_source: None,
+            rule_cookies: None,
         }
     }
 

@@ -15,6 +15,7 @@ use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
+use crate::browsers::CookieSource;
 use crate::file_types::{self, FileType, FileTypeList};
 use crate::hosts::Host;
 use crate::metadata::{PixivWorkType, TagLanguage, VideoInfo, tag_list};
@@ -139,6 +140,11 @@ pub struct FolderRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub take_browser: Option<TakeBrowserAction>,
+    /// Where matching downloads read browser cookies from (overrides Settings → Cookies per-site default and
+    /// Automatic). Missing in rules saved before 0.2.200, and omitted from JSON while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cookies_from: Option<CookieSource>,
 }
 
 /// How an automatic rule handles matching browser downloads (`FolderRule.take_browser`). Deserializes both
@@ -489,6 +495,16 @@ pub struct TorrentFolderRule {
     pub rule: u32,
 }
 
+/// Where matching downloads read browser cookies from, and the rule that says so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CookiesFromRule {
+    pub cookies_from: CookieSource,
+    /// The rule, numbered from 1 as the Rules view lists them.
+    pub rule: u32,
+}
+
 /// Whether browser downloads are taken by the rules, and the rule that says so, for Rules' Test a Link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -683,6 +699,7 @@ pub fn with_catch_all_first(rules: Vec<FolderRule>) -> Vec<FolderRule> {
             seed: None,
             torrent_folder: None,
             take_browser: None,
+            cookies_from: None,
             join: ConditionJoin::All,
             ..rule
         },
@@ -723,6 +740,7 @@ pub fn catch_all_rule() -> FolderRule {
         seed: None,
         torrent_folder: None,
         take_browser: None,
+        cookies_from: None,
         join: ConditionJoin::All,
     }
 }
@@ -761,6 +779,7 @@ pub fn small_browser_downloads_rule() -> FolderRule {
         seed: None,
         torrent_folder: None,
         take_browser: Some(TakeBrowserAction::Adopt),
+        cookies_from: None,
         join: ConditionJoin::All,
     }
 }
@@ -783,7 +802,8 @@ pub fn migrate_small_browser_starter(rules: &mut [FolderRule]) {
             && rule.download_right_away.is_none()
             && rule.unpack.is_none()
             && rule.seed.is_none()
-            && rule.torrent_folder.is_none();
+            && rule.torrent_folder.is_none()
+            && rule.cookies_from.is_none();
         if untouched {
             rule.take_browser = Some(TakeBrowserAction::Adopt);
         }
@@ -817,6 +837,7 @@ pub fn posts_folder_rule(folder: &str) -> FolderRule {
         seed: None,
         torrent_folder: None,
         take_browser: None,
+        cookies_from: None,
         join: ConditionJoin::All,
     }
 }
@@ -1337,6 +1358,11 @@ impl FolderRule {
                 .as_deref()
                 .is_none_or(|folder| folder.trim().is_empty())
             && self.take_browser.is_none()
+            && self
+                .cookies_from
+                .clone()
+                .and_then(CookieSource::normalized)
+                .is_none()
         {
             return Err(RuleError::NoAction { rule: number });
         }
@@ -1945,12 +1971,75 @@ pub fn take_browser_depends_on_size_with_skip(
                 .any(|condition| condition.field == RuleField::Size))
 }
 
-/// Evaluates whether the built-in `Skip from Clipboard` rule matches `link` from URL/magnet fields alone (no probe).
-pub fn should_skip_clipboard(rule: &SkipRule, link: &str) -> bool {
-    if !rule.is_active() {
-        return false;
+/// Where matching downloads read browser cookies from: the rule picked for a download (`picked`, by ID) when it
+/// picks one, else the last automatic rule that's on, sets one and matches, with that rule.
+pub fn cookies_from_rule(
+    rules: &[FolderRule],
+    subject: &RuleSubject<'_>,
+    picked: Option<&str>,
+) -> Option<CookiesFromRule> {
+    let decided = |index: usize, rule: &FolderRule| {
+        rule.cookies_from
+            .clone()
+            .and_then(CookieSource::normalized)
+            .map(|cookies_from| CookiesFromRule {
+                cookies_from,
+                rule: rule_number(index),
+            })
+    };
+    picked_rule(rules, picked)
+        .and_then(|(index, rule)| decided(index, rule))
+        .or_else(|| {
+            rules.iter().enumerate().rev().find_map(|(index, rule)| {
+                (rule.applies_by_itself() && rule.matches(subject))
+                    .then(|| decided(index, rule))
+                    .flatten()
+            })
+        })
+}
+
+/// Evaluates `cookies_from_rule` from a URL/magnet link alone (used before metadata fetch when reading previews or
+/// listings).
+pub fn cookies_from_link(
+    rules: &[FolderRule],
+    file_types: &[FileType],
+    link: &str,
+    picked: Option<&str>,
+) -> Option<CookiesFromRule> {
+    if !rules.iter().any(|rule| rule.cookies_from.is_some()) {
+        return None;
     }
-    let video = if let Some(magnet) = crate::torrents::links::MagnetLink::parse(link) {
+    let video = video_for_link(link);
+    let subject = RuleSubject {
+        video: &video,
+        preset: None,
+        file_types,
+        known_size: None,
+    };
+    let decided = |index: usize, rule: &FolderRule| {
+        rule.cookies_from
+            .clone()
+            .and_then(CookieSource::normalized)
+            .map(|cookies_from| CookiesFromRule {
+                cookies_from,
+                rule: rule_number(index),
+            })
+    };
+    picked_rule(rules, picked)
+        .and_then(|(index, rule)| decided(index, rule))
+        .or_else(|| {
+            rules.iter().enumerate().rev().find_map(|(index, rule)| {
+                (rule.applies_by_itself() && rule.matches_with(&subject, &[link]))
+                    .then(|| decided(index, rule))
+                    .flatten()
+            })
+        })
+}
+
+/// Builds a lightweight `VideoInfo` from a URL or magnet link for pre-fetch rule evaluation (`should_skip_clipboard`
+/// and `cookies_from_link`).
+pub fn video_for_link(link: &str) -> VideoInfo {
+    if let Some(magnet) = crate::torrents::links::MagnetLink::parse(link) {
         VideoInfo {
             site: crate::torrents::SITE.to_owned(),
             site_name: crate::torrents::SITE_NAME.to_owned(),
@@ -2012,7 +2101,15 @@ pub fn should_skip_clipboard(rule: &SkipRule, link: &str) -> bool {
             trackers: Vec::new(),
             direct: None,
         }
-    };
+    }
+}
+
+/// Evaluates whether the built-in `Skip from Clipboard` rule matches `link` from URL/magnet fields alone (no probe).
+pub fn should_skip_clipboard(rule: &SkipRule, link: &str) -> bool {
+    if !rule.is_active() {
+        return false;
+    }
+    let video = video_for_link(link);
     let subject = RuleSubject {
         video: &video,
         preset: None,
@@ -2520,6 +2617,23 @@ impl RuleManager {
         )
     }
 
+    /// Where matching downloads read browser cookies from, for Rules' Test a Link (`cookies_from_rule`).
+    pub fn cookies_from(
+        &self,
+        video: &VideoInfo,
+        preset: Option<&Preset>,
+        picked: Option<&str>,
+    ) -> Option<CookiesFromRule> {
+        let settings = self.settings.get();
+        let subject = RuleSubject {
+            video,
+            preset,
+            file_types: &settings.file_types,
+            known_size: None,
+        };
+        cookies_from_rule(&settings.rules.list, &subject, picked)
+    }
+
     /// The history's newest downloads `draft`, a rule being edited, matches, with what it would make of them
     /// (`examples::examples`).
     pub fn examples(
@@ -2543,6 +2657,7 @@ impl RuleManager {
                 .take()
                 .map(|id| id.trim().to_owned())
                 .filter(|id| !id.is_empty());
+            rule.cookies_from = rule.cookies_from.take().and_then(CookieSource::normalized);
             for condition in &mut rule.conditions {
                 condition.value = condition.tidied_value();
             }
@@ -3079,6 +3194,7 @@ mod tests {
             seed: None,
             torrent_folder: None,
             take_browser: None,
+            cookies_from: None,
             join: ConditionJoin::All,
         }
     }
@@ -5921,5 +6037,78 @@ mod tests {
             manager.save_skip_rules(bad),
             Err(RuleError::InvalidPattern { rule: 0, .. })
         ));
+    }
+
+    #[test]
+    fn evaluates_and_validates_cookies_from_rule_action() {
+        let chrome_src = CookieSource::from_parts(
+            Some(crate::settings::CookiesBrowser::Chrome),
+            Some("Profile 1"),
+            None,
+        )
+        .unwrap();
+        let zen_r18 = CookieSource::from_parts(
+            Some(crate::settings::CookiesBrowser::Zen),
+            Some("Work"),
+            Some("firefox-container-6"),
+        )
+        .unwrap();
+        let x_rule = FolderRule {
+            id: "rule-x".to_owned(),
+            cookies_from: Some(chrome_src.clone()),
+            ..rule(
+                vec![condition(RuleField::Site, RuleOperator::Is, "x.com")],
+                "",
+            )
+        };
+        let manual_rule = FolderRule {
+            id: "rule-manual".to_owned(),
+            manual: true,
+            cookies_from: Some(zen_r18.clone()),
+            ..rule(vec![], "")
+        };
+        let rules = vec![catch_all_rule(), x_rule, manual_rule];
+
+        // Validation accepts a rule whose sole action is cookies_from.
+        let folder = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::open(folder.path().join("settings.json")).unwrap());
+        let manager = RuleManager::new(store);
+        let saved = manager.save(rules.clone()).unwrap();
+        assert_eq!(saved[1].cookies_from, Some(chrome_src.clone()));
+
+        // Link-based evaluation resolves automatic matching rule and picked manual override.
+        assert_eq!(
+            cookies_from_link(
+                &saved,
+                file_types::defaults(),
+                "https://x.com/i/history/likes",
+                None
+            ),
+            Some(CookiesFromRule {
+                cookies_from: chrome_src,
+                rule: 2,
+            })
+        );
+        assert_eq!(
+            cookies_from_link(
+                &saved,
+                file_types::defaults(),
+                "https://x.com/i/history/likes",
+                Some("rule-manual"),
+            ),
+            Some(CookiesFromRule {
+                cookies_from: zen_r18,
+                rule: 3,
+            })
+        );
+        assert_eq!(
+            cookies_from_link(
+                &saved,
+                file_types::defaults(),
+                "https://youtube.com/watch?v=1",
+                None
+            ),
+            None
+        );
     }
 }

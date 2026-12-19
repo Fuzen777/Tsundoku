@@ -39,6 +39,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::browsers::{CookieAttribution, CookieSource};
 use crate::cancel::CancelToken;
 use crate::database::Database;
 use crate::debug_log::{self, Area};
@@ -65,7 +66,7 @@ pub trait ListingReader: Send + Sync {
     fn read(
         &self,
         url: &str,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
         cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
     ) -> Result<Listing, PreviewError>;
@@ -74,12 +75,12 @@ pub trait ListingReader: Send + Sync {
     fn read_with_progress(
         &self,
         url: &str,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
         cancel: &CancelToken,
         reached: &dyn Fn(&Listing) -> bool,
         _on_progress: &(dyn Fn(ListingProgress) + Sync),
     ) -> Result<Listing, PreviewError> {
-        self.read(url, cookie_container, cancel, reached)
+        self.read(url, cookie_source, cancel, reached)
     }
 }
 
@@ -236,9 +237,12 @@ pub struct WatchedSource {
     /// Pinned by the user into the top Pinned section in Feeds (preserving pinned state across disable/enable).
     #[serde(default)]
     pub pinned: bool,
-    /// Optional Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
+    /// Explicit `Browser · Profile · Container` cookie source configured for this Feed (`None` = Rules / Automatic).
     #[serde(default)]
-    pub cookie_container: Option<String>,
+    pub cookie_source: Option<CookieSource>,
+    /// Last concrete `Browser · Profile · Container` identity resolved when checking or following this Feed.
+    #[serde(default)]
+    pub resolved_cookies: Option<CookieAttribution>,
 }
 
 /// An item of a watched source, with what the history and the queue say about it now.
@@ -351,7 +355,9 @@ pub struct NewWatchedSource {
     pub folder: Option<String>,
     pub preset_id: Option<String>,
     #[serde(default)]
-    pub cookie_container: Option<String>,
+    pub cookie_source: Option<CookieSource>,
+    #[serde(default)]
+    pub resolved_cookies: Option<CookieAttribution>,
 }
 
 /// Result of watching a listing from the picker (`add_watched_source`): the new source's ID and every item queued now.
@@ -374,7 +380,7 @@ pub struct WatchedEditParams {
     pub preset_id: Option<String>,
     pub new_items_start: Option<NewItemsStart>,
     pub unpack: Option<RuleUnpacking>,
-    pub cookie_container: Option<String>,
+    pub cookie_source: Option<CookieSource>,
 }
 
 /// Request to resolve a live Save In folder preview for a watched source or a listing being watched.
@@ -496,11 +502,10 @@ impl WatchedSources {
         &self,
         new: NewWatchedSource,
     ) -> Result<AddedWatchedSource, WatchedError> {
-        let cookie_container =
-            crate::browsers::normalize_container_id(new.cookie_container.as_deref());
+        let cookie_source = new.cookie_source.and_then(CookieSource::normalized);
         if self
             .store
-            .find_by_url_and_container(&new.url, cookie_container.as_deref())?
+            .find_by_url_and_source(&new.url, cookie_source.as_ref())?
             .is_some()
         {
             return Err(WatchedError::AlreadyWatched);
@@ -580,7 +585,8 @@ impl WatchedSources {
             last_error: None,
             disabled: false,
             pinned: false,
-            cookie_container,
+            cookie_source,
+            resolved_cookies: new.resolved_cookies,
         };
         let queued: Vec<ItemKey> = items
             .iter()
@@ -628,25 +634,25 @@ impl WatchedSources {
                 preset_id: blank_to_none(preset_id),
                 new_items_start,
                 unpack,
-                cookie_container: None,
+                cookie_source: None,
             },
         )?;
         self.notify();
         Ok(())
     }
 
-    /// Updates editable settings of an existing watched source, including its cookie container override.
+    /// Updates editable settings of an existing watched source, including its cookie source override.
     pub fn edit_source(&self, id: i64, params: WatchedEditParams) -> Result<(), WatchedError> {
         let current = self.store.source(id)?.ok_or(WatchedError::NotFound)?;
-        let cookie_container =
-            crate::browsers::normalize_container_id(params.cookie_container.as_deref());
+        let cookie_source = params.cookie_source.and_then(CookieSource::normalized);
         if let Some(other) = self
             .store
-            .find_by_url_and_container(&current.url, cookie_container.as_deref())?
+            .find_by_url_and_source(&current.url, cookie_source.as_ref())?
             && other != id
         {
             return Err(WatchedError::AlreadyWatched);
         }
+        let source_changed = current.cookie_source != cookie_source;
         self.store.set_choices(
             id,
             store::StoredChoices {
@@ -655,9 +661,35 @@ impl WatchedSources {
                 preset_id: blank_to_none(params.preset_id),
                 new_items_start: params.new_items_start,
                 unpack: params.unpack,
-                cookie_container: Some(cookie_container),
+                cookie_source: Some(cookie_source),
             },
         )?;
+        if source_changed {
+            self.store.set_resolved_cookies(id, None)?;
+        }
+        self.notify();
+        Ok(())
+    }
+
+    /// Switches only the `CookieSource` override of an existing watched source in 1 click.
+    pub fn set_cookie_source(
+        &self,
+        id: i64,
+        cookie_source: Option<CookieSource>,
+    ) -> Result<(), WatchedError> {
+        let current = self.store.source(id)?.ok_or(WatchedError::NotFound)?;
+        let cookie_source = cookie_source.and_then(CookieSource::normalized);
+        if current.cookie_source == cookie_source {
+            return Ok(());
+        }
+        if let Some(other) = self
+            .store
+            .find_by_url_and_source(&current.url, cookie_source.as_ref())?
+            && other != id
+        {
+            return Err(WatchedError::AlreadyWatched);
+        }
+        self.store.set_cookie_source(id, cookie_source.as_ref())?;
         self.notify();
         Ok(())
     }
@@ -1267,17 +1299,15 @@ impl WatchedSources {
         self.skipped_at_in(page, None)
     }
 
-    /// Like `skipped_at`, matching a specific `(page, cookie_container)` watched source when `cookie_container` is
-    /// given.
+    /// Like `skipped_at`, matching a specific `(page, cookie_source)` watched source when `cookie_source` is given.
     pub fn skipped_at_in(
         &self,
         page: &str,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
     ) -> Result<Vec<ItemKey>, WatchedError> {
-        let container = crate::browsers::normalize_container_id(cookie_container);
-        let found = if container.is_some() {
-            self.store
-                .find_by_url_and_container(page, container.as_deref())?
+        let source = cookie_source.cloned().and_then(CookieSource::normalized);
+        let found = if source.is_some() {
+            self.store.find_by_url_and_source(page, source.as_ref())?
         } else {
             self.store.find_by_url(page)?
         };
@@ -1299,17 +1329,16 @@ impl WatchedSources {
         self.skip_at_in(page, None, keys)
     }
 
-    /// Like `skip_at`, matching a specific `(page, cookie_container)` watched source when `cookie_container` is given.
+    /// Like `skip_at`, matching a specific `(page, cookie_source)` watched source when `cookie_source` is given.
     pub fn skip_at_in(
         &self,
         page: &str,
-        cookie_container: Option<&str>,
+        cookie_source: Option<&CookieSource>,
         keys: &[ItemKey],
     ) -> Result<(), WatchedError> {
-        let container = crate::browsers::normalize_container_id(cookie_container);
-        let found = if container.is_some() {
-            self.store
-                .find_by_url_and_container(page, container.as_deref())?
+        let source = cookie_source.cloned().and_then(CookieSource::normalized);
+        let found = if source.is_some() {
+            self.store.find_by_url_and_source(page, source.as_ref())?
         } else {
             self.store.find_by_url(page)?
         };
@@ -1509,7 +1538,7 @@ impl WatchedSources {
                 }),
                 None => self.reader.read_with_progress(
                     &source.url,
-                    source.cookie_container.as_deref(),
+                    source.cookie_source.as_ref(),
                     &CancelToken::new(),
                     &reached,
                     &|progress| {
@@ -1523,6 +1552,9 @@ impl WatchedSources {
             match read {
                 Ok(found) => {
                     self.queue.site_worked(&source.url);
+                    let _ = self
+                        .store
+                        .set_resolved_cookies(id, found.resolved_cookies.as_ref());
                     self.keep_new(&source, &found, &known, |item| is_known(item))
                 }
                 Err(PreviewError::TooManyRequests { detail, .. }) => {
@@ -1773,7 +1805,8 @@ impl WatchedSources {
             skipped_items,
             disabled: source.disabled,
             pinned: source.pinned,
-            cookie_container: source.cookie_container,
+            cookie_source: source.cookie_source,
+            resolved_cookies: source.resolved_cookies,
         }
     }
 
@@ -1809,14 +1842,14 @@ impl SourceChoices for WatchedChoices {
     /// Items, or from its list in the preview card. `None` once it's no longer watched, or when it can't be read.
     fn unpacking(&self, source: &QueueSource) -> Option<RuleUnpacking> {
         self.store
-            .unpacking_of_in(&source.url, source.cookie_container.as_deref())
+            .unpacking_of_in(&source.url, source.cookie_source.as_ref())
             .ok()
             .flatten()
     }
 
     fn folder_template(&self, source: &QueueSource) -> Option<String> {
         self.store
-            .source_by_url_and_container(&source.url, source.cookie_container.as_deref())
+            .source_by_url_and_source(&source.url, source.cookie_source.as_ref())
             .ok()
             .flatten()
             .and_then(|watched| watched.folder)
@@ -1824,7 +1857,7 @@ impl SourceChoices for WatchedChoices {
 
     fn preset_id(&self, source: &QueueSource) -> Option<String> {
         self.store
-            .source_by_url_and_container(&source.url, source.cookie_container.as_deref())
+            .source_by_url_and_source(&source.url, source.cookie_source.as_ref())
             .ok()
             .flatten()
             .and_then(|watched| watched.preset_id)
@@ -1915,7 +1948,7 @@ fn queue_source(source: &StoredSource) -> QueueSource {
         name: source.shown_name().to_owned(),
         site_name: source.site_name.clone(),
         thumbnail_url: source.thumbnail_url.clone(),
-        cookie_container: source.cookie_container.clone(),
+        cookie_source: source.cookie_source.clone(),
     }
 }
 

@@ -33,6 +33,7 @@ import {
   openDownload,
   openWebPage,
   removeWatchedSource,
+  setWatchedCookieSource,
   showDownloadInFolder,
   skipLockedAllWatchedItems,
   skipLockedWatchedItems,
@@ -40,6 +41,7 @@ import {
   skipWatchedItems,
 } from "../api"
 import { describeUnpacking, UNPACKING_CHOICES, type UnpackingChoice } from "../archives"
+import type { CookieSource } from "../bindings/CookieSource"
 import type { HistoryVideo } from "../bindings/HistoryVideo"
 import type { ItemKey } from "../bindings/ItemKey"
 import type { NewItemsStart } from "../bindings/NewItemsStart"
@@ -52,7 +54,7 @@ import { GroupedList } from "../components/ArrangedList"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
 import { Collapsible } from "../components/Collapsible"
-import { ContainerBadge, ContainerSelect } from "../components/ContainerSelect"
+import { CookieSourceSelect, CookieSourceSwitcher } from "../components/CookieSourceSelect"
 import { ContextMenu } from "../components/ContextMenu"
 import { EmptyState } from "../components/EmptyState"
 import { FailureFixes } from "../components/FailureFixes"
@@ -109,7 +111,7 @@ import {
   useWatchedArrangement,
   useWatchedOptions,
   useWatchedSources,
-  useBrowserContainers,
+  useBrowserCookieSources,
 } from "../queries"
 import { setViewingWatchedSources, useWatchedProgress } from "../queueEvents"
 import { strings } from "../strings"
@@ -528,6 +530,7 @@ interface SourceCardProps {
 function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardProps) {
   const { data: presets } = usePresets()
   const { showWatchedDownloads } = useAppActions()
+  const { data: cookieSources = [] } = useBrowserCookieSources()
   const setSourceDisabled = useSetWatchedSourceDisabled()
   const setSourcePinned = useSetWatchedSourcePinned()
   const copyLink = useCopyLink()
@@ -629,7 +632,6 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
                   {disableBadge}
                 </span>
               )}
-              <ContainerBadge storeId={source.cookieContainer} />
             </span>
             <span className="truncate text-xs text-fg-secondary">
               {joinDetails([strings.picker.kinds[source.kind], source.siteName])}
@@ -648,6 +650,15 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
           </span>
         </button>
         <div className="flex shrink-0 items-center gap-1">
+          {(cookieSources.length > 0 || source.cookieSource !== null || source.resolvedCookies !== null) && (
+            <CookieSourceSwitcher
+              value={source.cookieSource}
+              resolvedCookies={source.resolvedCookies}
+              cookieSources={cookieSources}
+              disabled={source.checking}
+              onChange={(next) => act(() => setWatchedCookieSource(source.id, next))}
+            />
+          )}
           <IconButton
             label={source.checking ? text.checking : text.checkNow}
             icon={RefreshCw}
@@ -841,7 +852,7 @@ function SourceEditor({
 }) {
   const { data: presets } = usePresets()
   const { data: watchedOptions } = useWatchedOptions()
-  const { data: containers = [] } = useBrowserContainers()
+  const { data: cookieSources = [] } = useBrowserCookieSources()
   const nameInput = useRef<HTMLInputElement>(null)
   const [customName, setCustomName] = useState(source.customName ?? "")
   const [picture, setPicture] = useState(() => pictureDraftOf(source))
@@ -849,7 +860,7 @@ function SourceEditor({
   const [presetId, setPresetId] = useState(source.presetId ?? "")
   const [newItemsStart, setNewItemsStart] = useState<NewItemsStart | "default">(source.newItemsStart ?? "default")
   const [unpack, setUnpack] = useState<UnpackingChoice>(source.unpack ?? "default")
-  const [cookieContainer, setCookieContainer] = useState<string | null>(source.cookieContainer ?? null)
+  const [cookieSource, setCookieSource] = useState<CookieSource | null>(source.cookieSource ?? null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
 
@@ -871,7 +882,7 @@ function SourceEditor({
         presetId: presetId || null,
         newItemsStart: newItemsStart === "default" ? null : newItemsStart,
         unpack: unpack === "default" ? null : unpack,
-        cookieContainer,
+        cookieSource,
       })
       onDone()
     } catch (caught) {
@@ -920,14 +931,14 @@ function SourceEditor({
           </SelectInput>
         </Field>
       )}
-      {(containers.length > 0 || cookieContainer !== null) && (
-        <Field label={strings.containers.label} htmlFor={`watched-container-${source.id}`}>
-          <ContainerSelect
-            id={`watched-container-${source.id}`}
-            value={cookieContainer}
-            containers={containers}
+      {(cookieSources.length > 0 || cookieSource !== null) && (
+        <Field label={strings.cookieSources.label} htmlFor={`watched-cookie-source-${source.id}`}>
+          <CookieSourceSelect
+            id={`watched-cookie-source-${source.id}`}
+            value={cookieSource}
+            cookieSources={cookieSources}
             disabled={saving}
-            onChange={setCookieContainer}
+            onChange={setCookieSource}
           />
         </Field>
       )}

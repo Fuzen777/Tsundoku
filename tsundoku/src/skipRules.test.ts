@@ -54,7 +54,7 @@ function makePending(id: number, link: string, options: { resolvedUrl?: string; 
     creatorPicture: null,
     savedListing: null,
     packageId: null,
-    cookieContainer: null,
+    cookieSource: null,
     removedBefore: false,
   }
 }

@@ -1,13 +1,14 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { pickFolder, queryKeys, setDefaultPreset } from "../../api"
+import type { CookieSource } from "../../bindings/CookieSource"
 import type { CookiesBrowser } from "../../bindings/CookiesBrowser"
 import type { SitePace } from "../../bindings/SitePace"
 import type { SitePacing } from "../../bindings/SitePacing"
 import { AtOnceSelect } from "../../components/AtOnceSelect"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
-import { ContainerSelect } from "../../components/ContainerSelect"
+import { CookieSourceSelect } from "../../components/CookieSourceSelect"
 import { Field, SelectInput, TextInput } from "../../components/Field"
 import { HelpMenu } from "../../components/HelpMenu"
 import { IconButton } from "../../components/IconButton"
@@ -18,14 +19,14 @@ import { SpeedLimitField } from "../../components/SpeedLimitInput"
 import { StatusMessage } from "../../components/StatusMessage"
 import { Trash2 } from "lucide-react"
 import {
-  COMMON_CONTAINER_SITES,
+  COMMON_COOKIE_SITES,
   DEFAULT_CONTAINER_STORE_ID,
-  normalizeSiteContainerKey,
-} from "../../containers"
+  normalizeSiteCookieKey,
+} from "../../cookieSources"
 import { describePresetError, type ErrorDescription } from "../../errors"
 import {
   refreshDestinations,
-  useBrowserContainers,
+  useBrowserCookieSources,
   useDefaultDownloadFolder,
   usePresets,
   useSaveDownloadOptions,
@@ -394,44 +395,45 @@ function PaceLine({
 /** Settings → Cookies: where cookies are read from, for links that need a signed-in account. */
 export function CookiesSection() {
   const { options, save, error } = useSaveDownloadOptions()
-  const { data: containers = [] } = useBrowserContainers()
+  const { data: cookieSources = [] } = useBrowserCookieSources()
   const browser = options?.cookiesBrowser ?? null
-  const siteContainers = options?.siteContainers ?? {}
-  const entries = Object.entries(siteContainers).sort(([a], [b]) => a.localeCompare(b))
-  const defaultNewContainer =
-    containers.find((candidate) => candidate.storeId !== DEFAULT_CONTAINER_STORE_ID)?.storeId ??
-    containers[0]?.storeId ??
-    DEFAULT_CONTAINER_STORE_ID
+  const siteCookieSources = options?.siteCookieSources ?? {}
+  const entries = Object.entries(siteCookieSources).sort(([a], [b]) => a.localeCompare(b))
+  const defaultNewSource =
+    cookieSources.find((candidate) => candidate.source.container !== DEFAULT_CONTAINER_STORE_ID)?.source ??
+    cookieSources[0]?.source ??
+    null
 
   const [siteInput, setSiteInput] = useState("")
-  const [chosenNewContainer, setChosenNewContainer] = useState<string | null>(null)
+  const [chosenNewSource, setChosenNewSource] = useState<CookieSource | null>(null)
   const [siteError, setSiteError] = useState<string | null>(null)
-  const newContainer = chosenNewContainer ?? defaultNewContainer
+  const newCookieSource = chosenNewSource ?? defaultNewSource
 
   async function addSiteRule() {
-    const key = normalizeSiteContainerKey(siteInput)
+    const key = normalizeSiteCookieKey(siteInput)
     if (!key) {
-      setSiteError(strings.containers.invalidSite)
+      setSiteError(strings.cookieSources.invalidSite)
       return
     }
-    if (key in siteContainers) {
-      setSiteError(strings.containers.alreadyAdded)
+    if (key in siteCookieSources) {
+      setSiteError(strings.cookieSources.alreadyAdded)
       return
     }
+    if (!newCookieSource) return
     setSiteError(null)
-    const ok = await save({ siteContainers: { ...siteContainers, [key]: newContainer } })
+    const ok = await save({ siteCookieSources: { ...siteCookieSources, [key]: newCookieSource } })
     if (ok) setSiteInput("")
   }
 
-  function updateSiteRule(site: string, container: string | null) {
-    if (!container) return
-    void save({ siteContainers: { ...siteContainers, [site]: container } })
+  function updateSiteRule(site: string, source: CookieSource | null) {
+    if (!source) return
+    void save({ siteCookieSources: { ...siteCookieSources, [site]: source } })
   }
 
   function removeSiteRule(site: string) {
-    const next = { ...siteContainers }
+    const next = { ...siteCookieSources }
     delete next[site]
-    void save({ siteContainers: next })
+    void save({ siteCookieSources: next })
   }
 
   return (
@@ -459,26 +461,26 @@ export function CookiesSection() {
           </div>
           <p className="text-xs text-fg-muted">{text.cookiesHint}</p>
         </div>
-        {(containers.length > 0 || entries.length > 0) && (
+        {(cookieSources.length > 0 || entries.length > 0) && (
           <div className="flex flex-col gap-2 border-t border-line pt-3">
-            <p className="font-medium">{strings.containers.perSiteHeading}</p>
-            <p className="text-xs text-fg-muted">{strings.containers.perSiteHint}</p>
+            <p className="font-medium">{strings.cookieSources.perSiteHeading}</p>
+            <p className="text-xs text-fg-muted">{strings.cookieSources.perSiteHint}</p>
             {entries.length > 0 && (
               <div className="flex flex-col gap-1.5">
-                {entries.map(([site, storeId]) => (
+                {entries.map(([site, source]) => (
                   <div key={site} className="flex items-center gap-2">
                     <span className="min-w-36 truncate font-mono text-xs text-fg">{site}</span>
-                    <ContainerSelect
-                      aria-label={`${strings.containers.label}: ${site}`}
-                      className="w-48"
-                      value={storeId}
-                      containers={containers}
+                    <CookieSourceSelect
+                      aria-label={`${strings.cookieSources.label}: ${site}`}
+                      className="w-64"
+                      value={source ?? null}
+                      cookieSources={cookieSources}
                       includeDefaultOption={false}
                       disabled={!options}
                       onChange={(next) => updateSiteRule(site, next)}
                     />
                     <IconButton
-                      label={strings.containers.removeSite}
+                      label={strings.cookieSources.removeSite}
                       icon={Trash2}
                       disabled={!options}
                       onClick={() => removeSiteRule(site)}
@@ -489,9 +491,9 @@ export function CookiesSection() {
             )}
             <div className="flex flex-wrap items-center gap-2">
               <TextInput
-                aria-label={strings.containers.sitePlaceholder}
-                list="container-common-sites"
-                placeholder={strings.containers.sitePlaceholder}
+                aria-label={strings.cookieSources.sitePlaceholder}
+                list="cookie-source-common-sites"
+                placeholder={strings.cookieSources.sitePlaceholder}
                 className="w-60 font-mono"
                 value={siteInput}
                 disabled={!options}
@@ -506,26 +508,26 @@ export function CookiesSection() {
                   }
                 }}
               />
-              <datalist id="container-common-sites">
-                {COMMON_CONTAINER_SITES.map((site) => (
+              <datalist id="cookie-source-common-sites">
+                {COMMON_COOKIE_SITES.map((site) => (
                   <option key={site} value={site} />
                 ))}
               </datalist>
-              <ContainerSelect
-                aria-label={strings.containers.label}
-                className="w-44"
-                value={newContainer}
-                containers={containers}
+              <CookieSourceSelect
+                aria-label={strings.cookieSources.label}
+                className="w-60"
+                value={newCookieSource}
+                cookieSources={cookieSources}
                 includeDefaultOption={false}
-                disabled={!options || containers.length === 0}
-                onChange={(next) => setChosenNewContainer(next)}
+                disabled={!options || cookieSources.length === 0}
+                onChange={(next) => setChosenNewSource(next)}
               />
               <Button
                 variant="secondary"
-                disabled={!options || containers.length === 0 || !siteInput.trim()}
+                disabled={!options || cookieSources.length === 0 || !siteInput.trim() || !newCookieSource}
                 onClick={() => void addSiteRule()}
               >
-                {strings.containers.addSite}
+                {strings.cookieSources.addSite}
               </Button>
             </div>
             {siteError && (

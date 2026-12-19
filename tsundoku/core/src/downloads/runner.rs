@@ -17,6 +17,7 @@ use super::direct_runner::{self, BrowserCookies, DirectJob};
 use super::unpacking::{self, DownloadedFiles, UnpackJob};
 use super::{DownloadError, DownloadProgress, DownloadStage, file_runner, post_runner, progress};
 use crate::browser::SentHeader;
+use crate::browsers::CookieSource;
 use crate::cancel::CancelToken;
 use crate::hosts::check::BrowserCheck;
 use crate::metadata::{FileContents, PreviewError, classify_failure};
@@ -173,8 +174,10 @@ pub struct JobSpec {
     pub stream_title: Option<String>,
     /// Live bridge to fetch fresh container cookies before launching yt-dlp on a browser stream.
     pub browser_cookies: Option<Arc<dyn BrowserCookies>>,
-    /// Explicit or inherited Firefox/Zen cookie container ID (`firefox-default` or `firefox-container-<id>`).
-    pub cookie_container: Option<String>,
+    /// Explicit or inherited `Browser · Profile · Container` cookie source override.
+    pub cookie_source: Option<CookieSource>,
+    /// Cookie source matched by a Folder Rule (`Cookies From`), evaluated under `cookie_source`.
+    pub rule_cookies: Option<CookieSource>,
 }
 
 impl fmt::Debug for JobSpec {
@@ -699,7 +702,8 @@ mod tests {
             stream_referer: None,
             stream_title: None,
             browser_cookies: None,
-            cookie_container: None,
+            cookie_source: None,
+            rule_cookies: None,
         }
     }
 

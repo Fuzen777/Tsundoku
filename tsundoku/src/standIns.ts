@@ -10,9 +10,12 @@ import type { BackgroundSettings } from "./bindings/BackgroundSettings"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
 import type { LibtorrentNotice } from "./bindings/LibtorrentNotice"
 import type { BrowserStatus } from "./bindings/BrowserStatus"
-import type { BrowserContainer } from "./bindings/BrowserContainer"
+import type { CookieAttribution } from "./bindings/CookieAttribution"
+import type { CookieSource } from "./bindings/CookieSource"
+import type { CookiesFromRule } from "./bindings/CookiesFromRule"
+import type { DiscoveredCookieSource } from "./bindings/DiscoveredCookieSource"
 import type { ListingProgress } from "./bindings/ListingProgress"
-import { DEFAULT_CONTAINER_STORE_ID, normalizeContainerId } from "./containers"
+import { DEFAULT_CONTAINER_STORE_ID, findDiscoveredCookieSource, normalizeCookieSource } from "./cookieSources"
 import type { SeenDownload } from "./bindings/SeenDownload"
 import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
 import type { Destination } from "./bindings/Destination"
@@ -156,7 +159,7 @@ const channelSourceStandIn: QueueSource = {
   name: "jawed",
   siteName: "youtube.com",
   thumbnailUrl: "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg",
-  cookieContainer: null,
+  cookieSource: null,
 }
 const accountSourceStandIn: QueueSource = {
   url: "https://www.instagram.com/someaccount/",
@@ -164,7 +167,7 @@ const accountSourceStandIn: QueueSource = {
   name: "Some Account",
   siteName: "instagram.com",
   thumbnailUrl: null,
-  cookieContainer: null,
+  cookieSource: null,
 }
 
 /** A stand-in download's result, its file named after it. */
@@ -208,7 +211,7 @@ function queueStandIn(id: number, state: QueueItem["state"], title: string, extr
     progress: null,
     hold: null,
     packageId: null,
-    cookieContainer: null,
+    cookieSource: null,
     ...extra,
   }
 }
@@ -740,7 +743,7 @@ function pendingStandIn(id: number, link: string, fields: Partial<PendingLink> =
     creatorPicture: null,
     savedListing: null,
     packageId: null,
-    cookieContainer: null,
+    cookieSource: null,
     removedBefore: false,
     ...fields,
   }
@@ -1264,7 +1267,7 @@ export const standIns = {
     siteAtOnce: 0,
     rateLimit: null,
     cookiesBrowser: "automatic",
-    siteContainers: {},
+    siteCookieSources: {},
     postFileName: "{account} {date} {post} {number}",
     pacing: {
       instagram: { atOnce: 1, pause: { min: 3, max: 5 } },
@@ -1359,8 +1362,8 @@ export const standIns = {
     notifyStandInWatched()
   },
   addWatchedSource(source: NewWatchedSource): AddedWatchedSource {
-    const cookieContainer = normalizeContainerId(source.cookieContainer)
-    if (findWatchedSource(watchedStandIns(), source.url, cookieContainer)) {
+    const cookieSource = normalizeCookieSource(source.cookieSource)
+    if (findWatchedSource(watchedStandIns(), source.url, cookieSource)) {
       throw { kind: "alreadyWatched" }
     }
     const existingQueued = new Set(standIns.queueItems.map((item) => `${item.video.site}\0${item.video.videoId}`))
@@ -1423,7 +1426,8 @@ export const standIns = {
       skippedItems: [],
       disabled: false,
       pinned: false,
-      cookieContainer,
+      cookieSource,
+      resolvedCookies: source.resolvedCookies ?? standInAttribution(cookieSource),
     }
     standInAddedWatched.push(created)
     if (queuedVideos.length > 0) {
@@ -1433,7 +1437,7 @@ export const standIns = {
         name: created.customName ?? created.name,
         siteName: created.siteName,
         thumbnailUrl: created.thumbnailUrl,
-        cookieContainer: created.cookieContainer,
+        cookieSource: created.cookieSource,
       }
       standInPackageActions.addManyToQueue(
         queuedVideos.map((video) => {
@@ -1820,6 +1824,21 @@ export const standIns = {
     }
     if (video.direct?.fromBrowser && (video.files?.bytes ?? 0) < 5 * (1 << 20)) {
       return { takeBrowser: "adopt", rule: 7, name: "Small Browser Downloads" }
+    }
+    return null
+  },
+  ruleCookiesFrom(video: VideoInfo, ruleId: string | null = null): CookiesFromRule | null {
+    const list = standIns.folderRules
+    const pickedIndex = ruleId ? list.findIndex((rule) => rule.id === ruleId && rule.cookiesFrom) : -1
+    if (pickedIndex >= 0 && list[pickedIndex]?.cookiesFrom) {
+      return { cookiesFrom: list[pickedIndex].cookiesFrom, rule: pickedIndex + 1 }
+    }
+    for (let index = list.length - 1; index >= 0; index -= 1) {
+      const rule = list[index]
+      if (!rule.enabled || rule.manual || !rule.cookiesFrom) continue
+      if (matchesStandInConditions(rule.conditions, video)) {
+        return { cookiesFrom: rule.cookiesFrom, rule: index + 1 }
+      }
     }
     return null
   },
@@ -2251,7 +2270,12 @@ export const standIns = {
       error: { kind: "passwordNeeded", wrong: true, tried: 0 },
     }),
     pendingStandIn(16, "https://www.youtube.com/@NASA", { state: "needsPicking", caught: true, listing: "channel" }),
-    pendingStandIn(17, "https://x.com/i/history/likes", { state: "needsPicking", caught: true, listing: "account", cookieContainer: "firefox-container-6" }),
+    pendingStandIn(17, "https://x.com/i/history/likes", {
+      state: "needsPicking",
+      caught: true,
+      listing: "account",
+      cookieSource: { browser: "zen", profile: "abc.Default (release)", container: "firefox-container-7" },
+    }),
     pendingStandIn(18, "https://soundcloud.com/someone/sets/an-album", { state: "needsPicking" }),
     pendingStandIn(15, "https://www.instagram.com/p/Copied1/", { state: "reading", caught: true }),
     pendingStandIn(9, "https://github.com/Fuzen777/Tsundoku", { state: "waiting", caught: true }),
@@ -2605,6 +2629,7 @@ export const standIns = {
     password: string | null = null,
     folderSize: number | null = null,
     listingSize: number | null = null,
+    cookieSource: CookieSource | null = null,
   ): Promise<LinkPreview> {
     const kind = standIns.listingKind(link)
     return new Promise((resolve, reject) =>
@@ -2616,7 +2641,11 @@ export const standIns = {
         } else if (link.includes("images")) {
           reject({ kind: "imagesNotSetUp" })
         } else if (kind) {
-          resolve({ kind: "listing", listing: listingStandIn(kind, isOnX(link), isBig(link), listingSize), skipped: [] })
+          resolve({
+            kind: "listing",
+            listing: listingStandIn(kind, isOnX(link), isBig(link), listingSize, cookieSource),
+            skipped: [],
+          })
         } else if (link.includes("instagram")) {
           resolve({ kind: "video", ...postStandIn })
         } else if (link.includes("gofile.io")) {
@@ -2744,25 +2773,35 @@ export const standIns = {
       return /pixiv\.net\/.*type=novel/i.test(link) ? null : "account"
     return null
   },
-  browserContainers(): BrowserContainer[] {
-    const browser = standIns.downloadOptions.cookiesBrowser
-    if (browser !== "automatic" && browser !== "firefox" && browser !== "zen" && browser !== "libreWolf" && browser !== "floorp" && browser !== "waterfox") {
-      return []
-    }
-    return [
-      { storeId: DEFAULT_CONTAINER_STORE_ID, name: "No Container", color: null },
-      { storeId: "firefox-container-6", name: "Personal", color: "blue" },
-      { storeId: "firefox-container-7", name: "R-18", color: "pink" },
-    ]
+  browserCookieSources(): DiscoveredCookieSource[] {
+    return [...STAND_IN_COOKIE_SOURCES]
   },
-  setPendingCookieContainer(id: number, cookieContainer: string | null): void {
+  setPendingCookieSource(id: number, cookieSource: CookieSource | null): void {
+    const normalized = normalizeCookieSource(cookieSource)
     let changed = false
     standIns.pendingLinks = standIns.pendingLinks.map((item) => {
       if (item.id !== id) return item
       changed = true
-      return { ...item, cookieContainer }
+      return { ...item, cookieSource: normalized }
     })
     if (changed) notifyStandInPending()
+  },
+  setWatchedCookieSource(id: number, cookieSource: CookieSource | null): void {
+    const normalized = normalizeCookieSource(cookieSource)
+    const current = watchedStandIns()
+    const target = current.find((source) => source.id === id)
+    if (!target) throw { kind: "notFound" }
+    const duplicate = findWatchedSource(current, target.url, normalized)
+    if (duplicate && duplicate.id !== id) {
+      throw { kind: "alreadyWatched" }
+    }
+    standInWatchedSourceOverrides.set(id, normalized)
+    const added = standInAddedWatched.find((source) => source.id === id)
+    if (added) {
+      added.cookieSource = normalized
+      added.resolvedCookies = standInAttribution(normalized)
+    }
+    notifyStandInWatched()
   },
 }
 
@@ -2793,8 +2832,75 @@ function isOnX(link: string): boolean {
  * an Instagram account whose last check failed and an X account with new posts, one of them found by the account too. */
 const standInDisabledSources = new Set<number>()
 const standInPinnedSources = new Set<number>()
+const STAND_IN_COOKIE_SOURCES: DiscoveredCookieSource[] = [
+  {
+    source: { browser: "zen", profile: "abc.Default (release)", container: DEFAULT_CONTAINER_STORE_ID },
+    profileName: "Default (release)",
+    containerName: "No Container",
+    containerColor: null,
+    isDefaultProfile: true,
+  },
+  {
+    source: { browser: "zen", profile: "abc.Default (release)", container: "firefox-container-6" },
+    profileName: "Default (release)",
+    containerName: "Personal",
+    containerColor: "blue",
+    isDefaultProfile: true,
+  },
+  {
+    source: { browser: "zen", profile: "abc.Default (release)", container: "firefox-container-7" },
+    profileName: "Default (release)",
+    containerName: "R-18",
+    containerColor: "pink",
+    isDefaultProfile: true,
+  },
+  {
+    source: { browser: "zen", profile: "work", container: DEFAULT_CONTAINER_STORE_ID },
+    profileName: "Work",
+    containerName: "No Container",
+    containerColor: null,
+    isDefaultProfile: false,
+  },
+  {
+    source: { browser: "zen", profile: "work", container: "firefox-container-2" },
+    profileName: "Work",
+    containerName: "Personal",
+    containerColor: "blue",
+    isDefaultProfile: false,
+  },
+  {
+    source: { browser: "chrome", profile: "Profile 1" },
+    profileName: "Work",
+    containerName: null,
+    containerColor: null,
+    isDefaultProfile: true,
+  },
+]
+
+function standInAttribution(source: CookieSource | null): CookieAttribution {
+  const matched = source
+    ? findDiscoveredCookieSource(source, STAND_IN_COOKIE_SOURCES)
+    : STAND_IN_COOKIE_SOURCES[0]
+  if (matched) {
+    return {
+      source: matched.source,
+      profileName: matched.profileName,
+      containerName: matched.containerName,
+      containerColor: matched.containerColor,
+    }
+  }
+  const fallback = normalizeCookieSource(source) ?? STAND_IN_COOKIE_SOURCES[0].source
+  return {
+    source: fallback,
+    profileName: fallback.profile ?? "Default",
+    containerName: fallback.container ?? null,
+    containerColor: null,
+  }
+}
+
 const standInRemovedSources = new Set<number>()
 const standInAddedWatched: WatchedSource[] = []
+const standInWatchedSourceOverrides = new Map<number, CookieSource | null>()
 let nextStandInWatchedId = 100
 
 function resolveStandInFolderTemplate(template: string, video: VideoInfo, presetName: string): string {
@@ -2852,7 +2958,8 @@ function watchedStandIns(): WatchedSource[] {
       skippedItems: channel.items.slice(5, 7).map(toItem),
       disabled: false,
       pinned: false,
-      cookieContainer: null,
+      cookieSource: null,
+      resolvedCookies: standInAttribution(null),
     },
     {
       id: 3,
@@ -2878,7 +2985,8 @@ function watchedStandIns(): WatchedSource[] {
       skippedItems: [],
       disabled: false,
       pinned: false,
-      cookieContainer: null,
+      cookieSource: null,
+      resolvedCookies: null,
     },
     {
       id: 4,
@@ -2904,7 +3012,8 @@ function watchedStandIns(): WatchedSource[] {
       skippedItems: [],
       disabled: false,
       pinned: false,
-      cookieContainer: null,
+      cookieSource: null,
+      resolvedCookies: null,
     },
     {
       id: 5,
@@ -2930,7 +3039,12 @@ function watchedStandIns(): WatchedSource[] {
       skippedItems: [],
       disabled: false,
       pinned: false,
-      cookieContainer: "firefox-container-6",
+      cookieSource: { browser: "zen", profile: "abc.Default (release)", container: "firefox-container-7" },
+      resolvedCookies: standInAttribution({
+        browser: "zen",
+        profile: "abc.Default (release)",
+        container: "firefox-container-7",
+      }),
     },
     {
       id: 6,
@@ -3013,7 +3127,8 @@ function watchedStandIns(): WatchedSource[] {
       skippedItems: [],
       disabled: false,
       pinned: false,
-      cookieContainer: null,
+      cookieSource: null,
+      resolvedCookies: null,
     },
     {
       id: 2,
@@ -3039,16 +3154,27 @@ function watchedStandIns(): WatchedSource[] {
       skippedItems: [],
       disabled: false,
       pinned: false,
-      cookieContainer: null,
+      cookieSource: null,
+      resolvedCookies: null,
     },
   ]
   return [...sources, ...standInAddedWatched]
     .filter((source) => !standInRemovedSources.has(source.id))
-    .map((source) => ({
-      ...source,
-      disabled: source.disabled || standInDisabledSources.has(source.id),
-      pinned: source.pinned || standInPinnedSources.has(source.id),
-    }))
+    .map((source) => {
+      const override = standInWatchedSourceOverrides.has(source.id)
+        ? standInWatchedSourceOverrides.get(source.id) ?? null
+        : source.cookieSource
+      const resolvedCookies = standInWatchedSourceOverrides.has(source.id)
+        ? standInAttribution(override)
+        : source.resolvedCookies
+      return {
+        ...source,
+        disabled: source.disabled || standInDisabledSources.has(source.id),
+        pinned: source.pinned || standInPinnedSources.has(source.id),
+        cookieSource: override,
+        resolvedCookies,
+      }
+    })
 }
 
 /** The stand-in's Load More or Load All in progress, which `cancelLoadingMore` stops. */
@@ -3056,9 +3182,16 @@ const loadingMore: { stopped: boolean; timer: ReturnType<typeof setTimeout> | nu
 
 /** A channel, a playlist or an account: Instagram's, which says how many posts it has, or with `onX` X's, which says
  * how many photos and videos instead: 372, or 28,260 on the `big` one. */
-function listingStandIn(kind: ListingKind, onX = false, big = false, customCount: number | null = null): Listing {
+function listingStandIn(
+  kind: ListingKind,
+  onX = false,
+  big = false,
+  customCount: number | null = null,
+  cookieSource: CookieSource | null = null,
+): Listing {
   const posts = kind === "account"
   const count = customCount ?? (kind === "playlist" ? 300 : 50)
+  const resolvedCookies = standInAttribution(cookieSource)
   if (posts && onX) {
     const link = big ? "https://x.com/bigaccount/media" : "https://x.com/someone/media"
     const title = big ? "A Big Account on X" : "Someone on X"
@@ -3082,8 +3215,9 @@ function listingStandIn(kind: ListingKind, onX = false, big = false, customCount
         cursor: null,
         channelId: null,
         media: { photos: place(40), videos: place(10), handedDownTo: null },
-        cookieContainer: null,
+        cookieSource,
       },
+      resolvedCookies,
     }
   }
   const title = { channel: "jawed", playlist: "A Long Playlist", account: "Some Account" }[kind]
@@ -3103,7 +3237,8 @@ function listingStandIn(kind: ListingKind, onX = false, big = false, customCount
     more:
       kind === "playlist" && customCount === null
         ? null
-        : { link, title, read: count, cursor: null, channelId: posts ? null : "UC4QobU6STFB0P71PMvOGN5A", media: null, cookieContainer: null },
+        : { link, title, read: count, cursor: null, channelId: posts ? null : "UC4QobU6STFB0P71PMvOGN5A", media: null, cookieSource },
+    resolvedCookies,
   }
 }
 
@@ -3411,7 +3546,7 @@ export const standInPackageActions = {
     folder: string | null,
     ruleId: string | null,
     packageId: number | null,
-    cookieContainer: string | null = null,
+    cookieSource: CookieSource | null = null,
   ): QueueItem {
     const pkg = packageId === null ? null : standInPackagesList.find((candidate) => candidate.id === packageId) ?? null
     const preset = presetStandIns.find((candidate) => candidate.id === presetId) ?? presetStandIns[0]
@@ -3425,7 +3560,7 @@ export const standInPackageActions = {
       folderChosen: Boolean(folder),
       folderFrom: folder ? null : pkg ? { kind: "package", id: pkg.id, name: pkg.name } : { kind: "downloadFolder" },
       packageId: folder ? null : pkg ? pkg.id : null,
-      cookieContainer,
+      cookieSource,
     })
     standIns.queueItems = [...standIns.queueItems, item]
     notifyStandInQueue()
@@ -3434,7 +3569,7 @@ export const standInPackageActions = {
   },
   addManyToQueue(picks: { video: VideoInfo; presetId: string | null; overwrite: boolean; folder?: string | null }[], source: QueueSource | null, packageId: number | null): number {
     const pkg = packageId === null ? null : standInPackagesList.find((candidate) => candidate.id === packageId) ?? null
-    const watched = source ? findWatchedSource(watchedStandIns(), source.url, source.cookieContainer) : null
+    const watched = source ? findWatchedSource(watchedStandIns(), source.url, source.cookieSource) : null
     for (const pick of picks) {
       const takesPreset = !pick.video.post && !pick.video.files
       const effectivePresetId = takesPreset ? (pick.presetId ?? watched?.presetId ?? null) : pick.presetId
@@ -3459,7 +3594,7 @@ export const standInPackageActions = {
                 ? { kind: "package", id: pkg.id, name: pkg.name }
                 : { kind: "downloadFolder" },
           packageId: pick.folder || watchedFolder ? null : pkg ? pkg.id : null,
-          cookieContainer: source?.cookieContainer ?? null,
+          cookieSource: source?.cookieSource ?? null,
         }),
       ]
     }

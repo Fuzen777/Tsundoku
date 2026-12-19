@@ -1110,6 +1110,7 @@ fn the_folder_rule() -> FolderRule {
         seed: None,
         torrent_folder: None,
         take_browser: None,
+        cookies_from: None,
     }
 }
 
@@ -1149,6 +1150,7 @@ fn the_folder_follows_the_rules() {
         seed: None,
         torrent_folder: None,
         take_browser: None,
+        cookies_from: None,
     };
     test.settings
         .update(|settings| settings.rules.list.push(rule))

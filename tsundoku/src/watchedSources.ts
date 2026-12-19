@@ -1,4 +1,5 @@
 import type { ItemGroup } from "./arrange"
+import type { CookieSource } from "./bindings/CookieSource"
 import type { HistoryQuery } from "./bindings/HistoryQuery"
 import type { HistoryVideo } from "./bindings/HistoryVideo"
 import type { NewItemsStart } from "./bindings/NewItemsStart"
@@ -7,7 +8,7 @@ import type { WatchedItem } from "./bindings/WatchedItem"
 import type { WatchedSort } from "./bindings/WatchedSort"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import type { VideoInfo } from "./bindings/VideoInfo"
-import { normalizeContainerId } from "./containers"
+import { normalizeCookieSource, sameCookieSource } from "./cookieSources"
 import type { MenuItem } from "./components/Menu"
 import { itemKey } from "./listingPicker"
 import { strings } from "./strings"
@@ -48,17 +49,15 @@ export function siteKey(siteName: string): string {
   return siteName.trim().toLowerCase()
 }
 
-/** Finds the watched source matching a listing's `(url, cookieContainer)` pair using normalized container IDs. */
-export function findWatchedSource<T extends Pick<WatchedSource, "url" | "cookieContainer">>(
+/** Finds the watched source matching a listing's `(url, cookieSource)` pair using normalized cookie sources. */
+export function findWatchedSource<T extends Pick<WatchedSource, "url" | "cookieSource">>(
   sources: readonly T[],
   url: string,
-  cookieContainer: string | null | undefined,
+  cookieSource: CookieSource | null | undefined,
 ): T | null {
-  const normalizedContainer = normalizeContainerId(cookieContainer)
+  const normalizedSource = normalizeCookieSource(cookieSource)
   return (
-    sources.find(
-      (source) => source.url === url && normalizeContainerId(source.cookieContainer) === normalizedContainer,
-    ) ?? null
+    sources.find((source) => source.url === url && sameCookieSource(source.cookieSource, normalizedSource)) ?? null
   )
 }
 

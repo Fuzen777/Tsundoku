@@ -2,9 +2,11 @@ import { useCallback, useMemo, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
   Ban,
+  Check,
   CircleAlert,
   CircleSlash,
   Clock,
+  Cookie,
   Download,
   ExternalLink,
   Film,
@@ -41,6 +43,7 @@ import {
   restoreRemovedPendingLinks,
   setPendingPostFiles,
   setPendingSharedFiles,
+  setPendingCookieSource,
   setPendingFolder,
   setPendingFolders,
   setPendingPackages,
@@ -64,7 +67,9 @@ import {
   type ItemGroup,
   type SortFacts,
 } from "../arrange"
+import type { CookieSource } from "../bindings/CookieSource"
 import type { Destination } from "../bindings/Destination"
+import type { DiscoveredCookieSource } from "../bindings/DiscoveredCookieSource"
 import type { ListGroup } from "../bindings/ListGroup"
 import type { Package } from "../bindings/Package"
 import type { PackagesOverview } from "../bindings/PackagesOverview"
@@ -78,12 +83,13 @@ import { useChapters } from "../chapters"
 import { ListingPicture } from "../components/ListingPicker"
 import { useCopy, useCopyLink } from "../copyLink"
 import { useKeptPicker } from "../keptPickers"
+import { formatCookieSourceOption, groupDiscoveredCookieSources, sameCookieSource } from "../cookieSources"
 import { nounOf } from "../listingPicker"
 import { ArrangeControls, GroupedList, type Bundling, type HeadingAction } from "../components/ArrangedList"
 import { VirtualGroupedListBody } from "../components/VirtualGroupedList"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
-import { ContainerBadge } from "../components/ContainerSelect"
+import { CookieSourceSwitcher } from "../components/CookieSourceSelect"
 import { ContextMenu, type ContextMenuItem } from "../components/ContextMenu"
 import { DestinationLine, PickedRuleWarning } from "../components/DestinationLine"
 import { DetailsDock } from "../components/DetailsDock"
@@ -134,6 +140,7 @@ import {
 } from "../pendingLinks"
 import {
   useAppearanceOptions,
+  useBrowserCookieSources,
   useDownloadDestination,
   useDownloadDestinations,
   useFolderRules,
@@ -871,6 +878,7 @@ function PendingRow({
 }: PendingRowProps) {
   const linkPackage = link.packageId !== null ? (packageMap(packages).get(link.packageId) ?? null) : null
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
+  const { data: cookieSources = [] } = useBrowserCookieSources()
   const removeLinks = useRemoveLinks()
   const copyLink = useCopyLink()
   const { pickFromPending, previewImages } = useAppActions()
@@ -927,7 +935,7 @@ function PendingRow({
   const renameTarget = pendingRenameTarget(link)
   const rowMenuItems = (): ContextMenuItem[] => [
     ...(link.state === "needsPicking"
-      ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link, link.cookieContainer) }]
+      ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link, link.cookieSource) }]
       : []),
     ...singlePendingPrefetchMenu(link, act),
     ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
@@ -962,6 +970,7 @@ function PendingRow({
         ]
       : []),
     ...singlePendingDestinationMenu(link, rules, ruleLabel, packages, onNewPackage, busy, act),
+    ...singlePendingCookiesMenu(link, cookieSources, act),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },
     { label: strings.pending.skipRule.menuLabel, icon: Ban, onSelect: onAddToSkipRule },
@@ -988,7 +997,7 @@ function PendingRow({
         menu.openFromKey(event)
       }}
       onDoubleClick={(event) => {
-        if (opensPicker && !onAControl(event.target)) pickFromPending(link.id, link.link, link.cookieContainer)
+        if (opensPicker && !onAControl(event.target)) pickFromPending(link.id, link.link, link.cookieSource)
       }}
       // Its double-click opens the picker rather than selecting a word of its title.
       onMouseDown={(event) => {
@@ -1025,7 +1034,21 @@ function PendingRow({
           <p className="min-w-0 truncate font-medium" data-tooltip={listed ? link.link : (video?.title ?? link.link)}>
             {listed?.listing.title ?? video?.title ?? linkLabel(link.link)}
           </p>
-          <ContainerBadge storeId={link.cookieContainer} />
+          {(link.cookieSource !== null || (link.state === "failed" && link.error?.kind === "signInRequired")) && (
+            <CookieSourceSwitcher
+              compact
+              value={link.cookieSource}
+              cookieSources={cookieSources}
+              onChange={(next) =>
+                act(async () => {
+                  await setPendingCookieSource(link.id, next)
+                  if (link.state === "failed") {
+                    await readPendingLinkAgain(link.id)
+                  }
+                })
+              }
+            />
+          )}
         </div>
         {listed ? (
           <p className="truncate text-xs text-fg-secondary tabular-nums">{listed.details}</p>
@@ -1191,7 +1214,7 @@ function PendingRow({
             label={strings.pending.pick}
             icon={ListChecks}
             variant="secondary"
-            onClick={() => pickFromPending(link.id, link.link, link.cookieContainer)}
+            onClick={() => pickFromPending(link.id, link.link, link.cookieSource)}
           />
         ) : link.state === "failed" ? (
           <IconButton
@@ -1286,6 +1309,39 @@ function singlePendingPrefetchMenu(link: PendingLink, act: (action: () => Promis
       onSelect: () => act(() => prefetchPendingLinks([link.id], forceRefresh).then(() => undefined)),
     },
   ]
+}
+
+/** Shared `Cookies From` submenu for List rows and Masonry/Gallery tiles. */
+function singlePendingCookiesMenu(
+  link: PendingLink,
+  cookieSources: readonly DiscoveredCookieSource[],
+  act: (action: () => Promise<void>) => void,
+): ContextMenuItem[] {
+  if (cookieSources.length === 0 && link.cookieSource === null) return []
+  const changeTo = (next: CookieSource | null) =>
+    act(async () => {
+      await setPendingCookieSource(link.id, next)
+      if (link.state === "failed") {
+        await readPendingLinkAgain(link.id)
+      }
+    })
+  const groups = groupDiscoveredCookieSources(cookieSources)
+  const items: ContextMenuItem[] = [
+    {
+      label: strings.cookieSources.automatic,
+      icon: link.cookieSource === null ? Check : undefined,
+      onSelect: () => changeTo(null),
+    },
+    ...groups.flatMap((group) =>
+      group.items.map((item) => ({
+        label: formatCookieSourceOption(item),
+        group: group.label,
+        icon: sameCookieSource(link.cookieSource, item.source) ? Check : undefined,
+        onSelect: () => changeTo(item.source),
+      })),
+    ),
+  ]
+  return [{ label: strings.cookieSources.menuLabel, icon: Cookie, items }]
 }
 
 /** Shared single-link rule and folder right-click menu builder for List rows and Masonry/Gallery tiles. */
@@ -1509,10 +1565,11 @@ function PendingTile({
     onError(null)
     action().catch((error: unknown) => onError(describeDownloadError(error)))
   }
+  const { data: cookieSources = [] } = useBrowserCookieSources()
   const tileRename = pendingRenameTarget(link)
   const menuItems = (): ContextMenuItem[] => [
     ...(link.state === "needsPicking"
-      ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link, link.cookieContainer) }]
+      ? [{ label: strings.pending.pick, icon: ListChecks, onSelect: () => pickFromPending(link.id, link.link, link.cookieSource) }]
       : []),
     ...singlePendingPrefetchMenu(link, act),
     ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
@@ -1542,6 +1599,7 @@ function PendingTile({
         ]
       : []),
     ...singlePendingDestinationMenu(link, rules, ruleLabel, packages, onNewPackage, facts.busy, act),
+    ...singlePendingCookiesMenu(link, cookieSources, act),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },
     { label: strings.pending.skipRule.menuLabel, icon: Ban, onSelect: onAddToSkipRule },
@@ -1595,7 +1653,7 @@ function PendingTile({
       menuLabel={facts.batchMenu ? facts.batchMenu.label : strings.tiles.menu(title)}
       menuItems={facts.batchMenu ? facts.batchMenu.items : menuItems}
       onToggle={place.shown ? onHide : () => onShow(null)}
-      onOpen={opensPicker ? () => pickFromPending(link.id, link.link, link.cookieContainer) : undefined}
+      onOpen={opensPicker ? () => pickFromPending(link.id, link.link, link.cookieSource) : undefined}
       onPreview={openGallery}
     />
   )

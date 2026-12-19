@@ -75,7 +75,7 @@ describe("package bundling precedence and keepSingle", () => {
       name: "Chan",
       siteName: "youtube.com",
       thumbnailUrl: null,
-      cookieContainer: null,
+      cookieSource: null,
     }
     const packaged = { id: 1, packageId: 42, source } as unknown as QueueItem
     const sourcedOnly = { id: 2, packageId: null, source } as unknown as QueueItem

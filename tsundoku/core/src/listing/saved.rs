@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{ListedItem, Listing, ListingKind, ListingMore, ListingPace, MoreItems};
+use crate::browsers::CookieAttribution;
 use crate::database::Database;
 use crate::history::HistoryError;
 use crate::metadata::VideoInfo;
@@ -33,6 +34,8 @@ struct Header {
     media_total: Option<u32>,
     pace: Option<ListingPace>,
     newest_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resolved_cookies: Option<CookieAttribution>,
 }
 
 impl From<&Listing> for Header {
@@ -47,6 +50,7 @@ impl From<&Listing> for Header {
             media_total: listing.media_total,
             pace: listing.pace,
             newest_only: listing.newest_only,
+            resolved_cookies: listing.resolved_cookies.clone(),
         }
     }
 }
@@ -535,6 +539,7 @@ fn listing_from_parts(
         items,
         more,
         also_read: Vec::new(),
+        resolved_cookies: header.resolved_cookies,
     }
 }
 
@@ -755,6 +760,7 @@ mod tests {
             cursor: Some(format!("page-after-{read}")),
             channel_id: None,
             media: None,
+            cookie_source: None,
             cookie_container: None,
         }
     }
@@ -777,6 +783,7 @@ mod tests {
             items,
             more,
             also_read: Vec::new(),
+            resolved_cookies: None,
         }
     }
 

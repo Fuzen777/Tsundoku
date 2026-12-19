@@ -1,18 +1,20 @@
 import { useState, type ReactNode } from "react"
 import { addWatchedSource, confirmWithUser } from "../api"
+import type { CookieAttribution } from "../bindings/CookieAttribution"
+import type { CookieSource } from "../bindings/CookieSource"
 import type { FirstItems } from "../bindings/FirstItems"
 import type { ItemKey } from "../bindings/ItemKey"
 import type { ListedItem } from "../bindings/ListedItem"
 import type { Listing } from "../bindings/Listing"
-import { normalizeContainerId } from "../containers"
+import { normalizeCookieSource } from "../cookieSources"
 import { describeWatchedError, type ErrorDescription } from "../errors"
 import { isKnown, isLocked, nounOf, takesPreset } from "../listingPicker"
 import { useAppActions } from "../navigation"
-import { useBrowserContainers, usePresets, useRulePresets } from "../queries"
+import { useBrowserCookieSources, usePresets, useRulePresets } from "../queries"
 import { strings } from "../strings"
 import { orderedSampleVideos } from "../watchedSources"
 import { Button } from "./Button"
-import { ContainerSelect } from "./ContainerSelect"
+import { CookieSourceSelect } from "./CookieSourceSelect"
 import { Field, SelectInput, TextInput } from "./Field"
 import { StatusMessage } from "./StatusMessage"
 import { WatchedFolderField } from "./WatchedFolderField"
@@ -27,7 +29,7 @@ type FirstChoice = FirstItems["kind"]
 export interface WatchedResult {
   id: number
   url: string
-  cookieContainer: string | null
+  cookieSource: CookieSource | null
   folder: string | null
   presetId: string | null
   queued: readonly ItemKey[]
@@ -38,7 +40,8 @@ interface WatchFormProps {
   listing: Listing
   /** The items ticked in the picker, among those it shows: what Selected downloads. */
   selected: readonly ListedItem[]
-  cookieContainer?: string | null
+  cookieSource?: CookieSource | null
+  resolvedCookies?: CookieAttribution | null
   onCancel: () => void
   /** It's watched now: the card closes, and the Watched view opens. */
   onWatched: () => void
@@ -54,21 +57,22 @@ interface WatchFormProps {
 export function WatchForm({
   listing,
   selected,
-  cookieContainer = null,
+  cookieSource = null,
+  resolvedCookies = null,
   onCancel,
   onWatched,
   onWatchedKeepPicking,
 }: WatchFormProps) {
   const { navigate } = useAppActions()
   const { data: presets } = usePresets()
-  const { data: containers = [] } = useBrowserContainers()
+  const { data: cookieSources = [] } = useBrowserCookieSources()
   const rulePresets = useRulePresets(selected.map((item) => item.video))
   const [first, setFirst] = useState<FirstChoice>("fromNow")
   const [latest, setLatest] = useState(String(LATEST_TO_START))
   const [customName, setCustomName] = useState("")
   const [folder, setFolder] = useState("")
   const [presetId, setPresetId] = useState("")
-  const [selectedContainer, setSelectedContainer] = useState<string | null>(cookieContainer)
+  const [selectedCookieSource, setSelectedCookieSource] = useState<CookieSource | null>(cookieSource)
   const [saving, setSaving] = useState<"watch" | "keep" | null>(null)
   const isSaving = saving !== null
   const [error, setError] = useState<ErrorDescription | null>(null)
@@ -139,13 +143,14 @@ export function WatchForm({
         first: downloaded,
         folder: trimmedFolder,
         presetId: chosenPreset,
-        cookieContainer: selectedContainer,
+        cookieSource: normalizeCookieSource(selectedCookieSource),
+        resolvedCookies: resolvedCookies ?? null,
       })
       if (keepPicking) {
         onWatchedKeepPicking({
           id: added.id,
           url: listing.url,
-          cookieContainer: normalizeContainerId(selectedContainer),
+          cookieSource: normalizeCookieSource(selectedCookieSource),
           folder: trimmedFolder,
           presetId: chosenPreset,
           queued: added.queued,
@@ -241,14 +246,14 @@ export function WatchForm({
           </SelectInput>
         </Field>
       )}
-      {(containers.length > 0 || selectedContainer !== null) && (
-        <Field label={strings.containers.label} htmlFor="watch-container">
-          <ContainerSelect
-            id="watch-container"
-            value={selectedContainer}
-            containers={containers}
+      {(cookieSources.length > 0 || selectedCookieSource !== null) && (
+        <Field label={strings.cookieSources.label} htmlFor="watch-cookie-source">
+          <CookieSourceSelect
+            id="watch-cookie-source"
+            value={selectedCookieSource}
+            cookieSources={cookieSources}
             disabled={isSaving}
-            onChange={setSelectedContainer}
+            onChange={setSelectedCookieSource}
           />
         </Field>
       )}

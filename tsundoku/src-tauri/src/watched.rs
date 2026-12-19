@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, UriSchemeContext, UriSchemeResponder};
+use tsundoku_core::browsers::CookieSource;
 use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::settings::WatchedSettings;
 use tsundoku_core::watched::picture::{self, PictureCrop};
@@ -71,6 +72,16 @@ pub fn edit_watched_source(
     params: WatchedEditParams,
 ) -> Result<(), WatchedError> {
     watched.edit_source(id, params)
+}
+
+/// Updates only the cookie source of an existing watched source (`None` for Automatic).
+#[tauri::command]
+pub fn set_watched_cookie_source(
+    watched: Watched<'_>,
+    id: i64,
+    cookie_source: Option<CookieSource>,
+) -> Result<(), WatchedError> {
+    watched.set_cookie_source(id, cookie_source)
 }
 
 /// Resolves a live Save In folder preview for a watched source or a listing being watched.

@@ -26,10 +26,11 @@ import {
   openWebPage,
   refreshPendingListing,
   savePendingListingTicks,
-  setPendingCookieContainer,
+  setPendingCookieSource,
   skipListingItems,
   type ListingPause,
 } from "../api"
+import type { CookieSource } from "../bindings/CookieSource"
 import type { ItemKey } from "../bindings/ItemKey"
 import type { ListedItem } from "../bindings/ListedItem"
 import type { Listing } from "../bindings/Listing"
@@ -91,14 +92,14 @@ import {
 } from "../listingPicker"
 import { tabSelectAllState } from "../pickerTabs"
 import { useCopyLink } from "../copyLink"
-import { normalizeContainerId } from "../containers"
+import { sameCookieSource } from "../cookieSources"
 import { packageChoiceItems, packageMap } from "../packages"
 import {
   usePackages,
   usePickerLayout,
   usePresets,
   useRulePresets,
-  useBrowserContainers,
+  useBrowserCookieSources,
   useWatchedSources,
 } from "../queries"
 import { scrollWithin } from "../scrollWithin"
@@ -111,7 +112,7 @@ import { cannotTick } from "../listingPicker"
 import { useMarqueeSelection } from "../marqueeSelection"
 import { MarqueeOverlay } from "./MarqueeOverlay"
 import { Button } from "./Button"
-import { ContainerSelect } from "./ContainerSelect"
+import { CookieSourceSwitcher } from "./CookieSourceSelect"
 import { ContextMenu } from "./ContextMenu"
 import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
@@ -148,7 +149,7 @@ interface ListingPickerProps {
   pendingId: number | null
   /** Original link address in Pending, for Refresh. */
   pendingLink?: string
-  cookieContainer?: string | null
+  cookieSource?: CookieSource | null
   /** Opens in full page (Settings → Adding Links' Pick in Full Page). */
   startFullPage: boolean
   /** Pending isn't the open view: the picker stays as it is, out of sight, even in full page. */
@@ -160,7 +161,7 @@ interface ListingPickerProps {
   onSkipped: () => void
   /** It's watched now: the card closes, and the Watched view opens. */
   onWatched: () => void
-  onChangeContainer?: (next: string | null) => void
+  onChangeCookieSource?: (next: CookieSource | null) => void
   /** Tells App when this picker covers the whole window so toasts stay visible above the portal. */
   onFullPageChange?: (open: boolean) => void
 }
@@ -196,23 +197,23 @@ export function ListingPicker({
   savedTicks = null,
   pendingId,
   pendingLink = "",
-  cookieContainer = null,
+  cookieSource = null,
   startFullPage,
   hidden: outOfSight,
   onClose,
   onAdded,
   onSkipped,
   onWatched,
-  onChangeContainer,
+  onChangeCookieSource,
   onFullPageChange,
 }: ListingPickerProps) {
   const { navigate } = useAppActions()
   const offerToast = useOfferToast()
-  const { data: containers = [] } = useBrowserContainers()
+  const { data: cookieSources = [] } = useBrowserCookieSources()
   const { data: watchedSourcesData } = useWatchedSources()
   const watchedSources = watchedSourcesData ?? EMPTY_WATCHED
   const [shownListing, setShownListing] = useState(listing)
-  const activeContainer = cookieContainer ?? shownListing.more?.cookieContainer ?? null
+  const activeCookieSource = cookieSource ?? shownListing.more?.cookieSource ?? null
   // What's skipped, as the core keeps it, and by the picker's keys (also for loads, which a ref reads as it is then).
   const [skipped, setSkipped] = useState<readonly ItemKey[]>(skippedBefore)
   const skippedKeys = useMemo(() => new Set(skipped.map(keyOf)), [skipped])
@@ -256,15 +257,14 @@ export function ListingPicker({
   const [fullPage, setFullPage] = useState(startFullPage)
   const [folded, setFolded] = useState(false)
   const { layout, change: changeLayout } = usePickerLayout("items")
-  const normalizedContainer = normalizeContainerId(activeContainer)
-  const syncedWatched = findWatchedSource(watchedSources, shownListing.url, activeContainer)
+  const syncedWatched = findWatchedSource(watchedSources, shownListing.url, activeCookieSource)
   const pendingOptimistic =
     optimisticWatched && optimisticWatched.whileSources === watchedSources ? optimisticWatched.result : null
   const matchedWatched =
     syncedWatched ??
     (pendingOptimistic &&
     pendingOptimistic.url === shownListing.url &&
-    normalizeContainerId(pendingOptimistic.cookieContainer) === normalizedContainer
+    sameCookieSource(pendingOptimistic.cookieSource, activeCookieSource)
       ? pendingOptimistic
       : null)
   const watchedPresetId =
@@ -435,17 +435,17 @@ export function ListingPicker({
     }
   }
 
-  async function changeContainer(next: string | null) {
-    if (next === activeContainer) return
+  async function changeCookieSource(next: CookieSource | null) {
+    if (sameCookieSource(next, activeCookieSource)) return
     if (pendingId !== null) {
       try {
-        await setPendingCookieContainer(pendingId, next)
+        await setPendingCookieSource(pendingId, next)
       } catch (caught) {
         setError(describeDownloadError(caught))
         return
       }
     }
-    onChangeContainer?.(next)
+    onChangeCookieSource?.(next)
   }
 
   /** Fetches the newest page from the site and merges it on top without dropping older saved items or manual ticks. */
@@ -461,7 +461,7 @@ export function ListingPicker({
         (progress) => {
           if (open.current) setRefreshProgress(progress)
         },
-        activeContainer,
+        activeCookieSource,
       )
       if (!open.current) return
       setShownListing(refreshed.listing)
@@ -523,7 +523,7 @@ export function ListingPicker({
     setAdding(thenLoadMore ? "page" : "all")
     setError(null)
     try {
-      await addManyToQueue(picks, sourceOf(shownListing, activeContainer), chosenPackageId)
+      await addManyToQueue(picks, sourceOf(shownListing, activeCookieSource), chosenPackageId)
     } catch (caught) {
       setError(describeDownloadError(caught))
       setAdding(null)
@@ -532,7 +532,7 @@ export function ListingPicker({
     const discarded = discardedKeys(leftOut)
     const taken = picks.map(({ video }) => ({ site: video.site, videoId: video.videoId }))
     // Not kept if it fails: the downloads are queued, and the next time those items start ticked, as before.
-    skipListingItems(shownListing.url, discarded, taken, activeContainer).catch(() => {})
+    skipListingItems(shownListing.url, discarded, taken, activeCookieSource).catch(() => {})
     setSkipped((current) => withSkipped(current, discarded, taken))
     if (!thenLoadMore) {
       onAdded()
@@ -550,7 +550,7 @@ export function ListingPicker({
     setAdding("skip")
     setError(null)
     try {
-      await skipListingItems(shownListing.url, allDiscarded, [], activeContainer)
+      await skipListingItems(shownListing.url, allDiscarded, [], activeCookieSource)
       onSkipped()
     } catch (caught) {
       setError(describeDownloadError(caught))
@@ -614,13 +614,13 @@ export function ListingPicker({
           </p>
           <p className="text-xs text-fg-secondary tabular-nums">{listed}</p>
         </div>
-        {(containers.length > 0 || activeContainer !== null) && (
-          <ContainerSelect
-            className="w-36 shrink-0"
-            value={activeContainer}
-            containers={containers}
+        {(cookieSources.length > 0 || activeCookieSource !== null || Boolean(shownListing.resolvedCookies)) && (
+          <CookieSourceSwitcher
+            value={activeCookieSource}
+            resolvedCookies={shownListing.resolvedCookies ?? null}
+            cookieSources={cookieSources}
             disabled={refreshing || loading !== null || isAdding}
-            onChange={(next) => void changeContainer(next)}
+            onChange={(next) => void changeCookieSource(next)}
           />
         )}
         <IconButton
@@ -751,7 +751,8 @@ export function ListingPicker({
             <WatchForm
               listing={{ ...shownListing, items: [...items] }}
               selected={picked}
-              cookieContainer={activeContainer}
+              cookieSource={activeCookieSource}
+              resolvedCookies={shownListing.resolvedCookies ?? null}
               onCancel={() => setWatching(false)}
               onWatched={onWatched}
               onWatchedKeepPicking={handleWatchedKeepPicking}

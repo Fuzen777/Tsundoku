@@ -34,10 +34,9 @@ static COOKIE_JAR_COUNT: AtomicU64 = AtomicU64::new(0);
 /// Chromium counts time in microseconds from 1601, Unix from 1970.
 const CHROMIUM_EPOCH_OFFSET_SECONDS: i64 = 11_644_473_600;
 
-/// A Firefox-family container identity discovered from a browser profile's `containers.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// A Firefox-family container identity discovered from a browser profile's `containers.json` or `moz_cookies`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
 pub struct BrowserContainer {
     /// Stable WebExtension `cookieStoreId`: `"firefox-default"` or `"firefox-container-<id>"`.
     pub store_id: String,
@@ -46,10 +45,149 @@ pub struct BrowserContainer {
     /// Optional Firefox/Zen color token (`"blue"`, `"orange"`, `"pink"`, …).
     pub color: Option<String>,
     /// Tool `--cookies-from-browser` container token (`"none"` or `containers.json` name/l10n match),
-    /// or `None` when the identity is nameless (e.g. Zen built-in IDs 1–4) or contains `:`.
+    /// or `None` when the identity is nameless (e.g. Zen built-in IDs 1–4), contains `:`, or collides
+    /// case-insensitively with another container name in the same profile.
     #[serde(skip)]
-    #[ts(skip)]
     pub(crate) tool_arg: Option<String>,
+}
+
+/// Unified browser, profile, and Firefox-family container selection (`None` everywhere means Automatic).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct CookieSource {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub browser: Option<CookiesBrowser>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub container: Option<String>,
+}
+
+impl CookieSource {
+    /// Returns a trimmed, normalized copy, or `None` when it represents Automatic.
+    pub fn normalized(mut self) -> Option<Self> {
+        if self.browser == Some(CookiesBrowser::Automatic) {
+            self.browser = None;
+        }
+        self.profile = self.profile.and_then(|value| {
+            let trimmed = value.trim().to_owned();
+            (!trimmed.is_empty()).then_some(trimmed)
+        });
+        self.container = normalize_container_id(self.container.as_deref());
+        if self
+            .browser
+            .is_some_and(|browser| !browser.is_firefox_family())
+        {
+            self.container = None;
+        }
+        (self.browser.is_some() || self.profile.is_some() || self.container.is_some())
+            .then_some(self)
+    }
+
+    /// Builds a normalized `CookieSource` from optional parts (`None` if all parts normalize away).
+    pub fn from_parts(
+        browser: Option<CookiesBrowser>,
+        profile: Option<&str>,
+        container: Option<&str>,
+    ) -> Option<Self> {
+        Self {
+            browser,
+            profile: profile.map(str::to_owned),
+            container: container.map(str::to_owned),
+        }
+        .normalized()
+    }
+
+    /// Builds a container-only `CookieSource` (used for legacy `cookie_container` / `siteContainers` migration).
+    pub fn from_container(container: Option<&str>) -> Option<Self> {
+        Self::from_parts(None, None, container)
+    }
+
+    /// Extracts `(cookie_browser, cookie_profile, cookie_container)` columns for SQLite persistence.
+    pub fn to_sql_parts(
+        source: Option<&Self>,
+    ) -> (Option<&'static str>, Option<&str>, Option<&str>) {
+        let Some(source) = source else {
+            return (None, None, None);
+        };
+        let browser = source
+            .browser
+            .filter(|browser| *browser != CookiesBrowser::Automatic)
+            .map(CookiesBrowser::as_storage_str);
+        let profile = source
+            .profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|profile| !profile.is_empty());
+        let container = if source
+            .browser
+            .is_some_and(|browser| !browser.is_firefox_family())
+        {
+            None
+        } else {
+            source.container.as_deref()
+        };
+        (browser, profile, container)
+    }
+
+    /// Reconstructs a normalized `CookieSource` from SQLite `(cookie_browser, cookie_profile, cookie_container)`.
+    pub fn from_sql_parts(
+        browser: Option<String>,
+        profile: Option<String>,
+        container: Option<String>,
+    ) -> Option<Self> {
+        Self {
+            browser: browser
+                .as_deref()
+                .and_then(CookiesBrowser::from_storage_str),
+            profile,
+            container,
+        }
+        .normalized()
+    }
+}
+
+/// A discovered `(Browser, Profile, optional Container)` cookie source selectable in the UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DiscoveredCookieSource {
+    pub source: CookieSource,
+    pub profile_name: String,
+    pub container_name: Option<String>,
+    pub container_color: Option<String>,
+    pub is_default_profile: bool,
+}
+
+/// Concrete `Browser · Profile · Container` identity resolved and used for a fetch or Feed check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CookieAttribution {
+    pub source: CookieSource,
+    pub profile_name: String,
+    pub container_name: Option<String>,
+    pub container_color: Option<String>,
+}
+
+/// Both the CLI authentication argument and UI attribution resolved together for one link/request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedCookies {
+    pub auth: CookieAuth,
+    pub attribution: Option<CookieAttribution>,
+}
+
+/// Inputs evaluated in strict precedence: `explicit_source > rule_source > site_sources > global_choice`.
+#[derive(Debug, Clone, Copy)]
+pub struct CookieLookup<'a> {
+    pub global_choice: Option<CookiesBrowser>,
+    pub site_sources: &'a HashMap<String, CookieSource>,
+    pub rule_source: Option<&'a CookieSource>,
+    pub explicit_source: Option<&'a CookieSource>,
 }
 
 /// An ephemeral Netscape cookie-jar file exported for one container invocation and deleted on drop.
@@ -139,19 +277,22 @@ fn container_store_id(context_id: Option<u32>) -> String {
     }
 }
 
-/// Normalizes `site -> container storeId` settings (keeping valid domains/keys and valid storeIds).
-pub fn normalize_site_containers(entries: HashMap<String, String>) -> HashMap<String, String> {
+/// Normalizes `site -> CookieSource` settings (keeping valid domains/keys and non-empty normalized sources).
+pub fn normalize_site_cookie_sources(
+    entries: HashMap<String, CookieSource>,
+) -> HashMap<String, CookieSource> {
     entries
         .into_iter()
-        .filter_map(|(site, container)| {
+        .filter_map(|(site, source)| {
             let key = normalize_site_key(&site)?;
-            let store_id = normalize_container_id(Some(&container))?;
-            Some((key, store_id))
+            let normalized = source.normalized()?;
+            Some((key, normalized))
         })
         .collect()
 }
 
-fn normalize_site_key(raw: &str) -> Option<String> {
+/// Normalizes a site domain or URL key (`"https://www.X.com/i"` -> `"x.com"`).
+pub(crate) fn normalize_site_key(raw: &str) -> Option<String> {
     let trimmed = raw.trim().to_ascii_lowercase();
     let without_scheme = trimmed
         .split_once("://")
@@ -163,38 +304,43 @@ fn normalize_site_key(raw: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_owned())
 }
 
-/// Resolves the per-site configured container ID for `link` (`x.com` matches `twitter.com`, subdomains match parent
-/// domains, and arbitrary sites match by longest configured domain).
-pub fn site_container_for(site_containers: &HashMap<String, String>, link: &str) -> Option<String> {
-    if site_containers.is_empty() {
+/// Resolves the per-site configured `CookieSource` for `link` (`x.com` matches `twitter.com`, subdomains match
+/// parent domains, and arbitrary sites match by longest configured domain).
+pub fn site_cookie_source_for(
+    site_sources: &HashMap<String, CookieSource>,
+    link: &str,
+) -> Option<CookieSource> {
+    if site_sources.is_empty() {
         return None;
     }
     if let Some(host) = sites::host(link) {
-        let mut best: Option<(&str, &str)> = None;
-        for (key, value) in site_containers {
+        let mut best: Option<(&str, &CookieSource)> = None;
+        for (key, value) in site_sources {
             if sites::on_domain(&host, key)
                 && best.is_none_or(|(best_key, _)| key.len() > best_key.len())
             {
-                best = Some((key.as_str(), value.as_str()));
+                best = Some((key.as_str(), value));
             }
         }
-        if let Some((_, store_id)) = best
-            && let Some(normalized) = normalize_container_id(Some(store_id))
+        if let Some((_, source)) = best
+            && let Some(normalized) = source.clone().normalized()
         {
             return Some(normalized);
         }
     }
     if let Some(known) = sites::sign_in_site(link) {
-        if let Some(store_id) =
-            normalize_container_id(site_containers.get(known.extractor).map(String::as_str))
+        if let Some(normalized) = site_sources
+            .get(known.extractor)
+            .and_then(|source| source.clone().normalized())
         {
-            return Some(store_id);
+            return Some(normalized);
         }
         for domain in known.domains {
-            if let Some(store_id) =
-                normalize_container_id(site_containers.get(*domain).map(String::as_str))
+            if let Some(normalized) = site_sources
+                .get(*domain)
+                .and_then(|source| source.clone().normalized())
             {
-                return Some(store_id);
+                return Some(normalized);
             }
         }
     }
@@ -217,6 +363,16 @@ pub struct BrowserProfile {
 }
 
 impl BrowserProfile {
+    /// Stable profile identifier derived from its folder name (`Default`, `Profile 1`, `abc.Default (release)`).
+    pub fn id(&self) -> String {
+        self.path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map_or_else(|| self.name.clone(), str::to_owned)
+    }
+
     /// The value for yt-dlp's and gallery-dl's `--cookies-from-browser`: the browser family's name and the profile
     /// folder. Both tools read Firefox's forks as Firefox, given the folder.
     pub fn cookies_arg(&self) -> String {
@@ -315,7 +471,10 @@ fn firefox_profiles(browser: CookiesBrowser, folder: &Path) -> Vec<BrowserProfil
         .chain(
             sections
                 .iter()
-                .filter(|(name, _)| name.starts_with("Install"))
+                .filter(|(name, _)| {
+                    name.get(..7)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("Install"))
+                })
                 .cloned(),
         )
         .filter_map(|(_, keys)| value(&keys, "Default").map(normalize_ini_path))
@@ -323,7 +482,10 @@ fn firefox_profiles(browser: CookiesBrowser, folder: &Path) -> Vec<BrowserProfil
 
     let mut profiles: Vec<(BrowserProfile, bool)> = sections
         .iter()
-        .filter(|(name, _)| name.starts_with("Profile"))
+        .filter(|(name, _)| {
+            name.get(..7)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("Profile"))
+        })
         .filter_map(|(_, keys)| {
             let path = value(keys, "Path")?;
             let relative = value(keys, "IsRelative").is_none_or(|flag| flag == "1");
@@ -349,26 +511,54 @@ fn firefox_profiles(browser: CookiesBrowser, folder: &Path) -> Vec<BrowserProfil
     profiles.into_iter().map(|(profile, _)| profile).collect()
 }
 
-/// A Chromium browser's profiles, from `Local State`: their names, and the last one used as the default.
+/// A Chromium browser's profiles, from `Local State` (`info_cache`), falling back to scanning `Default` /
+/// `Profile *` subdirectories if `Local State` is missing or omits `info_cache`.
 fn chromium_profiles(browser: CookiesBrowser, user_data: &Path) -> Vec<BrowserProfile> {
-    let Ok(text) = fs::read_to_string(user_data.join("Local State")) else {
+    if let Ok(text) = fs::read_to_string(user_data.join("Local State"))
+        && let Ok(state) = serde_json::from_str::<serde_json::Value>(&text)
+    {
+        let profile = &state["profile"];
+        let last_used = profile["last_used"].as_str().unwrap_or("Default");
+        if let Some(info_cache) = profile["info_cache"].as_object() {
+            return info_cache
+                .iter()
+                .map(|(folder, info)| BrowserProfile {
+                    browser,
+                    name: info["name"].as_str().unwrap_or(folder).to_owned(),
+                    path: user_data.join(folder),
+                    default: folder == last_used,
+                })
+                .collect();
+        }
+    }
+    let Ok(entries) = fs::read_dir(user_data) else {
         return Vec::new();
     };
-    let Ok(state) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return Vec::new();
-    };
-    let profile = &state["profile"];
-    let last_used = profile["last_used"].as_str().unwrap_or("Default");
-    let Some(info_cache) = profile["info_cache"].as_object() else {
-        return Vec::new();
-    };
-    info_cache
-        .iter()
-        .map(|(folder, info)| BrowserProfile {
-            browser,
-            name: info["name"].as_str().unwrap_or(folder).to_owned(),
-            path: user_data.join(folder),
-            default: folder == last_used,
+    let mut dirs: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_dir() {
+                return None;
+            }
+            let name = entry.file_name().to_str()?.to_owned();
+            if name != "Default" && !name.starts_with("Profile ") {
+                return None;
+            }
+            (path.join("Network/Cookies").is_file() || path.join("Cookies").is_file())
+                .then_some((name, path))
+        })
+        .collect();
+    dirs.sort_by(|(a, _), (b, _)| a.cmp(b));
+    dirs.into_iter()
+        .map(|(name, path)| {
+            let default = name == "Default";
+            BrowserProfile {
+                browser,
+                name,
+                path,
+                default,
+            }
         })
         .collect()
 }
@@ -391,7 +581,7 @@ type IniSection = (String, Vec<(String, String)>);
 /// An INI file's sections, in order, with their keys.
 fn parse_ini(text: &str) -> Vec<IniSection> {
     let mut sections: Vec<IniSection> = Vec::new();
-    for line in text.lines().map(str::trim) {
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
         if let Some(name) = line
             .strip_prefix('[')
             .and_then(|line| line.strip_suffix(']'))
@@ -408,7 +598,7 @@ fn parse_ini(text: &str) -> Vec<IniSection> {
 
 fn value<'a>(keys: &'a [(String, String)], key: &str) -> Option<&'a str> {
     keys.iter()
-        .find(|(name, _)| name == key)
+        .find(|(name, _)| name.eq_ignore_ascii_case(key))
         .map(|(_, value)| value.as_str())
 }
 
@@ -570,16 +760,16 @@ pub fn browser_named(name: &str) -> Option<CookiesBrowser> {
     }
 }
 
-/// Reads the `Cookie` header value for `url` from a closed Firefox-family profile's `cookies.sqlite`, matching
-/// domain, path, expiry, secure flag, and Firefox container `store_id` (`firefox-container-N` or default). Returns
-/// `None` for Chromium browsers (whose Windows DB is encrypted/locked) or when no matching cookies are found. Never
-/// logs cookie values.
-pub fn firefox_cookie_header(
+/// Reads the `Cookie` header value for `url` from a Firefox-family profile's `cookies.sqlite`, matching
+/// `source` (`browser`, `profile`, and container `store_id`), or falling back to `browser_name` when `source` does
+/// not name a browser. Returns `None` for Chromium browsers or when no matching cookies are found. Never logs values.
+pub fn firefox_cookie_header_for_source(
     url: &str,
     browser_name: Option<&str>,
-    store_id: Option<&str>,
+    source: Option<&CookieSource>,
 ) -> Option<String> {
-    let only = match browser_name.and_then(browser_named) {
+    let source_browser = source.and_then(|s| s.browser);
+    let only = match source_browser.or_else(|| browser_name.and_then(browser_named)) {
         Some(browser) if !browser.is_firefox_family() => return None,
         other => other,
     };
@@ -597,27 +787,42 @@ pub fn firefox_cookie_header(
         .collect();
     // Prefer the default profile first.
     candidates.sort_by_key(|profile| !profile.default);
-    let domains = vec![host.to_owned()];
-    let site = sites::sign_in_site(url);
-    // Pick the matching Firefox profile that is signed in or used this host's cookies most recently.
-    let best = candidates
-        .iter()
-        .filter_map(|profile| {
-            let uses = cookie_uses(profile, &domains).ok()?;
-            let score = match site {
-                Some(site) => signed_in_since(&uses, site),
-                None => uses.iter().map(|cookie| cookie.last_used).max(),
-            }?;
-            Some((score, *profile))
-        })
-        .max_by_key(|(score, _)| *score)
-        .map(|(_, profile)| profile)
-        .or_else(|| candidates.first().copied())?;
+    let best = source
+        .and_then(|s| s.profile.as_deref())
+        .and_then(|wanted_profile| find_matching_profile(&candidates, wanted_profile))
+        .or_else(|| {
+            let domains = vec![host.to_owned()];
+            let site = sites::sign_in_site(url);
+            candidates
+                .iter()
+                .filter_map(|profile| {
+                    let uses = cookie_uses(profile, &domains).ok()?;
+                    let score = match site {
+                        Some(site) => signed_in_since(&uses, site),
+                        None => uses.iter().map(|cookie| cookie.last_used).max(),
+                    }?;
+                    Some((score, *profile))
+                })
+                .max_by_key(|(score, _)| *score)
+                .map(|(_, profile)| profile)
+                .or_else(|| candidates.first().copied())
+        })?;
     let database = best.cookie_database()?;
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64);
+    let store_id = source.and_then(|s| s.container.as_deref());
     firefox_cookie_header_from_db(&database, &parsed, store_id, now_secs)
+}
+
+/// Legacy container-only helper; delegates to `firefox_cookie_header_for_source`.
+pub fn firefox_cookie_header(
+    url: &str,
+    browser_name: Option<&str>,
+    store_id: Option<&str>,
+) -> Option<String> {
+    let source = CookieSource::from_container(store_id);
+    firefox_cookie_header_for_source(url, browser_name, source.as_ref())
 }
 
 /// Reads matching cookies for `url` from a Firefox-family `cookies.sqlite` file at `database`.
@@ -714,24 +919,26 @@ fn container_matches(origin_attrs: &str, wanted_context: Option<u32>) -> bool {
     }
 }
 
-/// Reads public containers from a Firefox/Zen profile's `containers.json`.
-/// Always prepends `"No Container"` (`firefox-default`) when at least one public container exists.
+/// Reads containers from a Firefox/Zen profile's `containers.json`.
+/// Always prepends `"No Container"` (`firefox-default`) when at least one container exists.
 pub fn read_containers(profile_path: &Path) -> Vec<BrowserContainer> {
+    read_containers_and_private(profile_path).0
+}
+
+fn read_containers_and_private(profile_path: &Path) -> (Vec<BrowserContainer>, HashSet<u32>) {
+    let mut private_ids = HashSet::new();
     let Ok(text) = fs::read_to_string(profile_path.join("containers.json")) else {
-        return Vec::new();
+        return (Vec::new(), private_ids);
     };
     let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
-        return Vec::new();
+        return (Vec::new(), private_ids);
     };
     let Some(identities) = parsed.get("identities").and_then(Value::as_array) else {
-        return Vec::new();
+        return (Vec::new(), private_ids);
     };
 
     let mut found = Vec::new();
     for entry in identities {
-        if entry.get("public").and_then(Value::as_bool) != Some(true) {
-            continue;
-        }
         let Some(id) = entry
             .get("userContextId")
             .and_then(Value::as_u64)
@@ -740,12 +947,19 @@ pub fn read_containers(profile_path: &Path) -> Vec<BrowserContainer> {
         else {
             continue;
         };
-
         let raw_name = entry
             .get("name")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
+        let explicit_private = entry.get("public").and_then(Value::as_bool) == Some(false)
+            || raw_name.is_some_and(|name| name.starts_with("userContextIdInternal."))
+            || id == u32::MAX;
+        if explicit_private {
+            private_ids.insert(id);
+            continue;
+        }
+
         let l10n_id = entry.get("l10nId").and_then(Value::as_str);
         let l10n_legacy = entry.get("l10nID").and_then(Value::as_str);
 
@@ -798,8 +1012,27 @@ pub fn read_containers(profile_path: &Path) -> Vec<BrowserContainer> {
         });
     }
 
+    // Clear colliding case-insensitive `tool_arg` names so tools use an exact exported cookie jar instead.
+    let mut arg_counts: HashMap<String, usize> = HashMap::new();
+    for container in &found {
+        if let Some(arg) = container.tool_arg.as_deref() {
+            *arg_counts.entry(arg.to_ascii_lowercase()).or_default() += 1;
+        }
+    }
+    for container in &mut found {
+        if let Some(arg) = container.tool_arg.as_deref()
+            && arg_counts
+                .get(&arg.to_ascii_lowercase())
+                .copied()
+                .unwrap_or(0)
+                > 1
+        {
+            container.tool_arg = None;
+        }
+    }
+
     if found.is_empty() {
-        return Vec::new();
+        return (Vec::new(), private_ids);
     }
 
     let mut result = Vec::with_capacity(found.len() + 1);
@@ -810,7 +1043,71 @@ pub fn read_containers(profile_path: &Path) -> Vec<BrowserContainer> {
         tool_arg: Some("none".to_owned()),
     });
     result.extend(found);
-    result
+    (result, private_ids)
+}
+
+/// Discovers containers for a Firefox-family profile from `containers.json`, supplemented by any non-private,
+/// non-partitioned `userContextId` present in `moz_cookies` (e.g. profiles whose container metadata wasn't synced yet).
+pub fn profile_containers(profile: &BrowserProfile) -> Vec<BrowserContainer> {
+    if !profile.browser.is_firefox_family() {
+        return Vec::new();
+    }
+    let (mut containers, private_ids) = read_containers_and_private(&profile.path);
+    let mut seen: HashSet<String> = containers.iter().map(|c| c.store_id.clone()).collect();
+    let mut extra_ids = Vec::new();
+    for id in database_container_ids(profile) {
+        if private_ids.contains(&id) {
+            continue;
+        }
+        let store_id = container_store_id(Some(id));
+        if seen.insert(store_id) {
+            extra_ids.push(id);
+        }
+    }
+    extra_ids.sort_unstable();
+    if !extra_ids.is_empty() {
+        if containers.is_empty() {
+            containers.push(BrowserContainer {
+                store_id: DEFAULT_CONTAINER_STORE_ID.to_owned(),
+                name: "No Container".to_owned(),
+                color: None,
+                tool_arg: Some("none".to_owned()),
+            });
+        }
+        for id in extra_ids {
+            containers.push(BrowserContainer {
+                store_id: container_store_id(Some(id)),
+                name: format!("Container {id}"),
+                color: None,
+                tool_arg: None,
+            });
+        }
+    }
+    containers
+}
+
+fn database_container_ids(profile: &BrowserProfile) -> Vec<u32> {
+    let Some(database) = profile.cookie_database() else {
+        return Vec::new();
+    };
+    let Ok(copy) = DatabaseCopy::new(&database) else {
+        return Vec::new();
+    };
+    let Ok(connection) = Connection::open(&copy.path) else {
+        return Vec::new();
+    };
+    let Ok(mut statement) = connection.prepare(
+        "SELECT DISTINCT originAttributes FROM moz_cookies WHERE originAttributes LIKE '%userContextId=%'",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(0)) else {
+        return Vec::new();
+    };
+    rows.flatten()
+        .filter(|attrs| !is_partitioned(attrs))
+        .filter_map(|attrs| context_id_from_origin_attributes(&attrs))
+        .collect()
 }
 
 fn title_case_token(token: &str) -> String {
@@ -833,43 +1130,81 @@ fn title_case_token(token: &str) -> String {
         .join(" ")
 }
 
-/// Unique Firefox/Zen containers across matching browser profiles (default profile first).
-pub fn available_containers(choice: Option<CookiesBrowser>) -> Vec<BrowserContainer> {
-    let Some(choice) = choice else {
-        return Vec::new();
-    };
-    if choice != CookiesBrowser::Automatic && !choice.is_firefox_family() {
-        return Vec::new();
-    }
+/// All discovered `(Browser, Profile, optional Container)` combinations across installed browsers on this PC.
+pub fn available_cookie_sources() -> Vec<DiscoveredCookieSource> {
     let Some(roots) = BrowserRoots::of_this_user() else {
         return Vec::new();
     };
-    available_containers_in(&find_profiles(&roots), choice)
+    available_cookie_sources_in(&find_profiles(&roots))
 }
 
-fn available_containers_in(
-    profiles: &[BrowserProfile],
-    choice: CookiesBrowser,
-) -> Vec<BrowserContainer> {
-    let mut matching: Vec<&BrowserProfile> = profiles
-        .iter()
-        .filter(|profile| {
-            profile.browser.is_firefox_family()
-                && (choice == CookiesBrowser::Automatic || profile.browser == choice)
-        })
-        .collect();
-    matching.sort_by_key(|profile| !profile.default);
+/// Discovered cookie sources built from `profiles` without deduplicating containers across distinct profiles or
+/// browsers.
+pub fn available_cookie_sources_in(profiles: &[BrowserProfile]) -> Vec<DiscoveredCookieSource> {
+    let mut name_counts: HashMap<(CookiesBrowser, String), usize> = HashMap::new();
+    for profile in profiles {
+        *name_counts
+            .entry((profile.browser, profile.name.to_ascii_lowercase()))
+            .or_default() += 1;
+    }
 
-    let mut seen = HashSet::new();
-    let mut containers = Vec::new();
-    for profile in matching {
-        for container in read_containers(&profile.path) {
-            if seen.insert(container.store_id.clone()) {
-                containers.push(container);
+    let mut sorted: Vec<&BrowserProfile> = profiles.iter().collect();
+    sorted.sort_by(|a, b| {
+        b.browser
+            .is_firefox_family()
+            .cmp(&a.browser.is_firefox_family())
+            .then_with(|| a.browser.display_name().cmp(b.browser.display_name()))
+            .then_with(|| b.default.cmp(&a.default))
+            .then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
+            .then_with(|| a.id().cmp(&b.id()))
+    });
+
+    let mut sources = Vec::new();
+    for profile in sorted {
+        let profile_id = profile.id();
+        let count = name_counts
+            .get(&(profile.browser, profile.name.to_ascii_lowercase()))
+            .copied()
+            .unwrap_or(1);
+        let profile_name = if count > 1 && profile_id != profile.name {
+            format!("{} ({profile_id})", profile.name)
+        } else {
+            profile.name.clone()
+        };
+        let containers = profile_containers(profile);
+        if containers.is_empty() {
+            sources.push(DiscoveredCookieSource {
+                source: CookieSource {
+                    browser: Some(profile.browser),
+                    profile: Some(profile_id),
+                    container: None,
+                },
+                profile_name,
+                container_name: None,
+                container_color: None,
+                is_default_profile: profile.default,
+            });
+        } else {
+            for container in containers {
+                sources.push(DiscoveredCookieSource {
+                    source: CookieSource {
+                        browser: Some(profile.browser),
+                        profile: Some(profile_id.clone()),
+                        container: Some(container.store_id),
+                    },
+                    profile_name: profile_name.clone(),
+                    container_name: Some(container.name),
+                    container_color: container.color,
+                    is_default_profile: profile.default,
+                });
             }
         }
     }
-    containers
+    sources
 }
 
 /// Writes an ephemeral Netscape HTTP Cookie File for `context_id` from `profile`'s `moz_cookies` database.
@@ -974,80 +1309,47 @@ fn cookie_path_matches(request_path: &str, cookie_path: &str) -> bool {
     cookie_path.ends_with('/') || request_path.as_bytes().get(cookie_path.len()) == Some(&b'/')
 }
 
-/// Chooses the browser profile (and optional Firefox/Zen container ID) for `link`.
-/// Precedence: explicit item/source container → per-site container override → container-aware `Automatic`.
-pub fn choose_profile_and_container<'a>(
-    profiles: &'a [BrowserProfile],
-    only: Option<CookiesBrowser>,
-    explicit_container: Option<&str>,
-    site_containers: &HashMap<String, String>,
-    link: &str,
-    read: impl Fn(&BrowserProfile, &[String]) -> io::Result<Vec<CookieUse>>,
-) -> Option<(&'a BrowserProfile, Option<u32>)> {
-    let domains = sites::cookie_domains(link);
-    let site = sites::sign_in_site(link);
-    let candidates: Vec<&BrowserProfile> = profiles
+fn find_matching_profile<'a>(
+    candidates: &[&'a BrowserProfile],
+    wanted: &str,
+) -> Option<&'a BrowserProfile> {
+    let trimmed = wanted.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    candidates
         .iter()
-        .filter(|profile| only.is_none_or(|browser| profile.browser == browser))
-        .collect();
-
-    let override_store = normalize_container_id(explicit_container)
-        .or_else(|| site_container_for(site_containers, link));
-
-    if let Some(store_id) = override_store {
-        let wanted_ctx = firefox_container_id(Some(&store_id));
-        let freshest_matching = candidates
-            .iter()
-            .filter_map(|profile| {
-                let uses = read(profile, &domains).ok()?;
-                let filtered: Vec<CookieUse> = uses
-                    .into_iter()
-                    .filter(|cookie| {
-                        !profile.browser.is_firefox_family() || cookie.context_id == wanted_ctx
-                    })
-                    .collect();
-                let score = match site {
-                    Some(known) => signed_in_since(&filtered, known),
-                    None => filtered.iter().map(|cookie| cookie.last_used).max(),
-                }?;
-                Some((score, *profile))
-            })
-            .fold(
-                None,
-                |best: Option<(i64, &BrowserProfile)>, (score, profile)| match best {
-                    Some((best_score, _)) if best_score >= score => best,
-                    _ => Some((score, profile)),
-                },
-            )
-            .map(|(_, profile)| (profile, wanted_ctx));
-
-        return freshest_matching.or_else(|| {
+        .copied()
+        .find(|profile| profile.id().eq_ignore_ascii_case(trimmed))
+        .or_else(|| {
             candidates
                 .iter()
-                .filter(|profile| profile.browser.is_firefox_family())
-                .find(|profile| profile.default)
-                .or_else(|| {
-                    candidates
-                        .iter()
-                        .find(|profile| profile.browser.is_firefox_family())
-                })
-                .or_else(|| candidates.iter().find(|profile| profile.default))
-                .or(candidates.first())
                 .copied()
-                .map(|profile| {
-                    let ctx = if profile.browser.is_firefox_family() {
-                        wanted_ctx
-                    } else {
-                        None
-                    };
-                    (profile, ctx)
-                })
-        });
-    }
+                .find(|profile| profile.name.eq_ignore_ascii_case(trimmed))
+        })
+}
 
-    let mut freshest: Option<(i64, &BrowserProfile, Option<u32>)> = None;
-    for profile in &candidates {
-        let Ok(uses) = read(profile, &domains) else {
+fn effective_override(lookup: &CookieLookup<'_>, link: &str) -> Option<CookieSource> {
+    lookup
+        .explicit_source
+        .and_then(|source| source.clone().normalized())
+        .or_else(|| {
+            lookup
+                .rule_source
+                .and_then(|source| source.clone().normalized())
+        })
+        .or_else(|| site_cookie_source_for(lookup.site_sources, link))
+}
+
+fn freshest_in_candidates<'a>(
+    candidates: &[&'a BrowserProfile],
+    domains: &[String],
+    site: Option<&sites::SignInSite>,
+    read: &impl Fn(&BrowserProfile, &[String]) -> io::Result<Vec<CookieUse>>,
+) -> Option<(&'a BrowserProfile, Option<u32>)> {
+    let mut freshest: Option<(i64, &'a BrowserProfile, Option<u32>)> = None;
+    for profile in candidates {
+        let Ok(uses) = read(profile, domains) else {
             continue;
         };
         let mut by_container: BTreeMap<Option<u32>, Vec<CookieUse>> = BTreeMap::new();
@@ -1072,18 +1374,198 @@ pub fn choose_profile_and_container<'a>(
             }
         }
     }
+    freshest.map(|(_, profile, ctx)| (profile, ctx))
+}
 
-    freshest
-        .map(|(_, profile, ctx)| (profile, ctx))
+fn fallback_profile_for<'a>(
+    candidates: &[&'a BrowserProfile],
+    prefer_firefox: bool,
+) -> Option<&'a BrowserProfile> {
+    if prefer_firefox
+        && let Some(firefox) = candidates
+            .iter()
+            .filter(|profile| profile.browser.is_firefox_family())
+            .find(|profile| profile.default)
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .find(|profile| profile.browser.is_firefox_family())
+            })
+            .copied()
+    {
+        return Some(firefox);
+    }
+    candidates
+        .iter()
+        .find(|profile| profile.default)
+        .or(candidates.first())
+        .copied()
+}
+
+/// Chooses the target `(BrowserProfile, optional userContextId, explicit_default_requested)` for `link` using strict
+/// precedence: `explicit_source > rule_source > site_sources > Automatic (global_choice)`.
+pub fn choose_cookie_target<'a>(
+    profiles: &'a [BrowserProfile],
+    lookup: &CookieLookup<'_>,
+    link: &str,
+    read: impl Fn(&BrowserProfile, &[String]) -> io::Result<Vec<CookieUse>>,
+) -> Option<(&'a BrowserProfile, Option<u32>, bool)> {
+    let domains = sites::cookie_domains(link);
+    let site = sites::sign_in_site(link);
+
+    if let Some(override_source) = effective_override(lookup, link) {
+        if let Some(wanted_browser) = override_source.browser {
+            let candidates: Vec<&BrowserProfile> = profiles
+                .iter()
+                .filter(|profile| profile.browser == wanted_browser)
+                .collect();
+            let wanted_ctx = if wanted_browser.is_firefox_family() {
+                firefox_container_id(override_source.container.as_deref())
+            } else {
+                None
+            };
+            let explicit_default = wanted_browser.is_firefox_family()
+                && override_source.container.as_deref() == Some(DEFAULT_CONTAINER_STORE_ID);
+
+            if let Some(wanted_profile) = override_source.profile.as_deref() {
+                let matched = find_matching_profile(&candidates, wanted_profile)
+                    .or_else(|| fallback_profile_for(&candidates, false))?;
+                let ctx = if matched.browser.is_firefox_family() {
+                    wanted_ctx
+                } else {
+                    None
+                };
+                return Some((matched, ctx, explicit_default));
+            }
+
+            let filter_container =
+                wanted_browser.is_firefox_family() && override_source.container.is_some();
+            if filter_container {
+                let freshest = candidates
+                    .iter()
+                    .filter_map(|profile| {
+                        let uses = read(profile, &domains).ok()?;
+                        let filtered: Vec<CookieUse> = uses
+                            .into_iter()
+                            .filter(|cookie| cookie.context_id == wanted_ctx)
+                            .collect();
+                        let score = match site {
+                            Some(known) => signed_in_since(&filtered, known),
+                            None => filtered.iter().map(|cookie| cookie.last_used).max(),
+                        }?;
+                        Some((score, *profile))
+                    })
+                    .fold(
+                        None,
+                        |best: Option<(i64, &BrowserProfile)>, (score, profile)| match best {
+                            Some((best_score, _)) if best_score >= score => best,
+                            _ => Some((score, profile)),
+                        },
+                    )
+                    .map(|(_, profile)| (profile, wanted_ctx, explicit_default));
+                return freshest.or_else(|| {
+                    fallback_profile_for(&candidates, false)
+                        .map(|profile| (profile, wanted_ctx, explicit_default))
+                });
+            }
+
+            return freshest_in_candidates(&candidates, &domains, site, &read)
+                .map(|(profile, ctx)| (profile, ctx, false))
+                .or_else(|| {
+                    fallback_profile_for(&candidates, false).map(|profile| (profile, None, false))
+                });
+        }
+
+        // Legacy container-only override (e.g. from older settings/migration): respect global browser selection.
+        let choice = lookup.global_choice?;
+        let only = (choice != CookiesBrowser::Automatic).then_some(choice);
+        let candidates: Vec<&BrowserProfile> = profiles
+            .iter()
+            .filter(|profile| only.is_none_or(|browser| profile.browser == browser))
+            .collect();
+        let wanted_ctx = firefox_container_id(override_source.container.as_deref());
+        let explicit_default =
+            override_source.container.as_deref() == Some(DEFAULT_CONTAINER_STORE_ID);
+        let freshest = candidates
+            .iter()
+            .filter_map(|profile| {
+                let uses = read(profile, &domains).ok()?;
+                let filtered: Vec<CookieUse> = uses
+                    .into_iter()
+                    .filter(|cookie| {
+                        !profile.browser.is_firefox_family() || cookie.context_id == wanted_ctx
+                    })
+                    .collect();
+                let score = match site {
+                    Some(known) => signed_in_since(&filtered, known),
+                    None => filtered.iter().map(|cookie| cookie.last_used).max(),
+                }?;
+                Some((score, *profile))
+            })
+            .fold(
+                None,
+                |best: Option<(i64, &BrowserProfile)>, (score, profile)| match best {
+                    Some((best_score, _)) if best_score >= score => best,
+                    _ => Some((score, profile)),
+                },
+            )
+            .map(|(_, profile)| {
+                let ctx = if profile.browser.is_firefox_family() {
+                    wanted_ctx
+                } else {
+                    None
+                };
+                (profile, ctx, explicit_default)
+            });
+
+        return freshest.or_else(|| {
+            fallback_profile_for(&candidates, true).map(|profile| {
+                let ctx = if profile.browser.is_firefox_family() {
+                    wanted_ctx
+                } else {
+                    None
+                };
+                (profile, ctx, explicit_default)
+            })
+        });
+    }
+
+    let choice = lookup.global_choice?;
+    let only = (choice != CookiesBrowser::Automatic).then_some(choice);
+    let candidates: Vec<&BrowserProfile> = profiles
+        .iter()
+        .filter(|profile| only.is_none_or(|browser| profile.browser == browser))
+        .collect();
+
+    freshest_in_candidates(&candidates, &domains, site, &read)
+        .map(|(profile, ctx)| (profile, ctx, false))
         .or_else(|| {
             only?;
-            candidates
-                .iter()
-                .find(|profile| profile.default)
-                .or(candidates.first())
-                .copied()
-                .map(|profile| (profile, None))
+            fallback_profile_for(&candidates, false).map(|profile| (profile, None, false))
         })
+}
+
+/// Legacy single-browser container chooser wrapper kept for unit tests.
+pub fn choose_profile_and_container<'a>(
+    profiles: &'a [BrowserProfile],
+    only: Option<CookiesBrowser>,
+    explicit_container: Option<&str>,
+    site_containers: &HashMap<String, String>,
+    link: &str,
+    read: impl Fn(&BrowserProfile, &[String]) -> io::Result<Vec<CookieUse>>,
+) -> Option<(&'a BrowserProfile, Option<u32>)> {
+    let explicit = CookieSource::from_container(explicit_container);
+    let site_sources: HashMap<String, CookieSource> = site_containers
+        .iter()
+        .filter_map(|(k, v)| Some((k.clone(), CookieSource::from_container(Some(v))?)))
+        .collect();
+    let lookup = CookieLookup {
+        global_choice: Some(only.unwrap_or(CookiesBrowser::Automatic)),
+        site_sources: &site_sources,
+        rule_source: None,
+        explicit_source: explicit.as_ref(),
+    };
+    choose_cookie_target(profiles, &lookup, link, read).map(|(profile, ctx, _)| (profile, ctx))
 }
 
 /// Legacy single-profile chooser helper kept for callers/tests without container overrides.
@@ -1097,6 +1579,43 @@ pub fn choose_profile<'a>(
         .map(|(profile, _)| profile)
 }
 
+fn attribution_for(profile: &BrowserProfile, context_id: Option<u32>) -> CookieAttribution {
+    let profile_id = profile.id();
+    if !profile.browser.is_firefox_family() {
+        return CookieAttribution {
+            source: CookieSource {
+                browser: Some(profile.browser),
+                profile: Some(profile_id),
+                container: None,
+            },
+            profile_name: profile.name.clone(),
+            container_name: None,
+            container_color: None,
+        };
+    }
+    let containers = profile_containers(profile);
+    let store_id = context_id
+        .map(|id| container_store_id(Some(id)))
+        .or_else(|| (!containers.is_empty()).then(|| DEFAULT_CONTAINER_STORE_ID.to_owned()));
+    let matched = store_id
+        .as_deref()
+        .and_then(|wanted| containers.iter().find(|c| c.store_id == wanted));
+    let container_name = matched
+        .map(|c| c.name.clone())
+        .or_else(|| context_id.map(|id| format!("Container {id}")));
+    let container_color = matched.and_then(|c| c.color.clone());
+    CookieAttribution {
+        source: CookieSource {
+            browser: Some(profile.browser),
+            profile: Some(profile_id),
+            container: store_id,
+        },
+        profile_name: profile.name.clone(),
+        container_name,
+        container_color,
+    }
+}
+
 fn cookie_auth_for(
     profile: &BrowserProfile,
     context_id: Option<u32>,
@@ -1105,9 +1624,9 @@ fn cookie_auth_for(
     if !profile.browser.is_firefox_family() {
         return Some(CookieAuth::from_browser(profile.cookies_arg()));
     }
+    let containers = profile_containers(profile);
     let Some(ctx_id) = context_id else {
-        let isolate_default =
-            explicit_default_requested || !read_containers(&profile.path).is_empty();
+        let isolate_default = explicit_default_requested || !containers.is_empty();
         return Some(CookieAuth::from_browser(if isolate_default {
             format!("{}::none", profile.cookies_arg())
         } else {
@@ -1115,7 +1634,7 @@ fn cookie_auth_for(
         }));
     };
     let store_id = container_store_id(Some(ctx_id));
-    if let Some(arg) = read_containers(&profile.path)
+    if let Some(arg) = containers
         .into_iter()
         .find(|container| container.store_id == store_id)
         .and_then(|container| container.tool_arg)
@@ -1133,53 +1652,71 @@ fn cookie_auth_for(
         .or_else(|| Some(CookieAuth::from_browser(profile.cookies_arg())))
 }
 
-/// Resolves browser cookies (`CookieAuth`) for `link` using:
-/// `explicit_container` → `site_containers` override → container-aware `Automatic`.
-pub fn cookies_for_with_container(
-    choice: Option<CookiesBrowser>,
-    site_containers: &HashMap<String, String>,
-    link: &str,
-    explicit_container: Option<&str>,
-) -> Option<CookieAuth> {
-    let choice = choice?;
-    let only = (choice != CookiesBrowser::Automatic).then_some(choice);
+/// Resolves both `CookieAuth` and visible `CookieAttribution` for `link` using strict precedence:
+/// `explicit_source > rule_source > site_sources > global_choice`.
+pub fn resolve_cookies(lookup: &CookieLookup<'_>, link: &str) -> Option<ResolvedCookies> {
     let profiles = BrowserRoots::of_this_user()
         .map(|roots| find_profiles(&roots))
         .unwrap_or_default();
-    let override_store = normalize_container_id(explicit_container)
-        .or_else(|| site_container_for(site_containers, link));
-    let explicit_default = override_store.as_deref() == Some(DEFAULT_CONTAINER_STORE_ID);
-    match choose_profile_and_container(
-        &profiles,
-        only,
-        explicit_container,
-        site_containers,
-        link,
-        cookie_uses,
-    ) {
-        Some((profile, ctx)) => cookie_auth_for(profile, ctx, explicit_default),
-        None => only
-            .filter(|browser| browser.known_to_yt_dlp())
-            .map(|browser| CookieAuth::from_browser(browser.yt_dlp_name())),
+    resolve_cookies_in(&profiles, lookup, link, cookie_uses)
+}
+
+fn resolve_cookies_in(
+    profiles: &[BrowserProfile],
+    lookup: &CookieLookup<'_>,
+    link: &str,
+    read: impl Fn(&BrowserProfile, &[String]) -> io::Result<Vec<CookieUse>>,
+) -> Option<ResolvedCookies> {
+    match choose_cookie_target(profiles, lookup, link, read) {
+        Some((profile, ctx, explicit_default)) => {
+            let auth = cookie_auth_for(profile, ctx, explicit_default)?;
+            let attribution = Some(attribution_for(profile, ctx));
+            Some(ResolvedCookies { auth, attribution })
+        }
+        None => {
+            let fallback_browser = effective_override(lookup, link)
+                .and_then(|source| source.browser)
+                .or_else(|| {
+                    lookup
+                        .global_choice
+                        .filter(|b| *b != CookiesBrowser::Automatic)
+                })
+                .filter(|browser| browser.known_to_yt_dlp())?;
+            Some(ResolvedCookies {
+                auth: CookieAuth::from_browser(fallback_browser.yt_dlp_name()),
+                attribution: None,
+            })
+        }
     }
 }
 
-/// Resolves browser cookies for `link` without per-site or per-item container overrides.
-pub fn cookies_for(choice: Option<CookiesBrowser>, link: &str) -> Option<CookieAuth> {
-    cookies_for_with_container(choice, &HashMap::new(), link, None)
+/// Resolves CLI browser cookies (`CookieAuth`) for `link` using unified `CookieLookup` precedence.
+pub fn cookies_for_lookup(lookup: &CookieLookup<'_>, link: &str) -> Option<CookieAuth> {
+    resolve_cookies(lookup, link).map(|resolved| resolved.auth)
 }
 
-/// Container-aware version of `slow_down_if_signed_in`.
-pub fn slow_down_if_signed_in_with_container(
+/// Resolves browser cookies for `link` without per-site, rule, or per-item overrides.
+pub fn cookies_for(choice: Option<CookiesBrowser>, link: &str) -> Option<CookieAuth> {
+    let empty = HashMap::new();
+    cookies_for_lookup(
+        &CookieLookup {
+            global_choice: choice,
+            site_sources: &empty,
+            rule_source: None,
+            explicit_source: None,
+        },
+        link,
+    )
+}
+
+/// Instagram slow-down check honoring `CookieLookup` precedence (`explicit > rule > site > Automatic`).
+pub fn slow_down_if_signed_in_for_lookup(
     error: PreviewError,
-    choice: Option<CookiesBrowser>,
-    site_containers: &HashMap<String, String>,
+    lookup: &CookieLookup<'_>,
     link: &str,
-    explicit_container: Option<&str>,
 ) -> PreviewError {
     slow_down_if(error, link, || {
-        sign_in_state_with_container(choice, site_containers, link, explicit_container)
-            == SignInCookies::SignedIn
+        sign_in_state_for_lookup(lookup, link) == SignInCookies::SignedIn
     })
 }
 
@@ -1191,7 +1728,17 @@ pub fn slow_down_if_signed_in(
     choice: Option<CookiesBrowser>,
     link: &str,
 ) -> PreviewError {
-    slow_down_if_signed_in_with_container(error, choice, &HashMap::new(), link, None)
+    let empty = HashMap::new();
+    slow_down_if_signed_in_for_lookup(
+        error,
+        &CookieLookup {
+            global_choice: choice,
+            site_sources: &empty,
+            rule_source: None,
+            explicit_source: None,
+        },
+        link,
+    )
 }
 
 fn slow_down_if(error: PreviewError, link: &str, signed_in: impl FnOnce() -> bool) -> PreviewError {
@@ -1205,55 +1752,73 @@ fn slow_down_if(error: PreviewError, link: &str, signed_in: impl FnOnce() -> boo
     }
 }
 
-/// Whether a browser profile (and active container, when configured) is signed in to `link`'s site.
-pub fn sign_in_state_with_container(
-    choice: Option<CookiesBrowser>,
-    site_containers: &HashMap<String, String>,
-    link: &str,
-    explicit_container: Option<&str>,
-) -> SignInCookies {
-    let Some(choice) = choice else {
-        return SignInCookies::Off;
-    };
+/// Whether the resolved browser/profile/container is signed in to `link`'s site.
+pub fn sign_in_state_for_lookup(lookup: &CookieLookup<'_>, link: &str) -> SignInCookies {
     let profiles = BrowserRoots::of_this_user()
         .map(|roots| find_profiles(&roots))
         .unwrap_or_default();
-    sign_in_state_among(
-        &profiles,
-        choice,
-        site_containers,
-        link,
-        explicit_container,
-        cookie_uses,
-    )
+    sign_in_state_among(&profiles, lookup, link, cookie_uses)
 }
 
 /// Whether a browser profile (of the chosen browser) is signed in to `link`'s site, for the hint shown when the
 /// site asks for a sign-in.
 pub fn sign_in_state(choice: Option<CookiesBrowser>, link: &str) -> SignInCookies {
-    sign_in_state_with_container(choice, &HashMap::new(), link, None)
+    let empty = HashMap::new();
+    sign_in_state_for_lookup(
+        &CookieLookup {
+            global_choice: choice,
+            site_sources: &empty,
+            rule_source: None,
+            explicit_source: None,
+        },
+        link,
+    )
 }
 
 fn sign_in_state_among(
     profiles: &[BrowserProfile],
-    choice: CookiesBrowser,
-    site_containers: &HashMap<String, String>,
+    lookup: &CookieLookup<'_>,
     link: &str,
-    explicit_container: Option<&str>,
     read: impl Fn(&BrowserProfile, &[String]) -> io::Result<Vec<CookieUse>>,
 ) -> SignInCookies {
+    let override_source = effective_override(lookup, link);
+    if override_source.as_ref().and_then(|s| s.browser).is_none() && lookup.global_choice.is_none()
+    {
+        return SignInCookies::Off;
+    }
     let Some(site) = sites::sign_in_site(link) else {
         return SignInCookies::Unknown;
     };
     let domains = sites::cookie_domains(link);
-    let override_store = normalize_container_id(explicit_container)
-        .or_else(|| site_container_for(site_containers, link));
-    let wanted_ctx = override_store
-        .as_deref()
-        .map(|s| firefox_container_id(Some(s)));
+
+    let (wanted_browser, wanted_profile, wanted_ctx) = if let Some(source) = override_source {
+        let browser_filter = match source.browser {
+            Some(browser) => Some(browser),
+            None => lookup
+                .global_choice
+                .filter(|choice| *choice != CookiesBrowser::Automatic),
+        };
+        let ctx_filter = source
+            .container
+            .as_deref()
+            .map(|id| firefox_container_id(Some(id)));
+        (browser_filter, source.profile, ctx_filter)
+    } else {
+        let browser_filter = lookup
+            .global_choice
+            .filter(|choice| *choice != CookiesBrowser::Automatic);
+        (browser_filter, None, None)
+    };
+
     let signed_in = profiles
         .iter()
-        .filter(|profile| choice == CookiesBrowser::Automatic || profile.browser == choice)
+        .filter(|profile| wanted_browser.is_none_or(|browser| profile.browser == browser))
+        .filter(|profile| {
+            wanted_profile.as_deref().is_none_or(|wanted| {
+                profile.id().eq_ignore_ascii_case(wanted)
+                    || profile.name.eq_ignore_ascii_case(wanted)
+            })
+        })
         .filter_map(|profile| read(profile, &domains).ok())
         .any(|uses| {
             let filtered: Vec<CookieUse> = uses
@@ -1500,7 +2065,18 @@ mod tests {
             profile(CookiesBrowser::Zen, "b", false),
         ];
         let state = |choice, link| {
-            sign_in_state_among(&profiles, choice, &HashMap::new(), link, None, read)
+            let empty = HashMap::new();
+            sign_in_state_among(
+                &profiles,
+                &CookieLookup {
+                    global_choice: Some(choice),
+                    site_sources: &empty,
+                    rule_source: None,
+                    explicit_source: None,
+                },
+                link,
+                read,
+            )
         };
         let instagram = "https://www.instagram.com/p/1/";
         assert_eq!(
@@ -1740,24 +2316,34 @@ mod tests {
         assert!(text.contains("first_party"));
         assert!(!text.contains("partitioned_tok"));
 
-        let normalized = normalize_site_containers(HashMap::from([
+        let normalized = normalize_site_cookie_sources(HashMap::from([
             (
                 "https://www.X.com/i/history/likes".to_owned(),
-                "firefox-container-6".to_owned(),
+                CookieSource::from_container(Some("firefox-container-6")).unwrap(),
             ),
-            ("bsky.app".to_owned(), "firefox-container-2".to_owned()),
-            ("bad.site".to_owned(), "not-a-store-id".to_owned()),
+            (
+                "bsky.app".to_owned(),
+                CookieSource::from_container(Some("firefox-container-2")).unwrap(),
+            ),
+            (
+                "bad.site".to_owned(),
+                CookieSource::from_parts(None, None, Some("not-a-store-id")).unwrap_or_default(),
+            ),
         ]));
         assert_eq!(
-            site_container_for(&normalized, "https://twitter.com/Someone/status/1").as_deref(),
+            site_cookie_source_for(&normalized, "https://twitter.com/Someone/status/1")
+                .and_then(|s| s.container)
+                .as_deref(),
             Some("firefox-container-6")
         );
         assert_eq!(
-            site_container_for(&normalized, "https://sub.bsky.app/profile/a").as_deref(),
+            site_cookie_source_for(&normalized, "https://sub.bsky.app/profile/a")
+                .and_then(|s| s.container)
+                .as_deref(),
             Some("firefox-container-2")
         );
         assert_eq!(
-            site_container_for(&normalized, "https://bad.site/post"),
+            site_cookie_source_for(&normalized, "https://bad.site/post"),
             None
         );
 
@@ -1780,6 +2366,231 @@ mod tests {
                 "{}::none",
                 prof.cookies_arg()
             )))
+        );
+    }
+
+    #[test]
+    fn discovers_zen_custom_containers_across_profiles_and_synthesizes_from_cookies_db() {
+        let folder = tempfile::tempdir().unwrap();
+        let ff_dir = folder.path().join("ff.default");
+        let zen_main = folder.path().join("zen.default");
+        let zen_work = folder.path().join("zen.work");
+        let chrome_dir = folder.path().join("Profile 1");
+        fs::create_dir_all(&ff_dir).unwrap();
+        fs::create_dir_all(&zen_main).unwrap();
+        fs::create_dir_all(&zen_work).unwrap();
+        fs::create_dir_all(chrome_dir.join("Network")).unwrap();
+
+        // Firefox also uses context id 6 ("Shopping"); Zen Work must still keep its own R-18!
+        write(
+            &ff_dir.join("containers.json"),
+            r#"{"identities":[{"userContextId":6,"public":true,"name":"Shopping"}]}"#,
+        );
+        // Zen omits `"public"` on custom container R-18 and has DB-only userContextId 9.
+        write(
+            &zen_main.join("containers.json"),
+            r#"{"identities":[
+                {"userContextId":1,"public":true,"icon":"fingerprint","color":"blue"},
+                {"userContextId":5,"public":false,"name":"userContextIdInternal.thumbnail"}
+            ]}"#,
+        );
+        Connection::open(zen_main.join("cookies.sqlite"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE moz_cookies (host TEXT, name TEXT, value TEXT, expiry INTEGER, isSecure INTEGER, lastAccessed INTEGER, originAttributes TEXT);
+                 INSERT INTO moz_cookies VALUES ('.x.com', 'auth_token', 'tok9', 0, 1, 1000, '^userContextId=9');
+                 INSERT INTO moz_cookies VALUES ('.x.com', 'auth_token', 'tok_priv', 0, 1, 1000, '^userContextId=5');",
+            )
+            .unwrap();
+        write(
+            &zen_work.join("containers.json"),
+            r#"{"identities":[{"userContextId":6,"color":"pink","name":"R-18"}]}"#,
+        );
+
+        let profiles = vec![
+            BrowserProfile {
+                browser: CookiesBrowser::Firefox,
+                name: "Default".to_owned(),
+                path: ff_dir,
+                default: true,
+            },
+            BrowserProfile {
+                browser: CookiesBrowser::Zen,
+                name: "Default".to_owned(),
+                path: zen_main,
+                default: true,
+            },
+            BrowserProfile {
+                browser: CookiesBrowser::Zen,
+                name: "Work".to_owned(),
+                path: zen_work,
+                default: false,
+            },
+            BrowserProfile {
+                browser: CookiesBrowser::Chrome,
+                name: "Work Chrome".to_owned(),
+                path: chrome_dir,
+                default: true,
+            },
+        ];
+
+        let discovered = available_cookie_sources_in(&profiles);
+        assert!(discovered.iter().any(|entry| {
+            entry.source.browser == Some(CookiesBrowser::Zen)
+                && entry.source.profile.as_deref() == Some("zen.work")
+                && entry.source.container.as_deref() == Some("firefox-container-6")
+                && entry.container_name.as_deref() == Some("R-18")
+                && entry.container_color.as_deref() == Some("pink")
+        }));
+        assert!(discovered.iter().any(|entry| {
+            entry.source.browser == Some(CookiesBrowser::Zen)
+                && entry.source.profile.as_deref() == Some("zen.default")
+                && entry.source.container.as_deref() == Some("firefox-container-9")
+                && entry.container_name.as_deref() == Some("Container 9")
+        }));
+        assert!(
+            !discovered
+                .iter()
+                .any(|entry| { entry.source.container.as_deref() == Some("firefox-container-5") })
+        );
+        assert!(discovered.iter().any(|entry| {
+            entry.source.browser == Some(CookiesBrowser::Chrome)
+                && entry.source.profile.as_deref() == Some("Profile 1")
+                && entry.source.container.is_none()
+        }));
+    }
+
+    #[test]
+    fn enforces_four_tier_cookie_precedence_and_explicit_chromium_profile() {
+        let folder = tempfile::tempdir().unwrap();
+        let zen_main_dir = folder.path().join("zen-main");
+        let zen_work_dir = folder.path().join("zen-work");
+        let chrome_dir = folder.path().join("Profile 1");
+        fs::create_dir_all(&zen_main_dir).unwrap();
+        fs::create_dir_all(&zen_work_dir).unwrap();
+        fs::create_dir_all(&chrome_dir).unwrap();
+        write(
+            &zen_work_dir.join("containers.json"),
+            r#"{"identities":[{"userContextId":6,"public":true,"color":"pink","name":"R-18"}]}"#,
+        );
+        let profiles = vec![
+            BrowserProfile {
+                browser: CookiesBrowser::Zen,
+                name: "Default".to_owned(),
+                path: zen_main_dir,
+                default: true,
+            },
+            BrowserProfile {
+                browser: CookiesBrowser::Zen,
+                name: "Work".to_owned(),
+                path: zen_work_dir,
+                default: false,
+            },
+            BrowserProfile {
+                browser: CookiesBrowser::Chrome,
+                name: "Personal".to_owned(),
+                path: chrome_dir.clone(),
+                default: false,
+            },
+        ];
+        // Automatic has freshest cookie in Zen Default container 1, Chrome is locked (Err).
+        let read = |prof: &BrowserProfile, _: &[String]| -> io::Result<Vec<CookieUse>> {
+            match prof.id().as_str() {
+                "zen-main" => Ok(vec![container_cookie(".x.com", "auth_token", 500, 1)]),
+                "zen-work" => Ok(vec![container_cookie(".x.com", "auth_token", 200, 6)]),
+                _ => Err(io::Error::other("locked by browser")),
+            }
+        };
+
+        let link = "https://x.com/i/history/likes";
+        let chrome_src =
+            CookieSource::from_parts(Some(CookiesBrowser::Chrome), Some("Profile 1"), None);
+        let zen_work_r18 = CookieSource::from_parts(
+            Some(CookiesBrowser::Zen),
+            Some("zen-work"),
+            Some("firefox-container-6"),
+        );
+        let zen_main_c1 = CookieSource::from_parts(
+            Some(CookiesBrowser::Zen),
+            Some("zen-main"),
+            Some("firefox-container-1"),
+        );
+        let site_sources = HashMap::from([("x.com".to_owned(), zen_main_c1.clone().unwrap())]);
+
+        // 1. Automatic picks freshest (zen-main, ctx 1) when no overrides exist
+        let auto = resolve_cookies_in(
+            &profiles,
+            &CookieLookup {
+                global_choice: Some(CookiesBrowser::Automatic),
+                site_sources: &HashMap::new(),
+                rule_source: None,
+                explicit_source: None,
+            },
+            link,
+            read,
+        )
+        .unwrap();
+        assert_eq!(
+            auto.attribution.unwrap().source.profile.as_deref(),
+            Some("zen-main")
+        );
+
+        // 2. Site default overrides Automatic
+        let site_resolved = resolve_cookies_in(
+            &profiles,
+            &CookieLookup {
+                global_choice: Some(CookiesBrowser::Automatic),
+                site_sources: &site_sources,
+                rule_source: None,
+                explicit_source: None,
+            },
+            link,
+            read,
+        )
+        .unwrap();
+        assert_eq!(
+            site_resolved.attribution.unwrap().source,
+            zen_main_c1.clone().unwrap()
+        );
+
+        // 3. Rule overrides Site default (to Zen Work R-18 with container attribution)
+        let rule_resolved = resolve_cookies_in(
+            &profiles,
+            &CookieLookup {
+                global_choice: Some(CookiesBrowser::Automatic),
+                site_sources: &site_sources,
+                rule_source: zen_work_r18.as_ref(),
+                explicit_source: None,
+            },
+            link,
+            read,
+        )
+        .unwrap();
+        let attr = rule_resolved.attribution.unwrap();
+        assert_eq!(attr.source, zen_work_r18.clone().unwrap());
+        assert_eq!(attr.container_name.as_deref(), Some("R-18"));
+        assert_eq!(attr.container_color.as_deref(), Some("pink"));
+
+        // 4. Explicit Chrome Profile 1 overrides Rule even when Chrome DB is locked (read returns Err)
+        let explicit_resolved = resolve_cookies_in(
+            &profiles,
+            &CookieLookup {
+                global_choice: Some(CookiesBrowser::Automatic),
+                site_sources: &site_sources,
+                rule_source: zen_work_r18.as_ref(),
+                explicit_source: chrome_src.as_ref(),
+            },
+            link,
+            read,
+        )
+        .unwrap();
+        assert_eq!(
+            explicit_resolved.auth,
+            CookieAuth::from_browser(format!("chrome:{}", chrome_dir.display()))
+        );
+        assert_eq!(
+            explicit_resolved.attribution.unwrap().source,
+            chrome_src.unwrap()
         );
     }
 }
