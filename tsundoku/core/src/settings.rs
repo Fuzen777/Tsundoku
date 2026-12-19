@@ -616,6 +616,7 @@ impl Settings {
                     .insert(insert_at, small_browser_downloads_rule());
             }
         }
+        settings.downloads.double_click = settings.downloads.double_click.normalized();
         if !ran_since(
             settings.last_run_version.as_deref(),
             REMOVED_BEFORE_FOLDED_SINCE,
@@ -1040,6 +1041,59 @@ pub enum WindowBackdrop {
     Translucent,
 }
 
+/// What happens when double-clicking a completed download, torrent, or individual file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum DoubleClickAction {
+    #[default]
+    InApp,
+    System,
+    Folder,
+}
+
+/// Global and per-family double-click routing plus executable launch confirmation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct DoubleClickSettings {
+    pub global: DoubleClickAction,
+    pub images: Option<DoubleClickAction>,
+    pub videos: Option<DoubleClickAction>,
+    pub audio: Option<DoubleClickAction>,
+    pub documents: Option<DoubleClickAction>,
+    pub text_and_code: Option<DoubleClickAction>,
+    pub archives: Option<DoubleClickAction>,
+    pub executables: Option<DoubleClickAction>,
+    pub confirm_launch_executables: bool,
+}
+
+impl Default for DoubleClickSettings {
+    fn default() -> Self {
+        Self {
+            global: DoubleClickAction::InApp,
+            images: None,
+            videos: None,
+            audio: None,
+            documents: None,
+            text_and_code: None,
+            archives: None,
+            executables: None,
+            confirm_launch_executables: true,
+        }
+    }
+}
+
+impl DoubleClickSettings {
+    /// Clamps invalid `InApp` override on executables to `Folder` so executables never attempt in-app preview.
+    pub fn normalized(mut self) -> Self {
+        if self.executables == Some(DoubleClickAction::InApp) {
+            self.executables = Some(DoubleClickAction::Folder);
+        }
+        self
+    }
+}
+
 /// How downloads run. Settings → Downloads edits it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
@@ -1080,9 +1134,10 @@ pub struct DownloadSettings {
     /// list (`UnpackSettings::passwords`), and tried by itself after it (`passwords::known`). Off unless turned on, and
     /// in settings saved before 0.2.6.
     pub save_past_passwords: bool,
-    /// When enabled (Settings → Downloads), double-clicking a completed file opens Tsundoku's built-in previewer
-    /// instead of launching the default external app.
-    pub double_click_preview: bool,
+    /// Double-click routing (Settings → General → Interface & Behavior): defaults to `InApp` with per-family
+    /// overrides and confirmation before launching executables in Windows.
+    #[serde(default)]
+    pub double_click: DoubleClickSettings,
 }
 
 /// Unpacking the zip, 7z and rar archives downloads bring, beside them (`unpack`). Settings → Archives edits it.
@@ -1167,7 +1222,7 @@ impl Default for DownloadSettings {
             hourly_file_limit: None,
             unpack: UnpackSettings::default(),
             save_past_passwords: false,
-            double_click_preview: false,
+            double_click: DoubleClickSettings::default(),
         }
     }
 }
@@ -3283,6 +3338,67 @@ mod tests {
                 .list
                 .iter()
                 .any(|preset| preset.id == crate::presets::ASK_PRESET_ID)
+        );
+    }
+
+    #[test]
+    fn double_click_settings_default_normalize_migrate_and_round_trip() {
+        let defaults = DoubleClickSettings::default();
+        assert_eq!(defaults.global, DoubleClickAction::InApp);
+        assert_eq!(defaults.images, None);
+        assert_eq!(defaults.videos, None);
+        assert_eq!(defaults.audio, None);
+        assert_eq!(defaults.documents, None);
+        assert_eq!(defaults.text_and_code, None);
+        assert_eq!(defaults.archives, None);
+        assert_eq!(defaults.executables, None);
+        assert!(defaults.confirm_launch_executables);
+
+        let clamped = DoubleClickSettings {
+            executables: Some(DoubleClickAction::InApp),
+            ..defaults.clone()
+        }
+        .normalized();
+        assert_eq!(clamped.executables, Some(DoubleClickAction::Folder));
+
+        for legacy_json in [
+            br#"{ "downloads": { "doubleClickPreview": false } }"#.as_slice(),
+            br#"{ "downloads": { "doubleClickPreview": true } }"#.as_slice(),
+        ] {
+            let parsed = Settings::from_json(legacy_json).expect("legacy settings parse");
+            assert_eq!(parsed.downloads.double_click, defaults);
+        }
+
+        let custom = br#"{
+            "downloads": {
+                "doubleClick": {
+                    "global": "folder",
+                    "videos": "system",
+                    "executables": "inApp",
+                    "confirmLaunchExecutables": false
+                }
+            }
+        }"#;
+        let parsed = Settings::from_json(custom).expect("custom doubleClick parse");
+        assert_eq!(
+            parsed.downloads.double_click.global,
+            DoubleClickAction::Folder
+        );
+        assert_eq!(
+            parsed.downloads.double_click.videos,
+            Some(DoubleClickAction::System)
+        );
+        assert_eq!(
+            parsed.downloads.double_click.executables,
+            Some(DoubleClickAction::Folder)
+        );
+        assert!(!parsed.downloads.double_click.confirm_launch_executables);
+
+        let encoded = serde_json::to_vec(&parsed).expect("serialize settings");
+        let reparsed = Settings::from_json(&encoded).expect("round-trip settings");
+        assert_eq!(
+            reparsed.downloads.double_click,
+            parsed.downloads.double_click
         );
     }
 }

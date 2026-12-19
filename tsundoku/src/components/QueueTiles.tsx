@@ -51,7 +51,8 @@ import { switchMirrorMenuItems } from "../mirrors"
 import { useAppActions } from "../navigation"
 import { cachedPreviewSource } from "../previewThumbnails"
 import { knownTileShapes } from "../masonryLayout"
-import { useDoubleClickPreviews, usePackages } from "../queries"
+import { classifyQueueItem, useDoubleClickAction } from "../doubleClickAction"
+import { usePackages } from "../queries"
 import { useDownloadProgress } from "../queueEvents"
 import {
   changeFolder,
@@ -149,7 +150,9 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
   const { act, removeWithUndo, actOnFile } = useItemActions(item, onError)
   const copyLink = useCopyLink()
   const { previewFile, previewImages } = useAppActions()
-  const doubleClickPreview = useDoubleClickPreviews()
+  const doubleClick = useDoubleClickAction()
+  const doubleClickKey = `queue-tile:${item.id}`
+  const launchWarning = doubleClick.armedWarning(doubleClickKey)
   const { shown, labels } = place
 
   const { video, state } = item
@@ -291,6 +294,7 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
       ariaLabel={joinDetails([video.title, status])}
       dimmed={(state === "waiting" || state === "stopped") && !savingInWindow}
       failed={state === "failed"}
+      warning={launchWarning}
       corner={
         cornerLabel && (
           <TileLabel>
@@ -335,13 +339,15 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
       onToggle={() => (shown ? onHide() : onShow(item.id, null))}
       onOpen={
         opensFile && item.result
-          ? () => {
-              if (doubleClickPreview) {
-                previewFile({ kind: "download", downloadId: item.result!.downloadId, position: null })
-              } else {
-                actOnFile(openDownload)
-              }
-            }
+          ? () =>
+              doubleClick.trigger({
+                targetKey: doubleClickKey,
+                classification: classifyQueueItem(item),
+                onInApp: () =>
+                  previewFile({ kind: "download", downloadId: item.result!.downloadId, position: null }),
+                onSystem: () => actOnFile(openDownload),
+                onFolder: () => actOnFile(showDownloadInFolder),
+              })
           : undefined
       }
       onPreview={

@@ -68,6 +68,13 @@ describe("settingsCatalog", () => {
     const feedsHits = searchSettings("feeds")
     expect(feedsHits.some((hit) => hit.tab === "downloads" && hit.sectionId === "settings-watched")).toBe(true)
 
+    const exeHits = searchSettings("executables")
+    expect(exeHits[0]).toMatchObject({
+      tab: "general",
+      sectionId: "settings-interface",
+      elementId: "settings-double-click-preview",
+    })
+
     expect(searchSettings("   ")).toEqual([])
     expect(searchSettings("nonexistent-xyz-option")).toEqual([])
   })

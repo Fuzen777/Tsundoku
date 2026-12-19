@@ -65,6 +65,47 @@ pub struct FileClassification {
     pub needs_ffmpeg: bool,
 }
 
+/// Windows executable, installer, and script extensions treated as executables on double-click.
+pub const EXECUTABLE_EXTENSIONS: &[&str] = &[
+    "exe",
+    "msi",
+    "msix",
+    "msixbundle",
+    "appx",
+    "appxbundle",
+    "bat",
+    "cmd",
+    "com",
+    "ps1",
+    "psm1",
+    "psd1",
+    "vbs",
+    "vbe",
+    "wsf",
+    "wsh",
+    "jse",
+    "scr",
+    "pif",
+    "reg",
+    "hta",
+    "cpl",
+    "msc",
+    "jar",
+    "lnk",
+];
+
+pub fn is_executable_extension(ext: &str) -> bool {
+    let lower = ext.to_ascii_lowercase();
+    EXECUTABLE_EXTENSIONS.contains(&lower.as_str())
+}
+
+pub fn is_executable_name(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(is_executable_extension)
+}
+
 pub fn classify_path(path: &Path) -> FileClassification {
     let ext = path
         .extension()
@@ -371,5 +412,36 @@ mod tests {
 
         let iso = classify_name("ubuntu.iso");
         assert_eq!(iso.kind, PreviewKind::Unsupported);
+    }
+
+    #[test]
+    fn identifies_executable_extensions_case_insensitively() {
+        for name in [
+            "setup.exe",
+            "INSTALLER.MSI",
+            "bundle.msix",
+            "run.bat",
+            "script.cmd",
+            "old.com",
+            "tool.ps1",
+            "hook.vbs",
+            "job.wsf",
+            "saver.scr",
+            "patch.reg",
+        ] {
+            assert!(is_executable_name(name), "expected executable: {name}");
+        }
+        assert!(is_executable_extension("EXE"));
+        for name in [
+            "clip.mp4",
+            "photo.jpg",
+            "archive.zip",
+            "module.js",
+            "notes.txt",
+            "ubuntu.iso",
+            "README",
+        ] {
+            assert!(!is_executable_name(name), "unexpected executable: {name}");
+        }
     }
 }

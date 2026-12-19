@@ -2881,7 +2881,7 @@ impl DownloadQueue {
                 ..options.unpack
             },
             save_past_passwords: options.save_past_passwords,
-            double_click_preview: options.double_click_preview,
+            double_click: options.double_click.normalized(),
         };
         self.settings
             .update(|settings| settings.downloads = options.clone())

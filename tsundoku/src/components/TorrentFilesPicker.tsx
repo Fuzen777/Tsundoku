@@ -10,7 +10,8 @@ import { useCopy } from "../copyLink"
 import { describeDownloadError, type ErrorDescription } from "../errors"
 import { canOpenOrPreviewTorrentFile } from "../filePreview"
 import { useAppActions } from "../navigation"
-import { useDoubleClickPreviews, useFileTypes, usePickerLayout, useTorrentDetails } from "../queries"
+import { classifyFileName, useDoubleClickAction } from "../doubleClickAction"
+import { useFileTypes, usePickerLayout, useTorrentDetails } from "../queries"
 import { useTorrentProgress } from "../queueEvents"
 import { sharedPickedOf, type ListedFile } from "../sharedFiles"
 import { strings } from "../strings"
@@ -203,7 +204,7 @@ function PickedFiles({
  * changed once it started), each with how far it's downloaded. A file's right-click copies its full path. */
 function StartedFiles({ torrent, files, view, size, controls }: FilesProps & { files: readonly TorrentFileProgress[] }) {
   const { previewFile } = useAppActions()
-  const doubleClickPreview = useDoubleClickPreviews()
+  const doubleClick = useDoubleClickAction()
   const listed = useListedFiles(files)
   const picked = useMemo(() => new Set(files.flatMap((file, index) => (file.picked ? [index] : []))), [files])
   const folder = torrent.downloadFolder ?? torrentFolder(torrent)
@@ -223,8 +224,11 @@ function StartedFiles({ torrent, files, view, size, controls }: FilesProps & { f
     return file !== undefined && canOpenOrPreviewTorrentFile(torrent, file)
   }
 
+  const launchWarning = doubleClick.armed ? doubleClick.armedWarning(doubleClick.armed.key) : null
+
   return (
     <>
+      {launchWarning && <StatusMessage tone="warning" message={launchWarning} />}
       {fileError && <StatusMessage tone="danger" {...fileError} />}
       <SharedFilesList
         files={listed}
@@ -242,8 +246,15 @@ function StartedFiles({ torrent, files, view, size, controls }: FilesProps & { f
         }}
         onFileOpen={(index) => {
           if (!canUse(index)) return
-          if (doubleClickPreview) previewFile({ kind: "torrent", torrentId: torrent.id, fileIndex: index })
-          else runFileAction(() => openTorrentFile(torrent.id, index))
+          const file = files[index]
+          if (!file) return
+          doubleClick.trigger({
+            targetKey: `torrent-file:${torrent.id}:${index}`,
+            classification: classifyFileName(file.path),
+            onInApp: () => previewFile({ kind: "torrent", torrentId: torrent.id, fileIndex: index }),
+            onSystem: () => runFileAction(() => openTorrentFile(torrent.id, index)),
+            onFolder: () => runFileAction(() => showTorrentFileInFolder(torrent.id, index)),
+          })
         }}
         onFileMenu={
           folder

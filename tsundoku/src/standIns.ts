@@ -336,6 +336,32 @@ const torrentHistoryStandIn: HistoryVideo = {
   },
 }
 
+const executableHistoryStandIn: HistoryVideo = {
+  ...historyStandIn(7, "App Setup 2.4", "", 1),
+  site: "github",
+  siteName: "github.com",
+  uploader: null,
+  durationSeconds: null,
+  bestHeight: null,
+  thumbnailUrl: null,
+  url: "https://github.com/example/app/releases/download/v2.4/AppSetup_2.4.exe",
+  direct: {
+    fromBrowser: true,
+    page: "https://github.com/example/app/releases",
+    sizeUnknown: false,
+  },
+  lastDownload: {
+    id: 7,
+    preset: "",
+    filePath: String.raw`C:\Users\You\Downloads\Tsundoku\github.com\AppSetup_2.4.exe`,
+    fileSize: 18_500_000,
+    format: null,
+    downloadedAt: Math.floor(Date.now() / 1000) - 1_800,
+    fileExists: true,
+    fileCount: 1,
+  },
+}
+
 const historyStandIns: HistoryVideo[] = [
   postHistoryStandIn,
   historyStandIn(3, "Big Buck Bunny 60fps 4K", "1080p MP4", 2),
@@ -343,6 +369,7 @@ const historyStandIns: HistoryVideo[] = [
   historyStandIn(1, "A Song Saved as MP3", "Audio MP3", 1, false),
   browserHistoryStandIn,
   torrentHistoryStandIn,
+  executableHistoryStandIn,
 ]
 
 /** A long history, to check how the view copes: a third of it posts, one in ten with its file missing. */
@@ -1608,7 +1635,17 @@ export const standIns = {
     hourlyFileLimit: null,
     unpack: { enabled: true, place: "smart", after: "recycleBin", passwords: [] },
     savePastPasswords: false,
-    doubleClickPreview: false,
+    doubleClick: {
+      global: "inApp",
+      images: null,
+      videos: null,
+      audio: null,
+      documents: null,
+      textAndCode: null,
+      archives: null,
+      executables: null,
+      confirmLaunchExecutables: true,
+    },
   } as DownloadSettings,
   addingOptions: {
     watchClipboard: true,

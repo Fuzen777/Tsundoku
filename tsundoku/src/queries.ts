@@ -122,6 +122,7 @@ import type { DownloadSettings } from "./bindings/DownloadSettings"
 import type { FolderFrom } from "./bindings/FolderFrom"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { HistoryArrangement } from "./bindings/HistoryArrangement"
+import type { DoubleClickSettings } from "./bindings/DoubleClickSettings"
 import type { HistoryQuery } from "./bindings/HistoryQuery"
 import type { ListArrangement } from "./bindings/ListArrangement"
 import type { ListArrangements } from "./bindings/ListArrangements"
@@ -867,9 +868,21 @@ export function useBrowserCookieSources() {
   return useQuery({ queryKey: queryKeys.browserCookieSources, queryFn: getBrowserCookieSources, staleTime: Infinity })
 }
 
-/** Whether double-clicking finished files opens Tsundoku's built-in previewer instead of the OS default app. */
-export function useDoubleClickPreviews(): boolean {
-  return useDownloadOptions().data?.doubleClickPreview ?? false
+export const DEFAULT_DOUBLE_CLICK_SETTINGS: DoubleClickSettings = {
+  global: "inApp",
+  images: null,
+  videos: null,
+  audio: null,
+  documents: null,
+  textAndCode: null,
+  archives: null,
+  executables: null,
+  confirmLaunchExecutables: true,
+}
+
+/** Global and per-family double-click routing settings. */
+export function useDoubleClickSettings(): DoubleClickSettings {
+  return useDownloadOptions().data?.doubleClick ?? DEFAULT_DOUBLE_CLICK_SETTINGS
 }
 
 /** How many past passwords are kept (Settings → Passwords), counted again each time it's shown: downloads and links

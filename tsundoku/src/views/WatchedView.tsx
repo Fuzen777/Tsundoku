@@ -105,8 +105,8 @@ import {
 import { useAppActions } from "../navigation"
 import { NOTHING_PAUSED } from "../pause"
 import { pictureDraftOf, savePictureDraft } from "../pictureDraft"
+import { classifyHistoryVideo, useDoubleClickAction } from "../doubleClickAction"
 import {
-  useDoubleClickPreviews,
   useLatestWatchedDownloads,
   usePaused,
   usePickerLayout,
@@ -718,6 +718,8 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
  */
 function LatestDownloads({ sourceId, className }: { sourceId: number; className: string }) {
   const { data: videos = [] } = useLatestWatchedDownloads(sourceId)
+  const { previewFile } = useAppActions()
+  const doubleClick = useDoubleClickAction()
   const [error, setError] = useState<ErrorDescription | null>(null)
   const open = (downloadId: number) => {
     setError(null)
@@ -727,6 +729,16 @@ function LatestDownloads({ sourceId, className }: { sourceId: number; className:
     setError(null)
     showDownloadInFolder(downloadId).catch((caught: unknown) => setError(describeHistoryError(caught)))
   }
+  const activate = (video: HistoryVideo) => {
+    doubleClick.trigger({
+      targetKey: `watched-latest:${sourceId}:${video.id}`,
+      classification: classifyHistoryVideo(video),
+      onInApp: () => previewFile({ kind: "download", downloadId: video.lastDownload.id, position: null }),
+      onSystem: () => open(video.lastDownload.id),
+      onFolder: () => showInFolder(video.lastDownload.id),
+    })
+  }
+  const launchWarning = doubleClick.armed ? doubleClick.armedWarning(doubleClick.armed.key, "click") : null
   return (
     <>
       <ul
@@ -734,9 +746,16 @@ function LatestDownloads({ sourceId, className }: { sourceId: number; className:
         className={classes("flex h-12 flex-wrap gap-x-1.5 gap-y-4 overflow-hidden", className)}
       >
         {videos.map((video) => (
-          <LatestDownload key={video.id} video={video} onOpen={open} onShowInFolder={showInFolder} />
+          <LatestDownload
+            key={video.id}
+            video={video}
+            onActivate={() => activate(video)}
+            onOpen={open}
+            onShowInFolder={showInFolder}
+          />
         ))}
       </ul>
+      {launchWarning && <StatusMessage tone="warning" message={launchWarning} />}
       {error && <StatusMessage tone="danger" {...error} />}
     </>
   )
@@ -745,16 +764,17 @@ function LatestDownloads({ sourceId, className }: { sourceId: number; className:
 /** A picture in the strip: the thumbnail kept in the data folder, else the site's; dimmed when its file is gone. */
 function LatestDownload({
   video,
+  onActivate,
   onOpen,
   onShowInFolder,
 }: {
   video: HistoryVideo
+  onActivate: () => void
   onOpen: (downloadId: number) => void
   onShowInFolder: (downloadId: number) => void
 }) {
   const { lastDownload } = video
   const { previewFile } = useAppActions()
-  const doubleClickPreview = useDoubleClickPreviews()
   const menu = useContextMenu()
   const exists = lastDownload.fileExists
   const kept = video.thumbnailFile && keptThumbnailUrl(video.thumbnailFile)
@@ -776,7 +796,7 @@ function LatestDownload({
         type="button"
         aria-label={text.openDownload(video.title)}
         disabled={!exists}
-        onClick={() => (doubleClickPreview ? openBuiltInPreview() : onOpen(lastDownload.id))}
+        onClick={onActivate}
         onKeyDown={(event) => {
           if (exists && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey) {
             event.preventDefault()

@@ -103,10 +103,10 @@ import { useFoldedGroups } from "../foldedGroups"
 import { useNowEverySecond } from "../holds"
 import { useMarqueeSelection } from "../marqueeSelection"
 import { useAppActions } from "../navigation"
+import { classifyTorrent, useDoubleClickAction } from "../doubleClickAction"
 import {
   useAddingOptions,
   useAppearanceOptions,
-  useDoubleClickPreviews,
   useFolderRules,
   useRuleGroupOf,
   useRuleLabel,
@@ -694,7 +694,9 @@ function TorrentRow({
 }: TorrentRowProps) {
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
   const { previewFile } = useAppActions()
-  const doubleClickPreview = useDoubleClickPreviews()
+  const doubleClick = useDoubleClickAction()
+  const doubleClickKey = `torrent:${torrent.id}`
+  const launchWarning = doubleClick.armedWarning(doubleClickKey)
   const copies = useTorrentCopies(torrent)
   const menu = useContextMenu()
   const remove = useRemoveTorrents()
@@ -910,7 +912,15 @@ function TorrentRow({
   const waitingForRoot = torrent.state === "ready" && torrent.startWhenRead && startBlocked
   const problem = torrent.state === "needsAttention" ? torrent.problem : null
   const hasMessages = Boolean(
-    warnsDownloaded || placing || waitingForRoot || hold || filesChanged || problem || torrent.unpackProblem || actionError,
+    warnsDownloaded ||
+      placing ||
+      waitingForRoot ||
+      hold ||
+      filesChanged ||
+      problem ||
+      torrent.unpackProblem ||
+      launchWarning ||
+      actionError,
   )
   const messages = (
     <>
@@ -941,6 +951,7 @@ function TorrentRow({
       {filesChanged && <StatusMessage tone="warning" message={strings.torrents.filesChanged} detail={filesChanged} />}
       {problem && <StatusMessage tone="danger" {...describeTorrentError(problem)} />}
       {torrent.unpackProblem && <StatusMessage tone="danger" {...describeDownloadError(torrent.unpackProblem)} />}
+      {launchWarning && <StatusMessage tone="warning" message={launchWarning} />}
       {actionError && <StatusMessage tone="danger" {...actionError} />}
     </>
   )
@@ -979,9 +990,15 @@ function TorrentRow({
     },
     onDoubleClick: (event: MouseEvent<HTMLDivElement>) => {
       if (!canOpen || onAControl(event.target)) return
-      if (doubleClickPreview) openBuiltInPreview()
-      else act(() => openTorrent(torrent.id))
+      doubleClick.trigger({
+        targetKey: doubleClickKey,
+        classification: classifyTorrent(torrent),
+        onInApp: openBuiltInPreview,
+        onSystem: () => act(() => openTorrent(torrent.id)),
+        onFolder: () => act(() => showTorrentInFolder(torrent.id)),
+      })
     },
+    onBlur: doubleClick.onBlurDisarm(doubleClickKey),
     onMouseDown: (event: MouseEvent<HTMLDivElement>) => {
       if (canOpen && (event.detail > 1 || event.button === 1) && !onAControl(event.target)) event.preventDefault()
     },

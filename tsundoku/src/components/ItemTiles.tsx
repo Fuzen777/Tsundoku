@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react"
-import type { LucideIcon } from "lucide-react"
+import { TriangleAlert, type LucideIcon } from "lucide-react"
 import { ownShape, tileAspectRatio } from "../pickerLayout"
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu"
 import { TiledItems, type TileLabels } from "./MediaTiles"
@@ -121,6 +121,8 @@ interface ItemTileProps {
   dimmed?: boolean
   /** A ring in the danger color, such as a failed download's. */
   failed?: boolean
+  /** Inline warning ring and compact bottom banner, such as confirming launch of an executable. */
+  warning?: string | null
   /** A label in its top corner, such as where it stands: at the top right when it has a tick box, else the top left. */
   corner?: ReactNode
   /** Interactive badge pinned bottom-right outside the tile button (such as multi-image gallery count). */
@@ -163,6 +165,7 @@ export function ItemTile({
   ariaLabel,
   dimmed = false,
   failed: inDanger = false,
+  warning = null,
   corner,
   bottomRight,
   bottom,
@@ -232,7 +235,7 @@ export function ItemTile({
           inGallery && "h-full",
           LIFTED_SHADOW,
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-          shown ? "ring-2 ring-accent" : inDanger && "ring-2 ring-danger",
+          shown ? "ring-2 ring-accent" : warning ? "ring-2 ring-warning" : inDanger && "ring-2 ring-danger",
         )}
       >
         {picture ? (
@@ -285,7 +288,18 @@ export function ItemTile({
             {corner}
           </span>
         )}
-        {bottom && <span className="absolute inset-x-1 bottom-1">{bottom}</span>}
+        {warning ? (
+          <span
+            role="status"
+            data-tooltip={warning}
+            className="absolute inset-x-1 bottom-1 flex items-center gap-1 rounded bg-tooltip px-1.5 py-0.5 text-[11px] leading-tight text-on-tooltip shadow"
+          >
+            <TriangleAlert size={12} className="shrink-0 text-warning" />
+            <span className="truncate">{warning}</span>
+          </span>
+        ) : (
+          bottom && <span className="absolute inset-x-1 bottom-1">{bottom}</span>
+        )}
       </div>
       {bottomRight && labels !== "hidden" && (
         <span

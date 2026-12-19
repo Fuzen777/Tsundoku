@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.213 · 2026-12-19
+
+### Added
+
+- **Default Double-Click to In-App Preview With Per-Family Overrides & Executable Confirmation (TSUN-127)**: replaced the single boolean toggle with **`Double-Click Action`** in **Settings → General → Interface & Behavior**, defaulting **Global** to **`In-App`** (`In-App | System | Folder`) with safe fallback to **Show in Folder** for non-previewable files (`.iso`, `.exe`, `.blend`, etc.). Added per-family overrides for **Images**, **Videos**, **Audio**, **Documents**, **Text & Code**, **Archives**, and **Executables** (`Global | System | Folder`, inheriting `In-App` as **Folder**), a one-click **Reset Overrides** button, and **`Confirm Before Launching Executables`** (default on) which arms a 5-second inline amber warning naming the exact executable and requires a second double-click before launching in Windows. Updated **Downloads** rows/tiles, **History** rows/tiles/expanded files, **Torrents** rows & files picker, and **Feeds** latest downloads while leaving **Preview**, **Open File**, **Show in Folder**, `Space`, and middle-click preview unchanged.
+
 ## 0.2.212 · 2026-12-19
 
 ### Added

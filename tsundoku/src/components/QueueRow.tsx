@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import {
   ClipboardCopy,
   ExternalLink,
@@ -46,7 +46,8 @@ import { alternateMirrors, switchMirrorMenuItems } from "../mirrors"
 import { useAppActions } from "../navigation"
 import { pickSummary } from "../postFiles"
 import { cachedPreviewSource } from "../previewThumbnails"
-import { useDoubleClickPreviews, usePackages } from "../queries"
+import { classifyQueueItem, useDoubleClickAction } from "../doubleClickAction"
+import { usePackages } from "../queries"
 import { justFinished, useDownloadProgress } from "../queueEvents"
 import {
   changeFolder,
@@ -131,7 +132,10 @@ export function QueueRow({
   const copyLink = useCopyLink()
   const menu = useContextMenu()
   const { previewFile, previewImages } = useAppActions()
-  const doubleClickPreview = useDoubleClickPreviews()
+  const rowRef = useRef<HTMLDivElement>(null)
+  const doubleClick = useDoubleClickAction(rowRef)
+  const doubleClickKey = `queue:${item.id}`
+  const launchWarning = doubleClick.armedWarning(doubleClickKey)
   const gallery = videoGalleryInfo(item.video)
   const openBuiltInPreview = () => {
     if (!item.result) return
@@ -232,6 +236,7 @@ export function QueueRow({
 
   return (
     <Card
+      ref={rowRef}
       tabIndex={canSpacePreview ? 0 : undefined}
       // A download that just finished flashes green as it's drawn, in Downloading or again under Done.
       className={classes(
@@ -240,6 +245,7 @@ export function QueueRow({
         justFinished(item.id) && "motion-safe:animate-finished",
       )}
       onContextMenu={menu.onContextMenu}
+      onBlur={doubleClick.onBlurDisarm(doubleClickKey)}
       onKeyDown={(event) => {
         if (canSpacePreview && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
           event.preventDefault()
@@ -257,8 +263,13 @@ export function QueueRow({
       }}
       onDoubleClick={(event) => {
         if (!opensFile || onAControl(event.target)) return
-        if (doubleClickPreview) openBuiltInPreview()
-        else actOnFile(openDownload)
+        doubleClick.trigger({
+          targetKey: doubleClickKey,
+          classification: classifyQueueItem(item),
+          onInApp: openBuiltInPreview,
+          onSystem: () => actOnFile(openDownload),
+          onFolder: () => actOnFile(showDownloadInFolder),
+        })
       }}
       // Its double-click opens the file rather than selecting a word of its title, and middle-click previews without autoscroll.
       onMouseDown={(event) => {
@@ -364,6 +375,7 @@ export function QueueRow({
         {item.state === "stopped" && item.previousDownload && (
           <AlreadyDownloaded download={item.previousDownload} />
         )}
+        {launchWarning && <StatusMessage tone="warning" message={launchWarning} />}
         {actionError && <StatusMessage tone="danger" {...actionError} />}
         {showsLog && item.state !== "waiting" && <LogPanel downloadId={item.id} live={item.state === "running"} />}
       </div>

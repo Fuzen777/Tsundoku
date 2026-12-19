@@ -1233,7 +1233,7 @@ fn checks_and_saves_the_options() {
                     .to_vec(),
             },
             save_past_passwords: true,
-            double_click_preview: false,
+            double_click: crate::settings::DoubleClickSettings::default(),
         })
         .unwrap();
     assert_eq!(saved.at_once, MAX_AT_ONCE, "capped");

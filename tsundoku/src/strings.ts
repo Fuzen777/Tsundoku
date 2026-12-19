@@ -88,6 +88,8 @@ export const strings = {
     preparingMedia: "Preparing Preview…",
     preparingDetail: "Converting or remuxing with ffmpeg for built-in playback.",
     mediaFallback: "Couldn't play this file inside Tsundoku.",
+    confirmLaunchExecutable: (fileName: string) => `Double-click again to launch ${fileName}.`,
+    confirmClickLaunchExecutable: (fileName: string) => `Click again to launch ${fileName}.`,
     readOnlyArchiveHint: "Previewing files inside 7z and RAR archives requires unpacking them first.",
     previewEntryHint: "Double-click, press Space, or right-click a file to preview it.",
     emptyArchive: "This archive has no files.",
@@ -3061,9 +3063,40 @@ export const strings = {
     rateLimitPlaceholder: "No Limit",
     rateLimitHint:
       "For each download, in bytes per second, with K, M or G after it, such as 500K, 2M or 1G. Leave it empty for no limit.",
-    doubleClickPreview: "Double-Click Opens Built-In Previewer",
-    doubleClickPreviewHint:
-      "When on, double-clicking a finished file opens it inside Tsundoku's previewer instead of your default app. Space and middle-click always preview.",
+    doubleClick: {
+      title: "Double-Click Action",
+      hint: "Choose what happens when you double-click a finished download or file. Space and middle-click always open the built-in previewer, and non-previewable files under In-App open their folder.",
+      global: "Global",
+      perFamily: "Per File Family",
+      resetOverrides: "Reset Overrides",
+      actions: {
+        global: "Global",
+        inApp: "In-App",
+        system: "System",
+        folder: "Folder",
+      },
+      families: {
+        images: "Images",
+        videos: "Videos",
+        audio: "Audio",
+        documents: "Documents",
+        textAndCode: "Text & Code",
+        archives: "Archives",
+        executables: "Executables",
+      },
+      familyHints: {
+        images: "JPG, PNG, GIF, WebP, SVG, TIFF, PSD",
+        videos: "MP4, MKV, WebM, MOV, AVI",
+        audio: "MP3, FLAC, WAV, OGG, Opus, M4A",
+        documents: "PDF, EPUB, CBZ, CBR",
+        textAndCode: "TXT, Markdown, HTML, JSON, subtitles, code",
+        archives: "ZIP, 7Z, RAR",
+        executables: "EXE, MSI, MSIX, BAT, CMD, PS1, VBS, REG — inherits In-App as Folder",
+      },
+      confirmLaunchExecutables: "Confirm Before Launching Executables",
+      confirmLaunchExecutablesHint:
+        "When a double-click would launch an executable in Windows, show an inline warning and require a second double-click.",
+    },
     invalidDownloadRateLimit:
       "Use a number above 0, with K, M or G after it if you like, such as 500K, 2M or 1G.",
     defaultPreset: "Default Preset",

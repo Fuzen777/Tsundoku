@@ -121,9 +121,9 @@ import {
 } from "../historyList"
 import { type HistoryTarget, useAppActions } from "../navigation"
 import { columnsFor, TILE_GAP, tileWidthIn } from "../pickerLayout"
+import { classifyFileName, classifyHistoryVideo, useDoubleClickAction } from "../doubleClickAction"
 import {
   useDownloadFiles,
-  useDoubleClickPreviews,
   useHistory,
   useHistoryArrangement,
   useHistoryDataSize,
@@ -1103,7 +1103,9 @@ function HistoryTile({
   const { showLink, previewFile, previewImages } = useAppActions()
   const copyLink = useCopyLink()
   const queryClient = useQueryClient()
-  const doubleClickPreview = useDoubleClickPreviews()
+  const doubleClick = useDoubleClickAction()
+  const doubleClickKey = `history-tile:${video.id}`
+  const launchWarning = doubleClick.armedWarning(doubleClickKey)
   const { lastDownload } = video
   const kept = video.thumbnailFile && keptThumbnailUrl(video.thumbnailFile)
   // Without a picture of its own, its creator's (a Patreon or Fanbox post's), round.
@@ -1209,6 +1211,7 @@ function HistoryTile({
       shape={isPost ? 4 / 5 : 16 / 9}
       hint={hint}
       ariaLabel={joinDetails([video.title, details])}
+      warning={launchWarning}
       corner={
         !exists && (
           <TileLabel>
@@ -1233,7 +1236,14 @@ function HistoryTile({
       onToggle={place.shown ? onHide : onShow}
       onOpen={
         exists
-          ? () => (doubleClickPreview ? openBuiltInPreview() : run(() => openDownload(lastDownload.id)))
+          ? () =>
+              doubleClick.trigger({
+                targetKey: doubleClickKey,
+                classification: classifyHistoryVideo(video),
+                onInApp: openBuiltInPreview,
+                onSystem: () => run(() => openDownload(lastDownload.id)),
+                onFolder: () => run(() => showDownloadInFolder(lastDownload.id)),
+              })
           : undefined
       }
       onPreview={openGallery ?? (exists ? openBuiltInPreview : undefined)}
@@ -1321,7 +1331,10 @@ const HistoryRow = memo(function HistoryRow({
   const queryClient = useQueryClient()
   const [error, setError] = useState<ErrorDescription | null>(null)
   const menu = useContextMenu()
-  const doubleClickPreview = useDoubleClickPreviews()
+  const rowRef = useRef<HTMLDivElement>(null)
+  const doubleClick = useDoubleClickAction(rowRef)
+  const doubleClickKey = `history:${video.id}`
+  const launchWarning = doubleClick.armedWarning(doubleClickKey)
   const { lastDownload } = video
   const exists = lastDownload.fileExists
   // The thumbnail kept in the data folder, else the site's picture, which may have stopped loading, else its creator's.
@@ -1390,6 +1403,7 @@ const HistoryRow = memo(function HistoryRow({
 
   return (
     <Card
+      ref={rowRef}
       data-select-key={onHide ? undefined : String(video.id)}
       tabIndex={canSpacePreview ? 0 : undefined}
       className={classes(
@@ -1397,6 +1411,7 @@ const HistoryRow = memo(function HistoryRow({
         canSpacePreview && "focus-visible:outline-2 focus-visible:outline-accent",
       )}
       onContextMenu={menu.onContextMenu}
+      onBlur={doubleClick.onBlurDisarm(doubleClickKey)}
       onKeyDown={(event) => {
         if (canSpacePreview && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
           event.preventDefault()
@@ -1417,8 +1432,13 @@ const HistoryRow = memo(function HistoryRow({
       }}
       onDoubleClick={(event) => {
         if (!exists || onAControl(event.target)) return
-        if (doubleClickPreview) openBuiltInPreview()
-        else void run(() => openDownload(lastDownload.id))
+        doubleClick.trigger({
+          targetKey: doubleClickKey,
+          classification: classifyHistoryVideo(video),
+          onInApp: openBuiltInPreview,
+          onSystem: () => run(() => openDownload(lastDownload.id)),
+          onFolder: () => run(() => showDownloadInFolder(lastDownload.id)),
+        })
       }}
     >
       <div className="flex items-start gap-3">
@@ -1519,6 +1539,7 @@ const HistoryRow = memo(function HistoryRow({
       {mirrorsOpen && video.aliases.length > 0 && (
         <KnownMirrorsList aliases={video.aliases} onDownloadAgain={showLink} onError={setError} />
       )}
+      {launchWarning && <StatusMessage tone="warning" message={launchWarning} />}
       {error && <StatusMessage tone="danger" {...error} />}
       {menu.at && (
         <ContextMenu
@@ -1537,7 +1558,7 @@ const HistoryRow = memo(function HistoryRow({
 function FileList({ downloadId, onError }: { downloadId: number; onError: (error: ErrorDescription) => void }) {
   const { data: files } = useDownloadFiles(downloadId, true)
   const { previewFile } = useAppActions()
-  const doubleClickPreview = useDoubleClickPreviews()
+  const doubleClick = useDoubleClickAction()
   const [scrollerEl, setScrollerEl] = useState<HTMLDivElement | null>(null)
   const virtualized = (files?.length ?? 0) > FILE_LIST_VIRTUALIZE_ABOVE
   const rowKeys = useMemo(() => (files ?? []).map((file) => file.position), [files])
@@ -1554,6 +1575,8 @@ function FileList({ downloadId, onError }: { downloadId: number; onError: (error
 
   const renderFileRow = (file: HistoryFile, index: number, lastIndex: number) => {
     const previewThisFile = () => previewFile({ kind: "download", downloadId, position: file.position })
+    const fileKey = `history-file:${downloadId}:${file.position}`
+    const fileWarning = doubleClick.armedWarning(fileKey)
     return (
       <div
         key={file.position}
@@ -1561,9 +1584,10 @@ function FileList({ downloadId, onError }: { downloadId: number; onError: (error
         ref={virtualized ? rows.measure : undefined}
         tabIndex={file.exists ? 0 : undefined}
         className={classes(
-          "flex items-center gap-3 py-1.5 focus-visible:outline-2 focus-visible:outline-accent",
+          "flex flex-col gap-1 py-1.5 focus-visible:outline-2 focus-visible:outline-accent",
           index < lastIndex && "border-b border-line",
         )}
+        onBlur={doubleClick.onBlurDisarm(fileKey)}
         onKeyDown={(event) => {
           if (file.exists && event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !onAControl(event.target)) {
             event.preventDefault()
@@ -1581,37 +1605,45 @@ function FileList({ downloadId, onError }: { downloadId: number; onError: (error
         }}
         onDoubleClick={(event) => {
           if (!file.exists || onAControl(event.target)) return
-          if (doubleClickPreview) previewThisFile()
-          else void run(openDownloadFile, file.position)
+          doubleClick.trigger({
+            targetKey: fileKey,
+            classification: classifyFileName(file.path),
+            onInApp: previewThisFile,
+            onSystem: () => void run(openDownloadFile, file.position),
+            onFolder: () => void run(showDownloadFileInFolder, file.position),
+          })
         }}
       >
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-xs text-fg-secondary select-text" data-tooltip={file.path}>
-            {fileName(file.path)}
-            {file.size !== null && <span className="ml-2 text-fg-muted tabular-nums">{formatBytes(file.size)}</span>}
-            {!file.exists && <span className="ml-2 text-warning">{text.fileMissing}</span>}
-          </p>
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs text-fg-secondary select-text" data-tooltip={file.path}>
+              {fileName(file.path)}
+              {file.size !== null && <span className="ml-2 text-fg-muted tabular-nums">{formatBytes(file.size)}</span>}
+              {!file.exists && <span className="ml-2 text-warning">{text.fileMissing}</span>}
+            </p>
+          </div>
+          <div className="flex shrink-0">
+            <IconButton
+              label={strings.filePreview.preview}
+              icon={Eye}
+              disabled={!file.exists}
+              onClick={previewThisFile}
+            />
+            <IconButton
+              label={text.openFile}
+              icon={Play}
+              disabled={!file.exists}
+              onClick={() => void run(openDownloadFile, file.position)}
+            />
+            <IconButton
+              label={text.showInFolder}
+              icon={FolderOpen}
+              disabled={!file.exists}
+              onClick={() => void run(showDownloadFileInFolder, file.position)}
+            />
+          </div>
         </div>
-        <div className="flex shrink-0">
-          <IconButton
-            label={strings.filePreview.preview}
-            icon={Eye}
-            disabled={!file.exists}
-            onClick={previewThisFile}
-          />
-          <IconButton
-            label={text.openFile}
-            icon={Play}
-            disabled={!file.exists}
-            onClick={() => void run(openDownloadFile, file.position)}
-          />
-          <IconButton
-            label={text.showInFolder}
-            icon={FolderOpen}
-            disabled={!file.exists}
-            onClick={() => void run(showDownloadFileInFolder, file.position)}
-          />
-        </div>
+        {fileWarning && <StatusMessage tone="warning" message={fileWarning} />}
       </div>
     )
   }
