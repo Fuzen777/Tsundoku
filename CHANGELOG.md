@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.208 · 2026-12-19
+
+### Improved
+
+- **Centered Settings Layout & Tab Bar (TSUN-122)**: centered both the horizontal Settings tab bar (`General` through `Info`) and the `max-w-3xl` Settings content pane horizontally within the Settings view while keeping the top `Settings` heading and `Search Settings` box anchored to the header edges.
+
 ## 0.2.207 · 2026-12-19
 
 ### Fixed

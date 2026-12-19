@@ -259,7 +259,7 @@ export function SettingsView({ place = null }: { place?: SettingsTarget | null }
         role="tabpanel"
         id={`settings-tabpanel-${activeTab}`}
         aria-labelledby={`settings-tab-${activeTab}`}
-        className="flex max-w-3xl flex-col gap-6 pt-2"
+        className="mx-auto flex w-full max-w-3xl flex-col gap-6 pt-2"
       >
         {activeSections.map(({ id }) => (
           <div key={id} id={id} data-chapter={id} className="scroll-mt-4">
@@ -300,7 +300,7 @@ function SettingsTabBar({
       role="tablist"
       aria-label={text.tabsLabel}
       onKeyDown={handleKeyDown}
-      className="flex flex-wrap items-center gap-1 border-b border-line pb-1"
+      className="flex flex-wrap items-center justify-center gap-1 border-b border-line pb-1"
     >
       {SETTINGS_TABS.map((tab) => {
         const Icon = TAB_ICONS[tab.id]
