@@ -12,6 +12,7 @@ import type { BackgroundSettings } from "./bindings/BackgroundSettings"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
 import type { LibtorrentNotice } from "./bindings/LibtorrentNotice"
 import type { BrowserStatus } from "./bindings/BrowserStatus"
+import type { ClipRange } from "./bindings/ClipRange"
 import type { CookieAttribution } from "./bindings/CookieAttribution"
 import type { CookieSource } from "./bindings/CookieSource"
 import type { CookiesFromRule } from "./bindings/CookiesFromRule"
@@ -223,6 +224,7 @@ function queueStandIn(id: number, state: QueueItem["state"], title: string, extr
     packageId: null,
     cookieSource: null,
     mirrors: [],
+    exactCut: false,
     ...extra,
   }
 }
@@ -4346,6 +4348,8 @@ export const standInPackageActions = {
     packageId: number | null,
     cookieSource: CookieSource | null = null,
     quality: QualitySelection | null = null,
+    clipRange: ClipRange | null = null,
+    exactCut = false,
   ): QueueItem {
     const pkg = packageId === null ? null : standInPackagesList.find((candidate) => candidate.id === packageId) ?? null
     const basePreset = standIns.presetsOverview.presets.find((candidate) => candidate.id === presetId) ?? presetStandIns[0]
@@ -4364,6 +4368,8 @@ export const standInPackageActions = {
         }
       : basePreset
     const resolvedFolder = folder ?? pkg?.folder ?? standIns.destination(video, ruleId).folder
+    const effectiveClip = clipRange ?? quality?.clipRange ?? undefined
+    const effectiveExact = Boolean(effectiveClip && (exactCut || quality?.exactCut))
     const item = queueStandIn(nextStandInQueueId++, "waiting", video.title, {
       video,
       preset,
@@ -4374,6 +4380,8 @@ export const standInPackageActions = {
       folderFrom: folder ? null : pkg ? { kind: "package", id: pkg.id, name: pkg.name } : { kind: "downloadFolder" },
       packageId: folder ? null : pkg ? pkg.id : null,
       cookieSource,
+      clipRange: effectiveClip,
+      exactCut: effectiveExact,
     })
     standIns.queueItems = [...standIns.queueItems, item]
     notifyStandInQueue()

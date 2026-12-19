@@ -1506,6 +1506,8 @@ impl WatchedSources {
             preset_id,
             overwrite: false,
             folder,
+            clip_range: quality.as_ref().and_then(|q| q.clip_range),
+            exact_cut: quality.as_ref().is_some_and(|q| q.exact_cut),
             quality,
         }
     }

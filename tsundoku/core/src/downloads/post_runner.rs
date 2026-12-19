@@ -389,6 +389,8 @@ mod tests {
             browser_cookies: None,
             cookie_source: None,
             rule_cookies: None,
+            clip_range: None,
+            exact_cut: false,
         };
         let post = PostJob {
             gallery_dl: Some(PathBuf::from("gallery-dl.exe")),

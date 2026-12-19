@@ -186,6 +186,13 @@ pub struct QueueItem {
     /// Alternate mirror and alias URLs known for this download (`queue_items.mirrors`).
     #[serde(default)]
     pub mirrors: Vec<crate::mirrors::MirrorEntry>,
+    /// Optional video clip start/end bounds (`yt-dlp --download-sections`; `TSUN-131`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub clip_range: Option<crate::clip::ClipRange>,
+    /// Re-encode at clip boundaries (`yt-dlp --force-keyframes-at-cuts`; `TSUN-131`).
+    #[serde(default)]
+    pub exact_cut: bool,
 }
 
 /// What gave a download its folder (`QueueItem::folder_from`), as the rules decided when it was added.
@@ -319,6 +326,13 @@ pub struct QueuePick {
     #[serde(default)]
     #[ts(optional)]
     pub quality: Option<crate::formats::QualitySelection>,
+    /// Optional video clip start/end bounds (`TSUN-131`).
+    #[serde(default)]
+    #[ts(optional)]
+    pub clip_range: Option<crate::clip::ClipRange>,
+    /// Re-encode at clip boundaries (`TSUN-131`).
+    #[serde(default)]
+    pub exact_cut: bool,
 }
 
 /// What a download was picked from: a channel, playlist or account, as its listing was read. Saved with the download,
@@ -524,6 +538,10 @@ pub struct QueueAddOptions {
     pub custom_preset: Option<Preset>,
     /// Alternate mirrors and alias URLs carried over from Preview or Pending (`TSUN-121`).
     pub mirrors: Vec<crate::mirrors::MirrorEntry>,
+    /// Optional video clip start/end bounds (`TSUN-131`).
+    pub clip_range: Option<crate::clip::ClipRange>,
+    /// Re-encode at clip boundaries (`TSUN-131`).
+    pub exact_cut: bool,
 }
 
 /// IPC options for adding a single video or post to the queue.
@@ -542,6 +560,11 @@ pub struct QueueAddParams {
     pub quality: Option<crate::formats::QualitySelection>,
     #[serde(default)]
     pub mirrors: Vec<crate::mirrors::MirrorEntry>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub clip_range: Option<crate::clip::ClipRange>,
+    #[serde(default)]
+    pub exact_cut: bool,
 }
 
 impl From<QueueAddParams> for QueueAddOptions {
@@ -553,6 +576,8 @@ impl From<QueueAddParams> for QueueAddOptions {
             package_id: params.package_id,
             cookie_source: params.cookie_source.and_then(CookieSource::normalized),
             mirrors: params.mirrors,
+            clip_range: params.clip_range,
+            exact_cut: params.exact_cut,
             ..Self::default()
         }
     }
@@ -1284,6 +1309,8 @@ impl DownloadQueue {
                 headers,
                 custom_preset: None,
                 mirrors: Vec::new(),
+                clip_range: None,
+                exact_cut: false,
             },
         )
     }
@@ -1302,6 +1329,10 @@ impl DownloadQueue {
             .to_one_off_preset(base.as_ref())
             .map_err(|error| DownloadError::Preset { error })?;
         options.custom_preset = Some(custom_preset);
+        if options.clip_range.is_none() {
+            options.clip_range = quality.clip_range;
+            options.exact_cut = quality.exact_cut;
+        }
         self.add_video_with(video, preset_id, overwrite, options)
     }
 
@@ -1348,8 +1379,12 @@ impl DownloadQueue {
             cookie_source,
             custom_preset,
             mirrors,
+            clip_range,
+            exact_cut,
             ..
         } = choices;
+        let clip_range = clip_range.and_then(|clip| clip.normalized(video.duration_seconds));
+        let exact_cut = clip_range.is_some() && exact_cut;
         let cookie_source = cookie_source.and_then(CookieSource::normalized);
         let preset = match custom_preset {
             Some(preset) => preset,
@@ -1428,6 +1463,8 @@ impl DownloadQueue {
             package_id,
             cookie_source,
             mirrors,
+            clip_range,
+            exact_cut,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1477,6 +1514,8 @@ impl DownloadQueue {
                 headers: Vec::new(),
                 custom_preset: None,
                 mirrors: Vec::new(),
+                clip_range: None,
+                exact_cut: false,
             },
         )
     }
@@ -1517,6 +1556,8 @@ impl DownloadQueue {
                 headers,
                 custom_preset: None,
                 mirrors: Vec::new(),
+                clip_range: None,
+                exact_cut: false,
             },
         )
     }
@@ -1601,6 +1642,8 @@ impl DownloadQueue {
             package_id,
             cookie_source,
             mirrors,
+            clip_range: None,
+            exact_cut: false,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1668,6 +1711,8 @@ impl DownloadQueue {
             overwrite,
             folder,
             quality,
+            clip_range,
+            exact_cut,
         } in picks
         {
             let effective_preset_id = if video.post.is_none() && video.files.is_none() {
@@ -1679,7 +1724,7 @@ impl DownloadQueue {
                 .as_deref()
                 .and_then(|id| self.presets.get(id));
             let custom_preset = match quality {
-                Some(quality) if video.post.is_none() && video.files.is_none() => {
+                Some(ref quality) if video.post.is_none() && video.files.is_none() => {
                     match quality.to_one_off_preset(base_preset.as_ref()) {
                         Ok(preset) => Some(preset),
                         Err(error) => {
@@ -1701,12 +1746,16 @@ impl DownloadQueue {
                     download_folder,
                 ))
             });
+            let clip_range = clip_range.or_else(|| quality.as_ref().and_then(|q| q.clip_range));
+            let exact_cut = exact_cut || quality.as_ref().is_some_and(|q| q.exact_cut);
             let choices = QueueAddOptions {
                 folder: effective_folder,
                 source: source.clone(),
                 package_id,
                 cookie_source: cookie_source.clone(),
                 custom_preset,
+                clip_range,
+                exact_cut,
                 ..QueueAddOptions::default()
             };
             let inserted = match effective_preset_id {
@@ -1834,6 +1883,8 @@ impl DownloadQueue {
             package_id,
             cookie_source,
             mirrors,
+            clip_range: None,
+            exact_cut: false,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1921,6 +1972,8 @@ impl DownloadQueue {
             package_id: None,
             cookie_source,
             mirrors: Vec::new(),
+            clip_range: None,
+            exact_cut: false,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1998,6 +2051,8 @@ impl DownloadQueue {
             package_id: None,
             cookie_source,
             mirrors: Vec::new(),
+            clip_range: None,
+            exact_cut: false,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -2074,6 +2129,8 @@ impl DownloadQueue {
             package_id: None,
             cookie_source,
             mirrors: Vec::new(),
+            clip_range: None,
+            exact_cut: false,
         };
 
         let settings = self.settings.get();
@@ -3497,6 +3554,16 @@ impl DownloadQueue {
             },
             cookie_source: item.cookie_source.clone(),
             rule_cookies,
+            clip_range: (item.video.post.is_none()
+                && item.direct.is_none()
+                && item.video.files.is_none())
+            .then_some(item.clip_range)
+            .flatten(),
+            exact_cut: item.video.post.is_none()
+                && item.direct.is_none()
+                && item.video.files.is_none()
+                && item.clip_range.is_some()
+                && item.exact_cut,
         };
         (job, truncation_notice)
     }

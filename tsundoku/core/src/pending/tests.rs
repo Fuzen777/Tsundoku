@@ -4012,6 +4012,8 @@ fn ask_every_time_stays_in_pending_on_right_away_and_starts_with_quality() {
                 summary: "Opus 160 kbps -> MP3".to_owned(),
                 embed_subtitles: false,
                 subtitle_languages: "en.*".to_owned(),
+                clip_range: None,
+                exact_cut: false,
             },
         )
         .unwrap();

@@ -176,8 +176,12 @@ pub struct JobSpec {
     pub browser_cookies: Option<Arc<dyn BrowserCookies>>,
     /// Explicit or inherited `Browser · Profile · Container` cookie source override.
     pub cookie_source: Option<CookieSource>,
-    /// Cookie source matched by a Folder Rule (`Cookies From`), evaluated under `cookie_source`.
+    /// Rule cookies matched by a Folder Rule (`Cookies From`), evaluated under `cookie_source`.
     pub rule_cookies: Option<CookieSource>,
+    /// Optional video clip start/end bounds (`yt-dlp --download-sections`; `TSUN-131`).
+    pub clip_range: Option<crate::clip::ClipRange>,
+    /// Re-encode at clip boundaries (`yt-dlp --force-keyframes-at-cuts`; `TSUN-131`).
+    pub exact_cut: bool,
 }
 
 impl fmt::Debug for JobSpec {
@@ -569,15 +573,26 @@ fn arguments_with_headers(
     args.extend(preset.to_args()?);
     // Enforce `.part` temporary files even if a preset's extra arguments attempt something unusual.
     args.push("--part".to_owned());
-    if job.post.is_none()
-        && job.direct.is_none()
-        && job.files.is_none()
-        && let Some(name) = job.custom_name.as_deref().or(job.stream_title.as_deref())
-    {
-        args.extend([
-            "-o".to_owned(),
-            format!("{}.%(ext)s", name.replace('%', "%%")),
-        ]);
+    if job.post.is_none() && job.direct.is_none() && job.files.is_none() {
+        if let Some(clip) = job.clip_range {
+            args.extend(["--download-sections".to_owned(), clip.yt_dlp_section()]);
+            if job.exact_cut {
+                args.push("--force-keyframes-at-cuts".to_owned());
+            }
+        }
+        if let Some(name) = job.custom_name.as_deref().or(job.stream_title.as_deref()) {
+            let template = format!("{}.%(ext)s", name.replace('%', "%%"));
+            let template = match job.clip_range {
+                Some(clip) => crate::clip::append_clip_suffix_to_template(&template, clip),
+                None => template,
+            };
+            args.extend(["-o".to_owned(), template]);
+        } else if let Some(clip) = job.clip_range {
+            args.extend([
+                "-o".to_owned(),
+                crate::clip::append_clip_suffix_to_template(&preset.file_name, clip),
+            ]);
+        }
     }
     // After "--", the link can't be taken for an option.
     args.extend(["--".to_owned(), job.url.clone()]);
@@ -704,6 +719,8 @@ mod tests {
             browser_cookies: None,
             cookie_source: None,
             rule_cookies: None,
+            clip_range: None,
+            exact_cut: false,
         }
     }
 
@@ -983,5 +1000,57 @@ mod tests {
         assert!(raw_video.is_file());
         assert!(ytdlp_part.is_file());
         assert!(root.path().join("0").is_file() || already_shielded.is_file());
+    }
+
+    #[test]
+    fn passes_download_sections_and_safe_suffix_for_clips() {
+        let result = Path::new(r"D:\Videos\.tsundoku-7\result.json");
+        let clip = crate::clip::ClipRange {
+            start_seconds: 3,
+            end_seconds: 12,
+        };
+
+        // Full video omits clip flags and extra -o override.
+        let full_args = arguments(&job("best-video", false), result).unwrap();
+        assert!(!full_args.contains(&"--download-sections".to_owned()));
+        assert!(!full_args.contains(&"--force-keyframes-at-cuts".to_owned()));
+        assert_eq!(
+            full_args.iter().filter(|arg| arg.as_str() == "-o").count(),
+            1
+        );
+
+        // Stream-copy clip emits --download-sections and suffixed -o without re-encoding flag.
+        let mut copy_job = job("best-video", false);
+        copy_job.clip_range = Some(clip);
+        let copy_args = arguments(&copy_job, result).unwrap();
+        let section_index = copy_args
+            .iter()
+            .position(|arg| arg == "--download-sections")
+            .expect("has --download-sections");
+        assert_eq!(copy_args[section_index + 1], "*00:00:03-00:00:12");
+        assert!(!copy_args.contains(&"--force-keyframes-at-cuts".to_owned()));
+        assert!(
+            copy_args
+                .last_chunk::<2>()
+                .is_some_and(|tail| tail[0] == "--")
+        );
+        let out_index = copy_args.iter().rposition(|arg| arg == "-o").unwrap();
+        assert!(copy_args[out_index + 1].ends_with(" [00m03s-00m12s].%(ext)s"));
+
+        // Exact cut adds --force-keyframes-at-cuts.
+        let mut exact_job = copy_job;
+        exact_job.exact_cut = true;
+        let exact_args = arguments(&exact_job, result).unwrap();
+        assert!(exact_args.contains(&"--force-keyframes-at-cuts".to_owned()));
+
+        // Custom name preserves both custom name and clip suffix.
+        let mut renamed_job = exact_job;
+        renamed_job.custom_name = Some("Highlights".to_owned());
+        let renamed_args = arguments(&renamed_job, result).unwrap();
+        let out_index = renamed_args.iter().rposition(|arg| arg == "-o").unwrap();
+        assert_eq!(
+            renamed_args[out_index + 1],
+            "Highlights [00m03s-00m12s].%(ext)s"
+        );
     }
 }

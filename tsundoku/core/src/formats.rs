@@ -120,6 +120,11 @@ pub struct QualitySelection {
     pub summary: String,
     pub embed_subtitles: bool,
     pub subtitle_languages: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub clip_range: Option<crate::clip::ClipRange>,
+    #[serde(default)]
+    pub exact_cut: bool,
 }
 
 /// Per-item quality choice used when starting multiple picked or followed videos that resolved to `Ask Every Time`.
@@ -877,6 +882,8 @@ mod tests {
             summary: "1080p MP4".to_owned(),
             embed_subtitles: true,
             subtitle_languages: "en.*,ja".to_owned(),
+            clip_range: None,
+            exact_cut: false,
         };
         let base = built_in_presets().remove(0);
         let one_off = selection.to_one_off_preset(Some(&base)).unwrap();

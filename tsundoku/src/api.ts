@@ -20,6 +20,7 @@ import type { ButtonPlace } from "./bindings/ButtonPlace"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
 import type { LibtorrentNotice } from "./bindings/LibtorrentNotice"
 import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
+import type { ClipRange } from "./bindings/ClipRange"
 import type { CookieSource } from "./bindings/CookieSource"
 import type { CookiesFromRule } from "./bindings/CookiesFromRule"
 import type { DiscoveredCookieSource } from "./bindings/DiscoveredCookieSource"
@@ -809,17 +810,40 @@ export function addToQueue(
   cookieSource: CookieSource | null = null,
   quality: QualitySelection | null = null,
   mirrors: MirrorEntry[] = [],
+  clipRange: ClipRange | null = null,
+  exactCut = false,
 ): Promise<QueueItem> {
   if (!isTauri()) {
     return Promise.resolve(
-      standInPackageActions.addToQueue(video, presetId, overwrite, folder, ruleId, packageId, cookieSource, quality),
+      standInPackageActions.addToQueue(
+        video,
+        presetId,
+        overwrite,
+        folder,
+        ruleId,
+        packageId,
+        cookieSource,
+        quality,
+        clipRange,
+        exactCut,
+      ),
     )
   }
   return invoke<QueueItem>("add_to_queue", {
     video,
     presetId,
     overwrite,
-    options: { folder, ruleId, password, packageId, cookieSource, quality: quality ?? undefined, mirrors },
+    options: {
+      folder,
+      ruleId,
+      password,
+      packageId,
+      cookieSource,
+      quality: quality ?? undefined,
+      mirrors,
+      clipRange: clipRange ?? undefined,
+      exactCut,
+    },
   })
 }
 

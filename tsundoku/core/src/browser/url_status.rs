@@ -1079,6 +1079,8 @@ mod tests {
                 package_id: None,
                 cookie_source: None,
                 mirrors: Vec::new(),
+                clip_range: None,
+                exact_cut: false,
             },
             // Done queue item must NOT be marked Queued if not in History.
             QueueItem {
@@ -1110,6 +1112,8 @@ mod tests {
                 package_id: None,
                 cookie_source: None,
                 mirrors: Vec::new(),
+                clip_range: None,
+                exact_cut: false,
             },
         ];
 

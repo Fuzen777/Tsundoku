@@ -13,6 +13,7 @@ import type { VideoFormats } from "../bindings/VideoFormats"
 import type { VideoInfo } from "../bindings/VideoInfo"
 import { describeDownloadError, describePresetError, describePreviewError, type ErrorDescription } from "../errors"
 import { formatBytes, formatDuration, joinDetails } from "../format"
+import { clampClipDraft, defaultClipDraft, normalizeClipRange, totalDurationSeconds, type ClipDraft } from "../clipTrimmer"
 import { useAppActions } from "../navigation"
 import { usePresets } from "../queries"
 import {
@@ -31,6 +32,7 @@ import { useOfferToast } from "../undo"
 import { AUDIO_FORMATS, VIDEO_CONTAINERS } from "../views/presets/presetLabels"
 import { Button } from "./Button"
 import { Checkbox, Field, SelectInput, TextInput } from "./Field"
+import { ClipTrimmer } from "./ClipTrimmer"
 import { IconButton } from "./IconButton"
 import { ExpandToggle } from "./LinkButton"
 import { SegmentedControl } from "./SegmentedControl"
@@ -47,6 +49,7 @@ interface QualityPickerModalProps {
   cookieSource?: CookieSource | null
   ruleId?: string | null
   isOverwrite?: boolean
+  initialClip?: ClipDraft | null
   batchProgress?: { current: number; total: number } | null
   onSkip?: () => void
   onConfirm: (selection: QualitySelection) => Promise<void>
@@ -71,6 +74,7 @@ export function QualityPickerModal({
   cookieSource = null,
   ruleId = null,
   isOverwrite = false,
+  initialClip = null,
   batchProgress = null,
   onSkip,
   onConfirm,
@@ -99,6 +103,11 @@ export function QualityPickerModal({
   const [creatingShortcut, setCreatingShortcut] = useState<"preset" | "rule" | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
+  const trimDuration = totalDurationSeconds(video)
+  const [clipDraft, setClipDraft] = useState<ClipDraft>(() => {
+    if (trimDuration === null) return defaultClipDraft(2)
+    return initialClip ? clampClipDraft(initialClip, trimDuration) : defaultClipDraft(trimDuration)
+  })
 
   const latestBasePreset = useRef(basePreset)
   const nameInputRef = useRef<HTMLInputElement>(null)
@@ -247,7 +256,13 @@ export function QualityPickerModal({
     setActionError(null)
     setSubmitting(true)
     try {
-      await onConfirm(selection)
+      const activeClip = trimDuration !== null ? normalizeClipRange(clipDraft, trimDuration) : null
+      const selectionWithClip: QualitySelection = {
+        ...selection,
+        clipRange: activeClip ?? undefined,
+        exactCut: activeClip !== null && clipDraft.exactCut,
+      }
+      await onConfirm(selectionWithClip)
     } catch (caught) {
       setActionError(describeDownloadError(caught))
       setSubmitting(false)
@@ -535,6 +550,16 @@ export function QualityPickerModal({
                     </div>
                   )}
                 </div>
+              )}
+
+              {trimDuration !== null && (
+                <ClipTrimmer
+                  duration={trimDuration}
+                  value={clipDraft}
+                  disabled={submitting}
+                  defaultExpanded={initialClip !== null && normalizeClipRange(initialClip, trimDuration) !== null}
+                  onChange={setClipDraft}
+                />
               )}
 
               <div className="flex flex-col gap-2 border-t border-line pt-2">

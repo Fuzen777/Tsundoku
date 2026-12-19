@@ -23,6 +23,13 @@ import {
   usePresets,
   useRulePreset,
 } from "../queries"
+import {
+  clampClipDraft,
+  defaultClipDraft,
+  normalizeClipRange,
+  totalDurationSeconds,
+  type ClipDraft,
+} from "../clipTrimmer"
 import { isAskPreset, isVideoEligibleForQuality } from "../qualityPicker"
 import { defaultSharedPick, sharedLeftOutMessage, withSharedPicked } from "../sharedFiles"
 import { strings } from "../strings"
@@ -30,6 +37,7 @@ import { useListingProgressDisplay } from "../listingProgress"
 import type { PreviewState } from "../usePreview"
 import { AlreadyDownloaded } from "./AlreadyDownloaded"
 import { Button } from "./Button"
+import { ClipTrimmer } from "./ClipTrimmer"
 import { Card } from "./Card"
 import { CookieSourceSelect } from "./CookieSourceSelect"
 import { DestinationLine, PickedRuleWarning } from "./DestinationLine"
@@ -324,9 +332,24 @@ function DownloadControls({
   const [chosenPackageId, setChosenPackageId] = useState<number | null>(null)
   const [creatingPackage, setCreatingPackage] = useState(false)
   const selectedPackage = chosenPackageId !== null ? (packageMap(packages).get(chosenPackageId) ?? null) : null
+  const trimDuration = totalDurationSeconds(preview.video)
+  const [clipState, setClipState] = useState<{ url: string; draft: ClipDraft }>(() => ({
+    url: preview.video.url,
+    draft: defaultClipDraft(trimDuration ?? 2),
+  }))
+  const clipDraft =
+    trimDuration !== null && clipState.url === preview.video.url
+      ? clampClipDraft(clipState.draft, trimDuration)
+      : defaultClipDraft(trimDuration ?? 2)
 
   async function queueWith(chosenPresetId: string, chosenName: string, quality: QualitySelection | null) {
-    const sameAsBefore = preview.lastDownload?.preset === chosenName
+    const activeClip = quality
+      ? (quality.clipRange ?? null)
+      : trimDuration !== null
+        ? normalizeClipRange(clipDraft, trimDuration)
+        : null
+    const exactCut = Boolean(activeClip && (quality ? quality.exactCut : clipDraft.exactCut))
+    const sameAsBefore = activeClip === null && preview.lastDownload?.preset === chosenName
     if (
       sameAsBefore &&
       !(await confirmWithUser({
@@ -352,6 +375,8 @@ function DownloadControls({
         cookieSource,
         quality,
         preview.mirrors,
+        activeClip,
+        exactCut,
       )
       setPickingQuality(false)
       onAdded()
@@ -440,6 +465,15 @@ function DownloadControls({
         </Button>
       </div>
       <PickedRuleWarning destination={destination} className="self-stretch" />
+      {trimDuration !== null && (
+        <ClipTrimmer
+          duration={trimDuration}
+          value={clipDraft}
+          disabled={adding}
+          onChange={(draft) => setClipState({ url: preview.video.url, draft })}
+          className="self-stretch"
+        />
+      )}
       {creatingPackage && (
         <PackageDialog
           mode="create"
@@ -459,6 +493,7 @@ function DownloadControls({
           cookieSource={cookieSource}
           ruleId={chosenRuleId}
           isOverwrite={preview.lastDownload !== null}
+          initialClip={trimDuration !== null ? clipDraft : null}
           onConfirm={(selection) => queueWith(presetId ?? presets?.defaultId ?? "best-video", selection.summary, selection)}
           onConfirmFallback={() =>
             queueWith(

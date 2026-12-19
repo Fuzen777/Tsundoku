@@ -64,6 +64,7 @@ import {
   useQueueLook,
 } from "../queueItems"
 import { queueRenameTarget } from "../rename"
+import { formatClipBadge } from "../clipTrimmer"
 import { canRelinkQueueItem, shouldSuggestRelink } from "../relink"
 import { strings } from "../strings"
 import { tileActions, type TileAction } from "../queueSources"
@@ -298,6 +299,7 @@ export function QueueRow({
           <p className="min-w-0 truncate text-xs text-fg-secondary tabular-nums">
             {joinDetails([
               item.preset?.name ?? pickSummary(item.video) ?? formatContents(item.video),
+              item.clipRange ? formatClipBadge(item.clipRange, item.exactCut) : null,
               shownStage(stage, item, look),
               ...sizeDetails(item, progress),
             ])}

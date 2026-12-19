@@ -49,6 +49,7 @@ function makeItem(overrides: Partial<QueueItem> = {}): QueueItem {
     packageId: null,
     cookieSource: null,
     mirrors: [],
+    exactCut: false,
     ...overrides,
   }
 }

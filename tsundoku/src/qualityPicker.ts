@@ -120,6 +120,7 @@ export function buildQualitySelection(formats: VideoFormats, draft: QualityDraft
         summary: streamSummaryAudio(formats, audioId, draft.audioConvert),
         embedSubtitles: false,
         subtitleLanguages,
+        exactCut: false,
       }
     }
 
@@ -138,6 +139,7 @@ export function buildQualitySelection(formats: VideoFormats, draft: QualityDraft
       summary: `${res} ${containerLabel}`,
       embedSubtitles: draft.embedSubtitles,
       subtitleLanguages,
+      exactCut: false,
     }
   }
 
@@ -158,6 +160,7 @@ export function buildQualitySelection(formats: VideoFormats, draft: QualityDraft
       summary: strings.presets.summary.audio(convertLabel),
       embedSubtitles: false,
       subtitleLanguages,
+      exactCut: false,
     }
   }
 
@@ -178,6 +181,7 @@ export function buildQualitySelection(formats: VideoFormats, draft: QualityDraft
     summary: `${res} ${containerLabel}`,
     embedSubtitles: draft.embedSubtitles,
     subtitleLanguages,
+    exactCut: false,
   }
 }
 

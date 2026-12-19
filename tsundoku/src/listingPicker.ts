@@ -139,7 +139,7 @@ export function picksFor(
   const picks: QueuePick[] = []
   for (const item of selectedItems(items, selection)) {
     if (!takesPreset(item)) {
-      picks.push({ video: item.video, presetId: null, overwrite: false, folder: null })
+      picks.push({ video: item.video, presetId: null, overwrite: false, folder: null, exactCut: false })
       continue
     }
     const preset = presetFor(item)
@@ -149,6 +149,7 @@ export function picksFor(
       presetId: preset.id,
       overwrite: item.lastDownload?.preset === preset.name,
       folder: null,
+      exactCut: false,
     })
   }
   return picks

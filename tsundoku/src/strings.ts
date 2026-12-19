@@ -2240,6 +2240,22 @@ export const strings = {
       storage: "Couldn't save the presets.",
     },
   },
+  clip: {
+    toggle: "Trim Clip",
+    start: "Start",
+    end: "End",
+    startAria: "Clip Start",
+    endAria: "Clip End",
+    reset: "Reset",
+    exactCut: "Exact Cut (Re-encode)",
+    exactCutHint: "Fast lossless cut by default; enable to re-encode for frame-accurate boundaries.",
+    clipLength: (length: string) => `Clip length: ${length}`,
+    fullVideo: (length: string) => `Full video (${length})`,
+    summary: (start: string, end: string) => `${start}–${end}`,
+    exactSuffix: "Exact",
+    queueBadge: (start: string, end: string, exact: boolean) =>
+      exact ? `Clip ${start}–${end} · Exact` : `Clip ${start}–${end}`,
+  },
   qualityPicker: {
     chooseQuality: "Choose Quality…",
     title: "Choose Quality",

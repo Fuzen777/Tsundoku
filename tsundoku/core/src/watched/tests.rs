@@ -526,6 +526,8 @@ fn adding_downloads_the_items_ticked_with_the_sources_choices() {
                 overwrite: false,
                 folder: None,
                 quality: None,
+                clip_range: None,
+                exact_cut: false,
             }],
             None,
         )
@@ -3151,6 +3153,8 @@ fn add_with_queued_reports_exact_queued_keys_across_first_items() {
                 overwrite: false,
                 folder: None,
                 quality: None,
+                clip_range: None,
+                exact_cut: false,
             }],
             None,
         )
@@ -3373,6 +3377,8 @@ fn picker_downloads_inherit_watched_save_in_and_preset_with_container_isolation(
                 overwrite: false,
                 folder: None,
                 quality: None,
+                clip_range: None,
+                exact_cut: false,
             }],
             Some(source_for(Some("firefox-container-02"))),
             None,
@@ -3406,6 +3412,8 @@ fn picker_downloads_inherit_watched_save_in_and_preset_with_container_isolation(
                 overwrite: false,
                 folder: None,
                 quality: None,
+                clip_range: None,
+                exact_cut: false,
             }],
             Some(source_for(Some("firefox-container-2"))),
             None,
@@ -3438,6 +3446,8 @@ fn picker_downloads_inherit_watched_save_in_and_preset_with_container_isolation(
                 overwrite: false,
                 folder: None,
                 quality: None,
+                clip_range: None,
+                exact_cut: false,
             }],
             Some(source_for(None)),
             None,
@@ -3467,6 +3477,8 @@ fn picker_downloads_inherit_watched_save_in_and_preset_with_container_isolation(
                 overwrite: false,
                 folder: None,
                 quality: None,
+                clip_range: None,
+                exact_cut: false,
             }],
             Some(source_for(Some("firefox-container-2"))),
             Some(package.id),
@@ -3522,6 +3534,8 @@ fn ask_every_time_watched_source_keeps_new_and_downloads_with_quality_selection(
         summary: "2160p MKV".to_owned(),
         embed_subtitles: false,
         subtitle_languages: "en.*".to_owned(),
+        clip_range: None,
+        exact_cut: false,
     };
     let queued = test
         .sources

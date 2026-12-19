@@ -24,7 +24,7 @@ impl QueueStore {
             .prepare(
                 "SELECT id, video, preset, folder, state, overwrite, added_at, result, error, folder_chosen, file_name,
                     rule, password, source, folder_from, direct, previous_download, custom_name, original_title, package_id,
-                    cookie_browser, cookie_profile, cookie_container, progress, mirrors
+                    cookie_browser, cookie_profile, cookie_container, progress, mirrors, clip_range, exact_cut
                 FROM queue_items ORDER BY position, id",
             )
             .map_err(storage_error)?;
@@ -56,6 +56,8 @@ impl QueueStore {
                     row.get::<_, Option<String>>(22)?,
                     row.get::<_, Option<String>>(23)?,
                     row.get::<_, Option<String>>(24)?,
+                    row.get::<_, Option<String>>(25)?,
+                    row.get::<_, bool>(26)?,
                 ))
             })
             .map_err(storage_error)?;
@@ -88,6 +90,8 @@ impl QueueStore {
                 cookie_container,
                 progress,
                 mirrors,
+                clip_range,
+                exact_cut,
             ) = row.map_err(storage_error)?;
             // An item that can't be read (from a newer version, say) is skipped rather than blocking the queue.
             let (Ok(video), Ok(preset), Some(state)) = (
@@ -141,6 +145,8 @@ impl QueueStore {
                 mirrors: mirrors
                     .and_then(|json| serde_json::from_str(&json).ok())
                     .unwrap_or_default(),
+                clip_range: clip_range.and_then(|json| serde_json::from_str(&json).ok()),
+                exact_cut,
             });
         }
         Ok(items)
@@ -166,8 +172,8 @@ impl QueueStore {
                 "INSERT INTO queue_items
                     (id, video, preset, folder, state, overwrite, added_at, result, error, position, folder_chosen,
                     file_name, rule, password, source, folder_from, direct, previous_download, custom_name, original_title,
-                    package_id, cookie_browser, cookie_profile, cookie_container, progress, mirrors)
-                VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26) RETURNING id",
+                    package_id, cookie_browser, cookie_profile, cookie_container, progress, mirrors, clip_range, exact_cut)
+                VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28) RETURNING id",
                 params![
                     to_json(&item.video),
                     to_json(&item.preset),
@@ -195,6 +201,8 @@ impl QueueStore {
                     cookie_container,
                     persisted_progress(item),
                     mirrors_json(&item.mirrors),
+                    item.clip_range.as_ref().map(to_json),
+                    item.exact_cut,
                 ],
                 |row| row.get(0),
             )
@@ -207,7 +215,8 @@ impl QueueStore {
         connection
             .execute(
                 "UPDATE queue_items SET state = ?2, result = ?3, error = ?4, video = ?5, previous_download = ?6,
-                    custom_name = ?7, original_title = ?8, progress = ?9, mirrors = ?10, direct = ?11, preset = ?12
+                    custom_name = ?7, original_title = ?8, progress = ?9, mirrors = ?10, direct = ?11, preset = ?12,
+                    clip_range = ?13, exact_cut = ?14
                 WHERE id = ?1",
                 params![
                     item.id,
@@ -223,6 +232,8 @@ impl QueueStore {
                     mirrors_json(&item.mirrors),
                     item.direct.as_ref().map(to_json),
                     to_json(&item.preset),
+                    item.clip_range.as_ref().map(to_json),
+                    item.exact_cut,
                 ],
             )
             .map_err(storage_error)?;

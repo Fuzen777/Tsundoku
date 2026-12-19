@@ -526,6 +526,9 @@ const MIGRATIONS: &[&str] = &[
         WHERE site IS NOT NULL AND video_id IS NOT NULL;
     CREATE INDEX idx_download_aliases_checksum ON download_aliases (checksum)
         WHERE checksum IS NOT NULL;",
+    // 57: optional clip time range and exact-cut flag on queue_items (TSUN-131).
+    "ALTER TABLE queue_items ADD COLUMN clip_range TEXT;
+    ALTER TABLE queue_items ADD COLUMN exact_cut INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub struct Database {
@@ -1352,6 +1355,42 @@ mod tests {
             )
             .unwrap();
         assert_eq!(index_count, 4);
+    }
+
+    #[test]
+    fn migration_57_adds_clip_columns_to_queue_items() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tsundoku.db");
+        let target_migration = MIGRATIONS
+            .iter()
+            .position(|sql| sql.contains("ALTER TABLE queue_items ADD COLUMN clip_range"))
+            .unwrap();
+        {
+            let connection = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..target_migration] {
+                connection.execute_batch(sql).unwrap();
+            }
+            connection
+                .pragma_update(None, "user_version", target_migration as i64)
+                .unwrap();
+            connection
+                .execute_batch(
+                    "INSERT INTO queue_items (video, preset, folder, state, overwrite, added_at)
+                     VALUES ('{}', 'null', 'D:\\', 'waiting', 0, 1);",
+                )
+                .unwrap();
+        }
+
+        let database = Database::open(&path).unwrap();
+        assert_eq!(version(&database), MIGRATIONS.len() as i64);
+        let (clip_range, exact_cut): (Option<String>, i64) = database
+            .lock()
+            .query_row("SELECT clip_range, exact_cut FROM queue_items", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(clip_range, None);
+        assert_eq!(exact_cut, 0);
     }
 
     #[test]

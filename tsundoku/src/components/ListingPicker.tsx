@@ -613,6 +613,8 @@ export function ListingPicker({
         overwrite: item.lastDownload !== null && item.lastDownload.preset === quality.summary,
         folder: null,
         quality,
+        clipRange: quality.clipRange,
+        exactCut: quality.exactCut,
       }
       await submitBatch([onePick], [item], [], false, true)
       return
@@ -628,6 +630,8 @@ export function ListingPicker({
         ...pick,
         overwrite: Boolean(matched?.lastDownload && matched.lastDownload.preset === quality.summary),
         quality,
+        clipRange: quality.clipRange,
+        exactCut: quality.exactCut,
       }
     })
     if (finalPicks.length === 0) return

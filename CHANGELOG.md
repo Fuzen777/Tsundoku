@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.218 · 2026-12-19
+
+### Added
+
+- **Video Clip / Time-Range Trimmer (TSUN-131)**: added a shared collapsed **Trim Clip** control on the **Preview Card** and inside **Choose Quality** (`QualityPickerModal`) for `yt-dlp` videos with a known duration. Expanding it reveals a dual-handle range slider, editable `HH:MM:SS` **Start**/**End** inputs, live clip length, and an opt-in **Exact Cut (Re-encode)** checkbox (`--force-keyframes-at-cuts`) over default lossless stream-copy cuts (`yt-dlp --download-sections`). Bounds carry over from the Preview Card to the Quality Picker, append a Windows-safe time-range suffix to output filenames to avoid colliding with full downloads, omit `--download-sections` when reset to the full duration, persist on `QueueItem` across restarts (SQLite migration 57), and display a `Clip M:SS–M:SS` badge in **Downloads**.
+
 ## 0.2.217 · 2026-12-19
 
 ### Added

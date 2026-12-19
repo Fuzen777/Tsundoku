@@ -2245,6 +2245,8 @@ impl PendingLinks {
                 headers,
                 custom_preset: Some(custom_preset),
                 mirrors: entry.mirrors.clone(),
+                clip_range: quality.clip_range,
+                exact_cut: quality.exact_cut,
             };
             match self
                 .queue
@@ -2303,6 +2305,8 @@ impl PendingLinks {
             headers,
             custom_preset: None,
             mirrors: entry.mirrors.clone(),
+            clip_range: None,
+            exact_cut: false,
         };
         let added = if let Some(direct) = entry.direct.clone() {
             self.queue.add_direct_with(video, direct, options)

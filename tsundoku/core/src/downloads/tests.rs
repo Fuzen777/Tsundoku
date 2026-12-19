@@ -339,6 +339,8 @@ fn adds_many_at_once_with_one_change() {
         overwrite: false,
         folder: None,
         quality: None,
+        clip_range: None,
+        exact_cut: false,
     };
     let added = test.queue.add_many(
         vec![
@@ -403,6 +405,8 @@ fn add_from_nasa(test: &Test, video_ids: &[&str]) -> Vec<i64> {
             overwrite: false,
             folder: None,
             quality: None,
+            clip_range: None,
+            exact_cut: false,
         })
         .collect();
     test.queue.add_many(picks, Some(nasa())).unwrap();
@@ -436,6 +440,8 @@ fn downloads_picked_together_keep_their_source_through_a_restart() {
                 overwrite: false,
                 folder: None,
                 quality: None,
+                clip_range: None,
+                exact_cut: false,
             }],
             Some(nasa()),
         )
@@ -1012,6 +1018,8 @@ pub(super) fn item_in(state: QueueState) -> QueueItem {
         package_id: None,
         cookie_source: None,
         mirrors: Vec::new(),
+        clip_range: None,
+        exact_cut: false,
     }
 }
 
@@ -2776,6 +2784,8 @@ fn a_watched_sources_unpacking_beats_the_rules_and_settings() {
                 overwrite: false,
                 folder: None,
                 quality: None,
+                clip_range: None,
+                exact_cut: false,
             }],
             Some(nasa()),
         )
@@ -4427,6 +4437,8 @@ fn persists_cookie_source_and_inherits_from_queue_source() {
         overwrite: false,
         folder: None,
         quality: None,
+        clip_range: None,
+        exact_cut: false,
     }];
     let zen_source = crate::browsers::CookieSource::from_parts(
         Some(crate::settings::CookiesBrowser::Zen),
@@ -4527,6 +4539,8 @@ fn ask_every_time_requires_quality_choice_and_add_video_with_quality_applies_for
                 summary: "1080p MP4".to_owned(),
                 embed_subtitles: true,
                 subtitle_languages: "en.*".to_owned(),
+                clip_range: None,
+                exact_cut: false,
             },
             false,
             QueueAddOptions::default(),
@@ -5214,4 +5228,78 @@ fn relink_preserves_partial_bytes_resumes_with_in_memory_headers_and_records_ali
             .any(|alias| alias.url.contains("old-expired.zip")),
         "previous expired URL should be saved in History download_aliases"
     );
+}
+
+#[test]
+fn clip_range_and_exact_cut_persist_across_reopen_and_normalize_full_video() {
+    let test = Test::new();
+    let mut clipped = video("clip-me");
+    clipped.duration_seconds = Some(120.0);
+    let item = test
+        .queue
+        .add_video_with(
+            clipped,
+            "best-video",
+            false,
+            QueueAddOptions {
+                clip_range: Some(crate::clip::ClipRange {
+                    start_seconds: 15,
+                    end_seconds: 45,
+                }),
+                exact_cut: true,
+                ..QueueAddOptions::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        item.clip_range,
+        Some(crate::clip::ClipRange {
+            start_seconds: 15,
+            end_seconds: 45,
+        })
+    );
+    assert!(item.exact_cut);
+
+    wait_until("clip starts", || test.runner.started().len() == 1);
+    let job = test.runner.job(item.id);
+    assert_eq!(job.clip_range, item.clip_range);
+    assert!(job.exact_cut);
+
+    test.queue.stop(item.id).unwrap();
+    wait_until("clip stops", || {
+        test.state(item.id) == Some(QueueState::Stopped)
+    });
+
+    let reopened = test.reopen();
+    let loaded = reopened
+        .items()
+        .into_iter()
+        .find(|entry| entry.id == item.id)
+        .unwrap();
+    assert_eq!(loaded.clip_range, item.clip_range);
+    assert!(loaded.exact_cut);
+    let resumed_job = reopened.job_for(&loaded);
+    assert_eq!(resumed_job.clip_range, item.clip_range);
+    assert!(resumed_job.exact_cut);
+
+    // Full-range bounds normalize to None and clear exact_cut.
+    let mut full_video = video("full-video");
+    full_video.duration_seconds = Some(30.0);
+    let full_item = reopened
+        .add_video_with(
+            full_video,
+            "best-video",
+            false,
+            QueueAddOptions {
+                clip_range: Some(crate::clip::ClipRange {
+                    start_seconds: 0,
+                    end_seconds: 30,
+                }),
+                exact_cut: true,
+                ..QueueAddOptions::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(full_item.clip_range, None);
+    assert!(!full_item.exact_cut);
 }

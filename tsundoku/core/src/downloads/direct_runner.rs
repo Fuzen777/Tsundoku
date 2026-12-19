@@ -555,6 +555,8 @@ mod tests {
             browser_cookies: None,
             cookie_source: None,
             rule_cookies: None,
+            clip_range: None,
+            exact_cut: false,
         }
     }
 
