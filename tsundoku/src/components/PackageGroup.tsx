@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Trash2,
   Unlink,
+  X,
 } from "lucide-react"
 import { openPackageFolder, resumeTheseDownloads, retryTheseDownloads, stopTheseDownloads } from "../api"
 import type { Package } from "../bindings/Package"
@@ -155,7 +156,7 @@ export function QueuePackageHeader({ pkg, items, folded, onFold, onEdit, onDisso
           {unfinished > 0 ? (
             <IconButton label={packageText.cancelAll(pkg.name)} icon={Trash2} onClick={() => act(cancelAll)} />
           ) : (
-            <IconButton label={packageText.clearFinished(pkg.name)} icon={Trash2} onClick={() => act(clearFinished)} />
+            <IconButton label={packageText.clearFinished(pkg.name)} icon={X} onClick={() => act(clearFinished)} />
           )}
           <MenuButton label={packageText.actions(pkg.name)} icon={MoreHorizontal} items={menuItems} />
         </div>

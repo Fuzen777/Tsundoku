@@ -18,6 +18,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Trash2,
+  X,
 } from "lucide-react"
 import {
   cancelDownload,
@@ -214,7 +215,7 @@ export function QueueRow({
       case "usualFolder":
         return { label: queue.usualFolder, icon: RotateCcw, onSelect: () => act((id) => moveToFolder(id, item, null)) }
       case "remove":
-        return { label: queue.removeFinished, icon: Trash2, danger: true, onSelect: () => act(removeWithUndo) }
+        return { label: queue.removeFinished, icon: X, onSelect: () => act(removeWithUndo) }
       case "cancel":
         return { label: queue.cancel, icon: Trash2, danger: true, onSelect: () => act(cancelDownload) }
     }
@@ -398,7 +399,7 @@ export function QueueRow({
         )}
         <IconButton label={strings.copyLink.label} icon={Link} onClick={() => copyLink(item.video.url)} />
         {item.state === "done" ? (
-          <IconButton label={strings.queue.removeFinished} icon={Trash2} onClick={() => act(removeWithUndo)} />
+          <IconButton label={strings.queue.removeFinished} icon={X} onClick={() => act(removeWithUndo)} />
         ) : (
           <IconButton label={strings.queue.cancel} icon={Trash2} onClick={() => act(cancelDownload)} />
         )}

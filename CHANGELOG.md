@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.203 · 2026-12-19
+
+### Improved
+
+- **Distinct Icons & Styling for Clear vs Cancel in Downloads (TSUN-118)**: replaced the trash-can icon on non-destructive **Remove from Downloads** and **Clear Finished** actions across download rows (`QueueRow`), Masonry/Gallery context menus (`QueueTiles`), group headings (`queueBatches`), source headings (`QueueSourceHeader`), and package headings (`QueuePackageHeader`) with a neutral `X` icon (removing red danger styling from **Remove from Downloads** and **Clear** menu items), while keeping `Trash2` and danger-red menu styling exclusively for destructive **Cancel** / **Cancel All** actions.
+
 ## 0.2.202 · 2026-12-19
 
 ### Added

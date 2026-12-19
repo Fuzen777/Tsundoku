@@ -1,4 +1,4 @@
-import { Link, Pause, Play, RefreshCw, Trash2, type LucideIcon } from "lucide-react"
+import { Link, Pause, Play, RefreshCw, Trash2, X, type LucideIcon } from "lucide-react"
 import {
   cancelTheseDownloads,
   clearTheseDownloads,
@@ -57,7 +57,7 @@ const ICONS: Record<QueueBatchKind, LucideIcon> = {
   resume: Play,
   retry: RefreshCw,
   copyLinks: Link,
-  clear: Trash2,
+  clear: X,
   cancel: Trash2,
 }
 

@@ -24,6 +24,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Trash2,
+  X,
   type LucideIcon,
 } from "lucide-react"
 import {
@@ -253,7 +254,7 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
       case "usualFolder":
         return { label: queue.usualFolder, icon: RotateCcw, onSelect: () => act((id) => moveToFolder(id, item, null)) }
       case "remove":
-        return { label: queue.removeFinished, icon: Trash2, danger: true, onSelect: () => act(removeWithUndo) }
+        return { label: queue.removeFinished, icon: X, onSelect: () => act(removeWithUndo) }
       case "cancel":
         return { label: queue.cancel, icon: Trash2, danger: true, onSelect: () => act(cancelDownload) }
     }

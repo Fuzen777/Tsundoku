@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest"
+import { Trash2, X } from "lucide-react"
+import { describe, expect, it, vi } from "vitest"
 import type { QueueItem } from "./bindings/QueueItem"
 import type { QueueState } from "./bindings/QueueState"
-import { queueBatches } from "./queueBatches"
+import { queueBatchActions, queueBatches } from "./queueBatches"
 
 function item(id: number, state: QueueState): QueueItem {
   return { id, state } as QueueItem
@@ -38,5 +39,25 @@ describe("queueBatches", () => {
       { kind: "copyLinks", ids: [1], inline: false },
       { kind: "cancel", ids: [1], inline: true },
     ])
+  })
+
+  it("uses neutral X for Clear and danger Trash2 for Cancel in batch actions", () => {
+    const context = {
+      act: vi.fn(),
+      offerUndo: vi.fn(),
+      copy: vi.fn(),
+      cancelTitle: (count: number) => `Cancel ${count}`,
+    }
+
+    const doneOnly = queueBatchActions([item(1, "done")], context)
+    const doneClear = doneOnly.find((action) => action.inline)
+    expect(doneClear?.icon).toBe(X)
+    expect(doneClear && "danger" in doneClear ? doneClear.danger : undefined).toBe(false)
+
+    const mixed = queueBatchActions([item(1, "running"), item(2, "done")], context)
+    const mixedCancel = mixed.find((action) => action.inline && action.icon === Trash2)
+    const mixedClear = mixed.find((action) => !action.inline && action.icon === X)
+    expect(mixedCancel && "danger" in mixedCancel ? mixedCancel.danger : undefined).toBe(true)
+    expect(mixedClear && "danger" in mixedClear ? mixedClear.danger : undefined).toBe(false)
   })
 })
