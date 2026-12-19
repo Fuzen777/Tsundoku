@@ -502,6 +502,8 @@ const MIGRATIONS: &[&str] = &[
             COALESCE(cookie_profile, ''),
             COALESCE(cookie_container, '')
         );",
+    // 55: persisted paused download progress snapshot on queue_items (TSUN-120).
+    "ALTER TABLE queue_items ADD COLUMN progress TEXT;",
 ];
 
 pub struct Database {
@@ -1235,6 +1237,39 @@ mod tests {
             [],
         );
         assert!(dup.is_err());
+    }
+
+    #[test]
+    fn adds_progress_column_to_queue_items() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tsundoku.db");
+        let progress_migration = MIGRATIONS
+            .iter()
+            .position(|migration| migration.contains("ALTER TABLE queue_items ADD COLUMN progress"))
+            .unwrap();
+        {
+            let connection = Connection::open(&path).unwrap();
+            for migration in &MIGRATIONS[..progress_migration] {
+                connection.execute_batch(migration).unwrap();
+            }
+            connection
+                .pragma_update(None, "user_version", progress_migration as i64)
+                .unwrap();
+            connection
+                .execute_batch(
+                    "INSERT INTO queue_items (video, preset, folder, state, overwrite, added_at)
+                     VALUES ('{}', 'null', 'D:\\', 'stopped', 0, 1);",
+                )
+                .unwrap();
+        }
+
+        let database = Database::open(&path).unwrap();
+        assert_eq!(version(&database), MIGRATIONS.len() as i64);
+        let stored: Option<String> = database
+            .lock()
+            .query_row("SELECT progress FROM queue_items", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored, None);
     }
 
     #[test]

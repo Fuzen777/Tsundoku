@@ -777,6 +777,7 @@ export const strings = {
     openFile: "Open File",
     showInFolder: "Show in Folder",
     progress: (downloaded: string, total: string) => `${downloaded} of ${total}`,
+    filesProgress: (done: number, total: number) => `${done} of ${total} files`,
     timeLeft: (time: string) => `${time} left`,
     count: (count: number) => `${count} ${count === 1 ? "download" : "downloads"}`,
     cleared: (count: number) => `Cleared ${count} finished ${count === 1 ? "download" : "downloads"}`,

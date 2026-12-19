@@ -27,6 +27,7 @@ import { forgetPickersBut } from "./keptPickers"
 import { createLiveStore } from "./liveStore"
 import { changeListArrangements } from "./queries"
 import { syncCheckWave } from "./watchedCheckWave"
+import { resolveDownloadProgress } from "./queueItems"
 import { combinedFraction } from "./queueSources"
 import { strings } from "./strings"
 import { torrentRuns, torrentStreams } from "./torrents"
@@ -90,7 +91,7 @@ export function trackQueue(queryClient: QueryClient): void {
       void queryClient.invalidateQueries({ queryKey: queryKeys.leftOutSharedFiles })
     }
     for (const item of items) {
-      if (item.progress) {
+      if (downloadMoves(item) && item.progress) {
         progress.set(item.id, item.progress)
       } else {
         progress.delete(item.id)
@@ -216,10 +217,10 @@ function showAllNewWhenFound(
   })
 }
 
-/** A running item's latest progress, or that of the file the check window saves for a waiting one. */
+/** A running item's latest progress, a file the check window saves, or saved frozen progress while paused. */
 export function useDownloadProgress(item: QueueItem): DownloadProgress | null {
   const live = progress.useValue(item.id)
-  return downloadMoves(item) ? (live ?? item.progress) : null
+  return resolveDownloadProgress(item, live)
 }
 
 /** A watched source's live check progress while checking, else null. */

@@ -863,11 +863,14 @@ pub fn run() {
         .build(context)
         .expect("error while building tauri application")
         .run(|app, event| {
-            // The torrent engine's session ends cleanly, telling the trackers, and what each torrent downloaded is kept.
-            if let RunEvent::Exit = event
-                && let Some(torrents) = app.try_state::<Arc<Torrents>>()
-            {
-                torrents.shut_down();
+            // Stop active downloads cleanly and end the torrent session cleanly so paused progress and partial files persist.
+            if let RunEvent::Exit = event {
+                if let Some(queue) = app.try_state::<Arc<DownloadQueue>>() {
+                    queue.shut_down();
+                }
+                if let Some(torrents) = app.try_state::<Arc<Torrents>>() {
+                    torrents.shut_down();
+                }
             }
         });
 }

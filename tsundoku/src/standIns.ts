@@ -2149,7 +2149,17 @@ export const standIns = {
       video: withSharedFilesPicked(sharedFolderStandIn.video, [0, 3, 4, 5, 9, 22]),
       preset: null,
     }),
-    queueStandIn(4, "stopped", "Paused Halfway"),
+    queueStandIn(4, "stopped", "Paused Halfway", {
+      progress: {
+        stage: "downloadingVideo",
+        fraction: 0.48,
+        downloadedBytes: 50_331_648,
+        totalBytes: 104_857_600,
+        speed: null,
+        eta: null,
+      },
+    }),
+    queueStandIn(14, "stopped", "Paused Before Starting"),
     queueStandIn(5, "failed", "A Video That Failed", {
       error: { kind: "ytDlp", error: { kind: "unavailable", detail: "[youtube] video5: This video is unavailable" } },
     }),

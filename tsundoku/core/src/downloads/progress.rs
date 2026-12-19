@@ -65,16 +65,12 @@ pub(crate) fn parse_line(line: &str) -> Option<DownloadProgress> {
                 total_bytes: total.map(to_whole),
                 speed: fields.speed,
                 eta: fields.eta.map(to_whole),
+                ..DownloadProgress::at(DownloadStage::Downloading)
             })
         }
-        "postprocess" => Some(DownloadProgress {
-            stage: postprocessor_stage(fields.postprocessor.as_deref().unwrap_or_default()),
-            fraction: None,
-            downloaded_bytes: None,
-            total_bytes: None,
-            speed: None,
-            eta: None,
-        }),
+        "postprocess" => Some(DownloadProgress::at(postprocessor_stage(
+            fields.postprocessor.as_deref().unwrap_or_default(),
+        ))),
         _ => None,
     }
 }

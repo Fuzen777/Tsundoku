@@ -54,6 +54,7 @@ import { useDownloadProgress } from "../queueEvents"
 import {
   changeFolder,
   copyDownloadDetails,
+  hasMeaningfulProgress,
   moveToFolder,
   queuePackageMenuItems,
   shownStage,
@@ -158,7 +159,20 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
   const status = joinDetails([shownStage(stage, item, look), ...sizeDetails(item, progress)])
   const error = state === "failed" && item.error ? describeDownloadError(item.error) : null
   const downloading = state === "running" || savingInWindow
-  const percent = downloading && progress?.fraction != null ? Math.round(progress.fraction * 100) : null
+  const pausedFraction =
+    !downloading &&
+    (state === "stopped" || state === "waiting") &&
+    hasMeaningfulProgress(progress) &&
+    progress.fraction !== null &&
+    progress.fraction > 0
+      ? progress.fraction
+      : null
+  const percent =
+    downloading && progress?.fraction != null
+      ? Math.round(progress.fraction * 100)
+      : pausedFraction !== null
+        ? Math.round(Math.min(Math.max(pausedFraction, 0), 1) * 100)
+        : null
   const isPost = video.post !== null
   const shownState = downloading ? "running" : state
   const { icon: StateIcon, className: stateColor } = STATE_ICONS[shownState]
@@ -288,7 +302,13 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
       bottomRight={
         gallery && openGallery ? <ImagesBadge variant="tile" count={gallery.count} onClick={openGallery} /> : undefined
       }
-      bottom={downloading && <ProgressBar value={progress?.fraction ?? undefined} label={stage} />}
+      bottom={
+        downloading ? (
+          <ProgressBar value={progress?.fraction ?? undefined} label={stage} />
+        ) : pausedFraction !== null ? (
+          <ProgressBar value={pausedFraction} label={stage} tone="muted" />
+        ) : undefined
+      }
       menuLabel={text.menu(video.title)}
       menuItems={() => {
         const base = tileActions(item).map(menuItem)

@@ -9,6 +9,7 @@ import {
   setQueueFolder,
   setQueuePackages,
 } from "./api"
+import { downloadMoves } from "./bandwidth"
 import type { DownloadProgress } from "./bindings/DownloadProgress"
 import type { PackagesOverview } from "./bindings/PackagesOverview"
 import type { QueueItem } from "./bindings/QueueItem"
@@ -155,28 +156,70 @@ export function queuePackageMenuItems(
   return []
 }
 
+/** Whether a progress snapshot represents real transferred data rather than an unstarted or countdown state. */
+export function hasMeaningfulProgress(progress: DownloadProgress | null | undefined): progress is DownloadProgress {
+  if (!progress || progress.stage === "countdown") return false
+  return (
+    (progress.fraction !== null && progress.fraction > 0) ||
+    (progress.downloadedBytes !== null && progress.downloadedBytes > 0) ||
+    (progress.filesDone != null && progress.filesDone > 0)
+  )
+}
+
+/** Resolves the progress shown for an item: live stream while moving, saved snapshot while paused/waiting cleanly. */
+export function resolveDownloadProgress(
+  item: QueueItem,
+  live: DownloadProgress | undefined,
+): DownloadProgress | null {
+  if (downloadMoves(item)) return live ?? item.progress
+  if (item.state === "stopped" || item.state === "waiting") {
+    return hasMeaningfulProgress(item.progress) ? item.progress : null
+  }
+  return null
+}
+
 /** What the item is doing: its state, or while it runs, the stage yt-dlp is at. */
 export function stageLabel(item: QueueItem, progress: DownloadProgress | null): string {
   const stages = strings.queue.stages
   return item.state === "running" ? stages[progress?.stage ?? "starting"] : stages[item.state]
 }
 
-/** Size, speed and time left while downloading; the file's size once done. */
+/** Size, speed and time left while downloading; frozen bytes/% when paused cleanly; the file's size once done. */
 export function sizeDetails(item: QueueItem, progress: DownloadProgress | null): (string | null)[] {
   if (item.state === "done") {
     return [item.result?.fileSize ? formatBytes(item.result.fileSize) : null]
   }
-  if (progress?.stage === "countdown") {
+  if (!progress) return []
+  const filesPart =
+    progress.filesDone != null && progress.filesTotal != null && progress.filesTotal > 1
+      ? strings.queue.filesProgress(progress.filesDone, progress.filesTotal)
+      : null
+  if (!downloadMoves(item)) {
+    if (!hasMeaningfulProgress(progress)) return []
+    const bytesPart =
+      progress.totalBytes !== null
+        ? strings.queue.progress(formatBytes(progress.downloadedBytes ?? 0), formatBytes(progress.totalBytes))
+        : progress.downloadedBytes
+          ? formatBytes(progress.downloadedBytes)
+          : null
+    const percentPart =
+      progress.fraction !== null && progress.fraction > 0
+        ? `${Math.round(Math.min(Math.max(progress.fraction, 0), 1) * 100)}%`
+        : null
+    return [filesPart, bytesPart, percentPart]
+  }
+  if (progress.stage === "countdown") {
     return [progress.eta === null ? null : strings.queue.timeLeft(formatDuration(progress.eta))]
   }
-  if (!progress) return []
   if (progress.totalBytes === null) {
     return [
+      ...(filesPart ? [filesPart] : []),
       progress.downloadedBytes ? formatBytes(progress.downloadedBytes) : null,
       progress.speed ? formatSpeed(progress.speed) : null,
     ]
   }
   return [
+    ...(filesPart ? [filesPart] : []),
     strings.queue.progress(formatBytes(progress.downloadedBytes ?? 0), formatBytes(progress.totalBytes)),
     progress.speed ? formatSpeed(progress.speed) : null,
     progress.eta !== null && progress.fraction !== 1 ? strings.queue.timeLeft(formatDuration(progress.eta)) : null,

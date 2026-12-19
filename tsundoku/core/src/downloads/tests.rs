@@ -19,6 +19,8 @@ struct FakeRunner {
     outcomes: Mutex<HashMap<i64, JobOutcome>>,
     /// Runs that report bytes arriving before they end with their outcome.
     downloading: Mutex<Vec<i64>>,
+    /// Runs that stay in `Starting` without emitting initial progress on start.
+    skip_initial_progress: Mutex<Vec<i64>>,
 }
 
 impl FakeRunner {
@@ -55,7 +57,18 @@ impl JobRunner for FakeRunner {
         lock(&self.started).push(job.id);
         lock(&self.jobs).push(job.clone());
         fs::create_dir_all(&job.temp_folder).unwrap();
-        on_progress(DownloadProgress::at(DownloadStage::DownloadingVideo));
+        let emit_initial = {
+            let mut skipped = lock(&self.skip_initial_progress);
+            if let Some(pos) = skipped.iter().position(|id| *id == job.id) {
+                skipped.remove(pos);
+                false
+            } else {
+                true
+            }
+        };
+        if emit_initial {
+            on_progress(DownloadProgress::at(DownloadStage::DownloadingVideo));
+        }
         loop {
             if cancel.is_cancelled() {
                 return JobOutcome::Cancelled;
@@ -4518,4 +4531,239 @@ fn ask_every_time_requires_quality_choice_and_add_video_with_quality_applies_for
     let args = item.preset.as_ref().unwrap().to_args().unwrap();
     assert_eq!(&args[..2], ["-f", "137+140"]);
     assert!(args.contains(&"--embed-subs".to_owned()));
+}
+
+#[test]
+fn paused_download_keeps_sanitized_progress_across_restart_and_clears_zero_progress() {
+    let test = Test::new();
+    let active_id = test.add("has-progress");
+    wait_until("first runs", || {
+        test.state(active_id) == Some(QueueState::Running)
+            && test.listener.progress.load(Ordering::SeqCst) >= 1
+    });
+
+    test.queue.report_progress(
+        active_id,
+        DownloadProgress {
+            stage: DownloadStage::DownloadingVideo,
+            fraction: Some(0.45),
+            downloaded_bytes: Some(45_000_000),
+            total_bytes: Some(100_000_000),
+            speed: Some(2_500_000.0),
+            eta: Some(22),
+            files_done: None,
+            files_total: None,
+        },
+    );
+    let queued_id = test.add("never-started");
+    test.queue.stop(active_id).unwrap();
+    test.queue.stop(queued_id).unwrap();
+    wait_until("paused with snapshot", || {
+        test.state(active_id) == Some(QueueState::Stopped)
+            && test.state(queued_id) == Some(QueueState::Stopped)
+    });
+
+    let active = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|item| item.id == active_id)
+        .unwrap();
+    let snapshot = active.progress.expect("paused progress stays visible");
+    assert_eq!(snapshot.stage, DownloadStage::DownloadingVideo);
+    assert_eq!(snapshot.fraction, Some(0.45));
+    assert_eq!(snapshot.downloaded_bytes, Some(45_000_000));
+    assert_eq!(snapshot.total_bytes, Some(100_000_000));
+    assert_eq!(snapshot.speed, None);
+    assert_eq!(snapshot.eta, None);
+
+    let never_started = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|item| item.id == queued_id)
+        .unwrap();
+    assert_eq!(
+        never_started.progress, None,
+        "waiting item paused before starting has no 0% progress"
+    );
+
+    let reopened = test.reopen();
+    let reloaded_active = reopened
+        .items()
+        .into_iter()
+        .find(|item| item.id == active_id)
+        .unwrap();
+    assert_eq!(reloaded_active.state, QueueState::Stopped);
+    assert_eq!(
+        reloaded_active.progress.as_ref().and_then(|p| p.fraction),
+        Some(0.45)
+    );
+    assert_eq!(
+        reloaded_active.progress.as_ref().and_then(|p| p.speed),
+        None
+    );
+
+    let reloaded_queued = reopened
+        .items()
+        .into_iter()
+        .find(|item| item.id == queued_id)
+        .unwrap();
+    assert_eq!(reloaded_queued.progress, None);
+}
+
+#[test]
+fn shut_down_persists_running_progress_and_folder_change_resets_it() {
+    let test = Test::new();
+    let id = test.add("shutdown-item");
+    wait_until("item runs", || test.state(id) == Some(QueueState::Running));
+
+    test.queue.report_progress(
+        id,
+        DownloadProgress {
+            stage: DownloadStage::Downloading,
+            fraction: Some(0.6),
+            downloaded_bytes: Some(3_000),
+            total_bytes: None,
+            speed: Some(500.0),
+            eta: Some(4),
+            files_done: Some(3),
+            files_total: Some(5),
+        },
+    );
+    test.queue.shut_down();
+    let stopped = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|item| item.id == id)
+        .unwrap();
+    assert_eq!(stopped.state, QueueState::Stopped);
+    assert_eq!(
+        stopped.progress.as_ref().and_then(|p| p.files_done),
+        Some(3)
+    );
+
+    let reopened = test.reopen();
+    let reloaded = reopened
+        .items()
+        .into_iter()
+        .find(|item| item.id == id)
+        .unwrap();
+    assert_eq!(reloaded.state, QueueState::Stopped);
+    assert_eq!(
+        reloaded.progress,
+        Some(DownloadProgress {
+            stage: DownloadStage::Downloading,
+            fraction: Some(0.6),
+            downloaded_bytes: Some(3_000),
+            total_bytes: None,
+            speed: None,
+            eta: None,
+            files_done: Some(3),
+            files_total: Some(5),
+        })
+    );
+
+    let new_folder = test.folder.path().join("moved-here");
+    let moved = reopened
+        .set_folder(id, Some(new_folder.display().to_string()))
+        .unwrap();
+    assert_eq!(moved.progress, None, "folder move clears partial progress");
+    let reopened_after_move = test.reopen();
+    let reloaded_after_move = reopened_after_move
+        .items()
+        .into_iter()
+        .find(|item| item.id == id)
+        .unwrap();
+    assert_eq!(reloaded_after_move.progress, None);
+}
+
+#[test]
+fn resuming_keeps_saved_progress_until_runner_emits_new_progress_and_done_clears_it() {
+    let test = Test::new();
+    let id = test.add("resume-keep");
+    wait_until("starts", || {
+        test.state(id) == Some(QueueState::Running)
+            && test.listener.progress.load(Ordering::SeqCst) >= 1
+    });
+
+    test.queue.report_progress(
+        id,
+        DownloadProgress {
+            stage: DownloadStage::DownloadingVideo,
+            fraction: Some(0.75),
+            downloaded_bytes: Some(75_000),
+            total_bytes: Some(100_000),
+            speed: Some(900.0),
+            eta: Some(10),
+            files_done: None,
+            files_total: None,
+        },
+    );
+    test.queue.stop(id).unwrap();
+    wait_until("stopped", || test.state(id) == Some(QueueState::Stopped));
+
+    lock(&test.runner.skip_initial_progress).push(id);
+    test.queue.resume(id).unwrap();
+    wait_until("running again", || test.runner.started().len() == 2);
+
+    let resumed = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|item| item.id == id)
+        .unwrap();
+    let resumed_progress = resumed
+        .progress
+        .expect("kept snapshot on resume before first tick");
+    assert_eq!(resumed_progress.stage, DownloadStage::Starting);
+    assert_eq!(resumed_progress.fraction, Some(0.75));
+    assert_eq!(resumed_progress.downloaded_bytes, Some(75_000));
+    assert_eq!(resumed_progress.total_bytes, Some(100_000));
+
+    let done_file = test.folder.path().join("done.mkv");
+    fs::write(&done_file, b"ok").unwrap();
+    test.runner.complete(
+        id,
+        JobOutcome::Finished {
+            files: vec![done_file],
+            format: Some("137+140".to_owned()),
+            shared: Vec::new(),
+        },
+    );
+    wait_until("finished", || test.state(id) == Some(QueueState::Done));
+    let done = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|item| item.id == id)
+        .unwrap();
+    assert_eq!(done.progress, None);
+}
+
+#[test]
+fn countdown_progress_is_not_kept_as_paused_progress() {
+    let test = Test::new();
+    let id = test.add("countdown-only");
+    wait_until("starts", || test.state(id) == Some(QueueState::Running));
+
+    test.queue.report_progress(
+        id,
+        DownloadProgress {
+            fraction: Some(0.5),
+            eta: Some(15),
+            ..DownloadProgress::at(DownloadStage::Countdown)
+        },
+    );
+    test.queue.stop(id).unwrap();
+    wait_until("stopped", || test.state(id) == Some(QueueState::Stopped));
+
+    let stopped = test
+        .queue
+        .items()
+        .into_iter()
+        .find(|item| item.id == id)
+        .unwrap();
+    assert_eq!(stopped.progress, None);
 }

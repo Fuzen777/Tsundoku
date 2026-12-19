@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rusqlite::params;
 
-use super::{DownloadError, QueueItem, QueueState, Recovery};
+use super::{DownloadError, DownloadProgress, QueueItem, QueueState, Recovery};
 use crate::database::Database;
 use crate::passwords::Password;
 
@@ -24,7 +24,7 @@ impl QueueStore {
             .prepare(
                 "SELECT id, video, preset, folder, state, overwrite, added_at, result, error, folder_chosen, file_name,
                     rule, password, source, folder_from, direct, previous_download, custom_name, original_title, package_id,
-                    cookie_browser, cookie_profile, cookie_container
+                    cookie_browser, cookie_profile, cookie_container, progress
                 FROM queue_items ORDER BY position, id",
             )
             .map_err(storage_error)?;
@@ -54,6 +54,7 @@ impl QueueStore {
                     row.get::<_, Option<String>>(20)?,
                     row.get::<_, Option<String>>(21)?,
                     row.get::<_, Option<String>>(22)?,
+                    row.get::<_, Option<String>>(23)?,
                 ))
             })
             .map_err(storage_error)?;
@@ -84,6 +85,7 @@ impl QueueStore {
                 cookie_browser,
                 cookie_profile,
                 cookie_container,
+                progress,
             ) = row.map_err(storage_error)?;
             // An item that can't be read (from a newer version, say) is skipped rather than blocking the queue.
             let (Ok(video), Ok(preset), Some(state)) = (
@@ -92,6 +94,12 @@ impl QueueStore {
                 state_from_name(&state),
             ) else {
                 continue;
+            };
+            let parsed_progress = match state {
+                QueueState::Stopped | QueueState::Waiting | QueueState::Running => progress
+                    .and_then(|json| serde_json::from_str::<DownloadProgress>(&json).ok())
+                    .and_then(|snapshot| snapshot.paused_snapshot()),
+                QueueState::Done | QueueState::Failed => None,
             };
             items.push(QueueItem {
                 id,
@@ -112,7 +120,7 @@ impl QueueStore {
                 added_at,
                 result: result.and_then(|json| serde_json::from_str(&json).ok()),
                 error: error.and_then(|json| serde_json::from_str(&json).ok()),
-                progress: None,
+                progress: parsed_progress,
                 hold: None,
                 recovery: Recovery::default(),
                 caught_links: Vec::new(),
@@ -153,8 +161,8 @@ impl QueueStore {
                 "INSERT INTO queue_items
                     (id, video, preset, folder, state, overwrite, added_at, result, error, position, folder_chosen,
                     file_name, rule, password, source, folder_from, direct, previous_download, custom_name, original_title,
-                    package_id, cookie_browser, cookie_profile, cookie_container)
-                VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24) RETURNING id",
+                    package_id, cookie_browser, cookie_profile, cookie_container, progress)
+                VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25) RETURNING id",
                 params![
                     to_json(&item.video),
                     to_json(&item.preset),
@@ -180,19 +188,20 @@ impl QueueStore {
                     cookie_browser,
                     cookie_profile,
                     cookie_container,
+                    persisted_progress(item),
                 ],
                 |row| row.get(0),
             )
             .map_err(storage_error)
     }
 
-    /// Saves an item's state, result and error.
+    /// Saves an item's state, result, error, and any paused progress snapshot.
     pub fn update(&self, item: &QueueItem) -> Result<(), DownloadError> {
         let connection = self.database.lock();
         connection
             .execute(
                 "UPDATE queue_items SET state = ?2, result = ?3, error = ?4, video = ?5, previous_download = ?6,
-                    custom_name = ?7, original_title = ?8 WHERE id = ?1",
+                    custom_name = ?7, original_title = ?8, progress = ?9 WHERE id = ?1",
                 params![
                     item.id,
                     state_name(item.state),
@@ -203,6 +212,7 @@ impl QueueStore {
                     item.previous_download.as_ref().map(to_json),
                     item.custom_name,
                     item.original_title,
+                    persisted_progress(item),
                 ],
             )
             .map_err(storage_error)?;
@@ -221,18 +231,19 @@ impl QueueStore {
         Ok(())
     }
 
-    /// Saves an item's folder, whether it was picked for it, what gave it otherwise, and its package ID.
+    /// Saves an item's folder, whether it was picked for it, what gave it otherwise, its package ID, and progress.
     pub fn set_folder(&self, item: &QueueItem) -> Result<(), DownloadError> {
         self.database
             .lock()
             .execute(
-                "UPDATE queue_items SET folder = ?2, folder_chosen = ?3, folder_from = ?4, package_id = ?5 WHERE id = ?1",
+                "UPDATE queue_items SET folder = ?2, folder_chosen = ?3, folder_from = ?4, package_id = ?5, progress = ?6 WHERE id = ?1",
                 params![
                     item.id,
                     item.folder,
                     item.folder_chosen,
                     item.folder_from.as_ref().map(to_json),
                     item.package_id,
+                    persisted_progress(item),
                 ],
             )
             .map_err(storage_error)?;
@@ -310,6 +321,17 @@ fn state_from_name(name: &str) -> Option<QueueState> {
         "failed" => QueueState::Failed,
         _ => return None,
     })
+}
+
+fn persisted_progress(item: &QueueItem) -> Option<String> {
+    match item.state {
+        QueueState::Stopped | QueueState::Waiting | QueueState::Running => item
+            .progress
+            .as_ref()
+            .and_then(DownloadProgress::paused_snapshot)
+            .map(|snapshot| to_json(&snapshot)),
+        QueueState::Done | QueueState::Failed => None,
+    }
 }
 
 fn to_json(value: &impl serde::Serialize) -> String {

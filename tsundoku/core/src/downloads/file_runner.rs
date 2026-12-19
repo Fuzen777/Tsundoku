@@ -154,6 +154,9 @@ fn download(
 
     let rate = job.rate_limit.as_deref().and_then(bytes_per_second);
     let mut meter = Meter::new(picked_bytes, rate);
+    if taken.indexes.len() > 1 {
+        meter.set_files_total(taken.indexes.len() as u32);
+    }
     let mut saved = Vec::new();
     // Files behind a check only a person can pass, left for later.
     let mut behind: Option<BrowserCheck> = None;
@@ -213,6 +216,7 @@ fn download(
                 ),
             );
             meter.skip(file.size);
+            meter.record_file_done();
             if last {
                 on_progress(DownloadProgress::at(DownloadStage::Finishing));
             }
@@ -231,6 +235,7 @@ fn download(
             );
             meter.grow(length);
             meter.skip(length);
+            meter.record_file_done();
             saved.push((there, share_path()));
             continue;
         }
@@ -240,6 +245,7 @@ fn download(
                 &format!("{}: already in the folder", file.path.display()),
             );
             meter.skip(file.size);
+            meter.record_file_done();
             saved.push((there, share_path()));
             continue;
         }
@@ -415,6 +421,10 @@ fn download(
             .into());
         }
         saved.push((place(&part, &destination)?, share_path()));
+        meter.record_file_done();
+        if !last && taken.indexes.len() > 1 {
+            on_progress(meter.progress());
+        }
     }
     if let Some(check) = behind {
         return Err(Stop::Check(check));
@@ -913,6 +923,8 @@ pub(super) struct Meter {
     last_report: Instant,
     bytes_since_report: u64,
     speed: Option<f64>,
+    files_done: u32,
+    files_total: Option<u32>,
 }
 
 impl Meter {
@@ -926,7 +938,17 @@ impl Meter {
             last_report: Instant::now(),
             bytes_since_report: 0,
             speed: None,
+            files_done: 0,
+            files_total: None,
         }
+    }
+
+    pub(super) fn set_files_total(&mut self, count: u32) {
+        self.files_total = (count > 1).then_some(count);
+    }
+
+    pub(super) fn record_file_done(&mut self) {
+        self.files_done = self.files_done.saturating_add(1);
     }
 
     /// Adds a file whose size became known once its download answered (a file read through the check window).
@@ -994,6 +1016,8 @@ impl Meter {
                 .speed
                 .filter(|speed| *speed > 0.0)
                 .map(|speed| (left as f64 / speed).round() as u64),
+            files_done: self.files_total.and(Some(self.files_done)),
+            files_total: self.files_total,
             ..DownloadProgress::at(DownloadStage::Downloading)
         }
     }

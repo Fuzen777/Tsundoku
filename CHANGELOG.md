@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.204 · 2026-12-19
+
+### Added
+
+- **Show and Persist Progress State for Paused Downloads (TSUN-120)**: added a nullable `progress` JSON column on `queue_items` (SQLite migration 55) plus `filesDone`/`filesTotal` counts for multi-file posts and shared folders, retaining sanitized snapshots (with live speed and ETA stripped) whenever an in-progress download is paused by hand, via Pause Everything, or on app shutdown and clearing them when finished, failed, or moved to another folder; rendered paused downloads that transferred data with a static muted progress bar (`tone="muted"`, `bg-fg-muted/50`), static transferred bytes/percentage/file counts, and tile corner percentages across **Downloads** rows and **Masonry/Gallery** tiles while keeping never-started `0%`/countdown items as plain `Paused` with no empty progress bar and preserving saved progress across resumes until new ticks arrive.
+
 ## 0.2.203 · 2026-12-19
 
 ### Improved

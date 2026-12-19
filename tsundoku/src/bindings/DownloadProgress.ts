@@ -13,4 +13,12 @@ speed: number | null,
 /**
  * Seconds left.
  */
-eta: number | null, };
+eta: number | null, 
+/**
+ * Completed files in a multi-file post or shared folder, when known.
+ */
+filesDone?: number, 
+/**
+ * Total files expected in a multi-file post or shared folder, when known.
+ */
+filesTotal?: number, };

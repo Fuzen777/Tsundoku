@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { DownloadProgress } from "./bindings/DownloadProgress"
 import type { QueueItem } from "./bindings/QueueItem"
 import type { QueueState } from "./bindings/QueueState"
-import { shownStage, sizeDetails } from "./queueItems"
+import { hasMeaningfulProgress, resolveDownloadProgress, shownStage, sizeDetails } from "./queueItems"
 import { strings } from "./strings"
 
 const stages = strings.queue.stages
@@ -50,5 +50,97 @@ describe("sizeDetails", () => {
 
     const starting: DownloadProgress = { ...active, downloadedBytes: null, speed: null }
     expect(sizeDetails(running, starting)).toEqual([null, null])
+  })
+
+  it("shows static bytes and percent without speed or ETA for paused downloads", () => {
+    const paused = item("stopped")
+    const saved: DownloadProgress = {
+      stage: "downloadingVideo",
+      fraction: 0.48,
+      downloadedBytes: 50_331_648,
+      totalBytes: 104_857_600,
+      speed: null,
+      eta: null,
+    }
+    expect(sizeDetails(paused, saved)).toEqual([null, "48.0 MB of 100.0 MB", "48%"])
+
+    const pausedPost: DownloadProgress = {
+      stage: "downloading",
+      fraction: 0.6,
+      downloadedBytes: 2_500_000,
+      totalBytes: null,
+      speed: null,
+      eta: null,
+      filesDone: 3,
+      filesTotal: 5,
+    }
+    expect(sizeDetails(paused, pausedPost)).toEqual(["3 of 5 files", "2.4 MB", "60%"])
+
+    const countdownOnly: DownloadProgress = {
+      stage: "countdown",
+      fraction: 0.5,
+      downloadedBytes: null,
+      totalBytes: null,
+      speed: null,
+      eta: 15,
+    }
+    expect(sizeDetails(paused, countdownOnly)).toEqual([])
+  })
+})
+
+describe("hasMeaningfulProgress & resolveDownloadProgress", () => {
+  it("treats zero/empty/countdown snapshots as null for paused items", () => {
+    expect(hasMeaningfulProgress(null)).toBe(false)
+    expect(
+      hasMeaningfulProgress({
+        stage: "starting",
+        fraction: 0,
+        downloadedBytes: 0,
+        totalBytes: null,
+        speed: null,
+        eta: null,
+      }),
+    ).toBe(false)
+    expect(
+      hasMeaningfulProgress({
+        stage: "countdown",
+        fraction: 0.5,
+        downloadedBytes: null,
+        totalBytes: null,
+        speed: null,
+        eta: 12,
+      }),
+    ).toBe(false)
+  })
+
+  it("resolves saved progress for paused/resumed items and drops done/failed items", () => {
+    const saved: DownloadProgress = {
+      stage: "downloadingVideo",
+      fraction: 0.45,
+      downloadedBytes: 45_000,
+      totalBytes: 100_000,
+      speed: null,
+      eta: null,
+    }
+    const pausedWithSaved = { ...item("stopped"), hold: null, progress: saved } as QueueItem
+    const pausedZero = {
+      ...item("stopped"),
+      hold: null,
+      progress: {
+        stage: "starting",
+        fraction: 0,
+        downloadedBytes: 0,
+        totalBytes: null,
+        speed: null,
+        eta: null,
+      },
+    } as QueueItem
+    const resumedNoLiveYet = { ...item("running"), hold: null, progress: saved } as QueueItem
+    const finished = { ...item("done"), hold: null, progress: saved } as QueueItem
+
+    expect(resolveDownloadProgress(pausedWithSaved, undefined)).toEqual(saved)
+    expect(resolveDownloadProgress(pausedZero, undefined)).toBeNull()
+    expect(resolveDownloadProgress(resumedNoLiveYet, undefined)).toEqual(saved)
+    expect(resolveDownloadProgress(finished, undefined)).toBeNull()
   })
 })

@@ -341,6 +341,8 @@ impl PostMeter {
             total_bytes: None,
             speed: self.speed,
             eta: None,
+            files_done: (self.done_files > 0).then_some(self.done_files as u32),
+            files_total: (self.expected_files > 0).then_some(self.expected_files),
             ..DownloadProgress::at(DownloadStage::Downloading)
         }
     }

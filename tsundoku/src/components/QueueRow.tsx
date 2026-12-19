@@ -48,6 +48,7 @@ import { justFinished, useDownloadProgress } from "../queueEvents"
 import {
   changeFolder,
   copyDownloadDetails,
+  hasMeaningfulProgress,
   moveToFolder,
   onAControl,
   queuePackageMenuItems,
@@ -281,8 +282,15 @@ export function QueueRow({
             ...sizeDetails(item, progress),
           ])}
         </p>
-        {(item.state === "running" || savingInWindow) && (
+        {(item.state === "running" || savingInWindow) ? (
           <ProgressBar value={progress?.fraction ?? undefined} label={stage} />
+        ) : (
+          (item.state === "stopped" || item.state === "waiting") &&
+          hasMeaningfulProgress(progress) &&
+          progress.fraction !== null &&
+          progress.fraction > 0 && (
+            <ProgressBar value={progress.fraction} label={stage} tone="muted" />
+          )
         )}
         {hold && (
           <StatusMessage tone="neutral" message={describeHold(hold)} detail={holdTimeLeft ?? undefined}>

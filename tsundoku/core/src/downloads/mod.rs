@@ -243,6 +243,14 @@ pub struct DownloadProgress {
     /// Seconds left.
     #[ts(type = "number | null")]
     pub eta: Option<u64>,
+    /// Completed files in a multi-file post or shared folder, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub files_done: Option<u32>,
+    /// Total files expected in a multi-file post or shared folder, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub files_total: Option<u32>,
 }
 
 impl DownloadProgress {
@@ -254,7 +262,28 @@ impl DownloadProgress {
             total_bytes: None,
             speed: None,
             eta: None,
+            files_done: None,
+            files_total: None,
         }
+    }
+
+    /// Whether this snapshot represents actual transferred data rather than an unstarted or countdown state.
+    pub fn has_meaningful_progress(&self) -> bool {
+        if self.stage == DownloadStage::Countdown {
+            return false;
+        }
+        self.fraction.is_some_and(|fraction| fraction > 0.0)
+            || self.downloaded_bytes.is_some_and(|bytes| bytes > 0)
+            || self.files_done.is_some_and(|files| files > 0)
+    }
+
+    /// Frozen snapshot kept when a download is paused, stripping live speed and ETA.
+    pub fn paused_snapshot(&self) -> Option<Self> {
+        self.has_meaningful_progress().then(|| Self {
+            speed: None,
+            eta: None,
+            ..self.clone()
+        })
     }
 }
 
@@ -631,6 +660,10 @@ impl DownloadQueue {
         for item in &mut items {
             if item.state == QueueState::Running {
                 item.state = QueueState::Stopped;
+                item.progress = item
+                    .progress
+                    .as_ref()
+                    .and_then(DownloadProgress::paused_snapshot);
                 store.update(item)?;
             }
             if matches!(item.state, QueueState::Stopped | QueueState::Failed) {
@@ -1538,6 +1571,28 @@ impl DownloadQueue {
         Ok(true)
     }
 
+    /// Stops active downloads cleanly on app shutdown, persisting any frozen progress snapshots before exit.
+    pub fn shut_down(&self) {
+        let mut state = lock(&self.state);
+        let contents = &mut *state;
+        for item in &mut contents.items {
+            if item.state == QueueState::Running {
+                item.state = QueueState::Stopped;
+                item.progress = item
+                    .progress
+                    .as_ref()
+                    .and_then(DownloadProgress::paused_snapshot);
+                let _ = self.store.update(item);
+            }
+        }
+        for running in contents.running.values_mut() {
+            if running.end_request.is_none() {
+                running.end_request = Some(EndRequest::Stop);
+            }
+            running.cancel.cancel();
+        }
+    }
+
     /// Stops a running download, keeping its partial files, or holds a waiting one.
     pub fn stop(&self, id: i64) -> Result<(), DownloadError> {
         let mut state = lock(&self.state);
@@ -1779,6 +1834,7 @@ impl DownloadQueue {
                 remove_folder(&temp_folder(item));
                 // It starts over there, archives and all.
                 item.unpack_files = None;
+                item.progress = None;
             }
             item.folder = folder;
             item.folder_chosen = folder_chosen;
@@ -1839,6 +1895,7 @@ impl DownloadQueue {
                         if !item.folder.eq_ignore_ascii_case(&pkg.folder) {
                             remove_folder(&temp_folder(item));
                             item.unpack_files = None;
+                            item.progress = None;
                         }
                         item.folder.clone_from(&pkg.folder);
                         item.folder_chosen = false;
@@ -1859,6 +1916,7 @@ impl DownloadQueue {
                         if !item.folder.eq_ignore_ascii_case(&folder) {
                             remove_folder(&temp_folder(item));
                             item.unpack_files = None;
+                            item.progress = None;
                         }
                         item.folder = folder;
                         item.folder_chosen = false;
@@ -1915,6 +1973,7 @@ impl DownloadQueue {
                         if folder_changed && !item.folder.eq_ignore_ascii_case(&pkg.folder) {
                             remove_folder(&temp_folder(item));
                             item.unpack_files = None;
+                            item.progress = None;
                         }
                         item.folder.clone_from(&pkg.folder);
                         item.folder_chosen = false;
@@ -2039,6 +2098,7 @@ impl DownloadQueue {
                         if !item.folder.eq_ignore_ascii_case(&folder) {
                             remove_folder(&temp_folder(item));
                             item.unpack_files = None;
+                            item.progress = None;
                         }
                         item.folder = folder;
                         item.folder_chosen = false;
@@ -2641,7 +2701,15 @@ impl DownloadQueue {
                     continue;
                 }
                 item.state = QueueState::Running;
-                item.progress = Some(DownloadProgress::at(DownloadStage::Starting));
+                item.progress = Some(match item.progress.take() {
+                    Some(saved) if saved.has_meaningful_progress() => DownloadProgress {
+                        stage: DownloadStage::Starting,
+                        speed: None,
+                        eta: None,
+                        ..saved
+                    },
+                    _ => DownloadProgress::at(DownloadStage::Starting),
+                });
                 debug_log::write(
                     Area::Downloads,
                     format_args!("#{} {} starts", item.id, log_target(item)),
@@ -2992,18 +3060,39 @@ impl DownloadQueue {
     }
 
     fn report_progress(&self, id: i64, progress: DownloadProgress) {
+        let mut emitted = progress;
         {
             let mut state = lock(&self.state);
             if let Some(item) = state.items.iter_mut().find(|item| item.id == id) {
-                item.progress = Some(progress.clone());
+                if !emitted.has_meaningful_progress()
+                    && matches!(
+                        emitted.stage,
+                        DownloadStage::Starting
+                            | DownloadStage::DownloadingVideo
+                            | DownloadStage::DownloadingAudio
+                            | DownloadStage::Downloading
+                    )
+                    && let Some(prev) = item
+                        .progress
+                        .as_ref()
+                        .filter(|saved| saved.has_meaningful_progress())
+                {
+                    emitted = DownloadProgress {
+                        stage: emitted.stage,
+                        speed: None,
+                        eta: None,
+                        ..prev.clone()
+                    };
+                }
+                item.progress = Some(emitted.clone());
             }
-            if progress.speed.is_some_and(|speed| speed > 0.0)
+            if emitted.speed.is_some_and(|speed| speed > 0.0)
                 && let Some(running) = state.running.get_mut(&id)
             {
                 running.downloaded = true;
             }
         }
-        self.listener.progress(id, &progress);
+        self.listener.progress(id, &emitted);
     }
 
     /// Settles a run: done (and recorded in the history), failed, stopped, or removed if it was cancelled.
@@ -3048,7 +3137,7 @@ impl DownloadQueue {
             let _ = self.store.delete(job.id);
             drop(state);
         } else if let Ok(item) = find(&mut state.items, job.id) {
-            item.progress = None;
+            let previous_progress = item.progress.take();
             // A lost connection or a used-up download limit is tried again by itself, unless the user ended the run.
             let retry = match (&end_request, &outcome) {
                 (None, JobOutcome::Failed(error)) => {
@@ -3171,6 +3260,11 @@ impl DownloadQueue {
                         }
                     }
                 }
+            }
+            if item.state == QueueState::Stopped || end_request == Some(EndRequest::Hold) {
+                item.progress = previous_progress
+                    .as_ref()
+                    .and_then(DownloadProgress::paused_snapshot);
             }
             if item.state == QueueState::Failed
                 && !crate::system::long_paths_enabled()
