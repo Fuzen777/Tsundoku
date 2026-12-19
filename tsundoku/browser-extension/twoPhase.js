@@ -183,6 +183,11 @@ export async function runTwoPhaseHeaderTake({
   return { phase: 2, cancelAtHeaders: false, phase2 }
 }
 
+/** Returns true when another browser extension initiated the download (`downloadItem.byExtensionId`). */
+export function isExtensionInitiatedDownload(item) {
+  return typeof item?.byExtensionId === 'string' && item.byExtensionId.trim().length > 0
+}
+
 /**
  * Classifies an in-browser download item before cancelling it in Phase 2 / `via: 'downloads'`.
  * @param {any} latest
@@ -190,6 +195,9 @@ export async function runTwoPhaseHeaderTake({
  */
 export async function classifyBrowserDownload(latest, { isPickedFolder = null } = {}) {
   if (!latest) return { action: 'leave', outcome: { cancelled: false } }
+  if (isExtensionInitiatedDownload(latest)) {
+    return { action: 'leave', outcome: { cancelled: false, byExtension: true } }
+  }
   if (latest.state === 'in_progress') {
     if (isPickedFolder && latest.filename && (await isPickedFolder(latest.filename))) {
       return { action: 'leave', outcome: { cancelled: false, pickedFolder: true } }

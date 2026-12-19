@@ -50,6 +50,7 @@ import {
   REDIRECT_HOLD_MS,
   classifyBrowserDownload,
   createHeaderDownloadTracker,
+  isExtensionInitiatedDownload,
   isSuccessNotification,
   runTwoPhaseHeaderTake,
   shouldSuppressAdoptedToast,
@@ -1596,6 +1597,7 @@ async function cancelBrowserDownload(id, { checkPickedFolder = false } = {}) {
 }
 
 async function created(item) {
+  if (isExtensionInitiatedDownload(item)) return
   if (item.incognito || !/^https?:/i.test(item.url)) return
   if (isRecentBypassed([item.url])) return
   const headerOfferId =
@@ -1657,6 +1659,7 @@ async function created(item) {
 async function changed(delta) {
   if (!delta.state) return
   const [item] = await browser.downloads.search({ id: delta.id })
+  if (isExtensionInitiatedDownload(item)) return
   const offerId =
     offerByDownloadId.get(delta.id) ?? (item ? takeRecentHeaderOffer(item.url) : null)
   if (!offerId) return

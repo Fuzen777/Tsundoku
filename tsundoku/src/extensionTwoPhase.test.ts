@@ -8,6 +8,7 @@ import {
   REDIRECT_HOLD_MS,
   classifyBrowserDownload,
   createHeaderDownloadTracker,
+  isExtensionInitiatedDownload,
   isSuccessNotification,
   runTwoPhaseHeaderTake,
   shouldSuppressAdoptedToast,
@@ -260,5 +261,29 @@ describe("toast suppression and popup records", () => {
     })
     expect(appended).toHaveLength(2)
     expect(recordSentence(appended[1])).toBe("dup.zip: downloaded before (sent to Pending)")
+  })
+
+  it("8. ignores downloads initiated by other browser extensions (byExtensionId)", async () => {
+    expect(isExtensionInitiatedDownload({ byExtensionId: "pixiv-toolkit@example" })).toBe(true)
+    expect(isExtensionInitiatedDownload({ byExtensionId: "  ext-id  " })).toBe(true)
+    expect(isExtensionInitiatedDownload({ byExtensionId: "" })).toBe(false)
+    expect(isExtensionInitiatedDownload({ byExtensionId: "   " })).toBe(false)
+    expect(isExtensionInitiatedDownload({ byExtensionId: null })).toBe(false)
+    expect(isExtensionInitiatedDownload({ byExtensionId: undefined })).toBe(false)
+    expect(isExtensionInitiatedDownload({})).toBe(false)
+    expect(isExtensionInitiatedDownload(null)).toBe(false)
+
+    let pickedFolderCalled = false
+    const result = await classifyBrowserDownload(
+      { id: 42, state: "in_progress", filename: "C:\\Downloads\\manga.png", byExtensionId: "manga@example" },
+      {
+        isPickedFolder: () => {
+          pickedFolderCalled = true
+          return false
+        },
+      },
+    )
+    expect(pickedFolderCalled).toBe(false)
+    expect(result).toEqual({ action: "leave", outcome: { cancelled: false, byExtension: true } })
   })
 })

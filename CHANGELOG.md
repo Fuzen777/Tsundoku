@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.214 · 2026-12-19
+
+### Fixed
+
+- **Ignore Extension-Initiated Downloads in Browser Extension (TSUN-128)**: updated Tsundoku's browser extension (`0.5.9`) to ignore and cleanly pass through downloads whose `downloadItem.byExtensionId` is set (such as Pixiv or manga downloaders) in `downloads.onCreated`, `downloads.onChanged`, and `classifyBrowserDownload`, without cancelling them, stripping suggested filenames, or showing failure toasts.
+
 ## 0.2.213 · 2026-12-19
 
 ### Added
