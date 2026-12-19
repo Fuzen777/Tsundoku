@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react"
 import { flushSync } from "react-dom"
-import { ClipboardPaste, TextCursorInput, X } from "lucide-react"
+import { ClipboardPaste, ListPlus, TextCursorInput, X } from "lucide-react"
 import { strings } from "../strings"
 import { Button } from "./Button"
 import { TextInput } from "./Field"
@@ -23,6 +23,8 @@ interface AddBarProps {
   /** The field's text: what was typed, or the link shown last, there to be edited. */
   link: string
   onLinkChange: (link: string) => void
+  /** Opens the Batch URL Pattern modal. */
+  onBatchPattern: () => void
   /** Enter or Add, with text in the field. */
   onSubmit: () => void
   /** In the collapsed sidebar: Paste Link as its icon alone, Type a Link under it. */
@@ -42,6 +44,7 @@ export function AddBar({
   onTypeLink,
   link,
   onLinkChange,
+  onBatchPattern,
   onSubmit,
   collapsed = false,
   ref,
@@ -82,7 +85,7 @@ export function AddBar({
   }, [typing])
 
   return (
-    <div ref={bar} className={classes("relative flex items-center gap-2", collapsed && "flex-col")}>
+    <div ref={bar} className={classes("relative flex items-center gap-1.5", collapsed && "flex-col")}>
       {/* Ctrl+V outside a text field does the same (shortcuts.ts). */}
       {collapsed ? (
         <IconButton
@@ -95,7 +98,7 @@ export function AddBar({
       ) : (
         <Button
           variant="primary"
-          className="min-w-0 flex-1"
+          className="min-w-0 flex-1 whitespace-nowrap px-3"
           data-tooltip={strings.addBar.pasteHint}
           data-tooltip-keys={strings.shortcuts.pasteAnywhere}
           onClick={paste}
@@ -112,6 +115,14 @@ export function AddBar({
         aria-expanded={typing}
         aria-haspopup="dialog"
         onClick={typing ? stopTyping : typeLink}
+      />
+      <IconButton
+        label={strings.addBar.batchPattern.button}
+        icon={ListPlus}
+        onClick={() => {
+          setTyping(false)
+          onBatchPattern()
+        }}
       />
       {note && !typing && (
         <p

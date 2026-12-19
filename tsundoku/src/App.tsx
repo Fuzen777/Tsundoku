@@ -28,6 +28,7 @@ import type { ListingKind } from "./bindings/ListingKind"
 import type { PreviewSource } from "./bindings/PreviewSource"
 import { ChaptersContext, type ChapterTarget, type ShownChapters } from "./chapters"
 import { AddBar, type AddBarHandle } from "./components/AddBar"
+import { BatchPatternDialog } from "./components/BatchPatternDialog"
 import { AppTitle } from "./components/AppTitle"
 import { BandwidthMeter } from "./components/BandwidthMeter"
 import { Button } from "./components/Button"
@@ -130,6 +131,7 @@ export function App() {
   }, [])
   // The text of the add bar's field, shown once Type a Link opens it: the link shown last, or what was typed.
   const [link, setLink] = useState("")
+  const [batchPatternOpen, setBatchPatternOpen] = useState(false)
   const [addError, setAddError] = useState<ErrorDescription | null>(null)
   // Why Paste Link added nothing, beside it for a few seconds: a new object each time, so saying it again starts the
   // wait again.
@@ -579,12 +581,12 @@ export function App() {
           <div
             className={classes(
               "min-h-0 transition-[width] duration-200 ease-decelerate motion-reduce:transition-none",
-              sidebar.collapsed ? "w-14" : "w-52",
+              sidebar.collapsed ? "w-14" : "w-56",
               sidebar.moving && "overflow-x-clip",
             )}
             onTransitionEnd={sidebar.onTransitionEnd}
           >
-            <div className={classes("flex h-full min-h-0 flex-col", folded ? "w-14" : "w-52")}>
+            <div className={classes("flex h-full min-h-0 flex-col", folded ? "w-14" : "w-56")}>
               <div
                 data-tauri-drag-region="deep"
                 className={classes("flex h-14 shrink-0 items-center", folded ? "justify-center" : "pr-2")}
@@ -610,6 +612,10 @@ export function App() {
                   onTypeLink={() => setPasteNote(null)}
                   link={link}
                   onLinkChange={setLink}
+                  onBatchPattern={() => {
+                    setPasteNote(null)
+                    setBatchPatternOpen(true)
+                  }}
                   onSubmit={() => void addText(link)}
                 />
               </div>
@@ -751,6 +757,16 @@ export function App() {
         />
       )}
       {galleryRequest && <MultiImageGallery request={galleryRequest} onClose={() => setGalleryRequest(null)} />}
+      {batchPatternOpen && (
+        <BatchPatternDialog
+          onClose={() => setBatchPatternOpen(false)}
+          onAdded={() => {
+            setBatchPatternOpen(false)
+            closePreview()
+            setShownView("pending")
+          }}
+        />
+      )}
     </AppActionsContext>
   )
 }

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.215 · 2026-12-19
+
+### Added
+
+- **Batch URL Pattern Expansion Dialog (TSUN-132)**: added a **Batch Pattern…** button to `AddBar` opening a modal that expands numeric ranges (`[1-100]`), zero-padded ranges (`[001-050]`), stepped ranges (`[1-10:2]`), single-letter ranges (`[a-z]`, `[A-Z]`, optional `:step`), and comma enumerations (`{mp4,mkv,avi}`) with Cartesian product support, inline **Pattern Syntax** help, a live debounced preview (first 10 URLs, `…`, last URL, and total count), confirmation above 300 links, a 5,000-link fast-fail safety cap, and optional **Package Name** assignment directly into **Pending**.
+
 ## 0.2.214 · 2026-12-19
 
 ### Fixed

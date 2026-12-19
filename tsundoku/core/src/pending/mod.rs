@@ -548,6 +548,19 @@ impl PendingLinks {
     /// Adds links to read, skipping those already here and anything that isn't a link.
     /// A single link submitted manually promotes any prior `Removed Before` memory back to normal.
     pub fn add(&self, links: &[String]) -> Result<AddedLinks, DownloadError> {
+        self.add_with_package(links, None)
+    }
+
+    /// Adds links to read, optionally assigning all newly inserted entries to `package_id`.
+    pub fn add_with_package(
+        &self,
+        links: &[String],
+        package_id: Option<i64>,
+    ) -> Result<AddedLinks, DownloadError> {
+        if let Some(pkg_id) = package_id {
+            self.packages.get(pkg_id)?.ok_or(PackageError::NotFound)?;
+            self.packages.touch(pkg_id)?;
+        }
         let promote_removed = links.len() == 1;
         self.insert_with_options(
             links,
@@ -555,6 +568,7 @@ impl PendingLinks {
             StartWhenRead::No,
             None,
             promote_removed,
+            package_id,
         )
     }
 
@@ -1141,7 +1155,7 @@ impl PendingLinks {
         start_when_read: StartWhenRead,
         cookie_source: Option<CookieSource>,
     ) -> Result<AddedLinks, DownloadError> {
-        self.insert_with_options(links, origin, start_when_read, cookie_source, false)
+        self.insert_with_options(links, origin, start_when_read, cookie_source, false, None)
     }
 
     fn insert_with_options(
@@ -1151,6 +1165,7 @@ impl PendingLinks {
         start_when_read: StartWhenRead,
         cookie_source: Option<CookieSource>,
         promote_removed: bool,
+        package_id: Option<i64>,
     ) -> Result<AddedLinks, DownloadError> {
         let mut outcome = AddedLinks {
             added: 0,
@@ -1235,7 +1250,7 @@ impl PendingLinks {
                     creator: None,
                     custom_name: None,
                     direct: None,
-                    package_id: None,
+                    package_id,
                     cookie_source: cookie_source.clone(),
                     clear_removed_on_read: promote_removed,
                     mirrors: Vec::new(),

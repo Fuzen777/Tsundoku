@@ -87,6 +87,7 @@ import type { PreviewSource } from "./bindings/PreviewSource"
 import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UnpackingRule } from "./bindings/UnpackingRule"
 import type { VideoInfo } from "./bindings/VideoInfo"
+import type { AddedLinks } from "./bindings/AddedLinks"
 import type { AddedWatchedSource } from "./bindings/AddedWatchedSource"
 import type { EnableLongPathsOutcome } from "./bindings/EnableLongPathsOutcome"
 import type { ItemKey } from "./bindings/ItemKey"
@@ -2735,6 +2736,34 @@ export const standIns = {
     pendingStandIn(43, "https://www.youtube.com/watch?v=removed01", { removedBefore: true, preview: previewStandIn }),
   ] satisfies PendingLink[],
   removedLinksCount: (): number => standInRemovedLinksCount,
+  addPendingLinks: (links: string[], packageId: number | null = null): AddedLinks => {
+    const existing = new Set(standIns.pendingLinks.map((item) => item.link))
+    let added = 0
+    let alreadyPending = 0
+    const nextLinks: PendingLink[] = []
+    for (const raw of links) {
+      const link = raw.trim()
+      if (!/^https?:\/\//i.test(link)) continue
+      if (existing.has(link)) {
+        alreadyPending += 1
+        continue
+      }
+      existing.add(link)
+      nextStandInPendingId += 1
+      nextLinks.push(
+        pendingStandIn(nextStandInPendingId, link, {
+          state: "waiting",
+          packageId,
+        }),
+      )
+      added += 1
+    }
+    if (nextLinks.length > 0) {
+      standIns.pendingLinks = [...standIns.pendingLinks, ...nextLinks]
+      notifyStandInPending()
+    }
+    return { added, alreadyPending }
+  },
   clearRemovedLinks: (): number => {
     const cleared = standInRemovedLinksCount
     standInRemovedLinksCount = 0
@@ -3900,6 +3929,7 @@ const standInPackageListeners = new Set<(overview: PackagesOverview) => void>()
 const standInWatchedListeners = new Set<(sources: WatchedSource[], scheduled: boolean) => void>()
 
 let nextStandInPackageId = 100
+let nextStandInPendingId = 500
 let nextStandInQueueId = 200
 const standInPackagesList: Package[] = [
   {

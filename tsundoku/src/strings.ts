@@ -352,6 +352,42 @@ export const strings = {
     placeholder: "Type or Paste a Link",
     add: "Add",
     close: "Close",
+    batchPattern: {
+      button: "Batch Pattern…",
+      title: "Batch URL Pattern",
+      urlLabel: "URL Pattern",
+      urlPlaceholder: "https://example.com/ep-[001-024].{mp4,mkv}",
+      syntaxHelp: "Pattern Syntax",
+      syntaxExamples: [
+        "[1-100] — Numeric range",
+        "[001-050] — Zero-padded numeric range",
+        "[1-10:2] — Stepped range",
+        "[a-z] / [A-Z] — Single-letter range (optional :step)",
+        "{mp4,mkv,avi} — Comma-separated list",
+      ],
+      previewTitle: "Preview",
+      linkCount: (count: number) => (count === 1 ? "1 link" : `${count.toLocaleString()} links`),
+      largeBatchHint: (count: number, confirmOver: number) =>
+        `Over ${confirmOver.toLocaleString()} links (${count.toLocaleString()}). Tsundoku will ask to confirm before adding.`,
+      packageLabel: "Package Name (Optional)",
+      packagePlaceholder: "Group Expanded Links in a Package",
+      packageHint: "Leave empty to add links individually, or enter an existing or new package name.",
+      addButton: (count: number) =>
+        count === 1 ? "Add 1 Link to Pending" : `Add ${count.toLocaleString()} Links to Pending`,
+      addEmpty: "Add Links to Pending",
+      manyTitle: (count: number) => `Add ${count.toLocaleString()} Links to Pending?`,
+      manyMessage: (count: number, time: string) =>
+        `This pattern expands to ${count.toLocaleString()} links. Checking them all in Pending can take ${time}.`,
+      errors: {
+        unclosedBracket: (char: string) => `Unclosed "${char}" in pattern.`,
+        invalidRange: (token: string) => `Invalid range ${token}. Use [1-100], [001-050], [a-z], or [A-Z].`,
+        invalidStep: (token: string) => `Invalid step in ${token}. Use a positive whole number after ":".`,
+        emptyBrace: (token: string) => `Empty choice in ${token}. Provide values separated by commas.`,
+        invalidUrl: "Expanded links must start with http:// or https:// and be valid URLs.",
+        tooMany: (count: number, max: number) =>
+          `This pattern expands to ${count.toLocaleString()} links, above the ${max.toLocaleString()}-link safety limit.`,
+      },
+    },
     errors: {
       dismiss: "Dismiss",
     },

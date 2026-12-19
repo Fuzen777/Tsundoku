@@ -3827,6 +3827,23 @@ fn package_assignment_precedence_detach_dissolve_and_start_in_pending() {
             .package_id,
         None
     );
+
+    // Adding links with an explicit package_id assigns every newly inserted link to that package.
+    let batch = [
+        "https://example.com/ep-001.mp4".to_owned(),
+        "https://example.com/ep-002.mp4".to_owned(),
+    ];
+    let added = test.links.add_with_package(&batch, Some(pkg.id)).unwrap();
+    assert_eq!(added.added, 2);
+    for url in &batch {
+        let entry = test
+            .links
+            .list()
+            .into_iter()
+            .find(|link| &link.link == url)
+            .expect("inserted batch link");
+        assert_eq!(entry.package_id, Some(pkg.id));
+    }
 }
 
 #[test]

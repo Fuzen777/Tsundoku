@@ -110,8 +110,9 @@ pub fn links_in_link_file(request: Request<'_>) -> Result<FoundLinks, LinkFileEr
 pub fn add_pending_links(
     pending: Pending<'_>,
     links: Vec<String>,
+    package_id: Option<i64>,
 ) -> Result<AddedLinks, DownloadError> {
-    pending.add(&links)
+    pending.add_with_package(&links, package_id)
 }
 
 /// The links and magnet links in a file chosen on this PC, read off the main thread since it can be several

@@ -1328,9 +1328,9 @@ export function addPendingLinksFromFiles(links: string[]): Promise<AddedLinks> {
 }
 
 /** Adds links to the pending ones, which are then read one at a time. Rejects with a DownloadError. */
-export function addPendingLinks(links: string[]): Promise<AddedLinks> {
-  if (!isTauri()) return outsideTauri()
-  return invoke<AddedLinks>("add_pending_links", { links })
+export function addPendingLinks(links: string[], packageId: number | null = null): Promise<AddedLinks> {
+  if (!isTauri()) return Promise.resolve(standIns.addPendingLinks(links, packageId))
+  return invoke<AddedLinks>("add_pending_links", { links, packageId })
 }
 
 /** Removes links and answers how many, which restoreRemovedPendingLinks puts back. */
