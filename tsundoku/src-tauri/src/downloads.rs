@@ -38,6 +38,8 @@ const QUEUE_CHANGED_EVENT: &str = "queue-changed";
 const DOWNLOAD_PROGRESS_EVENT: &str = "download-progress";
 /// Sent when Windows Long Paths disabled causes truncation or a path-too-long failure.
 const LONG_PATHS_NEEDED_EVENT: &str = "long-paths-needed";
+/// Sent when an incoming link folds into an active download as an alternate mirror.
+const MIRROR_FOLDED_EVENT: &str = "mirror-folded";
 
 type Presets<'a> = State<'a, Arc<PresetManager>>;
 type Queue<'a> = State<'a, Arc<DownloadQueue>>;
@@ -69,6 +71,10 @@ impl QueueListener for EventListener {
 
     fn long_paths_needed(&self, notice: LongPathsNotice) {
         let _ = self.app.emit(LONG_PATHS_NEEDED_EVENT, notice);
+    }
+
+    fn mirror_folded(&self, folded: &tsundoku_core::mirrors::FoldedMirror) {
+        let _ = self.app.emit(MIRROR_FOLDED_EVENT, folded);
     }
 }
 
@@ -500,6 +506,20 @@ pub fn resume_download(queue: Queue<'_>, id: i64) -> Result<(), DownloadError> {
 #[tauri::command]
 pub fn retry_download(queue: Queue<'_>, id: i64) -> Result<(), DownloadError> {
     queue.retry(id)
+}
+
+#[tauri::command]
+pub fn switch_queue_mirror(
+    queue: Queue<'_>,
+    id: i64,
+    mirror_url: String,
+) -> Result<QueueItem, DownloadError> {
+    queue.switch_mirror(id, &mirror_url)
+}
+
+#[tauri::command]
+pub fn try_next_queue_mirror(queue: Queue<'_>, id: i64) -> Result<QueueItem, DownloadError> {
+    queue.try_next_mirror(id)
 }
 
 /// Try Now: starts a download that waits to try again, or for its site, without waiting any longer.

@@ -12,6 +12,7 @@ import {
   linksInCopy,
   linksInText,
   listingKind,
+  onMirrorFolded,
   onNavigateView,
   onTorrentsOpened,
   pendingLinkPicked,
@@ -20,6 +21,7 @@ import {
 } from "./api"
 import type { AddedTorrents } from "./bindings/AddedTorrents"
 import type { CookieSource } from "./bindings/CookieSource"
+import type { FoldedMirror } from "./bindings/FoldedMirror"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { FoundLinks } from "./bindings/FoundLinks"
 import type { ListingKind } from "./bindings/ListingKind"
@@ -140,7 +142,25 @@ export function App() {
   /** Why dropped files gave no links: a type Tsundoku doesn't read, or none in it. */
   const [fileProblems, setFileProblems] = useState<ErrorDescription[]>([])
   const { data: needsSetup } = useToolsNeedSetup()
-  const preview = usePreview()
+  // The toast at the bottom of the view (Undo, Open in Pending), kept here so it stays when another view opens.
+  const toasts = useToasts()
+  const offerToast = toasts.show
+  useLibtorrentAnnouncement(offerToast)
+  // The pending link whose items the preview card shows, opened from its row in Pending's Needs Attention: it leaves
+  // Pending once items picked from it join the queue or it's watched. Any other link shown forgets it.
+  const pickingFor = useRef<number | null>(null)
+  // The same, for the picker, which keeps its ticks for the link while it waits in Pending.
+  const [pickingId, setPickingId] = useState<number | null>(null)
+  const onFoldedMirror = useCallback(
+    (folded: FoldedMirror) => {
+      pickingFor.current = null
+      setPickingId(null)
+      setLink("")
+      offerToast({ message: strings.mirrors.addedAsMirror(folded.title) })
+    },
+    [offerToast],
+  )
+  const preview = usePreview(onFoldedMirror)
   const { show: showPreview, openPending, showListing, close: closePreview } = preview
   const { data: queue = [] } = useQueue()
   const { data: pending = [] } = usePendingLinks()
@@ -176,10 +196,6 @@ export function App() {
     return () => cancelAnimationFrame(frame)
   }, [startedInTray])
 
-  // The toast at the bottom of the view (Undo, Open in Pending), kept here so it stays when another view opens.
-  const toasts = useToasts()
-  const offerToast = toasts.show
-  useLibtorrentAnnouncement(offerToast)
   const { data: addingOptions } = useAddingOptions()
   // The open view, for what a link turns out to be once the core answers, after the view may have changed.
   const viewNow = useRef(view)
@@ -187,11 +203,6 @@ export function App() {
     viewNow.current = view
   }, [view])
 
-  // The pending link whose items the preview card shows, opened from its row in Pending's Needs Attention: it leaves
-  // Pending once items picked from it join the queue or it's watched. Any other link shown forgets it.
-  const pickingFor = useRef<number | null>(null)
-  // The same, for the picker, which keeps its ticks for the link while it waits in Pending.
-  const [pickingId, setPickingId] = useState<number | null>(null)
   // Counts the links shown, so one found to be a channel after a newer link was shown doesn't replace that one.
   const shownCount = useRef(0)
   // One picker shows at a time: opening another sends this one back to Needs Attention, its listing kept as loaded,
@@ -336,11 +347,15 @@ export function App() {
     void takeOpenedTorrents().then((added) => added && showOpened(added))
     const listening = onTorrentsOpened(showOpened)
     const navigating = onNavigateView((target) => setView(target))
+    const foldedListening = onMirrorFolded((folded) => {
+      offerToast({ message: strings.mirrors.addedAsMirror(folded.title) })
+    })
     return () => {
       void listening.then((unlisten) => unlisten())
       void navigating.then((unlisten) => unlisten())
+      void foldedListening.then((unlisten) => unlisten())
     }
-  }, [showOpened, setView])
+  }, [showOpened, setView, offerToast])
   // Magnet links go to the torrents, which read their file lists at once, and web links to .torrent files are fetched
   // first: those that are torrents join them, and the others go on as the web links they are. One toast says what
   // was added, with what `before` added (a drop's .torrent files). Answers the web links left, in order.

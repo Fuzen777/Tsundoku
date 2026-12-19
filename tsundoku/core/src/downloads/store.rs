@@ -24,7 +24,7 @@ impl QueueStore {
             .prepare(
                 "SELECT id, video, preset, folder, state, overwrite, added_at, result, error, folder_chosen, file_name,
                     rule, password, source, folder_from, direct, previous_download, custom_name, original_title, package_id,
-                    cookie_browser, cookie_profile, cookie_container, progress
+                    cookie_browser, cookie_profile, cookie_container, progress, mirrors
                 FROM queue_items ORDER BY position, id",
             )
             .map_err(storage_error)?;
@@ -55,6 +55,7 @@ impl QueueStore {
                     row.get::<_, Option<String>>(21)?,
                     row.get::<_, Option<String>>(22)?,
                     row.get::<_, Option<String>>(23)?,
+                    row.get::<_, Option<String>>(24)?,
                 ))
             })
             .map_err(storage_error)?;
@@ -86,6 +87,7 @@ impl QueueStore {
                 cookie_profile,
                 cookie_container,
                 progress,
+                mirrors,
             ) = row.map_err(storage_error)?;
             // An item that can't be read (from a newer version, say) is skipped rather than blocking the queue.
             let (Ok(video), Ok(preset), Some(state)) = (
@@ -136,6 +138,9 @@ impl QueueStore {
                     cookie_profile,
                     cookie_container,
                 ),
+                mirrors: mirrors
+                    .and_then(|json| serde_json::from_str(&json).ok())
+                    .unwrap_or_default(),
             });
         }
         Ok(items)
@@ -161,8 +166,8 @@ impl QueueStore {
                 "INSERT INTO queue_items
                     (id, video, preset, folder, state, overwrite, added_at, result, error, position, folder_chosen,
                     file_name, rule, password, source, folder_from, direct, previous_download, custom_name, original_title,
-                    package_id, cookie_browser, cookie_profile, cookie_container, progress)
-                VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25) RETURNING id",
+                    package_id, cookie_browser, cookie_profile, cookie_container, progress, mirrors)
+                VALUES (?9, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26) RETURNING id",
                 params![
                     to_json(&item.video),
                     to_json(&item.preset),
@@ -189,6 +194,7 @@ impl QueueStore {
                     cookie_profile,
                     cookie_container,
                     persisted_progress(item),
+                    mirrors_json(&item.mirrors),
                 ],
                 |row| row.get(0),
             )
@@ -201,7 +207,8 @@ impl QueueStore {
         connection
             .execute(
                 "UPDATE queue_items SET state = ?2, result = ?3, error = ?4, video = ?5, previous_download = ?6,
-                    custom_name = ?7, original_title = ?8, progress = ?9 WHERE id = ?1",
+                    custom_name = ?7, original_title = ?8, progress = ?9, mirrors = ?10, direct = ?11, preset = ?12
+                WHERE id = ?1",
                 params![
                     item.id,
                     state_name(item.state),
@@ -213,6 +220,9 @@ impl QueueStore {
                     item.custom_name,
                     item.original_title,
                     persisted_progress(item),
+                    mirrors_json(&item.mirrors),
+                    item.direct.as_ref().map(to_json),
+                    to_json(&item.preset),
                 ],
             )
             .map_err(storage_error)?;
@@ -332,6 +342,10 @@ fn persisted_progress(item: &QueueItem) -> Option<String> {
             .map(|snapshot| to_json(&snapshot)),
         QueueState::Done | QueueState::Failed => None,
     }
+}
+
+fn mirrors_json(mirrors: &[crate::mirrors::MirrorEntry]) -> Option<String> {
+    (!mirrors.is_empty()).then(|| to_json(&mirrors))
 }
 
 fn to_json(value: &impl serde::Serialize) -> String {

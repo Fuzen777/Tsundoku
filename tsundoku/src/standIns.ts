@@ -131,6 +131,7 @@ const previewStandIn: VideoPreview = {
   },
   inQueue: false,
   missingJsRuntime: true,
+  mirrors: [],
 }
 
 function presetStandIn(id: string, name: string, output: Preset["output"]): Preset {
@@ -218,6 +219,7 @@ function queueStandIn(id: number, state: QueueItem["state"], title: string, extr
     hold: null,
     packageId: null,
     cookieSource: null,
+    mirrors: [],
     ...extra,
   }
 }
@@ -244,6 +246,7 @@ function historyStandIn(id: number, title: string, preset: string, count: number
     downloadCount: count,
     thumbnailFile: null,
     creatorPicture: null,
+    aliases: [],
   }
 }
 
@@ -297,6 +300,20 @@ const browserHistoryStandIn: HistoryVideo = {
     fileExists: true,
     fileCount: 1,
   },
+  aliases: [
+    {
+      url: "https://mega.nz/file/ubuntu2026#ExampleKey",
+      hostName: "mega.nz",
+      kind: "mirror",
+      site: "mega",
+      videoId: "ubuntu2026",
+    },
+    {
+      url: "https://multiup.io/en/mirror/ubuntu2026",
+      hostName: "MultiUp",
+      kind: "aggregator",
+    },
+  ],
 }
 
 const torrentHistoryStandIn: HistoryVideo = {
@@ -462,6 +479,7 @@ function watchedHistoryStandIns(sourceId: number): HistoryVideo[] {
     downloadCount: 1,
     thumbnailFile: null,
     creatorPicture: null,
+    aliases: [],
   }))
 }
 
@@ -501,6 +519,7 @@ const postStandIn: VideoPreview = {
   lastDownload: null,
   inQueue: false,
   missingJsRuntime: false,
+  mirrors: [],
 }
 
 /** The carousel again, downloaded before with two of its files left out (`leftOutFiles`). */
@@ -551,6 +570,7 @@ function sharedFolderStandInOf(count: number): VideoPreview {
     lastDownload: null,
     inQueue: false,
     missingJsRuntime: false,
+    mirrors: [],
   }
 }
 
@@ -603,6 +623,7 @@ const filePostStandIn: VideoPreview = {
   lastDownload: null,
   inQueue: false,
   missingJsRuntime: false,
+  mirrors: [],
 }
 
 /** The Gofile folder again, downloaded before with its second and sixth files left out (`leftOutFiles`). */
@@ -751,6 +772,7 @@ function pendingStandIn(id: number, link: string, fields: Partial<PendingLink> =
     packageId: null,
     cookieSource: null,
     removedBefore: false,
+    mirrors: [],
     ...fields,
   }
 }
@@ -1211,6 +1233,93 @@ export const standIns = {
         : null,
     }
     notifyStandInPending()
+  },
+  switchPendingMirror: (id: number, mirrorUrl: string): void => {
+    const idx = standIns.pendingLinks.findIndex((item) => item.id === id)
+    if (idx < 0) return
+    const current = standIns.pendingLinks[idx]
+    const target = current.mirrors.find((entry) => entry.url === mirrorUrl)
+    if (!target) return
+    const hostName = target.hostName
+    const fallbackTitle = (() => {
+      try {
+        return new URL(target.url).pathname.split("/").filter(Boolean).find((part) => /\.[a-z\d]{2,5}$/i.test(part)) ?? target.hostName
+      } catch {
+        return target.hostName
+      }
+    })()
+    const nextVideo: VideoInfo = current.preview
+      ? { ...current.preview.video, url: target.url, siteName: hostName, site: hostName.split(".")[0] ?? hostName }
+      : {
+          site: hostName.split(".")[0] ?? hostName,
+          siteName: hostName,
+          videoId: `mirror-${id}`,
+          url: target.url,
+          title: fallbackTitle,
+          uploader: null,
+          durationSeconds: null,
+          uploadDate: null,
+          thumbnailUrl: null,
+          bestHeight: null,
+          post: null,
+          files: { count: 1, bytes: 64_000_000 },
+        }
+    const nextMirrors = current.mirrors.map((entry) =>
+      entry.url === target.url ? { ...entry, status: "ready" as const } : entry,
+    )
+    const updated: PendingLink = {
+      ...current,
+      link: target.url,
+      state: "ready",
+      error: null,
+      mirrors: nextMirrors,
+      preview: current.preview
+        ? { ...current.preview, video: nextVideo, mirrors: nextMirrors }
+        : { video: nextVideo, lastDownload: null, inQueue: false, missingJsRuntime: false, mirrors: nextMirrors },
+    }
+    standIns.pendingLinks = standIns.pendingLinks.map((item) => (item.id === id ? updated : item))
+    notifyStandInPending()
+  },
+  tryNextPendingMirror: (id: number): void => {
+    const current = standIns.pendingLinks.find((item) => item.id === id)
+    if (!current) return
+    const next = current.mirrors.find(
+      (entry) => entry.kind === "mirror" && entry.url !== current.link && (entry.status === "ready" || entry.status === "untried"),
+    )
+    if (next) standIns.switchPendingMirror(id, next.url)
+  },
+  switchQueueMirror: (id: number, mirrorUrl: string): QueueItem => {
+    const current = standIns.queueItems.find((item) => item.id === id)
+    if (!current) throw new Error("Queue item not found")
+    const target = current.mirrors.find((entry) => entry.url === mirrorUrl)
+    if (!target) throw new Error("Mirror not found")
+    const hostName = target.hostName
+    const updated: QueueItem = {
+      ...current,
+      state: "waiting",
+      error: null,
+      video: {
+        ...current.video,
+        url: target.url,
+        siteName: hostName,
+        site: hostName.split(".")[0] ?? hostName,
+      },
+      mirrors: current.mirrors.map((entry) =>
+        entry.url === target.url ? { ...entry, status: "ready" } : entry,
+      ),
+    }
+    standIns.queueItems = standIns.queueItems.map((item) => (item.id === id ? updated : item))
+    notifyStandInQueue()
+    return updated
+  },
+  tryNextQueueMirror: (id: number): QueueItem => {
+    const current = standIns.queueItems.find((item) => item.id === id)
+    if (!current) throw new Error("Queue item not found")
+    const next = current.mirrors.find(
+      (entry) => entry.kind === "mirror" && entry.url !== current.video.url && (entry.status === "ready" || entry.status === "untried"),
+    )
+    if (!next) throw new Error("No alternate mirror available")
+    return standIns.switchQueueMirror(id, next.url)
   },
   prefetchPendingLinks: (ids: number[], forceRefresh: boolean): number => {
     const idSet = new Set(ids)
@@ -2182,6 +2291,30 @@ export const standIns = {
     queueStandIn(11, "failed", "An Archive With a Password", {
       error: { kind: "unpack", archive: "Album.part1.rar", problem: { kind: "wrongPassword", tried: 2 } },
     }),
+    queueStandIn(15, "failed", "MirrorPack_v4.zip", {
+      preset: null,
+      video: {
+        site: "mega",
+        siteName: "mega.nz",
+        videoId: "mirrorpack4",
+        url: "https://mega.nz/file/mirrorpack4#Key",
+        title: "MirrorPack_v4.zip",
+        uploader: null,
+        durationSeconds: null,
+        uploadDate: null,
+        thumbnailUrl: null,
+        bestHeight: null,
+        post: null,
+        files: { count: 1, bytes: 128_000_000 },
+      },
+      error: { kind: "ytDlp", error: { kind: "unavailable", detail: "[mega] mirrorpack4: File removed" } },
+      mirrors: [
+        { url: "https://mega.nz/file/mirrorpack4#Key", hostName: "mega.nz", status: "failed", kind: "mirror" },
+        { url: "https://www.mediafire.com/file/mp4/MirrorPack_v4.zip/file", hostName: "mediafire.com", status: "untried", kind: "mirror" },
+        { url: "https://1fichier.com/?mp4acc", hostName: "1fichier.com", status: "needsAccount", kind: "mirror" },
+        { url: "https://gofile.io/d/mp4dead", hostName: "gofile.io", status: "dead", kind: "mirror" },
+      ],
+    }),
     queueStandIn(6, "done", "Finished Already", {
       result: {
         filePath: String.raw`C:\Users\You\Videos\Finished Already [video6].mkv`,
@@ -2473,8 +2606,45 @@ export const standIns = {
         video: { ...previewStandIn.video, videoId: "dQw4w9WgXcQ", title: "A Video Not Downloaded Yet" },
         lastDownload: null,
         missingJsRuntime: false,
+        mirrors: [],
       },
       presetId: "audio-mp3",
+    }),
+    pendingStandIn(141, "https://www.mediafire.com/file/modpack7/ModPack_v7.7z/file", {
+      preview: {
+        video: {
+          site: "mediafire",
+          siteName: "mediafire.com",
+          videoId: "modpack7",
+          url: "https://www.mediafire.com/file/modpack7/ModPack_v7.7z/file",
+          title: "ModPack_v7.7z",
+          uploader: null,
+          durationSeconds: null,
+          uploadDate: "2026-12-18",
+          thumbnailUrl: null,
+          bestHeight: null,
+          post: null,
+          files: { count: 1, bytes: 256_000_000 },
+        },
+        lastDownload: null,
+        inQueue: false,
+        missingJsRuntime: false,
+        mirrors: [],
+      },
+      mirrors: [
+        { url: "https://www.mediafire.com/file/modpack7/ModPack_v7.7z/file", hostName: "mediafire.com", status: "ready", kind: "mirror" },
+        { url: "https://mega.nz/file/modpack7#Key", hostName: "mega.nz", status: "untried", kind: "mirror" },
+        { url: "https://gofile.io/d/modpack7", hostName: "gofile.io", status: "dead", kind: "mirror" },
+        { url: "https://multiup.io/en/mirror/modpack7", hostName: "MultiUp", status: "untried", kind: "aggregator" },
+      ],
+    }),
+    pendingStandIn(142, "https://1fichier.com/?shaderfail", {
+      state: "failed",
+      error: { kind: "unavailable", detail: "File expired or removed" },
+      mirrors: [
+        { url: "https://1fichier.com/?shaderfail", hostName: "1fichier.com", status: "failed", kind: "mirror" },
+        { url: "https://www.mediafire.com/file/shaderok/ShaderPack_v2.zip/file", hostName: "mediafire.com", status: "untried", kind: "mirror" },
+      ],
     }),
     pendingStandIn(3, "https://www.youtube.com/watch?v=jNQXAC9IVRw", { preview: previewStandIn }),
     pendingStandIn(7, "https://mega.nz/folder/AbCdEfGh#key", {
@@ -4153,6 +4323,7 @@ export function manyPendingStandIns(count: number): PendingLink[] {
                 lastDownload: index % 9 === 0 ? historyStandIns[0].lastDownload : null,
                 inQueue: false,
                 missingJsRuntime: false,
+                mirrors: [],
               }
             : null,
         error:

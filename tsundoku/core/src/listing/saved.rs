@@ -745,6 +745,7 @@ mod tests {
                 links: Vec::new(),
                 trackers: Vec::new(),
                 direct: None,
+                checksum: None,
             },
             approximate_date: None,
             last_download: None,

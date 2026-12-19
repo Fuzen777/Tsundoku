@@ -37,6 +37,7 @@ import { FailureFixes, InstallTool } from "./FailureFixes"
 import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
 import { ListingPicker } from "./ListingPicker"
+import { MirrorsPill } from "./MirrorsPill"
 import { PackageDialog } from "./PackageDialog"
 import { PasswordForm } from "./PasswordForm"
 import { PostFilesPicker } from "./PostFilesPicker"
@@ -91,6 +92,7 @@ export function PreviewCard({
   onUnlock,
 }: PreviewCardProps) {
   const { data: cookieSources = [] } = useBrowserCookieSources()
+  if (state.stage === "ready" && state.preview.kind === "foldedMirror") return null
   const picking = state.stage === "ready" && state.preview.kind === "listing"
   return (
     // A picker's items scroll in their own column, so the card stays within 60% of the window; with notices above it
@@ -139,7 +141,7 @@ export function PreviewCard({
           </div>
         ))}
       {state.stage === "ready" &&
-        (state.preview.kind === "listing" ? (
+        (state.preview.kind === "foldedMirror" ? null : state.preview.kind === "listing" ? (
           <ListingPicker
             // A picker of its own for each Pending link / listing, one taking another's place at once while Refresh
             // updates the mounted picker in place.
@@ -229,14 +231,22 @@ function VideoDetails({
             {video.title}
           </p>
           <p className="truncate text-fg-secondary">{joinDetails([video.uploader, video.siteName])}</p>
-          <p className="text-xs text-fg-secondary tabular-nums">
-            {joinDetails([
-              video.durationSeconds !== null && formatDuration(video.durationSeconds),
-              video.uploadDate && formatCalendarDate(video.uploadDate),
-              formatContents(video) ??
-                (video.bestHeight === null ? strings.preview.audioOnly : strings.preview.quality(video.bestHeight)),
-            ])}
-          </p>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <p className="text-xs text-fg-secondary tabular-nums">
+              {joinDetails([
+                video.durationSeconds !== null && formatDuration(video.durationSeconds),
+                video.uploadDate && formatCalendarDate(video.uploadDate),
+                formatContents(video) ??
+                  (video.bestHeight === null ? strings.preview.audioOnly : strings.preview.quality(video.bestHeight)),
+              ])}
+            </p>
+            <MirrorsPill
+              mirrors={preview.mirrors}
+              activeUrl={video.url}
+              activeHostName={video.siteName}
+              onSwitch={(url) => onRetry(url, password, cookieSource)}
+            />
+          </div>
         </div>
         <IconButton label={strings.preview.close} icon={X} onClick={onClose} />
       </div>
@@ -341,6 +351,7 @@ function DownloadControls({
         chosenFolder ? null : chosenPackageId,
         cookieSource,
         quality,
+        preview.mirrors,
       )
       setPickingQuality(false)
       onAdded()
@@ -512,6 +523,7 @@ function PostDownloadControls({
         password,
         chosenFolder ? null : chosenPackageId,
         cookieSource,
+        preview.mirrors,
       )
       onAdded()
     } catch (caught) {

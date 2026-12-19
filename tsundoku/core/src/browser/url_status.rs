@@ -731,6 +731,7 @@ mod tests {
             links: Vec::new(),
             trackers: Vec::new(),
             direct: None,
+            checksum: None,
         }
     }
 
@@ -987,6 +988,7 @@ mod tests {
                     last_download: None,
                     in_queue: false,
                     missing_js_runtime: false,
+                    mirrors: Vec::new(),
                 }),
                 error: None,
                 preset_id: None,
@@ -1008,6 +1010,7 @@ mod tests {
                 package_id: None,
                 cookie_source: None,
                 removed_before: false,
+                mirrors: Vec::new(),
             },
             // Unread X link in Pending: Queued.
             PendingLink {
@@ -1035,6 +1038,7 @@ mod tests {
                 package_id: None,
                 cookie_source: None,
                 removed_before: false,
+                mirrors: Vec::new(),
             },
         ];
 
@@ -1074,6 +1078,7 @@ mod tests {
                 previous_download: None,
                 package_id: None,
                 cookie_source: None,
+                mirrors: Vec::new(),
             },
             // Done queue item must NOT be marked Queued if not in History.
             QueueItem {
@@ -1104,6 +1109,7 @@ mod tests {
                 previous_download: None,
                 package_id: None,
                 cookie_source: None,
+                mirrors: Vec::new(),
             },
         ];
 

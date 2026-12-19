@@ -504,6 +504,28 @@ const MIGRATIONS: &[&str] = &[
         );",
     // 55: persisted paused download progress snapshot on queue_items (TSUN-120).
     "ALTER TABLE queue_items ADD COLUMN progress TEXT;",
+    // 56: mirror lists on pending_links / queue_items and durable History alias table (TSUN-121).
+    "ALTER TABLE pending_links ADD COLUMN mirrors TEXT;
+    ALTER TABLE queue_items ADD COLUMN mirrors TEXT;
+    CREATE TABLE download_aliases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        video INTEGER NOT NULL REFERENCES videos (id) ON DELETE CASCADE,
+        url TEXT NOT NULL,
+        canonical_url TEXT NOT NULL,
+        host_name TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'mirror',
+        site TEXT,
+        video_id TEXT,
+        checksum TEXT,
+        created_at INTEGER NOT NULL,
+        UNIQUE (video, canonical_url)
+    );
+    CREATE INDEX idx_download_aliases_video ON download_aliases (video);
+    CREATE INDEX idx_download_aliases_canonical_url ON download_aliases (canonical_url);
+    CREATE INDEX idx_download_aliases_site_video ON download_aliases (site, video_id)
+        WHERE site IS NOT NULL AND video_id IS NOT NULL;
+    CREATE INDEX idx_download_aliases_checksum ON download_aliases (checksum)
+        WHERE checksum IS NOT NULL;",
 ];
 
 pub struct Database {
@@ -1270,6 +1292,66 @@ mod tests {
             .query_row("SELECT progress FROM queue_items", [], |row| row.get(0))
             .unwrap();
         assert_eq!(stored, None);
+    }
+
+    #[test]
+    fn migration_56_adds_mirror_columns_and_download_aliases_table() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tsundoku.db");
+        let target_migration = MIGRATIONS
+            .iter()
+            .position(|sql| sql.contains("CREATE TABLE download_aliases"))
+            .unwrap();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .pragma_update(None, "foreign_keys", true)
+                .unwrap();
+            for migration in &MIGRATIONS[..target_migration] {
+                connection.execute_batch(migration).unwrap();
+            }
+            connection
+                .pragma_update(None, "user_version", target_migration as i64)
+                .unwrap();
+            connection
+                .execute_batch(
+                    "INSERT INTO pending_links (link, state, added_at)
+                     VALUES ('https://www.mediafire.com/file/abc/pack.zip/file', 'waiting', 1);
+                     INSERT INTO queue_items (video, preset, folder, state, overwrite, added_at)
+                     VALUES ('{}', 'null', 'D:\\', 'waiting', 0, 1);",
+                )
+                .unwrap();
+        }
+
+        let database = Database::open(&path).unwrap();
+        assert_eq!(version(&database), MIGRATIONS.len() as i64);
+        let connection = database.lock();
+        let pending_mirrors: Option<String> = connection
+            .query_row("SELECT mirrors FROM pending_links", [], |row| row.get(0))
+            .unwrap();
+        let queue_mirrors: Option<String> = connection
+            .query_row("SELECT mirrors FROM queue_items", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(pending_mirrors, None);
+        assert_eq!(queue_mirrors, None);
+
+        let table_exists: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'download_aliases'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(table_exists, 1);
+
+        let index_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'download_aliases' AND name LIKE 'idx_download_aliases_%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(index_count, 4);
     }
 
     #[test]

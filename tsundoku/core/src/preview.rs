@@ -53,6 +53,8 @@ pub enum LinkPreview {
         /// watching it skipped: its picker starts them unticked, among the items listed now or later.
         skipped: Vec<ItemKey>,
     },
+    /// The link matched an item already in Pending or Downloads and was folded into its mirror list.
+    FoldedMirror(mirrors::FoldedMirror),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -66,6 +68,9 @@ pub struct VideoPreview {
     pub in_queue: bool,
     /// yt-dlp ran without Deno, so YouTube may have offered fewer formats.
     pub missing_js_runtime: bool,
+    /// Alternate mirrors and alias URLs known for this item.
+    #[serde(default)]
+    pub mirrors: Vec<mirrors::MirrorEntry>,
 }
 
 /// What reading a listing's next items tells the preview card as it goes (`PreviewService::fetch_more`).
@@ -797,6 +802,33 @@ impl LinkReader for ToolReader {
         )
     }
 
+    fn read_with_mirrors(
+        &self,
+        link: &str,
+        any_page: bool,
+        password: Option<&Password>,
+        cookie_source: Option<&CookieSource>,
+        rule_id: Option<&str>,
+        cancel: &CancelToken,
+    ) -> (Result<Fetched, PreviewError>, Vec<mirrors::MirrorEntry>) {
+        let settings = self.settings.get();
+        let explicit_source = cookie_source.cloned().and_then(CookieSource::normalized);
+        let rule_source = rule_cookie_source(&settings, link, rule_id);
+        read_with_tools_and_mirrors(
+            &self.tools,
+            CookieContext {
+                choice: settings.downloads.cookies_browser,
+                site_sources: &settings.downloads.site_cookie_sources,
+                rule_source: rule_source.as_ref(),
+                explicit_source: explicit_source.as_ref(),
+            },
+            link,
+            any_page,
+            password,
+            cancel,
+        )
+    }
+
     fn read_listing(
         &self,
         link: &str,
@@ -897,13 +929,15 @@ fn preview_of(
     match found {
         Found::One(fetched) => {
             let video = fetched.video;
+            let mirrors = fetched.mirrors;
             Ok(LinkPreview::Video(Box::new(VideoPreview {
                 last_download: history
-                    .last_download(&video.site, &video.video_id)
+                    .last_download_for_video(&video, &mirrors)
                     .map_err(history_failed)?,
-                in_queue: queue.contains_video(&video),
+                in_queue: queue.contains_video_or_mirror(&video, &mirrors),
                 video,
                 missing_js_runtime: fetched.missing_js_runtime,
+                mirrors,
             })))
         }
         Found::Listing(mut listing) => {
@@ -1012,8 +1046,138 @@ fn read_with_tools(
     password: Option<&Password>,
     cancel: &CancelToken,
 ) -> Result<Fetched, PreviewError> {
-    let followed = follow(link, cancel)?;
-    let link = followed.link.as_str();
+    read_with_tools_and_mirrors(tools, cookies, link, any_page, password, cancel).0
+}
+
+fn read_with_tools_and_mirrors(
+    tools: &ToolManager,
+    cookies: CookieContext<'_>,
+    link: &str,
+    any_page: bool,
+    password: Option<&Password>,
+    cancel: &CancelToken,
+) -> (Result<Fetched, PreviewError>, Vec<mirrors::MirrorEntry>) {
+    let followed = match follow(link, cancel) {
+        Ok(followed) => followed,
+        Err(error) => return (Err(error), Vec::new()),
+    };
+    let read_one = |candidate: &str| {
+        read_single_with_tools(tools, cookies, candidate, any_page, password, cancel)
+    };
+    if let Some(resolved) = &followed.aggregator {
+        return read_aggregator_with(&followed, resolved, cancel, read_one, |error, candidate| {
+            followed.explain(with_sign_in_state(error, cookies, candidate))
+        });
+    }
+
+    let candidate = followed.link.as_str();
+    match read_one(candidate) {
+        Ok(mut fetched) => {
+            let mut aliases = Vec::new();
+            if followed.short_link.is_some() {
+                mirrors::ensure_mirror(
+                    &mut aliases,
+                    mirrors::mirror_from_video(&fetched.video, mirrors::MirrorStatus::Ready),
+                );
+                attach_origin_aliases(&mut aliases, &followed);
+            }
+            fetched.mirrors = aliases.clone();
+            (Ok(fetched), aliases)
+        }
+        Err(error) => {
+            let error = followed.explain(with_sign_in_state(error, cookies, candidate));
+            (Err(error), Vec::new())
+        }
+    }
+}
+
+fn read_aggregator_with(
+    followed: &Followed,
+    resolved: &mirrors::ResolvedMirrors,
+    cancel: &CancelToken,
+    read_one: impl Fn(&str) -> Result<Fetched, PreviewError>,
+    explain_error: impl Fn(PreviewError, &str) -> PreviewError,
+) -> (Result<Fetched, PreviewError>, Vec<mirrors::MirrorEntry>) {
+    let mut all_mirrors = resolved.mirrors.clone();
+    attach_origin_aliases(&mut all_mirrors, followed);
+    let candidates: Vec<String> = resolved
+        .mirrors
+        .iter()
+        .filter(|entry| {
+            entry.status != mirrors::MirrorStatus::Dead && mirrors::is_supported_mirror(&entry.url)
+        })
+        .map(|entry| entry.url.clone())
+        .collect();
+    let mut first_error: Option<PreviewError> = None;
+    let mut tried = 0_usize;
+    for candidate in candidates {
+        if cancel.is_cancelled() {
+            return (Err(PreviewError::Cancelled), all_mirrors);
+        }
+        tried += 1;
+        match read_one(&candidate) {
+            Ok(mut fetched) => {
+                if tried > 1 {
+                    debug_log::write(
+                        Area::Web,
+                        format_args!(
+                            "Mirror page {} fell back to {} after {} failed attempt(s)",
+                            mirrors::sanitize_url_for_display(&resolved.aggregator_url),
+                            mirrors::sanitize_url_for_display(&candidate),
+                            tried - 1
+                        ),
+                    );
+                }
+                mirrors::ensure_mirror(
+                    &mut all_mirrors,
+                    mirrors::mirror_from_video(&fetched.video, mirrors::MirrorStatus::Ready),
+                );
+                if candidate != fetched.video.url {
+                    mirrors::set_mirror_status(
+                        &mut all_mirrors,
+                        &candidate,
+                        mirrors::MirrorStatus::Ready,
+                        None,
+                    );
+                }
+                fetched.mirrors = all_mirrors.clone();
+                return (Ok(fetched), all_mirrors);
+            }
+            Err(PreviewError::Cancelled) => {
+                return (Err(PreviewError::Cancelled), all_mirrors);
+            }
+            Err(error) => {
+                let (status, error_kind) = mirrors::status_from_preview_error(&error);
+                mirrors::set_mirror_status(&mut all_mirrors, &candidate, status, Some(error_kind));
+                let error = explain_error(error, &candidate);
+                if first_error.is_none() {
+                    first_error = Some(error.clone());
+                }
+                if !mirrors::should_auto_fallback(&error) {
+                    return (Err(error), all_mirrors);
+                }
+            }
+        }
+    }
+    let error = first_error.unwrap_or_else(|| PreviewError::NoSupportedMirror {
+        site: resolved.site_name.clone(),
+        mirrors: resolved
+            .mirrors
+            .iter()
+            .map(|entry| entry.host_name.clone())
+            .collect(),
+    });
+    (Err(error), all_mirrors)
+}
+
+fn read_single_with_tools(
+    tools: &ToolManager,
+    cookies: CookieContext<'_>,
+    link: &str,
+    any_page: bool,
+    password: Option<&Password>,
+    cancel: &CancelToken,
+) -> Result<Fetched, PreviewError> {
     if listing::listing_link(link).is_some() {
         return Err(PreviewError::Playlist);
     }
@@ -1030,6 +1194,7 @@ fn read_with_tools(
         Some(read) => read.map(|video| Fetched {
             video,
             missing_js_runtime: false,
+            mirrors: Vec::new(),
         }),
         None if patreon::post_id(link).is_some() => read_patreon(
             link,
@@ -1050,7 +1215,7 @@ fn read_with_tools(
             set.gallery_dl.is_some(),
         ),
     };
-    let fetched = if any_page
+    if any_page
         && let Some(skip_media) = match &fetched {
             Ok(item) => direct_probe_mode(&item.video),
             Err(error) => is_direct_fallback_error(error, link).then_some(false),
@@ -1060,11 +1225,11 @@ fn read_with_tools(
         Ok(Fetched {
             video,
             missing_js_runtime: false,
+            mirrors: Vec::new(),
         })
     } else {
         fetched
-    };
-    fetched.map_err(|error| followed.explain(with_sign_in_state(error, cookies, link)))
+    }
 }
 
 /// Reads `link` (from `normalize_link`) for the preview card: as `read_with_tools` does, except that a channel,
@@ -1080,7 +1245,111 @@ fn read_for_preview(
     on_progress: &(dyn Fn(ListingProgress) + Sync),
 ) -> Result<Found, PreviewError> {
     let followed = follow(link, cancel)?;
+    if let Some(resolved) = &followed.aggregator {
+        let mut all_mirrors = resolved.mirrors.clone();
+        attach_origin_aliases(&mut all_mirrors, &followed);
+        let candidates: Vec<String> = resolved
+            .mirrors
+            .iter()
+            .filter(|entry| {
+                entry.status != mirrors::MirrorStatus::Dead
+                    && mirrors::is_supported_mirror(&entry.url)
+            })
+            .map(|entry| entry.url.clone())
+            .collect();
+        let mut first_error: Option<PreviewError> = None;
+        for candidate in candidates {
+            if cancel.is_cancelled() {
+                return Err(PreviewError::Cancelled);
+            }
+            match read_single_for_preview(
+                tools,
+                cookies,
+                &candidate,
+                password,
+                reached,
+                cancel,
+                on_progress,
+            ) {
+                Ok(mut found) => {
+                    if let Found::One(fetched) = &mut found {
+                        mirrors::ensure_mirror(
+                            &mut all_mirrors,
+                            mirrors::mirror_from_video(
+                                &fetched.video,
+                                mirrors::MirrorStatus::Ready,
+                            ),
+                        );
+                        if candidate != fetched.video.url {
+                            mirrors::set_mirror_status(
+                                &mut all_mirrors,
+                                &candidate,
+                                mirrors::MirrorStatus::Ready,
+                                None,
+                            );
+                        }
+                        fetched.mirrors = all_mirrors;
+                    }
+                    return Ok(found);
+                }
+                Err(PreviewError::Cancelled) => return Err(PreviewError::Cancelled),
+                Err(error) => {
+                    let (status, error_kind) = mirrors::status_from_preview_error(&error);
+                    mirrors::set_mirror_status(
+                        &mut all_mirrors,
+                        &candidate,
+                        status,
+                        Some(error_kind),
+                    );
+                    let error = followed.explain(with_sign_in_state(error, cookies, &candidate));
+                    if first_error.is_none() {
+                        first_error = Some(error.clone());
+                    }
+                    if !mirrors::should_auto_fallback(&error) {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        return Err(
+            first_error.unwrap_or_else(|| PreviewError::NoSupportedMirror {
+                site: resolved.site_name.clone(),
+                mirrors: resolved
+                    .mirrors
+                    .iter()
+                    .map(|entry| entry.host_name.clone())
+                    .collect(),
+            }),
+        );
+    }
+
     let link = followed.link.as_str();
+    let mut found =
+        read_single_for_preview(tools, cookies, link, password, reached, cancel, on_progress)
+            .map_err(|error| followed.explain(with_sign_in_state(error, cookies, link)))?;
+    if let Found::One(fetched) = &mut found
+        && followed.short_link.is_some()
+    {
+        let mut aliases = Vec::new();
+        mirrors::ensure_mirror(
+            &mut aliases,
+            mirrors::mirror_from_video(&fetched.video, mirrors::MirrorStatus::Ready),
+        );
+        attach_origin_aliases(&mut aliases, &followed);
+        fetched.mirrors = aliases;
+    }
+    Ok(found)
+}
+
+fn read_single_for_preview(
+    tools: &ToolManager,
+    cookies: CookieContext<'_>,
+    link: &str,
+    password: Option<&Password>,
+    reached: Option<&dyn Fn(&Listing) -> bool>,
+    cancel: &CancelToken,
+    on_progress: &(dyn Fn(ListingProgress) + Sync),
+) -> Result<Found, PreviewError> {
     let set = LinkTools::new(tools, cookies, link);
     let host_read = if listing::listing_link(link).is_some() || patreon::post_id(link).is_some() {
         None
@@ -1109,6 +1378,7 @@ fn read_for_preview(
             Found::One(Fetched {
                 video,
                 missing_js_runtime: false,
+                mirrors: Vec::new(),
             })
         })
     } else if patreon::post_id(link).is_some() {
@@ -1153,7 +1423,7 @@ fn read_for_preview(
             set.gallery_dl.is_some(),
         )
     };
-    let found = if let Some(skip_media) = match &found {
+    let mut found = if let Some(skip_media) = match &found {
         Ok(Found::One(item)) => direct_probe_mode(&item.video),
         Ok(Found::Listing(_)) => None,
         Err(error) => is_direct_fallback_error(error, link).then_some(false),
@@ -1162,12 +1432,11 @@ fn read_for_preview(
         Ok(Found::One(Fetched {
             video,
             missing_js_runtime: false,
+            mirrors: Vec::new(),
         }))
     } else {
         found
-    };
-    let mut found =
-        found.map_err(|error| followed.explain(with_sign_in_state(error, cookies, link)))?;
+    }?;
     if let Found::Listing(listing) = &mut found {
         listing.resolved_cookies = set.resolved_cookies.clone();
         if let Some(more) = &mut listing.more
@@ -1335,6 +1604,7 @@ fn try_read_direct_file(link: &str, skip_media: bool, cancel: &CancelToken) -> O
                 size_unknown: false,
                 store_id: None,
             }),
+            checksum: None,
         });
     }
     None
@@ -1343,9 +1613,46 @@ fn try_read_direct_file(link: &str, skip_media: bool, cancel: &CancelToken) -> O
 /// The address a link is read at: where a short link leads, then the mirror a mirror page names.
 #[derive(Debug, PartialEq, Eq)]
 struct Followed {
+    /// The original normalized URL before following short links or mirror pages.
+    input_url: String,
     link: String,
     /// The short link it came through, if any.
     short_link: Option<ShortLink>,
+    /// All mirrors discovered when the link (or short-link target) is an aggregator page.
+    aggregator: Option<mirrors::ResolvedMirrors>,
+}
+
+fn attach_origin_aliases(aliases: &mut Vec<mirrors::MirrorEntry>, followed: &Followed) {
+    if let Some(resolved) = &followed.aggregator {
+        mirrors::ensure_mirror(
+            aliases,
+            mirrors::MirrorEntry {
+                url: resolved.aggregator_url.clone(),
+                host_name: resolved.site_name.clone(),
+                status: mirrors::MirrorStatus::Ready,
+                kind: mirrors::MirrorKind::Aggregator,
+                error_kind: None,
+                site: None,
+                video_id: None,
+                checksum: None,
+            },
+        );
+    }
+    if let Some(short) = &followed.short_link {
+        mirrors::ensure_mirror(
+            aliases,
+            mirrors::MirrorEntry {
+                url: mirrors::sanitize_url_for_storage(&followed.input_url),
+                host_name: short.site.to_owned(),
+                status: mirrors::MirrorStatus::Ready,
+                kind: mirrors::MirrorKind::ShortLink,
+                error_kind: None,
+                site: None,
+                video_id: None,
+                checksum: None,
+            },
+        );
+    }
 }
 
 impl Followed {
@@ -1365,17 +1672,18 @@ impl Followed {
 }
 
 /// Where `link` (from `normalize_link`) is read: a short link's target (`short_links`), then, when that or the link
-/// itself is a mirror page, its mirror's link (`mirrors`). Everything after sees only that address, as if it had
-/// been pasted.
+/// itself is a mirror page, all of its mirrors (`mirrors::resolve_all`).
 fn follow(link: &str, cancel: &CancelToken) -> Result<Followed, PreviewError> {
+    let input_url = link.to_owned();
     let short_start = Instant::now();
     let short_link = short_links::resolve(link, cancel).transpose()?;
     if let Some(short_link) = &short_link {
         debug_log::write(
             Area::Web,
             format_args!(
-                "Short link {link} leads to {} in {}",
-                short_link.target,
+                "Short link {} leads to {} in {}",
+                mirrors::sanitize_url_for_display(link),
+                mirrors::sanitize_url_for_display(&short_link.target),
                 debug_log::format_elapsed(short_start.elapsed())
             ),
         );
@@ -1384,19 +1692,33 @@ fn follow(link: &str, cancel: &CancelToken) -> Result<Followed, PreviewError> {
         .as_ref()
         .map_or(link, |short_link| short_link.target.as_str());
     let mirror_start = Instant::now();
-    let mirror = mirrors::resolve(link, cancel).transpose()?;
-    if let Some(mirror) = &mirror {
+    let aggregator = mirrors::resolve_all(link, cancel).transpose()?;
+    let chosen = aggregator.as_ref().and_then(|resolved| {
+        resolved
+            .mirrors
+            .iter()
+            .find(|entry| {
+                entry.status != mirrors::MirrorStatus::Dead
+                    && mirrors::is_supported_mirror(&entry.url)
+            })
+            .map(|entry| entry.url.clone())
+    });
+    if let Some(resolved) = &aggregator {
         debug_log::write(
             Area::Web,
             format_args!(
-                "Mirror page {link} gives {mirror} in {}",
+                "Mirror page {} listed {} mirror(s) in {}",
+                mirrors::sanitize_url_for_display(&resolved.aggregator_url),
+                resolved.mirrors.len(),
                 debug_log::format_elapsed(mirror_start.elapsed())
             ),
         );
     }
     Ok(Followed {
-        link: mirror.unwrap_or_else(|| link.to_owned()),
+        input_url,
+        link: chosen.unwrap_or_else(|| link.to_owned()),
         short_link,
+        aggregator,
     })
 }
 
@@ -1435,6 +1757,7 @@ fn from_gallery(video: VideoInfo) -> Fetched {
     Fetched {
         video,
         missing_js_runtime: false,
+        mirrors: Vec::new(),
     }
 }
 
@@ -1630,6 +1953,7 @@ mod tests {
             links: Vec::new(),
             trackers: Vec::new(),
             direct: None,
+            checksum: None,
         }
     }
 
@@ -1744,11 +2068,13 @@ mod tests {
     #[test]
     fn a_short_link_to_an_unknown_site_says_where_it_leads() {
         let followed = Followed {
+            input_url: "https://bit.ly/example".to_owned(),
             link: "https://www.example.com/page".to_owned(),
             short_link: Some(ShortLink {
                 site: "Bitly",
                 target: "https://www.example.com/page".to_owned(),
             }),
+            aggregator: None,
         };
         let (result, _) = read(
             &followed.link,
@@ -1772,8 +2098,10 @@ mod tests {
         );
 
         let pasted = Followed {
+            input_url: followed.link.clone(),
             link: followed.link.clone(),
             short_link: None,
+            aggregator: None,
         };
         assert_eq!(
             pasted.explain(PreviewError::UnsupportedSite),
@@ -1787,8 +2115,10 @@ mod tests {
         assert_eq!(
             follow(link, &CancelToken::new()),
             Ok(Followed {
+                input_url: link.to_owned(),
                 link: link.to_owned(),
                 short_link: None,
+                aggregator: None,
             })
         );
     }
@@ -2034,6 +2364,122 @@ mod tests {
                 ..zip
             }),
             None
+        );
+    }
+
+    #[test]
+    fn aggregator_fallback_skips_dead_steps_past_host_failure_and_keeps_statuses() {
+        let dead_url = "https://gofile.io/d/dead1".to_owned();
+        let failed_url = "https://www.mediafire.com/file/mf1/ModPack_v2.zip/file".to_owned();
+        let ok_url = "https://mega.nz/file/ok1#key".to_owned();
+        let agg_url = "https://multiup.io/en/mirror/xyz".to_owned();
+        let resolved = mirrors::ResolvedMirrors {
+            site_name: "MultiUp".to_owned(),
+            aggregator_url: agg_url.clone(),
+            mirrors: vec![
+                mirrors::MirrorEntry {
+                    url: dead_url.clone(),
+                    host_name: "Gofile".to_owned(),
+                    status: mirrors::MirrorStatus::Dead,
+                    kind: mirrors::MirrorKind::Mirror,
+                    error_kind: None,
+                    site: None,
+                    video_id: None,
+                    checksum: None,
+                },
+                mirrors::MirrorEntry {
+                    url: failed_url.clone(),
+                    host_name: "MediaFire".to_owned(),
+                    status: mirrors::MirrorStatus::Untried,
+                    kind: mirrors::MirrorKind::Mirror,
+                    error_kind: None,
+                    site: None,
+                    video_id: None,
+                    checksum: None,
+                },
+                mirrors::MirrorEntry {
+                    url: ok_url.clone(),
+                    host_name: "MEGA".to_owned(),
+                    status: mirrors::MirrorStatus::Untried,
+                    kind: mirrors::MirrorKind::Mirror,
+                    error_kind: None,
+                    site: None,
+                    video_id: None,
+                    checksum: None,
+                },
+            ],
+        };
+        let followed = Followed {
+            input_url: agg_url.clone(),
+            link: ok_url.clone(),
+            short_link: None,
+            aggregator: Some(resolved.clone()),
+        };
+        let asked = RefCell::new(Vec::new());
+        let (result, all_mirrors) = read_aggregator_with(
+            &followed,
+            &resolved,
+            &CancelToken::new(),
+            |candidate| {
+                asked.borrow_mut().push(candidate.to_owned());
+                if candidate == failed_url {
+                    Err(PreviewError::Unavailable {
+                        detail: "removed".to_owned(),
+                    })
+                } else {
+                    Ok(Fetched {
+                        video: VideoInfo {
+                            site: "mega".to_owned(),
+                            site_name: "mega.nz".to_owned(),
+                            video_id: "ok1".to_owned(),
+                            url: ok_url.clone(),
+                            title: "ModPack_v2.zip".to_owned(),
+                            uploader: None,
+                            account: None,
+                            duration_seconds: None,
+                            upload_date: None,
+                            thumbnail_url: None,
+                            best_height: None,
+                            post: None,
+                            files: Some(FileContents {
+                                count: 1,
+                                bytes: 4096,
+                            }),
+                            post_files: Vec::new(),
+                            shared_files: Vec::new(),
+                            playlist: None,
+                            tags: Vec::new(),
+                            pixiv: None,
+                            fanbox: None,
+                            links: Vec::new(),
+                            trackers: Vec::new(),
+                            direct: None,
+                            checksum: None,
+                        },
+                        missing_js_runtime: false,
+                        mirrors: Vec::new(),
+                    })
+                }
+            },
+            |error, _| error,
+        );
+        let fetched = result.expect("fallback succeeds on second alive mirror");
+        assert_eq!(fetched.video.url, ok_url);
+        assert_eq!(*asked.borrow(), [failed_url.clone(), ok_url.clone()]);
+        let status_of = |url: &str| {
+            all_mirrors
+                .iter()
+                .find(|entry| entry.url == url)
+                .map(|entry| entry.status)
+        };
+        assert_eq!(status_of(&dead_url), Some(mirrors::MirrorStatus::Dead));
+        assert_eq!(status_of(&failed_url), Some(mirrors::MirrorStatus::Dead));
+        assert_eq!(status_of(&ok_url), Some(mirrors::MirrorStatus::Ready));
+        assert!(
+            all_mirrors
+                .iter()
+                .any(|entry| entry.kind == mirrors::MirrorKind::Aggregator && entry.url == agg_url),
+            "aggregator URL must remain saved as alias: {all_mirrors:?}"
         );
     }
 }

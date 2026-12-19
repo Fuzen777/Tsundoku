@@ -92,6 +92,10 @@ pub struct VideoInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub direct: Option<DirectDetails>,
+    /// Normalized content checksum reported by a file host (`"sha256:<hex>"`, `"sha1:<hex>"`, `"md5:<hex>"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checksum: Option<String>,
 }
 
 /// Details kept on a direct HTTP file `VideoInfo` so Rules and Downloads tell browser hand-offs apart from pasted
@@ -676,6 +680,8 @@ pub struct Fetched {
     pub video: VideoInfo,
     /// yt-dlp ran without Deno, so YouTube may have offered fewer formats.
     pub missing_js_runtime: bool,
+    /// Known mirror/alias URLs discovered while reading (aggregator pages, short links, alternates).
+    pub mirrors: Vec<crate::mirrors::MirrorEntry>,
 }
 
 /// The link to give yt-dlp: trimmed, with "https://" added when it has none ("youtu.be/…"). Only http and https
@@ -718,6 +724,7 @@ pub fn fetch(
     Ok(Fetched {
         video: parse_info(&answer.json)?,
         missing_js_runtime: answer.missing_js_runtime,
+        mirrors: Vec::new(),
     })
 }
 
@@ -1091,6 +1098,7 @@ pub(crate) fn parse_info(json: &str) -> Result<VideoInfo, PreviewError> {
         links: Vec::new(),
         trackers: Vec::new(),
         direct: None,
+        checksum: None,
         tags: tags_from(
             info.tags
                 .unwrap_or_default()

@@ -54,6 +54,8 @@ import type { HistoryInsights } from "./bindings/HistoryInsights"
 import type { HistoryQuery } from "./bindings/HistoryQuery"
 import type { HistoryPage } from "./bindings/HistoryPage"
 import type { HistorySize } from "./bindings/HistorySize"
+import type { FoldedMirror } from "./bindings/FoldedMirror"
+import type { MirrorEntry } from "./bindings/MirrorEntry"
 import type { LinkFileKind } from "./bindings/LinkFileKind"
 import type { LinkPreview } from "./bindings/LinkPreview"
 import type { ListArrangements } from "./bindings/ListArrangements"
@@ -228,6 +230,8 @@ export const queryKeys = {
 const TOOL_PROGRESS_EVENT = "tool-progress"
 /** Sent by the core when a tool changed on its own, such as yt-dlp's or gallery-dl's daily update. */
 const TOOLS_CHANGED_EVENT = "tools-changed"
+/** Sent by the core when an incoming link folds into an active Pending or Downloads item as an alternate mirror. */
+const MIRROR_FOLDED_EVENT = "mirror-folded"
 /** Sent by the core with every queue item when the queue changes. */
 const QUEUE_CHANGED_EVENT = "queue-changed"
 /** Sent by the core while a download runs. */
@@ -802,6 +806,7 @@ export function addToQueue(
   packageId: number | null = null,
   cookieSource: CookieSource | null = null,
   quality: QualitySelection | null = null,
+  mirrors: MirrorEntry[] = [],
 ): Promise<QueueItem> {
   if (!isTauri()) {
     return Promise.resolve(
@@ -812,7 +817,7 @@ export function addToQueue(
     video,
     presetId,
     overwrite,
-    options: { folder, ruleId, password, packageId, cookieSource, quality: quality ?? undefined },
+    options: { folder, ruleId, password, packageId, cookieSource, quality: quality ?? undefined, mirrors },
   })
 }
 
@@ -825,11 +830,12 @@ export function addPostToQueue(
   password: string | null = null,
   packageId: number | null = null,
   cookieSource: CookieSource | null = null,
+  mirrors: MirrorEntry[] = [],
 ): Promise<QueueItem> {
   if (!isTauri()) return Promise.resolve(standInPackageActions.addToQueue(video, "best-video", false, folder, ruleId, packageId, cookieSource))
   return invoke<QueueItem>("add_post_to_queue", {
     video,
-    options: { folder, ruleId, password, packageId, cookieSource },
+    options: { folder, ruleId, password, packageId, cookieSource, mirrors },
   })
 }
 
@@ -1091,6 +1097,23 @@ export async function retryDownload(id: number): Promise<void> {
   await invoke("retry_download", { id })
 }
 
+/** Switches a queue item to another known mirror URL, clearing partial files and requeuing it. */
+export function switchQueueMirror(id: number, mirrorUrl: string): Promise<QueueItem> {
+  if (!isTauri()) return Promise.resolve(standIns.switchQueueMirror(id, mirrorUrl))
+  return invoke<QueueItem>("switch_queue_mirror", { id, mirrorUrl })
+}
+
+/** Switches a queue item to its next highest-ranked untried or ready alternate mirror. */
+export function tryNextQueueMirror(id: number): Promise<QueueItem> {
+  if (!isTauri()) return Promise.resolve(standIns.tryNextQueueMirror(id))
+  return invoke<QueueItem>("try_next_queue_mirror", { id })
+}
+
+export function onMirrorFolded(handler: (folded: FoldedMirror) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<FoldedMirror>(MIRROR_FOLDED_EVENT, (event) => handler(event.payload))
+}
+
 /** Try Now: starts a download that waits to try again, or for its site, as soon as there's room. */
 export async function tryDownloadNow(id: number): Promise<void> {
   if (!isTauri()) return outsideTauri()
@@ -1337,6 +1360,24 @@ export function clearRemovedLinks(): Promise<number> {
 export async function readPendingLinkAgain(id: number): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("read_pending_link_again", { id })
+}
+
+/** Switches a Pending link to another known mirror URL and re-reads it. */
+export async function switchPendingMirror(id: number, mirrorUrl: string): Promise<void> {
+  if (!isTauri()) {
+    standIns.switchPendingMirror(id, mirrorUrl)
+    return
+  }
+  await invoke("switch_pending_mirror", { id, mirrorUrl })
+}
+
+/** Switches a Pending link to its next highest-ranked untried or ready alternate mirror and re-reads it. */
+export async function tryNextPendingMirror(id: number): Promise<void> {
+  if (!isTauri()) {
+    standIns.tryNextPendingMirror(id)
+    return
+  }
+  await invoke("try_next_pending_mirror", { id })
 }
 
 /** A listing's picker downloaded what was ticked (`picked`) and left `skipped` unticked: the listing, by its page,

@@ -1189,6 +1189,7 @@ mod tests {
             file(FileSource::MediaFire(hosts::mediafire::MediaFireFile {
                 quick_key: "abc123".to_owned(),
                 sha256: None,
+                md5: None,
                 direct: None,
             }))
         };
@@ -1310,6 +1311,7 @@ mod tests {
             source: FileSource::MediaFire(MediaFireFile {
                 quick_key: "abc123".to_owned(),
                 sha256: None,
+                md5: None,
                 direct: None,
             }),
         };

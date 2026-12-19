@@ -13,6 +13,7 @@ import {
   FolderInput,
   FolderSearch,
   FolderOpen,
+  Globe,
   History,
   Images,
   Link,
@@ -51,6 +52,7 @@ import {
 } from "../api"
 import type { DownloadKind } from "../bindings/DownloadKind"
 import type { FileState } from "../bindings/FileState"
+import type { HistoryAlias } from "../bindings/HistoryAlias"
 import type { HistoryExportFormat } from "../bindings/HistoryExportFormat"
 import type { HistoryFile } from "../bindings/HistoryFile"
 import type { HistoryOrigin } from "../bindings/HistoryOrigin"
@@ -63,7 +65,7 @@ import { useCopy, useCopyLink } from "../copyLink"
 import { ArrangeControls, GroupHeading } from "../components/ArrangedList"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
-import { ContextMenu } from "../components/ContextMenu"
+import { ContextMenu, type ContextMenuItem } from "../components/ContextMenu"
 import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
 import { HistoryDatePopover } from "../components/HistoryDatePopover"
@@ -88,6 +90,7 @@ import { ListingPicture } from "../components/ListingPicker"
 import { historyCreatorPicture } from "../creatorPictures"
 import { knownTileShapes } from "../masonryLayout"
 import { historyGalleryInfo } from "../multiImagePreview"
+import { historyDownloadMirrors, sanitizeMirrorUrlForDisplay } from "../mirrors"
 import { onAControl } from "../queueItems"
 import { historyRenameTarget } from "../rename"
 import { describeHistoryError, type ErrorDescription } from "../errors"
@@ -304,6 +307,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
   const total = data?.pages[0]?.total
   const [openFiles, toggleFiles] = useToggledIds()
   const [openDownloads, toggleDownloads] = useToggledIds()
+  const [openMirrors, toggleMirrors] = useToggledIds()
 
   const head = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -629,6 +633,8 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
       onToggleFiles={toggleFiles}
       downloadsOpen={openDownloads.has(video.id)}
       onToggleDownloads={toggleDownloads}
+      mirrorsOpen={openMirrors.has(video.id)}
+      onToggleMirrors={toggleMirrors}
       onMoveFiles={moveFiles}
       onLocateFiles={locateFiles}
       onRename={setRenaming}
@@ -1124,34 +1130,53 @@ function HistoryTile({
           cacheOnDisk: false,
         })
     : undefined
-  const menuItems = (): MenuItem[] => [
-    ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
-    ...(exists
-      ? [
-          { label: strings.filePreview.preview, icon: Eye, onSelect: openBuiltInPreview },
-          { label: text.openFile, icon: Play, onSelect: () => run(() => openDownload(lastDownload.id)) },
-          { label: text.showInFolder, icon: FolderOpen, onSelect: () => run(() => showDownloadInFolder(lastDownload.id)) },
-        ]
-      : []),
-    { label: strings.openLink, icon: ExternalLink, onSelect: () => run(() => openWebPage(video.url)) },
-    { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
-    place.shown
-      ? { label: strings.tiles.hideDetails, icon: PanelBottomClose, onSelect: onHide }
-      : { label: strings.tiles.showDetails, icon: PanelBottomOpen, onSelect: onShow },
-    ...(tileRename
-      ? [
-          {
-            label: tileRename.kind === "file" ? strings.rename.renameFile : strings.rename.renameFolder,
-            icon: Pencil,
-            onSelect: () => onRename(video),
-          },
-        ]
-      : []),
-    { label: text.downloadAgain, icon: RotateCcw, onSelect: () => showLink(video.url) },
-    ...(exists ? [] : [{ label: text.locateFiles, icon: FolderSearch, onSelect: () => void onLocateFiles(video.id) }]),
-    { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
-    { label: text.forget, icon: Trash2, danger: true, onSelect: () => run(() => forgetOne(queryClient, video)) },
-  ]
+  const menuItems = (): ContextMenuItem[] => {
+    const mirrorOptions = historyDownloadMirrors(video)
+    return [
+      ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
+      ...(exists
+        ? [
+            { label: strings.filePreview.preview, icon: Eye, onSelect: openBuiltInPreview },
+            { label: text.openFile, icon: Play, onSelect: () => run(() => openDownload(lastDownload.id)) },
+            { label: text.showInFolder, icon: FolderOpen, onSelect: () => run(() => showDownloadInFolder(lastDownload.id)) },
+          ]
+        : []),
+      { label: strings.openLink, icon: ExternalLink, onSelect: () => run(() => openWebPage(video.url)) },
+      { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
+      place.shown
+        ? { label: strings.tiles.hideDetails, icon: PanelBottomClose, onSelect: onHide }
+        : { label: strings.tiles.showDetails, icon: PanelBottomOpen, onSelect: onShow },
+      ...(tileRename
+        ? [
+            {
+              label: tileRename.kind === "file" ? strings.rename.renameFile : strings.rename.renameFolder,
+              icon: Pencil,
+              onSelect: () => onRename(video),
+            },
+          ]
+        : []),
+      { label: text.downloadAgain, icon: RotateCcw, onSelect: () => showLink(video.url) },
+      ...(mirrorOptions.length > 1
+        ? [
+            {
+              label: strings.mirrors.downloadAgainFrom,
+              icon: RotateCcw,
+              items: mirrorOptions.map((option) => ({
+                label: option.isOriginal
+                  ? `${option.hostName} (${strings.mirrors.original})`
+                  : option.kind !== "mirror"
+                    ? `${option.hostName} (${strings.mirrors.kind[option.kind]})`
+                    : option.hostName,
+                onSelect: () => showLink(option.url),
+              })),
+            },
+          ]
+        : []),
+      ...(exists ? [] : [{ label: text.locateFiles, icon: FolderSearch, onSelect: () => void onLocateFiles(video.id) }]),
+      { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
+      { label: text.forget, icon: Trash2, danger: true, onSelect: () => run(() => forgetOne(queryClient, video)) },
+    ]
+  }
   return (
     <ItemTile
       id={video.id}
@@ -1225,6 +1250,9 @@ interface HistoryRowProps {
   /** Whether the list of the video's downloads is open. */
   downloadsOpen: boolean
   onToggleDownloads: (videoId: number) => void
+  /** Whether the list of saved mirror aliases is open. */
+  mirrorsOpen: boolean
+  onToggleMirrors: (videoId: number) => void
   /** Move Files…, for this video alone. */
   onMoveFiles: (videoIds: number[]) => Promise<void>
   /** Locate Files…, for this video, offered while its files are missing. */
@@ -1261,6 +1289,8 @@ const HistoryRow = memo(function HistoryRow({
   onToggleFiles,
   downloadsOpen,
   onToggleDownloads,
+  mirrorsOpen,
+  onToggleMirrors,
   onMoveFiles,
   onLocateFiles,
   onRename,
@@ -1299,23 +1329,42 @@ const HistoryRow = memo(function HistoryRow({
           cacheOnDisk: false,
         })
     : undefined
-  const rowMenuItems = (): MenuItem[] => [
-    ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
-    ...(exists
-      ? [
-          { label: strings.filePreview.preview, icon: Eye, onSelect: openBuiltInPreview },
-          { label: text.openFile, icon: Play, onSelect: () => run(() => openDownload(lastDownload.id)) },
-          { label: text.showInFolder, icon: FolderOpen, onSelect: () => run(() => showDownloadInFolder(lastDownload.id)) },
-        ]
-      : []),
-    { label: strings.openLink, icon: ExternalLink, onSelect: () => run(() => openWebPage(video.url)) },
-    { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
-    ...(renameTarget ? [{ label: renameLabel, icon: Pencil, onSelect: () => onRename(video) }] : []),
-    { label: text.downloadAgain, icon: RotateCcw, onSelect: () => showLink(video.url) },
-    ...(exists ? [] : [{ label: text.locateFiles, icon: FolderSearch, onSelect: () => void onLocateFiles(video.id) }]),
-    { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
-    { label: text.forget, icon: Trash2, danger: true, onSelect: forget },
-  ]
+  const rowMenuItems = (): ContextMenuItem[] => {
+    const mirrorOptions = historyDownloadMirrors(video)
+    return [
+      ...(openGallery ? [{ label: strings.imageGallery.previewImages, icon: Images, onSelect: openGallery }] : []),
+      ...(exists
+        ? [
+            { label: strings.filePreview.preview, icon: Eye, onSelect: openBuiltInPreview },
+            { label: text.openFile, icon: Play, onSelect: () => run(() => openDownload(lastDownload.id)) },
+            { label: text.showInFolder, icon: FolderOpen, onSelect: () => run(() => showDownloadInFolder(lastDownload.id)) },
+          ]
+        : []),
+      { label: strings.openLink, icon: ExternalLink, onSelect: () => run(() => openWebPage(video.url)) },
+      { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(video.url) },
+      ...(renameTarget ? [{ label: renameLabel, icon: Pencil, onSelect: () => onRename(video) }] : []),
+      { label: text.downloadAgain, icon: RotateCcw, onSelect: () => showLink(video.url) },
+      ...(mirrorOptions.length > 1
+        ? [
+            {
+              label: strings.mirrors.downloadAgainFrom,
+              icon: RotateCcw,
+              items: mirrorOptions.map((option) => ({
+                label: option.isOriginal
+                  ? `${option.hostName} (${strings.mirrors.original})`
+                  : option.kind !== "mirror"
+                    ? `${option.hostName} (${strings.mirrors.kind[option.kind]})`
+                    : option.hostName,
+                onSelect: () => showLink(option.url),
+              })),
+            },
+          ]
+        : []),
+      ...(exists ? [] : [{ label: text.locateFiles, icon: FolderSearch, onSelect: () => void onLocateFiles(video.id) }]),
+      { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
+      { label: text.forget, icon: Trash2, danger: true, onSelect: forget },
+    ]
+  }
 
   const canSpacePreview = exists || Boolean(openGallery)
 
@@ -1412,6 +1461,13 @@ const HistoryRow = memo(function HistoryRow({
                 label={text.downloadCount(video.downloadCount)}
               />
             )}
+            {video.aliases.length > 0 && (
+              <ExpandToggle
+                expanded={mirrorsOpen}
+                onToggle={() => onToggleMirrors(video.id)}
+                label={strings.mirrors.knownMirrors(video.aliases.length)}
+              />
+            )}
           </div>
         </div>
         <div className="flex shrink-0 items-center">
@@ -1440,6 +1496,9 @@ const HistoryRow = memo(function HistoryRow({
       </div>
       {filesOpen && <FileList downloadId={lastDownload.id} onError={setError} />}
       {downloadsOpen && <DownloadList videoId={video.id} onError={setError} />}
+      {mirrorsOpen && video.aliases.length > 0 && (
+        <KnownMirrorsList aliases={video.aliases} onDownloadAgain={showLink} onError={setError} />
+      )}
       {error && <StatusMessage tone="danger" {...error} />}
       {menu.at && (
         <ContextMenu
@@ -1561,6 +1620,63 @@ function FileList({ downloadId, onError }: { downloadId: number; onError: (error
 /** The last part of a Windows or other path. */
 function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path
+}
+
+/** Every saved mirror or alias recorded for a History entry, with sanitized URLs and redownload/open/copy actions. */
+function KnownMirrorsList({
+  aliases,
+  onDownloadAgain,
+  onError,
+}: {
+  aliases: readonly HistoryAlias[]
+  onDownloadAgain: (url: string) => void
+  onError: (error: ErrorDescription) => void
+}) {
+  const copyLink = useCopyLink()
+  const run = (action: () => Promise<void>) =>
+    action().catch((caught: unknown) => onError(describeHistoryError(caught)))
+  return (
+    <div className="ml-38 flex flex-col divide-y divide-line border-t border-line">
+      {aliases.map((alias) => {
+        const displayUrl = sanitizeMirrorUrlForDisplay(alias.url)
+        return (
+          <div key={alias.url} className="flex items-center gap-3 py-1.5">
+            <SiteIcon
+              page={alias.url}
+              site={alias.hostName}
+              fallback={<Globe size={14} className="shrink-0 text-fg-muted" />}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="flex items-center gap-1.5 text-xs font-medium text-fg">
+                <span className="truncate">{alias.hostName}</span>
+                {alias.kind !== "mirror" && (
+                  <span className="shrink-0 text-[11px] font-normal text-fg-muted">
+                    {strings.mirrors.kind[alias.kind]}
+                  </span>
+                )}
+              </p>
+              <p className="truncate text-xs text-fg-muted select-text" data-tooltip={displayUrl}>
+                {displayUrl}
+              </p>
+            </div>
+            <div className="flex shrink-0">
+              <IconButton
+                label={text.downloadAgain}
+                icon={RotateCcw}
+                onClick={() => onDownloadAgain(alias.url)}
+              />
+              <IconButton
+                label={strings.openLink}
+                icon={ExternalLink}
+                onClick={() => void run(() => openWebPage(alias.url))}
+              />
+              <IconButton label={strings.copyLink.label} icon={Link} onClick={() => copyLink(alias.url)} />
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 /** Every download of a video, for a row that's expanded. */

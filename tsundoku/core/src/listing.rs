@@ -1134,6 +1134,7 @@ pub fn read_any_with_progress(
     Ok(Found::One(Fetched {
         video: metadata::parse_info(&answer.json)?,
         missing_js_runtime: answer.missing_js_runtime,
+        mirrors: Vec::new(),
     }))
 }
 
@@ -2013,6 +2014,7 @@ fn item_from_entry(entry: &Value, rough_dates: bool) -> Option<ListedItem> {
             links: Vec::new(),
             trackers: Vec::new(),
             direct: None,
+            checksum: None,
         },
         approximate_date,
         last_download: None,

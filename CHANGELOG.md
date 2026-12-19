@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.210 · 2026-12-19
+
+### Added
+
+- **Mirror Detection, Folding, Failure Fallback, and History Aliases (TSUN-121)**:
+  - **Three-Layer Automatic Detection & Folding**: MultiUp and Mirrored.to keep all listed mirrors, the aggregator page URL, and any resolved short link as aliases; separate links across **Pending**, **Downloads**, and **History** fold automatically via cross-host exact non-generic filename + exact non-zero byte size, identical host checksum (`MD5`/`SHA-1` on MediaFire, OneDrive, and Filemail), or matching multi-file shared folder lists (never folding links with different known non-zero byte sizes); same-batch pastes/drops/Click'n'Load/post links also fold distinct-host siblings sharing a non-generic filename slug when one fails before returning a byte size. Folding an incoming duplicate link into an existing item shows a toast (`Added as mirror to <title>.`).
+  - **Zero-Bloat Mirror Controls**: cards with no alternate mirrors stay unchanged; cards with alternates show a compact **`+N Mirrors`** pill opening a portaled popover of active primary, alternates (with `Ready`, `Untried`, `Needs Account`, `Dead`, or `Failed` statuses), and reference aliases (`Mirror Page`, `Short Link`), each with **Use This Mirror** and **Open Link**, plus a right-click **`Switch Mirror…`** submenu across **Pending** and **Downloads** List rows and Masonry/Gallery tiles.
+  - **Failure Fallback**: initial aggregator reads automatically step through ranked alive mirrors on host/access failures while keeping all statuses; later **Pending** and **Downloads** failures never swap silently mid-download and instead offer inline **Try Another Mirror** and **Switch Mirror (N Available)** inside `FailureFixes`, deleting partial files cleanly and requeuing when switching an active download.
+  - **Durable History Aliases**: added SQLite migration 56 (`pending_links.mirrors`, `queue_items.mirrors`, and `download_aliases` with backup/restore and forget-cascade support), extended duplicate detection across Preview, Pending, Downloads, and Browser Hand-Over (preserving same-host non-duplicate safety and stripping credentials/sensitive query secrets), and added a subtle **`N Known Mirrors`** toggle plus right-click **`Download Again From…`** submenu in **History** so dead original links can be redownloaded from any saved mirror.
+
 ## 0.2.209 · 2026-12-19
 
 ### Improved

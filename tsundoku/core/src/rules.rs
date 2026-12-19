@@ -1057,6 +1057,7 @@ pub fn stand_in(url: &str, uploader: Option<&str>, account: Option<&str>) -> Vid
         links: Vec::new(),
         trackers: Vec::new(),
         direct: None,
+        checksum: None,
     }
 }
 
@@ -2063,6 +2064,7 @@ pub fn video_for_link(link: &str) -> VideoInfo {
             links: Vec::new(),
             trackers: magnet.trackers,
             direct: None,
+            checksum: None,
         }
     } else {
         let host = sites::host(link)
@@ -2100,6 +2102,7 @@ pub fn video_for_link(link: &str) -> VideoInfo {
             links: Vec::new(),
             trackers: Vec::new(),
             direct: None,
+            checksum: None,
         }
     }
 }
@@ -2759,6 +2762,7 @@ mod tests {
             links: Vec::new(),
             trackers: Vec::new(),
             direct: None,
+            checksum: None,
         }
     }
 

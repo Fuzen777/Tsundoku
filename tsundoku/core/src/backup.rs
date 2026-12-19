@@ -324,6 +324,7 @@ fn replace_history(database: &Database, backup: &Path) -> Result<(), BackupError
             INSERT INTO main.videos SELECT * FROM backup.videos;
             INSERT INTO main.downloads SELECT * FROM backup.downloads;
             INSERT INTO main.download_files SELECT * FROM backup.download_files;
+            INSERT INTO main.download_aliases SELECT * FROM backup.download_aliases;
             DELETE FROM main.past_passwords;
             INSERT INTO main.past_passwords SELECT * FROM backup.past_passwords;
             DELETE FROM main.queue_items WHERE state = 'done';",
@@ -764,5 +765,51 @@ mod tests {
 
         let portable = settings_to_restore(backed_up, &current, true);
         assert_eq!(portable.downloads.folder.as_deref(), Some("Downloads"));
+    }
+
+    #[test]
+    fn backup_and_restore_preserves_download_aliases() {
+        let test = TestData::new();
+        test.add_video("mirrored");
+        test.database
+            .lock()
+            .execute(
+                "INSERT INTO download_aliases (video, url, canonical_url, host_name, kind, site, video_id, checksum, created_at)
+                 VALUES (
+                     (SELECT id FROM videos WHERE video_id = 'mirrored'),
+                     'https://mega.nz/file/ALT#key',
+                     'https://mega.nz/file/ALT',
+                     'mega.nz',
+                     'mirror',
+                     'mega',
+                     'ALT',
+                     'deadbeef',
+                     123
+                 )",
+                [],
+            )
+            .unwrap();
+
+        create(&test.data(), &test.backup_path()).unwrap();
+        test.database
+            .lock()
+            .execute("DELETE FROM download_aliases", [])
+            .unwrap();
+        assert_eq!(test.count("download_aliases"), 0);
+
+        restore(&test.data(), &test.backup_path()).unwrap();
+        assert_eq!(test.count("download_aliases"), 1);
+        let (url, host_name, checksum): (String, String, Option<String>) = test
+            .database
+            .lock()
+            .query_row(
+                "SELECT url, host_name, checksum FROM download_aliases LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(url, "https://mega.nz/file/ALT#key");
+        assert_eq!(host_name, "mega.nz");
+        assert_eq!(checksum.as_deref(), Some("deadbeef"));
     }
 }

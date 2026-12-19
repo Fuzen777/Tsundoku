@@ -99,6 +99,7 @@ describe("multiImagePreview", () => {
       downloadCount: 1,
       thumbnailFile: null,
       creatorPicture: null,
+      aliases: [],
     } as HistoryVideo
 
     expect(historyGalleryInfo(hist)?.count).toBe(4)

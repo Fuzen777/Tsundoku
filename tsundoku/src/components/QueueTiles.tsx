@@ -37,6 +37,7 @@ import {
   retryDownload,
   showDownloadInFolder,
   stopDownload,
+  switchQueueMirror,
   tryDownloadNow,
 } from "../api"
 import type { QueueItem } from "../bindings/QueueItem"
@@ -46,6 +47,7 @@ import { describeDownloadError, type ErrorDescription } from "../errors"
 import { joinDetails } from "../format"
 import { describeHold } from "../holds"
 import { videoGalleryInfo } from "../multiImagePreview"
+import { switchMirrorMenuItems } from "../mirrors"
 import { useAppActions } from "../navigation"
 import { cachedPreviewSource } from "../previewThumbnails"
 import { knownTileShapes } from "../masonryLayout"
@@ -316,9 +318,19 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
           onError(null)
           action().catch((caught: unknown) => onError(describeDownloadError(caught)))
         })
-        if (pkgItems.length === 0) return base
+        const mirrorItems =
+          state !== "done"
+            ? switchMirrorMenuItems({
+                mirrors: item.mirrors,
+                activeUrl: video.url,
+                activeHostName: video.siteName,
+                onSwitch: (url) => act((id) => switchQueueMirror(id, url).then(() => undefined)),
+              })
+            : []
+        const extra = [...pkgItems, ...mirrorItems]
+        if (extra.length === 0) return base
         const tailIndex = base.length - 1
-        return [...base.slice(0, tailIndex), ...pkgItems, ...base.slice(tailIndex)]
+        return [...base.slice(0, tailIndex), ...extra, ...base.slice(tailIndex)]
       }}
       onToggle={() => (shown ? onHide() : onShow(item.id, null))}
       onOpen={

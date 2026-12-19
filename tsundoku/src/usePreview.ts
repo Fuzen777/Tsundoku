@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { cancelPreview, fetchPreview, listingKind, openPendingListing } from "./api"
 import type { CookieSource } from "./bindings/CookieSource"
+import type { FoldedMirror } from "./bindings/FoldedMirror"
 import type { ItemKey } from "./bindings/ItemKey"
 import type { LinkPreview } from "./bindings/LinkPreview"
 import type { Listing } from "./bindings/Listing"
@@ -41,9 +42,13 @@ export type PreviewState =
  * The preview card's state. Showing a link replaces whatever was shown, and only the latest link's answer is kept:
  * the core cancels an earlier fetch, and an answer that arrives late is ignored.
  */
-export function usePreview() {
+export function usePreview(onFoldedMirror?: (folded: FoldedMirror) => void) {
   const [state, setState] = useState<PreviewState>({ stage: "idle" })
   const latestRequest = useRef(0)
+  const onFoldedRef = useRef(onFoldedMirror)
+  useEffect(() => {
+    onFoldedRef.current = onFoldedMirror
+  }, [onFoldedMirror])
 
   const show = useCallback(
     async (
@@ -77,6 +82,11 @@ export function usePreview() {
           cookieSource,
         )
         if (request === latestRequest.current) {
+          if (preview.kind === "foldedMirror") {
+            setState({ stage: "idle" })
+            onFoldedRef.current?.(preview)
+            return
+          }
           setState({ stage: "ready", preview, password, savedTicks: null, cookieSource })
         }
       } catch (error) {
@@ -128,6 +138,11 @@ export function usePreview() {
       try {
         const preview = await fetchPreview(link, password, null, () => {}, cookieSource)
         if (request === latestRequest.current) {
+          if (preview.kind === "foldedMirror") {
+            setState({ stage: "idle" })
+            onFoldedRef.current?.(preview)
+            return
+          }
           setState({ stage: "ready", preview, password, cookieSource })
         }
       } catch (error) {

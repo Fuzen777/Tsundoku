@@ -43,6 +43,8 @@ pub struct FilemailFile {
     pub transfer_id: String,
     pub name: String,
     pub size: u64,
+    /// Optional MD5 in lowercase hex when Filemail reported one during read.
+    pub md5: Option<String>,
 }
 
 /// Reads a Filemail link: the transfer's files with their sizes.
@@ -79,6 +81,14 @@ pub(super) fn read(
                     transfer_id: id.clone(),
                     name: file.filename.clone(),
                     size: file.filesize,
+                    md5: file
+                        .md5
+                        .as_deref()
+                        .filter(|md5| {
+                            md5.len() == 32
+                                && md5.chars().all(|character| character.is_ascii_hexdigit())
+                        })
+                        .map(str::to_ascii_lowercase),
                 }),
             }
         })

@@ -17,6 +17,7 @@ pub mod watcher;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -150,6 +151,9 @@ pub struct PendingLink {
     /// Previously removed from Pending and re-added via batch, clipboard, feed, or picker (`TSUN-114`).
     #[serde(default)]
     pub removed_before: bool,
+    /// Alternate mirrors and alias URLs attached to this pending link (`TSUN-121`).
+    #[serde(default)]
+    pub mirrors: Vec<crate::mirrors::MirrorEntry>,
 }
 
 /// What adding links did.
@@ -230,6 +234,28 @@ pub trait LinkReader: Send + Sync {
         cancel: &CancelToken,
     ) -> Result<Fetched, PreviewError>;
 
+    /// Reads what a link is, returning any mirror/alias entries discovered even if all candidate reads fail.
+    fn read_with_mirrors(
+        &self,
+        link: &str,
+        any_page: bool,
+        password: Option<&Password>,
+        cookie_source: Option<&CookieSource>,
+        rule_id: Option<&str>,
+        cancel: &CancelToken,
+    ) -> (
+        Result<Fetched, PreviewError>,
+        Vec<crate::mirrors::MirrorEntry>,
+    ) {
+        let outcome = self.read(link, any_page, password, cookie_source, rule_id, cancel);
+        let mirrors = outcome
+            .as_ref()
+            .ok()
+            .map(|fetched| fetched.mirrors.clone())
+            .unwrap_or_default();
+        (outcome, mirrors)
+    }
+
     /// Reads a channel, playlist, or account's initial listing page without touching `PreviewService` state.
     fn read_listing(
         &self,
@@ -257,6 +283,9 @@ pub trait PendingListener: Send + Sync {
 
     /// How links get added changed, from Settings or the tray's Watch Clipboard.
     fn options_changed(&self, _options: &AddingSettings) {}
+
+    /// An incoming link folded into an existing Pending link or Queue item as an alternate mirror (`TSUN-121`).
+    fn mirror_folded(&self, _folded: &crate::mirrors::FoldedMirror) {}
 }
 
 /// What the pending links use.
@@ -304,7 +333,15 @@ struct Entry {
     cookie_source: Option<CookieSource>,
     /// Set by single-link manual submission so resolved `(site, video_id)` also clears `removed_links`.
     clear_removed_on_read: bool,
+    /// Alternate mirrors and alias URLs persisted in `pending_links.mirrors` (`TSUN-121`).
+    mirrors: Vec<crate::mirrors::MirrorEntry>,
+    /// In-memory ingestion batch ID for Layer 3 same-batch URL-slug mirror cues (`TSUN-121`).
+    batch_id: Option<u64>,
+    /// True once the user manually switches mirrors, preventing auto-promotion from overriding their choice.
+    user_selected_mirror: bool,
 }
+
+static NEXT_BATCH_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Where a link came from, which decides how it's read and whether it stays once read (`leaves_once_read`). Kept in
 /// `pending_links.caught` as 0 to 3, so a version from before 0.1.54 reads a link from a file as copied, and one from
@@ -622,6 +659,7 @@ impl PendingLinks {
                 entry.fetched = Some(Fetched {
                     video,
                     missing_js_runtime: false,
+                    mirrors: Vec::new(),
                 });
                 entry.error = None;
                 entry.direct = Some(direct);
@@ -648,6 +686,7 @@ impl PendingLinks {
                     fetched: Some(Fetched {
                         video,
                         missing_js_runtime: false,
+                        mirrors: Vec::new(),
                     }),
                     error: None,
                     preset_id: None,
@@ -667,6 +706,9 @@ impl PendingLinks {
                         direct.store_id.as_deref(),
                     ),
                     clear_removed_on_read: false,
+                    mirrors: Vec::new(),
+                    batch_id: None,
+                    user_selected_mirror: false,
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -724,6 +766,7 @@ impl PendingLinks {
                 entry.fetched = Some(Fetched {
                     video,
                     missing_js_runtime: false,
+                    mirrors: Vec::new(),
                 });
                 entry.error = None;
                 entry.direct = direct_file;
@@ -750,6 +793,7 @@ impl PendingLinks {
                     fetched: Some(Fetched {
                         video,
                         missing_js_runtime: false,
+                        mirrors: Vec::new(),
                     }),
                     error: None,
                     preset_id: None,
@@ -772,6 +816,9 @@ impl PendingLinks {
                     direct: direct_file,
                     package_id: None,
                     clear_removed_on_read: false,
+                    mirrors: Vec::new(),
+                    batch_id: None,
+                    user_selected_mirror: false,
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -859,6 +906,9 @@ impl PendingLinks {
                     package_id: None,
                     cookie_source,
                     clear_removed_on_read: false,
+                    mirrors: Vec::new(),
+                    batch_id: None,
+                    user_selected_mirror: false,
                 };
                 entry.id = self.store.insert(&entry)?;
                 let id = entry.id;
@@ -1114,6 +1164,21 @@ impl PendingLinks {
                 .iter()
                 .map(|entry| (entry.link.clone(), entry.cookie_source.clone()))
                 .collect();
+            let mut mirror_keys: HashSet<String> = state
+                .entries
+                .iter()
+                .flat_map(|entry| {
+                    std::iter::once(crate::mirrors::canonical_mirror_url(&entry.link)).chain(
+                        entry
+                            .mirrors
+                            .iter()
+                            .map(|mirror| crate::mirrors::canonical_mirror_url(&mirror.url)),
+                    )
+                })
+                .filter(|key| !key.is_empty())
+                .collect();
+            let batch_id =
+                (links.len() >= 2).then(|| NEXT_BATCH_ID.fetch_add(1, Ordering::Relaxed));
             let added_at = seconds_since_epoch();
             let mut new = Vec::new();
             let how = origin.described(start_when_read);
@@ -1128,11 +1193,17 @@ impl PendingLinks {
                 if promote_removed {
                     self.store.forget_removed_url(&link)?;
                 }
-                if !here.insert((link.clone(), cookie_source.clone())) {
+                let canon_link = crate::mirrors::canonical_mirror_url(&link);
+                let already_mirror = !canon_link.is_empty() && mirror_keys.contains(&canon_link);
+                if already_mirror || !here.insert((link.clone(), cookie_source.clone())) {
                     outcome.already_pending += 1;
                     if promote_removed
                         && let Some(existing) = state.entries.iter().find(|entry| {
-                            entry.link == link && entry.cookie_source == cookie_source
+                            (entry.link == link
+                                || entry.mirrors.iter().any(|mirror| {
+                                    crate::mirrors::canonical_mirror_url(&mirror.url) == canon_link
+                                }))
+                                && entry.cookie_source == cookie_source
                         })
                     {
                         self.store
@@ -1144,6 +1215,9 @@ impl PendingLinks {
                         format_args!("{link} {how}, left out: in Pending already"),
                     );
                     continue;
+                }
+                if !canon_link.is_empty() {
+                    mirror_keys.insert(canon_link);
                 }
                 new.push(Entry {
                     id: 0,
@@ -1164,6 +1238,9 @@ impl PendingLinks {
                     package_id: None,
                     cookie_source: cookie_source.clone(),
                     clear_removed_on_read: promote_removed,
+                    mirrors: Vec::new(),
+                    batch_id,
+                    user_selected_mirror: false,
                 });
             }
             self.store.insert_all(&mut new)?;
@@ -1408,6 +1485,188 @@ impl PendingLinks {
         self.wake.notify_all();
         self.notify();
         Ok(())
+    }
+
+    /// Folds an incoming video's URL (and any discovered mirrors) into a matching Pending entry instead of creating a
+    /// duplicate row/preview. Returns `Some(FoldedMirror)` when a match was found and updated.
+    pub fn fold_mirror_for_video(
+        &self,
+        video: &VideoInfo,
+        incoming_mirrors: &[crate::mirrors::MirrorEntry],
+    ) -> Result<Option<crate::mirrors::FoldedMirror>, DownloadError> {
+        let incoming_canon = crate::mirrors::canonical_mirror_url(&video.url);
+        let incoming_keys: HashSet<String> = std::iter::once(incoming_canon.clone())
+            .chain(
+                incoming_mirrors
+                    .iter()
+                    .map(|mirror| crate::mirrors::canonical_mirror_url(&mirror.url)),
+            )
+            .filter(|key| !key.is_empty())
+            .collect();
+        let folded = {
+            let mut state = lock(&self.state);
+            let Some(entry) = state.entries.iter_mut().find(|entry| {
+                if entry.state == PendingState::NeedsPicking {
+                    return false;
+                }
+                if let Some(fetched) = &entry.fetched {
+                    if same_video(&fetched.video, video) {
+                        return !incoming_mirrors.is_empty();
+                    }
+                    if crate::mirrors::same_file_identity(&fetched.video, video) {
+                        return true;
+                    }
+                }
+                let entry_canon = crate::mirrors::canonical_mirror_url(&entry.link);
+                incoming_keys.contains(&entry_canon)
+                    || entry.mirrors.iter().any(|mirror| {
+                        incoming_keys.contains(&crate::mirrors::canonical_mirror_url(&mirror.url))
+                    })
+            }) else {
+                return Ok(None);
+            };
+            let before_len = entry.mirrors.len();
+            let mut changed = false;
+            if let Some(fetched) = &entry.fetched {
+                changed |= crate::mirrors::ensure_mirror(
+                    &mut entry.mirrors,
+                    crate::mirrors::mirror_from_video(
+                        &fetched.video,
+                        crate::mirrors::MirrorStatus::Ready,
+                    ),
+                );
+            } else if entry.state == PendingState::Failed
+                && let Some(error) = &entry.error
+            {
+                let (status, kind) = crate::mirrors::status_from_preview_error(error);
+                changed |= crate::mirrors::set_mirror_status(
+                    &mut entry.mirrors,
+                    &entry.link,
+                    status,
+                    Some(kind),
+                );
+            } else {
+                changed |= crate::mirrors::ensure_mirror(
+                    &mut entry.mirrors,
+                    crate::mirrors::MirrorEntry {
+                        url: crate::mirrors::sanitize_url_for_storage(&entry.link),
+                        host_name: crate::mirrors::display_host_name(&entry.link, None),
+                        status: crate::mirrors::MirrorStatus::Untried,
+                        kind: crate::mirrors::MirrorKind::Mirror,
+                        error_kind: None,
+                        site: None,
+                        video_id: None,
+                        checksum: None,
+                    },
+                );
+            }
+            changed |= crate::mirrors::ensure_mirror(
+                &mut entry.mirrors,
+                crate::mirrors::mirror_from_video(video, crate::mirrors::MirrorStatus::Ready),
+            );
+            changed |= crate::mirrors::merge_mirrors(&mut entry.mirrors, incoming_mirrors);
+            let promote = (entry.state == PendingState::Failed)
+                || (!entry.user_selected_mirror
+                    && entry.fetched.as_ref().is_some_and(|existing| {
+                        crate::mirrors::host_rank(&video.url)
+                            < crate::mirrors::host_rank(&existing.video.url)
+                    }));
+            if promote && entry.link != video.url {
+                entry.link = crate::mirrors::sanitize_url_for_storage(&video.url);
+                entry.state = PendingState::Ready;
+                entry.fetched = Some(Fetched {
+                    video: video.clone(),
+                    missing_js_runtime: false,
+                    mirrors: entry.mirrors.clone(),
+                });
+                entry.error = None;
+                changed = true;
+            }
+            if !changed {
+                return Ok(None);
+            }
+            self.store.update(entry)?;
+            let added_new = entry.mirrors.len() > before_len
+                || crate::mirrors::canonical_mirror_url(&entry.link) != incoming_canon;
+            added_new.then(|| crate::mirrors::FoldedMirror {
+                title: entry.fetched.as_ref().map_or_else(
+                    || video.title.clone(),
+                    |fetched| fetched.video.title.clone(),
+                ),
+                host_name: crate::mirrors::display_host_name(&video.url, Some(&video.site_name)),
+                target: crate::mirrors::FoldTarget::Pending,
+                target_id: entry.id,
+            })
+        };
+        if folded.is_some() {
+            self.notify();
+        }
+        Ok(folded)
+    }
+
+    /// Switches a Pending link to `mirror_url`, marks the user's explicit selection, and re-reads it immediately.
+    pub fn switch_mirror(&self, id: i64, mirror_url: &str) -> Result<(), DownloadError> {
+        let target_canon = crate::mirrors::canonical_mirror_url(mirror_url);
+        {
+            let mut state = lock(&self.state);
+            if let Some(active) = state.reading.get(&id) {
+                active.cancel.cancel();
+            }
+            let entry = find(&mut state.entries, id)?;
+            let target = entry
+                .mirrors
+                .iter()
+                .find(|mirror| {
+                    mirror.kind == crate::mirrors::MirrorKind::Mirror
+                        && crate::mirrors::canonical_mirror_url(&mirror.url) == target_canon
+                })
+                .cloned()
+                .ok_or(DownloadError::NotFound)?;
+            if entry.state == PendingState::Failed
+                && let Some(error) = &entry.error
+            {
+                let (status, kind) = crate::mirrors::status_from_preview_error(error);
+                crate::mirrors::set_mirror_status(
+                    &mut entry.mirrors,
+                    &entry.link,
+                    status,
+                    Some(kind),
+                );
+            } else if let Some(fetched) = &entry.fetched {
+                crate::mirrors::ensure_mirror(
+                    &mut entry.mirrors,
+                    crate::mirrors::mirror_from_video(
+                        &fetched.video,
+                        crate::mirrors::MirrorStatus::Ready,
+                    ),
+                );
+            }
+            entry.link = target.url;
+            entry.user_selected_mirror = true;
+            entry.state = PendingState::Waiting;
+            entry.fetched = None;
+            entry.error = None;
+            self.store.update(entry)?;
+        }
+        self.wake.notify_all();
+        self.notify();
+        Ok(())
+    }
+
+    /// Switches a Pending link to the next highest-ranked untried (or ready) alternate mirror.
+    pub fn try_next_mirror(&self, id: i64) -> Result<(), DownloadError> {
+        let next_url = {
+            let state = lock(&self.state);
+            let entry = state
+                .entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .ok_or(DownloadError::NotFound)?;
+            crate::mirrors::next_untried_mirror(&entry.mirrors, &entry.link)
+                .map(|mirror| mirror.url.clone())
+                .ok_or(DownloadError::NotFound)?
+        };
+        self.switch_mirror(id, &next_url)
     }
 
     /// A link that needs picking was dealt with in the preview card's picker: what was picked from it joined the queue,
@@ -1956,7 +2215,7 @@ impl PendingLinks {
                 .map_err(|error| DownloadError::Preset { error })?;
             let overwrite = self
                 .history
-                .last_download(&video.site, &video.video_id)
+                .last_download_for_video(&video, &entry.mirrors)
                 .ok()
                 .flatten()
                 .is_some_and(|last| last.preset == custom_preset.name);
@@ -1970,6 +2229,7 @@ impl PendingLinks {
                 cookie_source: entry.cookie_source.clone(),
                 headers,
                 custom_preset: Some(custom_preset),
+                mirrors: entry.mirrors.clone(),
             };
             match self
                 .queue
@@ -2027,6 +2287,7 @@ impl PendingLinks {
             cookie_source,
             headers,
             custom_preset: None,
+            mirrors: entry.mirrors.clone(),
         };
         let added = if let Some(direct) = entry.direct.clone() {
             self.queue.add_direct_with(video, direct, options)
@@ -2040,7 +2301,7 @@ impl PendingLinks {
                 })?;
             let overwrite = self
                 .history
-                .last_download(&video.site, &video.video_id)
+                .last_download_for_video(&video, &entry.mirrors)
                 .ok()
                 .flatten()
                 .is_some_and(|last| last.preset == preset.name);
@@ -2266,6 +2527,7 @@ impl PendingLinks {
                 }
             ),
         );
+        let discovered_mirrors: Mutex<Vec<crate::mirrors::MirrorEntry>> = Mutex::new(Vec::new());
         let (read, creator) = crate::creator_pictures::noting(|| {
             passwords::read_trying(
                 turn.password.clone(),
@@ -2273,17 +2535,22 @@ impl PendingLinks {
                 || self.queue.passwords().for_link(&turn.link),
                 &turn.cancel,
                 |password| {
-                    self.reader.read(
+                    let (result, mirrors) = self.reader.read_with_mirrors(
                         &turn.link,
                         turn.origin == LinkOrigin::Added,
                         password,
                         turn.cookie_source.as_ref(),
                         turn.rule_id.as_deref(),
                         &turn.cancel,
-                    )
+                    );
+                    if !mirrors.is_empty() {
+                        *lock(&discovered_mirrors) = mirrors;
+                    }
+                    result
                 },
             )
         });
+        let discovered_mirrors = discovered_mirrors.into_inner().unwrap_or_default();
         let (outcome, opened) = match read {
             Ok((fetched, opened)) => (Ok(fetched), opened),
             Err(error) => (Err(error), None),
@@ -2322,9 +2589,39 @@ impl PendingLinks {
             Ok(_) => self.queue.site_worked(&turn.link),
             Err(_) => {}
         }
+        // Fold into an active Queue item before locking Pending state so lock ordering stays acyclic.
+        if let Ok(fetched) = &outcome {
+            let mut combined_mirrors = fetched.mirrors.clone();
+            crate::mirrors::merge_mirrors(&mut combined_mirrors, &discovered_mirrors);
+            if let Ok(Some(folded)) = self
+                .queue
+                .fold_mirror_for_video(&fetched.video, &combined_mirrors)
+            {
+                let removed_folded = {
+                    let mut state = lock(&self.state);
+                    state.reading.remove(&turn.id);
+                    if let Some(index) = state.entries.iter().position(|entry| entry.id == turn.id)
+                    {
+                        state.entries.remove(index);
+                        let _ = self.store.delete(turn.id);
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if removed_folded {
+                    self.notify();
+                    if turn.origin != LinkOrigin::Copied {
+                        self.listener.mirror_folded(&folded);
+                    }
+                }
+                return;
+            }
+        }
         let settings = self.settings.get();
         let mut announce = None;
         let mut announce_to_pick = None;
+        let mut folded_notice: Option<crate::mirrors::FoldedMirror> = None;
         let mut preview_urls_to_cache: Vec<String> = Vec::new();
         {
             let mut state = lock(&self.state);
@@ -2351,23 +2648,234 @@ impl PendingLinks {
             if creator.is_some() {
                 state.entries[index].creator = creator;
             }
-            // Why it leaves, when it does.
-            let leaves = match &outcome {
+            if !discovered_mirrors.is_empty() {
+                crate::mirrors::merge_mirrors(
+                    &mut state.entries[index].mirrors,
+                    &discovered_mirrors,
+                );
+            }
+            let entry_batch_id = state.entries[index].batch_id;
+            let entry_link = state.entries[index].link.clone();
+            // Why it leaves (or folds into another Pending entry), when it does.
+            let fold_target = match &outcome {
                 Ok(fetched) => {
-                    let duplicate = state.entries.iter().find(|other| {
+                    let mut incoming_keys: HashSet<String> =
+                        HashSet::from([crate::mirrors::canonical_mirror_url(&fetched.video.url)]);
+                    for mirror in state.entries[index]
+                        .mirrors
+                        .iter()
+                        .chain(fetched.mirrors.iter())
+                    {
+                        let key = crate::mirrors::canonical_mirror_url(&mirror.url);
+                        if !key.is_empty() {
+                            incoming_keys.insert(key);
+                        }
+                    }
+                    state.entries.iter().position(|other| {
                         other.id != turn.id
-                            && other
-                                .fetched
-                                .as_ref()
-                                .is_some_and(|known| same_video(&known.video, &fetched.video))
-                    });
-                    match duplicate {
-                        Some(other) => Some(format!("#{} is the same", other.id)),
-                        None => self
-                            .leaves_once_read(turn.origin, &outcome, &turn.link)
-                            .then(|| "in Downloads or the history already".to_owned()),
+                            && other.state != PendingState::NeedsPicking
+                            && (other.fetched.as_ref().is_some_and(|known| {
+                                same_video(&known.video, &fetched.video)
+                                    || crate::mirrors::same_file_identity(
+                                        &known.video,
+                                        &fetched.video,
+                                    )
+                            }) || (!other.mirrors.is_empty()
+                                && (incoming_keys
+                                    .contains(&crate::mirrors::canonical_mirror_url(&other.link))
+                                    || other.mirrors.iter().any(|mirror| {
+                                        incoming_keys.contains(
+                                            &crate::mirrors::canonical_mirror_url(&mirror.url),
+                                        )
+                                    }))))
+                    })
+                }
+                Err(error)
+                    if !matches!(
+                        error,
+                        PreviewError::Cancelled
+                            | PreviewError::TooManyRequests { .. }
+                            | PreviewError::Playlist
+                            | PreviewError::PasswordNeeded { .. }
+                    ) =>
+                {
+                    entry_batch_id.and_then(|batch| {
+                        state.entries.iter().position(|other| {
+                            other.id != turn.id
+                                && other.batch_id == Some(batch)
+                                && other.state != PendingState::NeedsPicking
+                                && crate::mirrors::shares_batch_slug(
+                                    &entry_link,
+                                    None,
+                                    &other.link,
+                                    other.fetched.as_ref().map(|f| f.video.title.as_str()),
+                                )
+                        })
+                    })
+                }
+                Err(_) => None,
+            };
+            if let Some(target_index) = fold_target {
+                let incoming_mirrors = state.entries[index].mirrors.clone();
+                let incoming_origin = state.entries[index].origin;
+                let incoming_user_selected = state.entries[index].user_selected_mirror;
+                match outcome {
+                    Ok(fetched) => {
+                        let target = &mut state.entries[target_index];
+                        if let Some(known) = &target.fetched {
+                            crate::mirrors::ensure_mirror(
+                                &mut target.mirrors,
+                                crate::mirrors::mirror_from_video(
+                                    &known.video,
+                                    crate::mirrors::MirrorStatus::Ready,
+                                ),
+                            );
+                        } else if target.state == PendingState::Failed
+                            && let Some(error) = &target.error
+                        {
+                            let (status, kind) = crate::mirrors::status_from_preview_error(error);
+                            crate::mirrors::set_mirror_status(
+                                &mut target.mirrors,
+                                &target.link,
+                                status,
+                                Some(kind),
+                            );
+                        } else {
+                            crate::mirrors::ensure_mirror(
+                                &mut target.mirrors,
+                                crate::mirrors::MirrorEntry {
+                                    url: crate::mirrors::sanitize_url_for_storage(&target.link),
+                                    host_name: crate::mirrors::display_host_name(
+                                        &target.link,
+                                        None,
+                                    ),
+                                    status: crate::mirrors::MirrorStatus::Untried,
+                                    kind: crate::mirrors::MirrorKind::Mirror,
+                                    error_kind: None,
+                                    site: None,
+                                    video_id: None,
+                                    checksum: None,
+                                },
+                            );
+                        }
+                        crate::mirrors::ensure_mirror(
+                            &mut target.mirrors,
+                            crate::mirrors::mirror_from_video(
+                                &fetched.video,
+                                crate::mirrors::MirrorStatus::Ready,
+                            ),
+                        );
+                        crate::mirrors::merge_mirrors(&mut target.mirrors, &incoming_mirrors);
+                        crate::mirrors::merge_mirrors(&mut target.mirrors, &fetched.mirrors);
+                        let is_exact_same = target
+                            .fetched
+                            .as_ref()
+                            .is_some_and(|known| same_video(&known.video, &fetched.video));
+                        let promote = (target.state == PendingState::Failed)
+                            || (!target.user_selected_mirror
+                                && (incoming_user_selected
+                                    || target.fetched.as_ref().is_some_and(|known| {
+                                        crate::mirrors::host_rank(&fetched.video.url)
+                                            < crate::mirrors::host_rank(&known.video.url)
+                                    })));
+                        let title = if promote {
+                            target.link =
+                                crate::mirrors::sanitize_url_for_storage(&fetched.video.url);
+                            target.state = PendingState::Ready;
+                            target.error = None;
+                            let title = fetched.video.title.clone();
+                            target.fetched = Some(self.with_left_out_ticked(fetched.clone()));
+                            target.user_selected_mirror = incoming_user_selected;
+                            title
+                        } else {
+                            target.fetched.as_ref().map_or_else(
+                                || fetched.video.title.clone(),
+                                |k| k.video.title.clone(),
+                            )
+                        };
+                        let _ = self.store.update(target);
+                        if !is_exact_same && incoming_origin != LinkOrigin::Copied {
+                            folded_notice = Some(crate::mirrors::FoldedMirror {
+                                title,
+                                host_name: crate::mirrors::display_host_name(
+                                    &fetched.video.url,
+                                    Some(&fetched.video.site_name),
+                                ),
+                                target: crate::mirrors::FoldTarget::Pending,
+                                target_id: target.id,
+                            });
+                        }
+                    }
+                    Err(error) => {
+                        let (status, kind) = crate::mirrors::status_from_preview_error(&error);
+                        let target = &mut state.entries[target_index];
+                        if let Some(known) = &target.fetched {
+                            crate::mirrors::ensure_mirror(
+                                &mut target.mirrors,
+                                crate::mirrors::mirror_from_video(
+                                    &known.video,
+                                    crate::mirrors::MirrorStatus::Ready,
+                                ),
+                            );
+                        } else {
+                            crate::mirrors::ensure_mirror(
+                                &mut target.mirrors,
+                                crate::mirrors::MirrorEntry {
+                                    url: crate::mirrors::sanitize_url_for_storage(&target.link),
+                                    host_name: crate::mirrors::display_host_name(
+                                        &target.link,
+                                        None,
+                                    ),
+                                    status: crate::mirrors::MirrorStatus::Untried,
+                                    kind: crate::mirrors::MirrorKind::Mirror,
+                                    error_kind: None,
+                                    site: None,
+                                    video_id: None,
+                                    checksum: None,
+                                },
+                            );
+                        }
+                        crate::mirrors::merge_mirrors(&mut target.mirrors, &incoming_mirrors);
+                        crate::mirrors::set_mirror_status(
+                            &mut target.mirrors,
+                            &entry_link,
+                            status,
+                            Some(kind),
+                        );
+                        let _ = self.store.update(target);
+                        if target.state == PendingState::Ready
+                            && incoming_origin != LinkOrigin::Copied
+                            && let Some(known) = &target.fetched
+                        {
+                            folded_notice = Some(crate::mirrors::FoldedMirror {
+                                title: known.video.title.clone(),
+                                host_name: crate::mirrors::display_host_name(&entry_link, None),
+                                target: crate::mirrors::FoldTarget::Pending,
+                                target_id: target.id,
+                            });
+                        }
                     }
                 }
+                debug_log::write(
+                    Area::Pending,
+                    format_args!(
+                        "#{} folded into #{} as mirror",
+                        turn.id, state.entries[target_index].id
+                    ),
+                );
+                state.entries.remove(index);
+                let _ = self.store.delete(turn.id);
+                drop(state);
+                self.notify();
+                if let Some(folded) = folded_notice {
+                    self.listener.mirror_folded(&folded);
+                }
+                return;
+            }
+            let leaves = match &outcome {
+                Ok(_) => self
+                    .leaves_once_read(turn.origin, &outcome, &turn.link)
+                    .then(|| "in Downloads or the history already".to_owned()),
                 Err(PreviewError::Playlist) => listing_here_already(
                     &state.entries,
                     turn.id,
@@ -2403,7 +2911,70 @@ impl PendingLinks {
                         preview_urls_to_cache.push(url.clone());
                     }
                     let video = fetched.video.clone();
+                    let incoming_batch = state.entries[index].batch_id;
+                    let mut absorbed_mirrors: Vec<crate::mirrors::MirrorEntry> = Vec::new();
+                    let mut absorbed_ids: Vec<i64> = Vec::new();
+                    if let Some(batch) = incoming_batch {
+                        for other in &state.entries {
+                            if other.id != turn.id
+                                && other.batch_id == Some(batch)
+                                && other.state == PendingState::Failed
+                                && crate::mirrors::shares_batch_slug(
+                                    &video.url,
+                                    Some(&video.title),
+                                    &other.link,
+                                    None,
+                                )
+                            {
+                                absorbed_ids.push(other.id);
+                                absorbed_mirrors.extend(other.mirrors.iter().cloned());
+                                if let Some(error) = &other.error {
+                                    let (status, kind) =
+                                        crate::mirrors::status_from_preview_error(error);
+                                    crate::mirrors::set_mirror_status(
+                                        &mut absorbed_mirrors,
+                                        &other.link,
+                                        status,
+                                        Some(kind),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if !absorbed_ids.is_empty() {
+                        state
+                            .entries
+                            .retain(|other| !absorbed_ids.contains(&other.id));
+                        for absorbed_id in &absorbed_ids {
+                            let _ = self.store.delete(*absorbed_id);
+                        }
+                    }
+                    let Some(index) = state.entries.iter().position(|entry| entry.id == turn.id)
+                    else {
+                        return;
+                    };
                     let entry = &mut state.entries[index];
+                    if !fetched.mirrors.is_empty() {
+                        crate::mirrors::merge_mirrors(&mut entry.mirrors, &fetched.mirrors);
+                    }
+                    if !absorbed_mirrors.is_empty() {
+                        crate::mirrors::ensure_mirror(
+                            &mut entry.mirrors,
+                            crate::mirrors::mirror_from_video(
+                                &video,
+                                crate::mirrors::MirrorStatus::Ready,
+                            ),
+                        );
+                        crate::mirrors::merge_mirrors(&mut entry.mirrors, &absorbed_mirrors);
+                    } else if !entry.mirrors.is_empty() {
+                        crate::mirrors::ensure_mirror(
+                            &mut entry.mirrors,
+                            crate::mirrors::mirror_from_video(
+                                &video,
+                                crate::mirrors::MirrorStatus::Ready,
+                            ),
+                        );
+                    }
                     if entry.clear_removed_on_read {
                         let _ = self.store.forget_removed_video(&video);
                         entry.clear_removed_on_read = false;
@@ -2484,6 +3055,16 @@ impl PendingLinks {
                             announce_to_pick = Some(entry.link.clone());
                         }
                     } else {
+                        if !entry.mirrors.is_empty() {
+                            let (status, error_kind) =
+                                crate::mirrors::status_from_preview_error(&error);
+                            crate::mirrors::set_mirror_status(
+                                &mut entry.mirrors,
+                                &entry.link,
+                                status,
+                                Some(error_kind),
+                            );
+                        }
                         entry.state = PendingState::Failed;
                         entry.error = Some(error);
                         entry.start_when_read = StartWhenRead::No;
@@ -2679,12 +3260,12 @@ impl PendingLinks {
         self.notify();
     }
 
-    /// Whether the queue or the history has the video already.
+    /// Whether the queue or the history has the video (or one of its mirrors) already.
     fn has_video(&self, video: &VideoInfo) -> bool {
-        self.queue.contains_video(video)
+        self.queue.contains_video_or_mirror(video, &[])
             || self
                 .history
-                .last_download(&video.site, &video.video_id)
+                .last_download_for_video(video, &[])
                 .ok()
                 .flatten()
                 .is_some()
@@ -2700,7 +3281,7 @@ impl PendingLinks {
         };
         let downloaded_before = self
             .history
-            .last_download(&fetched.video.site, &fetched.video.video_id)
+            .last_download_for_video(&fetched.video, &entry.mirrors)
             .ok()
             .flatten()
             .is_some();
@@ -2752,10 +3333,11 @@ impl PendingLinks {
         .flatten();
         let custom_name = entry.custom_name;
         let direct = entry.direct;
+        let mirrors = entry.mirrors;
         let preview = entry.fetched.map(|mut fetched| {
             let last_download = self
                 .history
-                .last_download(&fetched.video.site, &fetched.video.video_id)
+                .last_download_for_video(&fetched.video, &mirrors)
                 .ok()
                 .flatten()
                 .or_else(|| {
@@ -2777,9 +3359,10 @@ impl PendingLinks {
                 last_download,
                 in_queue: self
                     .queue
-                    .contains(&fetched.video.site, &fetched.video.video_id),
+                    .contains_video_or_mirror(&fetched.video, &mirrors),
                 missing_js_runtime: fetched.missing_js_runtime,
                 video: fetched.video,
+                mirrors: mirrors.clone(),
             }
         });
         let removed_before = self
@@ -2818,6 +3401,7 @@ impl PendingLinks {
             package_id: entry.package_id,
             cookie_source,
             removed_before,
+            mirrors,
         }
     }
 

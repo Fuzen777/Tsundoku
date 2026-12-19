@@ -318,11 +318,13 @@ describe("qualityPicker helpers", () => {
       listing: null,
       creator: null,
       savedListing: null,
+      mirrors: [],
       preview: {
         video: { ...sampleVideo, videoId: `v${id}` },
         lastDownload: null,
         inQueue: false,
         missingJsRuntime: false,
+        mirrors: [],
       },
       ...overrides,
     })
@@ -336,6 +338,7 @@ describe("qualityPicker helpers", () => {
         lastDownload: null,
         inQueue: false,
         missingJsRuntime: false,
+        mirrors: [],
       },
     })
 

@@ -95,4 +95,8 @@ trackers?: Array<string>,
 /**
  * Direct HTTP file metadata (taken from a browser or pasted as a direct link). `None` anywhere else.
  */
-direct?: DirectDetails, };
+direct?: DirectDetails, 
+/**
+ * Normalized content checksum reported by a file host (`"sha256:<hex>"`, `"sha1:<hex>"`, `"md5:<hex>"`).
+ */
+checksum?: string, };

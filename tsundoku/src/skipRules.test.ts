@@ -37,6 +37,7 @@ function makePending(id: number, link: string, options: { resolvedUrl?: string; 
           lastDownload: null,
           inQueue: false,
           missingJsRuntime: false,
+          mirrors: [],
         }
       : null,
     error: null,
@@ -56,6 +57,7 @@ function makePending(id: number, link: string, options: { resolvedUrl?: string; 
     packageId: null,
     cookieSource: null,
     removedBefore: false,
+    mirrors: [],
   }
 }
 

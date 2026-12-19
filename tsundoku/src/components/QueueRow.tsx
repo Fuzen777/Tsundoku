@@ -32,7 +32,9 @@ import {
   retryDownload,
   showDownloadInFolder,
   stopDownload,
+  switchQueueMirror,
   tryDownloadNow,
+  tryNextQueueMirror,
 } from "../api"
 import type { QueueItem } from "../bindings/QueueItem"
 import { useCopyLink } from "../copyLink"
@@ -40,6 +42,7 @@ import { describeDownloadError, fixFor, type ErrorDescription } from "../errors"
 import { formatContents, joinDetails } from "../format"
 import { canTryNow, describeHold, holdEnd, useTimeLeft } from "../holds"
 import { videoGalleryInfo } from "../multiImagePreview"
+import { alternateMirrors, switchMirrorMenuItems } from "../mirrors"
 import { useAppActions } from "../navigation"
 import { pickSummary } from "../postFiles"
 import { cachedPreviewSource } from "../previewThumbnails"
@@ -68,6 +71,7 @@ import { Card } from "./Card"
 import { ContextMenu } from "./ContextMenu"
 import { CopyDetailsButton } from "./CopyDetailsButton"
 import { FailureFixes } from "./FailureFixes"
+import { MirrorsPill } from "./MirrorsPill"
 import { IconButton } from "./IconButton"
 import { ImagesBadge } from "./ImagesBadge"
 import { LogPanel } from "./LogPanel"
@@ -275,13 +279,25 @@ export function QueueRow({
         <p className="truncate font-medium" data-tooltip={item.video.title}>
           {item.video.title}
         </p>
-        <p className="truncate text-xs text-fg-secondary tabular-nums">
-          {joinDetails([
-            item.preset?.name ?? pickSummary(item.video) ?? formatContents(item.video),
-            shownStage(stage, item, look),
-            ...sizeDetails(item, progress),
-          ])}
-        </p>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <p className="min-w-0 truncate text-xs text-fg-secondary tabular-nums">
+            {joinDetails([
+              item.preset?.name ?? pickSummary(item.video) ?? formatContents(item.video),
+              shownStage(stage, item, look),
+              ...sizeDetails(item, progress),
+            ])}
+          </p>
+          <MirrorsPill
+            mirrors={item.mirrors}
+            activeUrl={item.video.url}
+            activeHostName={item.video.siteName}
+            onSwitch={
+              item.state !== "done"
+                ? (url) => act((id) => switchQueueMirror(id, url).then(() => undefined))
+                : undefined
+            }
+          />
+        </div>
         {(item.state === "running" || savingInWindow) ? (
           <ProgressBar value={progress?.fraction ?? undefined} label={stage} />
         ) : (
@@ -323,10 +339,15 @@ export function QueueRow({
         )}
         {item.state === "failed" && item.error && (
           <StatusMessage tone="danger" {...describeDownloadError(item.error)}>
-            {fixFor(item.error) && (
+            {(fixFor(item.error) || alternateMirrors(item.mirrors, item.video.url).length > 0) && (
               <FailureFixes
                 error={item.error}
                 link={item.video.url}
+                mirrors={item.mirrors}
+                activeUrl={item.video.url}
+                activeHostName={item.video.siteName}
+                onTryAnotherMirror={() => act((id) => tryNextQueueMirror(id).then(() => undefined))}
+                onSwitchMirror={(url) => act((id) => switchQueueMirror(id, url).then(() => undefined))}
                 // Unpacking again, or downloading once Pixiv's or Fanbox's sign-in window is done.
                 onRetry={
                   item.error.kind === "unpack" || ["pixivSignIn", "fanboxSignIn"].includes(fixFor(item.error) ?? "")
@@ -438,9 +459,19 @@ export function QueueRow({
               setActionError(null)
               action().catch((caught: unknown) => setActionError(describeDownloadError(caught)))
             })
-            if (pkgItems.length === 0) return base
+            const mirrorItems =
+              item.state !== "done"
+                ? switchMirrorMenuItems({
+                    mirrors: item.mirrors,
+                    activeUrl: item.video.url,
+                    activeHostName: item.video.siteName,
+                    onSwitch: (url) => act((id) => switchQueueMirror(id, url).then(() => undefined)),
+                  })
+                : []
+            const extra = [...pkgItems, ...mirrorItems]
+            if (extra.length === 0) return base
             const tailIndex = base.length - 1
-            return [...base.slice(0, tailIndex), ...pkgItems, ...base.slice(tailIndex)]
+            return [...base.slice(0, tailIndex), ...extra, ...base.slice(tailIndex)]
           })()}
           at={menu.at}
           onClose={menu.close}

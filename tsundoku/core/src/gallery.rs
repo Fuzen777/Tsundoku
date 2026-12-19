@@ -635,6 +635,7 @@ fn video_of(found: &PostMessages, link: &str) -> Result<VideoInfo, PreviewError>
         links: Vec::new(),
         trackers: Vec::new(),
         direct: None,
+        checksum: None,
     })
 }
 

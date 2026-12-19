@@ -27,7 +27,7 @@ impl PendingStore {
             .prepare(
                 "SELECT id, link, state, video, missing_js_runtime, error, preset, start_when_read, added_at, caught,
                     folder, rule, password, creator, custom_name, direct, package_id, cookie_browser, cookie_profile,
-                    cookie_container
+                    cookie_container, mirrors
                 FROM pending_links ORDER BY id",
             )
             .map_err(storage_error)?;
@@ -54,6 +54,7 @@ impl PendingStore {
                     row.get::<_, Option<String>>(17)?,
                     row.get::<_, Option<String>>(18)?,
                     row.get::<_, Option<String>>(19)?,
+                    row.get::<_, Option<String>>(20)?,
                 ))
             })
             .map_err(storage_error)?;
@@ -81,12 +82,14 @@ impl PendingStore {
                 cookie_browser,
                 cookie_profile,
                 cookie_container,
+                mirrors,
             ) = row.map_err(storage_error)?;
             let fetched = video
                 .and_then(|json| serde_json::from_str(&json).ok())
                 .map(|video| Fetched {
                     video,
                     missing_js_runtime,
+                    mirrors: Vec::new(),
                 });
             let error = error.and_then(|json| serde_json::from_str(&json).ok());
             // A link whose details can't be read back (from a newer version, say) is read again.
@@ -120,6 +123,11 @@ impl PendingStore {
                     cookie_container,
                 ),
                 clear_removed_on_read: false,
+                mirrors: mirrors
+                    .and_then(|json| serde_json::from_str(&json).ok())
+                    .unwrap_or_default(),
+                batch_id: None,
+                user_selected_mirror: false,
             });
         }
         // Links added before tracking parameters were dropped (0.2.102) lose them too (keep exact direct URLs intact).
@@ -169,7 +177,7 @@ impl PendingStore {
                 "UPDATE pending_links SET link = ?2, state = ?3, video = ?4, missing_js_runtime = ?5, error = ?6,
                     preset = ?7, start_when_read = ?8, folder = ?9, rule = ?10, password = ?11, creator = ?12,
                     custom_name = ?13, direct = ?14, package_id = ?15, cookie_browser = ?16, cookie_profile = ?17,
-                    cookie_container = ?18
+                    cookie_container = ?18, mirrors = ?19
                 WHERE id = ?1",
                 params![
                     entry.id,
@@ -190,6 +198,7 @@ impl PendingStore {
                     cookie_browser,
                     cookie_profile,
                     cookie_container,
+                    mirrors_json(&entry.mirrors),
                 ],
             )
             .map_err(storage_error)?;
@@ -440,6 +449,10 @@ impl PendingStore {
     }
 }
 
+fn mirrors_json(mirrors: &[crate::mirrors::MirrorEntry]) -> Option<String> {
+    (!mirrors.is_empty()).then(|| to_json(&mirrors))
+}
+
 fn normalize_removed_url(url: &str) -> String {
     crate::metadata::normalize_link(url).unwrap_or_else(|| url.trim().to_owned())
 }
@@ -452,8 +465,8 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
             "INSERT INTO pending_links
                 (id, link, state, video, missing_js_runtime, error, preset, start_when_read, added_at, caught, folder,
                 rule, password, creator, custom_name, direct, package_id, cookie_browser, cookie_profile,
-                cookie_container)
-            VALUES (?10, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+                cookie_container, mirrors)
+            VALUES (?10, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
             RETURNING id",
             params![
                 entry.link,
@@ -476,6 +489,7 @@ fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadEr
                 cookie_browser,
                 cookie_profile,
                 cookie_container,
+                mirrors_json(&entry.mirrors),
             ],
             |row| row.get(0),
         )

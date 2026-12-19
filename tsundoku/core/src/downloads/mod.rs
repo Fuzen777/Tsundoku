@@ -181,6 +181,9 @@ pub struct QueueItem {
     /// Unified `Browser · Profile · Container` cookie source override for this download.
     #[serde(default)]
     pub cookie_source: Option<CookieSource>,
+    /// Alternate mirror and alias URLs known for this download (`queue_items.mirrors`).
+    #[serde(default)]
+    pub mirrors: Vec<crate::mirrors::MirrorEntry>,
 }
 
 /// What gave a download its folder (`QueueItem::folder_from`), as the rules decided when it was added.
@@ -485,6 +488,8 @@ pub struct QueueAddOptions {
     pub headers: Vec<SentHeader>,
     /// Pre-built custom preset snapshot from an on-the-fly quality pick (`TSUN-113`).
     pub custom_preset: Option<Preset>,
+    /// Alternate mirrors and alias URLs carried over from Preview or Pending (`TSUN-121`).
+    pub mirrors: Vec<crate::mirrors::MirrorEntry>,
 }
 
 /// IPC options for adding a single video or post to the queue.
@@ -501,6 +506,8 @@ pub struct QueueAddParams {
     #[serde(default)]
     #[ts(optional)]
     pub quality: Option<crate::formats::QualitySelection>,
+    #[serde(default)]
+    pub mirrors: Vec<crate::mirrors::MirrorEntry>,
 }
 
 impl From<QueueAddParams> for QueueAddOptions {
@@ -511,6 +518,7 @@ impl From<QueueAddParams> for QueueAddOptions {
             password: params.password.and_then(Password::new),
             package_id: params.package_id,
             cookie_source: params.cookie_source.and_then(CookieSource::normalized),
+            mirrors: params.mirrors,
             ..Self::default()
         }
     }
@@ -524,6 +532,8 @@ pub trait QueueListener: Send + Sync {
     fn progress(&self, id: i64, progress: &DownloadProgress);
     /// Emitted when Windows Long Paths disabled causes tag-list truncation or a path-too-long failure (`TSUN-107`).
     fn long_paths_needed(&self, _notice: crate::system::LongPathsNotice) {}
+    /// Emitted when an added link folds into an active download as an alternate mirror (`TSUN-121`).
+    fn mirror_folded(&self, _folded: &crate::mirrors::FoldedMirror) {}
 }
 
 /// What the source a download was picked from says of it, over the rules, asked when the download runs: a watched
@@ -567,12 +577,14 @@ impl WholeQueueAction {
 }
 
 /// What ends a running download early, set before its process is ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum EndRequest {
     Stop,
     Cancel,
     /// Pause Everything paused the downloads: it goes back in line, waiting, with its partial files (`set_paused`).
     Hold,
+    /// Switch active mirror once the running process exits cleanly, deleting partial files from the old host.
+    SwitchMirror(String),
 }
 
 struct Running {
@@ -727,12 +739,182 @@ impl DownloadQueue {
         self.contains(&video.site, &video.video_id) && !self.check_takes(&video.url)
     }
 
-    /// Whether a download not done yet has exactly this address (its page's, as the tool that read it gave it).
+    /// Whether the video (or any of its mirrors / cross-host file identity) is already in the queue and not done yet.
+    pub fn contains_video_or_mirror(
+        &self,
+        video: &VideoInfo,
+        mirrors: &[crate::mirrors::MirrorEntry],
+    ) -> bool {
+        if self.contains_video(video) {
+            return true;
+        }
+        let mut keys: HashSet<String> = HashSet::new();
+        keys.insert(crate::mirrors::canonical_mirror_url(&video.url));
+        for mirror in mirrors {
+            let key = crate::mirrors::canonical_mirror_url(&mirror.url);
+            if !key.is_empty() {
+                keys.insert(key);
+            }
+        }
+        lock(&self.state).items.iter().any(|item| {
+            if item.state == QueueState::Done {
+                return false;
+            }
+            if crate::mirrors::same_file_identity(&item.video, video) {
+                return true;
+            }
+            let item_key = crate::mirrors::canonical_mirror_url(&item.video.url);
+            keys.contains(&item_key)
+                || item
+                    .mirrors
+                    .iter()
+                    .any(|mirror| keys.contains(&crate::mirrors::canonical_mirror_url(&mirror.url)))
+        })
+    }
+
+    /// Whether a download not done yet has this address or any attached mirror sharing its canonical URL.
     pub fn has_link(&self, url: &str) -> bool {
-        lock(&self.state)
-            .items
-            .iter()
-            .any(|item| item.state != QueueState::Done && item.video.url == url)
+        let canon = crate::mirrors::canonical_mirror_url(url);
+        lock(&self.state).items.iter().any(|item| {
+            item.state != QueueState::Done
+                && (item.video.url == url
+                    || crate::mirrors::canonical_mirror_url(&item.video.url) == canon
+                    || item
+                        .mirrors
+                        .iter()
+                        .any(|mirror| crate::mirrors::canonical_mirror_url(&mirror.url) == canon))
+        })
+    }
+
+    /// Folds an incoming video's URL (and any discovered mirrors) into a matching active queue item instead of
+    /// duplicating it. Returns `Some(FoldedMirror)` when a match was found and at least one new mirror was attached.
+    pub fn fold_mirror_for_video(
+        &self,
+        video: &VideoInfo,
+        incoming_mirrors: &[crate::mirrors::MirrorEntry],
+    ) -> Result<Option<crate::mirrors::FoldedMirror>, DownloadError> {
+        let incoming_canon = crate::mirrors::canonical_mirror_url(&video.url);
+        let incoming_keys: HashSet<String> = std::iter::once(incoming_canon.clone())
+            .chain(
+                incoming_mirrors
+                    .iter()
+                    .map(|mirror| crate::mirrors::canonical_mirror_url(&mirror.url)),
+            )
+            .filter(|key| !key.is_empty())
+            .collect();
+        let folded = {
+            let mut state = lock(&self.state);
+            let Some(item) = state.items.iter_mut().find(|item| {
+                if item.state == QueueState::Done {
+                    return false;
+                }
+                if item.video.site == video.site && item.video.video_id == video.video_id {
+                    return !incoming_mirrors.is_empty();
+                }
+                if crate::mirrors::same_file_identity(&item.video, video) {
+                    return true;
+                }
+                let active_canon = crate::mirrors::canonical_mirror_url(&item.video.url);
+                incoming_keys.contains(&active_canon)
+                    || item.mirrors.iter().any(|mirror| {
+                        incoming_keys.contains(&crate::mirrors::canonical_mirror_url(&mirror.url))
+                    })
+            }) else {
+                return Ok(None);
+            };
+            let before_len = item.mirrors.len();
+            let mut changed = false;
+            if !incoming_mirrors.is_empty() || item.video.url != video.url {
+                changed |= crate::mirrors::ensure_mirror(
+                    &mut item.mirrors,
+                    crate::mirrors::mirror_from_video(
+                        &item.video,
+                        crate::mirrors::MirrorStatus::Ready,
+                    ),
+                );
+            }
+            changed |= crate::mirrors::ensure_mirror(
+                &mut item.mirrors,
+                crate::mirrors::mirror_from_video(video, crate::mirrors::MirrorStatus::Ready),
+            );
+            changed |= crate::mirrors::merge_mirrors(&mut item.mirrors, incoming_mirrors);
+            if !changed {
+                return Ok(None);
+            }
+            self.store.update(item)?;
+            let added_new = item.mirrors.len() > before_len
+                || crate::mirrors::canonical_mirror_url(&item.video.url) != incoming_canon;
+            added_new.then(|| crate::mirrors::FoldedMirror {
+                title: item.video.title.clone(),
+                host_name: crate::mirrors::display_host_name(&video.url, Some(&video.site_name)),
+                target: crate::mirrors::FoldTarget::Queue,
+                target_id: item.id,
+            })
+        };
+        if folded.is_some() {
+            self.notify();
+        }
+        Ok(folded)
+    }
+
+    /// Switches a queue item to `mirror_url`, clearing partial files from the previous host and requeuing it.
+    pub fn switch_mirror(&self, id: i64, mirror_url: &str) -> Result<QueueItem, DownloadError> {
+        let target_canon = crate::mirrors::canonical_mirror_url(mirror_url);
+        let updated = {
+            let mut state = lock(&self.state);
+            let target_url = {
+                let item = find(&mut state.items, id)?;
+                if item.state == QueueState::Done {
+                    return Err(DownloadError::WrongState);
+                }
+                let target = item
+                    .mirrors
+                    .iter()
+                    .find(|mirror| {
+                        mirror.kind == crate::mirrors::MirrorKind::Mirror
+                            && crate::mirrors::canonical_mirror_url(&mirror.url) == target_canon
+                    })
+                    .cloned()
+                    .ok_or(DownloadError::NotFound)?;
+                if crate::mirrors::canonical_mirror_url(&item.video.url) == target_canon {
+                    return Ok(item.clone());
+                }
+                target.url
+            };
+            if let Some(running) = state.running.get_mut(&id) {
+                running.end_request = Some(EndRequest::SwitchMirror(target_url));
+                running.cancel.cancel();
+                let item = find(&mut state.items, id)?;
+                return Ok(item.clone());
+            }
+            let item = find(&mut state.items, id)?;
+            remove_folder(&temp_folder(item));
+            lock(&self.direct_runtime).remove(&id);
+            apply_mirror_switch(item, &target_url);
+            self.store.update(item)?;
+            item.clone()
+        };
+        self.schedule();
+        Ok(updated)
+    }
+
+    /// Switches a queue item to the next highest-ranked untried (or ready) alternate mirror.
+    pub fn try_next_mirror(&self, id: i64) -> Result<QueueItem, DownloadError> {
+        let next_url = {
+            let state = lock(&self.state);
+            let item = state
+                .items
+                .iter()
+                .find(|item| item.id == id)
+                .ok_or(DownloadError::NotFound)?;
+            if item.state == QueueState::Done {
+                return Err(DownloadError::WrongState);
+            }
+            crate::mirrors::next_untried_mirror(&item.mirrors, &item.video.url)
+                .map(|mirror| mirror.url.clone())
+                .ok_or(DownloadError::NotFound)?
+        };
+        self.switch_mirror(id, &next_url)
     }
 
     pub fn running_count(&self) -> usize {
@@ -821,6 +1003,7 @@ impl DownloadQueue {
                 cookie_source: None,
                 headers,
                 custom_preset: None,
+                mirrors: Vec::new(),
             },
         )
     }
@@ -883,6 +1066,7 @@ impl DownloadQueue {
             package_id,
             cookie_source,
             custom_preset,
+            mirrors,
             ..
         } = choices;
         let cookie_source = cookie_source.and_then(CookieSource::normalized);
@@ -900,6 +1084,17 @@ impl DownloadQueue {
         preset
             .validate()
             .map_err(|error| DownloadError::Preset { error })?;
+        if let Some(folded) = self.fold_mirror_for_video(&video, &mirrors)? {
+            self.listener.mirror_folded(&folded);
+            let existing = lock(&self.state)
+                .items
+                .iter()
+                .find(|item| item.id == folded.target_id)
+                .cloned();
+            if let Some(existing) = existing {
+                return Ok(existing);
+            }
+        }
         if self.contains(&video.site, &video.video_id) {
             return Err(DownloadError::AlreadyQueued);
         }
@@ -916,6 +1111,13 @@ impl DownloadQueue {
         )?;
         let file_name = None;
         let password = self.password_for(&video, password);
+        let mut mirrors = mirrors;
+        if !mirrors.is_empty() {
+            crate::mirrors::ensure_mirror(
+                &mut mirrors,
+                crate::mirrors::mirror_from_video(&video, crate::mirrors::MirrorStatus::Ready),
+            );
+        }
         let mut item = QueueItem {
             id: 0,
             folder,
@@ -944,6 +1146,7 @@ impl DownloadQueue {
             previous_download: None,
             package_id,
             cookie_source,
+            mirrors,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -992,6 +1195,7 @@ impl DownloadQueue {
                 cookie_source: None,
                 headers: Vec::new(),
                 custom_preset: None,
+                mirrors: Vec::new(),
             },
         )
     }
@@ -1031,6 +1235,7 @@ impl DownloadQueue {
                 cookie_source: None,
                 headers,
                 custom_preset: None,
+                mirrors: Vec::new(),
             },
         )
     }
@@ -1042,9 +1247,6 @@ impl DownloadQueue {
         direct: DirectFile,
         choices: QueueAddOptions,
     ) -> Result<QueueItem, DownloadError> {
-        if self.contains(&video.site, &video.video_id) {
-            return Err(DownloadError::AlreadyQueued);
-        }
         let QueueAddOptions {
             folder: chosen,
             rule_id,
@@ -1052,8 +1254,23 @@ impl DownloadQueue {
             package_id,
             cookie_source,
             headers,
+            mirrors,
             ..
         } = choices;
+        if let Some(folded) = self.fold_mirror_for_video(&video, &mirrors)? {
+            self.listener.mirror_folded(&folded);
+            let existing = lock(&self.state)
+                .items
+                .iter()
+                .find(|item| item.id == folded.target_id)
+                .cloned();
+            if let Some(existing) = existing {
+                return Ok(existing);
+            }
+        }
+        if self.contains(&video.site, &video.video_id) {
+            return Err(DownloadError::AlreadyQueued);
+        }
         let cookie_source = cookie_source
             .and_then(CookieSource::normalized)
             .or_else(|| {
@@ -1067,6 +1284,13 @@ impl DownloadQueue {
             self.resolve_destination(chosen, package_id, &video, None, rule_id.as_deref())?;
         let file_name = self.rule_file_name(&video, rule_id.as_deref());
         let expected_size = direct.expected_size;
+        let mut mirrors = mirrors;
+        if !mirrors.is_empty() {
+            crate::mirrors::ensure_mirror(
+                &mut mirrors,
+                crate::mirrors::mirror_from_video(&video, crate::mirrors::MirrorStatus::Ready),
+            );
+        }
         let mut item = QueueItem {
             id: 0,
             folder,
@@ -1095,6 +1319,7 @@ impl DownloadQueue {
             previous_download: None,
             package_id,
             cookie_source,
+            mirrors,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1234,6 +1459,7 @@ impl DownloadQueue {
             custom_name,
             package_id,
             cookie_source,
+            mirrors,
             ..
         } = choices;
         let cookie_source = cookie_source.and_then(CookieSource::normalized);
@@ -1251,6 +1477,17 @@ impl DownloadQueue {
         // The Download button's own link, pasted or copied, for a download that waits for its check.
         if let Some(item) = self.pass_check_with(&video.url) {
             return Ok(item);
+        }
+        if let Some(folded) = self.fold_mirror_for_video(&video, &mirrors)? {
+            self.listener.mirror_folded(&folded);
+            let existing = lock(&self.state)
+                .items
+                .iter()
+                .find(|item| item.id == folded.target_id)
+                .cloned();
+            if let Some(existing) = existing {
+                return Ok(existing);
+            }
         }
         if self.contains(&video.site, &video.video_id) {
             return Err(DownloadError::AlreadyQueued);
@@ -1279,6 +1516,13 @@ impl DownloadQueue {
                     store_id: None,
                 }
             });
+        let mut mirrors = mirrors;
+        if !mirrors.is_empty() {
+            crate::mirrors::ensure_mirror(
+                &mut mirrors,
+                crate::mirrors::mirror_from_video(&video, crate::mirrors::MirrorStatus::Ready),
+            );
+        }
         let mut item = QueueItem {
             id: 0,
             folder,
@@ -1307,6 +1551,7 @@ impl DownloadQueue {
             previous_download: None,
             package_id,
             cookie_source,
+            mirrors,
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1393,6 +1638,7 @@ impl DownloadQueue {
             previous_download: None,
             package_id: None,
             cookie_source,
+            mirrors: Vec::new(),
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1468,6 +1714,7 @@ impl DownloadQueue {
             previous_download: Some(previous),
             package_id: None,
             cookie_source,
+            mirrors: Vec::new(),
         };
         item.id = self.store.insert(&item)?;
         cache_preview(&item.video);
@@ -1542,6 +1789,7 @@ impl DownloadQueue {
             previous_download: None,
             package_id: None,
             cookie_source,
+            mirrors: Vec::new(),
         };
 
         let settings = self.settings.get();
@@ -3168,6 +3416,14 @@ impl DownloadQueue {
             lock(&self.direct_runtime).remove(&job.id);
             let _ = self.store.delete(job.id);
             drop(state);
+        } else if let Some(EndRequest::SwitchMirror(target_url)) = end_request {
+            remove_folder(&job.temp_folder);
+            lock(&self.direct_runtime).remove(&job.id);
+            if let Ok(item) = find(&mut state.items, job.id) {
+                apply_mirror_switch(item, &target_url);
+                let _ = self.store.update(item);
+            }
+            drop(state);
         } else if let Ok(item) = find(&mut state.items, job.id) {
             let previous_progress = item.progress.take();
             // A lost connection or a used-up download limit is tried again by itself, unless the user ended the run.
@@ -3177,6 +3433,7 @@ impl DownloadQueue {
                 }
                 _ => None,
             };
+            let held_for_pause = end_request == Some(EndRequest::Hold);
             match (end_request, outcome) {
                 // Downloaded: Resume or Retry only unpacks.
                 (end_request, JobOutcome::NotUnpacked { files, error }) => {
@@ -3239,6 +3496,16 @@ impl DownloadQueue {
                     item.recovery.browser_closed = Some(browser);
                 }
                 (_, JobOutcome::Failed(error)) => {
+                    if !item.mirrors.is_empty() {
+                        let (status, error_kind) =
+                            crate::mirrors::status_from_download_error(&error);
+                        crate::mirrors::set_mirror_status(
+                            &mut item.mirrors,
+                            &item.video.url,
+                            status,
+                            Some(error_kind),
+                        );
+                    }
                     item.state = QueueState::Failed;
                     item.error = Some(error);
                 }
@@ -3267,6 +3534,14 @@ impl DownloadQueue {
                             ),
                         }
                     }
+                    if !item.mirrors.is_empty() {
+                        crate::mirrors::set_mirror_status(
+                            &mut item.mirrors,
+                            &item.video.url,
+                            crate::mirrors::MirrorStatus::Ready,
+                            None,
+                        );
+                    }
                     match self.record(item, &files, &shared, format) {
                         Ok(result) => {
                             item.state = QueueState::Done;
@@ -3293,7 +3568,7 @@ impl DownloadQueue {
                     }
                 }
             }
-            if item.state == QueueState::Stopped || end_request == Some(EndRequest::Hold) {
+            if item.state == QueueState::Stopped || held_for_pause {
                 item.progress = previous_progress
                     .as_ref()
                     .and_then(DownloadProgress::paused_snapshot);
@@ -3397,7 +3672,7 @@ impl DownloadQueue {
         };
         let download_id = self
             .history
-            .record_opened_with(video, &download, item.password.as_ref())
+            .record_opened_with_aliases(video, &download, item.password.as_ref(), &item.mirrors)
             .map_err(|error| DownloadError::Storage {
                 detail: error.to_string(),
             })?;
@@ -3415,6 +3690,125 @@ impl DownloadQueue {
         let items = self.items();
         self.listener.changed(&items);
     }
+}
+
+fn apply_mirror_switch(item: &mut QueueItem, target_url: &str) {
+    let previous_url = item.video.url.clone();
+    let previous_failed_status = item
+        .error
+        .as_ref()
+        .map(crate::mirrors::status_from_download_error);
+    if let Some((status, error_kind)) = previous_failed_status {
+        crate::mirrors::set_mirror_status(
+            &mut item.mirrors,
+            &previous_url,
+            status,
+            Some(error_kind),
+        );
+    } else {
+        crate::mirrors::ensure_mirror(
+            &mut item.mirrors,
+            crate::mirrors::mirror_from_video(&item.video, crate::mirrors::MirrorStatus::Untried),
+        );
+    }
+
+    let sanitized_target = crate::mirrors::sanitize_url_for_storage(target_url);
+    let target_meta = item
+        .mirrors
+        .iter()
+        .find(|mirror| {
+            crate::mirrors::canonical_mirror_url(&mirror.url)
+                == crate::mirrors::canonical_mirror_url(&sanitized_target)
+        })
+        .cloned();
+    let prev_count = item
+        .video
+        .files
+        .map(|f| f.count)
+        .or_else(|| {
+            item.video
+                .post
+                .map(|p| (p.images + p.videos + p.others).max(1))
+        })
+        .unwrap_or(1);
+    let prev_bytes = crate::mirrors::known_total_bytes(&item.video).unwrap_or(0);
+
+    let host_domain = crate::mirrors::normalized_host(&sanitized_target)
+        .unwrap_or_else(|| item.video.site_name.clone());
+    let built_in_host = crate::hosts::Host::of(&sanitized_target);
+    let is_tool_host = crate::sites::host(&sanitized_target).is_some_and(|host| {
+        crate::sites::on_domain(&host, "gofile.io")
+            || crate::sites::on_domain(&host, "pixeldrain.com")
+    });
+
+    item.video.url = sanitized_target.clone();
+    item.video.site_name = built_in_host
+        .map(|host| host.domains()[0].to_owned())
+        .unwrap_or(host_domain);
+    item.video.site = target_meta
+        .as_ref()
+        .and_then(|meta| meta.site.clone())
+        .or_else(|| built_in_host.map(|host| host.site().to_owned()))
+        .unwrap_or_else(|| item.video.site_name.clone());
+    item.video.video_id = target_meta
+        .as_ref()
+        .and_then(|meta| meta.video_id.clone())
+        .unwrap_or_else(|| direct_video_id(&sanitized_target, &item.video.title));
+
+    if built_in_host.is_some() {
+        item.video.files = Some(crate::metadata::FileContents {
+            count: prev_count,
+            bytes: prev_bytes,
+        });
+        item.video.post = None;
+        item.video.post_files.clear();
+        item.video.direct = None;
+        item.direct = None;
+        if item.video.files.is_some() {
+            item.preset = None;
+        }
+    } else if is_tool_host {
+        item.video.post = Some(crate::metadata::PostContents {
+            images: 0,
+            videos: 0,
+            others: prev_count,
+        });
+        item.video.files = None;
+        item.video.post_files.clear();
+        item.video.shared_files.clear();
+        item.video.direct = None;
+        item.direct = None;
+        item.preset = None;
+    } else if item.preset.is_none() {
+        item.video.files = Some(crate::metadata::FileContents {
+            count: 1,
+            bytes: prev_bytes,
+        });
+        item.video.post = None;
+        item.video.post_files.clear();
+        item.video.shared_files.clear();
+        item.video.direct = Some(DirectDetails {
+            from_browser: false,
+            page: None,
+            size_unknown: prev_bytes == 0,
+            store_id: None,
+        });
+        item.direct = Some(DirectFile {
+            download_url: sanitized_target.clone(),
+            file_name: item.video.title.clone(),
+            expected_size: (prev_bytes > 0).then_some(prev_bytes),
+            browser: None,
+            store_id: None,
+        });
+    }
+
+    item.state = QueueState::Waiting;
+    item.error = None;
+    item.progress = None;
+    item.unpack_files = None;
+    item.caught_links.clear();
+    item.recovery = Recovery::default();
+    item.previous_download = None;
 }
 
 fn cache_preview(video: &VideoInfo) {
@@ -3691,6 +4085,7 @@ pub fn video_for_direct(offer: &crate::browser::Offer, size: Option<u64>) -> Vid
             size_unknown: size.is_none(),
             store_id: offer.store_id.clone(),
         }),
+        checksum: None,
     }
 }
 
@@ -3785,6 +4180,7 @@ pub fn video_for_stream(stream: &BrowserStream) -> (VideoInfo, Option<DirectFile
             size_unknown: stream.size.is_none(),
             store_id: stream.store_id.clone(),
         }),
+        checksum: None,
     };
     (video, direct_file)
 }

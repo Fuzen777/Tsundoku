@@ -510,6 +510,7 @@ mod tests {
                 links: Vec::new(),
                 trackers: Vec::new(),
                 direct: None,
+                checksum: None,
             };
             self.history
                 .record(

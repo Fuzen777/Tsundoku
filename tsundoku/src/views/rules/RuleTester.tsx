@@ -108,7 +108,12 @@ export function RuleTester({
       const preview = await fetchPreview(tested)
       if (number !== latestTest.current) return
       setTrial({ stage: "ready", link: tested, preview })
-      const title = preview.kind === "video" ? preview.video.title : preview.listing.title
+      const title =
+        preview.kind === "video"
+          ? preview.video.title
+          : preview.kind === "listing"
+            ? preview.listing.title
+            : preview.title
       setRecent(remembered({ link: tested, title }))
     } catch (error) {
       if (number === latestTest.current) setTrial({ stage: "failed", error: describePreviewError(error) })
@@ -182,6 +187,8 @@ export function RuleTester({
       {trial.stage === "ready" &&
         (trial.preview.kind === "listing" ? (
           <StatusMessage tone="neutral" message={text.listing} />
+        ) : trial.preview.kind === "foldedMirror" ? (
+          <StatusMessage tone="neutral" message={strings.mirrors.addedAsMirror(trial.preview.title)} />
         ) : (
           <TrialOutcome
             link={trial.link}

@@ -2,6 +2,7 @@
 import type { CookieSource } from "./CookieSource";
 import type { Creator } from "./Creator";
 import type { ListingKind } from "./ListingKind";
+import type { MirrorEntry } from "./MirrorEntry";
 import type { PendingListingSummary } from "./PendingListingSummary";
 import type { PendingState } from "./PendingState";
 import type { PrefetchState } from "./PrefetchState";
@@ -98,4 +99,8 @@ cookieSource: CookieSource | null,
 /**
  * Previously removed from Pending and re-added via batch, clipboard, feed, or picker (`TSUN-114`).
  */
-removedBefore: boolean, };
+removedBefore: boolean, 
+/**
+ * Alternate mirrors and alias URLs attached to this pending link (`TSUN-121`).
+ */
+mirrors: Array<MirrorEntry>, };

@@ -209,6 +209,7 @@ mod tests {
             source: FileSource::MediaFire(MediaFireFile {
                 quick_key: key.to_owned(),
                 sha256: None,
+                md5: None,
                 direct: None,
             }),
         }

@@ -2,6 +2,7 @@
 import type { DirectDetails } from "./DirectDetails";
 import type { FanboxDetails } from "./FanboxDetails";
 import type { FileContents } from "./FileContents";
+import type { HistoryAlias } from "./HistoryAlias";
 import type { PastDownload } from "./PastDownload";
 import type { PixivDetails } from "./PixivDetails";
 import type { PostContents } from "./PostContents";
@@ -26,6 +27,10 @@ thumbnailFile: string | null,
  * (`creator_pictures`), by its file name: what shows when it has no picture of its own.
  */
 creatorPicture: string | null, 
+/**
+ * Saved alternate mirror / aggregator / short-link aliases for this item (`download_aliases`).
+ */
+aliases: Array<HistoryAlias>, 
 /**
  * yt-dlp's name for the site, in lowercase, as in its download archive ("youtube").
  */
@@ -109,4 +114,8 @@ trackers?: Array<string>,
 /**
  * Direct HTTP file metadata (taken from a browser or pasted as a direct link). `None` anywhere else.
  */
-direct?: DirectDetails, };
+direct?: DirectDetails, 
+/**
+ * Normalized content checksum reported by a file host (`"sha256:<hex>"`, `"sha1:<hex>"`, `"md5:<hex>"`).
+ */
+checksum?: string, };

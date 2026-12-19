@@ -417,6 +417,7 @@ fn video(id: &str) -> VideoInfo {
         links: Vec::new(),
         trackers: Vec::new(),
         direct: None,
+        checksum: None,
     }
 }
 
@@ -2896,6 +2897,7 @@ fn previews_watched_folder_for_saved_source_cycling_unlocked_first_and_seen_item
         links: Vec::new(),
         trackers: Vec::new(),
         direct: None,
+        checksum: None,
     };
 
     // Added with FromNow so unlocked items stay `Seen` (0 new/skipped items), and `charlie` marked `Locked` first

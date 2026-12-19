@@ -460,6 +460,7 @@ fn video_at(link: &str) -> VideoInfo {
         links: Vec::new(),
         trackers: Vec::new(),
         direct: None,
+        checksum: None,
     }
 }
 
@@ -467,6 +468,7 @@ fn fetched(video: VideoInfo) -> Fetched {
     Fetched {
         video,
         missing_js_runtime: false,
+        mirrors: Vec::new(),
     }
 }
 
@@ -2615,6 +2617,7 @@ fn test_video(site: &str, id: &str) -> VideoInfo {
         links: Vec::new(),
         trackers: Vec::new(),
         direct: None,
+        checksum: None,
     }
 }
 
@@ -4002,4 +4005,253 @@ fn ask_every_time_stays_in_pending_on_right_away_and_starts_with_quality() {
     let args = queued[0].preset.as_ref().unwrap().to_args().unwrap();
     assert_eq!(&args[..3], ["-f", "251", "-x"]);
     assert!(args.contains(&"mp3".to_owned()));
+}
+
+#[test]
+fn pending_folds_cross_host_mirrors_respects_size_mismatch_and_persists_switches() {
+    let test = Test::new();
+    let mf_url = "https://www.mediafire.com/file/mf1/CoolMod_v3.zip/file";
+    let mega_url = "https://mega.nz/file/mega1#SecretKey";
+    let diff_size_url = "https://pixeldrain.com/u/pd1";
+
+    let mf_video = VideoInfo {
+        site: "mediafire".to_owned(),
+        site_name: "mediafire.com".to_owned(),
+        video_id: "mf1".to_owned(),
+        url: mf_url.to_owned(),
+        title: "CoolMod_v3.zip".to_owned(),
+        files: Some(FileContents {
+            count: 1,
+            bytes: 12_345,
+        }),
+        post: None,
+        duration_seconds: None,
+        best_height: None,
+        ..video_at(mf_url)
+    };
+    let mega_video = VideoInfo {
+        site: "mega".to_owned(),
+        site_name: "mega.nz".to_owned(),
+        video_id: "mega1".to_owned(),
+        url: mega_url.to_owned(),
+        title: "coolmod_v3.zip".to_owned(),
+        files: Some(FileContents {
+            count: 1,
+            bytes: 12_345,
+        }),
+        post: None,
+        duration_seconds: None,
+        best_height: None,
+        ..video_at(mega_url)
+    };
+    let diff_size_video = VideoInfo {
+        site: "pixeldrain".to_owned(),
+        site_name: "pixeldrain.com".to_owned(),
+        video_id: "pd1".to_owned(),
+        url: diff_size_url.to_owned(),
+        title: "CoolMod_v3.zip".to_owned(),
+        files: Some(FileContents {
+            count: 1,
+            bytes: 99_999,
+        }),
+        post: None,
+        duration_seconds: None,
+        best_height: None,
+        ..video_at(diff_size_url)
+    };
+
+    test.reader.answer(mf_url, Ok(fetched(mf_video.clone())));
+    test.reader.answer(mega_url, Ok(fetched(mega_video)));
+    test.reader
+        .answer(diff_size_url, Ok(fetched(diff_size_video)));
+
+    test.add(&[mf_url]);
+    test.wait_until_read(mf_url);
+    test.add(&[mega_url]);
+    wait_until("mega mirror folds into mediafire entry", || {
+        test.links.list().len() == 1 && test.links.list()[0].mirrors.len() >= 2
+    });
+    assert_eq!(test.links.list().len(), 1);
+    let folded_entry = test.links.list().into_iter().next().unwrap();
+    assert!(
+        folded_entry.mirrors.iter().any(|m| m.url == mf_url)
+            && folded_entry.mirrors.iter().any(|m| m.url == mega_url)
+    );
+
+    // Different known non-zero byte size must NOT fold.
+    test.add(&[diff_size_url]);
+    test.wait_until_read(diff_size_url);
+    assert_eq!(test.links.list().len(), 2);
+
+    // Reopen preserves mirrors JSON.
+    let reopened = test.reopen();
+    let persisted = reopened
+        .list()
+        .into_iter()
+        .find(|entry| entry.id == folded_entry.id)
+        .unwrap();
+    assert!(persisted.mirrors.len() >= 2);
+
+    // Switching mirror re-points the entry and re-reads.
+    let target_url = persisted
+        .mirrors
+        .iter()
+        .find(|m| m.url != persisted.link)
+        .unwrap()
+        .url
+        .clone();
+    reopened.switch_mirror(persisted.id, &target_url).unwrap();
+    wait_until("switched mirror finishes reading", || {
+        reopened
+            .list()
+            .into_iter()
+            .find(|entry| entry.id == persisted.id)
+            .is_some_and(|entry| entry.link == target_url && entry.state == PendingState::Ready)
+    });
+
+    // Pending-to-Queue fold: enqueue mediafire item, then add a cross-host mirror to Pending.
+    let queue_url = "https://www.mediafire.com/file/q1/QueuedPack_v1.zip/file";
+    let queue_alt = "https://mega.nz/file/q1alt#key";
+    let queued_video = VideoInfo {
+        site: "mediafire".to_owned(),
+        site_name: "mediafire.com".to_owned(),
+        video_id: "q1".to_owned(),
+        url: queue_url.to_owned(),
+        title: "QueuedPack_v1.zip".to_owned(),
+        files: Some(FileContents {
+            count: 1,
+            bytes: 55_555,
+        }),
+        post: None,
+        duration_seconds: None,
+        best_height: None,
+        ..video_at(queue_url)
+    };
+    let queued_alt_video = VideoInfo {
+        site: "mega".to_owned(),
+        site_name: "mega.nz".to_owned(),
+        video_id: "q1alt".to_owned(),
+        url: queue_alt.to_owned(),
+        title: "QueuedPack_v1.zip".to_owned(),
+        files: Some(FileContents {
+            count: 1,
+            bytes: 55_555,
+        }),
+        post: None,
+        duration_seconds: None,
+        best_height: None,
+        ..video_at(queue_alt)
+    };
+    test.queue.add_post(queued_video).unwrap();
+    test.reader.answer(queue_alt, Ok(fetched(queued_alt_video)));
+    test.add(&[queue_alt]);
+    wait_until("pending mirror folds into active queue item", || {
+        test.links.list().iter().all(|l| l.link != queue_alt)
+            && test.queue.items().iter().any(|item| {
+                item.video.video_id == "q1" && item.mirrors.iter().any(|m| m.url == queue_alt)
+            })
+    });
+}
+
+#[test]
+fn pending_batch_slug_folds_failed_sibling_and_try_next_mirror_recovers() {
+    let test = Test::new();
+    let working = "https://www.mediafire.com/file/ok9/ShaderPack_v9.zip/file";
+    let failing = "https://buzzheavier.com/fail9/ShaderPack_v9.zip";
+    test.reader.answer(
+        failing,
+        Err(PreviewError::Unavailable {
+            detail: "expired".to_owned(),
+        }),
+    );
+    test.reader.answer(
+        working,
+        Ok(fetched(VideoInfo {
+            site: "mediafire".to_owned(),
+            site_name: "mediafire.com".to_owned(),
+            video_id: "ok9".to_owned(),
+            url: working.to_owned(),
+            title: "ShaderPack_v9.zip".to_owned(),
+            files: Some(FileContents {
+                count: 1,
+                bytes: 2048,
+            }),
+            post: None,
+            duration_seconds: None,
+            best_height: None,
+            ..video_at(working)
+        })),
+    );
+    test.add(&[failing, working]);
+    wait_until("batch sibling folds into working entry", || {
+        test.links.list().len() == 1
+            && test.links.list()[0].state == PendingState::Ready
+            && test.links.list()[0].mirrors.len() >= 2
+    });
+    let entry = test.links.list().into_iter().next().unwrap();
+    assert_eq!(entry.link, working);
+    let failed_mirror = entry
+        .mirrors
+        .iter()
+        .find(|m| m.url == failing)
+        .expect("failed sibling recorded as mirror");
+    assert_eq!(failed_mirror.status, crate::mirrors::MirrorStatus::Dead);
+
+    // Manually test try_next_mirror when a failed Pending item has an untried alternate.
+    let alt_ok = "https://mega.nz/file/recov1#key";
+    let primary_fail = "https://www.mediafire.com/file/failonly/Pack.zip/file";
+    test.reader.answer(
+        primary_fail,
+        Err(PreviewError::Unavailable {
+            detail: "gone".to_owned(),
+        }),
+    );
+    test.reader.answer(
+        alt_ok,
+        Ok(fetched(VideoInfo {
+            site: "mega".to_owned(),
+            site_name: "mega.nz".to_owned(),
+            video_id: "recov1".to_owned(),
+            url: alt_ok.to_owned(),
+            title: "Pack.zip".to_owned(),
+            files: Some(FileContents {
+                count: 1,
+                bytes: 1024,
+            }),
+            post: None,
+            duration_seconds: None,
+            best_height: None,
+            ..video_at(alt_ok)
+        })),
+    );
+    test.links.add(&[primary_fail.to_owned()]).unwrap();
+    test.wait_until_read(primary_fail);
+    let failing_id = test.link(primary_fail).unwrap().id;
+    {
+        let mut state = lock(&test.links.state);
+        let entry = state
+            .entries
+            .iter_mut()
+            .find(|e| e.id == failing_id)
+            .unwrap();
+        entry.mirrors.push(crate::mirrors::MirrorEntry {
+            url: alt_ok.to_owned(),
+            host_name: "mega.nz".to_owned(),
+            status: crate::mirrors::MirrorStatus::Untried,
+            kind: crate::mirrors::MirrorKind::Mirror,
+            error_kind: None,
+            site: Some("mega".to_owned()),
+            video_id: Some("recov1".to_owned()),
+            checksum: None,
+        });
+        test.links.store.update(entry).unwrap();
+    }
+    test.links.try_next_mirror(failing_id).unwrap();
+    wait_until("try_next_mirror recovers on untried alternate", || {
+        test.links
+            .list()
+            .into_iter()
+            .find(|e| e.id == failing_id)
+            .is_some_and(|e| e.link == alt_ok && e.state == PendingState::Ready)
+    });
 }

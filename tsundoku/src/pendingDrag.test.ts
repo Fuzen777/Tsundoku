@@ -68,6 +68,7 @@ function makePending(id: number, overrides: Partial<PendingLink> = {}): PendingL
       lastDownload: null,
       inQueue: false,
       missingJsRuntime: false,
+      mirrors: [],
     },
     error: null,
     presetId: null,
@@ -86,6 +87,7 @@ function makePending(id: number, overrides: Partial<PendingLink> = {}): PendingL
     packageId: null,
     cookieSource: null,
     removedBefore: false,
+    mirrors: [],
     ...overrides,
   }
 }

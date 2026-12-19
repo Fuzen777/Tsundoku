@@ -71,6 +71,21 @@ pub async fn fetch_preview(
                 let _ = on_progress.send(progress);
             },
         )?;
+        // When previewing a fresh single link, fold into an existing Pending/Queue item instead of duplicating.
+        if pending_id.is_none()
+            && let LinkPreview::Video(ref video_preview) = preview
+        {
+            if let Ok(Some(folded)) =
+                queue.fold_mirror_for_video(&video_preview.video, &video_preview.mirrors)
+            {
+                return Ok(LinkPreview::FoldedMirror(folded));
+            }
+            if let Ok(Some(folded)) =
+                pending.fold_mirror_for_video(&video_preview.video, &video_preview.mirrors)
+            {
+                return Ok(LinkPreview::FoldedMirror(folded));
+            }
+        }
         // A watched listing's Skipped Before starts unticked in its picker too.
         if let LinkPreview::Listing { listing, skipped } = &mut preview {
             append_watched_skipped(&watched, skipped, &listing.url, cookie_source.as_ref());

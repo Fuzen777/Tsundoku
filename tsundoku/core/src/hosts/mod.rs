@@ -228,7 +228,7 @@ impl Host {
         self.facts().site
     }
 
-    fn domains(self) -> &'static [&'static str] {
+    pub(crate) fn domains(self) -> &'static [&'static str] {
         self.facts().domains
     }
 
@@ -368,6 +368,9 @@ impl Share {
             links: Vec::new(),
             trackers: Vec::new(),
             direct: None,
+            checksum: (self.files.len() == 1)
+                .then(|| self.files[0].source.known_checksum())
+                .flatten(),
         }
     }
 }
@@ -479,6 +482,31 @@ impl FileSource {
     /// file whose server says no size.
     pub fn size_may_be_unknown(&self) -> bool {
         matches!(self, Self::Windowed(_) | Self::Fanbox(_) | Self::Patreon(_))
+    }
+
+    /// Normalized content checksum reported when the share was read (`"sha256:<hex>"`, `"sha1:<hex>"`, `"md5:<hex>"`).
+    pub fn known_checksum(&self) -> Option<String> {
+        match self {
+            Self::MediaFire(mediafire::MediaFireFile {
+                sha256: Some(sha256),
+                ..
+            })
+            | Self::YandexDisk(yandex::YandexFile {
+                sha256: Some(sha256),
+                ..
+            }) => Some(format!("sha256:{}", sha256.to_ascii_lowercase())),
+            Self::MediaFire(mediafire::MediaFireFile { md5: Some(md5), .. })
+            | Self::Filemail(filemail::FilemailFile { md5: Some(md5), .. }) => {
+                Some(format!("md5:{}", md5.to_ascii_lowercase()))
+            }
+            Self::OneDrive(onedrive::OneDriveFile {
+                sha1: Some(sha1), ..
+            })
+            | Self::ArchiveOrg(archive::ArchiveFile {
+                sha1: Some(sha1), ..
+            }) => Some(format!("sha1:{}", sha1.to_ascii_lowercase())),
+            _ => None,
+        }
     }
 
     /// How to check the file once it arrives, as far as the host said when it was read: for an address the check
@@ -1350,6 +1378,7 @@ mod tests {
                     source: FileSource::MediaFire(mediafire::MediaFireFile {
                         quick_key: size.to_string(),
                         sha256: None,
+                        md5: None,
                         direct: None,
                     }),
                 })

@@ -19,13 +19,16 @@ import {
   updateYtDlp,
 } from "../api"
 import type { DownloadError } from "../bindings/DownloadError"
+import type { MirrorEntry } from "../bindings/MirrorEntry"
 import type { ToolId } from "../bindings/ToolId"
 import { describeToolError, fixFor, isCancelled, isCoreError, type ErrorDescription } from "../errors"
+import { alternateMirrors, availableAlternateCount, nextUntriedMirror } from "../mirrors"
 import { useAppActions } from "../navigation"
 import { useActiveSiteSignIn, useDownloadOptions, useStoreToolStatus, useStoreYtDlpChannel, useToolsOverview } from "../queries"
 import { describeSiteSignInError, siteSignInTarget, type SiteSignInTarget } from "../siteSignIns"
 import { strings } from "../strings"
 import { Button } from "./Button"
+import { MirrorsPopover } from "./MirrorsPill"
 import { PasswordForm } from "./PasswordForm"
 import { StatusMessage } from "./StatusMessage"
 
@@ -36,8 +39,8 @@ import { StatusMessage } from "./StatusMessage"
  * or to Fanbox, which opens the sign-in window itself and tries again once it's done (`SignInFix`), when the site needs
  * Tsundoku's own sign-in; Set Up Image
  * Downloads for a post of images while gallery-dl isn't set up; a field for the password of an archive a download
- * brought, which `onArchivePassword` takes (the queue's row: it retries, which only unpacks). Nothing for other
- * failures.
+ * brought, which `onArchivePassword` takes (the queue's row: it retries, which only unpacks); and mirror fallback
+ * controls (`Try Another Mirror` / `Switch Mirror`) when alternate mirrors are known. Nothing for other failures.
  */
 export function FailureFixes({
   error,
@@ -45,61 +48,147 @@ export function FailureFixes({
   onRetry,
   onSignInDone,
   onArchivePassword,
+  mirrors,
+  activeUrl,
+  activeHostName,
+  onTryAnotherMirror,
+  onSwitchMirror,
 }: {
   error: unknown
   link?: string
   onRetry?: () => void
   onSignInDone?: () => void
   onArchivePassword?: (password: string) => void
+  mirrors?: readonly MirrorEntry[]
+  activeUrl?: string
+  activeHostName?: string
+  onTryAnotherMirror?: () => void
+  onSwitchMirror?: (mirrorUrl: string) => void
 }) {
   const fix = fixFor(error)
   const { navigate } = useAppActions()
   const siteTarget = fix === "cookies" || fix === "signIn" ? siteSignInTarget(error, link) : null
   const completeSignIn = onSignInDone ?? onRetry
-  if (fix === "cookies") {
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        {siteTarget && <SiteSignInFix target={siteTarget} onDone={completeSignIn} />}
-        <Button size="sm" variant={siteTarget ? "ghost" : "secondary"} onClick={() => navigate("settings", "settings-cookies")}>
-          {strings.queue.fixes.setUpCookies}
-        </Button>
-      </div>
-    )
-  }
-  if (fix === "signIn") {
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        {onRetry && (
-          <Button size="sm" onClick={onRetry}>
-            {strings.queue.fixes.tryAgain}
+  const effectiveActiveUrl = activeUrl ?? link ?? ""
+  const hasMirrorControls =
+    Boolean(mirrors && effectiveActiveUrl) &&
+    alternateMirrors(mirrors ?? [], effectiveActiveUrl).length > 0 &&
+    Boolean(onTryAnotherMirror || onSwitchMirror)
+
+  const fixNode = (() => {
+    if (fix === "cookies") {
+      return (
+        <>
+          {siteTarget && <SiteSignInFix target={siteTarget} onDone={completeSignIn} />}
+          <Button size="sm" variant={siteTarget ? "ghost" : "secondary"} onClick={() => navigate("settings", "settings-cookies")}>
+            {strings.queue.fixes.setUpCookies}
           </Button>
-        )}
-        {siteTarget && <SiteSignInFix target={siteTarget} onDone={completeSignIn} />}
-        <Button size="sm" variant="ghost" onClick={() => navigate("settings", "settings-cookies")}>
-          {strings.queue.fixes.cookieSettings}
+        </>
+      )
+    }
+    if (fix === "signIn") {
+      return (
+        <>
+          {onRetry && (
+            <Button size="sm" onClick={onRetry}>
+              {strings.queue.fixes.tryAgain}
+            </Button>
+          )}
+          {siteTarget && <SiteSignInFix target={siteTarget} onDone={completeSignIn} />}
+          <Button size="sm" variant="ghost" onClick={() => navigate("settings", "settings-cookies")}>
+            {strings.queue.fixes.cookieSettings}
+          </Button>
+        </>
+      )
+    }
+    if (fix === "pixivSignIn" || fix === "fanboxSignIn") {
+      return <SignInFix site={fix === "pixivSignIn" ? "pixiv" : "fanbox"} onRetry={onRetry} />
+    }
+    if (fix === "updateYtDlp") return <UpdateYtDlp />
+    if (fix === "updateGalleryDl") {
+      return <InstallTool tool="galleryDl" label={strings.queue.fixes.updateGalleryDl} updateOwnCopy onDone={onRetry} />
+    }
+    if (fix === "setUpImages") {
+      return <InstallTool tool="galleryDl" label={strings.queue.fixes.setUpImages} onDone={onRetry} />
+    }
+    if (fix === "archivePassword" && onArchivePassword) return <EnterArchivePassword onEnter={onArchivePassword} />
+    if (fix === "openSourcePage" && isCoreError<DownloadError>(error) && error.kind === "directLinkExpired") {
+      return (
+        <Button size="sm" onClick={() => void openWebPage(error.page)}>
+          {strings.queue.fixes.openSourcePage}
         </Button>
-      </div>
-    )
-  }
-  if (fix === "pixivSignIn" || fix === "fanboxSignIn") {
-    return <SignInFix site={fix === "pixivSignIn" ? "pixiv" : "fanbox"} onRetry={onRetry} />
-  }
-  if (fix === "updateYtDlp") return <UpdateYtDlp />
-  if (fix === "updateGalleryDl") {
-    return <InstallTool tool="galleryDl" label={strings.queue.fixes.updateGalleryDl} updateOwnCopy onDone={onRetry} />
-  }
-  if (fix === "setUpImages") {
-    return <InstallTool tool="galleryDl" label={strings.queue.fixes.setUpImages} onDone={onRetry} />
-  }
-  if (fix === "archivePassword" && onArchivePassword) return <EnterArchivePassword onEnter={onArchivePassword} />
-  if (fix === "openSourcePage" && isCoreError<DownloadError>(error) && error.kind === "directLinkExpired") {
-    return (
-      <Button size="sm" onClick={() => void openWebPage(error.page)}>
-        {strings.queue.fixes.openSourcePage}
-      </Button>
-    )
-  }
-  return null
+      )
+    }
+    return null
+  })()
+
+  if (!fixNode && !hasMirrorControls) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {hasMirrorControls && mirrors && (
+        <MirrorFallbackControls
+          mirrors={mirrors}
+          activeUrl={effectiveActiveUrl}
+          activeHostName={activeHostName}
+          onTryAnotherMirror={onTryAnotherMirror}
+          onSwitchMirror={onSwitchMirror}
+        />
+      )}
+      {fixNode}
+    </div>
+  )
+}
+
+function MirrorFallbackControls({
+  mirrors,
+  activeUrl,
+  activeHostName,
+  onTryAnotherMirror,
+  onSwitchMirror,
+}: {
+  mirrors: readonly MirrorEntry[]
+  activeUrl: string
+  activeHostName?: string
+  onTryAnotherMirror?: () => void
+  onSwitchMirror?: (mirrorUrl: string) => void
+}) {
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  const available = availableAlternateCount(mirrors, activeUrl)
+  const nextMirror = nextUntriedMirror(mirrors, activeUrl)
+  return (
+    <>
+      {nextMirror && onTryAnotherMirror && (
+        <Button size="sm" variant="primary" onClick={onTryAnotherMirror}>
+          {strings.mirrors.tryAnotherMirror}
+        </Button>
+      )}
+      {onSwitchMirror && (
+        <>
+          <Button
+            ref={buttonRef}
+            size="sm"
+            variant="secondary"
+            aria-expanded={open}
+            aria-haspopup="dialog"
+            onClick={() => setOpen((current) => !current)}
+          >
+            {available > 0 ? strings.mirrors.switchMirrorAvailable(available) : strings.mirrors.switchMirror}
+          </Button>
+          {open && (
+            <MirrorsPopover
+              anchorRef={buttonRef}
+              mirrors={mirrors}
+              activeUrl={activeUrl}
+              activeHostName={activeHostName}
+              onSwitch={onSwitchMirror}
+              onClose={() => setOpen(false)}
+            />
+          )}
+        </>
+      )}
+    </>
+  )
 }
 
 function SiteSignInFix({ target, onDone }: { target: SiteSignInTarget; onDone?: () => void }) {

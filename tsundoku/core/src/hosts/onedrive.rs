@@ -76,6 +76,8 @@ pub struct OneDriveFile {
     pub share: String,
     /// The file's ID inside a shared folder, or `None` for the shared file itself.
     pub item: Option<String>,
+    /// Optional SHA-1 in lowercase hex when OneDrive reported one during read.
+    pub sha1: Option<String>,
 }
 
 /// Reads a OneDrive link: the file's name, size and date, or every file in the folder and its subfolders.
@@ -94,6 +96,7 @@ pub(super) fn read(
             source: FileSource::OneDrive(OneDriveFile {
                 share: share.clone(),
                 item: None,
+                sha1: sha1_of(&root),
             }),
         }]
     } else if root.folder.is_some() {
@@ -218,7 +221,8 @@ fn folder_files(
                         size: child.size,
                         source: FileSource::OneDrive(OneDriveFile {
                             share: share.to_owned(),
-                            item: Some(child.id),
+                            item: Some(child.id.clone()),
+                            sha1: sha1_of(&child),
                         }),
                     });
                 }
@@ -302,6 +306,17 @@ struct Item {
 struct FileFacet {
     #[serde(default)]
     hashes: Option<Hashes>,
+}
+
+fn sha1_of(item: &Item) -> Option<String> {
+    item.file
+        .as_ref()
+        .and_then(|file| file.hashes.as_ref())
+        .and_then(|hashes| hashes.sha1.as_ref())
+        .filter(|hash| {
+            hash.len() == 40 && hash.chars().all(|character| character.is_ascii_hexdigit())
+        })
+        .map(|hash| hash.to_ascii_lowercase())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -714,6 +729,7 @@ mod tests {
             FileSource::OneDrive(OneDriveFile {
                 share: share.to_owned(),
                 item: Some("ROOT!5".to_owned()),
+                sha1: None,
             })
         );
     }

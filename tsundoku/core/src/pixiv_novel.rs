@@ -206,6 +206,7 @@ impl Novel {
             links: Vec::new(),
             trackers: Vec::new(),
             direct: None,
+            checksum: None,
         }
     }
 

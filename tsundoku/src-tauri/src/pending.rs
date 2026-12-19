@@ -23,6 +23,8 @@ use crate::{background, click_n_load, pause};
 const PENDING_CHANGED_EVENT: &str = "pending-changed";
 /// Sent with the options when how links get added changes, such as from the tray's Watch Clipboard.
 const ADDING_OPTIONS_CHANGED_EVENT: &str = "adding-options-changed";
+/// Sent when an incoming link folds into an existing Pending or Queue item as an alternate mirror.
+const MIRROR_FOLDED_EVENT: &str = "mirror-folded";
 
 type Pending<'a> = State<'a, Arc<PendingLinks>>;
 
@@ -50,6 +52,10 @@ impl PendingListener for EventListener {
         background::watching_changed(&self.app, options.watch_clipboard);
         // Switching Watch Clipboard ends its pause.
         pause::changed(&self.app);
+    }
+
+    fn mirror_folded(&self, folded: &tsundoku_core::mirrors::FoldedMirror) {
+        let _ = self.app.emit(MIRROR_FOLDED_EVENT, folded);
     }
 }
 
@@ -164,6 +170,20 @@ pub fn clear_removed_links(pending: Pending<'_>) -> Result<u32, DownloadError> {
 #[tauri::command]
 pub fn read_pending_link_again(pending: Pending<'_>, id: i64) -> Result<(), DownloadError> {
     pending.read_again(id)
+}
+
+#[tauri::command]
+pub fn switch_pending_mirror(
+    pending: Pending<'_>,
+    id: i64,
+    mirror_url: String,
+) -> Result<(), DownloadError> {
+    pending.switch_mirror(id, &mirror_url)
+}
+
+#[tauri::command]
+pub fn try_next_pending_mirror(pending: Pending<'_>, id: i64) -> Result<(), DownloadError> {
+    pending.try_next_mirror(id)
 }
 
 /// Unlock, for a link that needs a password: it's read again with it.

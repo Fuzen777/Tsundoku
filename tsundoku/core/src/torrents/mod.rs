@@ -2006,6 +2006,7 @@ fn video_of(entry: &Entry) -> Option<VideoInfo> {
         links: Vec::new(),
         trackers: entry.trackers.clone(),
         direct: None,
+        checksum: None,
     })
 }
 

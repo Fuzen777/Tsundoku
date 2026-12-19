@@ -256,6 +256,7 @@ fn video(video_id: &str) -> VideoInfo {
         links: Vec::new(),
         trackers: Vec::new(),
         direct: None,
+        checksum: None,
     }
 }
 
@@ -1010,6 +1011,7 @@ pub(super) fn item_in(state: QueueState) -> QueueItem {
         previous_download: None,
         package_id: None,
         cookie_source: None,
+        mirrors: Vec::new(),
     }
 }
 
@@ -1496,6 +1498,7 @@ fn post(post_id: &str) -> VideoInfo {
         links: Vec::new(),
         trackers: Vec::new(),
         direct: None,
+        checksum: None,
     }
 }
 
@@ -2892,6 +2895,7 @@ fn mediafire_check() -> crate::hosts::check::BrowserCheck {
         source: crate::hosts::FileSource::MediaFire(crate::hosts::mediafire::MediaFireFile {
             quick_key: key.to_owned(),
             sha256: None,
+            md5: None,
             direct: None,
         }),
     };
@@ -4766,4 +4770,146 @@ fn countdown_progress_is_not_kept_as_paused_progress() {
         .find(|item| item.id == id)
         .unwrap();
     assert_eq!(stopped.progress, None);
+}
+
+#[test]
+fn queue_mirrors_persist_fold_switch_cleaning_partial_files_and_record_history_aliases() {
+    let test = Test::new();
+    let mf_url = "https://www.mediafire.com/file/qmf/Release_v1.zip/file";
+    let mega_url = "https://mega.nz/file/qmega#SecretKey";
+    let agg_url = "https://multiup.io/en/mirror/rel1";
+    let mf_video = VideoInfo {
+        site: "mediafire".to_owned(),
+        site_name: "mediafire.com".to_owned(),
+        video_id: "qmf".to_owned(),
+        url: mf_url.to_owned(),
+        title: "Release_v1.zip".to_owned(),
+        files: Some(crate::metadata::FileContents {
+            count: 1,
+            bytes: 4096,
+        }),
+        post: None,
+        duration_seconds: None,
+        best_height: None,
+        ..video("qmf")
+    };
+    let initial_mirrors = vec![
+        crate::mirrors::MirrorEntry {
+            url: mf_url.to_owned(),
+            host_name: "mediafire.com".to_owned(),
+            status: crate::mirrors::MirrorStatus::Ready,
+            kind: crate::mirrors::MirrorKind::Mirror,
+            error_kind: None,
+            site: Some("mediafire".to_owned()),
+            video_id: Some("qmf".to_owned()),
+            checksum: None,
+        },
+        crate::mirrors::MirrorEntry {
+            url: agg_url.to_owned(),
+            host_name: "MultiUp".to_owned(),
+            status: crate::mirrors::MirrorStatus::Untried,
+            kind: crate::mirrors::MirrorKind::Aggregator,
+            error_kind: None,
+            site: None,
+            video_id: None,
+            checksum: None,
+        },
+    ];
+    let item = test
+        .queue
+        .add_post_with(
+            mf_video.clone(),
+            QueueAddOptions {
+                mirrors: initial_mirrors,
+                ..QueueAddOptions::default()
+            },
+        )
+        .unwrap();
+    let id = item.id;
+    wait_until("mirror download starts", || {
+        test.state(id) == Some(QueueState::Running)
+            && lock(&test.runner.jobs).iter().any(|job| job.id == id)
+    });
+
+    // Fold a cross-host mirror into the active queue item.
+    let mega_video = VideoInfo {
+        site: "mega".to_owned(),
+        site_name: "mega.nz".to_owned(),
+        video_id: "qmega".to_owned(),
+        url: mega_url.to_owned(),
+        title: "Release_v1.zip".to_owned(),
+        files: Some(crate::metadata::FileContents {
+            count: 1,
+            bytes: 4096,
+        }),
+        post: None,
+        duration_seconds: None,
+        best_height: None,
+        ..video("qmega")
+    };
+    let folded = test
+        .queue
+        .fold_mirror_for_video(&mega_video, &[])
+        .unwrap()
+        .expect("cross-host match folds into active queue item");
+    assert_eq!(folded.target_id, id);
+
+    // Fail the first attempt and leave a partial file in the job's real temp_folder.
+    let partial = test.runner.job(id).temp_folder.join("partial.part");
+    fs::create_dir_all(partial.parent().unwrap()).unwrap();
+    fs::write(&partial, b"partial").unwrap();
+    test.runner.complete(
+        id,
+        JobOutcome::Failed(DownloadError::YtDlp {
+            error: crate::metadata::PreviewError::Unavailable {
+                detail: "404".to_owned(),
+            },
+        }),
+    );
+    wait_until("first mirror fails", || {
+        test.state(id) == Some(QueueState::Failed)
+    });
+
+    // Reopen confirms mirrors persisted in SQLite.
+    let reopened = test.reopen();
+    let failed_item = reopened.items().into_iter().find(|it| it.id == id).unwrap();
+    assert!(failed_item.mirrors.iter().any(|m| m.url == mega_url));
+    assert!(failed_item.mirrors.iter().any(|m| m.url == agg_url));
+
+    // try_next_mirror clears partial files, retains failed URL as alias, switches to MEGA, and starts again.
+    let switched = reopened.try_next_mirror(id).unwrap();
+    assert_eq!(switched.video.url, mega_url);
+    assert!(
+        !partial.exists(),
+        "partial files must be deleted on mirror switch"
+    );
+    let mf_entry = switched
+        .mirrors
+        .iter()
+        .find(|m| m.url == mf_url)
+        .expect("failed URL retained");
+    assert_eq!(mf_entry.status, crate::mirrors::MirrorStatus::Dead);
+
+    wait_until("second run starts on MEGA", || {
+        test.runner.started().len() == 2
+    });
+    test.runner
+        .complete(id, test.finished_file("Release_v1.zip"));
+    wait_until("second mirror finishes", || {
+        reopened
+            .items()
+            .into_iter()
+            .find(|it| it.id == id)
+            .is_some_and(|it| it.state == QueueState::Done)
+    });
+
+    // Finished download writes all mirrors & aggregator URL into History download_aliases.
+    let page = test
+        .history
+        .page(&crate::history::HistoryQuery::default(), 0, 10)
+        .unwrap();
+    assert_eq!(page.videos.len(), 1);
+    let aliases = &page.videos[0].aliases;
+    assert!(aliases.iter().any(|a| a.url.contains("mediafire.com")));
+    assert!(aliases.iter().any(|a| a.url.contains("multiup.io")));
 }

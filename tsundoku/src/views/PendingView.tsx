@@ -53,6 +53,8 @@ import {
   setPendingRules,
   startPendingLinkWithQuality,
   startPendingLinks,
+  switchPendingMirror,
+  tryNextPendingMirror,
 } from "../api"
 import type { Preset } from "../bindings/Preset"
 import type { QualitySelection } from "../bindings/QualitySelection"
@@ -101,6 +103,8 @@ import { DestinationLine, PickedRuleWarning } from "../components/DestinationLin
 import { DetailsDock } from "../components/DetailsDock"
 import { EmptyState } from "../components/EmptyState"
 import { FailureFixes } from "../components/FailureFixes"
+import { MirrorsPill } from "../components/MirrorsPill"
+import { alternateMirrors, switchMirrorMenuItems } from "../mirrors"
 import { PackageDialog } from "../components/PackageDialog"
 import { PendingDragOverlay } from "../components/PendingDragOverlay"
 import { PendingPackageGroup, PendingPackageHeader } from "../components/PackageGroup"
@@ -1110,6 +1114,14 @@ function PendingRow({
       : []),
     ...singlePendingDestinationMenu(link, rules, ruleLabel, packages, onNewPackage, busy, act),
     ...singlePendingCookiesMenu(link, cookieSources, act),
+    ...(link.state !== "needsPicking"
+      ? switchMirrorMenuItems({
+          mirrors: link.mirrors,
+          activeUrl: pageOf(link),
+          activeHostName: video?.siteName,
+          onSwitch: (url) => act(() => switchPendingMirror(link.id, url)),
+        })
+      : []),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },
     { label: strings.pending.skipRule.menuLabel, icon: Ban, onSelect: onAddToSkipRule },
@@ -1193,21 +1205,38 @@ function PendingRow({
         {listed ? (
           <p className="truncate text-xs text-fg-secondary tabular-nums">{listed.details}</p>
         ) : video ? (
-          <p className="truncate text-xs text-fg-secondary tabular-nums">
-            {joinDetails([
-              video.uploader,
-              video.siteName,
-              video.durationSeconds !== null && formatDuration(video.durationSeconds),
-              video.uploadDate && formatCalendarDate(video.uploadDate),
-              pickSummary(video) ??
-                formatContents(video) ??
-                (video.bestHeight === null ? strings.preview.audioOnly : strings.preview.quality(video.bestHeight)),
-            ])}
-          </p>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <p className="min-w-0 truncate text-xs text-fg-secondary tabular-nums">
+              {joinDetails([
+                video.uploader,
+                video.siteName,
+                video.durationSeconds !== null && formatDuration(video.durationSeconds),
+                video.uploadDate && formatCalendarDate(video.uploadDate),
+                pickSummary(video) ??
+                  formatContents(video) ??
+                  (video.bestHeight === null ? strings.preview.audioOnly : strings.preview.quality(video.bestHeight)),
+              ])}
+            </p>
+            <MirrorsPill
+              mirrors={link.mirrors}
+              activeUrl={pageOf(link)}
+              activeHostName={video.siteName}
+              onSwitch={(url) => act(() => switchPendingMirror(link.id, url))}
+            />
+          </div>
         ) : (
           <>
             {link.creator?.name && <p className="truncate text-xs text-fg-secondary">{link.creator.name}</p>}
-            <ReadingStatus link={link} />
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <ReadingStatus link={link} />
+              {link.state !== "needsPicking" && (
+                <MirrorsPill
+                  mirrors={link.mirrors}
+                  activeUrl={pageOf(link)}
+                  onSwitch={(url) => act(() => switchPendingMirror(link.id, url))}
+                />
+              )}
+            </div>
           </>
         )}
         {hold && <StatusMessage tone="neutral" message={describeSiteWait(hold)} detail={holdTimeLeft ?? undefined} />}
@@ -1306,10 +1335,15 @@ function PendingRow({
             tone={hasNothingToDownload(link.error) ? "neutral" : "danger"}
             {...describePreviewError(link.error)}
           >
-            {fixFor(link.error) && (
+            {(fixFor(link.error) || alternateMirrors(link.mirrors, pageOf(link)).length > 0) && (
               <FailureFixes
                 error={link.error}
                 link={link.link}
+                mirrors={link.mirrors}
+                activeUrl={pageOf(link)}
+                activeHostName={video?.siteName}
+                onTryAnotherMirror={() => act(() => tryNextPendingMirror(link.id))}
+                onSwitchMirror={(url) => act(() => switchPendingMirror(link.id, url))}
                 // The row has Try Again of its own; setting up gallery-dl reads the link again by itself.
                 onRetry={
                   fixFor(link.error) === "signIn" ? undefined : () => act(() => readPendingLinkAgain(link.id))
@@ -1768,6 +1802,14 @@ function PendingTile({
       : []),
     ...singlePendingDestinationMenu(link, rules, ruleLabel, packages, onNewPackage, facts.busy, act),
     ...singlePendingCookiesMenu(link, cookieSources, act),
+    ...(link.state !== "needsPicking"
+      ? switchMirrorMenuItems({
+          mirrors: link.mirrors,
+          activeUrl: pageOf(link),
+          activeHostName: video?.siteName,
+          onSwitch: (url) => act(() => switchPendingMirror(link.id, url)),
+        })
+      : []),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },
     { label: strings.pending.skipRule.menuLabel, icon: Ban, onSelect: onAddToSkipRule },

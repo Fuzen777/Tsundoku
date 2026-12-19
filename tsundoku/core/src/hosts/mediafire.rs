@@ -46,6 +46,8 @@ pub struct MediaFireFile {
     pub quick_key: String,
     /// In lowercase hex, when MediaFire gives one (older files have an MD5 instead, which isn't checked).
     pub sha256: Option<String>,
+    /// Optional MD5 in lowercase hex for cross-host mirror identity matching (never used as `FileCheck`).
+    pub md5: Option<String>,
     /// The link itself, when it was the Download button's own (`download<n>.mediafire.com/<token>/<key>/<name>`).
     pub direct: Option<String>,
 }
@@ -196,6 +198,7 @@ impl FileInfo {
             size: self.size,
             source: FileSource::MediaFire(MediaFireFile {
                 sha256: sha256(&self.hash),
+                md5: md5(&self.hash),
                 quick_key: self.quickkey,
                 direct,
             }),
@@ -370,6 +373,12 @@ fn number_or_text<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u
 /// The hash, if it's a SHA-256.
 fn sha256(hash: &str) -> Option<String> {
     (hash.len() == 64 && hash.chars().all(|character| character.is_ascii_hexdigit()))
+        .then(|| hash.to_ascii_lowercase())
+}
+
+/// The hash, if it's an MD5 (used only for mirror identity matching, not integrity verification).
+fn md5(hash: &str) -> Option<String> {
+    (hash.len() == 32 && hash.chars().all(|character| character.is_ascii_hexdigit()))
         .then(|| hash.to_ascii_lowercase())
 }
 
@@ -625,6 +634,7 @@ mod tests {
                 sha256: Some(
                     "0f343b0931126a20f133d67c2b018a3b1a7fcd4e1f7e6f1f4e4b9ab1e3f2c3d4".to_owned()
                 ),
+                md5: None,
                 direct: None,
             })
         );

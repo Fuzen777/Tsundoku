@@ -5,6 +5,7 @@ import type { DownloadProgress } from "./DownloadProgress";
 import type { DownloadResult } from "./DownloadResult";
 import type { FolderFrom } from "./FolderFrom";
 import type { Hold } from "./Hold";
+import type { MirrorEntry } from "./MirrorEntry";
 import type { PastDownload } from "./PastDownload";
 import type { Preset } from "./Preset";
 import type { QueueSource } from "./QueueSource";
@@ -83,4 +84,8 @@ packageId: number | null,
 /**
  * Unified `Browser · Profile · Container` cookie source override for this download.
  */
-cookieSource: CookieSource | null, };
+cookieSource: CookieSource | null, 
+/**
+ * Alternate mirror and alias URLs known for this download (`queue_items.mirrors`).
+ */
+mirrors: Array<MirrorEntry>, };

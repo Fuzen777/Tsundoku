@@ -135,6 +135,7 @@ fn torrent_stand_in(url: String, title: String, page: Option<String>) -> VideoIn
             size_unknown: true,
             store_id: None,
         }),
+        checksum: None,
     }
 }
 
