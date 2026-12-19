@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.216 · 2026-12-19
+
+### Fixed
+
+- **Exclude Paused Downloads and Torrents From Taskbar and Tray Progress (TSUN-141)**: removed paused (`Stopped`) downloads and torrents from `QueueRun`'s active members so they no longer dilute taskbar or tray `%` progress, block `RunEvent::Ended` for completed work, or leave the taskbar stuck yellow (it now hides when nothing is actively downloading or waiting). Tracked paused downloads and paused torrents separately so the tray tooltip still reports `"N paused"` with `%` omitted while idle, and removed the unused `TaskbarProgress::Paused` variant. Resuming a paused item rejoins a run cleanly without emitting a spurious `Downloads Finished` notice when pausing the last active item.
+
 ## 0.2.215 · 2026-12-19
 
 ### Added

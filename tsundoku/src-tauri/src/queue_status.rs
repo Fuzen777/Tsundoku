@@ -1,5 +1,4 @@
-//! The run (the queue's downloads and the torrents) outside the window: Tsundoku's taskbar button fills with its overall progress (yellow while
-//! stopped, red once a download failed), and the tray icon's tooltip sums it up ("3 downloading · 45% · 1 failed").
+//! The run (the queue's downloads and the torrents) outside the window: Tsundoku's taskbar button fills with its overall progress (red once a download failed), and the tray icon's tooltip sums it up ("3 downloading · 45% · 1 failed").
 //! Both follow the queue's changes at once, and its progress at most four times a second. Its failures and its end go
 //! on to the notifications (`background::queue_events`).
 
@@ -144,7 +143,6 @@ fn progress_bar(taskbar: TaskbarProgress) -> ProgressBarState {
         TaskbarProgress::Hidden => (ProgressBarStatus::None, None),
         TaskbarProgress::Indeterminate => (ProgressBarStatus::Indeterminate, None),
         TaskbarProgress::Normal(percent) => (ProgressBarStatus::Normal, Some(percent)),
-        TaskbarProgress::Paused(percent) => (ProgressBarStatus::Paused, Some(percent)),
         TaskbarProgress::Failed(percent) => (ProgressBarStatus::Error, Some(percent)),
     };
     ProgressBarState {

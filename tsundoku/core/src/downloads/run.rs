@@ -1,8 +1,8 @@
 //! The current run: the downloads started since the queue and the torrents last went from idle to busy, until each has
 //! ended. Its overall progress fills Tsundoku's taskbar button, and the tray icon's tooltip sums it up. A torrent counts
-//! as a download: waiting in line, running (checking or downloading), stopped, done once its files are complete (seeding
-//! or finished), failed once it needs attention after it started. Seeding isn't downloading: the run leaves seeds out,
-//! and the tooltip counts them apart.
+//! as a download: waiting in line, running (checking or downloading), done once its files are complete (seeding or
+//! finished), failed once it needs attention after it started. Paused and seeding items aren't downloading: the run
+//! leaves them out, and the tooltip counts them apart.
 
 use std::collections::BTreeMap;
 
@@ -21,6 +21,10 @@ pub struct QueueRun {
     torrents: BTreeMap<i64, Member>,
     /// How many torrents seed now, in the run or not.
     seeding: usize,
+    /// How many downloads are paused now, apart from the run.
+    paused_downloads: usize,
+    /// How many torrents are paused now, apart from the run.
+    paused_torrents: usize,
 }
 
 #[derive(Debug)]
@@ -141,7 +145,6 @@ fn run_state(torrent: &Torrent) -> Option<QueueState> {
         TorrentState::Checking | TorrentState::Downloading | TorrentState::Moving => {
             Some(QueueState::Running)
         }
-        TorrentState::Stopped => Some(QueueState::Stopped),
         // Its files gone by hand once complete: done all the same.
         TorrentState::Seeding | TorrentState::Finished | TorrentState::FilesMissing => {
             Some(QueueState::Done)
@@ -149,19 +152,29 @@ fn run_state(torrent: &Torrent) -> Option<QueueState> {
         TorrentState::NeedsAttention if torrent.download_folder.is_some() => {
             Some(QueueState::Failed)
         }
-        TorrentState::GettingFileList | TorrentState::Ready | TorrentState::NeedsAttention => None,
+        TorrentState::Stopped
+        | TorrentState::GettingFileList
+        | TorrentState::Ready
+        | TorrentState::NeedsAttention => None,
     }
 }
 
 impl QueueRun {
     /// Follows the queue's items. A download waiting or running joins the run (a new one if there was none), so do
-    /// those added or resumed meanwhile. One removed from the queue leaves it, unless it was done (Clear Finished).
-    /// The run ends once none of its downloads is waiting (unless for a check), running or stopped. Answers what
+    /// those added or resumed meanwhile. One removed from the queue or paused leaves it, unless it was done (Clear
+    /// Finished). The run ends once none of its downloads is waiting (unless for a check) or running. Answers what
     /// happened, for the notifications: downloads that failed or wait for a check, and the run ending.
     pub fn update(&mut self, items: &[QueueItem]) -> Vec<RunEvent> {
         let mut events = Vec::new();
+        self.paused_downloads = items
+            .iter()
+            .filter(|item| item.state == QueueState::Stopped)
+            .count();
         self.members.retain(|id, member| {
-            member.state == QueueState::Done || items.iter().any(|item| item.id == *id)
+            member.state == QueueState::Done
+                || items
+                    .iter()
+                    .any(|item| item.id == *id && item.state != QueueState::Stopped)
         });
         for item in items {
             match self.members.get_mut(&item.id) {
@@ -202,6 +215,10 @@ impl QueueRun {
         self.seeding = torrents
             .iter()
             .filter(|torrent| torrent.state == TorrentState::Seeding)
+            .count();
+        self.paused_torrents = torrents
+            .iter()
+            .filter(|torrent| torrent.state == TorrentState::Stopped)
             .count();
         self.torrents.retain(|id, member| {
             member.state == QueueState::Done
@@ -279,7 +296,7 @@ impl QueueRun {
         RunSummary {
             downloading: count(QueueState::Running),
             waiting: count(QueueState::Waiting),
-            stopped: count(QueueState::Stopped),
+            stopped: self.paused_downloads + self.paused_torrents,
             failed: count(QueueState::Failed),
             done: count(QueueState::Done),
             percent: self.overall().map(|done| (done * 100.0).floor() as u64),
@@ -321,6 +338,7 @@ impl QueueRun {
 pub struct RunSummary {
     pub downloading: usize,
     pub waiting: usize,
+    /// Paused downloads and torrents, apart from the run: excluded from taskbar progress and `%`, shown in the tooltip.
     pub stopped: usize,
     pub failed: usize,
     pub done: usize,
@@ -338,25 +356,17 @@ pub enum TaskbarProgress {
     /// A bar moving across, while nothing's size is known yet.
     Indeterminate,
     Normal(u64),
-    /// Yellow: everything left in the run is stopped.
-    Paused(u64),
     /// Red: a download failed.
     Failed(u64),
 }
 
 impl RunSummary {
-    fn is_empty(&self) -> bool {
-        self.downloading + self.waiting + self.stopped + self.failed + self.done == 0
-    }
-
     pub fn taskbar(&self) -> TaskbarProgress {
         let percent = self.percent.unwrap_or(0);
-        if self.is_empty() {
+        if self.downloading + self.waiting == 0 {
             TaskbarProgress::Hidden
         } else if self.failed > 0 {
             TaskbarProgress::Failed(percent)
-        } else if self.downloading + self.waiting == 0 {
-            TaskbarProgress::Paused(percent)
         } else if self.percent.is_none() {
             TaskbarProgress::Indeterminate
         } else {
@@ -365,11 +375,9 @@ impl RunSummary {
     }
 
     /// The tray icon's tooltip, such as "3 downloading · 45% · 1 failed · 2 seeding", leaving out what's zero. `None`
-    /// with no run and nothing seeding, for the app's name.
+    /// with no run, nothing paused and nothing seeding, for the app's name.
     pub fn tooltip(&self) -> Option<String> {
-        if self.is_empty() && self.seeding == 0 {
-            return None;
-        }
+        let active = self.downloading + self.waiting;
         let counted = |count: usize, what: &str| (count > 0).then(|| format!("{count} {what}"));
         let parts: Vec<String> = [
             counted(self.downloading, "downloading"),
@@ -377,7 +385,7 @@ impl RunSummary {
             // Stopped is Paused wherever the person sees it.
             counted(self.stopped, "paused"),
             self.percent
-                .filter(|percent| *percent > 0)
+                .filter(|percent| active > 0 && *percent > 0)
                 .map(|percent| format!("{percent}%")),
             counted(self.failed, "failed"),
             counted(self.seeding, "seeding"),
@@ -385,7 +393,7 @@ impl RunSummary {
         .into_iter()
         .flatten()
         .collect();
-        Some(parts.join(" · "))
+        (!parts.is_empty()).then(|| parts.join(" · "))
     }
 }
 
@@ -726,10 +734,22 @@ mod tests {
     #[test]
     fn a_run_starts_when_the_queue_gets_busy_and_ends_once_everything_has_ended() {
         let mut run = QueueRun::default();
-        run.update(&[item(1, QueueState::Done), item(2, QueueState::Stopped)]);
+        run.update(&[item(1, QueueState::Done)]);
         assert_eq!(run.summary(), RunSummary::default(), "nothing started yet");
         assert_eq!(run.summary().taskbar(), TaskbarProgress::Hidden);
         assert_eq!(run.summary().tooltip(), None);
+
+        run.update(&[item(1, QueueState::Done), item(2, QueueState::Stopped)]);
+        assert_eq!(
+            run.summary(),
+            RunSummary {
+                stopped: 1,
+                ..RunSummary::default()
+            },
+            "a paused item does not start a run"
+        );
+        assert_eq!(run.summary().taskbar(), TaskbarProgress::Hidden);
+        assert_eq!(run.summary().tooltip().as_deref(), Some("1 paused"));
 
         run.update(&[
             item(1, QueueState::Done),
@@ -853,14 +873,20 @@ mod tests {
     }
 
     #[test]
-    fn the_taskbar_is_yellow_while_stopped_and_red_once_one_failed() {
+    fn pausing_everything_hides_the_taskbar_and_failures_turn_it_red() {
         let mut run = QueueRun::default();
         run.update(&[item(1, QueueState::Running), item(2, QueueState::Waiting)]);
         run.progress(1, &at(DownloadStage::Downloading, 0.5, None));
-        run.update(&[item(1, QueueState::Stopped), item(2, QueueState::Stopped)]);
-        assert_eq!(run.summary().taskbar(), TaskbarProgress::Paused(25));
-        assert_eq!(run.summary().tooltip().as_deref(), Some("2 paused · 25%"));
+        let events = run.update(&[item(1, QueueState::Stopped), item(2, QueueState::Stopped)]);
+        assert!(events.is_empty(), "pausing does not emit RunEvent::Ended");
+        assert_eq!(run.summary().percent, None);
+        assert_eq!(run.summary().stopped, 2);
+        assert_eq!(run.summary().taskbar(), TaskbarProgress::Hidden);
+        assert_eq!(run.summary().tooltip().as_deref(), Some("2 paused"));
 
+        let mut resumed_first = item(1, QueueState::Running);
+        resumed_first.progress = Some(at(DownloadStage::Downloading, 0.5, None));
+        run.update(&[resumed_first, item(2, QueueState::Waiting)]);
         run.update(&[item(1, QueueState::Running), item(2, QueueState::Failed)]);
         assert_eq!(
             run.summary().taskbar(),
@@ -871,6 +897,118 @@ mod tests {
             run.summary().tooltip().as_deref(),
             Some("1 downloading · 75% · 1 failed")
         );
+    }
+
+    #[test]
+    fn paused_downloads_are_excluded_from_active_progress_and_rejoin_when_resumed() {
+        let mut run = QueueRun::default();
+        let mut first = item(1, QueueState::Running);
+        first.video.files = Some(FileContents {
+            count: 1,
+            bytes: 1000,
+        });
+        let mut second = item(2, QueueState::Running);
+        second.video.files = Some(FileContents {
+            count: 1,
+            bytes: 3000,
+        });
+        run.update(&[first.clone(), second.clone()]);
+        run.progress(1, &at(DownloadStage::Downloading, 0.5, Some(1000)));
+        assert_eq!(run.summary().percent, Some(12), "500 of 4000 bytes");
+
+        let events = run.update(&[first.clone(), item(2, QueueState::Stopped)]);
+        assert!(events.is_empty());
+        assert_eq!(run.summary().percent, Some(50));
+        assert_eq!(run.summary().taskbar(), TaskbarProgress::Normal(50));
+        assert_eq!(
+            run.summary().tooltip().as_deref(),
+            Some("1 downloading · 1 paused · 50%")
+        );
+
+        let events = run.update(&[done(1, 1000), item(2, QueueState::Stopped)]);
+        assert_eq!(
+            events,
+            [RunEvent::Ended {
+                finished: 1,
+                failed: 0
+            }]
+        );
+        assert_eq!(run.summary().percent, None);
+        assert_eq!(run.summary().taskbar(), TaskbarProgress::Hidden);
+        assert_eq!(run.summary().tooltip().as_deref(), Some("1 paused"));
+
+        let mut resumed = second;
+        resumed.progress = Some(at(DownloadStage::Downloading, 0.25, Some(3000)));
+        run.update(&[done(1, 1000), resumed]);
+        assert_eq!(run.summary().percent, Some(25));
+        assert_eq!(run.summary().taskbar(), TaskbarProgress::Normal(25));
+        assert_eq!(
+            run.summary().tooltip().as_deref(),
+            Some("1 downloading · 25%")
+        );
+    }
+
+    #[test]
+    fn paused_torrents_are_excluded_from_active_progress_and_do_not_hold_the_run() {
+        let mut run = QueueRun::default();
+        let mut download = item(1, QueueState::Running);
+        download.video.files = Some(FileContents {
+            count: 1,
+            bytes: 1000,
+        });
+        run.update(&[download.clone()]);
+        run.progress(1, &at(DownloadStage::Downloading, 0.5, Some(1000)));
+        run.update_torrents(&[torrent(10, TorrentState::Downloading, 0, 3000)]);
+        assert_eq!(run.summary().percent, Some(12), "500 of 4000 bytes");
+
+        // Pause the torrent: active progress reflects only the queue download.
+        let events = run.update_torrents(&[torrent(10, TorrentState::Stopped, 0, 3000)]);
+        assert!(events.is_empty());
+        assert_eq!(run.summary().percent, Some(50));
+        assert_eq!(run.summary().taskbar(), TaskbarProgress::Normal(50));
+        assert_eq!(
+            run.summary().tooltip().as_deref(),
+            Some("1 downloading · 1 paused · 50%")
+        );
+
+        // Pause the queue download too: nothing active remains, no Ended event, taskbar hides.
+        let events = run.update(&[item(1, QueueState::Stopped)]);
+        assert!(events.is_empty());
+        assert_eq!(run.summary().percent, None);
+        assert_eq!(run.summary().stopped, 2);
+        assert_eq!(run.summary().taskbar(), TaskbarProgress::Hidden);
+        assert_eq!(run.summary().tooltip().as_deref(), Some("2 paused"));
+
+        // Resume only the torrent while the queue download stays paused.
+        run.update_torrents(&[torrent(10, TorrentState::Downloading, 1000, 4000)]);
+        assert_eq!(run.summary().taskbar(), TaskbarProgress::Normal(25));
+        assert_eq!(
+            run.summary().tooltip().as_deref(),
+            Some("1 downloading · 1 paused · 25%")
+        );
+
+        // Torrent finishes into seeding while the queue download stays paused.
+        let events = run.update_torrents(&[torrent(10, TorrentState::Seeding, 4000, 4000)]);
+        assert_eq!(
+            events,
+            [RunEvent::Ended {
+                finished: 1,
+                failed: 0
+            }]
+        );
+        assert_eq!(run.summary().taskbar(), TaskbarProgress::Hidden);
+        assert_eq!(
+            run.summary().tooltip().as_deref(),
+            Some("1 paused · 1 seeding")
+        );
+
+        // Pausing the only active torrent emits no Ended event and hides the taskbar.
+        run.update(&[]);
+        run.update_torrents(&[torrent(11, TorrentState::Downloading, 500, 1000)]);
+        let events = run.update_torrents(&[torrent(11, TorrentState::Stopped, 500, 1000)]);
+        assert!(events.is_empty());
+        assert_eq!(run.summary().taskbar(), TaskbarProgress::Hidden);
+        assert_eq!(run.summary().tooltip().as_deref(), Some("1 paused"));
     }
 
     fn titled(id: i64, state: QueueState) -> QueueItem {
@@ -1094,5 +1232,11 @@ mod tests {
             ..RunSummary::default()
         };
         assert_eq!(starting.tooltip().as_deref(), Some("2 waiting"));
+        let paused_only = RunSummary {
+            stopped: 2,
+            percent: Some(50),
+            ..RunSummary::default()
+        };
+        assert_eq!(paused_only.tooltip().as_deref(), Some("2 paused"));
     }
 }
