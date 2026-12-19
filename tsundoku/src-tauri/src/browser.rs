@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tsundoku_core::browser::{
-    Bridge, BridgeListener, BrowserStatus, BrowserStream, HelperRegistration, Offer, SeenDownload,
-    SentLinkOutcome, ShippedExtension, TakeSink, UrlStatus, extension, host_name,
-    resolve_url_statuses,
+    Bridge, BridgeListener, BrowserStatus, BrowserStream, ExtensionAppearance, HelperRegistration,
+    Offer, SeenDownload, SentLinkOutcome, ShippedExtension, TakeSink, UrlStatus, extension,
+    host_name, resolve_url_statuses,
 };
 use tsundoku_core::downloads::{
     AdoptedDirect, BrowserCookies, DownloadQueue, TakenDirect, video_for_direct,
@@ -19,7 +19,7 @@ use tsundoku_core::history::{History, PastDownload};
 use tsundoku_core::metadata::{DirectDetails, VideoInfo};
 use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::rules::{self, RuleSubject, TakeBrowserRule};
-use tsundoku_core::settings::{BrowserSettings, SettingsStore};
+use tsundoku_core::settings::{AppearanceSettings, BrowserSettings, SettingsStore};
 use tsundoku_core::torrents::{self, Torrents};
 
 /// Sent with a download in Seen in the Browser whenever it changes.
@@ -64,6 +64,13 @@ impl Browser {
         if let Some(bridge) = &self.bridge {
             let hold = rules::has_take_browser_rules(&self.settings.get().rules.list);
             bridge.set_rules_hold(hold);
+        }
+    }
+
+    /// Updates connected extensions when Settings → Appearance changes theme or accent color.
+    pub fn appearance_changed(&self, appearance: &AppearanceSettings) {
+        if let Some(bridge) = &self.bridge {
+            bridge.set_appearance(ExtensionAppearance::from(appearance));
         }
     }
 }
@@ -349,6 +356,7 @@ pub fn start(
     .ok();
     if let Some(bridge) = &bridge {
         bridge.set_rules_hold(hold_rules);
+        bridge.set_appearance(ExtensionAppearance::from(&settings.get().appearance));
         let cloned = Arc::clone(bridge);
         let cookies: Arc<dyn BrowserCookies> = cloned;
         queue.set_browser_cookies(Arc::downgrade(&cookies));

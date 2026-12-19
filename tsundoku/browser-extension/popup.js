@@ -1,4 +1,4 @@
-// The popup: whether Tsundoku answers, On/Off for this browser, Take / Rules / Look status, Send This Page, Page Restyling, and latest verdicts.
+// The popup: live theme/accent sync, connection status pill, On/Off capture control, Send This Page, Detected Videos, Page Restyling, and latest verdicts.
 
 import { isOlderVersion, recordSentence } from './confirmations.js'
 import {
@@ -9,11 +9,56 @@ import {
   togglePausedSite,
 } from './restyle.js'
 import { STREAM_STORAGE_KEYS, formatStreamBadge, normalizeStreamSettings } from './streams.js'
+import {
+  APPEARANCE_STORAGE_KEY,
+  appearanceFromSearch,
+  applyAppearanceToRoot,
+  normalizeAppearance,
+} from './theme.js'
 
+const extBrowser = typeof globalThis.browser !== 'undefined' ? globalThis.browser : null
 const SHOWN = 12
+
 let currentHost = ''
 let currentPausedSites = []
 let currentTabId = -1
+
+const standalonePreviewState = {
+  enabled: true,
+  take: true,
+  hold: true,
+  confirmInPage: true,
+  detectStreams: true,
+  tabId: 1,
+  canSendPage: true,
+  currentHost: 'example.com',
+  streamsSuppressed: false,
+  streamsSuppressedCount: 0,
+  streams: [
+    {
+      id: 'preview-1',
+      kind: 'hls',
+      container: 'm3u8',
+      name: '1080p HLS Master Playlist',
+      resolution: '1920x1080',
+      size: null,
+      drm: false,
+    },
+  ],
+  restyleEnabled: true,
+  restylePausedSites: [],
+  appearance: appearanceFromSearch(globalThis.location?.search ?? '') ?? normalizeAppearance(null),
+  app: { version: '0.2.198', extension: '0.5.8', take: true },
+  appError: null,
+  version: '0.5.8',
+  records: [
+    { at: Date.now() - 120000, kind: 'taken', name: 'Sample_Archive.zip' },
+    { at: Date.now() - 60000, kind: 'sent', name: 'Mountain Timelapse (1080p)', outcome: 'pending' },
+    { at: Date.now() - 15000, kind: 'duplicate', name: 'Repeat_Guide.pdf' },
+  ],
+}
+
+applyAppearanceToRoot(document.documentElement, standalonePreviewState.appearance)
 
 function outcomeText(reply) {
   if (!reply?.ok) return reply?.error || "Couldn't send page."
@@ -23,13 +68,57 @@ function outcomeText(reply) {
   return 'Nothing to download found on this link.'
 }
 
+function verdictTone(record) {
+  if (record?.kind === 'taken' || record?.kind === 'adopted' || record?.kind === 'sent') return 'success'
+  if (record?.kind === 'duplicate') return 'warning'
+  if (record?.kind === 'wouldTake' || record?.kind === 'magnet') return 'info'
+  return 'neutral'
+}
+
+function updateModeHint(enabled) {
+  const modesHint = document.getElementById('modes-hint')
+  if (!modesHint) return
+  modesHint.textContent = enabled
+    ? 'Send downloads from this browser to Tsundoku.'
+    : "Paused in this browser. Tsundoku isn't told about downloads."
+}
+
+function updateStatusPill(state) {
+  const pill = document.getElementById('status-pill')
+  const pillText = document.getElementById('status-pill-text')
+  if (!pill || !pillText) return
+  if (!state.enabled) {
+    pill.setAttribute('data-tone', 'paused')
+    pillText.textContent = 'Paused'
+    return
+  }
+  if (state.app) {
+    pill.setAttribute('data-tone', 'connected')
+    pillText.textContent = 'Connected'
+    return
+  }
+  pill.setAttribute('data-tone', 'offline')
+  pillText.textContent = 'Disconnected'
+}
+
 function show(state) {
+  if (state.appearance) {
+    applyAppearanceToRoot(document.documentElement, state.appearance)
+  }
+
+  const versionChip = document.getElementById('app-version')
+  if (versionChip) {
+    versionChip.textContent = state.version ? `Extension ${state.version}` : 'Extension'
+  }
+  updateStatusPill(state)
+
   const app = document.getElementById('app')
   const modeHint = document.getElementById('mode-hint')
+  const sendRow = document.getElementById('send-row')
   const sendButton = document.getElementById('send-page')
   if (state.app) {
     app.textContent = `Tsundoku ${state.app.version} answers.`
-    app.className = ''
+    app.className = 'status-text'
     modeHint.hidden = false
     if (state.take) {
       modeHint.textContent = 'Taking downloads (Settings → Browser).'
@@ -39,15 +128,19 @@ function show(state) {
       modeHint.textContent =
         'Looking only — turn on Take Browser Downloads in Settings → Browser to take downloads.'
     }
-    sendButton.hidden = !state.canSendPage
+    const showSend = Boolean(state.canSendPage)
+    if (sendRow) sendRow.hidden = !showSend
+    sendButton.hidden = !showSend
     sendButton.disabled = false
   } else {
     const why = state.appError ? ` (${state.appError})` : ''
-    app.textContent = `Tsundoku doesn't answer${why}. Open Tsundoku, then this again.`
-    app.className = 'problem'
+    app.textContent = `Tsundoku doesn't answer${why}. Open Tsundoku, then try again.`
+    app.className = 'status-text problem'
     modeHint.hidden = true
+    if (sendRow) sendRow.hidden = true
     sendButton.hidden = true
   }
+
   const update = document.getElementById('update')
   const updateDetail = document.getElementById('update-detail')
   const shipped = state.app?.extension
@@ -59,8 +152,11 @@ function show(state) {
       : ''
   }
 
-  const value = state.enabled ? 'on' : 'off'
+  const isEnabled = state.enabled !== false
+  const value = isEnabled ? 'on' : 'off'
   for (const input of document.querySelectorAll('input[name="enabled"]')) input.checked = input.value === value
+  updateModeHint(isEnabled)
+
   const confirmToggle = document.getElementById('confirm-in-page')
   if (confirmToggle) confirmToggle.checked = state.confirmInPage !== false
   const detectToggle = document.getElementById('detect-streams')
@@ -75,47 +171,41 @@ function show(state) {
   })
 
   const latest = document.getElementById('latest')
+  const latestCount = document.getElementById('latest-count')
   latest.replaceChildren()
-  const lines = state.records.map(recordSentence).filter(Boolean).slice(-SHOWN).reverse()
-  for (const line of lines.length ? lines : ['Nothing yet.']) {
-    const item = document.createElement('li')
-    item.textContent = line
-    latest.append(item)
+  const recent = (Array.isArray(state.records) ? state.records : [])
+    .map((entry) => ({ entry, line: recordSentence(entry) }))
+    .filter((item) => Boolean(item.line))
+    .slice(-SHOWN)
+    .reverse()
+  if (latestCount) {
+    latestCount.textContent = recent.length > 0 ? String(recent.length) : ''
+  }
+  if (recent.length === 0) {
+    const empty = document.createElement('li')
+    empty.className = 'latest-empty'
+    empty.textContent = 'Nothing yet.'
+    latest.append(empty)
+  } else {
+    for (const { entry, line } of recent) {
+      const item = document.createElement('li')
+      item.className = 'latest-item'
+      item.setAttribute('data-tone', verdictTone(entry))
+      const dot = document.createElement('span')
+      dot.className = 'latest-dot'
+      dot.setAttribute('aria-hidden', 'true')
+      const text = document.createElement('span')
+      text.textContent = line
+      item.append(dot, text)
+      latest.append(item)
+    }
   }
 }
-
-document.getElementById('modes').addEventListener('change', (event) => {
-  if (event.target.name === 'enabled') {
-    browser.storage.local.set({ enabled: event.target.value === 'on' })
-  }
-})
-
-document.getElementById('confirm-in-page').addEventListener('change', (event) => {
-  browser.storage.local.set({ confirmInPage: event.target.checked })
-})
-
-document.getElementById('detect-streams')?.addEventListener('change', (event) => {
-  browser.storage.local.set({ detectStreams: event.target.checked })
-})
-
-document.getElementById('send-page').addEventListener('click', async () => {
-  const button = document.getElementById('send-page')
-  const result = document.getElementById('send-result')
-  button.disabled = true
-  const reply = await browser.runtime.sendMessage({ type: 'sendPage' }).catch((error) => ({
-    ok: false,
-    error: error?.message ?? 'Failed',
-  }))
-  result.hidden = false
-  result.textContent = outcomeText(reply)
-  button.disabled = false
-  const refreshed = await browser.runtime.sendMessage({ type: 'state' }).catch(() => null)
-  if (refreshed) show(refreshed)
-})
 
 function showStreams(state) {
   const section = document.getElementById('streams-section')
   const suppressedNote = document.getElementById('streams-suppressed')
+  const revealRow = document.getElementById('reveal-row')
   const revealButton = document.getElementById('reveal-streams')
   const list = document.getElementById('streams-list')
   if (!section || !suppressedNote || !revealButton || !list) return
@@ -136,6 +226,7 @@ function showStreams(state) {
     suppressedNote.textContent = currentHost
       ? `Quiet on ${currentHost} — use Send This Page.`
       : 'Quiet on this site — use Send This Page.'
+    if (revealRow) revealRow.hidden = suppressedCount === 0
     revealButton.hidden = suppressedCount === 0
     revealButton.disabled = false
     revealButton.textContent = suppressedCount > 0 ? `Show Raw Streams (${suppressedCount})` : 'Show Raw Streams'
@@ -144,6 +235,7 @@ function showStreams(state) {
   }
 
   suppressedNote.hidden = true
+  if (revealRow) revealRow.hidden = true
   revealButton.hidden = true
   list.replaceChildren()
   const result = document.getElementById('stream-result')
@@ -153,6 +245,7 @@ function showStreams(state) {
     item.className = 'stream-row'
 
     const title = document.createElement('span')
+    title.className = 'stream-title'
     title.textContent = stream.name || 'Video Stream'
 
     const meta = document.createElement('span')
@@ -160,14 +253,23 @@ function showStreams(state) {
     meta.textContent = formatStreamBadge(stream)
 
     const actions = document.createElement('div')
+    actions.className = 'stream-actions'
     const button = document.createElement('button')
     button.type = 'button'
+    button.className = 'ts-btn ts-btn-secondary ts-btn-sm'
     button.textContent = stream.drm ? 'DRM Unsupported' : 'Try This Video'
     button.disabled = Boolean(stream.drm) || !state.app
     if (!stream.drm) {
       button.addEventListener('click', async () => {
+        if (!extBrowser?.runtime) {
+          if (result) {
+            result.hidden = false
+            result.textContent = 'Sent to Pending.'
+          }
+          return
+        }
         button.disabled = true
-        const reply = await browser.runtime
+        const reply = await extBrowser.runtime
           .sendMessage({ type: 'sendStream', tabId: currentTabId, streamId: stream.id })
           .catch((error) => ({ ok: false, error: error?.message ?? 'Failed' }))
         if (result) {
@@ -175,7 +277,7 @@ function showStreams(state) {
           result.textContent = outcomeText(reply)
         }
         button.disabled = false
-        const refreshed = await browser.runtime.sendMessage({ type: 'state' }).catch(() => null)
+        const refreshed = await extBrowser.runtime.sendMessage({ type: 'state' }).catch(() => null)
         if (refreshed) show(refreshed)
       })
     }
@@ -184,14 +286,6 @@ function showStreams(state) {
     list.append(item)
   }
 }
-
-document.getElementById('reveal-streams')?.addEventListener('click', async () => {
-  const button = document.getElementById('reveal-streams')
-  if (button) button.disabled = true
-  await browser.runtime.sendMessage({ type: 'revealTabStreams', tabId: currentTabId }).catch(() => null)
-  const refreshed = await browser.runtime.sendMessage({ type: 'state' }).catch(() => null)
-  if (refreshed) show(refreshed)
-})
 
 function showRestyleControls({ enabled, pausedSites }) {
   currentPausedSites = Array.isArray(pausedSites) ? pausedSites : []
@@ -212,7 +306,13 @@ function showRestyleControls({ enabled, pausedSites }) {
 }
 
 async function refreshSettingsFromStorage() {
-  const stored = await browser.storage.local.get([...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS]).catch(() => ({}))
+  if (!extBrowser?.storage?.local) return
+  const stored = await extBrowser.storage.local
+    .get([...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS, APPEARANCE_STORAGE_KEY])
+    .catch(() => ({}))
+  if (stored?.[APPEARANCE_STORAGE_KEY]) {
+    applyAppearanceToRoot(document.documentElement, stored[APPEARANCE_STORAGE_KEY])
+  }
   const normalized = normalizeRestyleSettings(stored)
   showRestyleControls({ enabled: normalized.enabled, pausedSites: normalized.pausedSites })
   const streamSettings = normalizeStreamSettings(stored)
@@ -220,30 +320,116 @@ async function refreshSettingsFromStorage() {
   if (detectToggle) detectToggle.checked = streamSettings.detectStreams
 }
 
+document.getElementById('modes')?.addEventListener('change', (event) => {
+  if (event.target.name === 'enabled') {
+    const enabled = event.target.value === 'on'
+    if (extBrowser?.storage?.local) {
+      void extBrowser.storage.local.set({ enabled })
+      updateModeHint(enabled)
+      const statusState = { enabled, app: document.getElementById('app')?.classList.contains('problem') ? null : true }
+      updateStatusPill(statusState)
+    } else {
+      standalonePreviewState.enabled = enabled
+      show(standalonePreviewState)
+    }
+  }
+})
+
+document.getElementById('confirm-in-page')?.addEventListener('change', (event) => {
+  if (extBrowser?.storage?.local) {
+    void extBrowser.storage.local.set({ confirmInPage: event.target.checked })
+  } else {
+    standalonePreviewState.confirmInPage = event.target.checked
+  }
+})
+
+document.getElementById('detect-streams')?.addEventListener('change', (event) => {
+  if (extBrowser?.storage?.local) {
+    void extBrowser.storage.local.set({ detectStreams: event.target.checked })
+  } else {
+    standalonePreviewState.detectStreams = event.target.checked
+    show(standalonePreviewState)
+  }
+})
+
+document.getElementById('send-page')?.addEventListener('click', async () => {
+  const button = document.getElementById('send-page')
+  const result = document.getElementById('send-result')
+  if (!extBrowser?.runtime) {
+    if (result) {
+      result.hidden = false
+      result.textContent = 'Sent to Pending.'
+    }
+    return
+  }
+  button.disabled = true
+  const reply = await extBrowser.runtime.sendMessage({ type: 'sendPage' }).catch((error) => ({
+    ok: false,
+    error: error?.message ?? 'Failed',
+  }))
+  result.hidden = false
+  result.textContent = outcomeText(reply)
+  button.disabled = false
+  const refreshed = await extBrowser.runtime.sendMessage({ type: 'state' }).catch(() => null)
+  if (refreshed) show(refreshed)
+})
+
+document.getElementById('reveal-streams')?.addEventListener('click', async () => {
+  if (!extBrowser?.runtime) return
+  const button = document.getElementById('reveal-streams')
+  if (button) button.disabled = true
+  await extBrowser.runtime.sendMessage({ type: 'revealTabStreams', tabId: currentTabId }).catch(() => null)
+  const refreshed = await extBrowser.runtime.sendMessage({ type: 'state' }).catch(() => null)
+  if (refreshed) show(refreshed)
+})
+
 document.getElementById('restyle-enabled')?.addEventListener('change', (event) => {
-  void browser.storage.local.set({ restyleEnabled: event.target.checked })
+  if (extBrowser?.storage?.local) {
+    void extBrowser.storage.local.set({ restyleEnabled: event.target.checked })
+  } else {
+    standalonePreviewState.restyleEnabled = event.target.checked
+  }
 })
 
 document.getElementById('restyle-pause-site')?.addEventListener('change', (event) => {
   if (!currentHost) return
   const next = togglePausedSite(currentPausedSites, currentHost, event.target.checked)
   currentPausedSites = next
-  void browser.storage.local.set({ restylePausedSites: next })
+  if (extBrowser?.storage?.local) {
+    void extBrowser.storage.local.set({ restylePausedSites: next })
+  } else {
+    standalonePreviewState.restylePausedSites = next
+  }
 })
 
 document.getElementById('restyle-options')?.addEventListener('click', () => {
-  void browser.runtime.openOptionsPage().catch(() => null)
+  if (extBrowser?.runtime?.openOptionsPage) {
+    void extBrowser.runtime.openOptionsPage().catch(() => null)
+  } else {
+    globalThis.open?.('options.html', '_blank')
+  }
 })
 
-browser.storage.onChanged.addListener((changes, area) => {
+extBrowser?.storage?.onChanged?.addListener((changes, area) => {
   if (area !== 'local') return
-  if ([...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS].some((key) => key in changes)) {
+  if (changes[APPEARANCE_STORAGE_KEY]?.newValue) {
+    applyAppearanceToRoot(document.documentElement, changes[APPEARANCE_STORAGE_KEY].newValue)
+  }
+  if ([...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS, APPEARANCE_STORAGE_KEY].some((key) => key in changes)) {
     void refreshSettingsFromStorage()
   }
 })
 
-void refreshSettingsFromStorage()
-
-browser.runtime.sendMessage({ type: 'state' }).then(show, (error) => {
-  document.getElementById('app').textContent = `The extension's background page doesn't answer: ${error.message}`
-})
+if (extBrowser?.runtime) {
+  void refreshSettingsFromStorage()
+  extBrowser.runtime.sendMessage({ type: 'state' }).then(show, (error) => {
+    const app = document.getElementById('app')
+    if (app) {
+      app.className = 'status-text problem'
+      app.textContent = `The extension's background page doesn't answer: ${error.message}`
+    }
+    updateStatusPill({ enabled: true, app: null })
+  })
+} else {
+  show(standalonePreviewState)
+}

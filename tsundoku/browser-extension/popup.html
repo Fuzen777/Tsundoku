@@ -3,144 +3,377 @@
   <head>
     <meta charset="utf-8" />
     <title>Tsundoku</title>
+    <link rel="stylesheet" href="tokens.css" />
     <style>
-      :root {
-        color-scheme: light dark;
-        font: 13px/1.4 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
-      }
+      html,
       body {
         margin: 0;
-        padding: 12px;
-        width: 340px;
+        padding: 0;
+        width: 356px;
+        overflow-x: hidden;
+        background: var(--color-bg);
       }
-      h1 {
-        margin: 0 0 8px;
-        font-size: 14px;
+
+      .popup-shell {
+        display: flex;
+        flex-direction: column;
+        width: 356px;
+        min-height: 100%;
+      }
+
+      .popup-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 12px 14px 10px;
+        background: var(--color-bg);
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .brand-icon {
+        width: 22px;
+        height: 22px;
+        border-radius: 5px;
+        flex-shrink: 0;
+      }
+
+      .brand-name {
+        margin: 0;
+        font-size: 15px;
         font-weight: 600;
+        line-height: 1.2;
+        letter-spacing: -0.01em;
       }
-      h2 {
-        margin: 12px 0 4px;
-        font-size: 12px;
-        font-weight: 600;
-        opacity: 0.7;
-      }
-      p {
-        margin: 0 0 6px;
-      }
-      label {
-        display: block;
-        margin: 2px 0;
+
+      .version-chip {
+        font-size: 11px;
         font-weight: 500;
+        color: var(--color-fg-muted);
       }
-      label.toggle {
-        margin-top: 8px;
+
+      .popup-content {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 12px;
+        background: var(--color-surface);
+        border-top: 1px solid var(--color-line);
       }
-      small {
-        display: block;
-        margin-left: 22px;
-        opacity: 0.7;
+
+      .card-pad {
+        padding: 11px 12px;
       }
-      ul {
+
+      .card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+
+      .section-title {
+        margin: 0;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--color-fg-secondary);
+      }
+
+      .status-text {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--color-fg);
+      }
+
+      .status-text.problem {
+        color: var(--color-danger);
+      }
+
+      .mode-hint {
+        margin: 3px 0 0;
+        font-size: 12px;
+        color: var(--color-fg-secondary);
+      }
+
+      .action-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      .action-row .ts-btn-primary {
+        flex: 1;
+      }
+
+      .feedback-line {
+        margin: 7px 0 0;
+        font-size: 12px;
+        color: var(--color-fg-secondary);
+      }
+
+      .mode-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .mode-bar .ts-segmented {
+        flex-shrink: 0;
+      }
+
+      .switch-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        margin-top: 11px;
+        padding-top: 11px;
+        border-top: 1px solid var(--color-line);
+      }
+
+      .compact-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .site-chip {
+        display: inline-block;
+        margin-top: 2px;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--color-fg-muted);
+      }
+
+      .list-reset {
         margin: 0;
         padding: 0;
         list-style: none;
-        max-height: 240px;
+        max-height: 180px;
         overflow-y: auto;
       }
-      li {
-        padding: 4px 0;
-        border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
-        overflow-wrap: anywhere;
-      }
-      .problem {
-        color: light-dark(#b3261e, #ff6467);
-      }
-      .hint {
-        opacity: 0.75;
-      }
+
       .stream-row {
         display: flex;
         flex-direction: column;
-        gap: 3px;
+        gap: 6px;
+        padding: 8px 0;
+        border-top: 1px solid var(--color-line);
       }
+
+      .stream-row:first-child {
+        border-top: 0;
+        padding-top: 0;
+      }
+
+      .stream-row:last-child {
+        padding-bottom: 0;
+      }
+
+      .stream-title {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--color-fg);
+        overflow-wrap: anywhere;
+      }
+
       .stream-meta {
         font-size: 11.5px;
-        opacity: 0.75;
+        color: var(--color-fg-secondary);
       }
+
       .stream-drm {
-        color: light-dark(#b3261e, #ff6467);
+        color: var(--color-danger);
       }
-      .update-callout {
-        margin: 0 0 10px;
-        padding: 8px 10px;
-        border-radius: 6px;
-        border: 1px solid light-dark(rgb(154 91 0 / 0.35), rgb(232 176 74 / 0.45));
-        background: light-dark(rgb(154 91 0 / 0.1), rgb(232 176 74 / 0.14));
+
+      .stream-actions {
+        display: flex;
+        justify-content: flex-end;
       }
-      .update-callout strong {
-        display: block;
-        margin-bottom: 2px;
-        color: light-dark(#8a5000, #f0be63);
-      }
-      .update-callout p {
-        margin: 0;
+
+      .latest-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 6px 0;
         font-size: 12px;
+        color: var(--color-fg-secondary);
+        border-top: 1px solid var(--color-line);
+        overflow-wrap: anywhere;
       }
-      button {
-        margin-top: 4px;
-        padding: 5px 10px;
-        font: inherit;
-        font-weight: 500;
-        border-radius: 6px;
-        border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-        background: color-mix(in srgb, currentColor 8%, transparent);
-        color: inherit;
-        cursor: pointer;
+
+      .latest-item:first-child {
+        border-top: 0;
+        padding-top: 2px;
       }
-      button:disabled {
-        opacity: 0.45;
-        cursor: default;
+
+      .latest-item:last-child {
+        padding-bottom: 0;
+      }
+
+      .latest-dot {
+        width: 6px;
+        height: 6px;
+        margin-top: 5px;
+        border-radius: 9999px;
+        flex-shrink: 0;
+        background: var(--color-fg-muted);
+      }
+
+      .latest-item[data-tone="success"] .latest-dot {
+        background: var(--color-success);
+      }
+
+      .latest-item[data-tone="info"] .latest-dot {
+        background: var(--color-accent);
+      }
+
+      .latest-item[data-tone="warning"] .latest-dot {
+        background: var(--color-warning);
+      }
+
+      .latest-empty {
+        padding: 4px 0 0;
+        font-size: 12px;
+        color: var(--color-fg-muted);
       }
     </style>
   </head>
   <body>
-    <h1>Tsundoku</h1>
-    <div id="update" class="update-callout" role="alert" hidden>
-      <strong id="update-title">Extension Update Available</strong>
-      <p id="update-detail"></p>
+    <div class="popup-shell">
+      <header class="popup-header">
+        <div class="brand">
+          <img class="brand-icon" src="icon.svg" alt="" />
+          <div>
+            <h1 class="brand-name">Tsundoku</h1>
+            <span id="app-version" class="version-chip">Extension</span>
+          </div>
+        </div>
+        <span id="status-pill" class="ts-pill" data-tone="idle">
+          <span class="ts-pill-dot" aria-hidden="true"></span>
+          <span id="status-pill-text">Connecting</span>
+        </span>
+      </header>
+
+      <main class="popup-content">
+        <div id="update" class="ts-callout-warning" role="alert" hidden>
+          <strong id="update-title">Extension Update Available</strong>
+          <p id="update-detail"></p>
+        </div>
+
+        <section class="ts-card card-pad" aria-label="Status">
+          <p id="app" class="status-text">Looking for Tsundoku…</p>
+          <p id="mode-hint" class="mode-hint" hidden></p>
+          <div id="send-row" class="action-row" hidden>
+            <button id="send-page" class="ts-btn ts-btn-primary" type="button" hidden>Send This Page</button>
+          </div>
+          <p id="send-result" class="feedback-line" hidden></p>
+        </section>
+
+        <section id="streams-section" class="ts-card card-pad" hidden>
+          <div class="card-head">
+            <h2 class="section-title">Detected Videos</h2>
+          </div>
+          <p id="streams-suppressed" class="mode-hint" hidden></p>
+          <div class="action-row" id="reveal-row" hidden>
+            <button id="reveal-streams" class="ts-btn ts-btn-secondary ts-btn-sm" type="button">
+              Show Raw Streams
+            </button>
+          </div>
+          <ul id="streams-list" class="list-reset"></ul>
+          <p id="stream-result" class="feedback-line" hidden></p>
+        </section>
+
+        <section class="ts-card card-pad">
+          <div class="card-head">
+            <h2 class="section-title">This Browser</h2>
+          </div>
+          <div class="mode-bar">
+            <div class="ts-switch-text">
+              <span class="ts-switch-title">Extension Capture</span>
+              <span id="modes-hint" class="ts-switch-desc">Send downloads from this browser to Tsundoku.</span>
+            </div>
+            <form id="modes" class="ts-segmented" aria-label="Extension Capture">
+              <label><input type="radio" name="enabled" value="on" checked /> On</label>
+              <label><input type="radio" name="enabled" value="off" /> Off</label>
+            </form>
+          </div>
+
+          <div class="switch-stack">
+            <label class="ts-switch-row" for="confirm-in-page">
+              <span class="ts-switch-text">
+                <span class="ts-switch-title">Show In-Page Confirmations</span>
+                <span class="ts-switch-desc">Confirms taken downloads, magnets, and sent links in the tab.</span>
+              </span>
+              <span class="ts-switch">
+                <input id="confirm-in-page" type="checkbox" checked />
+                <span class="ts-switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+
+            <label class="ts-switch-row" for="detect-streams">
+              <span class="ts-switch-text">
+                <span class="ts-switch-title">Detect Video Streams</span>
+                <span class="ts-switch-desc">Finds HLS, DASH, and video files on pages to send to Pending.</span>
+              </span>
+              <span class="ts-switch">
+                <input id="detect-streams" type="checkbox" checked />
+                <span class="ts-switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
+        </section>
+
+        <section class="ts-card card-pad">
+          <div class="card-head">
+            <h2 class="section-title">Page Restyling</h2>
+            <button id="restyle-options" class="ts-btn ts-btn-ghost ts-btn-sm" type="button">Options…</button>
+          </div>
+          <div class="compact-stack">
+            <label class="ts-switch-row" for="restyle-enabled">
+              <span class="ts-switch-text">
+                <span class="ts-switch-title">Restyle Downloaded Links &amp; Images</span>
+                <span class="ts-switch-desc">Marks items already in History, Pending, Downloads, or Torrents.</span>
+              </span>
+              <span class="ts-switch">
+                <input id="restyle-enabled" type="checkbox" />
+                <span class="ts-switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+
+            <div id="restyle-site-row" hidden>
+              <label class="ts-switch-row" for="restyle-pause-site">
+                <span class="ts-switch-text">
+                  <span class="ts-switch-title">Pause on This Site</span>
+                  <span id="restyle-site-host" class="site-chip"></span>
+                </span>
+                <span class="ts-switch">
+                  <input id="restyle-pause-site" type="checkbox" />
+                  <span class="ts-switch-track" aria-hidden="true"></span>
+                </span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section class="ts-card card-pad">
+          <div class="card-head">
+            <h2 class="section-title">Latest</h2>
+            <span id="latest-count" class="version-chip"></span>
+          </div>
+          <ul id="latest" class="list-reset"></ul>
+        </section>
+      </main>
     </div>
-    <p id="app">Looking for Tsundoku…</p>
-    <p id="mode-hint" class="hint" hidden></p>
-    <p><button id="send-page" type="button" hidden>Send This Page</button></p>
-    <p id="send-result" class="hint" hidden></p>
-    <div id="streams-section" hidden>
-      <h2>Detected Videos</h2>
-      <p id="streams-suppressed" class="hint" hidden></p>
-      <p><button id="reveal-streams" type="button" hidden>Show Raw Streams</button></p>
-      <ul id="streams-list"></ul>
-      <p id="stream-result" class="hint" hidden></p>
-    </div>
-    <h2>This Browser</h2>
-    <form id="modes">
-      <label><input type="radio" name="enabled" value="on" /> On</label>
-      <small>Send downloads from this browser to Tsundoku.</small>
-      <label><input type="radio" name="enabled" value="off" /> Off</label>
-      <small>Pause in this browser. Tsundoku isn't told about downloads.</small>
-    </form>
-    <label class="toggle"><input id="confirm-in-page" type="checkbox" checked /> Show In-Page Confirmations</label>
-    <small>Briefly confirms in the tab when Tsundoku takes a download, magnet, or sent link.</small>
-    <label class="toggle"><input id="detect-streams" type="checkbox" checked /> Detect Video Streams</label>
-    <small>Finds HLS, DASH, and video files on pages so you can send them to Pending.</small>
-    <h2>Page Restyling</h2>
-    <label class="toggle"><input id="restyle-enabled" type="checkbox" /> Restyle Downloaded Links &amp; Images</label>
-    <small>Marks links and images already in Tsundoku's History, Pending, Downloads, or Torrents.</small>
-    <div id="restyle-site-row" hidden>
-      <label class="toggle"><input id="restyle-pause-site" type="checkbox" /> Pause on This Site</label>
-      <small id="restyle-site-host"></small>
-    </div>
-    <p><button id="restyle-options" type="button">Restyling Options…</button></p>
-    <h2>Latest</h2>
-    <ul id="latest"></ul>
     <script type="module" src="popup.js"></script>
   </body>
 </html>

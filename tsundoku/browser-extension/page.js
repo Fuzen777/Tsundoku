@@ -129,11 +129,46 @@
     const MAX_TOASTS = 4
     const TOAST_TTL_MS = 2600
     const EXIT_MS = 160
+    const APPEARANCE_KEY = 'tsundokuAppearance'
+    const THEMES = ['auto', 'light', 'dark']
+    const ACCENTS = ['indigo', 'teal', 'green', 'amber', 'rose', 'purple', 'custom']
+    const DEFAULT_ACCENT_HEX = '#165e83'
     const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 
+    let toastAppearance = { theme: 'auto', accent: 'indigo', customAccent: DEFAULT_ACCENT_HEX }
     let host = null
     let stack = null
     const active = []
+
+    const applyHostAppearance = (targetHost) => {
+      if (!targetHost) return
+      targetHost.dataset.theme = toastAppearance.theme
+      targetHost.dataset.accent = toastAppearance.accent
+      targetHost.style.setProperty('--accent-custom', toastAppearance.customAccent)
+    }
+
+    const updateToastAppearance = (raw) => {
+      const theme = typeof raw?.theme === 'string' && THEMES.includes(raw.theme) ? raw.theme : 'auto'
+      const accent = typeof raw?.accent === 'string' && ACCENTS.includes(raw.accent) ? raw.accent : 'indigo'
+      const rawHex = typeof raw?.customAccent === 'string' ? raw.customAccent.trim().toLowerCase() : ''
+      const customAccent = /^#[0-9a-f]{6}$/.test(rawHex) ? rawHex : DEFAULT_ACCENT_HEX
+      toastAppearance = { theme, accent, customAccent }
+      applyHostAppearance(host)
+    }
+
+    void browser.storage.local
+      .get([APPEARANCE_KEY])
+      .then((stored) => {
+        if (stored?.[APPEARANCE_KEY]) updateToastAppearance(stored[APPEARANCE_KEY])
+      })
+      .catch(() => null)
+
+    browser.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local') return
+      if (changes[APPEARANCE_KEY]?.newValue) {
+        updateToastAppearance(changes[APPEARANCE_KEY].newValue)
+      }
+    })
 
     const ensureStack = () => {
       if (stack && host?.isConnected) return stack
@@ -143,38 +178,87 @@
       host.setAttribute('data-tsundoku-toast-host', '1')
       host.style.cssText =
         'position:fixed;right:16px;bottom:16px;z-index:2147483647;pointer-events:none;margin:0;padding:0;border:0;background:transparent;'
+      applyHostAppearance(host)
       const shadow = host.attachShadow({ mode: 'closed' })
       const style = document.createElement('style')
       style.textContent = `
       :host {
         color-scheme: light dark;
         font: 13px/1.35 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+        --color-fg: light-dark(#1b1b1b, #f2f2f2);
+        --color-fg-secondary: light-dark(#575757, #a3a3a3);
+        --color-accent: light-dark(#165e83, #79b4da);
+        --color-accent-fill: light-dark(#165e83, #236e98);
+        --color-success: light-dark(#0f7b0f, #6ccb5f);
+        --color-warning: light-dark(#9a5b00, #e8b04a);
+        --color-danger: light-dark(#b3261e, #f87171);
+      }
+      :host([data-theme="light"]) {
+        color-scheme: light;
+      }
+      :host([data-theme="dark"]) {
+        color-scheme: dark;
+      }
+      :host([data-accent="teal"]) {
+        --color-accent: light-dark(#0f6b6b, #5cc4c0);
+        --color-accent-fill: light-dark(#0f6b6b, #167570);
+      }
+      :host([data-accent="green"]) {
+        --color-accent: light-dark(#2e6b31, #8cc98f);
+        --color-accent-fill: light-dark(#2e6b31, #2f7536);
+      }
+      :host([data-accent="amber"]) {
+        --color-accent: light-dark(#875400, #e0b062);
+        --color-accent-fill: light-dark(#875400, #8f5c00);
+      }
+      :host([data-accent="rose"]) {
+        --color-accent: light-dark(#a3324f, #ee8fa6);
+        --color-accent-fill: light-dark(#a3324f, #a03652);
+      }
+      :host([data-accent="purple"]) {
+        --color-accent: light-dark(#5b3a9a, #b39ae6);
+        --color-accent-fill: light-dark(#5b3a9a, #6243a8);
+      }
+      :host([data-accent="custom"]) {
+        --color-accent: light-dark(
+          oklch(from var(--accent-custom, #165e83) 0.46 min(c, 0.15) h),
+          oklch(from var(--accent-custom, #165e83) 0.76 min(c, 0.12) h)
+        );
+        --color-accent-fill: light-dark(
+          oklch(from var(--accent-custom, #165e83) 0.46 min(c, 0.15) h),
+          oklch(from var(--accent-custom, #165e83) 0.5 min(c, 0.14) h)
+        );
       }
       .stack {
         display: flex;
         flex-direction: column;
         align-items: flex-end;
         gap: 8px;
-        max-width: min(340px, calc(100vw - 32px));
+        max-width: min(352px, calc(100vw - 32px));
       }
       .pill {
+        position: relative;
+        overflow: hidden;
         pointer-events: auto;
         display: flex;
         align-items: flex-start;
         gap: 10px;
-        min-width: 220px;
+        min-width: 240px;
         max-width: 100%;
-        padding: 9px 12px;
+        padding: 10px 12px 10px 15px;
         border-radius: 8px;
-        border: 1px solid light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.16));
-        background: light-dark(rgba(255, 255, 255, 0.96), rgba(34, 34, 34, 0.96));
-        color: light-dark(#1b1b1b, #f2f2f2);
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+        border: 1px solid light-dark(rgb(0 0 0 / 0.16), rgb(255 255 255 / 0.2));
+        background: light-dark(#ffffff, #2b2b2b);
+        color: var(--color-fg);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
         cursor: pointer;
         box-sizing: border-box;
         opacity: 0;
         transform: translateY(8px);
-        transition: opacity 160ms ease-out, transform 160ms ease-out;
+        transition: opacity 160ms ease-out, transform 160ms ease-out, border-color 120ms ease;
+      }
+      .pill:hover {
+        border-color: var(--color-accent);
       }
       .pill[data-visible="true"] {
         opacity: 1;
@@ -185,6 +269,13 @@
           transform: none;
           transition: none;
         }
+      }
+      .bar {
+        position: absolute;
+        inset-block: 0;
+        left: 0;
+        width: 3.5px;
+        background: var(--color-accent);
       }
       .mark {
         width: 18px;
@@ -197,13 +288,25 @@
         margin-top: 1px;
         font-size: 11px;
         font-weight: 700;
-        color: #ffffff;
-        background: #165e83;
+        color: var(--color-accent);
+        background: color-mix(in srgb, var(--color-accent) 16%, transparent);
       }
-      .pill[data-tone="success"] .mark { background: #0f7b0f; }
-      .pill[data-tone="info"] .mark { background: #165e83; }
-      .pill[data-tone="warning"] .mark { background: #9a5b00; }
-      .pill[data-tone="error"] .mark { background: #b3261e; }
+      .pill[data-tone="success"] .bar { background: var(--color-success); }
+      .pill[data-tone="success"] .mark {
+        color: var(--color-success);
+        background: color-mix(in srgb, var(--color-success) 16%, transparent);
+      }
+      .pill[data-tone="info"] .bar { background: var(--color-accent); }
+      .pill[data-tone="warning"] .bar { background: var(--color-warning); }
+      .pill[data-tone="warning"] .mark {
+        color: var(--color-warning);
+        background: color-mix(in srgb, var(--color-warning) 16%, transparent);
+      }
+      .pill[data-tone="error"] .bar { background: var(--color-danger); }
+      .pill[data-tone="error"] .mark {
+        color: var(--color-danger);
+        background: color-mix(in srgb, var(--color-danger) 16%, transparent);
+      }
       .body {
         min-width: 0;
         display: flex;
@@ -212,13 +315,13 @@
       }
       .title {
         font-weight: 600;
-        font-size: 12.5px;
-        color: inherit;
+        font-size: 13px;
+        color: var(--color-fg);
         overflow-wrap: anywhere;
       }
       .detail {
         font-size: 12px;
-        color: light-dark(#575757, #a3a3a3);
+        color: var(--color-fg-secondary);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -261,6 +364,10 @@
       pill.setAttribute('aria-live', 'polite')
       pill.setAttribute('data-tone', toast.tone || 'info')
 
+      const bar = document.createElement('span')
+      bar.className = 'bar'
+      bar.setAttribute('aria-hidden', 'true')
+
       const mark = document.createElement('span')
       mark.className = 'mark'
       mark.setAttribute('aria-hidden', 'true')
@@ -280,7 +387,7 @@
         detail.textContent = String(toast.detail)
         body.append(detail)
       }
-      pill.append(mark, body)
+      pill.append(bar, mark, body)
 
       const entry = {
         pill,

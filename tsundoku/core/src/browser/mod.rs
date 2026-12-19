@@ -22,8 +22,8 @@ mod seen;
 mod url_status;
 
 pub use self::bridge::{
-    Bridge, BridgeListener, BrowserConnection, BrowserStatus, SentLinkOutcome, ShippedExtension,
-    TakeSink,
+    Bridge, BridgeListener, BrowserConnection, BrowserStatus, ExtensionAppearance, SentLinkOutcome,
+    ShippedExtension, TakeSink,
 };
 pub use self::look::{HOLD, LeftReason, Look, LookAnswer, REDIRECT_HOLD, client, look};
 pub(crate) use self::offer::host_of;

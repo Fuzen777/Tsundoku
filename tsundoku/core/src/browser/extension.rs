@@ -11,7 +11,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 /// The extension's files, as the browser reads them.
-const FILES: [(&str, &str); 14] = [
+const FILES: [(&str, &str); 16] = [
     (
         "manifest.json",
         include_str!("../../../browser-extension/manifest.json"),
@@ -59,6 +59,14 @@ const FILES: [(&str, &str); 14] = [
     (
         "streams.js",
         include_str!("../../../browser-extension/streams.js"),
+    ),
+    (
+        "theme.js",
+        include_str!("../../../browser-extension/theme.js"),
+    ),
+    (
+        "tokens.css",
+        include_str!("../../../browser-extension/tokens.css"),
     ),
     (
         "twoPhase.js",
@@ -160,7 +168,7 @@ mod tests {
             .map(|name| name.unwrap().into_owned())
             .collect();
         names.sort_unstable();
-        assert_eq!(version(), "0.5.7");
+        assert_eq!(version(), "0.5.8");
         assert_eq!(
             names,
             [
@@ -177,6 +185,8 @@ mod tests {
                 "restyle.js",
                 "restyleOverlay.js",
                 "streams.js",
+                "theme.js",
+                "tokens.css",
                 "twoPhase.js"
             ]
         );
@@ -188,12 +198,40 @@ mod tests {
             "restyle.js",
             "restyleOverlay.js",
             "streams.js",
+            "theme.js",
             "twoPhase.js",
         ] {
             assert!(
                 !read_back(&packed, script).contains("innerHTML"),
                 "{script}"
             );
+        }
+
+        let tokens_css = read_back(&packed, "tokens.css");
+        for required in [
+            "--color-bg",
+            "--color-surface",
+            "--color-card",
+            "--color-input",
+            "--color-line",
+            "--color-line-strong",
+            "--color-fg",
+            "--color-accent",
+            "--color-success",
+            "--color-warning",
+            "--color-danger",
+            r#":root[data-theme="light"]"#,
+            r#":root[data-theme="dark"]"#,
+            r#":root[data-accent="indigo"]"#,
+            r#":root[data-accent="teal"]"#,
+            r#":root[data-accent="green"]"#,
+            r#":root[data-accent="amber"]"#,
+            r#":root[data-accent="rose"]"#,
+            r#":root[data-accent="purple"]"#,
+            r#":root[data-accent="custom"]"#,
+            "prefers-reduced-motion: reduce",
+        ] {
+            assert!(tokens_css.contains(required), "missing token {required}");
         }
 
         let test_copy = pack("io.github.fuzen777.tsundoku.browsertest").unwrap();

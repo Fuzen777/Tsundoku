@@ -1,4 +1,4 @@
-// Page Restyling Options: preset selector + live preview, Custom CSS editor, and Paused Sites manager.
+// Page Restyling Options: live theme/accent sync, preset selector + live overlay preview, Custom CSS editor, and Paused Sites chips.
 
 import {
   RESTYLE_STORAGE_KEYS,
@@ -8,6 +8,12 @@ import {
   togglePausedSite,
 } from './restyle.js'
 import { STREAM_STORAGE_KEYS, normalizeStreamSettings } from './streams.js'
+import {
+  APPEARANCE_STORAGE_KEY,
+  appearanceFromSearch,
+  applyAppearanceToRoot,
+  normalizeAppearance,
+} from './theme.js'
 
 const extBrowser = typeof globalThis.browser !== 'undefined' ? globalThis.browser : null
 
@@ -43,6 +49,11 @@ let currentPausedSites = []
 let statusTimer = null
 let localFallbackStored = {}
 
+const searchAppearance = appearanceFromSearch(globalThis.location?.search ?? '')
+if (searchAppearance) {
+  applyAppearanceToRoot(document.documentElement, searchAppearance)
+}
+
 function showCssStatus(text) {
   const status = document.getElementById('css-status')
   if (!status) return
@@ -64,6 +75,14 @@ function writeStorage(values) {
 }
 
 function render(stored) {
+  if (stored?.[APPEARANCE_STORAGE_KEY]) {
+    applyAppearanceToRoot(document.documentElement, stored[APPEARANCE_STORAGE_KEY])
+  } else if (searchAppearance) {
+    applyAppearanceToRoot(document.documentElement, searchAppearance)
+  } else {
+    applyAppearanceToRoot(document.documentElement, normalizeAppearance(null))
+  }
+
   const settings = normalizeRestyleSettings(stored)
   currentPausedSites = settings.pausedSites
 
@@ -74,7 +93,9 @@ function render(stored) {
   if (enabledBox) enabledBox.checked = settings.enabled
 
   for (const input of document.querySelectorAll('input[name="preset"]')) {
-    input.checked = input.value === settings.preset
+    const selected = input.value === settings.preset
+    input.checked = selected
+    input.closest('.preset-tile')?.setAttribute('data-selected', selected ? 'true' : 'false')
   }
 
   const customCssBox = document.getElementById('custom-css')
@@ -92,20 +113,20 @@ function render(stored) {
   list.replaceChildren()
   if (settings.pausedSites.length === 0) {
     const empty = document.createElement('li')
-    const label = document.createElement('span')
-    label.className = 'hint'
-    label.textContent = 'No paused sites.'
-    empty.append(label)
+    empty.className = 'site-chip-empty'
+    empty.textContent = 'No paused sites.'
     list.append(empty)
     return
   }
 
   for (const host of settings.pausedSites) {
     const item = document.createElement('li')
+    item.className = 'site-chip-row'
     const name = document.createElement('span')
     name.textContent = host
     const resume = document.createElement('button')
     resume.type = 'button'
+    resume.className = 'ts-btn ts-btn-ghost ts-btn-sm'
     resume.textContent = 'Resume'
     resume.addEventListener('click', () => {
       const next = togglePausedSite(currentPausedSites, host, false)
@@ -118,7 +139,11 @@ function render(stored) {
 
 async function load() {
   const stored = extBrowser?.storage?.local
-    ? await extBrowser.storage.local.get([...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS])
+    ? await extBrowser.storage.local.get([
+        ...RESTYLE_STORAGE_KEYS,
+        ...STREAM_STORAGE_KEYS,
+        APPEARANCE_STORAGE_KEY,
+      ])
     : localFallbackStored
   render(stored)
 }
@@ -171,7 +196,9 @@ document.getElementById('pause-site-input')?.addEventListener('keydown', (event)
 
 extBrowser?.storage?.onChanged?.addListener((changes, area) => {
   if (area !== 'local') return
-  if ([...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS].some((key) => key in changes)) {
+  if (
+    [...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS, APPEARANCE_STORAGE_KEY].some((key) => key in changes)
+  ) {
     void load()
   }
 })

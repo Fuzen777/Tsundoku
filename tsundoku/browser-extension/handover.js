@@ -28,6 +28,7 @@ import {
   normalizeRestyleSettings,
   shouldScanUrl,
 } from './restyle.js'
+import { APPEARANCE_STORAGE_KEY, normalizeAppearance } from './theme.js'
 import {
   MAX_MANIFEST_INSPECT_BYTES,
   classifyStreamResponse,
@@ -707,7 +708,11 @@ async function greet(opened, { noLaunch = false } = {}) {
     extensionUpdateAvailable = isOlderVersion(payload.extension, answer.extension)
     applyIdleGlobalBadge()
     void refreshActiveStreamBadge()
-    void browser.storage.local.set({ lastTake: take, lastHold: hold }).catch(() => null)
+    const updates = { lastTake: take, lastHold: hold }
+    if (answer.appearance) {
+      updates[APPEARANCE_STORAGE_KEY] = normalizeAppearance(answer.appearance)
+    }
+    void browser.storage.local.set(updates).catch(() => null)
   } else if (answer?.error === 'noApp') {
     if (noLaunch) {
       lastNoLaunchMissAt = Date.now()
@@ -819,10 +824,20 @@ function fromApp(opened, message) {
     entry?.answer(message)
     return
   }
-  if (message.type === 'config' && typeof message.take === 'boolean') {
-    take = message.take
-    hold = typeof message.hold === 'boolean' ? message.hold : take
-    void browser.storage.local.set({ lastTake: take, lastHold: hold }).catch(() => null)
+  if (message.type === 'config') {
+    const updates = {}
+    if (typeof message.take === 'boolean') {
+      take = message.take
+      hold = typeof message.hold === 'boolean' ? message.hold : take
+      updates.lastTake = take
+      updates.lastHold = hold
+    }
+    if (message.appearance) {
+      updates[APPEARANCE_STORAGE_KEY] = normalizeAppearance(message.appearance)
+    }
+    if (Object.keys(updates).length > 0) {
+      void browser.storage.local.set(updates).catch(() => null)
+    }
     return
   }
   if (message.type === 'eraseDownload' && typeof message.downloadId === 'number') {
@@ -1764,8 +1779,9 @@ browser.runtime.onMessage.addListener((message, sender) => {
     const holding = await currentHold()
     const confirming = await shouldConfirmInPage()
     const streamDetecting = await shouldDetectStreams()
-    const restyleStored = await browser.storage.local.get(RESTYLE_STORAGE_KEYS)
+    const restyleStored = await browser.storage.local.get([...RESTYLE_STORAGE_KEYS, APPEARANCE_STORAGE_KEY])
     const restyleSettings = normalizeRestyleSettings(restyleStored)
+    const appearance = normalizeAppearance(reached?.appearance ?? restyleStored?.[APPEARANCE_STORAGE_KEY])
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true }).catch(() => [])
     const tabId = tab?.id ?? -1
     const canSendPage = Boolean(tab && !tab.incognito && /^https?:/i.test(tab.url ?? ''))
@@ -1801,6 +1817,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
       streams: shownStreams,
       restyleEnabled: restyleSettings.enabled,
       restylePausedSites: restyleSettings.pausedSites,
+      appearance,
       app: reached,
       appError,
       version: browser.runtime.getManifest().version,

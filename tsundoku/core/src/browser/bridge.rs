@@ -39,7 +39,39 @@ use crate::downloads::{AdoptedDirect, BrowserCookies, TakenDirect};
 use crate::history::PastDownload;
 use crate::pending::files::MAX_FILE_BYTES;
 use crate::rules::TakeBrowserRule;
+use crate::settings::{Accent, AppearanceSettings, DEFAULT_CUSTOM_ACCENT, Theme};
 use crate::site_limits::now_ms;
+
+/// Theme and accent settings shared with the browser extension so its popup, options, and in-page toasts stay
+/// matched with Tsundoku (`AppearanceSettings` subset).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionAppearance {
+    pub theme: Theme,
+    pub accent: Accent,
+    pub custom_accent: String,
+}
+
+impl Default for ExtensionAppearance {
+    fn default() -> Self {
+        Self {
+            theme: Theme::Auto,
+            accent: Accent::Indigo,
+            custom_accent: DEFAULT_CUSTOM_ACCENT.to_owned(),
+        }
+    }
+}
+
+impl From<&AppearanceSettings> for ExtensionAppearance {
+    fn from(settings: &AppearanceSettings) -> Self {
+        let checked = settings.clone().checked();
+        Self {
+            theme: checked.theme,
+            accent: checked.accent,
+            custom_accent: checked.custom_accent,
+        }
+    }
+}
 
 /// The file in the extension's folder that keeps the last browser connected.
 const LAST_CONNECTION_FILE: &str = "last-connection.json";
@@ -244,6 +276,7 @@ pub struct Bridge {
     last: Mutex<Option<BrowserConnection>>,
     take: AtomicBool,
     hold_rules: AtomicBool,
+    appearance: Mutex<ExtensionAppearance>,
     open: AtomicUsize,
     next_conn_id: AtomicU64,
     next_question_id: AtomicU64,
@@ -279,6 +312,7 @@ impl Bridge {
             last: Mutex::new(last),
             take: AtomicBool::new(take),
             hold_rules: AtomicBool::new(false),
+            appearance: Mutex::new(ExtensionAppearance::default()),
             open: AtomicUsize::new(0),
             next_conn_id: AtomicU64::new(1),
             next_question_id: AtomicU64::new(1),
@@ -357,11 +391,34 @@ impl Bridge {
         }
     }
 
+    /// Current theme and accent settings shared with connected browser extensions.
+    pub fn appearance(&self) -> ExtensionAppearance {
+        self.appearance
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Updates theme and accent settings and broadcasts `{ "type": "config", ... }` to connected extensions when changed.
+    pub fn set_appearance(&self, appearance: ExtensionAppearance) {
+        let mut guard = self
+            .appearance
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *guard == appearance {
+            return;
+        }
+        *guard = appearance;
+        drop(guard);
+        self.broadcast_config();
+    }
+
     fn broadcast_config(&self) {
         let msg = json!({
             "type": "config",
             "take": self.take_enabled(),
             "hold": self.hold_enabled(),
+            "appearance": self.appearance(),
         });
         let senders: Vec<Arc<dyn FrameSender>> = self
             .connections
@@ -462,6 +519,7 @@ impl Bridge {
                     "extension": self.shipped_extension,
                     "take": self.take_enabled(),
                     "hold": self.hold_enabled(),
+                    "appearance": self.appearance(),
                 });
                 reply(connection, id, answer);
                 self.sink.browser_connected();
@@ -2718,6 +2776,55 @@ mod tests {
                 .unwrap()
                 .pending
                 .contains_key("o-closed-conn")
+        );
+    }
+
+    #[test]
+    fn hello_and_config_sync_appearance_settings() {
+        let folder = tempfile::tempdir().unwrap();
+        let (bridge, _heard, _sink, helper) = connected_with(folder.path(), false, |_, _| false);
+        bridge.set_appearance(ExtensionAppearance {
+            theme: Theme::Dark,
+            accent: Accent::Rose,
+            custom_accent: "#165e83".to_owned(),
+        });
+
+        send(
+            &helper,
+            json!({
+                "id": "a1",
+                "type": "hello",
+                "extension": "0.5.8",
+                "enabled": true,
+                "browser": { "name": "Firefox", "version": "161.0.1" }
+            }),
+        );
+        let greeting = answer(&helper);
+        assert_eq!(
+            greeting["appearance"],
+            json!({ "theme": "dark", "accent": "rose", "customAccent": "#165e83" })
+        );
+
+        // Unchanged appearance skips redundant broadcast.
+        bridge.set_appearance(ExtensionAppearance {
+            theme: Theme::Dark,
+            accent: Accent::Rose,
+            custom_accent: "#165e83".to_owned(),
+        });
+
+        // Updated appearance broadcasts `{ type: "config", ... }` with the new appearance payload.
+        bridge.set_appearance(ExtensionAppearance {
+            theme: Theme::Light,
+            accent: Accent::Custom,
+            custom_accent: "#abcdef".to_owned(),
+        });
+        let config = answer(&helper);
+        assert_eq!(config["type"], "config");
+        assert_eq!(config["take"], false);
+        assert_eq!(config["hold"], false);
+        assert_eq!(
+            config["appearance"],
+            json!({ "theme": "light", "accent": "custom", "customAccent": "#abcdef" })
         );
     }
 }

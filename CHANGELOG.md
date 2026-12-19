@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.198 · 2026-12-18
+
+### Improved
+
+- **Browser Extension UI Redesign & Live Theme Sync (`browser-extension` 0.5.8, TSUN-090)**: unified the extension toolbar popup (`popup.html`), options page (`options.html`), and in-page Shadow DOM confirmation toasts (`page.js`) under shared `DESIGN.md` tokens (`tokens.css` & `theme.js`) featuring neutral layered surfaces, Tsundoku icon headers, status pill, `On` / `Off` segmented control, toggle switches, accent radio preset tiles, monospace Custom CSS editor, Paused Sites chips, left semantic toast accent bars, and `prefers-reduced-motion` support; extended the core native-messaging bridge (`ExtensionAppearance` in `hello` replies and `config` broadcasts cached in `browser.storage.local`) so switching Theme (`Light` / `Dark` / `Auto`) or Accent Color (all presets + custom `#rrggbb`) in **Settings → General → Appearance** updates all extension surfaces live and persists when Tsundoku is closed.
+
 ## 0.2.197 · 2026-12-18
 
 ### Improved

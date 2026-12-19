@@ -1,0 +1,430 @@
+/* Shared Tsundoku design tokens and primitives for the browser extension popup and options pages. */
+
+:root {
+  color-scheme: light dark;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+
+  --color-bg: light-dark(#f3f3f3, #202020);
+  --color-surface: light-dark(rgb(0 0 0 / 0.035), rgb(0 0 0 / 0.45));
+  --color-card: light-dark(rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.04));
+  --color-input: light-dark(rgb(0 0 0 / 0.045), rgb(255 255 255 / 0.075));
+  --color-input-hover: light-dark(rgb(0 0 0 / 0.075), rgb(255 255 255 / 0.11));
+  --color-line: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.14));
+  --color-line-strong: light-dark(rgb(0 0 0 / 0.2), rgb(255 255 255 / 0.24));
+
+  --color-fg: light-dark(#1b1b1b, #f2f2f2);
+  --color-fg-secondary: light-dark(#575757, #a3a3a3);
+  --color-fg-muted: light-dark(#767676, #808080);
+
+  --color-accent: light-dark(#165e83, #79b4da);
+  --color-accent-hover: light-dark(#124d6c, #93c3e3);
+  --color-accent-fill: light-dark(#165e83, #236e98);
+  --color-accent-fill-hover: light-dark(#124d6c, #2a7aa8);
+  --color-on-accent: light-dark(#ffffff, #ffffff);
+
+  --color-danger: light-dark(#b3261e, #f87171);
+  --color-danger-fill: light-dark(#b3261e, #8f1d1d);
+  --color-on-danger: light-dark(#ffffff, #ffffff);
+  --color-warning: light-dark(#9a5b00, #e8b04a);
+  --color-success: light-dark(#0f7b0f, #6ccb5f);
+
+  --ease-decelerate: cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root[data-accent="indigo"] {
+  --color-accent: light-dark(#165e83, #79b4da);
+  --color-accent-hover: light-dark(#124d6c, #93c3e3);
+  --color-accent-fill: light-dark(#165e83, #236e98);
+  --color-accent-fill-hover: light-dark(#124d6c, #2a7aa8);
+}
+
+:root[data-accent="custom"] {
+  --color-accent: light-dark(
+    oklch(from var(--accent-custom, #165e83) 0.46 min(c, 0.15) h),
+    oklch(from var(--accent-custom, #165e83) 0.76 min(c, 0.12) h)
+  );
+  --color-accent-hover: light-dark(
+    oklch(from var(--accent-custom, #165e83) 0.4 min(c, 0.15) h),
+    oklch(from var(--accent-custom, #165e83) 0.82 min(c, 0.1) h)
+  );
+  --color-accent-fill: light-dark(
+    oklch(from var(--accent-custom, #165e83) 0.46 min(c, 0.15) h),
+    oklch(from var(--accent-custom, #165e83) 0.5 min(c, 0.14) h)
+  );
+  --color-accent-fill-hover: light-dark(
+    oklch(from var(--accent-custom, #165e83) 0.4 min(c, 0.15) h),
+    oklch(from var(--accent-custom, #165e83) 0.55 min(c, 0.14) h)
+  );
+}
+
+:root[data-accent="teal"] {
+  --color-accent: light-dark(#0f6b6b, #5cc4c0);
+  --color-accent-hover: light-dark(#0b5757, #7ed3cf);
+  --color-accent-fill: light-dark(#0f6b6b, #167570);
+  --color-accent-fill-hover: light-dark(#0b5757, #1b8580);
+}
+
+:root[data-accent="green"] {
+  --color-accent: light-dark(#2e6b31, #8cc98f);
+  --color-accent-hover: light-dark(#245627, #a6d6a8);
+  --color-accent-fill: light-dark(#2e6b31, #2f7536);
+  --color-accent-fill-hover: light-dark(#245627, #36843e);
+}
+
+:root[data-accent="amber"] {
+  --color-accent: light-dark(#875400, #e0b062);
+  --color-accent-hover: light-dark(#6e4400, #e8c283);
+  --color-accent-fill: light-dark(#875400, #8f5c00);
+  --color-accent-fill-hover: light-dark(#6e4400, #9e6700);
+}
+
+:root[data-accent="rose"] {
+  --color-accent: light-dark(#a3324f, #ee8fa6);
+  --color-accent-hover: light-dark(#86283f, #f3aabb);
+  --color-accent-fill: light-dark(#a3324f, #a03652);
+  --color-accent-fill-hover: light-dark(#86283f, #b0405e);
+}
+
+:root[data-accent="purple"] {
+  --color-accent: light-dark(#5b3a9a, #b39ae6);
+  --color-accent-hover: light-dark(#4a2f7f, #c4b0ec);
+  --color-accent-fill: light-dark(#5b3a9a, #6243a8);
+  --color-accent-fill-hover: light-dark(#4a2f7f, #6d4db8);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--color-fg);
+  background: var(--color-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.ts-card {
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+}
+
+.ts-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.ts-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.ts-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ts-btn-sm {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.ts-btn-primary {
+  background: var(--color-accent-fill);
+  color: var(--color-on-accent);
+}
+
+.ts-btn-primary:hover:not(:disabled) {
+  background: var(--color-accent-fill-hover);
+}
+
+.ts-btn-secondary {
+  background: var(--color-input);
+  border-color: var(--color-line);
+  color: var(--color-fg);
+}
+
+.ts-btn-secondary:hover:not(:disabled) {
+  background: var(--color-input-hover);
+  border-color: var(--color-line-strong);
+}
+
+.ts-btn-ghost {
+  background: transparent;
+  color: var(--color-fg-secondary);
+}
+
+.ts-btn-ghost:hover:not(:disabled) {
+  background: var(--color-input);
+  color: var(--color-fg);
+}
+
+.ts-segmented {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--color-input);
+  border: 1px solid var(--color-line);
+}
+
+.ts-segmented label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--color-fg-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ts-segmented label:hover {
+  color: var(--color-fg);
+}
+
+.ts-segmented input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.ts-segmented label:has(input:checked) {
+  background: var(--color-accent-fill);
+  color: var(--color-on-accent);
+}
+
+.ts-segmented label:has(input:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.ts-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.ts-switch-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.ts-switch-title {
+  display: block;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--color-fg);
+}
+
+.ts-switch-desc {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--color-fg-secondary);
+}
+
+.ts-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 20px;
+}
+
+.ts-switch input[type="checkbox"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.ts-switch-track {
+  width: 36px;
+  height: 20px;
+  border-radius: 9999px;
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-input);
+  position: relative;
+  transition: background-color 140ms var(--ease-decelerate), border-color 140ms var(--ease-decelerate);
+}
+
+.ts-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--color-fg-secondary);
+  transition: transform 140ms var(--ease-decelerate), background-color 140ms var(--ease-decelerate);
+}
+
+.ts-switch input:checked + .ts-switch-track {
+  background: var(--color-accent-fill);
+  border-color: var(--color-accent-fill);
+}
+
+.ts-switch input:checked + .ts-switch-track::after {
+  transform: translateX(16px);
+  background: var(--color-on-accent);
+}
+
+.ts-switch input:focus-visible + .ts-switch-track {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.ts-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--color-input);
+  border: 1px solid var(--color-line);
+  color: var(--color-fg-secondary);
+  white-space: nowrap;
+}
+
+.ts-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--color-fg-muted);
+  flex-shrink: 0;
+}
+
+.ts-pill[data-tone="connected"] .ts-pill-dot {
+  background: var(--color-success);
+}
+
+.ts-pill[data-tone="connected"] {
+  color: var(--color-fg);
+}
+
+.ts-pill[data-tone="paused"] .ts-pill-dot {
+  background: var(--color-warning);
+}
+
+.ts-pill[data-tone="offline"] .ts-pill-dot {
+  background: var(--color-danger);
+}
+
+.ts-callout-warning {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 45%, var(--color-line));
+  background: color-mix(in srgb, var(--color-warning) 12%, var(--color-card));
+}
+
+.ts-callout-warning strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 12.5px;
+  color: var(--color-warning);
+}
+
+.ts-callout-warning p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--color-fg-secondary);
+}
+
+.ts-input,
+.ts-textarea {
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-input);
+  color: var(--color-fg);
+  font: inherit;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.ts-input {
+  height: 32px;
+  padding: 0 10px;
+}
+
+.ts-textarea {
+  min-height: 148px;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.ts-input:focus-visible,
+.ts-textarea:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 0;
+  border-color: var(--color-accent);
+}
+
+.ts-input::placeholder,
+.ts-textarea::placeholder {
+  color: var(--color-fg-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ts-btn,
+  .ts-segmented label,
+  .ts-switch-track,
+  .ts-switch-track::after,
+  .ts-input,
+  .ts-textarea {
+    transition: none !important;
+  }
+}

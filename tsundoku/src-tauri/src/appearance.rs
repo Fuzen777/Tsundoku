@@ -133,6 +133,9 @@ pub fn save_appearance_options(
             &options,
         );
     }
+    if let Some(browser) = app.try_state::<crate::browser::Browser>() {
+        browser.appearance_changed(&options);
+    }
     Ok(options)
 }
 
