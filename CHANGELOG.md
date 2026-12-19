@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.220 · 2026-12-19
+
+### Added
+
+- **Floating Video Download Button With Passive Stream Attribution (TSUN-133)**: updated Tsundoku's browser extension (`0.5.10`) with a compact, draggable Shadow DOM **Tsundoku** pill that appears over hovered `<video>` elements (`>= 120×80 px`) and fades after 3 seconds idle. Adds a passive `MAIN`-world `mediaProbe.js` observer (`MediaSource` / `ManagedMediaSource` / `SourceBuffer.appendBuffer` + header-only `fetch`/`XHR` URL tracking without reading or cloning bodies) to correlate `blob:` videos with captured HLS/DASH/progressive streams, while sending canonical video/page links on supported sites (`YouTube`, `X`, `Twitch`, etc.). Positions snap to the nearest corner and persist per domain (capped at 200), private windows stay completely disabled, inline states confirm **Sent**, **Already Here**, **DRM**, **Play Video**, **Offline**, or **Failed**, and **Show Floating Video Button**, **Hidden Video Button Sites**, **Show**, and **Reset Button Positions** live in the extension popup and options page.
+
 ## 0.2.219 · 2026-12-19
 
 ### Added

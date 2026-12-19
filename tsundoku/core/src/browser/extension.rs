@@ -11,7 +11,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 /// The extension's files, as the browser reads them.
-const FILES: [(&str, &str); 16] = [
+const FILES: [(&str, &str); 19] = [
     (
         "manifest.json",
         include_str!("../../../browser-extension/manifest.json"),
@@ -27,6 +27,10 @@ const FILES: [(&str, &str); 16] = [
     (
         "handover.js",
         include_str!("../../../browser-extension/handover.js"),
+    ),
+    (
+        "mediaProbe.js",
+        include_str!("../../../browser-extension/mediaProbe.js"),
     ),
     (
         "options.html",
@@ -71,6 +75,14 @@ const FILES: [(&str, &str); 16] = [
     (
         "twoPhase.js",
         include_str!("../../../browser-extension/twoPhase.js"),
+    ),
+    (
+        "videoButton.js",
+        include_str!("../../../browser-extension/videoButton.js"),
+    ),
+    (
+        "videoOverlay.js",
+        include_str!("../../../browser-extension/videoOverlay.js"),
     ),
     (
         "icon.svg",
@@ -168,7 +180,7 @@ mod tests {
             .map(|name| name.unwrap().into_owned())
             .collect();
         names.sort_unstable();
-        assert_eq!(version(), "0.5.9");
+        assert_eq!(version(), "0.5.10");
         assert_eq!(
             names,
             [
@@ -177,6 +189,7 @@ mod tests {
                 "handover.js",
                 "icon.svg",
                 "manifest.json",
+                "mediaProbe.js",
                 "options.html",
                 "options.js",
                 "page.js",
@@ -187,11 +200,14 @@ mod tests {
                 "streams.js",
                 "theme.js",
                 "tokens.css",
-                "twoPhase.js"
+                "twoPhase.js",
+                "videoButton.js",
+                "videoOverlay.js"
             ]
         );
         assert!(read_back(&packed, "handover.js").contains(HOST_LINE));
         for script in [
+            "mediaProbe.js",
             "page.js",
             "popup.js",
             "options.js",
@@ -200,6 +216,8 @@ mod tests {
             "streams.js",
             "theme.js",
             "twoPhase.js",
+            "videoButton.js",
+            "videoOverlay.js",
         ] {
             assert!(
                 !read_back(&packed, script).contains("innerHTML"),

@@ -28,6 +28,15 @@ import {
   normalizeRestyleSettings,
   shouldScanUrl,
 } from './restyle.js'
+import {
+  FLOATING_VIDEO_STORAGE_KEYS,
+  getDomainPlacement,
+  isFloatingVideoHidden,
+  normalizeFloatingVideoSettings,
+  resolveFloatingVideoTarget,
+  saveDomainPlacement,
+  toggleHiddenSite,
+} from './videoButton.js'
 import { APPEARANCE_STORAGE_KEY, normalizeAppearance } from './theme.js'
 import {
   MAX_MANIFEST_INSPECT_BYTES,
@@ -1681,9 +1690,122 @@ async function changed(delta) {
 browser.downloads.onCreated.addListener((item) => void created(item))
 browser.downloads.onChanged.addListener((delta) => void changed(delta))
 
+function floatingReplyStatus(reply) {
+  if (!reply?.ok) {
+    return reply?.error === "Tsundoku isn't running" ? 'offline' : 'failed'
+  }
+  if (reply.outcome === 'alreadyHere') return 'alreadyHere'
+  if (reply.outcome === 'pending' || reply.outcome === 'torrents') return 'sent'
+  return 'failed'
+}
+
 // Messages from popup and `page.js` content script --------------------------------------------------------------------
 
 browser.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type === 'floatingVideoConfig') {
+    if (sender?.tab?.incognito) {
+      return Promise.resolve({ active: false, enabled: false, hidden: true })
+    }
+    return (async () => {
+      const on = await isEnabled()
+      const stored = await browser.storage.local.get([
+        ...FLOATING_VIDEO_STORAGE_KEYS,
+        APPEARANCE_STORAGE_KEY,
+      ])
+      const floating = normalizeFloatingVideoSettings(stored)
+      const host = normalizeHost(sender?.tab?.url || message.host || '')
+      const hidden = isFloatingVideoHidden(host, floating.hiddenSites)
+      const placement = getDomainPlacement(floating.positions, host)
+      const appearance = normalizeAppearance(app?.appearance ?? stored?.[APPEARANCE_STORAGE_KEY])
+      return {
+        active: on && floating.enabled && !hidden,
+        enabled: on && floating.enabled,
+        hidden,
+        placement,
+        appearance,
+      }
+    })()
+  }
+  if (message?.type === 'saveFloatingVideoPosition') {
+    if (sender?.tab?.incognito) return Promise.resolve({ ok: false })
+    return (async () => {
+      const host = normalizeHost(sender?.tab?.url || message.host || '')
+      if (!host || !message.placement) return { ok: false }
+      const stored = await browser.storage.local.get(['floatingVideoPositions'])
+      const nextPositions = saveDomainPlacement(stored?.floatingVideoPositions, host, message.placement)
+      await browser.storage.local.set({ floatingVideoPositions: nextPositions })
+      return { ok: true }
+    })()
+  }
+  if (message?.type === 'hideFloatingVideoSite') {
+    if (sender?.tab?.incognito) return Promise.resolve({ ok: false })
+    return (async () => {
+      const host = normalizeHost(sender?.tab?.url || message.host || '')
+      if (!host) return { ok: false }
+      const stored = await browser.storage.local.get(['floatingVideoHiddenSites'])
+      const nextHidden = toggleHiddenSite(stored?.floatingVideoHiddenSites, host, true)
+      await browser.storage.local.set({ floatingVideoHiddenSites: nextHidden })
+      return { ok: true, hiddenSites: nextHidden }
+    })()
+  }
+  if (message?.type === 'floatingVideoSend') {
+    if (sender?.tab?.incognito) {
+      return Promise.resolve({ ok: false, status: 'failed', error: 'Private windows are disabled.' })
+    }
+    return (async () => {
+      const tabId = sender?.tab?.id ?? -1
+      const frameId = typeof sender?.frameId === 'number' ? sender.frameId : -1
+      const pageUrl = sender?.tab?.url || message.pageUrl || ''
+      const frameUrl = message.frameUrl || sender?.url || ''
+      const storeId = sender?.tab?.cookieStoreId ?? null
+      const tabState = tabStreamState(tabId)
+      const resolved = resolveFloatingVideoTarget({
+        pageUrl,
+        frameUrl,
+        canonicalUrl: message.canonicalUrl ?? null,
+        videoSrc: message.videoSrc ?? null,
+        candidateUrls: Array.isArray(message.candidateUrls) ? message.candidateUrls : [],
+        streams: tabState?.streams ?? [],
+        frameId,
+      })
+      if (resolved.mode === 'none') {
+        return { ok: false, status: 'playVideo' }
+      }
+      if (resolved.mode === 'drm') {
+        return { ok: false, status: 'drm', drmSystem: resolved.drmSystem ?? null }
+      }
+      let reply
+      let notifyUrl
+      if (resolved.mode === 'page') {
+        notifyUrl = resolved.url
+        reply = await sendLink(resolved.url, pageUrl || resolved.url, storeId)
+      } else if (resolved.mode === 'stream') {
+        notifyUrl = resolved.stream.url
+        reply = await sendStream(resolved.stream, tabId)
+      } else {
+        notifyUrl = resolved.url
+        reply = await sendStream(
+          {
+            url: resolved.url,
+            kind: resolved.kind,
+            name: resolved.name,
+            pageUrl,
+            pageTitle: sender?.tab?.title ?? '',
+            storeId,
+            headers: [],
+          },
+          tabId,
+        )
+      }
+      if (notifyUrl) void pushSentUrlRestyle(tabId, notifyUrl, reply)
+      return {
+        ok: Boolean(reply?.ok),
+        status: floatingReplyStatus(reply),
+        outcome: reply?.outcome ?? null,
+        error: reply?.error ?? null,
+      }
+    })()
+  }
   if (message?.type === 'clickModifier') {
     recordClickModifier(sender?.tab?.id ?? -1, message)
     return undefined
@@ -1782,8 +1904,13 @@ browser.runtime.onMessage.addListener((message, sender) => {
     const holding = await currentHold()
     const confirming = await shouldConfirmInPage()
     const streamDetecting = await shouldDetectStreams()
-    const restyleStored = await browser.storage.local.get([...RESTYLE_STORAGE_KEYS, APPEARANCE_STORAGE_KEY])
+    const restyleStored = await browser.storage.local.get([
+      ...RESTYLE_STORAGE_KEYS,
+      ...FLOATING_VIDEO_STORAGE_KEYS,
+      APPEARANCE_STORAGE_KEY,
+    ])
     const restyleSettings = normalizeRestyleSettings(restyleStored)
+    const floatingSettings = normalizeFloatingVideoSettings(restyleStored)
     const appearance = normalizeAppearance(reached?.appearance ?? restyleStored?.[APPEARANCE_STORAGE_KEY])
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true }).catch(() => [])
     const tabId = tab?.id ?? -1
@@ -1812,6 +1939,8 @@ browser.runtime.onMessage.addListener((message, sender) => {
       hold: holding,
       confirmInPage: confirming,
       detectStreams: streamDetecting,
+      floatingVideoButton: floatingSettings.enabled,
+      floatingVideoHiddenSites: floatingSettings.hiddenSites,
       tabId,
       canSendPage,
       currentHost,

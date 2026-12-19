@@ -10,6 +10,12 @@ import {
 } from './restyle.js'
 import { STREAM_STORAGE_KEYS, formatStreamBadge, normalizeStreamSettings } from './streams.js'
 import {
+  FLOATING_VIDEO_STORAGE_KEYS,
+  isFloatingVideoHidden,
+  normalizeFloatingVideoSettings,
+  toggleHiddenSite,
+} from './videoButton.js'
+import {
   APPEARANCE_STORAGE_KEY,
   appearanceFromSearch,
   applyAppearanceToRoot,
@@ -21,6 +27,7 @@ const SHOWN = 12
 
 let currentHost = ''
 let currentPausedSites = []
+let currentHiddenVideoSites = []
 let currentTabId = -1
 
 const standalonePreviewState = {
@@ -29,6 +36,8 @@ const standalonePreviewState = {
   hold: true,
   confirmInPage: true,
   detectStreams: true,
+  floatingVideoButton: true,
+  floatingVideoHiddenSites: [],
   tabId: 1,
   canSendPage: true,
   currentHost: 'example.com',
@@ -48,9 +57,9 @@ const standalonePreviewState = {
   restyleEnabled: true,
   restylePausedSites: [],
   appearance: appearanceFromSearch(globalThis.location?.search ?? '') ?? normalizeAppearance(null),
-  app: { version: '0.2.198', extension: '0.5.8', take: true },
+  app: { version: '0.2.220', extension: '0.5.10', take: true },
   appError: null,
-  version: '0.5.8',
+  version: '0.5.10',
   records: [
     { at: Date.now() - 120000, kind: 'taken', name: 'Sample_Archive.zip' },
     { at: Date.now() - 60000, kind: 'sent', name: 'Mountain Timelapse (1080p)', outcome: 'pending' },
@@ -165,6 +174,12 @@ function show(state) {
   if (typeof state.tabId === 'number') currentTabId = state.tabId
   if (typeof state.currentHost === 'string') currentHost = normalizeHost(state.currentHost)
   showStreams(state)
+  showFloatingVideoControls({
+    enabled: state.floatingVideoButton !== false,
+    hiddenSites: Array.isArray(state.floatingVideoHiddenSites)
+      ? state.floatingVideoHiddenSites
+      : currentHiddenVideoSites,
+  })
   showRestyleControls({
     enabled: state.restyleEnabled === true,
     pausedSites: Array.isArray(state.restylePausedSites) ? state.restylePausedSites : currentPausedSites,
@@ -287,6 +302,19 @@ function showStreams(state) {
   }
 }
 
+function showFloatingVideoControls({ enabled, hiddenSites }) {
+  currentHiddenVideoSites = Array.isArray(hiddenSites) ? hiddenSites : []
+  const toggle = document.getElementById('floating-video-button')
+  if (toggle) toggle.checked = enabled !== false
+  const siteRow = document.getElementById('floating-video-site-row')
+  const hostLabel = document.getElementById('floating-video-site-host')
+  if (siteRow && hostLabel) {
+    const hidden = Boolean(currentHost && isFloatingVideoHidden(currentHost, currentHiddenVideoSites))
+    siteRow.hidden = !hidden
+    hostLabel.textContent = hidden ? currentHost : ''
+  }
+}
+
 function showRestyleControls({ enabled, pausedSites }) {
   currentPausedSites = Array.isArray(pausedSites) ? pausedSites : []
   const restyleToggle = document.getElementById('restyle-enabled')
@@ -308,13 +336,20 @@ function showRestyleControls({ enabled, pausedSites }) {
 async function refreshSettingsFromStorage() {
   if (!extBrowser?.storage?.local) return
   const stored = await extBrowser.storage.local
-    .get([...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS, APPEARANCE_STORAGE_KEY])
+    .get([
+      ...RESTYLE_STORAGE_KEYS,
+      ...STREAM_STORAGE_KEYS,
+      ...FLOATING_VIDEO_STORAGE_KEYS,
+      APPEARANCE_STORAGE_KEY,
+    ])
     .catch(() => ({}))
   if (stored?.[APPEARANCE_STORAGE_KEY]) {
     applyAppearanceToRoot(document.documentElement, stored[APPEARANCE_STORAGE_KEY])
   }
   const normalized = normalizeRestyleSettings(stored)
   showRestyleControls({ enabled: normalized.enabled, pausedSites: normalized.pausedSites })
+  const floating = normalizeFloatingVideoSettings(stored)
+  showFloatingVideoControls({ enabled: floating.enabled, hiddenSites: floating.hiddenSites })
   const streamSettings = normalizeStreamSettings(stored)
   const detectToggle = document.getElementById('detect-streams')
   if (detectToggle) detectToggle.checked = streamSettings.detectStreams
@@ -348,6 +383,27 @@ document.getElementById('detect-streams')?.addEventListener('change', (event) =>
     void extBrowser.storage.local.set({ detectStreams: event.target.checked })
   } else {
     standalonePreviewState.detectStreams = event.target.checked
+    show(standalonePreviewState)
+  }
+})
+
+document.getElementById('floating-video-button')?.addEventListener('change', (event) => {
+  if (extBrowser?.storage?.local) {
+    void extBrowser.storage.local.set({ floatingVideoButton: event.target.checked })
+  } else {
+    standalonePreviewState.floatingVideoButton = event.target.checked
+    show(standalonePreviewState)
+  }
+})
+
+document.getElementById('floating-video-show-site')?.addEventListener('click', () => {
+  if (!currentHost) return
+  const next = toggleHiddenSite(currentHiddenVideoSites, currentHost, false)
+  currentHiddenVideoSites = next
+  if (extBrowser?.storage?.local) {
+    void extBrowser.storage.local.set({ floatingVideoHiddenSites: next })
+  } else {
+    standalonePreviewState.floatingVideoHiddenSites = next
     show(standalonePreviewState)
   }
 })
@@ -415,7 +471,11 @@ extBrowser?.storage?.onChanged?.addListener((changes, area) => {
   if (changes[APPEARANCE_STORAGE_KEY]?.newValue) {
     applyAppearanceToRoot(document.documentElement, changes[APPEARANCE_STORAGE_KEY].newValue)
   }
-  if ([...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS, APPEARANCE_STORAGE_KEY].some((key) => key in changes)) {
+  if (
+    [...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS, ...FLOATING_VIDEO_STORAGE_KEYS, APPEARANCE_STORAGE_KEY].some(
+      (key) => key in changes,
+    )
+  ) {
     void refreshSettingsFromStorage()
   }
 })

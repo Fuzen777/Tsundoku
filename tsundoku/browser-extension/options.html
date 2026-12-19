@@ -240,6 +240,17 @@
         flex: 1;
       }
 
+      .switch-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .switch-divider {
+        padding-top: 12px;
+        border-top: 1px solid var(--color-line);
+      }
+
       .status-ok {
         font-size: 12px;
         font-weight: 500;
@@ -305,19 +316,54 @@
           <div class="section-block">
             <h2>Video Stream Detection</h2>
             <section class="ts-card card-pad">
-              <label class="ts-switch-row" for="detect-streams">
-                <span class="ts-switch-text">
-                  <span class="ts-switch-title">Detect Video Streams</span>
-                  <span class="ts-switch-desc">
-                    On by default. Detects HLS (.m3u8), DASH (.mpd), and progressive video streams on pages outside
-                    supported video sites so you can send them via Try This Video or right-clicking a video.
+              <div class="switch-stack">
+                <label class="ts-switch-row" for="detect-streams">
+                  <span class="ts-switch-text">
+                    <span class="ts-switch-title">Detect Video Streams</span>
+                    <span class="ts-switch-desc">
+                      On by default. Detects HLS (.m3u8), DASH (.mpd), and progressive video streams on pages outside
+                      supported video sites so you can send them via Try This Video or right-clicking a video.
+                    </span>
                   </span>
-                </span>
-                <span class="ts-switch">
-                  <input id="detect-streams" type="checkbox" checked />
-                  <span class="ts-switch-track" aria-hidden="true"></span>
-                </span>
-              </label>
+                  <span class="ts-switch">
+                    <input id="detect-streams" type="checkbox" checked />
+                    <span class="ts-switch-track" aria-hidden="true"></span>
+                  </span>
+                </label>
+
+                <label class="ts-switch-row switch-divider" for="floating-video-button">
+                  <span class="ts-switch-text">
+                    <span class="ts-switch-title">Show Floating Video Button</span>
+                    <span class="ts-switch-desc">
+                      On by default. Shows a compact, draggable Tsundoku button over videos when hovered. Never active in
+                      private windows.
+                    </span>
+                  </span>
+                  <span class="ts-switch">
+                    <input id="floating-video-button" type="checkbox" checked />
+                    <span class="ts-switch-track" aria-hidden="true"></span>
+                  </span>
+                </label>
+
+                <div class="row switch-divider">
+                  <button id="reset-video-positions" class="ts-btn ts-btn-secondary" type="button">
+                    Reset Button Positions
+                  </button>
+                  <span id="positions-status" class="status-ok" hidden></span>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div class="section-block">
+            <h2>Hidden Video Button Sites</h2>
+            <section class="ts-card card-pad">
+              <p class="field-hint">The floating video button stays hidden on sites listed here.</p>
+              <div class="row">
+                <input id="hide-video-site-input" class="ts-input" type="text" placeholder="example.com" />
+                <button id="add-hidden-video-site" class="ts-btn ts-btn-secondary" type="button">Hide Site</button>
+              </div>
+              <ul id="hidden-video-sites-list" class="chips-list"></ul>
             </section>
           </div>
 

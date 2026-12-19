@@ -9,6 +9,11 @@ import {
 } from './restyle.js'
 import { STREAM_STORAGE_KEYS, normalizeStreamSettings } from './streams.js'
 import {
+  FLOATING_VIDEO_STORAGE_KEYS,
+  normalizeFloatingVideoSettings,
+  toggleHiddenSite,
+} from './videoButton.js'
+import {
   APPEARANCE_STORAGE_KEY,
   appearanceFromSearch,
   applyAppearanceToRoot,
@@ -46,7 +51,9 @@ if (queuedImg && queuedThumb) {
 }
 
 let currentPausedSites = []
+let currentHiddenVideoSites = []
 let statusTimer = null
+let positionsStatusTimer = null
 let localFallbackStored = {}
 
 const searchAppearance = appearanceFromSearch(globalThis.location?.search ?? '')
@@ -61,6 +68,17 @@ function showCssStatus(text) {
   status.hidden = false
   if (statusTimer) clearTimeout(statusTimer)
   statusTimer = setTimeout(() => {
+    status.hidden = true
+  }, 2400)
+}
+
+function showPositionsStatus(text) {
+  const status = document.getElementById('positions-status')
+  if (!status) return
+  status.textContent = text
+  status.hidden = false
+  if (positionsStatusTimer) clearTimeout(positionsStatusTimer)
+  positionsStatusTimer = setTimeout(() => {
     status.hidden = true
   }, 2400)
 }
@@ -88,6 +106,12 @@ function render(stored) {
 
   const detectBox = document.getElementById('detect-streams')
   if (detectBox) detectBox.checked = normalizeStreamSettings(stored).detectStreams
+
+  const floating = normalizeFloatingVideoSettings(stored)
+  currentHiddenVideoSites = floating.hiddenSites
+  const floatingBox = document.getElementById('floating-video-button')
+  if (floatingBox) floatingBox.checked = floating.enabled
+  renderHiddenVideoSites(floating.hiddenSites)
 
   const enabledBox = document.getElementById('restyle-enabled')
   if (enabledBox) enabledBox.checked = settings.enabled
@@ -137,11 +161,42 @@ function render(stored) {
   }
 }
 
+function renderHiddenVideoSites(hiddenSites) {
+  const list = document.getElementById('hidden-video-sites-list')
+  if (!list) return
+  list.replaceChildren()
+  if (hiddenSites.length === 0) {
+    const empty = document.createElement('li')
+    empty.className = 'site-chip-empty'
+    empty.textContent = 'No hidden sites.'
+    list.append(empty)
+    return
+  }
+
+  for (const host of hiddenSites) {
+    const item = document.createElement('li')
+    item.className = 'site-chip-row'
+    const name = document.createElement('span')
+    name.textContent = host
+    const showBtn = document.createElement('button')
+    showBtn.type = 'button'
+    showBtn.className = 'ts-btn ts-btn-ghost ts-btn-sm'
+    showBtn.textContent = 'Show'
+    showBtn.addEventListener('click', () => {
+      const next = toggleHiddenSite(currentHiddenVideoSites, host, false)
+      void writeStorage({ floatingVideoHiddenSites: next })
+    })
+    item.append(name, showBtn)
+    list.append(item)
+  }
+}
+
 async function load() {
   const stored = extBrowser?.storage?.local
     ? await extBrowser.storage.local.get([
         ...RESTYLE_STORAGE_KEYS,
         ...STREAM_STORAGE_KEYS,
+        ...FLOATING_VIDEO_STORAGE_KEYS,
         APPEARANCE_STORAGE_KEY,
       ])
     : localFallbackStored
@@ -150,6 +205,32 @@ async function load() {
 
 document.getElementById('detect-streams')?.addEventListener('change', (event) => {
   void writeStorage({ detectStreams: event.target.checked })
+})
+
+document.getElementById('floating-video-button')?.addEventListener('change', (event) => {
+  void writeStorage({ floatingVideoButton: event.target.checked })
+})
+
+document.getElementById('reset-video-positions')?.addEventListener('click', async () => {
+  await writeStorage({ floatingVideoPositions: {} })
+  showPositionsStatus('Positions reset.')
+})
+
+function addHiddenVideoSiteFromInput() {
+  const input = document.getElementById('hide-video-site-input')
+  const host = normalizeHost(input?.value ?? '')
+  if (!host) return
+  const next = toggleHiddenSite(currentHiddenVideoSites, host, true)
+  if (input) input.value = ''
+  void writeStorage({ floatingVideoHiddenSites: next })
+}
+
+document.getElementById('add-hidden-video-site')?.addEventListener('click', addHiddenVideoSiteFromInput)
+document.getElementById('hide-video-site-input')?.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    addHiddenVideoSiteFromInput()
+  }
 })
 
 document.getElementById('restyle-enabled')?.addEventListener('change', (event) => {
@@ -197,7 +278,9 @@ document.getElementById('pause-site-input')?.addEventListener('keydown', (event)
 extBrowser?.storage?.onChanged?.addListener((changes, area) => {
   if (area !== 'local') return
   if (
-    [...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS, APPEARANCE_STORAGE_KEY].some((key) => key in changes)
+    [...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS, ...FLOATING_VIDEO_STORAGE_KEYS, APPEARANCE_STORAGE_KEY].some(
+      (key) => key in changes,
+    )
   ) {
     void load()
   }
