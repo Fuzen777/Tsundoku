@@ -1,4 +1,4 @@
-// Pure helpers and preset CSS generators for opt-in restyling of links and images already in Tsundoku.
+// Pure helpers and non-invasive preset CSS generators for opt-in restyling of links and images in Tsundoku.
 
 /** @typedef {'downloaded' | 'queued'} RestyleStatus */
 /** @typedef {'dimmed-badge' | 'outline-badge' | 'badge-only'} RestylePreset */
@@ -8,6 +8,8 @@ export const RESTYLE_PRESETS = ['dimmed-badge', 'outline-badge', 'badge-only']
 
 /** @type {RestylePreset} */
 export const DEFAULT_RESTYLE_PRESET = 'dimmed-badge'
+
+export const MIN_MEDIA_SIZE = 48
 
 export const CHECK_CHUNK_SIZE = 200
 
@@ -153,7 +155,8 @@ export function mergeStatus(existing, incoming) {
 }
 
 /**
- * Builds built-in preset CSS targeting stable `data-tsundoku-status` / `data-tsundoku-kind` attributes.
+ * Builds non-invasive built-in preset CSS. Media badges and outlines live in the floating Shadow DOM overlay;
+ * host styles are limited to lightweight inline text-link badges and opacity-only dimming for `dimmed-badge`.
  * @param {string | null | undefined} preset
  * @returns {string}
  */
@@ -163,44 +166,6 @@ export function buildPresetCss(preset) {
     : DEFAULT_RESTYLE_PRESET
 
   const base = `
-[data-tsundoku-pos="1"] {
-  position: relative !important;
-}
-[data-tsundoku-inline-media="1"] {
-  display: inline-block !important;
-}
-a[data-tsundoku-kind="media"][data-tsundoku-status]::after,
-area[data-tsundoku-kind="media"][data-tsundoku-status]::after {
-  position: absolute !important;
-  top: 6px !important;
-  right: 6px !important;
-  z-index: 2147483000 !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  min-width: 18px !important;
-  height: 18px !important;
-  padding: 0 5px !important;
-  border-radius: 9999px !important;
-  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif !important;
-  font-size: 11px !important;
-  font-weight: 700 !important;
-  line-height: 1 !important;
-  color: #ffffff !important;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42) !important;
-  pointer-events: none !important;
-  opacity: 1 !important;
-}
-a[data-tsundoku-kind="media"][data-tsundoku-status="downloaded"]::after,
-area[data-tsundoku-kind="media"][data-tsundoku-status="downloaded"]::after {
-  content: '\\2713' !important;
-  background: #15803d !important;
-}
-a[data-tsundoku-kind="media"][data-tsundoku-status="queued"]::after,
-area[data-tsundoku-kind="media"][data-tsundoku-status="queued"]::after {
-  content: '\\22EF' !important;
-  background: #165e83 !important;
-}
 a[data-tsundoku-kind="link"][data-tsundoku-status]::after {
   display: inline-flex !important;
   align-items: center !important;
@@ -230,16 +195,6 @@ a[data-tsundoku-kind="link"][data-tsundoku-status="queued"]::after {
 
   if (chosen === 'outline-badge') {
     return `${base}
-a[data-tsundoku-kind="media"][data-tsundoku-status="downloaded"] :is(img, video),
-img[data-tsundoku-status="downloaded"] {
-  outline: 2.5px solid #15803d !important;
-  outline-offset: -2.5px !important;
-}
-a[data-tsundoku-kind="media"][data-tsundoku-status="queued"] :is(img, video),
-img[data-tsundoku-status="queued"] {
-  outline: 2.5px solid #165e83 !important;
-  outline-offset: -2.5px !important;
-}
 a[data-tsundoku-kind="link"][data-tsundoku-status="downloaded"] {
   background: color-mix(in srgb, #15803d 13%, transparent) !important;
   border-radius: 3px !important;
@@ -252,36 +207,21 @@ a[data-tsundoku-kind="link"][data-tsundoku-status="queued"] {
   }
 
   if (chosen === 'badge-only') {
-    return `${base}
-img[data-tsundoku-status="downloaded"] {
-  outline: 2px solid #15803d !important;
-  outline-offset: -2px !important;
-}
-img[data-tsundoku-status="queued"] {
-  outline: 2px solid #165e83 !important;
-  outline-offset: -2px !important;
-}
-`
+    return base
   }
 
-  // Default: 'dimmed-badge'
+  // Default: 'dimmed-badge' — strictly opacity-only on media elements, never mutating layout CSS.
   return `${base}
-a[data-tsundoku-kind="media"][data-tsundoku-status] :is(img, video),
-img[data-tsundoku-status] {
+a[data-tsundoku-kind="media"][data-tsundoku-status] [data-tsundoku-media="1"],
+area[data-tsundoku-kind="media"][data-tsundoku-status] [data-tsundoku-media="1"],
+[data-tsundoku-kind="media"][data-tsundoku-status][data-tsundoku-media="1"] {
   opacity: 0.48 !important;
   transition: opacity 150ms ease !important;
 }
-a[data-tsundoku-kind="media"][data-tsundoku-status]:is(:hover, :focus-visible) :is(img, video),
-img[data-tsundoku-status]:is(:hover, :focus-visible) {
+a[data-tsundoku-kind="media"][data-tsundoku-status]:is(:hover, :focus-visible) [data-tsundoku-media="1"],
+area[data-tsundoku-kind="media"][data-tsundoku-status]:is(:hover, :focus-visible) [data-tsundoku-media="1"],
+[data-tsundoku-kind="media"][data-tsundoku-status][data-tsundoku-media="1"]:is(:hover, :focus-visible) {
   opacity: 1 !important;
-}
-img[data-tsundoku-status="downloaded"] {
-  outline: 2px solid #15803d !important;
-  outline-offset: -2px !important;
-}
-img[data-tsundoku-status="queued"] {
-  outline: 2px solid #165e83 !important;
-  outline-offset: -2px !important;
 }
 a[data-tsundoku-kind="link"][data-tsundoku-status] {
   opacity: 0.65 !important;
@@ -289,6 +229,14 @@ a[data-tsundoku-kind="link"][data-tsundoku-status] {
 }
 a[data-tsundoku-kind="link"][data-tsundoku-status]:is(:hover, :focus-visible) {
   opacity: 1 !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  a[data-tsundoku-kind="media"][data-tsundoku-status] [data-tsundoku-media="1"],
+  area[data-tsundoku-kind="media"][data-tsundoku-status] [data-tsundoku-media="1"],
+  [data-tsundoku-kind="media"][data-tsundoku-status][data-tsundoku-media="1"],
+  a[data-tsundoku-kind="link"][data-tsundoku-status] {
+    transition: none !important;
+  }
 }
 `
 }

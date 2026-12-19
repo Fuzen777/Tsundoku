@@ -340,14 +340,22 @@
   let restyleActive = false
   let observer = null
   let scanTimer = null
+  let pruneTimer = null
+  let pendingResizeObserver = null
+  let loadListenerAttached = false
   const pendingRoots = new Set()
   /** @type {Map<string, 'downloaded' | 'queued' | null>} */
   const statusCache = new Map()
   /** @type {Map<string, Set<Element>>} */
   const elementsByUrl = new Map()
+  /** @type {Map<Element, { owner: Element, status: 'downloaded' | 'queued' }>} */
+  const pendingMedia = new Map()
   const elementUrl = new WeakMap()
   const originalTitles = new WeakMap()
   const touchedElements = new Set()
+
+  const overlay = globalThis.TsundokuRestyleOverlay ?? null
+  const overlayManager = overlay?.createOverlayManager?.({ doc: document, win: window }) ?? null
 
   let presetSheet = null
   let customSheet = null
@@ -453,11 +461,79 @@
     set.add(element)
   }
 
+  function unwatchPendingMedia(node) {
+    if (!pendingMedia.has(node)) return
+    pendingMedia.delete(node)
+    pendingResizeObserver?.unobserve(node)
+  }
+
+  function unwatchPendingOwner(owner) {
+    for (const [node, entry] of Array.from(pendingMedia.entries())) {
+      if (entry.owner === owner) {
+        unwatchPendingMedia(node)
+      }
+    }
+  }
+
+  function refreshPendingMediaNode(node) {
+    if (!restyleActive) return
+    const pending = pendingMedia.get(node)
+    if (!pending) return
+    if (!node.isConnected || !pending.owner.isConnected) {
+      unwatchPendingMedia(node)
+      return
+    }
+    const url = elementUrl.get(pending.owner)
+    const cached = url ? statusCache.get(url) : null
+    const merged = mergeRestyleStatus(cached, pending.status)
+    if (merged) applyStamp(pending.owner, merged)
+  }
+
+  function onMediaLoadCapture(event) {
+    const target = event.target
+    if (target instanceof Element && pendingMedia.has(target)) {
+      refreshPendingMediaNode(target)
+    }
+  }
+
+  function ensurePendingWatchers() {
+    if (!pendingResizeObserver && typeof ResizeObserver === 'function') {
+      pendingResizeObserver = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          refreshPendingMediaNode(entry.target)
+        }
+      })
+    }
+    if (!loadListenerAttached) {
+      document.addEventListener('load', onMediaLoadCapture, true)
+      loadListenerAttached = true
+    }
+  }
+
+  function stopPendingWatchers() {
+    pendingMedia.clear()
+    if (pendingResizeObserver) {
+      pendingResizeObserver.disconnect()
+      pendingResizeObserver = null
+    }
+    if (loadListenerAttached) {
+      document.removeEventListener('load', onMediaLoadCapture, true)
+      loadListenerAttached = false
+    }
+  }
+
+  function watchPendingMedia(node, owner, status) {
+    ensurePendingWatchers()
+    pendingMedia.set(node, { owner, status })
+    pendingResizeObserver?.observe(node)
+  }
+
   function clearElementStamp(element) {
     element.removeAttribute('data-tsundoku-status')
     element.removeAttribute('data-tsundoku-kind')
     element.removeAttribute('data-tsundoku-pos')
     element.removeAttribute('data-tsundoku-inline-media')
+    element.removeAttribute('data-tsundoku-media')
     const saved = originalTitles.get(element)
     if (saved) {
       if (saved.hasTitle) element.setAttribute('title', saved.value)
@@ -465,6 +541,8 @@
       originalTitles.delete(element)
     }
     touchedElements.delete(element)
+    unwatchPendingOwner(element)
+    overlayManager?.removeOwner(element)
   }
 
   function clearAllStamps() {
@@ -472,6 +550,60 @@
       clearElementStamp(element)
     }
     touchedElements.clear()
+    stopPendingWatchers()
+    overlayManager?.clear()
+  }
+
+  function inspectCandidateMedia(element) {
+    const isAnchor = element.matches('a, area')
+    const mediaNodes = isAnchor ? Array.from(element.querySelectorAll('img, video')) : [element]
+    const eligibleMedia = []
+    const pendingNodes = []
+
+    for (const node of mediaNodes) {
+      const rect = overlay?.measureMediaRect
+        ? overlay.measureMediaRect(node, window)
+        : node.getBoundingClientRect()
+      const minSize = overlay?.MIN_MEDIA_SIZE ?? 48
+      const isEligible = overlay?.isEligibleMediaRect
+        ? overlay.isEligibleMediaRect(rect, minSize)
+        : rect.width >= minSize && rect.height >= minSize
+      if (isEligible) {
+        eligibleMedia.push(node)
+      } else if (rect.width === 0 && rect.height === 0) {
+        const incompleteImg = node.tagName === 'IMG' && (!node.complete || node.naturalWidth === 0)
+        const pendingVideo = node.tagName === 'VIDEO' && node.readyState === 0
+        if (incompleteImg || pendingVideo) pendingNodes.push(node)
+      }
+    }
+
+    const textLength = isAnchor ? (element.textContent || '').trim().length : 0
+    const ownRect = isAnchor ? element.getBoundingClientRect() : null
+    const bg = isAnchor ? window.getComputedStyle(element).backgroundImage : ''
+    const hasBackgroundImage = Boolean(bg && bg !== 'none')
+    const kind = overlay?.classifyCandidateElement
+      ? overlay.classifyCandidateElement({
+          isAnchor,
+          hasMediaNodes: mediaNodes.length > 0,
+          eligibleMediaCount: eligibleMedia.length,
+          hasPendingZeroMedia: pendingNodes.length > 0,
+          textLength,
+          ownRect,
+          hasBackgroundImage,
+        })
+      : eligibleMedia.length > 0
+        ? 'media'
+        : textLength > 0
+          ? 'link'
+          : 'skip'
+
+    return {
+      isAnchor,
+      kind,
+      eligibleMedia,
+      pendingNodes,
+      usesBackgroundMedia: isAnchor && eligibleMedia.length === 0 && kind === 'media',
+    }
   }
 
   function applyStamp(element, status) {
@@ -483,20 +615,45 @@
     const merged = mergeRestyleStatus(current === 'downloaded' || current === 'queued' ? current : null, status)
     if (!merged) return
 
-    const isAnchor = element.matches('a, area')
-    const isMedia = !isAnchor || Boolean(element.querySelector('img, picture, video'))
-    element.setAttribute('data-tsundoku-status', merged)
-    element.setAttribute('data-tsundoku-kind', isMedia ? 'media' : 'link')
-
-    if (isAnchor && isMedia) {
-      const computed = window.getComputedStyle(element)
-      if (computed.position === 'static') element.setAttribute('data-tsundoku-pos', '1')
-      else element.removeAttribute('data-tsundoku-pos')
-      if (computed.display === 'inline') element.setAttribute('data-tsundoku-inline-media', '1')
-      else element.removeAttribute('data-tsundoku-inline-media')
-      for (const nestedImg of element.querySelectorAll('img[data-tsundoku-status]')) {
-        clearElementStamp(nestedImg)
+    const inspection = inspectCandidateMedia(element)
+    if (inspection.kind === 'skip') {
+      clearElementStamp(element)
+      return
+    }
+    if (inspection.kind === 'media-pending') {
+      if (touchedElements.has(element)) clearElementStamp(element)
+      for (const pendingNode of inspection.pendingNodes) {
+        watchPendingMedia(pendingNode, element, merged)
       }
+      return
+    }
+
+    element.removeAttribute('data-tsundoku-pos')
+    element.removeAttribute('data-tsundoku-inline-media')
+    element.setAttribute('data-tsundoku-status', merged)
+    element.setAttribute('data-tsundoku-kind', inspection.kind)
+
+    if (inspection.kind === 'media') {
+      unwatchPendingOwner(element)
+      for (const pendingNode of inspection.pendingNodes) {
+        watchPendingMedia(pendingNode, element, merged)
+      }
+      if (inspection.isAnchor) {
+        for (const nestedImg of element.querySelectorAll('img[data-tsundoku-status]')) {
+          clearElementStamp(nestedImg)
+        }
+      }
+      const targetMedia = inspection.usesBackgroundMedia ? [element] : inspection.eligibleMedia
+      const targetSet = new Set(targetMedia)
+      for (const existingNode of element.querySelectorAll(`[${overlay?.MEDIA_MARKER_ATTR ?? 'data-tsundoku-media'}="1"]`)) {
+        if (!targetSet.has(existingNode)) overlayManager?.removeTarget(existingNode)
+      }
+      for (const mediaNode of targetMedia) {
+        overlayManager?.setTarget(mediaNode, element, merged)
+      }
+    } else {
+      unwatchPendingOwner(element)
+      overlayManager?.removeOwner(element)
     }
 
     if (!originalTitles.has(element)) {
@@ -583,19 +740,47 @@
     }, SCAN_DEBOUNCE_MS)
   }
 
+  function pruneDisconnectedNodes() {
+    for (const element of Array.from(touchedElements)) {
+      if (!element.isConnected) clearElementStamp(element)
+    }
+    for (const [url, set] of Array.from(elementsByUrl.entries())) {
+      for (const el of Array.from(set)) {
+        if (!el.isConnected) set.delete(el)
+      }
+      if (set.size === 0) elementsByUrl.delete(url)
+    }
+    for (const node of Array.from(pendingMedia.keys())) {
+      const entry = pendingMedia.get(node)
+      if (!node.isConnected || !entry?.owner.isConnected) unwatchPendingMedia(node)
+    }
+    overlayManager?.pruneDisconnected()
+  }
+
+  function schedulePrune() {
+    if (!restyleActive || pruneTimer) return
+    pruneTimer = setTimeout(() => {
+      pruneTimer = null
+      pruneDisconnectedNodes()
+    }, 80)
+  }
+
   function startObserver() {
     if (observer || !document.documentElement) return
     observer = new MutationObserver((mutations) => {
       if (!restyleActive) return
+      let sawRemoval = false
       for (const mutation of mutations) {
         if (mutation.type === 'attributes' && mutation.target instanceof Element) {
           scheduleScan(mutation.target)
         } else if (mutation.type === 'childList') {
+          if (mutation.removedNodes.length > 0) sawRemoval = true
           for (const node of mutation.addedNodes) {
             if (node instanceof Element) scheduleScan(node)
           }
         }
       }
+      if (sawRemoval) schedulePrune()
     })
     observer.observe(document.documentElement, {
       childList: true,
@@ -610,7 +795,12 @@
       clearTimeout(scanTimer)
       scanTimer = null
     }
+    if (pruneTimer) {
+      clearTimeout(pruneTimer)
+      pruneTimer = null
+    }
     pendingRoots.clear()
+    stopPendingWatchers()
     if (observer) {
       observer.disconnect()
       observer = null
@@ -630,6 +820,7 @@
     }
     const wasActive = restyleActive
     restyleActive = true
+    overlayManager?.setPreset(config.preset)
     applyStylesheets(config)
     startObserver()
     if (!wasActive && document.documentElement) {
@@ -638,6 +829,8 @@
       } else {
         scheduleScan(document.documentElement)
       }
+    } else {
+      overlayManager?.scheduleSync()
     }
   }
 

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.197 · 2026-12-18
+
+### Improved
+
+- **Non-Invasive Overlay Page Restyling (`browser-extension` 0.5.7, TSUN-089)**: replaced host-DOM layout overrides (`data-tsundoku-pos`, `data-tsundoku-inline-media`, and card `::after` pseudo-elements) with a `pointer-events: none` floating Shadow DOM overlay (`restyleOverlay.js`) positioned against each visible media element's rendered bounding box (`getBoundingClientRect()`), tight wrapper `border-radius` / overflow crop, and scroll container `clip-path` via `IntersectionObserver`, `ResizeObserver`, and rAF-throttled scroll/resize tracking—fixing collapsing Instagram Saved/Bookmark cards, hugging rounded thumbnail corners cleanly on YouTube, X, and Pixiv, restricting **Dimmed + Badge** dimming strictly to `opacity` (with hover restore and `prefers-reduced-motion`), skipping `< 48px` icons/avatars, keeping inline text-link badges non-layout-breaking, updating `options.html`'s live preview, and tearing down overlays immediately off-screen, under modals, on DOM removal, or when paused.
+
 ## 0.2.196 · 2026-12-18
 
 ### Added

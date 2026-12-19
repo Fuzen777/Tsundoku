@@ -11,7 +11,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 /// The extension's files, as the browser reads them.
-const FILES: [(&str, &str); 13] = [
+const FILES: [(&str, &str); 14] = [
     (
         "manifest.json",
         include_str!("../../../browser-extension/manifest.json"),
@@ -51,6 +51,10 @@ const FILES: [(&str, &str); 13] = [
     (
         "restyle.js",
         include_str!("../../../browser-extension/restyle.js"),
+    ),
+    (
+        "restyleOverlay.js",
+        include_str!("../../../browser-extension/restyleOverlay.js"),
     ),
     (
         "streams.js",
@@ -156,7 +160,7 @@ mod tests {
             .map(|name| name.unwrap().into_owned())
             .collect();
         names.sort_unstable();
-        assert_eq!(version(), "0.5.6");
+        assert_eq!(version(), "0.5.7");
         assert_eq!(
             names,
             [
@@ -171,6 +175,7 @@ mod tests {
                 "popup.html",
                 "popup.js",
                 "restyle.js",
+                "restyleOverlay.js",
                 "streams.js",
                 "twoPhase.js"
             ]
@@ -181,6 +186,7 @@ mod tests {
             "popup.js",
             "options.js",
             "restyle.js",
+            "restyleOverlay.js",
             "streams.js",
             "twoPhase.js",
         ] {

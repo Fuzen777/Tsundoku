@@ -229,20 +229,18 @@
               href="#preview-downloaded"
               data-tsundoku-status="downloaded"
               data-tsundoku-kind="media"
-              data-tsundoku-pos="1"
               title="Downloaded in Tsundoku"
             >
-              <img id="preview-downloaded-img" alt="Downloaded sample thumbnail" />
+              <img id="preview-downloaded-img" data-tsundoku-media="1" alt="Downloaded sample thumbnail" />
             </a>
             <a
               class="preview-thumb"
               href="#preview-queued"
               data-tsundoku-status="queued"
               data-tsundoku-kind="media"
-              data-tsundoku-pos="1"
               title="In Tsundoku"
             >
-              <img id="preview-queued-img" alt="Queued sample thumbnail" />
+              <img id="preview-queued-img" data-tsundoku-media="1" alt="Queued sample thumbnail" />
             </a>
           </div>
           <div class="preview-links-row">
@@ -293,6 +291,7 @@
         <ul id="paused-sites-list"></ul>
       </section>
     </main>
+    <script src="restyleOverlay.js"></script>
     <script type="module" src="options.js"></script>
   </body>
 </html>
