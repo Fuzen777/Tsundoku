@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.207 · 2026-12-19
+
+### Fixed
+
+- **Cookie Source Dropdown Closing on Internal Scroll (TSUN-124)**: ignored capture-phase scroll events originating inside the open `CookieSourceSwitcher` listbox popover (matching `ContextMenu`), while keeping outside page scrolls and window resizes closing the popover cleanly.
+
 ## 0.2.206 · 2026-12-19
 
 ### Added

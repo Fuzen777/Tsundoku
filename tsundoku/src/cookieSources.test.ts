@@ -15,6 +15,7 @@ import {
   normalizeSiteCookieKey,
   parseCookieSourceKey,
   sameCookieSource,
+  shouldCloseOnScroll,
 } from "./cookieSources"
 
 const DISCOVERED: DiscoveredCookieSource[] = [
@@ -142,5 +143,18 @@ describe("cookieSources", () => {
       ["Zen", 2],
       ["Chrome", 1],
     ])
+  })
+
+  it("ignores scroll events originating inside the open cookie source listbox", () => {
+    const insideNode = {} as Node
+    const outsideNode = {} as Node
+    const panel: Pick<Node, "contains"> = {
+      contains: (node) => node === panel || node === insideNode,
+    }
+    expect(shouldCloseOnScroll(panel, panel as unknown as EventTarget)).toBe(false)
+    expect(shouldCloseOnScroll(panel, insideNode as unknown as EventTarget)).toBe(false)
+    expect(shouldCloseOnScroll(panel, outsideNode as unknown as EventTarget)).toBe(true)
+    expect(shouldCloseOnScroll(null, insideNode as unknown as EventTarget)).toBe(true)
+    expect(shouldCloseOnScroll(panel, null)).toBe(true)
   })
 })

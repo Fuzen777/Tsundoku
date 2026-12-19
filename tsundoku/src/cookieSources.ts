@@ -230,3 +230,12 @@ export function normalizeSiteCookieKey(raw: string): string {
   const host = (at >= 0 ? authority.slice(at + 1) : authority).split(":", 1)[0] ?? ""
   return host.replace(/^www\./, "").replace(/^\.+|\.+$/g, "")
 }
+
+/** Whether a capture-phase scroll event came from outside an open popover panel. */
+export function shouldCloseOnScroll(
+  panel: Pick<Node, "contains"> | null,
+  target: EventTarget | null,
+): boolean {
+  if (!panel || !target) return true
+  return !panel.contains(target as Node)
+}

@@ -15,6 +15,7 @@ import {
   normalizeCookieSource,
   parseCookieSourceKey,
   sameCookieSource,
+  shouldCloseOnScroll,
 } from "../cookieSources"
 import { useBrowserCookieSources } from "../queries"
 import { strings } from "../strings"
@@ -163,16 +164,19 @@ export function CookieSourceSwitcher({
       setOpen(false)
       buttonRef.current?.focus()
     }
-    const handleScrollOrResize = () => setOpen(false)
+    const handleResize = () => setOpen(false)
+    const handleScroll = (event: Event) => {
+      if (shouldCloseOnScroll(panelRef.current, event.target)) setOpen(false)
+    }
     window.addEventListener("pointerdown", handlePointerDown, true)
     window.addEventListener("keydown", handleKeyDown, true)
-    window.addEventListener("resize", handleScrollOrResize)
-    window.addEventListener("scroll", handleScrollOrResize, true)
+    window.addEventListener("resize", handleResize)
+    window.addEventListener("scroll", handleScroll, true)
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown, true)
       window.removeEventListener("keydown", handleKeyDown, true)
-      window.removeEventListener("resize", handleScrollOrResize)
-      window.removeEventListener("scroll", handleScrollOrResize, true)
+      window.removeEventListener("resize", handleResize)
+      window.removeEventListener("scroll", handleScroll, true)
     }
   }, [open])
 
