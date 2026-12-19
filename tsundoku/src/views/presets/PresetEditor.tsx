@@ -22,6 +22,7 @@ import { SegmentedControl } from "../../components/SegmentedControl"
 import { StatusMessage } from "../../components/StatusMessage"
 import { describePresetError, type ErrorDescription } from "../../errors"
 import { usePresetArguments, useStorePresets } from "../../queries"
+import { canDeletePreset } from "../../qualityPicker"
 import { strings } from "../../strings"
 import type { PresetSaveState } from "./usePresetDraft"
 import { argumentsLine, AUDIO_FORMATS, heightLabel, VIDEO_CONTAINERS, VIDEO_HEIGHTS } from "./presetLabels"
@@ -163,7 +164,7 @@ export function PresetEditor({
         {isBuiltIn && (
           <IconButton label={strings.presets.reset} icon={RotateCcw} onClick={() => void reset()} />
         )}
-        {!isDefault && (
+        {canDeletePreset(saved, overview.defaultId) && (
           <IconButton label={strings.presets.delete} icon={Trash2} onClick={() => void remove()} />
         )}
       </div>

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.209 · 2026-12-19
+
+### Improved
+
+- **Protect Built-In 'Ask Every Time' Preset From Deletion (TSUN-123)**: refused deleting `ask-every-time` (or any `PresetOutput::Ask` preset) in `PresetManager::delete` with `PresetError::AskCannotBeDeleted`, self-healed `ask-every-time` unconditionally on settings load if an older build had removed it, and hid the **Delete** button for **Ask Every Time** in `PresetEditor` while keeping **Reset**, **Set as Default**, and name/folder editing intact.
+
 ## 0.2.208 · 2026-12-19
 
 ### Improved

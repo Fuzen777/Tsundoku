@@ -2152,6 +2152,7 @@ export const strings = {
       unclosedQuote: "A quote in the extra arguments isn't closed.",
       notFound: "This preset doesn't exist anymore.",
       isDefault: "The default preset can't be deleted. Make another one the default first.",
+      askCannotBeDeleted: "Ask Every Time is built in and can't be deleted.",
       needsQualityChoice: "Choose a quality before starting this download.",
       storage: "Couldn't save the presets.",
     },

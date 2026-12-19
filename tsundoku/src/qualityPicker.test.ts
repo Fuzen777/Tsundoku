@@ -3,12 +3,14 @@ import type { PendingLink } from "./bindings/PendingLink"
 import type { Preset } from "./bindings/Preset"
 import type { VideoFormats } from "./bindings/VideoFormats"
 import type { VideoInfo } from "./bindings/VideoInfo"
+import { describePresetError } from "./errors"
 import {
   ASK_PRESET_ID,
   buildPresetFromQuality,
   buildQualitySelection,
   buildRuleDraftFromQuality,
   canChoosePendingQuality,
+  canDeletePreset,
   defaultModalState,
   findMatchingPreset,
   isAskPreset,
@@ -17,6 +19,7 @@ import {
   suggestedPresetName,
   toggleSubtitleLanguage,
 } from "./qualityPicker"
+import { strings } from "./strings"
 
 function makePreset(id: string, name: string, output: Preset["output"]): Preset {
   return {
@@ -179,6 +182,13 @@ describe("qualityPicker helpers", () => {
     const best = makePreset("best-video", "Best Video", { kind: "video", maxHeight: null, container: "mkv" })
     expect(isAskPreset(ask)).toBe(true)
     expect(isAskPreset(best)).toBe(false)
+    expect(canDeletePreset(ask, "best-video")).toBe(false)
+    expect(canDeletePreset(ask, ASK_PRESET_ID)).toBe(false)
+    expect(canDeletePreset(best, "best-video")).toBe(false)
+    expect(canDeletePreset(best, ASK_PRESET_ID)).toBe(true)
+    expect(describePresetError({ kind: "askCannotBeDeleted" })).toEqual({
+      message: strings.presets.errors.askCannotBeDeleted,
+    })
     expect(isVideoEligibleForQuality(sampleVideo)).toBe(true)
     expect(isVideoEligibleForQuality({ ...sampleVideo, post: { images: 2, videos: 0, others: 0 } })).toBe(false)
     expect(isVideoEligibleForQuality({ ...sampleVideo, files: { count: 1, bytes: 100 } })).toBe(false)

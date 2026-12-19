@@ -648,13 +648,11 @@ impl Settings {
         settings.downloads.site_cookie_sources = browsers::normalize_site_cookie_sources(
             std::mem::take(&mut settings.downloads.site_cookie_sources),
         );
-        if !ran_since(settings.last_run_version.as_deref(), ASK_PRESET_SINCE)
-            && settings.last_run_version.is_some()
-            && !settings
-                .presets
-                .list
-                .iter()
-                .any(|preset| preset.id == crate::presets::ASK_PRESET_ID)
+        if !settings
+            .presets
+            .list
+            .iter()
+            .any(|preset| preset.id == crate::presets::ASK_PRESET_ID)
         {
             settings
                 .presets
@@ -683,8 +681,6 @@ const PIXIV_PACE_SINCE: (u32, u32, u32) = (0, 2, 18);
 const BROWSER_STARTER_RULE_SINCE: (u32, u32, u32) = (0, 2, 112);
 /// The version that introduced the `Removed Before` status group collapsed by default in Pending (`TSUN-114`).
 const REMOVED_BEFORE_FOLDED_SINCE: (u32, u32, u32) = (0, 2, 196);
-/// The version that introduced the built-in `Ask Every Time` preset (`TSUN-113`).
-const ASK_PRESET_SINCE: (u32, u32, u32) = (0, 2, 202);
 
 /// Whether the version that ran last (`Settings::last_run_version`) is `version` or a later one.
 fn ran_since(last_run: Option<&str>, version: (u32, u32, u32)) -> bool {
@@ -3282,7 +3278,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            !after_removal
+            after_removal
                 .presets
                 .list
                 .iter()

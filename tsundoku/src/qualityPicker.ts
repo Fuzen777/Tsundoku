@@ -32,6 +32,10 @@ export function isAskPreset(preset: Pick<Preset, "output"> | null | undefined): 
   return preset?.output.kind === "ask"
 }
 
+export function canDeletePreset(preset: Pick<Preset, "id" | "output">, defaultId: string): boolean {
+  return preset.id !== defaultId && preset.id !== ASK_PRESET_ID && !isAskPreset(preset)
+}
+
 export function isVideoEligibleForQuality(video: VideoInfo | null | undefined): boolean {
   return Boolean(video && video.post === null && video.files === null && video.direct == null)
 }

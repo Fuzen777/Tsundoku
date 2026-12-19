@@ -114,6 +114,9 @@ pub enum PresetError {
     /// before it goes.
     #[error("the default preset can't be deleted")]
     IsDefault,
+    /// `Ask Every Time` is a permanent built-in preset and cannot be deleted.
+    #[error("Ask Every Time can't be deleted")]
+    AskCannotBeDeleted,
     /// Downloading directly with the `Ask Every Time` preset requires choosing streams in the quality modal first.
     #[error("choose a quality before starting this download")]
     NeedsQualityChoice,
@@ -548,10 +551,19 @@ impl PresetManager {
         copy.ok_or(PresetError::NotFound)
     }
 
-    /// Deletes any preset but the default. A built-in deleted can be put back with `reset`.
+    /// Deletes any preset except the default and the built-in `Ask Every Time` preset. Other built-ins deleted can be
+    /// put back with `reset`.
     pub fn delete(&self, id: &str) -> Result<PresetsOverview, PresetError> {
         let found = self.settings.update(|settings| {
             let presets = &mut settings.presets;
+            if id == ASK_PRESET_ID
+                || presets
+                    .list
+                    .iter()
+                    .any(|preset| preset.id == id && preset.is_ask())
+            {
+                return Err(PresetError::AskCannotBeDeleted);
+            }
             if presets.default_id == id {
                 return Err(PresetError::IsDefault);
             }
@@ -953,16 +965,30 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let manager = manager_in(&folder);
         assert!(manager.get(ASK_PRESET_ID).is_some_and(|p| p.is_ask()));
-        manager.delete(ASK_PRESET_ID).unwrap();
-        assert!(
-            manager
-                .overview()
-                .removed_built_ins
-                .iter()
-                .any(|p| p.id == ASK_PRESET_ID)
+        assert_eq!(
+            manager.delete(ASK_PRESET_ID),
+            Err(PresetError::AskCannotBeDeleted)
         );
+        assert!(manager.get(ASK_PRESET_ID).is_some_and(|p| p.is_ask()));
+
+        let mut renamed = manager.get(ASK_PRESET_ID).unwrap();
+        renamed.name = "Pick Format".to_owned();
+        manager.save(renamed).unwrap();
+        assert_eq!(manager.get(ASK_PRESET_ID).unwrap().name, "Pick Format");
+
         manager.reset(ASK_PRESET_ID).unwrap();
+        assert_eq!(manager.get(ASK_PRESET_ID).unwrap().name, "Ask Every Time");
         assert!(manager.overview().removed_built_ins.is_empty());
+
+        // Switching default to Ask Every Time still refuses deletion with AskCannotBeDeleted.
+        manager.set_default(ASK_PRESET_ID).unwrap();
+        assert_eq!(
+            manager.delete(ASK_PRESET_ID),
+            Err(PresetError::AskCannotBeDeleted)
+        );
+        // Other non-default presets remain deletable.
+        manager.delete("1080p-mp4").unwrap();
+        assert!(manager.get("1080p-mp4").is_none());
     }
 
     #[test]
