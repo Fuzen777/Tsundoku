@@ -9,6 +9,7 @@ mod holds;
 mod novel_runner;
 mod post_runner;
 mod progress;
+mod relink;
 mod room_check;
 mod run;
 mod runner;
@@ -33,6 +34,7 @@ pub use self::direct_runner::{BrowserCookies, DirectFile, DirectJob, OpenedStrea
 pub(crate) use self::file_runner::free_name;
 pub use self::holds::{Hold, Recovery};
 use self::holds::{PasswordTries, asked_to_slow_down, watch_holds};
+pub use self::relink::RelinkOptions;
 use self::room_check::Reserved;
 pub use self::run::{Notice, NoticeKind, QueueRun, RunEvent, RunSummary, TaskbarProgress, notices};
 pub use self::runner::{JobOutcome, JobRunner, JobSpec, PostJob, ToolRunner};
@@ -436,6 +438,38 @@ pub enum DownloadError {
     /// A direct HTTP download link from the browser expired or refused resume (`direct_runner`).
     #[error("the download link from {site} expired")]
     DirectLinkExpired { site: String, page: String },
+    /// Replacement link supplied to Relink is not an http or https address.
+    #[error("replacement link must be an http or https address")]
+    RelinkInvalidUrl,
+    /// Optional header entered in Relink failed validation (detail never contains header values).
+    #[error("invalid request header: {detail}")]
+    RelinkInvalidHeader { detail: String },
+    /// Item cannot be relinked (wrong download kind, multi-file, or post/video/torrent).
+    #[error("this download can't be relinked")]
+    RelinkUnsupported,
+    /// Expected or reported byte size could not be determined for a safe relink.
+    #[error("couldn't verify file size for relink")]
+    RelinkSizeUnknown,
+    /// Replacement link reported a different total byte size than the existing download.
+    #[error("file size doesn't match (expected {expected} bytes, got {actual} bytes)")]
+    RelinkSizeMismatch {
+        #[ts(type = "number")]
+        expected: u64,
+        #[ts(type = "number")]
+        actual: u64,
+    },
+    /// Replacement server does not support HTTP Range requests needed to resume partial files.
+    #[error("server doesn't support resuming from partial files")]
+    RelinkRangeUnsupported,
+    /// Replacement file host link does not resolve to exactly one file.
+    #[error("replacement link doesn't point to a single file")]
+    RelinkNotSingleFile,
+    /// Replacement link answered with an HTML page instead of the file.
+    #[error("replacement link returned a web page instead of the file")]
+    RelinkNotAFile,
+    /// Replacement link refused the probe request with an HTTP error status.
+    #[error("replacement link refused the request (HTTP {status})")]
+    RelinkHttpStatus { status: u16 },
     /// A file or folder name is invalid on Windows.
     #[error("{detail}")]
     InvalidName { detail: String },
@@ -917,6 +951,252 @@ impl DownloadQueue {
         self.switch_mirror(id, &next_url)
     }
 
+    /// Refreshes the download URL (and optional in-memory headers) of a paused or failed direct HTTP or single-file
+    /// host download after verifying HTTP Range support and an exact byte-size match. Preserves partial bytes on disk
+    /// and records the previous URL as a history alias upon completion.
+    pub fn relink(&self, id: i64, options: RelinkOptions) -> Result<QueueItem, DownloadError> {
+        let context = {
+            let state = lock(&self.state);
+            let item = state
+                .items
+                .iter()
+                .find(|item| item.id == id)
+                .ok_or(DownloadError::NotFound)?;
+            if !matches!(item.state, QueueState::Stopped | QueueState::Failed) {
+                return Err(DownloadError::WrongState);
+            }
+            if !relink::is_eligible(item) {
+                return Err(DownloadError::RelinkUnsupported);
+            }
+            let expected_size =
+                relink::expected_size(item).ok_or(DownloadError::RelinkSizeUnknown)?;
+            let old_url = item
+                .direct
+                .as_ref()
+                .map(|direct| direct.download_url.clone())
+                .unwrap_or_else(|| item.video.url.clone());
+            let old_browser = item
+                .direct
+                .as_ref()
+                .and_then(|direct| direct.browser.clone());
+            let old_store_id = item
+                .direct
+                .as_ref()
+                .and_then(|direct| direct.store_id.clone())
+                .or_else(|| {
+                    item.cookie_source
+                        .as_ref()
+                        .and_then(|source| source.container.clone())
+                });
+            let settings = self.settings.get();
+            let subject = RuleSubject {
+                video: &item.video,
+                preset: item.preset.as_ref(),
+                file_types: &settings.file_types.0,
+                known_size: Some(Some(expected_size)),
+            };
+            let rule_cookies =
+                rules::cookies_from_rule(&settings.rules.list, &subject, item.rule_id.as_deref())
+                    .map(|decided| decided.cookies_from);
+            let (existing_headers, existing_preserve_headers) = lock(&self.direct_runtime)
+                .get(&id)
+                .map(|entry| (entry.headers.clone(), entry.preserve_headers))
+                .unwrap_or_default();
+            relink::ProbeContext {
+                old_url,
+                old_browser,
+                old_store_id,
+                expected_size,
+                password: item.password.clone(),
+                effective_cookie_source: item.cookie_source.clone().or(rule_cookies),
+                existing_headers,
+                existing_preserve_headers,
+                browser_cookies: lock(&self.browser_cookies).as_ref().and_then(Weak::upgrade),
+            }
+        };
+
+        let verified = relink::probe(&options, &context, &CancelToken::new())?;
+
+        let updated = {
+            let mut state = lock(&self.state);
+            let item = find(&mut state.items, id)?;
+            if !matches!(item.state, QueueState::Stopped | QueueState::Failed) {
+                return Err(DownloadError::WrongState);
+            }
+            if !relink::is_eligible(item) {
+                return Err(DownloadError::RelinkUnsupported);
+            }
+
+            let previous_failed_status = item
+                .error
+                .as_ref()
+                .map(crate::mirrors::status_from_download_error);
+            let previous_video_url = item.video.url.clone();
+            let previous_direct_url = item
+                .direct
+                .as_ref()
+                .map(|direct| direct.download_url.clone());
+
+            if let Some((status, error_kind)) = previous_failed_status {
+                crate::mirrors::set_mirror_status(
+                    &mut item.mirrors,
+                    &previous_video_url,
+                    status,
+                    Some(error_kind),
+                );
+            } else {
+                crate::mirrors::ensure_mirror(
+                    &mut item.mirrors,
+                    crate::mirrors::mirror_from_video(
+                        &item.video,
+                        crate::mirrors::MirrorStatus::Untried,
+                    ),
+                );
+            }
+
+            let target_canon = match &verified {
+                relink::VerifiedRelink::Direct { url, .. }
+                | relink::VerifiedRelink::FileHost { url, .. } => {
+                    crate::mirrors::canonical_mirror_url(url)
+                }
+            };
+            if let Some(old_direct_url) = previous_direct_url {
+                let sanitized_old = crate::mirrors::sanitize_url_for_storage(&old_direct_url);
+                let old_canon = crate::mirrors::canonical_mirror_url(&sanitized_old);
+                if !old_canon.is_empty()
+                    && old_canon != crate::mirrors::canonical_mirror_url(&previous_video_url)
+                    && old_canon != target_canon
+                {
+                    let (status, error_kind) = previous_failed_status
+                        .unwrap_or((crate::mirrors::MirrorStatus::Untried, "expired"));
+                    crate::mirrors::ensure_mirror(
+                        &mut item.mirrors,
+                        crate::mirrors::MirrorEntry {
+                            host_name: crate::mirrors::display_host_name(&sanitized_old, None),
+                            url: sanitized_old,
+                            status,
+                            kind: crate::mirrors::MirrorKind::Mirror,
+                            error_kind: Some(error_kind.to_owned()),
+                            site: None,
+                            video_id: None,
+                            checksum: None,
+                        },
+                    );
+                }
+            }
+
+            match verified {
+                relink::VerifiedRelink::Direct {
+                    url,
+                    size,
+                    headers,
+                    preserve_headers,
+                    same_origin,
+                } => {
+                    let file_name = item
+                        .direct
+                        .as_ref()
+                        .map(|direct| direct.file_name.clone())
+                        .unwrap_or_else(|| item.video.title.clone());
+                    let prev_from_browser = item
+                        .video
+                        .direct
+                        .as_ref()
+                        .is_some_and(|direct| direct.from_browser);
+                    let prev_page = item
+                        .video
+                        .direct
+                        .as_ref()
+                        .and_then(|direct| direct.page.clone());
+                    let browser = same_origin
+                        .then(|| {
+                            item.direct
+                                .as_ref()
+                                .and_then(|direct| direct.browser.clone())
+                        })
+                        .flatten();
+                    let store_id = same_origin
+                        .then(|| {
+                            item.direct
+                                .as_ref()
+                                .and_then(|direct| direct.store_id.clone())
+                        })
+                        .flatten();
+
+                    let sanitized_url = crate::mirrors::sanitize_url_for_storage(&url);
+                    let host_name = crate::mirrors::normalized_host(&sanitized_url)
+                        .unwrap_or_else(|| item.video.site_name.clone());
+                    item.video.url = sanitized_url.clone();
+                    item.video.site_name = host_name.clone();
+                    item.video.site = host_name;
+                    item.video.video_id = direct_video_id(&sanitized_url, &file_name);
+                    item.video.files = Some(crate::metadata::FileContents {
+                        count: 1,
+                        bytes: size,
+                    });
+                    item.video.shared_files.clear();
+                    item.video.direct = Some(DirectDetails {
+                        from_browser: prev_from_browser,
+                        page: prev_page,
+                        size_unknown: false,
+                        store_id: store_id.clone(),
+                    });
+                    item.direct = Some(DirectFile {
+                        download_url: url,
+                        file_name,
+                        expected_size: Some(size),
+                        browser,
+                        store_id,
+                    });
+                    let mut runtime = lock(&self.direct_runtime);
+                    if headers.is_empty() {
+                        runtime.remove(&id);
+                    } else {
+                        runtime.insert(
+                            id,
+                            DirectRuntime {
+                                headers,
+                                opened: None,
+                                opened_total: Some(size),
+                                preserve_headers,
+                            },
+                        );
+                    }
+                }
+                relink::VerifiedRelink::FileHost {
+                    url,
+                    site,
+                    site_name,
+                    video_id,
+                    size,
+                } => {
+                    item.video.url = crate::mirrors::sanitize_url_for_storage(&url);
+                    item.video.site = site;
+                    item.video.site_name = site_name;
+                    item.video.video_id = video_id;
+                    item.video.files = Some(crate::metadata::FileContents {
+                        count: 1,
+                        bytes: size,
+                    });
+                    item.video.shared_files.clear();
+                    item.video.direct = None;
+                    item.direct = None;
+                    lock(&self.direct_runtime).remove(&id);
+                }
+            }
+
+            item.state = QueueState::Waiting;
+            item.error = None;
+            item.recovery = Recovery::default();
+            item.caught_links.clear();
+            item.previous_download = None;
+            self.store.update(item)?;
+            item.clone()
+        };
+        self.schedule();
+        Ok(updated)
+    }
+
     pub fn running_count(&self) -> usize {
         lock(&self.state).running.len()
     }
@@ -1042,6 +1322,7 @@ impl DownloadQueue {
                     headers,
                     opened: None,
                     opened_total: None,
+                    preserve_headers: false,
                 },
             );
         }
@@ -1331,6 +1612,7 @@ impl DownloadQueue {
                     headers,
                     opened: None,
                     opened_total: expected_size,
+                    preserve_headers: false,
                 },
             );
         }
@@ -1647,6 +1929,7 @@ impl DownloadQueue {
             headers: offer.headers,
             opened: response.map(|resp| Arc::new(OpenedStream::new(resp))),
             opened_total: Some(size),
+            preserve_headers: false,
         };
         lock(&self.direct_runtime).insert(item.id, runtime);
         lock(&self.state).items.push(item.clone());
@@ -1725,6 +2008,7 @@ impl DownloadQueue {
                 headers: offer.headers,
                 opened: None,
                 opened_total: expected_size,
+                preserve_headers: false,
             },
         );
         lock(&self.state).items.push(item.clone());
@@ -3119,14 +3403,16 @@ impl DownloadQueue {
             window_offer: None,
             direct: item.direct.as_ref().map(|file| {
                 let mut runtime = lock(&self.direct_runtime);
-                let (headers, opened, opened_total) = match runtime.get_mut(&item.id) {
-                    Some(entry) => (
-                        entry.headers.clone(),
-                        entry.opened.take(),
-                        entry.opened_total,
-                    ),
-                    None => (Vec::new(), None, None),
-                };
+                let (headers, opened, opened_total, preserve_headers) =
+                    match runtime.get_mut(&item.id) {
+                        Some(entry) => (
+                            entry.headers.clone(),
+                            entry.opened.take(),
+                            entry.opened_total,
+                            entry.preserve_headers,
+                        ),
+                        None => (Vec::new(), None, None, false),
+                    };
                 let mut file = file.clone();
                 if file.store_id.is_none() {
                     file.store_id = item
@@ -3137,6 +3423,7 @@ impl DownloadQueue {
                 DirectJob {
                     file,
                     headers,
+                    preserve_headers,
                     opened,
                     opened_total,
                     browser_cookies: lock(&self.browser_cookies).as_ref().and_then(Weak::upgrade),
@@ -3351,6 +3638,22 @@ impl DownloadQueue {
                         eta: None,
                         ..prev.clone()
                     };
+                }
+                if let Some(total) = emitted.total_bytes.filter(|&bytes| bytes > 0) {
+                    if let Some(direct) = &mut item.direct
+                        && direct.expected_size.is_none()
+                    {
+                        direct.expected_size = Some(total);
+                    }
+                    if let Some(files) = &mut item.video.files
+                        && files.count == 1
+                        && files.bytes == 0
+                    {
+                        files.bytes = total;
+                        if let Some(direct_details) = &mut item.video.direct {
+                            direct_details.size_unknown = false;
+                        }
+                    }
                 }
                 item.progress = Some(emitted.clone());
             }

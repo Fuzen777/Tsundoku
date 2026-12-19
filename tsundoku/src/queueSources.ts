@@ -5,6 +5,7 @@ import type { QueueState } from "./bindings/QueueState"
 import { joinDetails } from "./format"
 import { canTryNow } from "./holds"
 import { videoGalleryInfo } from "./multiImagePreview"
+import { canRelinkQueueItem } from "./relink"
 import { strings } from "./strings"
 
 /*
@@ -83,6 +84,7 @@ export type TileAction =
   | "enterPassword"
   | "resume"
   | "retry"
+  | "relink"
   | "previewImages"
   | "preview"
   | "openFile"
@@ -113,6 +115,7 @@ export function tileActions(item: QueueItem): TileAction[] {
     hold?.kind === "needsPassword" && "enterPassword",
     state === "stopped" && "resume",
     state === "failed" && "retry",
+    canRelinkQueueItem(item) && "relink",
     state === "done" && "preview",
     state === "done" && "openFile",
     state === "done" && "showInFolder",

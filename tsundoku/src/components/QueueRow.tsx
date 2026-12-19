@@ -9,6 +9,7 @@ import {
   Images,
   KeyRound,
   Link,
+  Link2,
   ListStart,
   PanelBottomClose,
   Pause,
@@ -63,6 +64,7 @@ import {
   useQueueLook,
 } from "../queueItems"
 import { queueRenameTarget } from "../rename"
+import { canRelinkQueueItem, shouldSuggestRelink } from "../relink"
 import { strings } from "../strings"
 import { tileActions, type TileAction } from "../queueSources"
 import { useContextMenu } from "../useContextMenu"
@@ -182,6 +184,8 @@ export function QueueRow({
         }
       case "retry":
         return { label: queue.retry, icon: RefreshCw, onSelect: () => act(retryDownload) }
+      case "relink":
+        return { label: queue.relink.menuLabel, icon: Link2, onSelect: () => look.onRelink?.(item) }
       case "previewImages":
         return { label: strings.imageGallery.previewImages, icon: Images, onSelect: () => openGallery?.() }
       case "preview":
@@ -350,13 +354,16 @@ export function QueueRow({
         )}
         {item.state === "failed" && item.error && (
           <StatusMessage tone="danger" {...describeDownloadError(item.error)}>
-            {(fixFor(item.error) || alternateMirrors(item.mirrors, item.video.url).length > 0) && (
+            {(fixFor(item.error) ||
+              alternateMirrors(item.mirrors, item.video.url).length > 0 ||
+              shouldSuggestRelink(item)) && (
               <FailureFixes
                 error={item.error}
                 link={item.video.url}
                 mirrors={item.mirrors}
                 activeUrl={item.video.url}
                 activeHostName={item.video.siteName}
+                onRelink={shouldSuggestRelink(item) ? () => look.onRelink?.(item) : undefined}
                 onTryAnotherMirror={() => act((id) => tryNextQueueMirror(id).then(() => undefined))}
                 onSwitchMirror={(url) => act((id) => switchQueueMirror(id, url).then(() => undefined))}
                 // Unpacking again, or downloading once Pixiv's or Fanbox's sign-in window is done.
@@ -451,6 +458,9 @@ export function QueueRow({
             label={strings.queue.moreActions}
             items={[
               ...(item.state === "waiting" ? [{ label: strings.queue.downloadNext, onSelect: () => act(downloadNext) }] : []),
+              ...(canRelinkQueueItem(item)
+                ? [{ label: strings.queue.relink.menuLabel, onSelect: () => look.onRelink?.(item) }]
+                : []),
               { label: strings.queue.changeFolder, onSelect: () => act((id) => changeFolder(id, item)) },
               ...(item.folderChosen
                 ? [{ label: strings.queue.usualFolder, onSelect: () => act((id) => moveToFolder(id, item, null)) }]

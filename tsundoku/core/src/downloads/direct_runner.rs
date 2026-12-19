@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex};
 
 use reqwest::StatusCode;
 use reqwest::blocking::{Client, Response};
-use reqwest::header::{ACCEPT_ENCODING, COOKIE, HeaderMap, HeaderValue, LOCATION, RANGE};
+use reqwest::header::{
+    ACCEPT_ENCODING, AUTHORIZATION, COOKIE, HeaderMap, HeaderName, HeaderValue, LOCATION, RANGE,
+};
 use serde::{Deserialize, Serialize};
 
 use super::file_answer::{self, NotTheFile};
@@ -70,14 +72,18 @@ pub(super) struct DirectRuntime {
     pub headers: Vec<SentHeader>,
     pub opened: Option<Arc<OpenedStream>>,
     pub opened_total: Option<u64>,
+    /// When `true`, `headers` includes user-supplied headers from Relink and keeps all non-hop-by-hop headers.
+    pub preserve_headers: bool,
 }
 
 /// What a direct HTTP run needs beyond `JobSpec`'s own fields.
 #[derive(Clone)]
 pub struct DirectJob {
     pub file: DirectFile,
-    /// In-memory request headers handed over by the browser (never persisted).
+    /// In-memory request headers handed over by the browser or supplied by Relink (never persisted).
     pub headers: Vec<SentHeader>,
+    /// When `true`, keep custom non-hop-by-hop headers from `headers` instead of limiting to `look::replayed`.
+    pub preserve_headers: bool,
     /// Live response opened during the browser probe, when the download started right away from byte 0.
     pub opened: Option<Arc<OpenedStream>>,
     pub opened_total: Option<u64>,
@@ -266,11 +272,17 @@ fn open_response(
         detail: error.to_string(),
     })?;
 
-    // Tier 1: ask the connected extension for fresh cookies.
-    if let Some(cookie_header) = direct.browser_cookies.as_ref().and_then(|source| {
-        source.cookies_for(&direct.file.download_url, direct.file.store_id.as_deref())
-    }) {
-        let mut headers = look::replayed(&direct.headers);
+    // Tier 1: ask the connected extension for fresh cookies unless Relink supplied an explicit Cookie header.
+    let has_explicit_cookie = direct.preserve_headers
+        && direct.headers.iter().any(|header| {
+            header.name.eq_ignore_ascii_case("cookie") && !header.value.trim().is_empty()
+        });
+    if !has_explicit_cookie
+        && let Some(cookie_header) = direct.browser_cookies.as_ref().and_then(|source| {
+            source.cookies_for(&direct.file.download_url, direct.file.store_id.as_deref())
+        })
+    {
+        let mut headers = build_request_headers(&direct.headers, direct.preserve_headers);
         set_cookie_header(&mut headers, &cookie_header);
         return send_and_validate(
             &client,
@@ -284,9 +296,9 @@ fn open_response(
         );
     }
 
-    // Tier 2: browser closed mid-session, fall back to in-memory handed-over headers.
+    // Tier 2: browser closed mid-session or explicit Relink headers supplied in memory.
     if !direct.headers.is_empty() {
-        let headers = look::replayed(&direct.headers);
+        let headers = build_request_headers(&direct.headers, direct.preserve_headers);
         return send_and_validate(
             &client,
             job,
@@ -436,7 +448,49 @@ fn send_once(
     Ok(Err(NotTheFile::Status(310)))
 }
 
-fn set_cookie_header(headers: &mut HeaderMap, cookie_header: &str) {
+/// Hop-by-hop and request-framing headers that must not be copied verbatim from user input.
+pub(crate) const FORBIDDEN_HEADER_NAMES: &[&str] = &[
+    "host",
+    "connection",
+    "content-length",
+    "transfer-encoding",
+    "range",
+    "accept-encoding",
+    "te",
+    "trailer",
+    "upgrade",
+    "keep-alive",
+    "proxy-connection",
+];
+
+/// Builds a `HeaderMap` for direct HTTP requests. When `preserve_all` is `false`, delegates to `look::replayed`;
+/// when `true` (Relink), preserves all valid non-hop-by-hop headers and marks credentials sensitive.
+pub(crate) fn build_request_headers(headers: &[SentHeader], preserve_all: bool) -> HeaderMap {
+    if !preserve_all {
+        return look::replayed(headers);
+    }
+    let mut map = HeaderMap::new();
+    map.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+    for header in headers {
+        let lower = header.name.trim().to_ascii_lowercase();
+        if FORBIDDEN_HEADER_NAMES.contains(&lower.as_str()) {
+            continue;
+        }
+        let Ok(name) = HeaderName::from_bytes(lower.as_bytes()) else {
+            continue;
+        };
+        let Ok(mut value) = HeaderValue::from_str(header.value.trim()) else {
+            continue;
+        };
+        if name == COOKIE || name == AUTHORIZATION {
+            value.set_sensitive(true);
+        }
+        map.insert(name, value);
+    }
+    map
+}
+
+pub(crate) fn set_cookie_header(headers: &mut HeaderMap, cookie_header: &str) {
     if cookie_header.is_empty() {
         headers.remove(COOKIE);
     } else if let Ok(mut value) = HeaderValue::from_str(cookie_header) {
@@ -568,6 +622,7 @@ mod tests {
         let direct = DirectJob {
             file: test_file(&url, "pack.zip", Some(4096), Some("Zen")),
             headers: offer.headers,
+            preserve_headers: false,
             opened: Some(Arc::new(OpenedStream::new(opened))),
             opened_total: Some(4096),
             browser_cookies: None,
@@ -624,6 +679,7 @@ mod tests {
                 name: "Cookie".to_owned(),
                 value: "auth=stale".to_owned(),
             }],
+            preserve_headers: false,
             opened: None,
             opened_total: None,
             browser_cookies: Some(Arc::new(StubCookies(Some("auth=fresh".to_owned())))),
@@ -655,6 +711,7 @@ mod tests {
                 name: "Cookie".to_owned(),
                 value: "s=1".to_owned(),
             }],
+            preserve_headers: false,
             opened: None,
             opened_total: None,
             browser_cookies: Some(Arc::new(StubCookies(None))),
@@ -668,6 +725,7 @@ mod tests {
         let tier3 = DirectJob {
             file: test_file(&url, "secret.bin", Some(5), Some("Chrome")),
             headers: Vec::new(),
+            preserve_headers: false,
             opened: None,
             opened_total: None,
             browser_cookies: None,
@@ -686,6 +744,7 @@ mod tests {
         let direct = DirectJob {
             file: test_file(&server.url("/gone.zip"), "gone.zip", Some(100), Some("Zen")),
             headers: Vec::new(),
+            preserve_headers: false,
             opened: None,
             opened_total: None,
             browser_cookies: None,
@@ -767,6 +826,7 @@ mod tests {
                 None,
             ),
             headers: Vec::new(),
+            preserve_headers: false,
             opened: None,
             opened_total: None,
             browser_cookies: None,

@@ -754,6 +754,7 @@ pub fn run() {
             downloads::retry_download,
             downloads::switch_queue_mirror,
             downloads::try_next_queue_mirror,
+            downloads::relink_download,
             downloads::try_download_now,
             downloads::enter_download_password,
             downloads::enter_archive_password,

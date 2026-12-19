@@ -49,6 +49,7 @@ import { PickerViewControls } from "../components/PickerViewControls"
 import { QueueRow, type RowOpening } from "../components/QueueRow"
 import { QueueSourceGroup, QueueSourceHeader } from "../components/QueueSourceGroup"
 import { QueueTiles } from "../components/QueueTiles"
+import { RelinkDialog } from "../components/RelinkDialog"
 import { RenameDialog } from "../components/RenameDialog"
 import { StatusMessage } from "../components/StatusMessage"
 import { WaysToAdd, type WayToAdd } from "../components/WaysToAdd"
@@ -141,6 +142,7 @@ export function QueueView() {
   const [openLogs, toggleLog] = useToggledIds()
   const [enteringPasswords, , setEnteringPassword] = useToggledIds()
   const [renaming, setRenaming] = useState<QueueItem | null>(null)
+  const [relinking, setRelinking] = useState<QueueItem | null>(null)
   const [creatingPackageFor, setCreatingPackageFor] = useState<QueueItem | null>(null)
   const [editingPackage, setEditingPackage] = useState<{
     pkg: Package
@@ -175,8 +177,8 @@ export function QueueView() {
   const actions = WHOLE_QUEUE_ACTIONS.filter(({ states }) => items.some((item) => states.includes(item.state)))
   const grouped = group !== "none" || byStatus
   const look = useMemo(
-    () => ({ byStatus, onRename: setRenaming, onNewPackage: setCreatingPackageFor }),
-    [byStatus, setRenaming, setCreatingPackageFor],
+    () => ({ byStatus, onRename: setRenaming, onRelink: setRelinking, onNewPackage: setCreatingPackageFor }),
+    [byStatus, setRenaming, setRelinking, setCreatingPackageFor],
   )
   const { layout, change: changeLayout } = usePickerLayout("queueSources")
   const tiles = layout.view === "list" ? null : layout.view
@@ -457,6 +459,7 @@ export function QueueView() {
           onClose={() => setEditingPackage(null)}
         />
       )}
+      {relinking && <RelinkDialog item={relinking} onClose={() => setRelinking(null)} />}
     </Page>
   )
 }

@@ -31,6 +31,8 @@ export interface QueueLook {
   byStatus: boolean
   /** Opens the rename dialog for a download in Downloads. */
   onRename?: (item: QueueItem) => void
+  /** Opens the Update Download Link (relink) dialog for a paused or failed single-file download. */
+  onRelink?: (item: QueueItem) => void
   /** Opens the New Package dialog pre-filled for this download and assigns it once created. */
   onNewPackage?: (item: QueueItem) => void
 }

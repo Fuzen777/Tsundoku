@@ -8,7 +8,7 @@ use tsundoku_core::browsers::DiscoveredCookieSource;
 use tsundoku_core::database::Database;
 use tsundoku_core::downloads::{
     DownloadError, DownloadLog, DownloadProgress, DownloadProgressEvent, DownloadQueue,
-    QueueAddParams, QueueItem, QueueListener, QueuePick, QueueSource,
+    QueueAddParams, QueueItem, QueueListener, QueuePick, QueueSource, RelinkOptions,
 };
 use tsundoku_core::history::HistoryError;
 use tsundoku_core::metadata::VideoInfo;
@@ -520,6 +520,20 @@ pub fn switch_queue_mirror(
 #[tauri::command]
 pub fn try_next_queue_mirror(queue: Queue<'_>, id: i64) -> Result<QueueItem, DownloadError> {
     queue.try_next_mirror(id)
+}
+
+#[tauri::command]
+pub async fn relink_download(
+    queue: Queue<'_>,
+    id: i64,
+    options: RelinkOptions,
+) -> Result<QueueItem, DownloadError> {
+    let queue = Arc::clone(&queue);
+    tauri::async_runtime::spawn_blocking(move || queue.relink(id, options))
+        .await
+        .map_err(|error| DownloadError::Unexpected {
+            detail: error.to_string(),
+        })?
 }
 
 /// Try Now: starts a download that waits to try again, or for its site, without waiting any longer.

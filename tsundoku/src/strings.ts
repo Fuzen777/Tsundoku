@@ -926,6 +926,21 @@ export const strings = {
         "The files picked are no longer in the shared folder: they were moved, renamed or deleted. Paste the link again to pick from what it holds now.",
       directLinkExpired: (site: string) =>
         `${site}'s download link expired before Tsundoku could start it. Open the page you got it from to start a fresh download.`,
+      relinkInvalidUrl: "The replacement link must start with http:// or https://.",
+      relinkInvalidHeader: (detail: string) => `Invalid request header: ${detail}.`,
+      relinkUnsupported: "This download doesn't support updating its link while keeping partial progress.",
+      relinkSizeUnknown:
+        "Couldn't verify the file's exact size, so your partial file was left untouched.",
+      relinkSizeMismatch: (expected: string, actual: string) =>
+        `File size doesn't match (${actual} instead of ${expected}). Your partial file was left untouched.`,
+      relinkRangeUnsupported:
+        "That server doesn't support resuming from partial files. Your partial file was left untouched.",
+      relinkNotSingleFile:
+        "The replacement link doesn't point to a single file. Your partial file was left untouched.",
+      relinkNotAFile:
+        "That link returned a web page instead of the file. Your partial file was left untouched.",
+      relinkHttpStatus: (status: number) =>
+        `The replacement link refused the request (HTTP ${status}). Your partial file was left untouched.`,
       shortcutTaken: (keys: string) => `Another app already uses ${keys}. Pick another shortcut.`,
       invalidName: (detail: string) => `Invalid name: ${detail}.`,
       nameTaken: (path: string) => `${path} already exists.`,
@@ -943,6 +958,36 @@ export const strings = {
         noRoom: (archive: string, drive: string, needed: string, free: string) =>
           `${archive} holds ${needed}, and ${drive} has ${free} free. Make room, then Retry: it's unpacked without downloading again.`,
         write: (archive: string) => `Couldn't write what ${archive} holds. Retry unpacks it without downloading again.`,
+      },
+    },
+    relink: {
+      menuLabel: "Update Download Link…",
+      action: "Update Download Link…",
+      title: "Update Download Link",
+      urlLabel: "New Download Link",
+      urlPlaceholder: "https://…",
+      paste: "Paste",
+      headersToggle: "Request Headers & Cookies (Optional)",
+      headersNote: "Kept in memory only — never saved to disk or written to logs.",
+      cookieLabel: "Cookie",
+      cookiePlaceholder: "session=…",
+      refererLabel: "Referer",
+      refererPlaceholder: "https://…",
+      extraHeadersLabel: "Additional Headers",
+      extraHeadersPlaceholder: "Authorization: Bearer …\nUser-Agent: …",
+      extraHeadersHint: "One Header-Name: value per line.",
+      submit: "Verify & Resume",
+      submitting: "Verifying & Resuming…",
+      resumeFrom: (downloaded: string, total: string) =>
+        `Resumes from ${downloaded} of ${total} already on disk.`,
+      expectedSize: (total: string) =>
+        `Replacement link must support resuming and match ${total} exactly.`,
+      sizeUnknownHint: "Replacement link must support resuming and match the file's exact size.",
+      validation: {
+        emptyUrl: "Paste or enter the replacement download link.",
+        invalidUrl: "The replacement link must start with http:// or https://.",
+        invalidHeader: (line: number) => `Line ${line} must use Header-Name: value format.`,
+        reservedHeader: (line: number, name: string) => `Line ${line} uses reserved header (${name}).`,
       },
     },
     fixes: {

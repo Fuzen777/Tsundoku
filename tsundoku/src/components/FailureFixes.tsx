@@ -46,6 +46,7 @@ export function FailureFixes({
   error,
   link,
   onRetry,
+  onRelink,
   onSignInDone,
   onArchivePassword,
   mirrors,
@@ -57,6 +58,7 @@ export function FailureFixes({
   error: unknown
   link?: string
   onRetry?: () => void
+  onRelink?: () => void
   onSignInDone?: () => void
   onArchivePassword?: (password: string) => void
   mirrors?: readonly MirrorEntry[]
@@ -114,7 +116,7 @@ export function FailureFixes({
     if (fix === "archivePassword" && onArchivePassword) return <EnterArchivePassword onEnter={onArchivePassword} />
     if (fix === "openSourcePage" && isCoreError<DownloadError>(error) && error.kind === "directLinkExpired") {
       return (
-        <Button size="sm" onClick={() => void openWebPage(error.page)}>
+        <Button size="sm" variant={onRelink ? "secondary" : "primary"} onClick={() => void openWebPage(error.page)}>
           {strings.queue.fixes.openSourcePage}
         </Button>
       )
@@ -122,9 +124,14 @@ export function FailureFixes({
     return null
   })()
 
-  if (!fixNode && !hasMirrorControls) return null
+  if (!fixNode && !hasMirrorControls && !onRelink) return null
   return (
     <div className="flex flex-wrap items-center gap-2">
+      {onRelink && (
+        <Button size="sm" variant={hasMirrorControls ? "secondary" : "primary"} onClick={onRelink}>
+          {strings.queue.relink.action}
+        </Button>
+      )}
       {hasMirrorControls && mirrors && (
         <MirrorFallbackControls
           mirrors={mirrors}

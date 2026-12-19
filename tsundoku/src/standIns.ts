@@ -23,6 +23,8 @@ import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
 import type { Destination } from "./bindings/Destination"
 import type { DetectedTool } from "./bindings/DetectedTool"
 import type { DownloadLog } from "./bindings/DownloadLog"
+import type { DownloadError } from "./bindings/DownloadError"
+import type { RelinkOptions } from "./bindings/RelinkOptions"
 import type { DownloadSettings } from "./bindings/DownloadSettings"
 import type { FetchedTorrentLinks } from "./bindings/FetchedTorrentLinks"
 import type { FirstRunOptions } from "./bindings/FirstRunOptions"
@@ -1349,6 +1351,61 @@ export const standIns = {
     if (!next) throw new Error("No alternate mirror available")
     return standIns.switchQueueMirror(id, next.url)
   },
+  relinkDownload: async (id: number, options: RelinkOptions): Promise<QueueItem> => {
+    await new Promise((resolve) => window.setTimeout(resolve, 120))
+    const current = standIns.queueItems.find((item) => item.id === id)
+    if (!current) throw { kind: "notFound" } satisfies DownloadError
+    const trimmed = options.url.trim()
+    if (!/^https?:\/\//i.test(trimmed)) {
+      throw { kind: "relinkInvalidUrl" } satisfies DownloadError
+    }
+    const expected = current.video.files?.bytes ?? current.progress?.totalBytes ?? 0
+    if (trimmed.includes("mismatch")) {
+      throw {
+        kind: "relinkSizeMismatch",
+        expected: expected || 128_000_000,
+        actual: 64_000_000,
+      } satisfies DownloadError
+    }
+    if (trimmed.includes("norange")) {
+      throw { kind: "relinkRangeUnsupported" } satisfies DownloadError
+    }
+    if (trimmed.includes("403")) {
+      throw { kind: "relinkHttpStatus", status: 403 } satisfies DownloadError
+    }
+    let hostName: string
+    try {
+      hostName = new URL(trimmed).hostname.replace(/^www\./i, "")
+    } catch {
+      throw { kind: "relinkInvalidUrl" } satisfies DownloadError
+    }
+    const mirrors = current.mirrors.some((entry) => entry.url === current.video.url)
+      ? current.mirrors
+      : [
+          ...current.mirrors,
+          {
+            url: current.video.url,
+            hostName: current.video.siteName,
+            status: "failed" as const,
+            kind: "mirror" as const,
+          },
+        ]
+    const updated: QueueItem = {
+      ...current,
+      state: "waiting",
+      error: null,
+      video: {
+        ...current.video,
+        url: trimmed,
+        siteName: hostName,
+        site: hostName,
+      },
+      mirrors,
+    }
+    standIns.queueItems = standIns.queueItems.map((item) => (item.id === id ? updated : item))
+    notifyStandInQueue()
+    return updated
+  },
   prefetchPendingLinks: (ids: number[], forceRefresh: boolean): number => {
     const idSet = new Set(ids)
     const toFetch: number[] = []
@@ -2352,6 +2409,65 @@ export const standIns = {
         { url: "https://1fichier.com/?mp4acc", hostName: "1fichier.com", status: "needsAccount", kind: "mirror" },
         { url: "https://gofile.io/d/mp4dead", hostName: "gofile.io", status: "dead", kind: "mirror" },
       ],
+    }),
+    queueStandIn(16, "failed", "DirectArchive_2026.zip", {
+      preset: null,
+      video: {
+        site: "cdn.example.org",
+        siteName: "cdn.example.org",
+        videoId: "directarchive2026",
+        url: "https://cdn.example.org/DirectArchive_2026.zip",
+        title: "DirectArchive_2026.zip",
+        uploader: null,
+        durationSeconds: null,
+        uploadDate: null,
+        thumbnailUrl: null,
+        bestHeight: null,
+        post: null,
+        files: { count: 1, bytes: 128_000_000 },
+        postFiles: [],
+        sharedFiles: [],
+        tags: [],
+        links: [],
+        trackers: [],
+        direct: { fromBrowser: true, page: "https://files.example.org/releases", sizeUnknown: false },
+      },
+      error: {
+        kind: "directLinkExpired",
+        site: "cdn.example.org",
+        page: "https://files.example.org/releases",
+      },
+    }),
+    queueStandIn(17, "stopped", "LinuxISO_2026.iso", {
+      preset: null,
+      video: {
+        site: "mirrors.example.org",
+        siteName: "mirrors.example.org",
+        videoId: "linuxiso2026",
+        url: "https://mirrors.example.org/LinuxISO_2026.iso",
+        title: "LinuxISO_2026.iso",
+        uploader: null,
+        durationSeconds: null,
+        uploadDate: null,
+        thumbnailUrl: null,
+        bestHeight: null,
+        post: null,
+        files: { count: 1, bytes: 640_000_000 },
+        postFiles: [],
+        sharedFiles: [],
+        tags: [],
+        links: [],
+        trackers: [],
+        direct: { fromBrowser: true, sizeUnknown: false },
+      },
+      progress: {
+        stage: "downloading",
+        fraction: 0.42,
+        downloadedBytes: 268_800_000,
+        totalBytes: 640_000_000,
+        speed: null,
+        eta: null,
+      },
     }),
     queueStandIn(6, "done", "Finished Already", {
       result: {

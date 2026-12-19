@@ -98,6 +98,7 @@ import type { Preset } from "./bindings/Preset"
 import type { PresetsOverview } from "./bindings/PresetsOverview"
 import type { QualitySelection } from "./bindings/QualitySelection"
 import type { QueueItem } from "./bindings/QueueItem"
+import type { RelinkOptions } from "./bindings/RelinkOptions"
 import type { QueuePick } from "./bindings/QueuePick"
 import type { QueueSource } from "./bindings/QueueSource"
 import type { RightAwayRule } from "./bindings/RightAwayRule"
@@ -1108,6 +1109,12 @@ export function switchQueueMirror(id: number, mirrorUrl: string): Promise<QueueI
 export function tryNextQueueMirror(id: number): Promise<QueueItem> {
   if (!isTauri()) return Promise.resolve(standIns.tryNextQueueMirror(id))
   return invoke<QueueItem>("try_next_queue_mirror", { id })
+}
+
+/** Verifies and swaps a paused or failed single-file download's URL while keeping partial bytes on disk. */
+export function relinkDownload(id: number, options: RelinkOptions): Promise<QueueItem> {
+  if (!isTauri()) return standIns.relinkDownload(id, options)
+  return invoke<QueueItem>("relink_download", { id, options })
 }
 
 export function onMirrorFolded(handler: (folded: FoldedMirror) => void): Promise<UnlistenFn> {

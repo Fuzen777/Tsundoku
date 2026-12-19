@@ -325,6 +325,27 @@ export function describeDownloadError(error: unknown): ErrorDescription {
       return describeUnpackProblem(error.archive, error.problem)
     case "directLinkExpired":
       return { message: text.directLinkExpired(error.site) }
+    case "relinkInvalidUrl":
+      return { message: text.relinkInvalidUrl }
+    case "relinkInvalidHeader":
+      return { message: text.relinkInvalidHeader(error.detail) }
+    case "relinkUnsupported":
+      return { message: text.relinkUnsupported }
+    case "relinkSizeUnknown":
+      return { message: text.relinkSizeUnknown }
+    case "relinkSizeMismatch":
+      return {
+        message: text.relinkSizeMismatch(formatBytes(error.expected), formatBytes(error.actual)),
+        detail: `${error.expected.toLocaleString()} bytes expected, ${error.actual.toLocaleString()} bytes returned`,
+      }
+    case "relinkRangeUnsupported":
+      return { message: text.relinkRangeUnsupported }
+    case "relinkNotSingleFile":
+      return { message: text.relinkNotSingleFile }
+    case "relinkNotAFile":
+      return { message: text.relinkNotAFile }
+    case "relinkHttpStatus":
+      return { message: text.relinkHttpStatus(error.status) }
     case "torrent":
       return describeTorrentError(error.error)
     case "torrentRootNotChosen":

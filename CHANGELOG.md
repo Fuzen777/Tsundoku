@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.217 · 2026-12-19
+
+### Added
+
+- **Mid-Download URL Refresh / Relink (TSUN-129)**: added **Update Download Link…** for paused or failed direct HTTP and single-file host downloads (in the **Downloads** row/tile right-click menu, row `⋯` menu, and inline in `FailureFixes` on expired/`403`/`410` errors). Opens a modal to paste a replacement URL (with optional **Cookie**, **Referer**, and **Additional Headers** kept strictly in memory and never persisted to SQLite, settings, backups, or logs). Probes the replacement URL for HTTP `Range` support and an exact byte-size match before swapping — rejecting mismatches, HTML pages, or non-Range servers without touching partial files on disk — then resumes from the existing bytes and records the old URL in History `download_aliases` on completion.
+
 ## 0.2.216 · 2026-12-19
 
 ### Fixed

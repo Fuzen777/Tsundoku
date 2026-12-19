@@ -4913,3 +4913,305 @@ fn queue_mirrors_persist_fold_switch_cleaning_partial_files_and_record_history_a
     assert!(aliases.iter().any(|a| a.url.contains("mediafire.com")));
     assert!(aliases.iter().any(|a| a.url.contains("multiup.io")));
 }
+
+#[test]
+fn relink_rejects_bad_targets_and_ineligible_items_without_touching_partial_files() {
+    use crate::hosts::test_server::{Reply, TestServer};
+
+    let mismatch_server = TestServer::start(|_| {
+        Reply::new(206, b"x".to_vec())
+            .with("Content-Range", "bytes 0-0/512")
+            .with("Content-Type", "application/octet-stream")
+    });
+    let no_range_server = TestServer::start(|_| {
+        Reply::new(200, b"a".repeat(1024)).with("Content-Type", "application/octet-stream")
+    });
+    let html_server = TestServer::start(|_| {
+        Reply::new(206, b"<html>".to_vec())
+            .with("Content-Range", "bytes 0-0/1024")
+            .with("Content-Type", "text/html; charset=utf-8")
+    });
+
+    let test = Test::new();
+    let offer = crate::browser::Offer {
+        id: "o-relink-bad".to_owned(),
+        via: crate::browser::OfferVia::Headers,
+        url: "http://127.0.0.1:9/expired.zip".to_owned(),
+        first_url: None,
+        page: Some("http://127.0.0.1:9/releases".to_owned()),
+        name: "Bundle.zip".to_owned(),
+        size: Some(1024),
+        kind: "application/zip".to_owned(),
+        why: "attachment".to_owned(),
+        frame: Some("main_frame".to_owned()),
+        store_id: None,
+        path: None,
+        download_id: None,
+        skip_duplicate: false,
+        headers: Vec::new(),
+    };
+    let id = test
+        .queue
+        .take_direct(super::TakenDirect {
+            offer,
+            browser: Some("Zen".to_owned()),
+            size: 1024,
+            response: None,
+        })
+        .unwrap();
+    wait_until("direct item starts", || test.runner.started().len() == 1);
+    let partial = test.runner.job(id).temp_folder.join("0.tsundoku.part");
+    fs::create_dir_all(partial.parent().unwrap()).unwrap();
+    fs::write(&partial, vec![7u8; 300]).unwrap();
+    test.runner.complete(
+        id,
+        JobOutcome::Failed(DownloadError::DirectLinkExpired {
+            site: "127.0.0.1".to_owned(),
+            page: "http://127.0.0.1:9/releases".to_owned(),
+        }),
+    );
+    wait_until("direct item fails", || {
+        test.state(id) == Some(QueueState::Failed)
+    });
+
+    assert_eq!(
+        test.queue
+            .relink(
+                id,
+                super::RelinkOptions {
+                    url: mismatch_server.url("/Bundle.zip"),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err(),
+        DownloadError::RelinkSizeMismatch {
+            expected: 1024,
+            actual: 512,
+        }
+    );
+    assert_eq!(
+        test.queue
+            .relink(
+                id,
+                super::RelinkOptions {
+                    url: no_range_server.url("/Bundle.zip"),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err(),
+        DownloadError::RelinkRangeUnsupported
+    );
+    assert_eq!(
+        test.queue
+            .relink(
+                id,
+                super::RelinkOptions {
+                    url: html_server.url("/Bundle.zip"),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err(),
+        DownloadError::RelinkNotAFile
+    );
+    assert_eq!(
+        fs::read(&partial).unwrap(),
+        vec![7u8; 300],
+        "rejected relink probes must leave the partial file untouched"
+    );
+
+    // Videos, posts, and multi-file shares are rejected with RelinkUnsupported.
+    let video_id = test.add("video-not-relinkable");
+    wait_until("video starts", || test.runner.started().len() == 2);
+    test.queue.stop(video_id).unwrap();
+    wait_until("video stops", || {
+        test.state(video_id) == Some(QueueState::Stopped)
+    });
+    assert_eq!(
+        test.queue
+            .relink(
+                video_id,
+                super::RelinkOptions {
+                    url: "https://example.org/other.mp4".to_owned(),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err(),
+        DownloadError::RelinkUnsupported
+    );
+
+    let mut folder_video = video("multi");
+    folder_video.url = "https://www.mediafire.com/folder/abc/pack".to_owned();
+    folder_video.files = Some(crate::metadata::FileContents {
+        count: 3,
+        bytes: 3000,
+    });
+    let folder_id = test.queue.add_post(folder_video).unwrap().id;
+    wait_until("folder starts", || test.runner.started().len() == 3);
+    test.queue.stop(folder_id).unwrap();
+    wait_until("folder stops", || {
+        test.state(folder_id) == Some(QueueState::Stopped)
+    });
+    assert_eq!(
+        test.queue
+            .relink(
+                folder_id,
+                super::RelinkOptions {
+                    url: "https://example.org/file.zip".to_owned(),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err(),
+        DownloadError::RelinkUnsupported
+    );
+}
+
+#[test]
+fn relink_preserves_partial_bytes_resumes_with_in_memory_headers_and_records_aliases() {
+    use crate::hosts::test_server::{Reply, TestServer};
+
+    let payload: Vec<u8> = (0..1024u32).map(|i| (i % 251) as u8).collect();
+    let server_bytes = payload.clone();
+    let fresh_server = TestServer::start(move |request| {
+        if request.header("cookie") != Some("sid=fresh-secret")
+            || request.header("x-token") != Some("tok-secret-99")
+        {
+            return Reply::new(403, b"Forbidden".to_vec()).with("Content-Type", "text/html");
+        }
+        let range = request.header("range").unwrap_or_default();
+        if range == "bytes=0-0" {
+            return Reply::new(206, server_bytes[..1].to_vec())
+                .with("Content-Type", "application/octet-stream")
+                .with("Content-Range", format!("bytes 0-0/{}", server_bytes.len()));
+        }
+        if let Some(start) = range
+            .strip_prefix("bytes=")
+            .and_then(|rest| rest.strip_suffix('-'))
+            .and_then(|num| num.parse::<usize>().ok())
+        {
+            return Reply::new(206, server_bytes[start..].to_vec())
+                .with("Content-Type", "application/octet-stream")
+                .with(
+                    "Content-Range",
+                    format!(
+                        "bytes {start}-{}/{}",
+                        server_bytes.len() - 1,
+                        server_bytes.len()
+                    ),
+                );
+        }
+        Reply::new(200, server_bytes.clone()).with("Content-Type", "application/octet-stream")
+    });
+
+    let test = Test::new();
+    let expired_url = "http://127.0.0.1:9/old-expired.zip".to_owned();
+    let offer = crate::browser::Offer {
+        id: "o-relink-ok".to_owned(),
+        via: crate::browser::OfferVia::Headers,
+        url: expired_url.clone(),
+        first_url: None,
+        page: Some("http://127.0.0.1:9/releases".to_owned()),
+        name: "Payload.zip".to_owned(),
+        size: Some(payload.len() as u64),
+        kind: "application/zip".to_owned(),
+        why: "attachment".to_owned(),
+        frame: Some("main_frame".to_owned()),
+        store_id: None,
+        path: None,
+        download_id: None,
+        skip_duplicate: false,
+        headers: Vec::new(),
+    };
+    let id = test
+        .queue
+        .take_direct(super::TakenDirect {
+            offer,
+            browser: Some("Zen".to_owned()),
+            size: payload.len() as u64,
+            response: None,
+        })
+        .unwrap();
+    wait_until("initial run starts", || test.runner.started().len() == 1);
+    let partial = test.runner.job(id).temp_folder.join("0.tsundoku.part");
+    fs::create_dir_all(partial.parent().unwrap()).unwrap();
+    fs::write(&partial, &payload[..400]).unwrap();
+    test.runner.complete(
+        id,
+        JobOutcome::Failed(DownloadError::DirectLinkExpired {
+            site: "127.0.0.1".to_owned(),
+            page: "http://127.0.0.1:9/releases".to_owned(),
+        }),
+    );
+    wait_until("initial run fails", || {
+        test.state(id) == Some(QueueState::Failed)
+    });
+
+    let fresh_url = fresh_server.url("/Payload.zip");
+    let updated = test
+        .queue
+        .relink(
+            id,
+            super::RelinkOptions {
+                url: fresh_url.clone(),
+                cookie: Some("sid=fresh-secret".to_owned()),
+                referer: None,
+                extra_headers: Some("X-Token: tok-secret-99".to_owned()),
+            },
+        )
+        .unwrap();
+    assert_eq!(updated.video.url, fresh_url);
+    assert!(
+        partial.exists(),
+        "relink must preserve partial bytes on disk"
+    );
+
+    // Ensure secrets were never written into SQLite queue_items.
+    let raw_row: String = test
+        .database
+        .lock()
+        .query_row(
+            "SELECT coalesce(direct, '') || ' ' || coalesce(video, '') || ' ' || coalesce(mirrors, '') FROM queue_items WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!raw_row.contains("fresh-secret"));
+    assert!(!raw_row.contains("tok-secret-99"));
+
+    wait_until("relinked run starts", || test.runner.started().len() == 2);
+    let relinked_job = test.runner.last_job(id);
+    let direct_job = relinked_job.direct.as_ref().expect("direct job kept");
+    assert!(direct_job.preserve_headers);
+
+    // Actually execute direct_runner against the loopback server using the relinked JobSpec.
+    let outcome =
+        super::direct_runner::run(&relinked_job, direct_job, &CancelToken::new(), &mut |_| {});
+    let JobOutcome::Finished { files, .. } = outcome else {
+        panic!("expected direct_runner Finished after relink, got {outcome:?}");
+    };
+    assert_eq!(fs::read(&files[0]).unwrap(), payload);
+
+    test.runner.complete(
+        id,
+        JobOutcome::Finished {
+            files: files.clone(),
+            format: None,
+            shared: Vec::new(),
+        },
+    );
+    wait_until("relinked download finishes", || {
+        test.state(id) == Some(QueueState::Done)
+    });
+
+    let page = test
+        .history
+        .page(&crate::history::HistoryQuery::default(), 0, 10)
+        .unwrap();
+    assert_eq!(page.videos.len(), 1);
+    assert!(
+        page.videos[0]
+            .aliases
+            .iter()
+            .any(|alias| alias.url.contains("old-expired.zip")),
+        "previous expired URL should be saved in History download_aliases"
+    );
+}

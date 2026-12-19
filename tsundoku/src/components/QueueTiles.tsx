@@ -14,6 +14,7 @@ import {
   Images,
   KeyRound,
   Link,
+  Link2,
   ListStart,
   PanelBottomClose,
   PanelBottomOpen,
@@ -232,6 +233,8 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
         return { label: queue.resume, icon: Play, onSelect: () => act(resumeDownload) }
       case "retry":
         return { label: queue.retry, icon: RefreshCw, onSelect: () => act(retryDownload) }
+      case "relink":
+        return { label: queue.relink.menuLabel, icon: Link2, onSelect: () => look.onRelink?.(item) }
       case "previewImages":
         return { label: strings.imageGallery.previewImages, icon: Images, onSelect: () => openGallery?.() }
       case "preview":
