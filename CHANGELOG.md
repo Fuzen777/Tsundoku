@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.211 · 2026-12-19
+
+### Fixed
+
+- **Site Icon Legibility in Dark and Light Modes (TSUN-125)**: analyzed loaded site icons once per URL against the active resolved theme (updating live when switching Light, Dark, or Auto) so low-contrast monochrome transparent glyphs like GitHub and X invert cleanly without a circle, low-contrast colored logos get a soft contrasting backing disk (`--color-icon-backing`) without shifting layout, and already-legible or opaque icons stay untouched. Added `Access-Control-Allow-Origin: *` to the `siteicon` protocol handler with a `?cors=1` cache-buster and `crossOrigin="anonymous"` on `SiteIcon`.
+
 ## 0.2.210 · 2026-12-19
 
 ### Added

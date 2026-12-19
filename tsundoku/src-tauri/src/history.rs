@@ -797,9 +797,13 @@ pub fn serve_site_icon<R: Runtime>(
             Some(Ok(icon)) => Response::builder()
                 .header(header::CONTENT_TYPE, icon.kind.content_type())
                 .header(header::CACHE_CONTROL, "max-age=86400")
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .header(header::VARY, "Origin")
                 .body(icon.bytes),
             _ => Response::builder()
                 .status(StatusCode::NOT_FOUND)
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .header(header::VARY, "Origin")
                 .body(Vec::new()),
         };
         if let Ok(response) = response {

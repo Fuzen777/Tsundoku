@@ -1,9 +1,25 @@
 import { describe, expect, it } from "vitest"
-import { backdropAttribute, effectiveWindowBackdrop, toggledTheme } from "./theme"
+import { backdropAttribute, effectiveWindowBackdrop, resolveTheme, toggledTheme } from "./theme"
 
 const WIN_11 = { supportsMicaBackdrop: true, supportsTranslucentBackdrop: true }
 const WIN_10 = { supportsMicaBackdrop: false, supportsTranslucentBackdrop: true }
 const LEGACY = { supportsMicaBackdrop: false, supportsTranslucentBackdrop: false }
+
+describe("resolveTheme", () => {
+  it("returns explicit light or dark themes regardless of Windows", () => {
+    expect(resolveTheme("light", false)).toBe("light")
+    expect(resolveTheme("light", true)).toBe("light")
+    expect(resolveTheme("dark", false)).toBe("dark")
+    expect(resolveTheme("dark", true)).toBe("dark")
+  })
+
+  it("follows Windows for auto or unset theme", () => {
+    expect(resolveTheme("auto", true)).toBe("dark")
+    expect(resolveTheme("auto", false)).toBe("light")
+    expect(resolveTheme(undefined, true)).toBe("dark")
+    expect(resolveTheme(undefined, false)).toBe("light")
+  })
+})
 
 describe("toggledTheme", () => {
   it("switches a picked theme to the other one, whatever Windows shows", () => {

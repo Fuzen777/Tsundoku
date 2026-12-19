@@ -49,16 +49,45 @@ export function applyAccent(accent: Accent, customAccent: string) {
   root.style.setProperty("--accent-custom", customAccent)
 }
 
+export type ResolvedTheme = "light" | "dark"
+
+/** Resolves a theme setting (`light`, `dark`, `auto`, or unset) against Windows' own dark mode state. */
+export function resolveTheme(theme: Theme | string | undefined, windowsDark: boolean): ResolvedTheme {
+  if (theme === "dark") return "dark"
+  if (theme === "light") return "light"
+  return windowsDark ? "dark" : "light"
+}
+
 /**
  * The theme a click on the title bar's theme button switches to: the other one of light and dark, from the one on
  * screen. Under Auto, that's Windows' own (`windowsDark`).
  */
 export function toggledTheme(theme: Theme, windowsDark: boolean): "light" | "dark" {
-  const shownDark = theme === "auto" ? windowsDark : theme === "dark"
-  return shownDark ? "light" : "dark"
+  return resolveTheme(theme, windowsDark) === "dark" ? "light" : "dark"
 }
 
 const WINDOWS_DARK = "(prefers-color-scheme: dark)"
+
+function subscribeResolvedTheme(changed: () => void): () => void {
+  const observer = new MutationObserver(changed)
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] })
+  const query = typeof window.matchMedia === "function" ? window.matchMedia(WINDOWS_DARK) : null
+  query?.addEventListener("change", changed)
+  return () => {
+    observer.disconnect()
+    query?.removeEventListener("change", changed)
+  }
+}
+
+function getResolvedThemeSnapshot(): ResolvedTheme {
+  const windowsDark = typeof window.matchMedia === "function" ? window.matchMedia(WINDOWS_DARK).matches : false
+  return resolveTheme(document.documentElement.dataset.theme, windowsDark)
+}
+
+/** The currently shown theme (`"light"` or `"dark"`), reacting live to `data-theme` and Windows theme changes. */
+export function useResolvedTheme(): ResolvedTheme {
+  return useSyncExternalStore(subscribeResolvedTheme, getResolvedThemeSnapshot)
+}
 
 /**
  * Whether Windows is in dark mode, kept current while it changes: what Auto shows. Only meaningful under Auto: with a

@@ -1821,7 +1821,7 @@ export const standIns = {
     customAccent: "#165e83",
     sidebarCollapsed: false,
     virtualizeAbove: 300,
-  } satisfies AppearanceSettings,
+  } as AppearanceSettings,
   defaultDownloadFolder: String.raw`C:\Users\You\Downloads\Tsundoku`,
   folderRules: [
     {
@@ -4548,4 +4548,39 @@ function matchesStandInConditions(
     group = group || matchesStandInCondition(conditions[i], video, extraLinks)
   }
   return group
+}
+
+function svgDataUrl(body: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">${body}</svg>`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
+}
+
+const STAND_IN_SITE_ICONS: Record<string, string> = {
+  "github.com": svgDataUrl(
+    `<path fill="#1f2328" fill-rule="evenodd" d="M16 3C8.8 3 3 8.8 3 16c0 5.7 3.7 10.6 8.9 12.3.6.1.9-.3.9-.6v-2.2c-3.6.8-4.4-1.5-4.4-1.5-.6-1.5-1.5-1.9-1.5-1.9-1.2-.8.1-.8.1-.8 1.3.1 2 1.4 2 1.4 1.2 2 3.1 1.4 3.8 1.1.1-.8.5-1.4.8-1.7-2.9-.3-5.9-1.4-5.9-6.4 0-1.4.5-2.6 1.3-3.5-.1-.3-.6-1.6.1-3.4 0 0 1.1-.3 3.6 1.3 1-.3 2.2-.4 3.3-.4s2.3.1 3.3.4c2.5-1.7 3.6-1.3 3.6-1.3.7 1.8.2 3.1.1 3.4.8.9 1.3 2.1 1.3 3.5 0 5-3 6.1-5.9 6.4.5.4.9 1.2.9 2.4v3.6c0 .4.2.8.9.6C25.3 26.6 29 21.7 29 16 29 8.8 23.2 3 16 3Z"/>`,
+  ),
+  "x.com": svgDataUrl(
+    `<path fill="#000000" d="M5 4h5.6l6.7 9.5L25.4 4H28l-9.5 11.1L29 28h-5.6l-7.2-10.2L7.5 28H4.9l10.2-11.9L5 4Zm4.2 2.2 13.7 19.6h2.2L11.4 6.2H9.2Z"/>`,
+  ),
+  "twitter.com": svgDataUrl(
+    `<path fill="#000000" d="M5 4h5.6l6.7 9.5L25.4 4H28l-9.5 11.1L29 28h-5.6l-7.2-10.2L7.5 28H4.9l10.2-11.9L5 4Zm4.2 2.2 13.7 19.6h2.2L11.4 6.2H9.2Z"/>`,
+  ),
+  "1fichier.com": svgDataUrl(
+    `<path fill="#0a2463" d="M16 3 6 7.5v8.2c0 6.4 4.3 12 10 13.8 5.7-1.8 10-7.4 10-13.8V7.5L16 3Z"/>`,
+  ),
+  "gofile.io": svgDataUrl(
+    `<path fill="#fde047" d="M4 9.5A2.5 2.5 0 0 1 6.5 7h6l2.5 3h10.5A2.5 2.5 0 0 1 28 12.5v11A2.5 2.5 0 0 1 25.5 26h-19A2.5 2.5 0 0 1 4 23.5v-14Z"/>`,
+  ),
+  "mediafire.com": svgDataUrl(
+    `<rect width="32" height="32" rx="6" fill="#0c2e8a"/><text x="16" y="17.5" fill="#ffffff" font-family="system-ui,sans-serif" font-size="14" font-weight="700" text-anchor="middle" dominant-baseline="middle">MF</text>`,
+  ),
+  "mega.nz": svgDataUrl(
+    `<circle cx="16" cy="16" r="15" fill="#d9272e"/><text x="16" y="17" fill="#ffffff" font-family="system-ui,sans-serif" font-size="16" font-weight="700" text-anchor="middle" dominant-baseline="middle">M</text>`,
+  ),
+}
+
+/** Representative inline SVG favicons used in browser preview mode so site-icon contrast handling runs live. */
+export function standInSiteIconUrl(host: string): string | null {
+  const normalized = host.toLowerCase().replace(/^www\./, "")
+  return STAND_IN_SITE_ICONS[normalized] ?? null
 }

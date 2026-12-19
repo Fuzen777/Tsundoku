@@ -141,6 +141,7 @@ import {
   manySupportedSitesStandIn,
   manyTorrentStandIns,
   standInPackageActions,
+  standInSiteIconUrl,
   standIns,
   subscribeStandInPackages,
   subscribeStandInPending,
@@ -2083,7 +2084,10 @@ export function getAppearanceOptions(): Promise<AppearanceSettings> {
 /** Saves Settings → Appearance, which also gives the window the theme, and resolves to the options as saved. Rejects
  * with a DownloadError. */
 export function saveAppearanceOptions(options: AppearanceSettings): Promise<AppearanceSettings> {
-  if (!isTauri()) return outsideTauri()
+  if (!isTauri()) {
+    standIns.appearanceOptions = { ...options }
+    return Promise.resolve(standIns.appearanceOptions)
+  }
   return invoke<AppearanceSettings>("save_appearance_options", { options })
 }
 
@@ -2429,7 +2433,6 @@ export function previewThumbnailUrl<T extends string | null | undefined>(url: T)
  * named by the page's host, which reads it from the site once and keeps it. None in a browser, or for an address that
  * isn't a web page's. */
 export function siteIconUrl(page: string): string | null {
-  if (!isTauri()) return null
   let host: string
   try {
     const parsed = new URL(page)
@@ -2438,7 +2441,8 @@ export function siteIconUrl(page: string): string | null {
   } catch {
     return null
   }
-  return convertFileSrc(host, "siteicon")
+  if (!isTauri()) return standInSiteIconUrl(host)
+  return `${convertFileSrc(host, "siteicon")}?cors=1`
 }
 
 /** Where the window reads a creator's picture kept in the data folder (`PendingLink.creatorPicture`,
