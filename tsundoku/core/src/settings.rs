@@ -1153,6 +1153,10 @@ pub struct UnpackSettings {
     /// Settings → Passwords' list, tried in order on an archive or a link that needs a password, before the ones used
     /// before (`passwords::known`): no blank one, none twice. Kept here, where it was while it was only for archives.
     pub passwords: Vec<String>,
+    /// Automatically inspect direct HTTP `.zip` archives supporting byte ranges via HTTP `Range` (`TSUN-130`). Off by
+    /// default so existing `.zip` downloads behave unchanged unless opted in globally or via a rule.
+    #[serde(default)]
+    pub inspect_remote_zip: bool,
 }
 
 impl Default for UnpackSettings {
@@ -1162,6 +1166,7 @@ impl Default for UnpackSettings {
             place: UnpackPlace::Smart,
             after: AfterUnpacking::RecycleBin,
             passwords: Vec::new(),
+            inspect_remote_zip: false,
         }
     }
 }

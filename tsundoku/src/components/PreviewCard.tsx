@@ -1,8 +1,10 @@
 import { useState } from "react"
-import { KeyRound, Loader2, SlidersHorizontal, X } from "lucide-react"
-import { addPostToQueue, addToQueue, confirmWithUser } from "../api"
+import { FolderSearch, KeyRound, Loader2, SlidersHorizontal, X } from "lucide-react"
+import { addPostToQueue, addToQueue, confirmWithUser, inspectRemoteZip } from "../api"
 import type { CookieSource } from "../bindings/CookieSource"
 import type { QualitySelection } from "../bindings/QualitySelection"
+import type { RemoteZipFallback } from "../bindings/RemoteZipFallback"
+import type { VideoInfo } from "../bindings/VideoInfo"
 import type { VideoPreview } from "../bindings/VideoPreview"
 import {
   describeDownloadError,
@@ -31,6 +33,7 @@ import {
   type ClipDraft,
 } from "../clipTrimmer"
 import { isAskPreset, isVideoEligibleForQuality } from "../qualityPicker"
+import { canInspectRemoteZip, remoteZipFallbackMessage } from "../remoteZip"
 import { defaultSharedPick, sharedLeftOutMessage, withSharedPicked } from "../sharedFiles"
 import { strings } from "../strings"
 import { useListingProgressDisplay } from "../listingProgress"
@@ -80,6 +83,8 @@ interface PreviewCardProps {
   onRetry: (link: string, password: string | null, cookieSource: CookieSource | null) => void
   /** Read a link that needs a password again with the one typed. */
   onUnlock: (password: string) => void
+  /** Replaces the shown video preview's `VideoInfo` in place (for example after inspecting a remote `.zip`). */
+  onUpdateVideo?: (video: VideoInfo) => void
 }
 
 /** Above the view: what a link is, whether it was downloaded before, and Download; or, for a channel, playlist or
@@ -98,6 +103,7 @@ export function PreviewCard({
   onFullPageChange,
   onRetry,
   onUnlock,
+  onUpdateVideo,
 }: PreviewCardProps) {
   const { data: cookieSources = [] } = useBrowserCookieSources()
   if (state.stage === "ready" && state.preview.kind === "foldedMirror") return null
@@ -179,6 +185,7 @@ export function PreviewCard({
             onClose={onClose}
             onAdded={onAdded}
             onRetry={onRetry}
+            onUpdateVideo={onUpdateVideo}
           />
         ))}
     </Card>
@@ -219,6 +226,7 @@ interface VideoDetailsProps {
   onAdded: () => void
   /** Read the link again, once Deno is set up or the cookie source changes. */
   onRetry: (link: string, password: string | null, cookieSource: CookieSource | null) => void
+  onUpdateVideo?: (video: VideoInfo) => void
 }
 
 function VideoDetails({
@@ -228,6 +236,7 @@ function VideoDetails({
   onClose,
   onAdded,
   onRetry,
+  onUpdateVideo,
 }: VideoDetailsProps) {
   const { video, lastDownload, missingJsRuntime } = preview
   return (
@@ -277,6 +286,7 @@ function VideoDetails({
           cookieSource={cookieSource}
           onChangeCookieSource={(next) => onRetry(video.url, password, next)}
           onAdded={onAdded}
+          onUpdateVideo={onUpdateVideo}
         />
       ) : (
         <DownloadControls
@@ -285,6 +295,7 @@ function VideoDetails({
           cookieSource={cookieSource}
           onChangeCookieSource={(next) => onRetry(video.url, password, next)}
           onAdded={onAdded}
+          onUpdateVideo={onUpdateVideo}
         />
       )}
     </>
@@ -298,6 +309,7 @@ interface DownloadControlsProps {
   cookieSource: CookieSource | null
   onChangeCookieSource: (next: CookieSource | null) => void
   onAdded: () => void
+  onUpdateVideo?: (video: VideoInfo) => void
 }
 
 /** The preset picker and Download. The preset a rule picks comes first, with the rule beside it, else the default one.
@@ -518,6 +530,7 @@ function PostDownloadControls({
   cookieSource,
   onChangeCookieSource,
   onAdded,
+  onUpdateVideo,
 }: DownloadControlsProps) {
   const { video, lastDownload } = preview
   const { data: presets } = usePresets()
@@ -535,6 +548,8 @@ function PostDownloadControls({
   const [chosen, setChosen] = useState<ReadonlySet<number> | null>(null)
   const picked = chosen ?? (picksSharedFiles ? defaultSharedPick(sharedFiles, leftOutShared) : defaultPick(files, leftOut))
   const [adding, setAdding] = useState(false)
+  const [inspecting, setInspecting] = useState(false)
+  const [inspectFallback, setInspectFallback] = useState<{ url: string; reason: RemoteZipFallback } | null>(null)
   const [error, setError] = useState<ErrorDescription | null>(null)
   const [chosenRuleId, setChosenRuleId] = useState<string | null>(null)
   const { data: destination } = useDownloadDestination(video, null, true, chosenRuleId)
@@ -542,9 +557,34 @@ function PostDownloadControls({
   const [chosenPackageId, setChosenPackageId] = useState<number | null>(null)
   const [creatingPackage, setCreatingPackage] = useState(false)
   const selectedPackage = chosenPackageId !== null ? (packageMap(packages).get(chosenPackageId) ?? null) : null
+  const activeFallback = inspectFallback?.url === video.url ? inspectFallback.reason : null
+  const showInspectRemoteZip =
+    canInspectRemoteZip(video) &&
+    onUpdateVideo !== undefined &&
+    (activeFallback === null || activeFallback === "network")
   // Until the history says which files were left out, the ticks may still change.
   const askingHistory =
     lastDownload !== null && ((picksFiles && leftOutQuery.isPending) || (picksSharedFiles && leftOutSharedQuery.isPending))
+
+  async function inspectZip() {
+    if (!onUpdateVideo) return
+    setInspecting(true)
+    setInspectFallback(null)
+    setError(null)
+    try {
+      const outcome = await inspectRemoteZip(video, cookieSource)
+      if (outcome.kind === "inspected") {
+        setChosen(null)
+        onUpdateVideo(outcome.video)
+      } else {
+        setInspectFallback({ url: video.url, reason: outcome.reason })
+      }
+    } catch (caught) {
+      setError(describeDownloadError(caught))
+    } finally {
+      setInspecting(false)
+    }
+  }
 
   async function download() {
     setAdding(true)
@@ -627,15 +667,31 @@ function PostDownloadControls({
               onChange={onChangeCookieSource}
             />
           )}
+          {showInspectRemoteZip && (
+            <Button
+              variant="secondary"
+              loading={inspecting}
+              disabled={adding}
+              onClick={() => void inspectZip()}
+            >
+              <FolderSearch size={14} aria-hidden />
+              {inspecting ? strings.remoteZip.inspecting : strings.remoteZip.inspectContents}
+            </Button>
+          )}
           <Button
             variant="primary"
             loading={adding}
-            disabled={((picksFiles || picksSharedFiles) && picked.size === 0) || askingHistory}
+            disabled={((picksFiles || picksSharedFiles) && picked.size === 0) || askingHistory || inspecting}
             onClick={() => void download()}
           >
             {lastDownload ? strings.preview.downloadAgain : strings.preview.download}
           </Button>
         </div>
+        {activeFallback && (
+          <div className="self-stretch">
+            <StatusMessage tone="neutral" message={remoteZipFallbackMessage(activeFallback)} />
+          </div>
+        )}
         <PickedRuleWarning destination={destination} className="self-stretch" />
         {creatingPackage && (
           <PackageDialog

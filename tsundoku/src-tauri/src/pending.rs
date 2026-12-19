@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use tauri::ipc::{InvokeBody, Request};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tsundoku_core::browsers::CookieSource;
 use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::found_links::{self, FoundLinks};
@@ -253,6 +253,24 @@ pub fn set_pending_shared_files(
     picked: Vec<u32>,
 ) -> Result<(), DownloadError> {
     pending.set_shared_files(id, &picked)
+}
+
+/// Inspects a Ready direct HTTP `.zip` pending link via HTTP `Range` requests on demand (`TSUN-130`).
+#[tauri::command]
+pub async fn inspect_pending_remote_zip(
+    app: AppHandle,
+    id: i64,
+) -> Result<tsundoku_core::remote_zip::RemoteZipInspectOutcome, DownloadError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let pending = app.state::<Arc<PendingLinks>>();
+        pending.inspect_remote_zip(id)
+    })
+    .await
+    .unwrap_or_else(|error| {
+        Err(DownloadError::Storage {
+            detail: error.to_string(),
+        })
+    })
 }
 
 /// Picks one link's folder, or `None` for the one the rules give.

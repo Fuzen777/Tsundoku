@@ -72,6 +72,15 @@ const SEED_CHOICES: readonly { value: RightAwayChoice; label: string }[] = [
   { value: "off", label: text.dontSeed },
 ]
 
+type RemoteZipChoice = "unset" | "inspect" | "whole"
+
+/** A rule's Remote ZIP Archives override: unset follows Settings → Archives. */
+const REMOTE_ZIP_CHOICES: readonly { value: RemoteZipChoice; label: string }[] = [
+  { value: "unset", label: text.inspectRemoteZipChoices.unset },
+  { value: "inspect", label: text.inspectRemoteZipChoices.inspect },
+  { value: "whole", label: text.inspectRemoteZipChoices.whole },
+]
+
 /** A rule's Take Browser Downloads: unset follows Settings → Browser; take, adopt once finished, or leave. */
 type TakeBrowserChoice = "unset" | TakeBrowserAction
 
@@ -455,6 +464,16 @@ function RuleActions({ draft, presets, onChange }: RuleActionsProps) {
           options={UNPACKING_CHOICES}
           value={draft.unpack ?? "default"}
           onChange={(choice) => onChange({ unpack: choice === "default" ? null : choice })}
+        />
+      </Field>
+      <Field label={text.inspectRemoteZip} hint={text.inspectRemoteZipHint}>
+        <SegmentedControl
+          label={text.inspectRemoteZip}
+          options={REMOTE_ZIP_CHOICES}
+          value={draft.inspectRemoteZip === undefined ? "unset" : draft.inspectRemoteZip ? "inspect" : "whole"}
+          onChange={(choice) =>
+            onChange({ inspectRemoteZip: choice === "unset" ? undefined : choice === "inspect" })
+          }
         />
       </Field>
       <Field label={text.seedTorrents} hint={text.seedTorrentsHint}>

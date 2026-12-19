@@ -8,6 +8,7 @@ import type { Listing } from "./bindings/Listing"
 import type { ListingKind } from "./bindings/ListingKind"
 import type { ListingProgress } from "./bindings/ListingProgress"
 import type { SavedTicks } from "./bindings/SavedTicks"
+import type { VideoInfo } from "./bindings/VideoInfo"
 import { isCancelled, needsPassword } from "./errors"
 
 export type PreviewState =
@@ -170,6 +171,14 @@ export function usePreview(onFoldedMirror?: (folded: FoldedMirror) => void) {
     })
   }, [])
 
+  /** Replaces the shown video preview's `VideoInfo` in place (for example after manual remote `.zip` inspection). */
+  const updateVideo = useCallback((video: VideoInfo) => {
+    setState((current) => {
+      if (current.stage !== "ready" || current.preview.kind !== "video") return current
+      return { ...current, preview: { ...current.preview, video } }
+    })
+  }, [])
+
   /** Closes the card, cancelling a fetch in progress. */
   const close = useCallback(() => {
     latestRequest.current += 1
@@ -177,7 +186,7 @@ export function usePreview(onFoldedMirror?: (folded: FoldedMirror) => void) {
     setState({ stage: "idle" })
   }, [])
 
-  return { state, show, openPending, showListing, unlock, close }
+  return { state, show, openPending, showListing, updateVideo, unlock, close }
 }
 
 /** What was dropped on the window: its text (a link, several, or text holding them) and its files, either of which

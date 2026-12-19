@@ -701,6 +701,7 @@ export function App() {
                     void preview.show(retryLink, password, pickingFor.current, cookieSource)
                   }
                   onUnlock={(password) => void preview.unlock(password)}
+                  onUpdateVideo={preview.updateVideo}
                   onAdded={() => {
                     donePicking()
                     preview.close()

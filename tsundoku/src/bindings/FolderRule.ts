@@ -100,4 +100,9 @@ takeBrowser?: TakeBrowserAction,
  * Where matching downloads read browser cookies from (overrides Settings → Cookies per-site default and
  * Automatic). Missing in rules saved before 0.2.200, and omitted from JSON while `None`.
  */
-cookiesFrom?: CookieSource, };
+cookiesFrom?: CookieSource, 
+/**
+ * Override Settings → Archives → Inspect Remote ZIP Contents for matching direct HTTP `.zip` links (`TSUN-130`).
+ * `None` leaves the decision to earlier rules, then Settings.
+ */
+inspectRemoteZip?: boolean, };

@@ -42,6 +42,8 @@ import type { HistoryQuery } from "./bindings/HistoryQuery"
 import type { HistorySize } from "./bindings/HistorySize"
 import type { HistoryStorageEntry } from "./bindings/HistoryStorageEntry"
 import type { HistoryVideo } from "./bindings/HistoryVideo"
+import type { InspectRemoteZipRule } from "./bindings/InspectRemoteZipRule"
+import type { RemoteZipInspectOutcome } from "./bindings/RemoteZipInspectOutcome"
 import type { LinkFileError } from "./bindings/LinkFileError"
 import type { LinkFileKind } from "./bindings/LinkFileKind"
 import type { LinkPreview } from "./bindings/LinkPreview"
@@ -294,6 +296,8 @@ const browserHistoryStandIn: HistoryVideo = {
     fromBrowser: true,
     page: "https://example.com/downloads",
     sizeUnknown: false,
+    remoteZipInspectable: false,
+    remoteZipInspected: false,
   },
   lastDownload: {
     id: 5,
@@ -354,6 +358,8 @@ const executableHistoryStandIn: HistoryVideo = {
     fromBrowser: true,
     page: "https://github.com/example/app/releases",
     sizeUnknown: false,
+    remoteZipInspectable: false,
+    remoteZipInspected: false,
   },
   lastDownload: {
     id: 7,
@@ -1693,7 +1699,7 @@ export const standIns = {
       fanbox: { atOnce: 1, pause: { min: 1, max: 2 } },
     },
     hourlyFileLimit: null,
-    unpack: { enabled: true, place: "smart", after: "recycleBin", passwords: [] },
+    unpack: { enabled: true, place: "smart", after: "recycleBin", passwords: [], inspectRemoteZip: false },
     savePastPasswords: false,
     doubleClick: {
       global: "inApp",
@@ -2289,6 +2295,103 @@ export const standIns = {
     // As the stand-in rules have it: rule 5 unpacks MEGA's archives in place.
     return video.site === "mega" ? { unpacking: "inPlace", rule: 5 } : null
   },
+  ruleInspectRemoteZip(video: VideoInfo, ruleId: string | null = null): InspectRemoteZipRule | null {
+    const picked = standIns.folderRules.findIndex(
+      (rule) => rule.id === ruleId && rule.inspectRemoteZip !== undefined,
+    )
+    if (picked >= 0) {
+      return { inspect: Boolean(standIns.folderRules[picked].inspectRemoteZip), rule: picked + 1 }
+    }
+    for (let index = standIns.folderRules.length - 1; index >= 0; index -= 1) {
+      const rule = standIns.folderRules[index]
+      if (!rule.enabled || rule.manual || rule.inspectRemoteZip === undefined) continue
+      const matches = rule.conditions.every(
+        (cond) =>
+          cond.field === "link" &&
+          video.url.toLowerCase().includes(cond.value.toLowerCase()),
+      )
+      if (matches) return { inspect: rule.inspectRemoteZip, rule: index + 1 }
+    }
+    return null
+  },
+  inspectRemoteZip(video: VideoInfo): Promise<RemoteZipInspectOutcome> {
+    return new Promise((resolve) =>
+      setTimeout(() => {
+        if (video.url.toLowerCase().includes("encrypted.zip")) {
+          resolve({ kind: "fallback", reason: "encrypted" })
+          return
+        }
+        const entries = [
+          { path: "GameAssets/docs/README.md", size: 4_820, picked: true },
+          { path: "GameAssets/textures/hero_albedo.png", size: 18_400_000, picked: true },
+          { path: "GameAssets/textures/env_skybox.hdr", size: 42_600_000, picked: true },
+          { path: "GameAssets/audio/theme.flac", size: 28_900_000, picked: true },
+          { path: "GameAssets/bin/preview.exe", size: 6_120_000, picked: true },
+        ]
+        const inspected: VideoInfo = {
+          ...video,
+          files: { count: entries.length, bytes: entries.reduce((sum, entry) => sum + entry.size, 0) },
+          sharedFiles: entries,
+          direct: {
+            fromBrowser: video.direct?.fromBrowser ?? false,
+            sizeUnknown: false,
+            archiveSize: video.direct?.archiveSize ?? video.files?.bytes ?? 68_400_000,
+            remoteZipInspectable: true,
+            remoteZipInspected: true,
+          },
+        }
+        resolve({ kind: "inspected", video: inspected })
+      }, 250),
+    )
+  },
+  async inspectPendingRemoteZip(id: number): Promise<RemoteZipInspectOutcome> {
+    const entry = standIns.pendingLinks.find((link) => link.id === id)
+    if (!entry?.preview?.video) return { kind: "fallback", reason: "invalidArchive" }
+    const outcome = await standIns.inspectRemoteZip(entry.preview.video)
+    if (outcome.kind === "inspected") {
+      standIns.pendingLinks = standIns.pendingLinks.map((item) =>
+        item.id === id && item.preview ? { ...item, preview: { ...item.preview, video: outcome.video } } : item,
+      )
+      notifyStandInPending()
+    } else if (outcome.reason !== "network") {
+      standIns.pendingLinks = standIns.pendingLinks.map((item) =>
+        item.id === id && item.preview?.video.direct
+          ? {
+              ...item,
+              preview: {
+                ...item.preview,
+                video: {
+                  ...item.preview.video,
+                  direct: { ...item.preview.video.direct, remoteZipInspectable: false },
+                },
+              },
+            }
+          : item,
+      )
+      notifyStandInPending()
+    }
+    return outcome
+  },
+  setPendingSharedFiles(id: number, picked: number[]): void {
+    const pickedSet = new Set(picked)
+    standIns.pendingLinks = standIns.pendingLinks.map((item) => {
+      if (item.id !== id || !item.preview?.video.sharedFiles?.length) return item
+      return {
+        ...item,
+        preview: {
+          ...item.preview,
+          video: {
+            ...item.preview.video,
+            sharedFiles: item.preview.video.sharedFiles.map((file, index) => ({
+              ...file,
+              picked: pickedSet.has(index),
+            })),
+          },
+        },
+      }
+    })
+    notifyStandInPending()
+  },
   ruleTrial(video: VideoInfo, presetId: string | null): RuleTrial {
     const values: RuleTrial["values"] = [
       { field: "site", values: [video.site, video.siteName] },
@@ -2432,7 +2535,13 @@ export const standIns = {
         tags: [],
         links: [],
         trackers: [],
-        direct: { fromBrowser: true, page: "https://files.example.org/releases", sizeUnknown: false },
+        direct: {
+          fromBrowser: true,
+          page: "https://files.example.org/releases",
+          sizeUnknown: false,
+          remoteZipInspectable: false,
+          remoteZipInspected: false,
+        },
       },
       error: {
         kind: "directLinkExpired",
@@ -2460,7 +2569,7 @@ export const standIns = {
         tags: [],
         links: [],
         trackers: [],
-        direct: { fromBrowser: true, sizeUnknown: false },
+        direct: { fromBrowser: true, sizeUnknown: false, remoteZipInspectable: false, remoteZipInspected: false },
       },
       progress: {
         stage: "downloading",
@@ -2815,6 +2924,40 @@ export const standIns = {
     // Read before its first download, so every file is still ticked: the sentence over them doesn't claim they're the
     // ones not picked.
     pendingStandIn(14, "https://gofile.io/d/AgainAgain", { preview: filePostAgainStandIn }),
+    pendingStandIn(143, "https://cdn.example.org/sdk/SDK_Bundle_v3.zip", {
+      preview: {
+        video: {
+          site: "cdn.example.org",
+          siteName: "cdn.example.org",
+          videoId: "sdk-bundle-v3",
+          url: "https://cdn.example.org/sdk/SDK_Bundle_v3.zip",
+          title: "SDK_Bundle_v3.zip",
+          uploader: null,
+          durationSeconds: null,
+          uploadDate: null,
+          thumbnailUrl: null,
+          bestHeight: null,
+          post: null,
+          files: { count: 1, bytes: 96_024_820 },
+          postFiles: [],
+          sharedFiles: [],
+          tags: [],
+          links: [],
+          trackers: [],
+          direct: {
+            fromBrowser: false,
+            sizeUnknown: false,
+            archiveSize: 96_024_820,
+            remoteZipInspectable: true,
+            remoteZipInspected: false,
+          },
+        },
+        lastDownload: null,
+        inQueue: false,
+        missingJsRuntime: false,
+        mirrors: [],
+      },
+    }),
     pendingStandIn(4, "https://www.instagram.com/p/Another1/", { state: "reading" }),
     pendingStandIn(5, "https://www.instagram.com/p/Another2/", {
       state: "waiting",
@@ -3248,6 +3391,57 @@ export const standIns = {
           resolve({ kind: "video", ...postStandIn })
         } else if (link.includes("gofile.io")) {
           resolve({ kind: "video", ...(link.toLowerCase().includes("again") ? filePostAgainStandIn : filePostStandIn) })
+        } else if (link.toLowerCase().endsWith(".zip")) {
+          const fileName = link.split("/").pop() || "GameAssets_v2.zip"
+          const zipVideo: VideoInfo = {
+            site: "cdn.example.org",
+            siteName: "cdn.example.org",
+            videoId: fileName.toLowerCase(),
+            url: link,
+            title: fileName,
+            uploader: null,
+            durationSeconds: null,
+            uploadDate: null,
+            thumbnailUrl: null,
+            bestHeight: null,
+            post: null,
+            files: { count: 1, bytes: 68_400_000 },
+            postFiles: [],
+            sharedFiles: [],
+            tags: [],
+            links: [],
+            trackers: [],
+            direct: {
+              fromBrowser: false,
+              sizeUnknown: false,
+              archiveSize: 68_400_000,
+              remoteZipInspectable: true,
+              remoteZipInspected: false,
+            },
+          }
+          const ruleDecision = standIns.ruleInspectRemoteZip(zipVideo)
+          const autoInspect = ruleDecision ? ruleDecision.inspect : standIns.downloadOptions.unpack.inspectRemoteZip
+          if (autoInspect) {
+            void standIns.inspectRemoteZip(zipVideo).then((outcome) => {
+              resolve({
+                kind: "video",
+                video: outcome.kind === "inspected" ? outcome.video : zipVideo,
+                lastDownload: null,
+                inQueue: false,
+                missingJsRuntime: false,
+                mirrors: [],
+              })
+            })
+            return
+          }
+          resolve({
+            kind: "video",
+            video: zipVideo,
+            lastDownload: null,
+            inQueue: false,
+            missingJsRuntime: false,
+            mirrors: [],
+          })
         } else if (link.includes("mega.nz")) {
           const folder = link.toLowerCase().includes("again")
             ? sharedFolderAgainStandIn

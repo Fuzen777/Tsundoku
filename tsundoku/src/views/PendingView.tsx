@@ -11,6 +11,7 @@ import {
   ExternalLink,
   Film,
   Folder,
+  FolderSearch,
   History,
   Images,
   Inbox,
@@ -33,6 +34,7 @@ import {
   cancelPendingPrefetch,
   confirmWithUser,
   dissolvePackage,
+  inspectPendingRemoteZip,
   openWebPage,
   pickFolder,
   prefetchPendingLinks,
@@ -60,6 +62,7 @@ import type { Preset } from "../bindings/Preset"
 import type { QualitySelection } from "../bindings/QualitySelection"
 import { QualityPickerModal } from "../components/QualityPickerModal"
 import { canChoosePendingQuality, partitionAskPendingLinks } from "../qualityPicker"
+import { canInspectRemoteZip, remoteZipFallbackMessage } from "../remoteZip"
 import {
   AFTER_GROUPS,
   arrange,
@@ -84,6 +87,7 @@ import type { PackagesOverview } from "../bindings/PackagesOverview"
 import type { PendingLink } from "../bindings/PendingLink"
 import type { PreviewError } from "../bindings/PreviewError"
 import type { PresetsOverview } from "../bindings/PresetsOverview"
+import type { RemoteZipFallback } from "../bindings/RemoteZipFallback"
 import type { RulePreset } from "../bindings/RulePreset"
 import type { VideoInfo } from "../bindings/VideoInfo"
 import type { Listing } from "../bindings/Listing"
@@ -1012,6 +1016,8 @@ function PendingRow({
 }: PendingRowProps) {
   const linkPackage = link.packageId !== null ? (packageMap(packages).get(link.packageId) ?? null) : null
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
+  const [inspectingZip, setInspectingZip] = useState(false)
+  const [zipFallback, setZipFallback] = useState<RemoteZipFallback | null>(null)
   const { data: cookieSources = [] } = useBrowserCookieSources()
   const removeLinks = useRemoveLinks()
   const copyLink = useCopyLink()
@@ -1046,6 +1052,27 @@ function PendingRow({
   const toggleShownFiles = onToggleFiles ?? (() => setLocalShowsFiles((shown) => !shown))
   const sharedFiles = video?.sharedFiles ?? []
   const picksFiles = picksFilesOf(link)
+  const showInspectRemoteZip =
+    link.state === "ready" &&
+    !preview?.inQueue &&
+    !link.startWhenRead &&
+    canInspectRemoteZip(video) &&
+    (zipFallback === null || zipFallback === "network")
+  const inspectZip = () => {
+    setActionError(null)
+    setZipFallback(null)
+    setInspectingZip(true)
+    inspectPendingRemoteZip(link.id)
+      .then((outcome) => {
+        if (outcome.kind === "inspected") {
+          if (!showsFiles) toggleShownFiles()
+        } else {
+          setZipFallback(outcome.reason)
+        }
+      })
+      .catch((error: unknown) => setActionError(describeDownloadError(error)))
+      .finally(() => setInspectingZip(false))
+  }
   const nothingPicked = video !== null && nothingPickedIn(video)
   const hold = link.state === "waiting" || link.prefetchState === "queued" ? link.hold : null
   const holdTimeLeft = useTimeLeft(hold?.until ?? null)
@@ -1100,6 +1127,15 @@ function PendingRow({
             label: showsFiles ? strings.postFiles.hideFiles : strings.postFiles.pickFiles,
             icon: ListChecks,
             onSelect: toggleShownFiles,
+          },
+        ]
+      : []),
+    ...(showInspectRemoteZip
+      ? [
+          {
+            label: strings.remoteZip.inspectContents,
+            icon: FolderSearch,
+            onSelect: inspectZip,
           },
         ]
       : []),
@@ -1354,6 +1390,7 @@ function PendingRow({
           </StatusMessage>
         )}
         {actionError && <StatusMessage tone="danger" {...actionError} />}
+        {zipFallback && <StatusMessage tone="neutral" message={remoteZipFallbackMessage(zipFallback)} />}
       </div>
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
         {video && !video.post && !video.files && !preview?.inQueue && (
@@ -1389,6 +1426,14 @@ function PendingRow({
             icon={ListChecks}
             aria-expanded={showsFiles}
             onClick={toggleShownFiles}
+          />
+        )}
+        {showInspectRemoteZip && (
+          <IconButton
+            label={inspectingZip ? strings.remoteZip.inspecting : strings.remoteZip.inspectContents}
+            icon={inspectingZip ? Loader2 : FolderSearch}
+            disabled={busy || inspectingZip}
+            onClick={inspectZip}
           />
         )}
         {link.state === "needsPicking" ? (

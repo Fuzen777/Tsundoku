@@ -211,6 +211,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   entry("posts-file-name", "settings-posts", text.posts, ["post", "file name", "template", "placeholder", "account", "date", "tags", "images"]),
   entry("windows-long-paths", "settings-posts", strings.settings.longPaths.title, ["long paths", "max_path", "260", "windows", "truncate", "uac"]),
   entry("archives", "settings-archives", text.archives, ["archive", "unpack", "extract", "zip", "rar", "7z", "recycle bin"]),
+  entry("inspect-remote-zip", "settings-archives", text.inspectRemoteZip, ["remote zip", "inspect", "peek", "range", "selective", "zip", "archive"]),
   entry("watched", "settings-watched", text.watched, ["feeds", "follow", "rss", "watched", "schedule", "check automatically", "new items start", "unticked", "ticked", "daily"]),
 
   // Torrents

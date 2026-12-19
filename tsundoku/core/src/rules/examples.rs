@@ -227,6 +227,7 @@ impl Past {
                 page: page.clone().flatten(),
                 size_unknown: details.size == Some(None),
                 store_id: None,
+                ..DirectDetails::default()
             });
         }
         let as_if_from_browser = from_browser.is_none().then(|| VideoInfo {
@@ -235,6 +236,7 @@ impl Past {
                 page: None,
                 size_unknown: false,
                 store_id: None,
+                ..DirectDetails::default()
             }),
             ..video.clone()
         });
@@ -533,6 +535,7 @@ mod tests {
             torrent_folder: None,
             take_browser: None,
             cookies_from: None,
+            inspect_remote_zip: None,
         }
     }
 

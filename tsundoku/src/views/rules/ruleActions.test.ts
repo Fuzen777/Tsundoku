@@ -33,6 +33,16 @@ describe("describeActions", () => {
     expect(describeActions({ ...newRule(), unpack: "off" }, [audioMp3])).toEqual(["Leaves archives packed"])
   })
 
+  it("describes remote zip inspection overrides", () => {
+    expect(describeActions({ ...newRule(), inspectRemoteZip: true }, [audioMp3])).toEqual([
+      "Inspects remote .zip contents",
+    ])
+    expect(describeActions({ ...newRule(), inspectRemoteZip: false }, [audioMp3])).toEqual([
+      "Downloads remote .zip whole",
+    ])
+    expect(describeActions({ ...newRule(), inspectRemoteZip: undefined }, [audioMp3])).toEqual([])
+  })
+
   it("says whether torrents seed, nothing while it leaves that to the others", () => {
     expect(describeActions({ ...newRule(), seed: false }, [audioMp3])).toEqual(["Doesn't seed torrents"])
     expect(describeActions({ ...newRule(), seed: true }, [audioMp3])).toEqual(["Seeds torrents"])

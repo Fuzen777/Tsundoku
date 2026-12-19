@@ -952,6 +952,7 @@ mod tests {
                 page: None,
                 size_unknown: false,
                 store_id: None,
+                ..DirectDetails::default()
             }),
             ..sample_video(
                 "example.com",

@@ -31,6 +31,7 @@ use crate::passwords::{self, Password};
 use crate::patreon;
 use crate::pending::LinkReader;
 use crate::pixiv_account;
+use crate::remote_zip;
 use crate::rules;
 use crate::settings::{CookiesBrowser, Settings, SettingsStore};
 use crate::short_links::{self, ShortLink};
@@ -243,6 +244,10 @@ impl PreviewService {
                                 rule_source: rule_source.as_ref(),
                                 explicit_source: explicit_source.as_ref(),
                             },
+                            Some(DirectReadContext {
+                                settings: &settings,
+                                rule_id,
+                            }),
                             &link,
                             password,
                             None,
@@ -415,6 +420,10 @@ impl PreviewService {
                         rule_source: rule_source.as_ref(),
                         explicit_source: explicit_source.as_ref(),
                     },
+                    Some(DirectReadContext {
+                        settings: &settings,
+                        rule_id,
+                    }),
                     &link,
                     None,
                     None,
@@ -795,6 +804,10 @@ impl LinkReader for ToolReader {
                 rule_source: rule_source.as_ref(),
                 explicit_source: explicit_source.as_ref(),
             },
+            Some(DirectReadContext {
+                settings: &settings,
+                rule_id,
+            }),
             link,
             any_page,
             password,
@@ -822,6 +835,10 @@ impl LinkReader for ToolReader {
                 rule_source: rule_source.as_ref(),
                 explicit_source: explicit_source.as_ref(),
             },
+            Some(DirectReadContext {
+                settings: &settings,
+                rule_id,
+            }),
             link,
             any_page,
             password,
@@ -847,6 +864,10 @@ impl LinkReader for ToolReader {
                 rule_source: rule_source.as_ref(),
                 explicit_source: explicit_source.as_ref(),
             },
+            Some(DirectReadContext {
+                settings: &settings,
+                rule_id,
+            }),
             link,
             None,
             None,
@@ -891,6 +912,10 @@ impl crate::watched::ListingReader for ToolReader {
                 rule_source: rule_source.as_ref(),
                 explicit_source: explicit_source.as_ref(),
             },
+            Some(DirectReadContext {
+                settings: &settings,
+                rule_id: None,
+            }),
             url,
             None,
             Some(reached),
@@ -953,6 +978,13 @@ fn preview_of(
             })
         }
     }
+}
+
+/// Settings and optional picked rule consulted when deciding whether to auto-peek direct HTTP `.zip` links (`TSUN-130`).
+#[derive(Clone, Copy)]
+struct DirectReadContext<'a> {
+    settings: &'a Settings,
+    rule_id: Option<&'a str>,
 }
 
 /// Cookie settings and per-item/rule overrides resolved together when running yt-dlp / gallery-dl for a link.
@@ -1041,17 +1073,19 @@ impl LinkTools {
 fn read_with_tools(
     tools: &ToolManager,
     cookies: CookieContext<'_>,
+    direct_ctx: Option<DirectReadContext<'_>>,
     link: &str,
     any_page: bool,
     password: Option<&Password>,
     cancel: &CancelToken,
 ) -> Result<Fetched, PreviewError> {
-    read_with_tools_and_mirrors(tools, cookies, link, any_page, password, cancel).0
+    read_with_tools_and_mirrors(tools, cookies, direct_ctx, link, any_page, password, cancel).0
 }
 
 fn read_with_tools_and_mirrors(
     tools: &ToolManager,
     cookies: CookieContext<'_>,
+    direct_ctx: Option<DirectReadContext<'_>>,
     link: &str,
     any_page: bool,
     password: Option<&Password>,
@@ -1062,7 +1096,9 @@ fn read_with_tools_and_mirrors(
         Err(error) => return (Err(error), Vec::new()),
     };
     let read_one = |candidate: &str| {
-        read_single_with_tools(tools, cookies, candidate, any_page, password, cancel)
+        read_single_with_tools(
+            tools, cookies, direct_ctx, candidate, any_page, password, cancel,
+        )
     };
     if let Some(resolved) = &followed.aggregator {
         return read_aggregator_with(&followed, resolved, cancel, read_one, |error, candidate| {
@@ -1173,6 +1209,7 @@ fn read_aggregator_with(
 fn read_single_with_tools(
     tools: &ToolManager,
     cookies: CookieContext<'_>,
+    direct_ctx: Option<DirectReadContext<'_>>,
     link: &str,
     any_page: bool,
     password: Option<&Password>,
@@ -1220,7 +1257,7 @@ fn read_single_with_tools(
             Ok(item) => direct_probe_mode(&item.video),
             Err(error) => is_direct_fallback_error(error, link).then_some(false),
         }
-        && let Some(video) = try_read_direct_file(link, skip_media, cancel)
+        && let Some(video) = try_read_direct_file(link, skip_media, direct_ctx, cancel)
     {
         Ok(Fetched {
             video,
@@ -1235,9 +1272,11 @@ fn read_single_with_tools(
 /// Reads `link` (from `normalize_link`) for the preview card: as `read_with_tools` does, except that a channel,
 /// playlist or account is listed (`listing::read`), and so is another site's playlist that yt-dlp answers with. For a
 /// watched source's check, `reached` says when the items read reach what it saw before (`listing::read_for_check`).
+#[expect(clippy::too_many_arguments)]
 fn read_for_preview(
     tools: &ToolManager,
     cookies: CookieContext<'_>,
+    direct_ctx: Option<DirectReadContext<'_>>,
     link: &str,
     password: Option<&Password>,
     reached: Option<&dyn Fn(&Listing) -> bool>,
@@ -1265,6 +1304,7 @@ fn read_for_preview(
             match read_single_for_preview(
                 tools,
                 cookies,
+                direct_ctx,
                 &candidate,
                 password,
                 reached,
@@ -1324,9 +1364,17 @@ fn read_for_preview(
     }
 
     let link = followed.link.as_str();
-    let mut found =
-        read_single_for_preview(tools, cookies, link, password, reached, cancel, on_progress)
-            .map_err(|error| followed.explain(with_sign_in_state(error, cookies, link)))?;
+    let mut found = read_single_for_preview(
+        tools,
+        cookies,
+        direct_ctx,
+        link,
+        password,
+        reached,
+        cancel,
+        on_progress,
+    )
+    .map_err(|error| followed.explain(with_sign_in_state(error, cookies, link)))?;
     if let Found::One(fetched) = &mut found
         && followed.short_link.is_some()
     {
@@ -1341,9 +1389,11 @@ fn read_for_preview(
     Ok(found)
 }
 
+#[expect(clippy::too_many_arguments)]
 fn read_single_for_preview(
     tools: &ToolManager,
     cookies: CookieContext<'_>,
+    direct_ctx: Option<DirectReadContext<'_>>,
     link: &str,
     password: Option<&Password>,
     reached: Option<&dyn Fn(&Listing) -> bool>,
@@ -1427,7 +1477,8 @@ fn read_single_for_preview(
         Ok(Found::One(item)) => direct_probe_mode(&item.video),
         Ok(Found::Listing(_)) => None,
         Err(error) => is_direct_fallback_error(error, link).then_some(false),
-    } && let Some(video) = try_read_direct_file(link, skip_media, cancel)
+    } && let Some(video) =
+        try_read_direct_file(link, skip_media, direct_ctx, cancel)
     {
         Ok(Found::One(Fetched {
             video,
@@ -1484,7 +1535,12 @@ fn is_web_or_text_type(media_type: &str) -> bool {
         )
 }
 
-fn try_read_direct_file(link: &str, skip_media: bool, cancel: &CancelToken) -> Option<VideoInfo> {
+fn try_read_direct_file(
+    link: &str,
+    skip_media: bool,
+    direct_ctx: Option<DirectReadContext<'_>>,
+    cancel: &CancelToken,
+) -> Option<VideoInfo> {
     if cancel.is_cancelled() {
         return None;
     }
@@ -1573,7 +1629,9 @@ fn try_read_direct_file(link: &str, skip_media: bool, cancel: &CancelToken) -> O
             .unwrap_or("direct")
             .to_owned();
         let video_id = crate::downloads::direct_video_id(&final_url, &title);
-        return Some(VideoInfo {
+        let inspectable = remote_zip::accept_ranges_bytes(headers)
+            && remote_zip::is_zip_candidate(&title, &media_type);
+        let mut video = VideoInfo {
             site: site.clone(),
             site_name: site,
             video_id,
@@ -1603,9 +1661,23 @@ fn try_read_direct_file(link: &str, skip_media: bool, cancel: &CancelToken) -> O
                 page: None,
                 size_unknown: false,
                 store_id: None,
+                archive_size: Some(size),
+                remote_zip_inspectable: inspectable,
+                remote_zip_inspected: false,
             }),
             checksum: None,
-        });
+        };
+        drop(response);
+        if inspectable
+            && direct_ctx.is_some_and(|ctx| {
+                rules::should_inspect_remote_zip(ctx.settings, &video, ctx.rule_id)
+            })
+            && remote_zip::inspect_video(&mut video, None, cancel)
+                .is_err_and(|error| matches!(error, PreviewError::Cancelled))
+        {
+            return None;
+        }
+        return Some(video);
     }
     None
 }
@@ -2296,7 +2368,7 @@ mod tests {
         });
 
         let cancel = CancelToken::new();
-        let zip = try_read_direct_file(&server.url("/files/mod-pack.zip"), false, &cancel)
+        let zip = try_read_direct_file(&server.url("/files/mod-pack.zip"), false, None, &cancel)
             .expect("direct zip succeeds");
         assert_eq!(zip.title, "mod-pack.zip");
         assert_eq!(zip.files.as_ref().map(|f| f.bytes), Some(4096));
@@ -2307,24 +2379,31 @@ mod tests {
                 page: None,
                 size_unknown: false,
                 store_id: None,
+                archive_size: Some(4096),
+                remote_zip_inspectable: false,
+                remote_zip_inspected: false,
             })
         );
 
-        let attached = try_read_direct_file(&server.url("/dl/42"), false, &cancel)
+        let attached = try_read_direct_file(&server.url("/dl/42"), false, None, &cancel)
             .expect("attachment succeeds");
         assert_eq!(attached.title, "installer.exe");
         assert_eq!(attached.files.as_ref().map(|f| f.bytes), Some(2048));
 
-        let redirected = try_read_direct_file(&server.url("/redirect-me"), false, &cancel)
+        let redirected = try_read_direct_file(&server.url("/redirect-me"), false, None, &cancel)
             .expect("redirect to zip succeeds");
         assert_eq!(redirected.url, server.url("/files/mod-pack.zip"));
         assert_eq!(redirected.title, "mod-pack.zip");
 
-        assert!(try_read_direct_file(&server.url("/page.html"), false, &cancel).is_none());
-        assert!(try_read_direct_file(&server.url("/sample.torrent"), false, &cancel).is_none());
-        assert!(try_read_direct_file(&server.url("/missing.zip"), false, &cancel).is_none());
-        assert!(try_read_direct_file(&server.url("/video.mp4"), true, &cancel).is_none());
-        assert!(try_read_direct_file(&server.url("/files/mod-pack.zip"), true, &cancel).is_some());
+        assert!(try_read_direct_file(&server.url("/page.html"), false, None, &cancel).is_none());
+        assert!(
+            try_read_direct_file(&server.url("/sample.torrent"), false, None, &cancel).is_none()
+        );
+        assert!(try_read_direct_file(&server.url("/missing.zip"), false, None, &cancel).is_none());
+        assert!(try_read_direct_file(&server.url("/video.mp4"), true, None, &cancel).is_none());
+        assert!(
+            try_read_direct_file(&server.url("/files/mod-pack.zip"), true, None, &cancel).is_some()
+        );
 
         assert_eq!(
             direct_probe_mode(&VideoInfo {
@@ -2481,5 +2560,76 @@ mod tests {
                 .any(|entry| entry.kind == mirrors::MirrorKind::Aggregator && entry.url == agg_url),
             "aggregator URL must remain saved as alias: {all_mirrors:?}"
         );
+    }
+
+    #[test]
+    fn direct_zip_marks_inspectable_and_auto_peeks_only_when_opted_in() {
+        use std::io::{Cursor, Write};
+        use zip::ZipWriter;
+        use zip::write::SimpleFileOptions;
+
+        use crate::hosts::test_server::{Reply, TestServer};
+
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut cursor);
+            zip.start_file("dir/file.txt", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"zipped").unwrap();
+            zip.finish().unwrap();
+        }
+        let archive = cursor.into_inner();
+        let server = TestServer::start(move |request| {
+            if let Some(range) = request.header("range") {
+                let span = range.strip_prefix("bytes=").unwrap();
+                let (s, e) = span.split_once('-').unwrap();
+                let start = s.parse::<usize>().unwrap();
+                let end = e
+                    .parse::<usize>()
+                    .unwrap_or(archive.len() - 1)
+                    .min(archive.len() - 1);
+                return Reply::new(206, archive[start..=end].to_vec())
+                    .with("Content-Type", "application/zip")
+                    .with("Accept-Ranges", "bytes")
+                    .with(
+                        "Content-Range",
+                        format!("bytes {start}-{end}/{}", archive.len()),
+                    );
+            }
+            Reply::new(200, archive.clone())
+                .with("Content-Type", "application/zip")
+                .with("Accept-Ranges", "bytes")
+        });
+
+        let cancel = CancelToken::new();
+        let mut settings = Settings::default();
+        let off = try_read_direct_file(
+            &server.url("/pack.zip"),
+            false,
+            Some(DirectReadContext {
+                settings: &settings,
+                rule_id: None,
+            }),
+            &cancel,
+        )
+        .unwrap();
+        assert!(off.direct.as_ref().unwrap().remote_zip_inspectable);
+        assert!(!off.direct.as_ref().unwrap().remote_zip_inspected);
+        assert!(off.shared_files.is_empty());
+
+        settings.downloads.unpack.inspect_remote_zip = true;
+        let on = try_read_direct_file(
+            &server.url("/pack.zip"),
+            false,
+            Some(DirectReadContext {
+                settings: &settings,
+                rule_id: None,
+            }),
+            &cancel,
+        )
+        .unwrap();
+        assert!(on.direct.as_ref().unwrap().remote_zip_inspected);
+        assert_eq!(on.shared_files.len(), 1);
+        assert_eq!(on.shared_files[0].path, "dir/file.txt");
     }
 }

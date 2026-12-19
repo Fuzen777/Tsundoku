@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.219 · 2026-12-19
+
+### Added
+
+- **Remote `.zip` Peeking and Selective HTTP Range Download (TSUN-130)**: direct HTTP(S) `.zip` links whose servers advertise `Accept-Ranges: bytes` can now be inspected before downloading by reading only the archive tail (EOCD / ZIP64) and Central Directory (capped at 4 MiB). Adds an opt-in **Inspect Remote ZIP Contents** setting in **Settings → Downloads → Archives** (default **Off**), a per-rule tri-state override (**Use Setting** / **Inspect Contents** / **Download Whole Archive**) in **Rules** and **Test a Link**, and manual **Inspect Contents** actions on the **Preview Card** and **Pending** rows. Entries reuse `SharedFilesList` with History partial-pick memory: leaving every file ticked downloads the whole `.zip` normally (preserving true HTTP `Content-Length`), while picking a subset fetches only those entries' byte spans via resumable `Range` requests and extracts them directly into the destination folder using `zip`. Non-Range servers, encrypted archives, unsupported compression, unsafe (`..`) paths, empty archives, and Central Directories over 4 MiB fall back cleanly to downloading the whole `.zip`.
+
 ## 0.2.218 · 2026-12-19
 
 ### Added

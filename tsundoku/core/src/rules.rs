@@ -145,6 +145,11 @@ pub struct FolderRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cookies_from: Option<CookieSource>,
+    /// Override Settings → Archives → Inspect Remote ZIP Contents for matching direct HTTP `.zip` links (`TSUN-130`).
+    /// `None` leaves the decision to earlier rules, then Settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub inspect_remote_zip: Option<bool>,
 }
 
 /// How an automatic rule handles matching browser downloads (`FolderRule.take_browser`). Deserializes both
@@ -505,6 +510,16 @@ pub struct CookiesFromRule {
     pub rule: u32,
 }
 
+/// Whether matching direct `.zip` links are inspected via HTTP `Range` requests, and the rule that says so (`TSUN-130`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InspectRemoteZipRule {
+    pub inspect: bool,
+    /// The rule, numbered from 1 as the Rules view lists them.
+    pub rule: u32,
+}
+
 /// Whether browser downloads are taken by the rules, and the rule that says so, for Rules' Test a Link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -700,6 +715,7 @@ pub fn with_catch_all_first(rules: Vec<FolderRule>) -> Vec<FolderRule> {
             torrent_folder: None,
             take_browser: None,
             cookies_from: None,
+            inspect_remote_zip: None,
             join: ConditionJoin::All,
             ..rule
         },
@@ -741,6 +757,7 @@ pub fn catch_all_rule() -> FolderRule {
         torrent_folder: None,
         take_browser: None,
         cookies_from: None,
+        inspect_remote_zip: None,
         join: ConditionJoin::All,
     }
 }
@@ -780,6 +797,7 @@ pub fn small_browser_downloads_rule() -> FolderRule {
         torrent_folder: None,
         take_browser: Some(TakeBrowserAction::Adopt),
         cookies_from: None,
+        inspect_remote_zip: None,
         join: ConditionJoin::All,
     }
 }
@@ -838,6 +856,7 @@ pub fn posts_folder_rule(folder: &str) -> FolderRule {
         torrent_folder: None,
         take_browser: None,
         cookies_from: None,
+        inspect_remote_zip: None,
         join: ConditionJoin::All,
     }
 }
@@ -1364,6 +1383,7 @@ impl FolderRule {
                 .clone()
                 .and_then(CookieSource::normalized)
                 .is_none()
+            && self.inspect_remote_zip.is_none()
         {
             return Err(RuleError::NoAction { rule: number });
         }
@@ -1877,6 +1897,48 @@ pub fn seeding_rule(
                     .then(|| decided(index, rule))
                     .flatten()
             })
+        })
+}
+
+/// Whether matching direct HTTP `.zip` links are inspected via HTTP `Range` requests: as the picked rule says when it
+/// sets one, else as the last matching automatic rule says. `None` leaves it to Settings → Archives.
+pub fn inspect_remote_zip_rule(
+    rules: &[FolderRule],
+    subject: &RuleSubject<'_>,
+    picked: Option<&str>,
+) -> Option<InspectRemoteZipRule> {
+    let decided = |index: usize, rule: &FolderRule| {
+        rule.inspect_remote_zip.map(|inspect| InspectRemoteZipRule {
+            inspect,
+            rule: rule_number(index),
+        })
+    };
+    picked_rule(rules, picked)
+        .and_then(|(index, rule)| decided(index, rule))
+        .or_else(|| {
+            rules.iter().enumerate().rev().find_map(|(index, rule)| {
+                (rule.applies_by_itself() && rule.matches(subject))
+                    .then(|| decided(index, rule))
+                    .flatten()
+            })
+        })
+}
+
+/// Effective remote `.zip` auto-inspection choice combining Rules overrides and Settings → Archives.
+pub fn should_inspect_remote_zip(
+    settings: &crate::settings::Settings,
+    video: &VideoInfo,
+    picked: Option<&str>,
+) -> bool {
+    let subject = RuleSubject {
+        video,
+        preset: None,
+        file_types: &settings.file_types.0,
+        known_size: None,
+    };
+    inspect_remote_zip_rule(&settings.rules.list, &subject, picked)
+        .map_or(settings.downloads.unpack.inspect_remote_zip, |decided| {
+            decided.inspect
         })
 }
 
@@ -3199,6 +3261,7 @@ mod tests {
             torrent_folder: None,
             take_browser: None,
             cookies_from: None,
+            inspect_remote_zip: None,
             join: ConditionJoin::All,
         }
     }
@@ -5551,6 +5614,7 @@ mod tests {
             page: Some("https://example.com/post/42".to_owned()),
             size_unknown: false,
             store_id: None,
+            ..crate::metadata::DirectDetails::default()
         });
 
         let starter = small_browser_downloads_rule();
@@ -5994,6 +6058,7 @@ mod tests {
             page: Some("https://www.nexusmods.com/skyrim/mods/1".to_owned()),
             size_unknown: false,
             store_id: None,
+            ..crate::metadata::DirectDetails::default()
         });
         let leave = SkipRule {
             enabled: true,
@@ -6114,5 +6179,80 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn inspect_remote_zip_rule_validates_and_overrides_global_setting() {
+        let mut settings = crate::settings::Settings::default();
+        assert!(!settings.downloads.unpack.inspect_remote_zip);
+        let zip_video = VideoInfo {
+            site: "cdn.example.org".to_owned(),
+            site_name: "cdn.example.org".to_owned(),
+            video_id: "z1".to_owned(),
+            url: "https://cdn.example.org/pack.zip".to_owned(),
+            title: "pack.zip".to_owned(),
+            uploader: None,
+            account: None,
+            duration_seconds: None,
+            upload_date: None,
+            thumbnail_url: None,
+            best_height: None,
+            post: None,
+            files: Some(FileContents {
+                count: 1,
+                bytes: 2048,
+            }),
+            post_files: Vec::new(),
+            shared_files: Vec::new(),
+            playlist: None,
+            tags: Vec::new(),
+            pixiv: None,
+            fanbox: None,
+            links: Vec::new(),
+            trackers: Vec::new(),
+            direct: Some(crate::metadata::DirectDetails {
+                archive_size: Some(2048),
+                remote_zip_inspectable: true,
+                ..crate::metadata::DirectDetails::default()
+            }),
+            checksum: None,
+        };
+        assert!(!should_inspect_remote_zip(&settings, &zip_video, None));
+
+        let inspect_rule = FolderRule {
+            id: "r-zip-on".to_owned(),
+            inspect_remote_zip: Some(true),
+            ..rule(
+                vec![condition(
+                    RuleField::Link,
+                    RuleOperator::Contains,
+                    "cdn.example.org",
+                )],
+                "",
+            )
+        };
+        assert!(inspect_rule.validate(2).is_ok());
+        settings.rules.list = vec![catch_all_rule(), inspect_rule];
+        assert!(should_inspect_remote_zip(&settings, &zip_video, None));
+
+        settings.downloads.unpack.inspect_remote_zip = true;
+        settings.rules.list.push(FolderRule {
+            id: "r-zip-off".to_owned(),
+            inspect_remote_zip: Some(false),
+            ..rule(
+                vec![condition(
+                    RuleField::Link,
+                    RuleOperator::Contains,
+                    "pack.zip",
+                )],
+                "",
+            )
+        });
+        assert!(!should_inspect_remote_zip(&settings, &zip_video, None));
+        assert!(should_inspect_remote_zip(
+            &settings,
+            &zip_video,
+            Some("r-zip-on")
+        ));
     }
 }

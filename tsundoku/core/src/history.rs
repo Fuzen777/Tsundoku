@@ -5572,6 +5572,7 @@ mod tests {
                 page: Some("https://example.com/".to_owned()),
                 size_unknown: false,
                 store_id: Some("7".to_owned()),
+                ..crate::metadata::DirectDetails::default()
             }),
             ..video("example.com", "file", "File", "Someone", 0.0)
         };

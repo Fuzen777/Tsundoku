@@ -4,4 +4,18 @@
  * Details kept on a direct HTTP file `VideoInfo` so Rules and Downloads tell browser hand-offs apart from pasted
  * file hosts, match `Page`, and avoid treating unknown-size browser downloads as 0 B.
  */
-export type DirectDetails = { fromBrowser: boolean, page?: string, sizeUnknown: boolean, storeId?: string, };
+export type DirectDetails = { fromBrowser: boolean, page?: string, sizeUnknown: boolean, storeId?: string, 
+/**
+ * Exact HTTP `Content-Length` of a remote `.zip` archive so whole-archive download validation stays accurate
+ * even after `video.files.bytes` reflects uncompressed entries (`TSUN-130`).
+ */
+archiveSize?: number, 
+/**
+ * True when the direct HTTP probe confirmed `Accept-Ranges: bytes`, known `size > 0`, and `.zip` extension
+ * or `application/zip` MIME type (`TSUN-130`).
+ */
+remoteZipInspectable: boolean, 
+/**
+ * True once remote `.zip` Central Directory inspection populated `video.shared_files` (`TSUN-130`).
+ */
+remoteZipInspected: boolean, };

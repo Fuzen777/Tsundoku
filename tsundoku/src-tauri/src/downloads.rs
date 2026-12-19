@@ -20,9 +20,9 @@ use tsundoku_core::rules::examples::RuleExamples;
 use tsundoku_core::rules::suggestions::{self, RuleSuggestions};
 use tsundoku_core::rules::trial::RuleTrial;
 use tsundoku_core::rules::{
-    self, CookiesFromRule, Destination, DestinationQuery, FolderRule, RightAwayRule, RuleError,
-    RuleManager, RulePreset, RulePresetQuery, RuleSubject, SkipRules, TakeBrowserAction,
-    TakeBrowserRule, UnpackingRule,
+    self, CookiesFromRule, Destination, DestinationQuery, FolderRule, InspectRemoteZipRule,
+    RightAwayRule, RuleError, RuleManager, RulePreset, RulePresetQuery, RuleSubject, SkipRules,
+    TakeBrowserAction, TakeBrowserRule, UnpackingRule,
 };
 use tsundoku_core::settings::{
     DownloadSettings, FoldedHeaders, ListArrangements, PickerLayouts, SettingsStore,
@@ -335,6 +335,26 @@ pub fn rule_unpacking(
         known_size: None,
     };
     rules::unpacking_rule(&manager.list(), &subject, rule_id.as_deref())
+}
+
+/// Whether matching direct HTTP `.zip` links are auto-inspected via HTTP `Range`, with the deciding rule (`TSUN-130`).
+#[tauri::command]
+pub fn rule_inspect_remote_zip(
+    manager: Rules<'_>,
+    presets: Presets<'_>,
+    video: VideoInfo,
+    preset_id: Option<String>,
+    rule_id: Option<String>,
+) -> Option<InspectRemoteZipRule> {
+    let preset = preset_id.and_then(|id| presets.get(&id));
+    let file_types = manager.file_types();
+    let subject = RuleSubject {
+        video: &video,
+        preset: preset.as_ref(),
+        file_types: &file_types,
+        known_size: None,
+    };
+    rules::inspect_remote_zip_rule(&manager.list(), &subject, rule_id.as_deref())
 }
 
 /// What the Rules editor suggests for conditions' values: the history's sites and uploaders, the torrents' names and

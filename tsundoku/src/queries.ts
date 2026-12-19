@@ -77,6 +77,7 @@ import {
   setWatchedSourceDisabled,
   setWatchedSourcePinned,
   getRuleRightAway,
+  getRuleInspectRemoteZip,
   getRuleSkipClipboard,
   getRuleTakeBrowser,
   getRuleUnpacking,
@@ -486,6 +487,20 @@ export function useRuleUnpacking(
   return useQuery({
     queryKey: [...queryKeys.ruleUnpacking, video?.site, video?.videoId, presetId, ruleId],
     queryFn: () => (video ? getRuleUnpacking(video, presetId, ruleId) : null),
+    enabled: enabled && video !== null,
+  })
+}
+
+/** Whether a rule overrides Settings → Archives → Inspect Remote ZIP Contents for matching direct `.zip` links. */
+export function useRuleInspectRemoteZip(
+  video: VideoInfo | null,
+  presetId: string | null,
+  enabled: boolean,
+  ruleId: string | null = null,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.ruleInspectRemoteZip, video?.site, video?.videoId, presetId, ruleId],
+    queryFn: () => (video ? getRuleInspectRemoteZip(video, presetId, ruleId) : null),
     enabled: enabled && video !== null,
   })
 }

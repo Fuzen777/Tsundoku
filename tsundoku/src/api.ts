@@ -55,6 +55,8 @@ import type { HistoryInsights } from "./bindings/HistoryInsights"
 import type { HistoryQuery } from "./bindings/HistoryQuery"
 import type { HistoryPage } from "./bindings/HistoryPage"
 import type { HistorySize } from "./bindings/HistorySize"
+import type { InspectRemoteZipRule } from "./bindings/InspectRemoteZipRule"
+import type { RemoteZipInspectOutcome } from "./bindings/RemoteZipInspectOutcome"
 import type { FoldedMirror } from "./bindings/FoldedMirror"
 import type { MirrorEntry } from "./bindings/MirrorEntry"
 import type { LinkFileKind } from "./bindings/LinkFileKind"
@@ -178,6 +180,7 @@ export const queryKeys = {
   ruleCookiesFrom: ["rule-cookies-from"],
   ruleSkipClipboard: ["rule-skip-clipboard"],
   ruleUnpacking: ["rule-unpacking"],
+  ruleInspectRemoteZip: ["rule-inspect-remote-zip"],
   ruleTrial: ["rule-trial"],
   skipRules: ["skip-rules"],
   ruleSuggestions: ["rule-suggestions"],
@@ -1093,6 +1096,31 @@ export function getRuleUnpacking(
   return invoke<UnpackingRule | null>("rule_unpacking", { video, presetId, ruleId })
 }
 
+/** Whether a rule overrides Settings → Archives → Inspect Remote ZIP Contents for matching direct `.zip` links. */
+export function getRuleInspectRemoteZip(
+  video: VideoInfo,
+  presetId: string | null,
+  ruleId: string | null = null,
+): Promise<InspectRemoteZipRule | null> {
+  if (!isTauri()) return Promise.resolve(standIns.ruleInspectRemoteZip(video, ruleId))
+  return invoke<InspectRemoteZipRule | null>("rule_inspect_remote_zip", { video, presetId, ruleId })
+}
+
+/** Inspects a direct HTTP `.zip` link's Central Directory on demand via HTTP `Range` requests (`TSUN-130`). */
+export function inspectRemoteZip(
+  video: VideoInfo,
+  cookieSource: CookieSource | null = null,
+): Promise<RemoteZipInspectOutcome> {
+  if (!isTauri()) return standIns.inspectRemoteZip(video)
+  return invoke<RemoteZipInspectOutcome>("inspect_remote_zip", { video, cookieSource })
+}
+
+/** Inspects a Ready direct HTTP `.zip` Pending link via HTTP `Range` requests and updates it in SQLite (`TSUN-130`). */
+export function inspectPendingRemoteZip(id: number): Promise<RemoteZipInspectOutcome> {
+  if (!isTauri()) return standIns.inspectPendingRemoteZip(id)
+  return invoke<RemoteZipInspectOutcome>("inspect_pending_remote_zip", { id })
+}
+
 /** What the rules see of a read link (each condition's values, the size) and what they make of it besides the folder
  * and the rest: the automatic rules that match, and its file name. `presetId` is the preset it would start with, none
  * for a post or a file host's files; `ruleId` the rule picked for it, if any. For Rules' Test a Link. */
@@ -1463,7 +1491,10 @@ export async function setPendingPostFiles(id: number, picked: number[]): Promise
 /** Picks which files of a read shared folder one link downloads, by their place in its list, from 0. Rejects with a
  * DownloadError. */
 export async function setPendingSharedFiles(id: number, picked: number[]): Promise<void> {
-  if (!isTauri()) return outsideTauri()
+  if (!isTauri()) {
+    standIns.setPendingSharedFiles(id, picked)
+    return
+  }
   await invoke("set_pending_shared_files", { id, picked })
 }
 

@@ -100,7 +100,7 @@ pub struct VideoInfo {
 
 /// Details kept on a direct HTTP file `VideoInfo` so Rules and Downloads tell browser hand-offs apart from pasted
 /// file hosts, match `Page`, and avoid treating unknown-size browser downloads as 0 B.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct DirectDetails {
@@ -114,6 +114,18 @@ pub struct DirectDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub store_id: Option<String>,
+    /// Exact HTTP `Content-Length` of a remote `.zip` archive so whole-archive download validation stays accurate
+    /// even after `video.files.bytes` reflects uncompressed entries (`TSUN-130`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub archive_size: Option<u64>,
+    /// True when the direct HTTP probe confirmed `Accept-Ranges: bytes`, known `size > 0`, and `.zip` extension
+    /// or `application/zip` MIME type (`TSUN-130`).
+    #[serde(default)]
+    pub remote_zip_inspectable: bool,
+    /// True once remote `.zip` Central Directory inspection populated `video.shared_files` (`TSUN-130`).
+    #[serde(default)]
+    pub remote_zip_inspected: bool,
 }
 
 /// A Fanbox post's plan.

@@ -318,6 +318,35 @@ pub fn left_out_shared_files(
     history.left_out_shared_files(&video)
 }
 
+/// Inspects a direct HTTP `.zip` archive's Central Directory via HTTP `Range` requests on demand (`TSUN-130`).
+#[tauri::command]
+pub async fn inspect_remote_zip(
+    mut video: tsundoku_core::metadata::VideoInfo,
+    cookie_source: Option<CookieSource>,
+) -> Result<tsundoku_core::remote_zip::RemoteZipInspectOutcome, PreviewError> {
+    let cookie_source = cookie_source.and_then(CookieSource::normalized);
+    tauri::async_runtime::spawn_blocking(move || {
+        let cookie_header = cookie_source.as_ref().and_then(|source| {
+            tsundoku_core::browsers::firefox_cookie_header_for_source(
+                &video.url,
+                None,
+                Some(source),
+            )
+        });
+        tsundoku_core::remote_zip::inspect_video(
+            &mut video,
+            cookie_header.as_deref(),
+            &tsundoku_core::cancel::CancelToken::new(),
+        )
+    })
+    .await
+    .unwrap_or_else(|error| {
+        Err(PreviewError::Failed {
+            detail: error.to_string(),
+        })
+    })
+}
+
 #[tauri::command]
 pub fn cancel_preview(previews: State<'_, Arc<PreviewService>>) {
     previews.cancel();

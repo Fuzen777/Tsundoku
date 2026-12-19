@@ -3,7 +3,7 @@
 //! goes beside it as Settings → Archives or a rule says (`UnpackPlace`): its one file or folder as it is and several in
 //! a folder named after it, always in such a folder, or always as it is. See `DOCUMENTATION/Docs/Download Pipeline.md`.
 
-mod files;
+pub(crate) mod files;
 mod joined;
 mod rar;
 mod sets;

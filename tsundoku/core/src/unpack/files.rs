@@ -184,7 +184,7 @@ impl EntryFile {
 
 /// An entry's path inside the archive as a path inside the folder: each name made one Windows takes, "." and empty
 /// names dropped. `None` for a path that would leave the folder ("..") or has no name.
-pub(super) fn safe_relative(name: &str) -> Option<PathBuf> {
+pub(crate) fn safe_relative(name: &str) -> Option<PathBuf> {
     let mut path = PathBuf::new();
     for part in name.split(['/', '\\']) {
         match part {
@@ -397,7 +397,7 @@ pub(super) fn from_file_time(ticks: u64) -> Option<SystemTime> {
 /// A zip's date, written as the time of day where it was made (MS-DOS's), as this PC's local time, as Windows'
 /// Explorer reads it.
 #[cfg(windows)]
-pub(super) fn from_local_time(
+pub(crate) fn from_local_time(
     year: u16,
     month: u16,
     day: u16,
@@ -432,7 +432,7 @@ pub(super) fn from_local_time(
 
 /// Elsewhere (the tests), the zip's time is taken as UTC.
 #[cfg(not(windows))]
-pub(super) fn from_local_time(
+pub(crate) fn from_local_time(
     year: u16,
     month: u16,
     day: u16,

@@ -1111,6 +1111,7 @@ fn the_folder_rule() -> FolderRule {
         torrent_folder: None,
         take_browser: None,
         cookies_from: None,
+        inspect_remote_zip: None,
     }
 }
 
@@ -1151,6 +1152,7 @@ fn the_folder_follows_the_rules() {
         torrent_folder: None,
         take_browser: None,
         cookies_from: None,
+        inspect_remote_zip: None,
     };
     test.settings
         .update(|settings| settings.rules.list.push(rule))

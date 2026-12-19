@@ -23,6 +23,7 @@ import {
   useFolderRules,
   usePresets,
   useRuleCookiesFrom,
+  useRuleInspectRemoteZip,
   useRuleLabel,
   useRulePreset,
   useRuleRightAway,
@@ -241,6 +242,7 @@ function TrialOutcome({
   const { data: takeBrowser } = useRuleTakeBrowser(video, presetId, ready)
   const { data: ruleCookies } = useRuleCookiesFrom(video, presetId, ready, ruleId)
   const { data: unpacking } = useRuleUnpacking(video, presetId, ready, ruleId)
+  const { data: remoteZipRule } = useRuleInspectRemoteZip(video, presetId, ready, ruleId)
   const { data: trial } = useRuleTrial(video, presetId, ready, ruleId)
   const ruleLabel = useRuleLabel()
   const presetName = presets?.presets.find((preset) => preset.id === presetId)?.name
@@ -289,6 +291,7 @@ function TrialOutcome({
   decides(takeBrowser?.rule, text.aspects.browser)
   decides(ruleCookies?.rule, text.aspects.cookies)
   decides(unpacking?.rule, text.aspects.archives)
+  decides(remoteZipRule?.rule, text.aspects.remoteZip)
   const pickedNumber = (rules?.findIndex((rule) => rule.id === ruleId) ?? -1) + 1
 
   function addRule() {
@@ -425,6 +428,16 @@ function TrialOutcome({
                 ? text.leftPacked
                 : text.unpackedTo(strings.settings.unpackPlaces[unpacking.unpacking])}
               {ruleLink(unpacking.rule)}
+            </span>
+          ) : (
+            <span className="text-fg-secondary">{text.asArchiveSettingsSay}</span>
+          )}
+        </Row>
+        <Row label={text.remoteZip}>
+          {remoteZipRule ? (
+            <span className="flex items-center gap-1.5 text-fg-secondary">
+              {remoteZipRule.inspect ? text.inspectsRemoteZip : text.downloadsWholeRemoteZip}
+              {ruleLink(remoteZipRule.rule)}
             </span>
           ) : (
             <span className="text-fg-secondary">{text.asArchiveSettingsSay}</span>

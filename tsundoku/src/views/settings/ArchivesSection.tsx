@@ -20,7 +20,13 @@ const AFTER_CHOICES: readonly { value: AfterUnpacking; label: string }[] = (
 ).map((after) => ({ value: after, label: text.afterUnpackingChoices[after] }))
 
 /** As the core has it before Settings is read (`UnpackSettings::default`). */
-const DEFAULT_UNPACK: UnpackSettings = { enabled: true, place: "smart", after: "recycleBin", passwords: [] }
+const DEFAULT_UNPACK: UnpackSettings = {
+  enabled: true,
+  place: "smart",
+  after: "recycleBin",
+  passwords: [],
+  inspectRemoteZip: false,
+}
 
 /** Settings → Archives: unpacking the archives downloads bring, where what they hold goes and what becomes of them
  * after. What the choices do is in its (?), How Unpacking Works. The passwords tried on an archive that has one are
@@ -38,6 +44,7 @@ export function ArchivesSection() {
           topics={[
             { title: text.unpackPlace, paragraphs: text.archivesHelp.unpackPlace },
             { title: text.afterUnpacking, paragraphs: text.archivesHelp.afterUnpacking },
+            { title: text.inspectRemoteZip, paragraphs: text.archivesHelp.inspectRemoteZip },
           ]}
         />
       }
@@ -70,6 +77,15 @@ export function ArchivesSection() {
             onChange={(after) => void save({ unpack: { ...unpack, after } })}
           />
         </Field>
+        <div className="flex flex-col gap-1 border-t border-line pt-4">
+          <Checkbox
+            label={text.inspectRemoteZip}
+            checked={unpack.inspectRemoteZip}
+            disabled={!options}
+            onChange={(inspectRemoteZip) => void save({ unpack: { ...unpack, inspectRemoteZip } })}
+          />
+          <p className="pl-6 text-xs text-fg-muted">{text.inspectRemoteZipHint}</p>
+        </div>
         <p className="text-xs text-fg-muted">{text.archivePasswordsElsewhere}</p>
         {error && <StatusMessage tone="danger" {...error} />}
       </Card>

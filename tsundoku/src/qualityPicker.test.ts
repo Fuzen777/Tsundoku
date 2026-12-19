@@ -195,7 +195,7 @@ describe("qualityPicker helpers", () => {
     expect(
       isVideoEligibleForQuality({
         ...sampleVideo,
-        direct: { fromBrowser: true, sizeUnknown: false },
+        direct: { fromBrowser: true, sizeUnknown: false, remoteZipInspectable: false, remoteZipInspected: false },
       }),
     ).toBe(false)
   })

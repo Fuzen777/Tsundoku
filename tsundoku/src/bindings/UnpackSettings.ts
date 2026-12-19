@@ -18,4 +18,9 @@ after: AfterUnpacking,
  * Settings → Passwords' list, tried in order on an archive or a link that needs a password, before the ones used
  * before (`passwords::known`): no blank one, none twice. Kept here, where it was while it was only for archives.
  */
-passwords: Array<string>, };
+passwords: Array<string>, 
+/**
+ * Automatically inspect direct HTTP `.zip` archives supporting byte ranges via HTTP `Range` (`TSUN-130`). Off by
+ * default so existing `.zip` downloads behave unchanged unless opted in globally or via a rule.
+ */
+inspectRemoteZip: boolean, };

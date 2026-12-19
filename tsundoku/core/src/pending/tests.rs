@@ -853,6 +853,7 @@ fn no_actions() -> rules::FolderRule {
         torrent_folder: None,
         take_browser: None,
         cookies_from: None,
+        inspect_remote_zip: None,
         join: rules::ConditionJoin::All,
     }
 }
@@ -3555,6 +3556,7 @@ fn browser_detected_streams_route_through_pending_rules_history_and_queue() {
         seed: None,
         torrent_folder: None,
         cookies_from: None,
+        inspect_remote_zip: None,
     });
     rules.save(list).unwrap();
 
@@ -3729,6 +3731,7 @@ fn package_assignment_precedence_detach_dissolve_and_start_in_pending() {
                 torrent_folder: None,
                 take_browser: None,
                 cookies_from: None,
+                inspect_remote_zip: None,
             });
         })
         .unwrap();
@@ -4273,4 +4276,108 @@ fn pending_batch_slug_folds_failed_sibling_and_try_next_mirror_recovers() {
             .find(|e| e.id == failing_id)
             .is_some_and(|e| e.link == alt_ok && e.state == PendingState::Ready)
     });
+}
+
+#[test]
+fn inspect_remote_zip_populates_shared_files_and_respects_history_left_out() {
+    use std::io::{Cursor, Write};
+    use zip::ZipWriter;
+    use zip::write::SimpleFileOptions;
+
+    use crate::hosts::test_server::{Reply, TestServer};
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        zip.start_file("a.txt", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"alpha").unwrap();
+        zip.start_file("sub/b.txt", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"beta!").unwrap();
+        zip.finish().unwrap();
+    }
+    let archive = cursor.into_inner();
+    let total = archive.len() as u64;
+    let server = TestServer::start(move |request| {
+        if let Some(range) = request.header("range") {
+            let span = range.strip_prefix("bytes=").unwrap();
+            let (s, e) = span.split_once('-').unwrap();
+            let start = s.parse::<usize>().unwrap();
+            let end = e
+                .parse::<usize>()
+                .unwrap_or(archive.len() - 1)
+                .min(archive.len() - 1);
+            let slice = archive[start..=end].to_vec();
+            return Reply::new(206, slice)
+                .with("Content-Type", "application/zip")
+                .with("Accept-Ranges", "bytes")
+                .with(
+                    "Content-Range",
+                    format!("bytes {start}-{end}/{}", archive.len()),
+                );
+        }
+        Reply::new(200, archive.clone())
+            .with("Content-Type", "application/zip")
+            .with("Accept-Ranges", "bytes")
+    });
+
+    let url = server.url("/bundle.zip");
+    let mut video = shared_folder_at(&url);
+    video.site = "127.0.0.1".to_owned();
+    video.site_name = "127.0.0.1".to_owned();
+    video.video_id = "zip-pending".to_owned();
+    video.title = "bundle.zip".to_owned();
+    video.shared_files.clear();
+    video.files = Some(crate::metadata::FileContents {
+        count: 1,
+        bytes: total,
+    });
+    video.direct = Some(crate::metadata::DirectDetails {
+        archive_size: Some(total),
+        remote_zip_inspectable: true,
+        ..crate::metadata::DirectDetails::default()
+    });
+
+    let test = Test::new();
+    // Pretend `a.txt` was previously downloaded from this archive.
+    test.history
+        .record(
+            &video,
+            &crate::history::NewDownload {
+                preset: "Files".to_owned(),
+                file_path: "C:\\dl\\a.txt".to_owned(),
+                files: vec![crate::history::SavedFile {
+                    path: "C:\\dl\\a.txt".to_owned(),
+                    size: Some(5),
+                }],
+                file_size: Some(5),
+                format: None,
+                downloaded_at: 1,
+                origin: crate::history::HistoryOrigin::Tsundoku,
+                kind: rules::DownloadKind::File,
+                share_paths: vec!["a.txt".to_owned()],
+                rule_details: crate::history::RuleDetails::default(),
+            },
+        )
+        .unwrap();
+
+    test.reader.answer(&url, Ok(fetched(video)));
+    test.links.add(std::slice::from_ref(&url)).unwrap();
+    wait_until("pending zip read", || {
+        test.link(&url)
+            .is_some_and(|entry| entry.state == PendingState::Ready)
+    });
+    let id = test.link(&url).unwrap().id;
+
+    let outcome = test.links.inspect_remote_zip(id).unwrap();
+    let crate::remote_zip::RemoteZipInspectOutcome::Inspected { video: inspected } = outcome else {
+        panic!("expected Inspected");
+    };
+    assert_eq!(inspected.shared_files.len(), 2);
+    assert!(
+        !inspected.shared_files[0].picked,
+        "a.txt already downloaded"
+    );
+    assert!(inspected.shared_files[1].picked, "sub/b.txt left out");
 }

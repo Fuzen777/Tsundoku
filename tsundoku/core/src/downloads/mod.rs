@@ -1165,6 +1165,7 @@ impl DownloadQueue {
                         page: prev_page,
                         size_unknown: false,
                         store_id: store_id.clone(),
+                        ..DirectDetails::default()
                     });
                     item.direct = Some(DirectFile {
                         download_url: url,
@@ -1836,13 +1837,19 @@ impl DownloadQueue {
                 DirectFile {
                     download_url: video.url.clone(),
                     file_name: video.title.clone(),
-                    expected_size: video.files.as_ref().and_then(|files| {
-                        (!video
-                            .direct
-                            .as_ref()
-                            .is_some_and(|direct| direct.size_unknown))
-                        .then_some(files.bytes)
-                    }),
+                    expected_size: video
+                        .direct
+                        .as_ref()
+                        .and_then(|direct| direct.archive_size)
+                        .or_else(|| {
+                            video.files.as_ref().and_then(|files| {
+                                (!video
+                                    .direct
+                                    .as_ref()
+                                    .is_some_and(|direct| direct.size_unknown))
+                                .then_some(files.bytes)
+                            })
+                        }),
                     browser: None,
                     store_id: None,
                 }
@@ -4162,6 +4169,7 @@ fn apply_mirror_switch(item: &mut QueueItem, target_url: &str) {
             page: None,
             size_unknown: prev_bytes == 0,
             store_id: None,
+            ..DirectDetails::default()
         });
         item.direct = Some(DirectFile {
             download_url: sanitized_target.clone(),
@@ -4454,6 +4462,7 @@ pub fn video_for_direct(offer: &crate::browser::Offer, size: Option<u64>) -> Vid
             page: offer.page.clone(),
             size_unknown: size.is_none(),
             store_id: offer.store_id.clone(),
+            ..DirectDetails::default()
         }),
         checksum: None,
     }
@@ -4549,6 +4558,7 @@ pub fn video_for_stream(stream: &BrowserStream) -> (VideoInfo, Option<DirectFile
             page: stream.page_url.clone(),
             size_unknown: stream.size.is_none(),
             store_id: stream.store_id.clone(),
+            ..DirectDetails::default()
         }),
         checksum: None,
     };

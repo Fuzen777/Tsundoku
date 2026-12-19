@@ -57,6 +57,7 @@ pub mod primary_file;
 pub mod process;
 mod protected;
 pub mod relocate;
+pub mod remote_zip;
 pub mod rename;
 pub mod room;
 pub mod rules;

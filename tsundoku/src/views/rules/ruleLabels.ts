@@ -333,6 +333,9 @@ export function describeActions(
     if (label) phrases.push(actions.cookiesFrom(label))
   }
   if (rule.unpack !== null) phrases.push(describeUnpacking(rule.unpack))
+  if (rule.inspectRemoteZip !== undefined) {
+    phrases.push(rule.inspectRemoteZip ? actions.inspectRemoteZip : actions.downloadWholeRemoteZip)
+  }
   if (rule.seed !== undefined) phrases.push(rule.seed ? actions.seeds : actions.doesntSeed)
   const torrentFolder = rule.torrentFolder?.trim()
   if (torrentFolder) phrases.push(actions.torrentFolder(torrentFolder))

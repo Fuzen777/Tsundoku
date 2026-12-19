@@ -1239,6 +1239,7 @@ fn checks_and_saves_the_options() {
                 passwords: ["", "  ", "one", " two ", "one", "three\r\n"]
                     .map(str::to_owned)
                     .to_vec(),
+                inspect_remote_zip: false,
             },
             save_past_passwords: true,
             double_click: crate::settings::DoubleClickSettings::default(),
@@ -2427,6 +2428,7 @@ fn a_rule_picks_the_folder() {
                 torrent_folder: None,
                 take_browser: None,
                 cookies_from: None,
+                inspect_remote_zip: None,
                 join: crate::rules::ConditionJoin::All,
             });
         })
@@ -4143,6 +4145,7 @@ fn pasted_direct_file_adds_as_direct_download() {
         page: None,
         size_unknown: false,
         store_id: None,
+        ..crate::metadata::DirectDetails::default()
     });
     let item = test.queue.add_post(direct_video).unwrap();
     wait_until("pasted direct file starts", || {

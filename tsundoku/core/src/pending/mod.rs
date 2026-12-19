@@ -1756,6 +1756,85 @@ impl PendingLinks {
         Ok(())
     }
 
+    /// Manually inspects a Ready direct HTTP `.zip` pending link via HTTP `Range` requests, populating `shared_files`
+    /// with History left-out ticks applied, or clearing `remote_zip_inspectable` on permanent fallback (`TSUN-130`).
+    pub fn inspect_remote_zip(
+        &self,
+        id: i64,
+    ) -> Result<crate::remote_zip::RemoteZipInspectOutcome, DownloadError> {
+        let (mut video, cookie_source) = {
+            let state = lock(&self.state);
+            let entry = state
+                .entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .ok_or(DownloadError::NotFound)?;
+            if entry.state != PendingState::Ready {
+                return Err(DownloadError::WrongState);
+            }
+            let Some(fetched) = entry.fetched.as_ref() else {
+                return Err(DownloadError::WrongState);
+            };
+            let direct = fetched
+                .video
+                .direct
+                .as_ref()
+                .ok_or(DownloadError::WrongState)?;
+            if direct.remote_zip_inspected && !fetched.video.shared_files.is_empty() {
+                return Ok(crate::remote_zip::RemoteZipInspectOutcome::Inspected {
+                    video: Box::new(fetched.video.clone()),
+                });
+            }
+            if !direct.remote_zip_inspectable {
+                return Err(DownloadError::WrongState);
+            }
+            (fetched.video.clone(), entry.cookie_source.clone())
+        };
+
+        let cookie_header = cookie_source.as_ref().and_then(|source| {
+            browsers::firefox_cookie_header_for_source(&video.url, None, Some(source))
+        });
+        let outcome = crate::remote_zip::inspect_video(
+            &mut video,
+            cookie_header.as_deref(),
+            &CancelToken::new(),
+        )
+        .map_err(|error| DownloadError::YtDlp { error })?;
+
+        let final_outcome = {
+            let mut state = lock(&self.state);
+            let entry = find(&mut state.entries, id)?;
+            let Some(fetched) = entry.fetched.as_mut() else {
+                return Err(DownloadError::WrongState);
+            };
+            match outcome {
+                crate::remote_zip::RemoteZipInspectOutcome::Inspected { mut video } => {
+                    if let Ok(Some(left_out)) = self.history.left_out_shared_files(&video) {
+                        let left_out: HashSet<u32> = left_out.into_iter().collect();
+                        for (index, file) in video.shared_files.iter_mut().enumerate() {
+                            file.picked =
+                                u32::try_from(index).is_ok_and(|index| left_out.contains(&index));
+                        }
+                    }
+                    fetched.video = (*video).clone();
+                    self.store.update(entry)?;
+                    crate::remote_zip::RemoteZipInspectOutcome::Inspected { video }
+                }
+                crate::remote_zip::RemoteZipInspectOutcome::Fallback { reason } => {
+                    if reason.is_permanent()
+                        && let Some(direct) = &mut fetched.video.direct
+                    {
+                        direct.remote_zip_inspectable = false;
+                        self.store.update(entry)?;
+                    }
+                    crate::remote_zip::RemoteZipInspectOutcome::Fallback { reason }
+                }
+            }
+        };
+        self.notify();
+        Ok(final_outcome)
+    }
+
     /// What was read, with a post or a shared folder downloaded before ticking only the files left out then
     /// (`History::left_out_files`, `left_out_shared_files`), as the preview card ticks them.
     fn with_left_out_ticked(&self, mut fetched: Fetched) -> Fetched {

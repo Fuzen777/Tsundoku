@@ -32,7 +32,9 @@ function makePending(id: number, link: string, options: { resolvedUrl?: string; 
             bestHeight: null,
             post: null,
             files: null,
-            direct: options.direct ? { fromBrowser: true, sizeUnknown: false } : undefined,
+            direct: options.direct
+              ? { fromBrowser: true, sizeUnknown: false, remoteZipInspectable: false, remoteZipInspected: false }
+              : undefined,
           },
           lastDownload: null,
           inQueue: false,

@@ -1752,6 +1752,14 @@ export const strings = {
     newItemsStartLine: { unticked: "New items start unticked", ticked: "New items start ticked" },
     /** Whether the archives its downloads bring are unpacked, and where (Default, Skip, then the places). */
     unpackArchives: "Unpack Archives",
+    inspectRemoteZip: "Remote ZIP Archives",
+    inspectRemoteZipHint:
+      "Overrides Settings → Archives → Inspect Remote ZIP Contents for matching direct HTTP .zip links.",
+    inspectRemoteZipChoices: {
+      unset: "Use Setting",
+      inspect: "Inspect Contents",
+      whole: "Download Whole Archive",
+    },
     unpackArchivesHint: "Beats every rule and Settings → Archives. Default leaves it to them.",
     newItemsHelp: {
       label: "How New Items Start",
@@ -2507,6 +2515,7 @@ export const strings = {
         rightAway: "Right Away",
         browser: "Browser",
         archives: "Archives",
+        remoteZip: "Remote ZIP",
         cookies: "Cookies",
       },
       readAs: "Read As",
@@ -2533,6 +2542,9 @@ export const strings = {
       leftPacked: "Left as they are",
       unpackedTo: (place: string) => `Unpacked: ${place}`,
       asArchiveSettingsSay: "As Settings → Archives says",
+      remoteZip: "Remote ZIP",
+      inspectsRemoteZip: "Inspects contents via HTTP Range",
+      downloadsWholeRemoteZip: "Downloads whole archive",
       cookies: "Cookies",
       asCookieSettingsSay: "As Settings → Cookies says",
       listing: "This is a channel, playlist or account. Each item picked from it is matched on its own, so test one of its links instead.",
@@ -2679,6 +2691,14 @@ export const strings = {
     downloadRightAway: "Download Right Away",
     on: "On",
     unpackArchives: "Unpack Archives",
+    inspectRemoteZip: "Remote ZIP Archives",
+    inspectRemoteZipHint:
+      "Overrides Settings → Archives → Inspect Remote ZIP Contents for matching direct HTTP .zip links.",
+    inspectRemoteZipChoices: {
+      unset: "Use Setting",
+      inspect: "Inspect Contents",
+      whole: "Download Whole Archive",
+    },
     /** Whether matching torrents seed once their files are complete (FolderRule.seed). */
     seedTorrents: "Seed Torrents",
     seed: "Seed",
@@ -2713,6 +2733,8 @@ export const strings = {
       adoptBrowser: "Adopts browser downloads once finished",
       leaveBrowser: "Leaves browser downloads to the browser",
       cookiesFrom: (source: string) => `Cookies from ${source}`,
+      inspectRemoteZip: "Inspects remote .zip contents",
+      downloadWholeRemoteZip: "Downloads remote .zip whole",
     },
     fields: {
       site: "Site",
@@ -3446,6 +3468,9 @@ export const strings = {
     unpackArchives: "Unpack Archives After Downloading",
     unpackArchivesHint:
       "Zip, 7z and rar archives, in one file or split into parts, are unpacked beside them. An archive split over several links is unpacked once its last part is downloaded. A rule can say otherwise for the downloads it matches, and a followed source for its own.",
+    inspectRemoteZip: "Inspect Remote ZIP Contents",
+    inspectRemoteZipHint:
+      "When enabled, direct HTTP .zip links that support byte ranges are peeked automatically so you can pick individual files before downloading. When off, you can still click Inspect Contents on any supported .zip link or override per rule.",
     unpackPlace: "Where to Unpack",
     /** The places as the toggles name them, in Settings → Archives and a rule's editor. */
     unpackPlaceChoices: { smart: "Smart", inPlace: "In Place", archiveFolder: "Folder" },
@@ -3474,6 +3499,10 @@ export const strings = {
       afterUnpacking: [
         "What happens to the archive, all its parts, once what it holds is beside it. Recycle Bin moves them there, where they can be put back from; Delete deletes them for good; Keep leaves them where they are.",
         "An archive that couldn't be unpacked is always kept, so Retry unpacks it without downloading again.",
+      ],
+      inspectRemoteZip: [
+        "Uses HTTP Range requests to read only a remote .zip archive's Central Directory (up to 4 MiB) before downloading.",
+        "When you leave every file ticked, the whole .zip downloads normally. When you pick a subset, only those files are fetched and extracted straight into the destination folder.",
       ],
     },
     /** In Archives, where the passwords were before 0.2.6. */
@@ -3917,6 +3946,22 @@ export const strings = {
       mirror: "Mirror",
       aggregator: "Mirror Page",
       shortLink: "Short Link",
+    },
+  },
+  remoteZip: {
+    inspectContents: "Inspect Contents",
+    inspecting: "Inspecting…",
+    fallback: {
+      rangeNotSupported: "This server didn't support inspecting this archive remotely. It will download as the whole .zip.",
+      encrypted: "This archive is encrypted and can't be inspected remotely. It will download as the whole .zip.",
+      unsupportedCompression:
+        "This archive uses a compression method that can't be extracted selectively. It will download as the whole .zip.",
+      unsafePath: "This archive contains unsafe paths and can't be extracted selectively. It will download as the whole .zip.",
+      centralDirectoryTooLarge:
+        "This archive's file list is too large to inspect remotely. It will download as the whole .zip.",
+      empty: "This archive doesn't contain any downloadable files. It will download as the whole .zip.",
+      invalidArchive: "Couldn't read this archive's file list remotely. It will download as the whole .zip.",
+      network: "Couldn't reach the server to inspect this archive. Try again, or download the whole .zip.",
     },
   },
 } as const
