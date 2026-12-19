@@ -128,6 +128,9 @@ pub struct PreviewService {
     /// The listing the preview card most recently showed, for `attach_pending_listing` when reading discovered it was
     /// a listing after `fetch` started.
     shown: Mutex<Option<Listing>>,
+    /// Separate cancellation token for format introspection (`video_formats`) so opening the quality modal does not
+    /// cancel a preview or listing load.
+    formats: Mutex<Option<CancelToken>>,
 }
 
 impl PreviewService {
@@ -638,6 +641,69 @@ impl PreviewService {
         if let Some(counting) = lock(&self.counting).take() {
             counting.cancel();
         }
+    }
+
+    /// Stops any in-flight format list read (`video_formats`).
+    pub fn cancel_formats(&self) {
+        if let Some(formats) = lock(&self.formats).take() {
+            formats.cancel();
+        }
+    }
+
+    /// Returns cached format choices for `video` when present (and `refresh` is false), or fetches fresh format data
+    /// from `yt-dlp --dump-single-json`. Posts, file-host links, and direct browser files return an empty list.
+    pub fn video_formats(
+        &self,
+        deps: PreviewDeps<'_>,
+        video: &VideoInfo,
+        password: Option<&Password>,
+        cookie_source: Option<&CookieSource>,
+        rule_id: Option<&str>,
+        refresh: bool,
+    ) -> Result<crate::formats::VideoFormats, PreviewError> {
+        if video.post.is_some() || video.files.is_some() || video.direct.is_some() {
+            return Ok(crate::formats::VideoFormats::default());
+        }
+        if !refresh
+            && let Some(cached) = crate::formats::get(&video.site, &video.video_id)
+            && (!cached.video_streams.is_empty() || !cached.audio_streams.is_empty())
+        {
+            return Ok(cached);
+        }
+        let link = metadata::normalize_link(&video.url).ok_or(PreviewError::InvalidLink)?;
+        let cancel = CancelToken::new();
+        if let Some(previous) = lock(&self.formats).replace(cancel.clone()) {
+            previous.cancel();
+        }
+        let settings = deps.queue.settings_snapshot();
+        let explicit_source = cookie_source.cloned().and_then(CookieSource::normalized);
+        let rule_source = rule_cookie_source(&settings, &link, rule_id);
+        let cookies = CookieContext {
+            choice: settings.downloads.cookies_browser,
+            site_sources: &settings.downloads.site_cookie_sources,
+            rule_source: rule_source.as_ref(),
+            explicit_source: explicit_source.as_ref(),
+        };
+        let result = match deps.queue.site_wait(&link) {
+            Some(_) => Err(PreviewError::too_many_requests(String::new())),
+            None => {
+                let set = LinkTools::new(deps.tools, cookies, &link);
+                metadata::fetch(&set.videos(true, password), &link, &cancel)
+                    .map_err(|error| with_sign_in_state(error, cookies, &link))
+            }
+        };
+        {
+            let mut current = lock(&self.formats);
+            if current.as_ref().is_some_and(|token| token.is_same(&cancel)) {
+                *current = None;
+            }
+        }
+        let fetched = result.map_err(|error| with_site_wait(error, deps.queue, &link))?;
+        deps.queue.site_worked(&link);
+        let mut formats =
+            crate::formats::get(&fetched.video.site, &fetched.video.video_id).unwrap_or_default();
+        formats.cached = false;
+        Ok(formats)
     }
 
     fn begin_fetch(&self) -> CancelToken {

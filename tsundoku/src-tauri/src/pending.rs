@@ -326,6 +326,17 @@ pub fn start_pending_links(
     pending.start(&ids, &preset_id)
 }
 
+/// Starts one ready video link using a one-off `QualitySelection` (`TSUN-113`).
+#[tauri::command]
+pub fn start_pending_link_with_quality(
+    pending: Pending<'_>,
+    id: i64,
+    preset_id: String,
+    quality: tsundoku_core::formats::QualitySelection,
+) -> Result<(), DownloadError> {
+    pending.start_with_quality(id, &preset_id, quality)
+}
+
 /// How links get added besides pasting them: the clipboard watcher, the clipboard shortcut, Download Right Away and
 /// notifications.
 #[tauri::command]

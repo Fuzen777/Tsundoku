@@ -243,6 +243,7 @@ fn preset_extension(preset: &Preset) -> Option<&'static str> {
             AudioFormat::Flac => Some("flac"),
             AudioFormat::Original => None,
         },
+        PresetOutput::Ask => None,
     }
 }
 

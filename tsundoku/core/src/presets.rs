@@ -11,6 +11,8 @@ use crate::settings::{SettingsError, SettingsStore};
 /// yt-dlp's file name: the title, cut to stay under Windows' path limit, then the video's ID.
 pub const DEFAULT_FILE_NAME: &str = "%(title).150B [%(id)s].%(ext)s";
 pub const DEFAULT_PRESET_ID: &str = "best-video";
+/// Built-in preset that prompts with the quality-selection modal when a video download starts (`TSUN-113`).
+pub const ASK_PRESET_ID: &str = "ask-every-time";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +36,10 @@ pub struct Preset {
     pub sponsor_block: SponsorBlock,
     /// More yt-dlp arguments, after Tsundoku's own, so they can override them.
     pub extra_arguments: String,
+    /// Explicit yt-dlp `-f` selector from a one-off quality pick (`TSUN-113`), overriding the generic preset selector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub format_selector: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -49,6 +55,8 @@ pub enum PresetOutput {
     Audio {
         format: AudioFormat,
     },
+    /// Prompts the user to pick stream quality when the download starts.
+    Ask,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -106,6 +114,9 @@ pub enum PresetError {
     /// before it goes.
     #[error("the default preset can't be deleted")]
     IsDefault,
+    /// Downloading directly with the `Ask Every Time` preset requires choosing streams in the quality modal first.
+    #[error("choose a quality before starting this download")]
+    NeedsQualityChoice,
     #[error("couldn't save: {detail}")]
     Storage { detail: String },
 }
@@ -149,6 +160,10 @@ impl Preset {
         matches!(self.output, PresetOutput::Audio { .. })
     }
 
+    pub fn is_ask(&self) -> bool {
+        matches!(self.output, PresetOutput::Ask)
+    }
+
     /// Checks the preset can be saved: a name, a file name, and extra arguments that parse and are allowed.
     pub fn validate(&self) -> Result<(), PresetError> {
         if self.name.trim().is_empty() {
@@ -162,26 +177,38 @@ impl Preset {
 
     /// The preset's yt-dlp arguments: formats, conversion, file name, embedding, SponsorBlock, then the extra ones.
     pub fn to_args(&self) -> Result<Vec<String>, PresetError> {
+        if self.is_ask() {
+            return Err(PresetError::NeedsQualityChoice);
+        }
         let mut args = Vec::new();
         let mut push =
             |values: &[&str]| args.extend(values.iter().map(|value| (*value).to_owned()));
+        let explicit_format = self
+            .format_selector
+            .as_deref()
+            .map(str::trim)
+            .filter(|selector| !selector.is_empty());
         match self.output {
             PresetOutput::Video {
                 max_height,
                 container,
             } => {
-                push(&["-f", "bv*+ba/b"]);
-                let mut sort = Vec::new();
-                if let Some(height) = max_height {
-                    sort.push(format!("res:{height}"));
-                }
-                if container == VideoContainer::Mp4 {
-                    // H.264 and AAC, which play everywhere and go into MP4 without re-encoding. AV1, also in MP4
-                    // formats, doesn't play on older devices.
-                    sort.push("vcodec:h264,acodec:aac".to_owned());
-                }
-                if !sort.is_empty() {
-                    push(&["-S", &sort.join(",")]);
+                if let Some(selector) = explicit_format {
+                    push(&["-f", selector]);
+                } else {
+                    push(&["-f", "bv*+ba/b"]);
+                    let mut sort = Vec::new();
+                    if let Some(height) = max_height {
+                        sort.push(format!("res:{height}"));
+                    }
+                    if container == VideoContainer::Mp4 {
+                        // H.264 and AAC, which play everywhere and go into MP4 without re-encoding. AV1, also in MP4
+                        // formats, doesn't play on older devices.
+                        sort.push("vcodec:h264,acodec:aac".to_owned());
+                    }
+                    if !sort.is_empty() {
+                        push(&["-S", &sort.join(",")]);
+                    }
                 }
                 match container {
                     VideoContainer::Mkv => {
@@ -194,15 +221,31 @@ impl Preset {
                 }
             }
             PresetOutput::Audio { format } => {
-                push(&["-f", "ba/b", "-x"]);
-                match format {
-                    AudioFormat::Original => {}
-                    AudioFormat::Mp3 => push(&["--audio-format", "mp3", "--audio-quality", "0"]),
-                    AudioFormat::M4a => push(&["-S", "ext:m4a", "--audio-format", "m4a"]),
-                    AudioFormat::Opus => push(&["-S", "acodec:opus", "--audio-format", "opus"]),
-                    AudioFormat::Flac => push(&["--audio-format", "flac"]),
+                if let Some(selector) = explicit_format {
+                    push(&["-f", selector, "-x"]);
+                    match format {
+                        AudioFormat::Original => {}
+                        AudioFormat::Mp3 => {
+                            push(&["--audio-format", "mp3", "--audio-quality", "0"])
+                        }
+                        AudioFormat::M4a => push(&["--audio-format", "m4a"]),
+                        AudioFormat::Opus => push(&["--audio-format", "opus"]),
+                        AudioFormat::Flac => push(&["--audio-format", "flac"]),
+                    }
+                } else {
+                    push(&["-f", "ba/b", "-x"]);
+                    match format {
+                        AudioFormat::Original => {}
+                        AudioFormat::Mp3 => {
+                            push(&["--audio-format", "mp3", "--audio-quality", "0"])
+                        }
+                        AudioFormat::M4a => push(&["-S", "ext:m4a", "--audio-format", "m4a"]),
+                        AudioFormat::Opus => push(&["-S", "acodec:opus", "--audio-format", "opus"]),
+                        AudioFormat::Flac => push(&["--audio-format", "flac"]),
+                    }
                 }
             }
+            PresetOutput::Ask => return Err(PresetError::NeedsQualityChoice),
         }
         push(&["-o", &self.file_name]);
         if self.embed_metadata {
@@ -304,7 +347,26 @@ fn is_refused(argument: &str) -> bool {
     }
 }
 
-/// The four presets every install starts with.
+/// The built-in `Ask Every Time` preset that opens the quality-selection modal at download start.
+pub fn ask_every_time_preset() -> Preset {
+    Preset {
+        id: ASK_PRESET_ID.to_owned(),
+        name: "Ask Every Time".to_owned(),
+        output: PresetOutput::Ask,
+        file_name: DEFAULT_FILE_NAME.to_owned(),
+        folder: None,
+        embed_metadata: true,
+        embed_thumbnail: true,
+        embed_chapters: true,
+        embed_subtitles: false,
+        subtitle_languages: "en.*".to_owned(),
+        sponsor_block: SponsorBlock::Off,
+        extra_arguments: String::new(),
+        format_selector: None,
+    }
+}
+
+/// The five presets every install starts with.
 pub fn built_in_presets() -> Vec<Preset> {
     let preset = |id: &str, name: &str, output: PresetOutput| Preset {
         id: id.to_owned(),
@@ -319,6 +381,7 @@ pub fn built_in_presets() -> Vec<Preset> {
         subtitle_languages: "en.*".to_owned(),
         sponsor_block: SponsorBlock::Off,
         extra_arguments: String::new(),
+        format_selector: None,
     };
     vec![
         preset(
@@ -351,6 +414,7 @@ pub fn built_in_presets() -> Vec<Preset> {
                 format: AudioFormat::Mp3,
             },
         ),
+        ask_every_time_preset(),
     ]
 }
 
@@ -436,6 +500,21 @@ impl PresetManager {
             }
         })?;
         Ok(self.overview())
+    }
+
+    /// Adds a new preset from a customized draft (such as Save as Preset from the quality picker), assigning a fresh
+    /// `custom-<n>` ID and stripping any transient per-video `format_selector`.
+    pub fn create_custom(&self, mut preset: Preset) -> Result<Preset, PresetError> {
+        preset.format_selector = None;
+        preset.name = preset.name.trim().to_owned();
+        preset.validate()?;
+        let created = self.settings.update(|settings| {
+            let list = &mut settings.presets.list;
+            preset.id = next_custom_id(list);
+            list.push(preset.clone());
+            preset
+        })?;
+        Ok(created)
     }
 
     /// Adds a new preset at the end of the list, named `name` and set up as Best Video ships. Returns it.
@@ -733,10 +812,16 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["Best Video", "1080p MP4", "Best Audio", "Audio MP3"]
+            [
+                "Best Video",
+                "1080p MP4",
+                "Best Audio",
+                "Audio MP3",
+                "Ask Every Time"
+            ]
         );
         assert_eq!(overview.default_id, "best-video");
-        assert_eq!(overview.built_in_ids.len(), 4);
+        assert_eq!(overview.built_in_ids.len(), 5);
     }
 
     #[test]
@@ -766,7 +851,8 @@ mod tests {
                 "best-audio",
                 "audio-mp3",
                 "custom-1",
-                "custom-2"
+                "custom-2",
+                "ask-every-time"
             ]
         );
 
@@ -826,6 +912,7 @@ mod tests {
                 "best-video",
                 "1080p-mp4",
                 "best-audio",
+                "ask-every-time",
                 "custom-1"
             ],
             "the default moves to the top"
@@ -839,7 +926,8 @@ mod tests {
                 "custom-1",
                 "best-video",
                 "1080p-mp4",
-                "best-audio"
+                "best-audio",
+                "ask-every-time"
             ]
         );
         manager.move_to("custom-1", 0).unwrap();
@@ -853,6 +941,63 @@ mod tests {
         manager.move_to("best-video", 99).unwrap();
         assert_eq!(ids(&manager).last().unwrap(), "best-video");
         assert_eq!(manager.move_to("custom-9", 1), Err(PresetError::NotFound));
+    }
+
+    #[test]
+    fn ask_every_time_validates_but_requires_quality_choice_for_args() {
+        let ask = ask_every_time_preset();
+        assert!(ask.is_ask());
+        assert_eq!(ask.validate(), Ok(()));
+        assert_eq!(ask.to_args(), Err(PresetError::NeedsQualityChoice));
+
+        let folder = tempfile::tempdir().unwrap();
+        let manager = manager_in(&folder);
+        assert!(manager.get(ASK_PRESET_ID).is_some_and(|p| p.is_ask()));
+        manager.delete(ASK_PRESET_ID).unwrap();
+        assert!(
+            manager
+                .overview()
+                .removed_built_ins
+                .iter()
+                .any(|p| p.id == ASK_PRESET_ID)
+        );
+        manager.reset(ASK_PRESET_ID).unwrap();
+        assert!(manager.overview().removed_built_ins.is_empty());
+    }
+
+    #[test]
+    fn explicit_format_selector_overrides_generic_selector_while_keeping_containers() {
+        let mut video = built_in("1080p-mp4");
+        video.format_selector = Some("137+140".to_owned());
+        let video_args = video.to_args().unwrap();
+        assert_eq!(&video_args[..2], ["-f", "137+140"]);
+        assert!(
+            !video_args.contains(&"-S".to_owned()),
+            "explicit format should not be overridden by sort constraints"
+        );
+        assert!(video_args.contains(&"--merge-output-format".to_owned()));
+        assert!(video_args.contains(&"mp4".to_owned()));
+
+        let mut audio = built_in("audio-mp3");
+        audio.format_selector = Some("251".to_owned());
+        let audio_args = audio.to_args().unwrap();
+        assert_eq!(&audio_args[..3], ["-f", "251", "-x"]);
+        assert!(audio_args.contains(&"--audio-format".to_owned()));
+        assert!(audio_args.contains(&"mp3".to_owned()));
+    }
+
+    #[test]
+    fn create_custom_assigns_id_and_clears_transient_format_selector() {
+        let folder = tempfile::tempdir().unwrap();
+        let manager = manager_in(&folder);
+        let mut draft = built_in("1080p-mp4");
+        draft.name = "  Clips 1080p MP4  ".to_owned();
+        draft.format_selector = Some("137+140".to_owned());
+        let created = manager.create_custom(draft).unwrap();
+        assert_eq!(created.id, "custom-1");
+        assert_eq!(created.name, "Clips 1080p MP4");
+        assert_eq!(created.format_selector, None);
+        assert_eq!(manager.get("custom-1").unwrap().name, "Clips 1080p MP4");
     }
 
     #[test]

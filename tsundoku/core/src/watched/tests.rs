@@ -524,6 +524,7 @@ fn adding_downloads_the_items_ticked_with_the_sources_choices() {
                 preset_id: Some(crate::presets::DEFAULT_PRESET_ID.to_owned()),
                 overwrite: false,
                 folder: None,
+                quality: None,
             }],
             None,
         )
@@ -3147,6 +3148,7 @@ fn add_with_queued_reports_exact_queued_keys_across_first_items() {
                 preset_id: Some("best-video".to_owned()),
                 overwrite: false,
                 folder: None,
+                quality: None,
             }],
             None,
         )
@@ -3368,6 +3370,7 @@ fn picker_downloads_inherit_watched_save_in_and_preset_with_container_isolation(
                 preset_id: None,
                 overwrite: false,
                 folder: None,
+                quality: None,
             }],
             Some(source_for(Some("firefox-container-02"))),
             None,
@@ -3400,6 +3403,7 @@ fn picker_downloads_inherit_watched_save_in_and_preset_with_container_isolation(
                 preset_id: Some(default_preset.id.clone()),
                 overwrite: false,
                 folder: None,
+                quality: None,
             }],
             Some(source_for(Some("firefox-container-2"))),
             None,
@@ -3431,6 +3435,7 @@ fn picker_downloads_inherit_watched_save_in_and_preset_with_container_isolation(
                 preset_id: Some(default_preset.id.clone()),
                 overwrite: false,
                 folder: None,
+                quality: None,
             }],
             Some(source_for(None)),
             None,
@@ -3459,6 +3464,7 @@ fn picker_downloads_inherit_watched_save_in_and_preset_with_container_isolation(
                 preset_id: Some(default_preset.id),
                 overwrite: false,
                 folder: None,
+                quality: None,
             }],
             Some(source_for(Some("firefox-container-2"))),
             Some(package.id),
@@ -3472,4 +3478,69 @@ fn picker_downloads_inherit_watched_save_in_and_preset_with_container_isolation(
         .unwrap();
     assert_eq!(packaged.package_id, Some(package.id));
     assert_eq!(packaged.folder, package.folder);
+}
+
+#[test]
+fn ask_every_time_watched_source_keeps_new_and_downloads_with_quality_selection() {
+    let test = Test::new();
+    let added = test
+        .sources
+        .add_with_queued(NewWatchedSource {
+            url: CHANNEL.to_owned(),
+            kind: ListingKind::Channel,
+            name: "Someone".to_owned(),
+            custom_name: None,
+            site_name: "youtube.com".to_owned(),
+            thumbnail_url: None,
+            items: ["ask1", "ask2"]
+                .into_iter()
+                .map(|id| ListedVideo {
+                    video: video(id),
+                    approximate_date: None,
+                })
+                .collect(),
+            first: FirstItems::All,
+            folder: None,
+            preset_id: Some(crate::presets::ASK_PRESET_ID.to_owned()),
+            cookie_source: None,
+            resolved_cookies: None,
+        })
+        .unwrap();
+    assert!(added.queued.is_empty());
+    assert!(test.queue.items().is_empty());
+    let source = test.source(added.id);
+    assert_eq!(source.new_items.len(), 2);
+
+    let quality = crate::formats::QualitySelection {
+        mode: crate::formats::QualityMode::Video,
+        format_selector: "313+251".to_owned(),
+        container: Some(crate::presets::VideoContainer::Mkv),
+        audio_format: None,
+        height: Some(2160),
+        summary: "2160p MKV".to_owned(),
+        embed_subtitles: false,
+        subtitle_languages: "en.*".to_owned(),
+    };
+    let queued = test
+        .sources
+        .download_with_qualities(
+            added.id,
+            &[ItemKey {
+                site: "youtube".to_owned(),
+                video_id: "ask1".to_owned(),
+            }],
+            &[],
+            &[crate::formats::ItemQuality {
+                site: "youtube".to_owned(),
+                video_id: "ask1".to_owned(),
+                quality,
+            }],
+        )
+        .unwrap();
+    assert_eq!(queued, 1);
+    let items = test.queue.items();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].video.video_id, "ask1");
+    let args = items[0].preset.as_ref().unwrap().to_args().unwrap();
+    assert_eq!(&args[..2], ["-f", "313+251"]);
 }

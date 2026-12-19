@@ -1,7 +1,8 @@
 import { useState } from "react"
-import { KeyRound, Loader2, X } from "lucide-react"
+import { KeyRound, Loader2, SlidersHorizontal, X } from "lucide-react"
 import { addPostToQueue, addToQueue, confirmWithUser } from "../api"
 import type { CookieSource } from "../bindings/CookieSource"
+import type { QualitySelection } from "../bindings/QualitySelection"
 import type { VideoPreview } from "../bindings/VideoPreview"
 import {
   describeDownloadError,
@@ -22,6 +23,7 @@ import {
   usePresets,
   useRulePreset,
 } from "../queries"
+import { isAskPreset, isVideoEligibleForQuality } from "../qualityPicker"
 import { defaultSharedPick, sharedLeftOutMessage, withSharedPicked } from "../sharedFiles"
 import { strings } from "../strings"
 import { useListingProgressDisplay } from "../listingProgress"
@@ -40,6 +42,7 @@ import { PasswordForm } from "./PasswordForm"
 import { PostFilesPicker } from "./PostFilesPicker"
 import { PresetRuleLink } from "./PresetRuleLink"
 import { ProgressBar } from "./ProgressBar"
+import { QualityPickerModal } from "./QualityPickerModal"
 import { SharedFilesList } from "./SharedFilesList"
 import { StatusMessage } from "./StatusMessage"
 import { classes } from "./styles"
@@ -295,9 +298,13 @@ function DownloadControls({
   const [chosenRuleId, setChosenRuleId] = useState<string | null>(null)
   const { data: rulePreset, isPending: pickingPreset } = useRulePreset(preview.video, chosenRuleId)
   const [chosenId, setChosenId] = useState<string | null>(null)
+  const [pickingQuality, setPickingQuality] = useState(false)
   const [adding, setAdding] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
   const presetId = chosenId ?? rulePreset?.presetId ?? presets?.defaultId ?? null
+  const selectedPreset = presets?.presets.find((candidate) => candidate.id === presetId) ?? null
+  const asksQuality = isAskPreset(selectedPreset)
+  const canChooseQuality = isVideoEligibleForQuality(preview.video)
   const pickedByRule = rulePreset && rulePreset.presetId === presetId ? rulePreset.rule : null
   const ready = presetId !== null && !pickingPreset
   const { data: destination } = useDownloadDestination(preview.video, presetId, ready, chosenRuleId)
@@ -307,15 +314,13 @@ function DownloadControls({
   const [creatingPackage, setCreatingPackage] = useState(false)
   const selectedPackage = chosenPackageId !== null ? (packageMap(packages).get(chosenPackageId) ?? null) : null
 
-  async function download() {
-    const preset = presets?.presets.find((candidate) => candidate.id === presetId)
-    if (!preset) return
-    const sameAsBefore = preview.lastDownload?.preset === preset.name
+  async function queueWith(chosenPresetId: string, chosenName: string, quality: QualitySelection | null) {
+    const sameAsBefore = preview.lastDownload?.preset === chosenName
     if (
       sameAsBefore &&
       !(await confirmWithUser({
         title: strings.preview.overwriteTitle,
-        message: strings.preview.overwriteMessage(preset.name),
+        message: strings.preview.overwriteMessage(chosenName),
         confirmLabel: strings.preview.overwriteConfirm,
         cancelLabel: strings.dialogs.cancel,
       }))
@@ -327,18 +332,34 @@ function DownloadControls({
     try {
       await addToQueue(
         preview.video,
-        preset.id,
+        chosenPresetId,
         sameAsBefore,
         chosenFolder,
         chosenRuleId,
         password,
         chosenFolder ? null : chosenPackageId,
         cookieSource,
+        quality,
       )
+      setPickingQuality(false)
       onAdded()
     } catch (caught) {
       setError(describeDownloadError(caught))
       setAdding(false)
+      throw caught
+    }
+  }
+
+  async function download() {
+    if (!selectedPreset) return
+    if (asksQuality) {
+      setPickingQuality(true)
+      return
+    }
+    try {
+      await queueWith(selectedPreset.id, selectedPreset.name, null)
+    } catch {
+      // `queueWith` already populates inline `error`.
     }
   }
 
@@ -388,8 +409,22 @@ function DownloadControls({
             </option>
           ))}
         </SelectInput>
+        {!asksQuality && canChooseQuality && (
+          <Button
+            variant="secondary"
+            disabled={!ready || adding}
+            onClick={() => setPickingQuality(true)}
+          >
+            <SlidersHorizontal size={14} aria-hidden />
+            {strings.qualityPicker.chooseQuality}
+          </Button>
+        )}
         <Button variant="primary" loading={adding} disabled={!ready} onClick={() => void download()}>
-          {preview.lastDownload ? strings.preview.downloadAgain : strings.preview.download}
+          {asksQuality
+            ? strings.qualityPicker.chooseQuality
+            : preview.lastDownload
+              ? strings.preview.downloadAgain
+              : strings.preview.download}
         </Button>
       </div>
       <PickedRuleWarning destination={destination} className="self-stretch" />
@@ -402,6 +437,25 @@ function DownloadControls({
             setChosenFolder(null)
           }}
           onClose={() => setCreatingPackage(false)}
+        />
+      )}
+      {pickingQuality && (
+        <QualityPickerModal
+          video={preview.video}
+          basePreset={selectedPreset}
+          password={password}
+          cookieSource={cookieSource}
+          ruleId={chosenRuleId}
+          isOverwrite={preview.lastDownload !== null}
+          onConfirm={(selection) => queueWith(presetId ?? presets?.defaultId ?? "best-video", selection.summary, selection)}
+          onConfirmFallback={() =>
+            queueWith(
+              "best-video",
+              presets?.presets.find((candidate) => candidate.id === "best-video")?.name ?? "Best Video",
+              null,
+            )
+          }
+          onClose={() => setPickingQuality(false)}
         />
       )}
     </div>

@@ -81,6 +81,12 @@ export function PresetEditor({
   const { output } = draft
   const defaultFolder = overview.defaultFolder
 
+  const isAsk = output.kind === "ask"
+  const videoHeights =
+    output.kind === "video" && output.maxHeight !== null && !VIDEO_HEIGHTS.includes(output.maxHeight)
+      ? [null, ...VIDEO_HEIGHTS.slice(1), output.maxHeight].sort((a, b) => (a === null ? -1 : b === null ? 1 : b - a))
+      : VIDEO_HEIGHTS
+
   const update = (changes: Partial<Preset>) => onChange({ ...draft, ...changes })
 
   async function run(action: () => Promise<void>) {
@@ -153,7 +159,7 @@ export function PresetEditor({
             />
           </>
         )}
-        <IconButton label={strings.presets.duplicate} icon={Copy} onClick={() => void duplicate()} />
+        {!isAsk && <IconButton label={strings.presets.duplicate} icon={Copy} onClick={() => void duplicate()} />}
         {isBuiltIn && (
           <IconButton label={strings.presets.reset} icon={RotateCcw} onClick={() => void reset()} />
         )}
@@ -166,57 +172,63 @@ export function PresetEditor({
         <TextInput id="preset-name" value={draft.name} onChange={(event) => update({ name: event.target.value })} />
       </Field>
 
-      <Field label={fields.type}>
-        <SegmentedControl
-          label={fields.type}
-          options={TYPE_OPTIONS}
-          value={output.kind}
-          onChange={(kind) =>
-            update({
-              output:
-                kind === "video" ? { kind, maxHeight: null, container: "mkv" } : { kind, format: "original" },
-            })
-          }
-        />
-      </Field>
-
-      {output.kind === "video" ? (
-        <div className="grid grid-cols-[minmax(0,12rem)_minmax(0,1fr)] gap-4">
-          <Field label={fields.quality} htmlFor="preset-quality">
-            <SelectInput
-              id="preset-quality"
-              value={output.maxHeight ?? ""}
-              onChange={(event) =>
+      {isAsk ? (
+        <StatusMessage tone="neutral" message={strings.presets.askIntro} />
+      ) : (
+        <>
+          <Field label={fields.type}>
+            <SegmentedControl
+              label={fields.type}
+              options={TYPE_OPTIONS}
+              value={output.kind}
+              onChange={(kind) =>
                 update({
-                  output: { ...output, maxHeight: event.target.value === "" ? null : Number(event.target.value) },
+                  output:
+                    kind === "video" ? { kind, maxHeight: null, container: "mkv" } : { kind, format: "original" },
                 })
               }
-            >
-              {VIDEO_HEIGHTS.map((height) => (
-                <option key={height ?? "best"} value={height ?? ""}>
-                  {heightLabel(height)}
-                </option>
-              ))}
-            </SelectInput>
-          </Field>
-          <Field label={fields.container} hint={hints.containers[output.container]}>
-            <SegmentedControl<VideoContainer>
-              label={fields.container}
-              options={CONTAINER_OPTIONS}
-              value={output.container}
-              onChange={(container) => update({ output: { ...output, container } })}
             />
           </Field>
-        </div>
-      ) : (
-        <Field label={fields.audioFormat} hint={hints.audioFormats[output.format]}>
-          <SegmentedControl<AudioFormat>
-            label={fields.audioFormat}
-            options={AUDIO_FORMAT_OPTIONS}
-            value={output.format}
-            onChange={(format) => update({ output: { ...output, format } })}
-          />
-        </Field>
+
+          {output.kind === "video" ? (
+            <div className="grid grid-cols-[minmax(0,12rem)_minmax(0,1fr)] gap-4">
+              <Field label={fields.quality} htmlFor="preset-quality">
+                <SelectInput
+                  id="preset-quality"
+                  value={output.maxHeight ?? ""}
+                  onChange={(event) =>
+                    update({
+                      output: { ...output, maxHeight: event.target.value === "" ? null : Number(event.target.value) },
+                    })
+                  }
+                >
+                  {videoHeights.map((height) => (
+                    <option key={height ?? "best"} value={height ?? ""}>
+                      {heightLabel(height)}
+                    </option>
+                  ))}
+                </SelectInput>
+              </Field>
+              <Field label={fields.container} hint={hints.containers[output.container]}>
+                <SegmentedControl<VideoContainer>
+                  label={fields.container}
+                  options={CONTAINER_OPTIONS}
+                  value={output.container}
+                  onChange={(container) => update({ output: { ...output, container } })}
+                />
+              </Field>
+            </div>
+          ) : (
+            <Field label={fields.audioFormat} hint={hints.audioFormats[output.format]}>
+              <SegmentedControl<AudioFormat>
+                label={fields.audioFormat}
+                options={AUDIO_FORMAT_OPTIONS}
+                value={output.format}
+                onChange={(format) => update({ output: { ...output, format } })}
+              />
+            </Field>
+          )}
+        </>
       )}
 
       <Field label={fields.fileName} hint={hints.fileName} htmlFor="preset-file-name">
@@ -266,14 +278,14 @@ export function PresetEditor({
           />
           <Checkbox
             label={fields.subtitles}
-            checked={draft.embedSubtitles && output.kind === "video"}
+            checked={draft.embedSubtitles && output.kind !== "audio"}
             disabled={output.kind === "audio"}
             onChange={(embedSubtitles) => update({ embedSubtitles })}
           />
         </div>
       </Field>
 
-      {draft.embedSubtitles && output.kind === "video" && (
+      {draft.embedSubtitles && output.kind !== "audio" && (
         <Field label={fields.subtitleLanguages} hint={hints.subtitleLanguages} htmlFor="preset-subtitle-languages">
           <TextInput
             id="preset-subtitle-languages"
@@ -309,7 +321,7 @@ export function PresetEditor({
 
       <Field label={fields.arguments} hint={hints.arguments}>
         <pre className="rounded-md border border-line bg-input px-3 py-2 font-mono text-xs break-all whitespace-pre-wrap text-fg-secondary select-text">
-          {argumentsLine(args.data ?? [])}
+          {isAsk ? strings.presets.askArgumentsNote : argumentsLine(args.data ?? [])}
         </pre>
       </Field>
 

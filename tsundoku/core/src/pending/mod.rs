@@ -1913,6 +1913,89 @@ impl PendingLinks {
         first_error.map_or(Ok(()), Err)
     }
 
+    /// Starts one ready video link using a one-off `QualitySelection` (`TSUN-113`), inheriting non-format defaults from
+    /// `entry.preset_id`, a matching rule's preset, `preset_id`, or the default preset.
+    pub fn start_with_quality(
+        &self,
+        id: i64,
+        preset_id: &str,
+        quality: crate::formats::QualitySelection,
+    ) -> Result<(), DownloadError> {
+        {
+            let mut state = lock(&self.state);
+            let Contents {
+                entries,
+                direct_headers,
+                ..
+            } = &mut *state;
+            let index = entries
+                .iter()
+                .position(|entry| entry.id == id)
+                .ok_or(DownloadError::NotFound)?;
+            let entry = &entries[index];
+            if entry.state != PendingState::Ready || entry.direct.is_some() {
+                return Err(DownloadError::WrongState);
+            }
+            let headers = direct_headers.get(&id).cloned().unwrap_or_default();
+            let video = entry
+                .fetched
+                .as_ref()
+                .map(|fetched| fetched.video.clone())
+                .ok_or(DownloadError::WrongState)?;
+            if video.post.is_some() || video.files.is_some() {
+                return Err(DownloadError::WrongState);
+            }
+            let base = self.start_preset(
+                &video,
+                entry.preset_id.as_deref(),
+                entry.rule_id.as_deref(),
+                Some(preset_id),
+            );
+            let custom_preset = quality
+                .to_one_off_preset(base.as_ref())
+                .map_err(|error| DownloadError::Preset { error })?;
+            let overwrite = self
+                .history
+                .last_download(&video.site, &video.video_id)
+                .ok()
+                .flatten()
+                .is_some_and(|last| last.preset == custom_preset.name);
+            let options = crate::downloads::QueueAddOptions {
+                folder: entry.folder.clone(),
+                rule_id: entry.rule_id.clone(),
+                password: entry.password.clone(),
+                source: None,
+                custom_name: entry.custom_name.clone(),
+                package_id: entry.package_id,
+                cookie_source: entry.cookie_source.clone(),
+                headers,
+                custom_preset: Some(custom_preset),
+            };
+            match self
+                .queue
+                .add_video_with(video, preset_id, overwrite, options)
+            {
+                Ok(item) => {
+                    debug_log::write(
+                        Area::Pending,
+                        format_args!(
+                            "#{} {} sent to Downloads as #{} (custom quality)",
+                            entry.id, entry.link, item.id
+                        ),
+                    );
+                }
+                Err(DownloadError::AlreadyQueued) => {}
+                Err(error) => return Err(error),
+            }
+            let removed = entries.remove(index);
+            direct_headers.remove(&id);
+            self.store.forget_removed_entries(&[removed])?;
+            self.store.delete(id)?;
+        }
+        self.notify();
+        Ok(())
+    }
+
     /// Adds a link that was read to the download queue, with its folder and rule: a direct browser download goes to
     /// `direct_runner`, a post or a file host's link as it is, and a video with the preset `start_preset` gives. A
     /// video already in the queue counts as started.
@@ -1943,6 +2026,7 @@ impl PendingLinks {
             package_id,
             cookie_source,
             headers,
+            custom_preset: None,
         };
         let added = if let Some(direct) = entry.direct.clone() {
             self.queue.add_direct_with(video, direct, options)
@@ -2020,7 +2104,7 @@ impl PendingLinks {
     }
 
     /// Whether a copied or sent link starts once read: what the last rule that says so for it gives, else Settings.
-    /// A video counts with the preset it would start with.
+    /// A video counts with the preset it would start with, and `Ask Every Time` always waits for manual quality choice.
     fn downloads_right_away(&self, entry: &Entry, video: &VideoInfo) -> bool {
         let settings = self.settings.get();
         let preset = (video.post.is_none() && video.files.is_none())
@@ -2033,6 +2117,9 @@ impl PendingLinks {
                 )
             })
             .flatten();
+        if preset.as_ref().is_some_and(Preset::is_ask) {
+            return false;
+        }
         let subject = RuleSubject {
             video,
             preset: preset.as_ref(),
@@ -2620,6 +2707,27 @@ impl PendingLinks {
                 Area::Pending,
                 format_args!(
                     "#{} {} doesn't start by itself: downloaded before",
+                    entry.id, entry.link
+                ),
+            );
+            return false;
+        }
+        if fetched.video.post.is_none()
+            && fetched.video.files.is_none()
+            && entry.direct.is_none()
+            && self
+                .start_preset(
+                    &fetched.video,
+                    None,
+                    entry.rule_id.as_deref(),
+                    entry.preset_id.as_deref(),
+                )
+                .is_some_and(|preset| preset.is_ask())
+        {
+            debug_log::write(
+                Area::Pending,
+                format_args!(
+                    "#{} {} waits in Pending for quality selection",
                     entry.id, entry.link
                 ),
             );

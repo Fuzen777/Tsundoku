@@ -2,6 +2,7 @@ import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Plus, RotateCcw } from "lucide-react"
 import { addPreset, confirmWithUser, queryKeys, resetPreset } from "../api"
+import type { PresetsTarget } from "../navigation"
 import { Button } from "../components/Button"
 import { Menu } from "../components/Menu"
 import { Page } from "../components/Page"
@@ -15,10 +16,17 @@ import { presetSummary } from "./presets/presetLabels"
 import { usePresetDraft } from "./presets/usePresetDraft"
 
 /** The preset list, and the editor for the one selected. Edits save on their own once they pause. */
-export function PresetsView() {
+export function PresetsView({ target = null }: { target?: PresetsTarget | null }) {
   const { data: overview } = usePresets()
   const queryClient = useQueryClient()
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(() => target?.presetId ?? null)
+  const [lastTarget, setLastTarget] = useState<PresetsTarget | null>(target)
+  if (target !== lastTarget) {
+    setLastTarget(target)
+    if (target) {
+      setSelectedId(target.presetId)
+    }
+  }
   const { draft, saveState, saveError, change, save, discard } = usePresetDraft()
   const storePresets = useStorePresets()
   const [listError, setListError] = useState<ErrorDescription | null>(null)

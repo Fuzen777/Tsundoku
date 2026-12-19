@@ -97,6 +97,11 @@ pub fn add_preset(presets: Presets<'_>, name: String) -> Result<Preset, PresetEr
 }
 
 #[tauri::command]
+pub fn create_custom_preset(presets: Presets<'_>, preset: Preset) -> Result<Preset, PresetError> {
+    presets.create_custom(preset)
+}
+
+#[tauri::command]
 pub fn move_preset(
     presets: Presets<'_>,
     id: String,
@@ -123,9 +128,14 @@ pub fn set_default_preset(
     presets.set_default(&id)
 }
 
-/// The yt-dlp arguments a preset gives, shown under the preset editor.
+/// The yt-dlp arguments a preset gives, shown under the preset editor. `Ask Every Time` has no static format
+/// arguments until a download starts, so validate it instead of failing the preview.
 #[tauri::command]
 pub fn preset_arguments(preset: Preset) -> Result<Vec<String>, PresetError> {
+    if preset.is_ask() {
+        preset.validate()?;
+        return Ok(Vec::new());
+    }
     preset.to_args()
 }
 
@@ -360,10 +370,16 @@ pub fn add_to_queue(
     video: VideoInfo,
     preset_id: String,
     overwrite: bool,
-    options: QueueAddParams,
+    mut options: QueueAddParams,
 ) -> Result<QueueItem, DownloadError> {
     let package_id = options.package_id;
-    let item = queue.add_video_with(video, &preset_id, overwrite, options.into())?;
+    let quality = options.quality.take();
+    let item = match quality {
+        Some(quality) => {
+            queue.add_video_with_quality(video, &preset_id, quality, overwrite, options.into())?
+        }
+        None => queue.add_video_with(video, &preset_id, overwrite, options.into())?,
+    };
     if package_id.is_some() {
         crate::packages::emit_packages(&app, &packages);
     }

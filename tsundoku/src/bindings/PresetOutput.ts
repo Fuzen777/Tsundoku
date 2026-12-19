@@ -6,4 +6,4 @@ export type PresetOutput = { "kind": "video",
 /**
  * The tallest video to pick, or `None` for the best there is.
  */
-maxHeight: number | null, container: VideoContainer, } | { "kind": "audio", format: AudioFormat, };
+maxHeight: number | null, container: VideoContainer, } | { "kind": "audio", format: AudioFormat, } | { "kind": "ask" };

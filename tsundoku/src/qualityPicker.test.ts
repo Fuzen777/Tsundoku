@@ -1,0 +1,341 @@
+import { describe, expect, it } from "vitest"
+import type { PendingLink } from "./bindings/PendingLink"
+import type { Preset } from "./bindings/Preset"
+import type { VideoFormats } from "./bindings/VideoFormats"
+import type { VideoInfo } from "./bindings/VideoInfo"
+import {
+  ASK_PRESET_ID,
+  buildPresetFromQuality,
+  buildQualitySelection,
+  buildRuleDraftFromQuality,
+  canChoosePendingQuality,
+  defaultModalState,
+  findMatchingPreset,
+  isAskPreset,
+  isVideoEligibleForQuality,
+  partitionAskPendingLinks,
+  suggestedPresetName,
+  toggleSubtitleLanguage,
+} from "./qualityPicker"
+
+function makePreset(id: string, name: string, output: Preset["output"]): Preset {
+  return {
+    id,
+    name,
+    output,
+    fileName: "%(title).150B [%(id)s].%(ext)s",
+    folder: null,
+    embedMetadata: true,
+    embedThumbnail: true,
+    embedChapters: output.kind !== "audio",
+    embedSubtitles: false,
+    subtitleLanguages: "en.*",
+    sponsorBlock: "off",
+    extraArguments: "",
+  }
+}
+
+const sampleVideo: VideoInfo = {
+  site: "youtube",
+  siteName: "youtube.com",
+  videoId: "abc123",
+  url: "https://www.youtube.com/watch?v=abc123",
+  title: "Sample Video",
+  uploader: "SampleCreator",
+  durationSeconds: 120,
+  uploadDate: "2026-01-01",
+  thumbnailUrl: null,
+  bestHeight: 2160,
+  post: null,
+  files: null,
+}
+
+const sampleFormats: VideoFormats = {
+  videoOptions: [
+    {
+      id: "401+251",
+      videoFormatId: "401",
+      audioFormatId: "251",
+      formatSelector: "401+251",
+      height: 2160,
+      width: 3840,
+      fps: 60,
+      videoCodec: "AV1",
+      audioCodec: "Opus",
+      container: "mkv",
+      estimatedBytes: 200_000_000,
+      recommended: true,
+    },
+    {
+      id: "137+140",
+      videoFormatId: "137",
+      audioFormatId: "140",
+      formatSelector: "137+140",
+      height: 1080,
+      width: 1920,
+      fps: 30,
+      videoCodec: "H.264",
+      audioCodec: "AAC",
+      container: "mp4",
+      estimatedBytes: 80_000_000,
+      recommended: false,
+    },
+  ],
+  audioOptions: [
+    {
+      id: "251",
+      formatId: "251",
+      formatSelector: "251",
+      codec: "Opus",
+      ext: "webm",
+      abrKbps: 160,
+      language: "en",
+      estimatedBytes: 4_000_000,
+      recommended: true,
+    },
+  ],
+  videoStreams: [
+    {
+      formatId: "401",
+      ext: "mp4",
+      width: 3840,
+      height: 2160,
+      fps: 60,
+      vcodec: "AV1",
+      acodec: null,
+      hasVideo: true,
+      hasAudio: false,
+      tbrKbps: 12000,
+      vbrKbps: 12000,
+      abrKbps: null,
+      filesize: 196_000_000,
+      formatNote: null,
+      language: null,
+    },
+    {
+      formatId: "137",
+      ext: "mp4",
+      width: 1920,
+      height: 1080,
+      fps: 30,
+      vcodec: "H.264",
+      acodec: null,
+      hasVideo: true,
+      hasAudio: false,
+      tbrKbps: 4000,
+      vbrKbps: 4000,
+      abrKbps: null,
+      filesize: 76_000_000,
+      formatNote: null,
+      language: null,
+    },
+  ],
+  audioStreams: [
+    {
+      formatId: "251",
+      ext: "webm",
+      width: null,
+      height: null,
+      fps: null,
+      vcodec: null,
+      acodec: "Opus",
+      hasVideo: false,
+      hasAudio: true,
+      tbrKbps: 160,
+      vbrKbps: null,
+      abrKbps: 160,
+      filesize: 4_000_000,
+      formatNote: null,
+      language: "en",
+    },
+    {
+      formatId: "140-drc",
+      ext: "m4a",
+      width: null,
+      height: null,
+      fps: null,
+      vcodec: null,
+      acodec: "AAC",
+      hasVideo: false,
+      hasAudio: true,
+      tbrKbps: 128,
+      vbrKbps: null,
+      abrKbps: 128,
+      filesize: 3_200_000,
+      formatNote: "DRC",
+      language: "en",
+    },
+  ],
+  subtitles: [
+    { code: "en", name: "English", automatic: false },
+    { code: "ja", name: "Japanese", automatic: false },
+  ],
+  cached: true,
+}
+
+describe("qualityPicker helpers", () => {
+  it("detects Ask preset and eligible video items", () => {
+    const ask = makePreset(ASK_PRESET_ID, "Ask Every Time", { kind: "ask" })
+    const best = makePreset("best-video", "Best Video", { kind: "video", maxHeight: null, container: "mkv" })
+    expect(isAskPreset(ask)).toBe(true)
+    expect(isAskPreset(best)).toBe(false)
+    expect(isVideoEligibleForQuality(sampleVideo)).toBe(true)
+    expect(isVideoEligibleForQuality({ ...sampleVideo, post: { images: 2, videos: 0, others: 0 } })).toBe(false)
+    expect(isVideoEligibleForQuality({ ...sampleVideo, files: { count: 1, bytes: 100 } })).toBe(false)
+    expect(
+      isVideoEligibleForQuality({
+        ...sampleVideo,
+        direct: { fromBrowser: true, sizeUnknown: false },
+      }),
+    ).toBe(false)
+  })
+
+  it("initializes modal state from base preset and builds selections across modes", () => {
+    const mp4Preset = makePreset("1080p-mp4", "1080p MP4", { kind: "video", maxHeight: 1080, container: "mp4" })
+    const draft = defaultModalState(sampleFormats, mp4Preset)
+    expect(draft.tab).toBe("video")
+    expect(draft.videoOptionId).toBe("137+140")
+
+    const videoSel = buildQualitySelection(sampleFormats, draft)
+    expect(videoSel).toMatchObject({
+      mode: "video",
+      formatSelector: "137+140",
+      container: "mp4",
+      height: 1080,
+      summary: "1080p MP4",
+      embedSubtitles: false,
+    })
+
+    const audioSel = buildQualitySelection(sampleFormats, {
+      ...draft,
+      tab: "audio",
+      audioConvert: "mp3",
+    })
+    expect(audioSel).toMatchObject({
+      mode: "audio",
+      formatSelector: "251",
+      container: null,
+      audioFormat: "mp3",
+      height: null,
+    })
+
+    const rawMixSel = buildQualitySelection(sampleFormats, {
+      ...draft,
+      useRawStreams: true,
+      rawVideoId: "137",
+      rawAudioId: "140-drc",
+      advancedContainer: "mkv",
+      embedSubtitles: true,
+      subtitleLanguages: "en,ja",
+    })
+    expect(rawMixSel).toMatchObject({
+      mode: "advanced",
+      formatSelector: "137+140-drc",
+      container: "mkv",
+      height: 1080,
+      embedSubtitles: true,
+      subtitleLanguages: "en,ja",
+    })
+
+    const rawAudioOnly = buildQualitySelection(sampleFormats, {
+      ...draft,
+      useRawStreams: true,
+      rawVideoId: "",
+      rawAudioId: "140-drc",
+      audioConvert: "flac",
+    })
+    expect(rawAudioOnly).toMatchObject({
+      mode: "advanced",
+      formatSelector: "140-drc",
+      container: null,
+      audioFormat: "flac",
+      embedSubtitles: false,
+    })
+  })
+
+  it("builds reusable presets, finds matching presets, and drafts site+uploader rules", () => {
+    const mp4Preset = makePreset("1080p-mp4", "1080p MP4", { kind: "video", maxHeight: 1080, container: "mp4" })
+    const askPreset = makePreset(ASK_PRESET_ID, "Ask Every Time", { kind: "ask" })
+    const sel = buildQualitySelection(sampleFormats, defaultModalState(sampleFormats, mp4Preset))!
+
+    expect(suggestedPresetName(sel)).toBe("1080p MP4")
+    expect(findMatchingPreset([askPreset, mp4Preset], sel)?.id).toBe("1080p-mp4")
+
+    const customBuilt = buildPresetFromQuality("  My 1080p  ", { ...sel, embedSubtitles: true }, askPreset)
+    expect(customBuilt).toMatchObject({
+      name: "My 1080p",
+      output: { kind: "video", maxHeight: 1080, container: "mp4" },
+      embedSubtitles: true,
+      embedChapters: true,
+    })
+    expect(customBuilt.formatSelector).toBeUndefined()
+
+    const withUploader = buildRuleDraftFromQuality(sampleVideo, "1080p-mp4")
+    expect(withUploader.presetId).toBe("1080p-mp4")
+    expect(withUploader.conditions).toHaveLength(2)
+    expect(withUploader.conditions[0]).toMatchObject({ field: "site", operator: "is", value: "youtube.com" })
+    expect(withUploader.conditions[1]).toMatchObject({ field: "uploader", operator: "is", value: "SampleCreator" })
+
+    const siteOnly = buildRuleDraftFromQuality({ ...sampleVideo, uploader: null }, "1080p-mp4")
+    expect(siteOnly.conditions).toHaveLength(1)
+  })
+
+  it("toggles subtitle language chips cleanly and partitions Pending ask links", () => {
+    expect(toggleSubtitleLanguage("en.*,ja", "ja")).toBe("en.*")
+    expect(toggleSubtitleLanguage("en.*", "ja")).toBe("en.*,ja")
+    expect(toggleSubtitleLanguage("ja", "ja")).toBe("en.*")
+
+    const askPreset = makePreset(ASK_PRESET_ID, "Ask Every Time", { kind: "ask" })
+    const bestPreset = makePreset("best-video", "Best Video", { kind: "video", maxHeight: null, container: "mkv" })
+    const mkPending = (id: number, overrides: Partial<PendingLink> = {}): PendingLink => ({
+      id,
+      link: `https://example.com/${id}`,
+      state: "ready",
+      startWhenRead: false,
+      addedAt: 0,
+      caught: false,
+      fromFile: false,
+      fromPage: false,
+      ruleId: null,
+      presetId: null,
+      folder: null,
+      packageId: null,
+      creatorPicture: null,
+      cookieSource: null,
+      removedBefore: false,
+      error: null,
+      hold: null,
+      listing: null,
+      creator: null,
+      savedListing: null,
+      preview: {
+        video: { ...sampleVideo, videoId: `v${id}` },
+        lastDownload: null,
+        inQueue: false,
+        missingJsRuntime: false,
+      },
+      ...overrides,
+    })
+
+    const videoAsk = mkPending(1, { presetId: ASK_PRESET_ID })
+    const videoNormal = mkPending(2, { presetId: "best-video" })
+    const postAsk = mkPending(3, {
+      presetId: ASK_PRESET_ID,
+      preview: {
+        video: { ...sampleVideo, videoId: "v3", post: { images: 2, videos: 0, others: 0 } },
+        lastDownload: null,
+        inQueue: false,
+        missingJsRuntime: false,
+      },
+    })
+
+    expect(canChoosePendingQuality(videoAsk)).toBe(true)
+    expect(canChoosePendingQuality(postAsk)).toBe(false)
+
+    const split = partitionAskPendingLinks([videoAsk, videoNormal, postAsk], (link) =>
+      link.presetId === ASK_PRESET_ID ? askPreset : bestPreset,
+    )
+    expect(split.ask.map((l) => l.id)).toEqual([1])
+    expect(split.direct.map((l) => l.id)).toEqual([2, 3])
+  })
+})

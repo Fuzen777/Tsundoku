@@ -133,14 +133,9 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
   const fileTypes = useFileTypes()
   const [filter, setFilter] = useState<RuleFilter>(() => target?.filter ?? "all")
   const [search, setSearch] = useState("")
+  const [pendingDraft, setPendingDraft] = useState<FolderRule | null>(() => target?.draftRule ?? null)
   const [lastTarget, setLastTarget] = useState<RulesTarget | null>(target)
-  if (target !== lastTarget) {
-    setLastTarget(target)
-    if (target) {
-      setFilter(target.filter)
-      setSearch("")
-    }
-  }
+  const [editorSeq, setEditorSeq] = useState(0)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
@@ -154,10 +149,32 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
   const [waiting, setWaiting] = useState(false)
   const [autosaving, setAutosaving] = useState(false)
   const [saveResult, setSaveResult] = useState<RuleSaveResult>({ kind: "none" })
+  if (target !== lastTarget) {
+    setLastTarget(target)
+    if (target) {
+      setFilter(target.filter)
+      setSearch("")
+      setPendingDraft(target.draftRule ?? null)
+    }
+  }
+  if (pendingDraft && rules) {
+    const firstManual = rules.findIndex((rule) => rule.manual)
+    const index = pendingDraft.manual ? rules.length : firstManual < 0 ? rules.length : firstManual
+    const nextKeySeq = editorSeq + 1
+    setPendingDraft(null)
+    setEditorSeq(nextKeySeq)
+    setError(null)
+    setEditError(null)
+    setTouched(false)
+    setWaiting(false)
+    setSaveResult({ kind: "none" })
+    setEditing({ index, draft: pendingDraft, isNew: true, opened: null, key: -nextKeySeq })
+  }
   // The rule edited as last rendered, for saves that run later; what saving it has done; the next editor's key.
   const latest = useRef<Editing | null>(null)
   const autosave = useRef<Autosave>({ sent: null, refused: false, queue: Promise.resolve() })
   const nextKey = useRef(0)
+  const lastDraftKey = useRef<number | null>(null)
   const revealTarget = useRef<string | null>(null)
   const [editingSkip, setEditingSkip] = useState<EditingSkip | null>(null)
   const [skipFinishing, setSkipFinishing] = useState(false)
@@ -335,7 +352,15 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
   )
 
   // Scroll a rule or built-in section tested in RuleTester into view once clearing the filter reveals it, or the editor
-  // of a rule it opened (Add Rule from Link…) once it shows.
+  // of a rule opened from another view (Add Rule from Link… / Create Rule…).
+  useEffect(() => {
+    if (!editing || editing.key >= 0 || lastDraftKey.current === editing.key) return
+    lastDraftKey.current = editing.key
+    autosave.current = { ...autosave.current, sent: null, refused: false }
+    const row = document.getElementById(RULE_EDITOR_ID)
+    if (row) scrollWithin(row, "start", "smooth")
+  }, [editing])
+
   useEffect(() => {
     const targetId = revealTarget.current
     if (targetId === null) return

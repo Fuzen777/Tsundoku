@@ -57,6 +57,7 @@ import type { PastDownload } from "./bindings/PastDownload"
 import type { PendingLink } from "./bindings/PendingLink"
 import type { Preset } from "./bindings/Preset"
 import type { PresetsOverview } from "./bindings/PresetsOverview"
+import type { QualitySelection } from "./bindings/QualitySelection"
 import type { QueueItem } from "./bindings/QueueItem"
 import type { QueueSource } from "./bindings/QueueSource"
 import type { RightAwayRule } from "./bindings/RightAwayRule"
@@ -95,6 +96,8 @@ import type { WatchedFolderPreviewRequest } from "./bindings/WatchedFolderPrevie
 import type { WatchedItem } from "./bindings/WatchedItem"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import type { WatchedSettings } from "./bindings/WatchedSettings"
+import type { VideoFormats } from "./bindings/VideoFormats"
+import type { VideoFormatsParams } from "./bindings/VideoFormatsParams"
 import type { VideoPreview } from "./bindings/VideoPreview"
 import { fillPlaceholders } from "./placeholders"
 import { findWatchedSource, orderedSampleVideos } from "./watchedSources"
@@ -137,7 +140,7 @@ function presetStandIn(id: string, name: string, output: Preset["output"]): Pres
     folder: null,
     embedMetadata: true,
     embedThumbnail: true,
-    embedChapters: output.kind === "video",
+    embedChapters: output.kind !== "audio",
     embedSubtitles: false,
     subtitleLanguages: "en.*",
     sponsorBlock: "off",
@@ -150,6 +153,7 @@ const presetStandIns: Preset[] = [
   presetStandIn("1080p-mp4", "1080p MP4", { kind: "video", maxHeight: 1080, container: "mp4" }),
   presetStandIn("best-audio", "Best Audio", { kind: "audio", format: "original" }),
   presetStandIn("audio-mp3", "Audio MP3", { kind: "audio", format: "mp3" }),
+  presetStandIn("ask-every-time", "Ask Every Time", { kind: "ask" }),
 ]
 
 /** A channel and an account some stand-in downloads were picked from. */
@@ -965,6 +969,220 @@ export const standIns = {
     removedBuiltIns: [],
     defaultFolder: String.raw`C:\Users\You\Downloads\Tsundoku`,
   } satisfies PresetsOverview,
+  videoFormats: (_params: VideoFormatsParams): VideoFormats => ({
+    videoOptions: [
+      {
+        id: "401+251",
+        videoFormatId: "401",
+        audioFormatId: "251",
+        formatSelector: "401+251",
+        height: 2160,
+        width: 3840,
+        fps: 60,
+        videoCodec: "AV1",
+        audioCodec: "Opus",
+        container: "mkv",
+        estimatedBytes: 184_500_000,
+        recommended: true,
+      },
+      {
+        id: "299+140",
+        videoFormatId: "299",
+        audioFormatId: "140",
+        formatSelector: "299+140",
+        height: 1080,
+        width: 1920,
+        fps: 60,
+        videoCodec: "H.264",
+        audioCodec: "AAC",
+        container: "mp4",
+        estimatedBytes: 74_200_000,
+        recommended: false,
+      },
+      {
+        id: "248+251",
+        videoFormatId: "248",
+        audioFormatId: "251",
+        formatSelector: "248+251",
+        height: 1080,
+        width: 1920,
+        fps: 30,
+        videoCodec: "VP9",
+        audioCodec: "Opus",
+        container: "mkv",
+        estimatedBytes: 52_800_000,
+        recommended: false,
+      },
+      {
+        id: "22",
+        videoFormatId: "22",
+        audioFormatId: null,
+        formatSelector: "22",
+        height: 720,
+        width: 1280,
+        fps: 30,
+        videoCodec: "H.264",
+        audioCodec: "AAC",
+        container: "mp4",
+        estimatedBytes: 31_400_000,
+        recommended: false,
+      },
+    ],
+    audioOptions: [
+      {
+        id: "251",
+        formatId: "251",
+        formatSelector: "251",
+        codec: "Opus",
+        ext: "webm",
+        abrKbps: 160,
+        language: "en",
+        estimatedBytes: 4_800_000,
+        recommended: true,
+      },
+      {
+        id: "140",
+        formatId: "140",
+        formatSelector: "140",
+        codec: "AAC",
+        ext: "m4a",
+        abrKbps: 128,
+        language: "en",
+        estimatedBytes: 3_900_000,
+        recommended: false,
+      },
+    ],
+    videoStreams: [
+      {
+        formatId: "401",
+        ext: "mp4",
+        width: 3840,
+        height: 2160,
+        fps: 60,
+        vcodec: "AV1",
+        acodec: null,
+        hasVideo: true,
+        hasAudio: false,
+        tbrKbps: 18500,
+        vbrKbps: 18500,
+        abrKbps: null,
+        filesize: 179_700_000,
+        formatNote: "2160p60",
+        language: null,
+      },
+      {
+        formatId: "299",
+        ext: "mp4",
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        vcodec: "H.264",
+        acodec: null,
+        hasVideo: true,
+        hasAudio: false,
+        tbrKbps: 5200,
+        vbrKbps: 5200,
+        abrKbps: null,
+        filesize: 70_300_000,
+        formatNote: "1080p60",
+        language: null,
+      },
+      {
+        formatId: "22",
+        ext: "mp4",
+        width: 1280,
+        height: 720,
+        fps: 30,
+        vcodec: "H.264",
+        acodec: "AAC",
+        hasVideo: true,
+        hasAudio: true,
+        tbrKbps: 1800,
+        vbrKbps: null,
+        abrKbps: null,
+        filesize: 31_400_000,
+        formatNote: "720p",
+        language: null,
+      },
+    ],
+    audioStreams: [
+      {
+        formatId: "251",
+        ext: "webm",
+        width: null,
+        height: null,
+        fps: null,
+        vcodec: null,
+        acodec: "Opus",
+        hasVideo: false,
+        hasAudio: true,
+        tbrKbps: 160,
+        vbrKbps: null,
+        abrKbps: 160,
+        filesize: 4_800_000,
+        formatNote: "medium",
+        language: "en",
+      },
+      {
+        formatId: "140",
+        ext: "m4a",
+        width: null,
+        height: null,
+        fps: null,
+        vcodec: null,
+        acodec: "AAC",
+        hasVideo: false,
+        hasAudio: true,
+        tbrKbps: 128,
+        vbrKbps: null,
+        abrKbps: 128,
+        filesize: 3_900_000,
+        formatNote: "medium",
+        language: "en",
+      },
+      {
+        formatId: "140-drc",
+        ext: "m4a",
+        width: null,
+        height: null,
+        fps: null,
+        vcodec: null,
+        acodec: "AAC",
+        hasVideo: false,
+        hasAudio: true,
+        tbrKbps: 129,
+        vbrKbps: null,
+        abrKbps: 129,
+        filesize: 3_920_000,
+        formatNote: "medium, DRC",
+        language: "en",
+      },
+    ],
+    subtitles: [
+      { code: "en", name: "English", automatic: false },
+      { code: "ja", name: "Japanese", automatic: false },
+      { code: "fr", name: "French", automatic: true },
+    ],
+    cached: true,
+  }),
+  createCustomPreset(preset: Preset): Preset {
+    const nextNumber =
+      standIns.presetsOverview.presets
+        .map((existing) => existing.id.match(/^custom-(\d+)$/)?.[1])
+        .filter((n): n is string => n !== undefined)
+        .reduce((max, n) => Math.max(max, Number(n)), 0) + 1
+    const created: Preset = {
+      ...preset,
+      id: `custom-${nextNumber}`,
+      name: preset.name.trim(),
+      formatSelector: undefined,
+    }
+    standIns.presetsOverview = {
+      ...standIns.presetsOverview,
+      presets: [...standIns.presetsOverview.presets, created],
+    }
+    return created
+  },
   downloadLog: {
     text: [
       "[youtube] Extracting URL: https://www.youtube.com/watch?v=jNQXAC9IVRw",
@@ -3582,9 +3800,24 @@ export const standInPackageActions = {
     ruleId: string | null,
     packageId: number | null,
     cookieSource: CookieSource | null = null,
+    quality: QualitySelection | null = null,
   ): QueueItem {
     const pkg = packageId === null ? null : standInPackagesList.find((candidate) => candidate.id === packageId) ?? null
-    const preset = presetStandIns.find((candidate) => candidate.id === presetId) ?? presetStandIns[0]
+    const basePreset = standIns.presetsOverview.presets.find((candidate) => candidate.id === presetId) ?? presetStandIns[0]
+    const preset: Preset = quality
+      ? {
+          ...basePreset,
+          id: `custom-pick:${quality.formatSelector}`,
+          name: quality.summary || basePreset.name,
+          output:
+            quality.mode === "audio" || (quality.container === null && quality.audioFormat !== null)
+              ? { kind: "audio", format: quality.audioFormat ?? "original" }
+              : { kind: "video", maxHeight: quality.height, container: quality.container ?? "mkv" },
+          embedSubtitles: quality.embedSubtitles,
+          subtitleLanguages: quality.subtitleLanguages || basePreset.subtitleLanguages,
+          formatSelector: quality.formatSelector,
+        }
+      : basePreset
     const resolvedFolder = folder ?? pkg?.folder ?? standIns.destination(video, ruleId).folder
     const item = queueStandIn(nextStandInQueueId++, "waiting", video.title, {
       video,
@@ -3602,13 +3835,51 @@ export const standInPackageActions = {
     notifyStandInPackages()
     return item
   },
-  addManyToQueue(picks: { video: VideoInfo; presetId: string | null; overwrite: boolean; folder?: string | null }[], source: QueueSource | null, packageId: number | null): number {
+  startPendingLinkWithQuality(id: number, presetId: string, quality: QualitySelection): void {
+    const target = standIns.pendingLinks.find((item) => item.id === id)
+    if (target?.preview?.video) {
+      standInPackageActions.addToQueue(
+        target.preview.video,
+        presetId,
+        false,
+        target.folder,
+        target.ruleId,
+        target.packageId,
+        target.cookieSource,
+        quality,
+      )
+    }
+    standIns.pendingLinks = standIns.pendingLinks.filter((item) => item.id !== id)
+    notifyStandInPending()
+  },
+  addManyToQueue(
+    picks: { video: VideoInfo; presetId: string | null; overwrite: boolean; folder?: string | null; quality?: QualitySelection }[],
+    source: QueueSource | null,
+    packageId: number | null,
+  ): number {
     const pkg = packageId === null ? null : standInPackagesList.find((candidate) => candidate.id === packageId) ?? null
     const watched = source ? findWatchedSource(watchedStandIns(), source.url, source.cookieSource) : null
     for (const pick of picks) {
       const takesPreset = !pick.video.post && !pick.video.files
       const effectivePresetId = takesPreset ? (pick.presetId ?? watched?.presetId ?? null) : pick.presetId
-      const preset = effectivePresetId ? (presetStandIns.find((c) => c.id === effectivePresetId) ?? presetStandIns[0]) : null
+      const basePreset = effectivePresetId
+        ? (standIns.presetsOverview.presets.find((c) => c.id === effectivePresetId) ?? presetStandIns[0])
+        : null
+      const preset: Preset | null =
+        basePreset && pick.quality && takesPreset
+          ? {
+              ...basePreset,
+              id: `custom-pick:${pick.quality.formatSelector}`,
+              name: pick.quality.summary || basePreset.name,
+              output:
+                pick.quality.mode === "audio" || (pick.quality.container === null && pick.quality.audioFormat !== null)
+                  ? { kind: "audio", format: pick.quality.audioFormat ?? "original" }
+                  : { kind: "video", maxHeight: pick.quality.height, container: pick.quality.container ?? "mkv" },
+              embedSubtitles: pick.quality.embedSubtitles,
+              subtitleLanguages: pick.quality.subtitleLanguages || basePreset.subtitleLanguages,
+              formatSelector: pick.quality.formatSelector,
+            }
+          : basePreset
       const watchedFolder =
         !pick.folder && !pkg && watched?.folder
           ? resolveStandInFolderTemplate(watched.folder, pick.video, preset?.name ?? "Best Video")

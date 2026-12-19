@@ -11,6 +11,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import type { CookieSource } from "./bindings/CookieSource"
+import type { FolderRule } from "./bindings/FolderRule"
 import type { PreviewSource } from "./bindings/PreviewSource"
 import type { LinkFilesRead } from "./linkFiles"
 import type { MultiImageRequest } from "./multiImagePreview"
@@ -114,8 +115,12 @@ export interface AppActions {
   addFileLinks: (read: LinkFilesRead) => void
   /** Opens the history at a watched source's downloads: its Source filter set, the others cleared. */
   showWatchedDownloads: (sourceId: number) => void
-  /** Opens Rules with a quick filter chip pre-selected (such as Torrent Rules from Torrents). */
+  /** Opens Rules with a quick filter chip pre-selected (such as Torrent Rules from Torrents) or a pre-filled draft rule. */
   showRules: (filter: RuleFilter) => void
+  /** Opens Rules with a pre-filled rule editor draft (`Create Rule…` from the quality picker). */
+  createRule: (draft: FolderRule) => void
+  /** Opens Presets with `presetId` selected (`Open Presets` toast after Save as Preset…). */
+  showPreset: (presetId: string) => void
   /** Opens the What's New card above the view on the running version's changes, with the earlier versions' to
    * pick from. */
   showWhatsNew: () => void
@@ -131,9 +136,15 @@ export interface HistoryTarget {
   watchedSource: number
 }
 
-/** What Rules opens filtered to, when another view sends the user there: a new object each time. */
+/** What Rules opens filtered to or editing, when another view sends the user there: a new object each time. */
 export interface RulesTarget {
   filter: RuleFilter
+  draftRule?: FolderRule
+}
+
+/** What Presets opens selecting, when another view sends the user there: a new object each time. */
+export interface PresetsTarget {
+  presetId: string
 }
 
 export const AppActionsContext = createContext<AppActions>({
@@ -145,6 +156,8 @@ export const AppActionsContext = createContext<AppActions>({
   addFileLinks: () => {},
   showWatchedDownloads: () => {},
   showRules: () => {},
+  createRule: () => {},
+  showPreset: () => {},
   showWhatsNew: () => {},
   previewFile: () => {},
   previewImages: () => {},

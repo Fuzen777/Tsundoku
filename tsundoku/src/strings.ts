@@ -2078,7 +2078,11 @@ export const strings = {
     summary: {
       video: (quality: string, container: string) => `Video · ${quality} · ${container}`,
       audio: (format: string) => `Audio · ${format}`,
+      ask: "Ask every time",
     },
+    askIntro:
+      "Ask Every Time lets you pick video quality, audio format, subtitles, or exact streams before each download starts. The settings below act as defaults when choosing a quality.",
+    askArgumentsNote: "Format arguments are chosen in the quality picker when each download starts.",
     fields: {
       name: "Name",
       type: "Type",
@@ -2139,7 +2143,77 @@ export const strings = {
       unclosedQuote: "A quote in the extra arguments isn't closed.",
       notFound: "This preset doesn't exist anymore.",
       isDefault: "The default preset can't be deleted. Make another one the default first.",
+      needsQualityChoice: "Choose a quality before starting this download.",
       storage: "Couldn't save the presets.",
+    },
+  },
+  qualityPicker: {
+    chooseQuality: "Choose Quality…",
+    title: "Choose Quality",
+    batchProgress: (current: number, total: number) => `${current} of ${total}`,
+    tabs: {
+      video: "Video + Audio",
+      audio: "Audio Only",
+    },
+    refresh: "Refresh Formats",
+    loading: "Loading available formats…",
+    noFormatsTitle: "No Separate Formats Available",
+    noFormatsBody: "This site did not list separate quality options. You can still download the video with your default settings.",
+    downloadDefault: "Download with Best Video",
+    bestBadge: "Best",
+    audioConvert: "Convert Audio To",
+    subtitles: "Embed Subtitles",
+    subtitleLanguages: "Subtitle Languages",
+    subtitleLanguagesHint: "Comma-separated yt-dlp language codes, such as en.*,ja.",
+    noSubtitlesListed: "No subtitle tracks were listed for this video.",
+    autoCaption: (code: string) => `${code} (Auto)`,
+    advancedToggle: "Advanced",
+    advancedHint: "Pick exact yt-dlp stream IDs directly.",
+    useRawStreams: "Use Custom Stream Mix",
+    videoStream: "Video Stream",
+    audioStream: "Audio Stream",
+    noVideoStream: "None (Audio Only)",
+    noAudioStream: "None (Included in Video)",
+    container: "Container",
+    formatExpression: "Format Expression",
+    saveAsPreset: "Save as Preset…",
+    savePresetName: "Preset Name",
+    savePresetAction: "Save Preset",
+    presetSaved: (name: string) => `Saved preset "${name}".`,
+    openPresets: "Open Presets",
+    createRule: "Create Rule…",
+    ruleCreatedPreset: (presetName: string) => `Created preset "${presetName}" for this rule.`,
+    ruleFromSite: (site: string) => `${site} Quality`,
+    ruleFromUploader: (site: string, uploader: string) => `${site} · ${uploader}`,
+    skip: "Skip",
+    download: "Download",
+    downloadAgain: "Download Again",
+    sizeEstimate: (size: string) => `~${size}`,
+    resolutionFps: (height: number, fps: number | null) =>
+      fps !== null && fps >= 48 ? `${height}p ${fps}fps` : `${height}p`,
+    unknownQuality: "Original Quality",
+    customQuality: "Custom Quality",
+    audioLabel: (codec: string | null, abrKbps: number | null, ext: string) => {
+      const parts = [codec ?? ext.toUpperCase()]
+      if (abrKbps !== null && abrKbps > 0) parts.push(`${abrKbps} kbps`)
+      parts.push(ext.toUpperCase())
+      return parts.join(" · ")
+    },
+    streamVideoOption: (id: string, height: number | null, fps: number | null, codec: string | null, ext: string, hasAudio: boolean) => {
+      const res = height ? (fps && fps >= 48 ? `${height}p ${Math.round(fps)}fps` : `${height}p`) : "Video"
+      const parts = [id, res, codec, ext.toUpperCase(), hasAudio ? "Video+Audio" : "Video Only"].filter(Boolean)
+      return parts.join(" · ")
+    },
+    streamAudioOption: (id: string, codec: string | null, abrKbps: number | null, ext: string, language: string | null, note: string | null) => {
+      const parts = [
+        id,
+        codec ?? ext.toUpperCase(),
+        abrKbps ? `${Math.round(abrKbps)} kbps` : null,
+        ext.toUpperCase(),
+        language,
+        note,
+      ].filter(Boolean)
+      return parts.join(" · ")
     },
   },
   /** Settings → File Types (FileTypesSection.tsx): the kinds of file told apart by their extensions. */

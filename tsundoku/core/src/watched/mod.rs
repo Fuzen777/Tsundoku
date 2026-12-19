@@ -44,6 +44,7 @@ use crate::cancel::CancelToken;
 use crate::database::Database;
 use crate::debug_log::{self, Area};
 use crate::downloads::{DownloadError, DownloadQueue, QueuePick, QueueSource, SourceChoices};
+use crate::formats::{ItemQuality, QualitySelection};
 use crate::history::{History, PastDownload};
 use crate::listing::{self, Listing, ListingKind, ListingProgress};
 use crate::local_time;
@@ -511,6 +512,7 @@ impl WatchedSources {
             return Err(WatchedError::AlreadyWatched);
         }
         let now = now_seconds();
+        let preset_id_trimmed = blank_to_none(new.preset_id);
         let picked: HashSet<&ItemKey> = match &new.first {
             FirstItems::Picked { items } => items.iter().collect(),
             _ => HashSet::new(),
@@ -522,12 +524,15 @@ impl WatchedSources {
             if !seen.insert(key.clone()) {
                 continue;
             }
+            let asks_quality = self.resolves_to_ask(preset_id_trimmed.as_deref(), &listed.video);
             let state = match &new.first {
                 FirstItems::FromNow => ItemState::Seen,
                 FirstItems::Latest { count } => {
                     if seen.len() <= *count as usize && !self.downloaded_or_queued(&listed.video) {
                         if listed.video.is_locked() {
                             ItemState::Locked
+                        } else if asks_quality {
+                            ItemState::New
                         } else {
                             ItemState::Queued
                         }
@@ -550,6 +555,8 @@ impl WatchedSources {
                     if !self.downloaded_or_queued(&listed.video) {
                         if listed.video.is_locked() {
                             ItemState::Locked
+                        } else if asks_quality {
+                            ItemState::New
                         } else {
                             ItemState::Queued
                         }
@@ -577,7 +584,7 @@ impl WatchedSources {
             thumbnail_url: new.thumbnail_url,
             picture: None,
             folder: blank_to_none(new.folder),
-            preset_id: blank_to_none(new.preset_id),
+            preset_id: preset_id_trimmed,
             new_items_start: None,
             unpack: None,
             added_at: now,
@@ -598,7 +605,7 @@ impl WatchedSources {
             .iter()
             .filter(|item| item.state == ItemState::Queued)
             .map(|item| {
-                let pick = self.pick_for(&source, &item.video, &download_folder);
+                let pick = self.pick_for(&source, &item.video, &download_folder, None);
                 QueuePick {
                     overwrite: self.replaces_its_download(&pick),
                     ..pick
@@ -1108,6 +1115,17 @@ impl WatchedSources {
         picked: &[ItemKey],
         skipped: &[ItemKey],
     ) -> Result<usize, WatchedError> {
+        self.download_with_qualities(id, picked, skipped, &[])
+    }
+
+    /// Download Selected with per-item quality choices when the resolved preset is `Ask Every Time`.
+    pub fn download_with_qualities(
+        &self,
+        id: i64,
+        picked: &[ItemKey],
+        skipped: &[ItemKey],
+        qualities: &[ItemQuality],
+    ) -> Result<usize, WatchedError> {
         let source = self.store.source(id)?.ok_or(WatchedError::NotFound)?;
         let items = self.store.items(id)?;
         let picked: HashSet<&ItemKey> = picked.iter().collect();
@@ -1116,7 +1134,14 @@ impl WatchedSources {
         let picks: Vec<QueuePick> = items
             .iter()
             .filter(|item| picked.contains(&ItemKey::of(&item.video)))
-            .map(|item| self.pick_for(&source, &item.video, &download_folder))
+            .map(|item| {
+                self.pick_for(
+                    &source,
+                    &item.video,
+                    &download_folder,
+                    quality_for(qualities, &item.video),
+                )
+            })
             .collect();
         let added = self
             .queue
@@ -1141,6 +1166,16 @@ impl WatchedSources {
         picked: &[ItemKey],
         skipped: &[ItemKey],
     ) -> Result<usize, WatchedError> {
+        self.download_new_with_qualities(picked, skipped, &[])
+    }
+
+    /// All New Items' Download Selected with per-item quality choices for `Ask Every Time` items.
+    pub fn download_new_with_qualities(
+        &self,
+        picked: &[ItemKey],
+        skipped: &[ItemKey],
+        qualities: &[ItemQuality],
+    ) -> Result<usize, WatchedError> {
         let picked: HashSet<&ItemKey> = picked.iter().collect();
         let skipped: HashSet<&ItemKey> =
             skipped.iter().filter(|key| !picked.contains(key)).collect();
@@ -1163,7 +1198,12 @@ impl WatchedSources {
                     continue;
                 }
                 if queued_here.insert(key.clone()) {
-                    picks.push(self.pick_for(&source, &item.video, &download_folder));
+                    picks.push(self.pick_for(
+                        &source,
+                        &item.video,
+                        &download_folder,
+                        quality_for(qualities, &item.video),
+                    ));
                 }
                 taken.push(key);
             }
@@ -1200,6 +1240,15 @@ impl WatchedSources {
     /// source that has it, and marks it queued across every source holding it as locked or new. Unticked locked items
     /// stay under Requires Subscription. How many were queued.
     pub fn download_locked(&self, picked: &[ItemKey]) -> Result<usize, WatchedError> {
+        self.download_locked_with_qualities(picked, &[])
+    }
+
+    /// All New Items' Requires Subscription Download Selected with per-item quality choices.
+    pub fn download_locked_with_qualities(
+        &self,
+        picked: &[ItemKey],
+        qualities: &[ItemQuality],
+    ) -> Result<usize, WatchedError> {
         let picked: HashSet<&ItemKey> = picked.iter().collect();
         let settings = self.settings.get();
         let download_folder = settings.downloads.resolved_folder();
@@ -1220,7 +1269,12 @@ impl WatchedSources {
                     continue;
                 }
                 if queued_here.insert(key.clone()) {
-                    picks.push(self.pick_for(&source, &item.video, &download_folder));
+                    picks.push(self.pick_for(
+                        &source,
+                        &item.video,
+                        &download_folder,
+                        quality_for(qualities, &item.video),
+                    ));
                     taken.push(key);
                 }
             }
@@ -1392,6 +1446,12 @@ impl WatchedSources {
         })
     }
 
+    fn resolves_to_ask(&self, preset_id: Option<&str>, video: &VideoInfo) -> bool {
+        self.resolve_preset_id(preset_id, video)
+            .and_then(|id| self.presets.get(&id))
+            .is_some_and(|preset| preset.is_ask())
+    }
+
     /// Fills a watched source's Save In template for `video` inside `download_folder`.
     fn resolve_folder_template(
         &self,
@@ -1418,6 +1478,7 @@ impl WatchedSources {
         source: &StoredSource,
         video: &VideoInfo,
         download_folder: &Path,
+        quality: Option<QualitySelection>,
     ) -> QueuePick {
         let preset_id = self.resolve_preset_id(source.preset_id.as_deref(), video);
         let folder = source.folder.as_deref().map(|template| {
@@ -1428,6 +1489,7 @@ impl WatchedSources {
             preset_id,
             overwrite: false,
             folder,
+            quality,
         }
     }
 
@@ -1884,6 +1946,13 @@ pub(crate) fn fill_folder_template(
 }
 
 /// A check that couldn't read or keep the source's items, as the check's failure.
+fn quality_for(qualities: &[ItemQuality], video: &VideoInfo) -> Option<QualitySelection> {
+    qualities
+        .iter()
+        .find(|item| item.site == video.site && item.video_id == video.video_id)
+        .map(|item| item.quality.clone())
+}
+
 fn storage_failure(error: WatchedError) -> PreviewError {
     PreviewError::Failed {
         detail: error.to_string(),

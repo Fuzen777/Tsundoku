@@ -384,6 +384,7 @@ pub fn preset_extension(output: PresetOutput) -> &'static str {
             AudioFormat::Opus => "opus",
             AudioFormat::Flac => "flac",
         },
+        PresetOutput::Ask => "mp4",
     }
 }
 

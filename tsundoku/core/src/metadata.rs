@@ -1,6 +1,7 @@
 //! Asking yt-dlp what a link is (`yt-dlp --dump-single-json`), and reading its answer into a `VideoInfo`, or a
 //! `PreviewError` saying why it can't be downloaded. Tested against real answers saved by `Scripts\Capture-Fixtures.ps1`.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -944,16 +945,34 @@ struct InfoJson {
     #[serde(default)]
     formats: Vec<FormatJson>,
     #[serde(default)]
+    subtitles: HashMap<String, Vec<SubtitleTrackJson>>,
+    #[serde(default)]
+    automatic_captions: HashMap<String, Vec<SubtitleTrackJson>>,
+    #[serde(default)]
     tags: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
+struct SubtitleTrackJson {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct FormatJson {
+    format_id: Option<String>,
+    ext: Option<String>,
+    width: Option<u32>,
     height: Option<u32>,
+    fps: Option<f64>,
     vcodec: Option<String>,
     acodec: Option<String>,
+    tbr: Option<f64>,
+    vbr: Option<f64>,
+    abr: Option<f64>,
     filesize: Option<f64>,
     filesize_approx: Option<f64>,
+    format_note: Option<String>,
+    language: Option<String>,
 }
 
 pub(crate) fn parse_info(json: &str) -> Result<VideoInfo, PreviewError> {
@@ -995,13 +1014,58 @@ pub(crate) fn parse_info(json: &str) -> Result<VideoInfo, PreviewError> {
     let sizes = format_sizes(
         &info.formats,
         &FormatJson {
+            format_id: None,
+            ext: None,
+            width: None,
             height: info.height,
+            fps: None,
             vcodec: info.vcodec.clone(),
             acodec: info.acodec.clone(),
+            tbr: None,
+            vbr: None,
+            abr: None,
             filesize: info.filesize,
             filesize_approx: info.filesize_approx,
+            format_note: None,
+            language: None,
         },
     );
+    let parsed_formats = {
+        let raw_formats: Vec<crate::formats::RawFormat> = info
+            .formats
+            .iter()
+            .map(|format| crate::formats::RawFormat {
+                format_id: format.format_id.clone(),
+                ext: format.ext.clone(),
+                width: format.width,
+                height: format.height,
+                fps: format.fps,
+                vcodec: format.vcodec.clone(),
+                acodec: format.acodec.clone(),
+                tbr: format.tbr,
+                vbr: format.vbr,
+                abr: format.abr,
+                filesize: format.filesize,
+                filesize_approx: format.filesize_approx,
+                format_note: format.format_note.clone(),
+                language: format.language.clone(),
+            })
+            .collect();
+        let to_subs = |map: &HashMap<String, Vec<SubtitleTrackJson>>| {
+            map.iter()
+                .map(|(code, entries)| crate::formats::RawSubtitleTrack {
+                    code: code.clone(),
+                    name: entries.iter().find_map(|entry| entry.name.clone()),
+                })
+                .collect::<Vec<_>>()
+        };
+        crate::formats::build_video_formats(
+            &raw_formats,
+            info.duration,
+            &to_subs(&info.subtitles),
+            &to_subs(&info.automatic_captions),
+        )
+    };
     let video = VideoInfo {
         site: extractor_key.to_lowercase(),
         site_name: info
@@ -1036,6 +1100,7 @@ pub(crate) fn parse_info(json: &str) -> Result<VideoInfo, PreviewError> {
     };
     // Kept for when it's downloaded, to check there's room for it first.
     room::remember_sizes(&video, sizes);
+    crate::formats::remember(&video.site, &video.video_id, parsed_formats);
     Ok(video)
 }
 
@@ -1263,6 +1328,11 @@ mod tests {
                 .is_some_and(|url| url.starts_with("https://i.ytimg.com/"))
         );
         assert_eq!(video.best_height, Some(240));
+        let cached = crate::formats::get("youtube", "jNQXAC9IVRw").unwrap();
+        assert!(!cached.video_options.is_empty());
+        assert!(!cached.audio_options.is_empty());
+        assert!(!cached.video_streams.is_empty());
+        assert!(!cached.audio_streams.is_empty());
     }
 
     #[test]

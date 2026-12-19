@@ -20,6 +20,7 @@ import {
 } from "./api"
 import type { AddedTorrents } from "./bindings/AddedTorrents"
 import type { CookieSource } from "./bindings/CookieSource"
+import type { FolderRule } from "./bindings/FolderRule"
 import type { FoundLinks } from "./bindings/FoundLinks"
 import type { ListingKind } from "./bindings/ListingKind"
 import type { PreviewSource } from "./bindings/PreviewSource"
@@ -53,6 +54,7 @@ import {
   mainNavItems,
   settingsNavItem,
   type HistoryTarget,
+  type PresetsTarget,
   type RulesTarget,
   type SettingsPlace,
   type SettingsTarget,
@@ -102,8 +104,10 @@ export function App() {
   const [view, setShownView] = useState<ViewId>("queue")
   // What the history shows when a watched source's Show Downloads in History opens it, until another view is opened.
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null)
-  // What Rules filters to when Torrent Rules opens it, until another view is opened.
+  // What Rules filters to or opens as a draft when another view opens it, until another view is opened.
   const [rulesTarget, setRulesTarget] = useState<RulesTarget | null>(null)
+  // What Presets selects when another view opens it, until another view is opened.
+  const [presetsTarget, setPresetsTarget] = useState<PresetsTarget | null>(null)
   // The open view's chapters, which the sidebar lists under it (`useChapters`), and the one asked for last there.
   const [chapters, setChapters] = useState<ShownChapters | null>(null)
   const [chapterTarget, setChapterTarget] = useState<ChapterTarget | null>(null)
@@ -118,6 +122,7 @@ export function App() {
   const setView = useCallback((to: ViewId) => {
     setHistoryTarget(null)
     setRulesTarget(null)
+    setPresetsTarget(null)
     setChapterTarget(null)
     setShownView(to)
   }, [])
@@ -478,9 +483,24 @@ export function App() {
   }, [])
   const showRules = useCallback((filter: RuleFilter) => {
     setHistoryTarget(null)
+    setPresetsTarget(null)
     setChapterTarget(null)
     setRulesTarget({ filter })
     setShownView("rules")
+  }, [])
+  const createRule = useCallback((draftRule: FolderRule) => {
+    setHistoryTarget(null)
+    setPresetsTarget(null)
+    setChapterTarget(null)
+    setRulesTarget({ filter: "all", draftRule })
+    setShownView("rules")
+  }, [])
+  const showPreset = useCallback((presetId: string) => {
+    setHistoryTarget(null)
+    setRulesTarget(null)
+    setChapterTarget(null)
+    setPresetsTarget({ presetId })
+    setShownView("presets")
   }, [])
   // The What's New card opened by hand (Settings → About), to browse every version's changes, until it's closed.
   const [browsingWhatsNew, setBrowsingWhatsNew] = useState(false)
@@ -508,6 +528,8 @@ export function App() {
       addFileLinks: (read: LinkFilesRead) => void addFileLinks(read),
       showWatchedDownloads,
       showRules,
+      createRule,
+      showPreset,
       showWhatsNew,
       previewFile,
       previewImages,
@@ -521,6 +543,8 @@ export function App() {
       addFileLinks,
       showWatchedDownloads,
       showRules,
+      createRule,
+      showPreset,
       showWhatsNew,
       previewFile,
       previewImages,
@@ -690,6 +714,7 @@ export function App() {
                         view={view}
                         settingsPlace={settingsPlace}
                         historyTarget={historyTarget}
+                        presetsTarget={presetsTarget}
                         rulesTarget={rulesTarget}
                       />
                     </div>
@@ -719,10 +744,11 @@ interface CurrentViewProps {
   view: ViewId
   settingsPlace: SettingsTarget | null
   historyTarget: HistoryTarget | null
+  presetsTarget: PresetsTarget | null
   rulesTarget: RulesTarget | null
 }
 
-function CurrentView({ view, settingsPlace, historyTarget, rulesTarget }: CurrentViewProps) {
+function CurrentView({ view, settingsPlace, historyTarget, presetsTarget, rulesTarget }: CurrentViewProps) {
   switch (view) {
     case "queue":
       return <QueueView />
@@ -735,7 +761,7 @@ function CurrentView({ view, settingsPlace, historyTarget, rulesTarget }: Curren
     case "history":
       return <HistoryView target={historyTarget} />
     case "presets":
-      return <PresetsView />
+      return <PresetsView target={presetsTarget} />
     case "rules":
       return <RulesView target={rulesTarget} />
     case "settings":

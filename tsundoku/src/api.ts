@@ -79,6 +79,7 @@ import type { PreparedPreview } from "./bindings/PreparedPreview"
 import type { PreviewDescriptor } from "./bindings/PreviewDescriptor"
 import type { PreviewSource } from "./bindings/PreviewSource"
 import type { ItemKey } from "./bindings/ItemKey"
+import type { ItemQuality } from "./bindings/ItemQuality"
 import type { NewWatchedSource } from "./bindings/NewWatchedSource"
 import type { PictureCrop } from "./bindings/PictureCrop"
 import type { AddedWatchedSource } from "./bindings/AddedWatchedSource"
@@ -92,6 +93,7 @@ import type { WatchedSettings } from "./bindings/WatchedSettings"
 import type { WatchedTickChange } from "./bindings/WatchedTickChange"
 import type { Preset } from "./bindings/Preset"
 import type { PresetsOverview } from "./bindings/PresetsOverview"
+import type { QualitySelection } from "./bindings/QualitySelection"
 import type { QueueItem } from "./bindings/QueueItem"
 import type { QueuePick } from "./bindings/QueuePick"
 import type { QueueSource } from "./bindings/QueueSource"
@@ -124,6 +126,8 @@ import type { Torrent } from "./bindings/Torrent"
 import type { TorrentDetails } from "./bindings/TorrentDetails"
 import type { TorrentProgress } from "./bindings/TorrentProgress"
 import type { PostPreviewImage } from "./bindings/PostPreviewImage"
+import type { VideoFormats } from "./bindings/VideoFormats"
+import type { VideoFormatsParams } from "./bindings/VideoFormatsParams"
 import type { VideoInfo } from "./bindings/VideoInfo"
 import {
   manyDownloadFilesStandIns,
@@ -532,6 +536,18 @@ export function fetchPreview(
   })
 }
 
+/** Fetches or returns cached human-readable quality options and raw stream IDs for `video` (`TSUN-113`). */
+export function fetchVideoFormats(params: VideoFormatsParams): Promise<VideoFormats> {
+  if (!isTauri()) return Promise.resolve(standIns.videoFormats(params))
+  return invoke<VideoFormats>("video_formats", { params })
+}
+
+/** Cancels any in-flight `video_formats` lookup. */
+export async function cancelVideoFormats(): Promise<void> {
+  if (!isTauri()) return
+  await invoke("cancel_video_formats")
+}
+
 /** Opens a Pending link's saved listing from disk without hitting the network, or null if not saved yet. */
 export function openPendingListing(id: number): Promise<SavedPendingListing | null> {
   if (!isTauri()) return Promise.resolve(null)
@@ -673,6 +689,12 @@ export function addPreset(name: string): Promise<Preset> {
   return invoke<Preset>("add_preset", { name })
 }
 
+/** Saves a new custom preset drafted from the quality picker modal (`TSUN-113`). */
+export function createCustomPreset(preset: Preset): Promise<Preset> {
+  if (!isTauri()) return Promise.resolve(standIns.createCustomPreset(preset))
+  return invoke<Preset>("create_custom_preset", { preset })
+}
+
 /** Moves a preset to `index` in the list; the default stays first. */
 export function movePreset(id: string, index: number): Promise<PresetsOverview> {
   if (!isTauri()) return outsideTauri()
@@ -697,7 +719,7 @@ export function setDefaultPreset(id: string): Promise<PresetsOverview> {
 
 /** The yt-dlp arguments a preset gives. Rejects with a PresetError when its extra arguments can't be used. */
 export function getPresetArguments(preset: Preset): Promise<string[]> {
-  if (!isTauri()) return Promise.resolve(standIns.presetArguments)
+  if (!isTauri()) return Promise.resolve(preset.output.kind === "ask" ? [] : standIns.presetArguments)
   return invoke<string[]>("preset_arguments", { preset })
 }
 
@@ -721,13 +743,18 @@ export function addToQueue(
   password: string | null = null,
   packageId: number | null = null,
   cookieSource: CookieSource | null = null,
+  quality: QualitySelection | null = null,
 ): Promise<QueueItem> {
-  if (!isTauri()) return Promise.resolve(standInPackageActions.addToQueue(video, presetId, overwrite, folder, ruleId, packageId, cookieSource))
+  if (!isTauri()) {
+    return Promise.resolve(
+      standInPackageActions.addToQueue(video, presetId, overwrite, folder, ruleId, packageId, cookieSource, quality),
+    )
+  }
   return invoke<QueueItem>("add_to_queue", {
     video,
     presetId,
     overwrite,
-    options: { folder, ruleId, password, packageId, cookieSource },
+    options: { folder, ruleId, password, packageId, cookieSource, quality: quality ?? undefined },
   })
 }
 
@@ -1391,6 +1418,16 @@ export async function startPendingLinks(ids: number[], presetId: string): Promis
   await invoke("start_pending_links", { ids, presetId })
 }
 
+/** Starts one ready video link using a one-off `QualitySelection` (`TSUN-113`). */
+export async function startPendingLinkWithQuality(
+  id: number,
+  presetId: string,
+  quality: QualitySelection,
+): Promise<void> {
+  if (!isTauri()) return Promise.resolve(standInPackageActions.startPendingLinkWithQuality(id, presetId, quality))
+  await invoke("start_pending_link_with_quality", { id, presetId, quality })
+}
+
 /** Every torrent, oldest first. */
 export function getTorrents(): Promise<Torrent[]> {
   // `?empty` shows an empty Torrents view, `?torrents=400` a long list.
@@ -2011,9 +2048,19 @@ export function setWatchedSiteDisabled(siteName: string, disabled: boolean): Pro
 
 /** Queues these items of a source and skips those of `skipped` that are new (the picker's other items shown). Resolves
  * to how many were queued. */
-export function downloadWatchedItems(id: number, items: ItemKey[], skipped: ItemKey[]): Promise<number> {
+export function downloadWatchedItems(
+  id: number,
+  items: ItemKey[],
+  skipped: ItemKey[],
+  qualities: readonly ItemQuality[] = [],
+): Promise<number> {
   if (!isTauri()) return outsideTauri()
-  return invoke<number>("download_watched_items", { id, items, skipped })
+  return invoke<number>("download_watched_items", {
+    id,
+    items,
+    skipped,
+    qualities: qualities.length > 0 ? qualities : undefined,
+  })
 }
 
 /** Skip All: these items of the source, those its picker shows, are skipped. */
@@ -2024,9 +2071,17 @@ export async function skipWatchedItems(id: number, items: ItemKey[]): Promise<vo
 
 /** All New Items' Download Selected: queues these new items, whichever sources found them, each with its source's
  * folder and preset, and skips those of `skipped` (the other items shown). Resolves to how many were queued. */
-export function downloadNewWatchedItems(items: ItemKey[], skipped: ItemKey[]): Promise<number> {
+export function downloadNewWatchedItems(
+  items: ItemKey[],
+  skipped: ItemKey[],
+  qualities: readonly ItemQuality[] = [],
+): Promise<number> {
   if (!isTauri()) return outsideTauri()
-  return invoke<number>("download_new_watched_items", { items, skipped })
+  return invoke<number>("download_new_watched_items", {
+    items,
+    skipped,
+    qualities: qualities.length > 0 ? qualities : undefined,
+  })
 }
 
 /** All New Items' Skip All: these items, those it shows, are skipped in every source where they're new. */
@@ -2043,9 +2098,15 @@ export async function skipLockedWatchedItems(id: number, items: ItemKey[]): Prom
 
 /** All New Items' Requires Subscription Download Selected: queues each picked locked item once from the first source
  * that has it, leaving unticked items under Requires Subscription. Resolves to how many were queued. */
-export function downloadLockedWatchedItems(items: ItemKey[]): Promise<number> {
+export function downloadLockedWatchedItems(
+  items: ItemKey[],
+  qualities: readonly ItemQuality[] = [],
+): Promise<number> {
   if (!isTauri()) return outsideTauri()
-  return invoke<number>("download_locked_watched_items", { items })
+  return invoke<number>("download_locked_watched_items", {
+    items,
+    qualities: qualities.length > 0 ? qualities : undefined,
+  })
 }
 
 /** All New Items' Requires Subscription Skip Selected: moves these locked items to Skipped Before across sources. */

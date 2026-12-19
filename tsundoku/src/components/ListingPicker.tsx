@@ -14,6 +14,7 @@ import {
   Package as PackageIcon,
   Play,
   RefreshCw,
+  SlidersHorizontal,
   Undo2,
   X,
 } from "lucide-react"
@@ -39,6 +40,9 @@ import type { ListingPace } from "../bindings/ListingPace"
 import type { ListingProgress } from "../bindings/ListingProgress"
 import type { MoreRead } from "../bindings/MoreRead"
 import type { PickerLayout } from "../bindings/PickerLayout"
+import type { Preset } from "../bindings/Preset"
+import type { QualitySelection } from "../bindings/QualitySelection"
+import type { QueuePick } from "../bindings/QueuePick"
 import type { SavedTicks } from "../bindings/SavedTicks"
 import type { WatchedSource } from "../bindings/WatchedSource"
 import { describeDownloadError, describePreviewError, isCancelled, type ErrorDescription } from "../errors"
@@ -110,6 +114,7 @@ import { useContextMenu } from "../useContextMenu"
 import { useTypeFilter } from "../useTypeFilter"
 import { cannotTick } from "../listingPicker"
 import { useMarqueeSelection } from "../marqueeSelection"
+import { isAskPreset, isVideoEligibleForQuality } from "../qualityPicker"
 import { MarqueeOverlay } from "./MarqueeOverlay"
 import { Button } from "./Button"
 import { CookieSourceSwitcher } from "./CookieSourceSelect"
@@ -118,6 +123,7 @@ import { SelectInput } from "./Field"
 import { IconButton } from "./IconButton"
 import { ImagesBadge } from "./ImagesBadge"
 import { MediaTiles, TileLabel, type MediaTile } from "./MediaTiles"
+import { QualityPickerModal } from "./QualityPickerModal"
 import type { MenuItem } from "./Menu"
 import { MenuButton } from "./MenuButton"
 import { PackageDialog } from "./PackageDialog"
@@ -246,6 +252,14 @@ export function ListingPicker({
   const selectedPackage = chosenPackageId !== null ? (packageMap(packages).get(chosenPackageId) ?? null) : null
   // What Download is queueing: all that's ticked (card then closes), a page (Download and Load More), or Skip All.
   const [adding, setAdding] = useState<"all" | "page" | "skip" | null>(null)
+  const [qualityFlow, setQualityFlow] = useState<{
+    items: ListedItem[]
+    presets: (Preset | null)[]
+    index: number
+    qualities: Map<string, QualitySelection>
+    thenLoadMore: boolean
+    singleItem?: boolean
+  } | null>(null)
   const isAdding = adding !== null
   const [error, setError] = useState<ErrorDescription | null>(null)
   const [watching, setWatching] = useState(false)
@@ -502,13 +516,14 @@ export function ListingPicker({
     })
   }
 
-  /** Queues the ticked items shown, then closes the card, or with `thenLoadMore` marks them In Downloads (under
-   * Discarded) and lists the next ones, ticked, to go on picking, keeping the link in Pending until finished. The new
-   * items discarded are kept as skipped for the listing, and in the source watching it, so they start unticked the next
-   * time. */
-  async function download(thenLoadMore = false) {
-    if (!picks || picks.length === 0) return
-    const replacing = picks.filter((pick) => pick.overwrite).length
+  async function submitBatch(
+    batchPicks: QueuePick[],
+    pickedList: readonly ListedItem[],
+    leftOutList: readonly ListedItem[],
+    thenLoadMore: boolean,
+    singleItem = false,
+  ) {
+    const replacing = batchPicks.filter((pick) => pick.overwrite).length
     if (
       replacing > 0 &&
       !(await confirmWithUser({
@@ -523,14 +538,20 @@ export function ListingPicker({
     setAdding(thenLoadMore ? "page" : "all")
     setError(null)
     try {
-      await addManyToQueue(picks, sourceOf(shownListing, activeCookieSource), chosenPackageId)
+      await addManyToQueue(batchPicks, sourceOf(shownListing, activeCookieSource), chosenPackageId)
     } catch (caught) {
       setError(describeDownloadError(caught))
       setAdding(null)
       return
     }
-    const discarded = discardedKeys(leftOut)
-    const taken = picks.map(({ video }) => ({ site: video.site, videoId: video.videoId }))
+    if (singleItem) {
+      const queued = new Set(pickedList.map(itemKey))
+      setPicker((current) => withQueued(current, queued))
+      setAdding(null)
+      return
+    }
+    const discarded = discardedKeys(leftOutList)
+    const taken = batchPicks.map(({ video }) => ({ site: video.site, videoId: video.videoId }))
     // Not kept if it fails: the downloads are queued, and the next time those items start ticked, as before.
     skipListingItems(shownListing.url, discarded, taken, activeCookieSource).catch(() => {})
     setSkipped((current) => withSkipped(current, discarded, taken))
@@ -538,10 +559,79 @@ export function ListingPicker({
       onAdded()
       return
     }
-    const queued = new Set(picked.map(itemKey))
+    const queued = new Set(pickedList.map(itemKey))
     setPicker((current) => withQueued(current, queued))
     setAdding(null)
     void load({ kind: "next" })
+  }
+
+  /** Queues the ticked items shown, then closes the card, or with `thenLoadMore` marks them In Downloads (under
+   * Discarded) and lists the next ones, ticked, to go on picking, keeping the link in Pending until finished. The new
+   * items discarded are kept as skipped for the listing, and in the source watching it, so they start unticked the next
+   * time. */
+  async function download(thenLoadMore = false) {
+    if (!picks || picks.length === 0) return
+    const resolvePreset = (item: ListedItem): Preset | null => {
+      const pickedId = presetFor(item)?.id ?? null
+      return pickedId ? (presets?.presets.find((preset) => preset.id === pickedId) ?? null) : null
+    }
+    const askItems: ListedItem[] = []
+    const askPresets: (Preset | null)[] = []
+    for (const item of picked) {
+      const pickedPreset = resolvePreset(item)
+      if (isVideoEligibleForQuality(item.video) && isAskPreset(pickedPreset)) {
+        askItems.push(item)
+        askPresets.push(pickedPreset)
+      }
+    }
+    if (askItems.length > 0) {
+      setQualityFlow({
+        items: askItems,
+        presets: askPresets,
+        index: 0,
+        qualities: new Map(),
+        thenLoadMore,
+      })
+      return
+    }
+    await submitBatch(picks, picked, leftOut, thenLoadMore)
+  }
+
+  async function finishQualityFlow(
+    collected: Map<string, QualitySelection>,
+    skippedKeysSet: ReadonlySet<string>,
+    flow: NonNullable<typeof qualityFlow>,
+  ) {
+    if (flow.singleItem) {
+      const item = flow.items[0]
+      const quality = collected.get(itemKey(item))
+      if (!quality) return
+      const pickedId = presetFor(item)?.id ?? null
+      const onePick: QueuePick = {
+        video: item.video,
+        presetId: pickedId ?? presets?.defaultId ?? "best-video",
+        overwrite: item.lastDownload !== null && item.lastDownload.preset === quality.summary,
+        folder: null,
+        quality,
+      }
+      await submitBatch([onePick], [item], [], false, true)
+      return
+    }
+    const finalPicked = picked.filter((item) => !skippedKeysSet.has(itemKey(item)))
+    const rawPicks = picksFor(finalPicked, selection, presetFor) ?? []
+    const finalPicks = rawPicks.map((pick) => {
+      const key = `${pick.video.site}\0${pick.video.videoId}`
+      const matched = finalPicked.find((item) => `${item.video.site}\0${item.video.videoId}` === key)
+      const quality = matched ? collected.get(itemKey(matched)) : undefined
+      if (!quality) return pick
+      return {
+        ...pick,
+        overwrite: Boolean(matched?.lastDownload && matched.lastDownload.preset === quality.summary),
+        quality,
+      }
+    })
+    if (finalPicks.length === 0) return
+    await submitBatch(finalPicks, finalPicked, leftOut, flow.thenLoadMore)
   }
 
   /** Marks all unticked new items across the listing as skipped and removes the Pending link. */
@@ -739,6 +829,30 @@ export function ListingPicker({
                 isSelected={(item) => tab === "selected" && selection.has(itemKey(item))}
                 isSkipped={(item) => skippedKeys.has(itemKey(item))}
                 disabled={isAdding}
+                extraMenuItems={(item) =>
+                  !isKnown(item) && !isLocked(item) && isVideoEligibleForQuality(item.video)
+                    ? [
+                        {
+                          label: strings.qualityPicker.chooseQuality,
+                          icon: SlidersHorizontal,
+                          onSelect: () => {
+                            const pickedId = presetFor(item)?.id ?? null
+                            const pickedPreset = pickedId
+                              ? (presets?.presets.find((preset) => preset.id === pickedId) ?? null)
+                              : null
+                            setQualityFlow({
+                              items: [item],
+                              presets: [pickedPreset],
+                              index: 0,
+                              qualities: new Map(),
+                              thenLoadMore: false,
+                              singleItem: true,
+                            })
+                          },
+                        },
+                      ]
+                    : []
+                }
                 onSelect={select}
                 onSelectMany={selectMany}
                 scrollToItemRef={scrollToItemRef}
@@ -857,6 +971,53 @@ export function ListingPicker({
             </div>
           )}
         </>
+      )}
+      {qualityFlow && qualityFlow.items[qualityFlow.index] && (
+        <QualityPickerModal
+          video={qualityFlow.items[qualityFlow.index].video}
+          basePreset={qualityFlow.presets[qualityFlow.index]}
+          cookieSource={activeCookieSource}
+          isOverwrite={qualityFlow.items[qualityFlow.index].lastDownload !== null}
+          batchProgress={
+            qualityFlow.items.length > 1
+              ? { current: qualityFlow.index + 1, total: qualityFlow.items.length }
+              : null
+          }
+          onSkip={
+            qualityFlow.items.length > 1
+              ? () => {
+                  const skippedKey = itemKey(qualityFlow.items[qualityFlow.index])
+                  const nextIdx = qualityFlow.index + 1
+                  if (nextIdx < qualityFlow.items.length) {
+                    setQualityFlow({ ...qualityFlow, index: nextIdx })
+                  } else {
+                    const nextQualities = new Map(qualityFlow.qualities)
+                    setQualityFlow(null)
+                    void finishQualityFlow(nextQualities, new Set([skippedKey]), qualityFlow)
+                  }
+                }
+              : undefined
+          }
+          onConfirm={async (selection) => {
+            const currentItem = qualityFlow.items[qualityFlow.index]
+            const nextQualities = new Map(qualityFlow.qualities)
+            nextQualities.set(itemKey(currentItem), selection)
+            const nextIdx = qualityFlow.index + 1
+            if (nextIdx < qualityFlow.items.length) {
+              setQualityFlow({ ...qualityFlow, index: nextIdx, qualities: nextQualities })
+            } else {
+              const flowSnapshot = qualityFlow
+              setQualityFlow(null)
+              const omitted = new Set(
+                flowSnapshot.items
+                  .map(itemKey)
+                  .filter((key) => !nextQualities.has(key)),
+              )
+              await finishQualityFlow(nextQualities, omitted, flowSnapshot)
+            }
+          }}
+          onClose={() => setQualityFlow(null)}
+        />
       )}
     </>
   )

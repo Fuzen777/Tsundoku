@@ -648,6 +648,19 @@ impl Settings {
         settings.downloads.site_cookie_sources = browsers::normalize_site_cookie_sources(
             std::mem::take(&mut settings.downloads.site_cookie_sources),
         );
+        if !ran_since(settings.last_run_version.as_deref(), ASK_PRESET_SINCE)
+            && settings.last_run_version.is_some()
+            && !settings
+                .presets
+                .list
+                .iter()
+                .any(|preset| preset.id == crate::presets::ASK_PRESET_ID)
+        {
+            settings
+                .presets
+                .list
+                .push(crate::presets::ask_every_time_preset());
+        }
         Some(settings)
     }
 }
@@ -670,6 +683,8 @@ const PIXIV_PACE_SINCE: (u32, u32, u32) = (0, 2, 18);
 const BROWSER_STARTER_RULE_SINCE: (u32, u32, u32) = (0, 2, 112);
 /// The version that introduced the `Removed Before` status group collapsed by default in Pending (`TSUN-114`).
 const REMOVED_BEFORE_FOLDED_SINCE: (u32, u32, u32) = (0, 2, 196);
+/// The version that introduced the built-in `Ask Every Time` preset (`TSUN-113`).
+const ASK_PRESET_SINCE: (u32, u32, u32) = (0, 2, 202);
 
 /// Whether the version that ran last (`Settings::last_run_version`) is `version` or a later one.
 fn ran_since(last_run: Option<&str>, version: (u32, u32, u32)) -> bool {
@@ -3192,6 +3207,75 @@ mod tests {
                 profile: Some("Profile 1".to_owned()),
                 container: None,
             })
+        );
+    }
+
+    #[test]
+    fn adds_ask_every_time_preset_once_when_upgrading_before_0_2_202() {
+        let upgraded = Settings::from_json(
+            br#"{
+                "lastRunVersion": "0.2.201",
+                "presets": {
+                    "defaultId": "best-video",
+                    "list": [
+                        {
+                            "id": "best-video",
+                            "name": "Best Video",
+                            "output": { "kind": "video", "maxHeight": null, "container": "mkv" },
+                            "fileName": "%(title).150B [%(id)s].%(ext)s",
+                            "folder": null,
+                            "embedMetadata": true,
+                            "embedThumbnail": true,
+                            "embedChapters": true,
+                            "embedSubtitles": false,
+                            "subtitleLanguages": "en.*",
+                            "sponsorBlock": "off",
+                            "extraArguments": ""
+                        }
+                    ]
+                }
+            }"#,
+        )
+        .unwrap();
+        assert!(
+            upgraded
+                .presets
+                .list
+                .iter()
+                .any(|preset| preset.id == crate::presets::ASK_PRESET_ID)
+        );
+
+        let after_removal = Settings::from_json(
+            br#"{
+                "lastRunVersion": "0.2.202",
+                "presets": {
+                    "defaultId": "best-video",
+                    "list": [
+                        {
+                            "id": "best-video",
+                            "name": "Best Video",
+                            "output": { "kind": "video", "maxHeight": null, "container": "mkv" },
+                            "fileName": "%(title).150B [%(id)s].%(ext)s",
+                            "folder": null,
+                            "embedMetadata": true,
+                            "embedThumbnail": true,
+                            "embedChapters": true,
+                            "embedSubtitles": false,
+                            "subtitleLanguages": "en.*",
+                            "sponsorBlock": "off",
+                            "extraArguments": ""
+                        }
+                    ]
+                }
+            }"#,
+        )
+        .unwrap();
+        assert!(
+            !after_removal
+                .presets
+                .list
+                .iter()
+                .any(|preset| preset.id == crate::presets::ASK_PRESET_ID)
         );
     }
 }

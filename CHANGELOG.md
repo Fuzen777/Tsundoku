@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.202 · 2026-12-19
+
+### Added
+
+- **On-the-Fly Quality Picker Modal & Built-In 'Ask Every Time' Preset (TSUN-113)**: added the built-in **Ask Every Time** (`ask-every-time`) preset selectable globally, per link, or via **Folder Rules** and **Feeds** (leaving **Download Right Away** links waiting as `Ready` in **Pending** rather than silently auto-starting); added real `yt-dlp` format probing (`formats.rs`, cached in memory alongside metadata previews and refreshable on demand) exposed via **Choose Quality…** on the **Preview Card** (for videos) and across eligible video items and context menus in **Pending**, **Feeds**, and **Listing Pickers** (stepping cleanly through selected `Ask Every Time` items with `Download`, `Skip`, or batch queue support); built `QualityPickerModal` with human-readable **Video + Audio** and **Audio Only** (`Original`, `MP3`, `M4A`, `Opus`, `FLAC`) quality cards showing resolution, frame rate, codec, container, and estimated size, an **Embed Subtitles** toggle with clickable language chips and `--sub-langs` editor, an expandable **Advanced** custom stream mixer with live `-f` selector preview, and footer **`Save as Preset…`** and **`Create Rule…`** shortcuts pre-filling site, uploader, and preset directly into **Presets** and **Rules**.
+
 ## 0.2.201 · 2026-12-19
 
 ### Added

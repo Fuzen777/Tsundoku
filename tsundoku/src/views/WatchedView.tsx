@@ -19,6 +19,7 @@ import {
   Play,
   RefreshCw,
   Rss,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react"
 import {
@@ -44,7 +45,10 @@ import { describeUnpacking, UNPACKING_CHOICES, type UnpackingChoice } from "../a
 import type { CookieSource } from "../bindings/CookieSource"
 import type { HistoryVideo } from "../bindings/HistoryVideo"
 import type { ItemKey } from "../bindings/ItemKey"
+import type { ItemQuality } from "../bindings/ItemQuality"
 import type { NewItemsStart } from "../bindings/NewItemsStart"
+import type { Preset } from "../bindings/Preset"
+import type { QualitySelection } from "../bindings/QualitySelection"
 import type { WatchedGroup } from "../bindings/WatchedGroup"
 import type { WatchedItem } from "../bindings/WatchedItem"
 import type { WatchedShow } from "../bindings/WatchedShow"
@@ -68,6 +72,7 @@ import { PickerToolbar } from "../components/PickerToolbar"
 import { PickerViewControls } from "../components/PickerViewControls"
 import { PresentItem } from "../components/PresentItem"
 import { ProgressBar } from "../components/ProgressBar"
+import { QualityPickerModal } from "../components/QualityPickerModal"
 import { SegmentedControl } from "../components/SegmentedControl"
 import { SourcePicture } from "../components/SourcePicture"
 import { SourcePictureField } from "../components/SourcePictureField"
@@ -81,6 +86,7 @@ import {
   describePreviewError,
   describeWatchedError,
   fixFor,
+  isCancelled,
   type ErrorDescription,
 } from "../errors"
 import { useFoldedGroups } from "../foldedGroups"
@@ -105,6 +111,7 @@ import {
   usePaused,
   usePickerLayout,
   usePresets,
+  useRulePresets,
   useSetWatchedSiteDisabled,
   useSetWatchedSourceDisabled,
   useSetWatchedSourcePinned,
@@ -114,6 +121,7 @@ import {
   useBrowserCookieSources,
 } from "../queries"
 import { setViewingWatchedSources, useWatchedProgress } from "../queueEvents"
+import { askItemsNeedingQuality, isVideoEligibleForQuality } from "../qualityPicker"
 import { strings } from "../strings"
 import { useContextMenu } from "../useContextMenu"
 import { useTypeFilter } from "../useTypeFilter"
@@ -986,17 +994,67 @@ function SourceEditor({
  */
 function NewItems({ source }: { source: WatchedSource }) {
   const { data: options } = useWatchedOptions()
+  const { data: presets } = usePresets()
+  const rulePresets = useRulePresets(source.newItems.map((item) => item.video))
+  const qualityFlow = useWatchedQualityFlow()
+
+  const presetFor = (item: WatchedItem): Preset | null => {
+    if (!presets || !isVideoEligibleForQuality(item.video)) return null
+    const index = source.newItems.indexOf(item)
+    const ruleId = index >= 0 ? rulePresets[index]?.presetId : null
+    const id = source.presetId ?? ruleId ?? presets.defaultId
+    return presets.presets.find((candidate) => candidate.id === id) ?? null
+  }
+
   return (
-    <TabbedWatchedPicker
-      scopeKey={`source:${source.id}`}
-      items={source.newItems}
-      startsUnreviewed={(item) => itemStartsUnreviewed(item, source, options?.newItemsStart)}
-      optionsReady={options !== undefined}
-      noun={strings.picker.nouns[nounOf(source)]}
-      showUploader={source.kind === "playlist"}
-      onDownload={(picked, skipped) => downloadWatchedItems(source.id, keysOf(picked), keysOf(skipped))}
-      onSkipAll={(skipped) => skipWatchedItems(source.id, keysOf(skipped))}
-    />
+    <>
+      <TabbedWatchedPicker
+        scopeKey={`source:${source.id}`}
+        items={source.newItems}
+        startsUnreviewed={(item) => itemStartsUnreviewed(item, source, options?.newItemsStart)}
+        optionsReady={options !== undefined}
+        noun={strings.picker.nouns[nounOf(source)]}
+        showUploader={source.kind === "playlist"}
+        extraMenuItems={(item) =>
+          isVideoEligibleForQuality(item.video)
+            ? [
+                {
+                  label: strings.qualityPicker.chooseQuality,
+                  icon: SlidersHorizontal,
+                  onSelect: () =>
+                    qualityFlow.prompt(
+                      [item],
+                      presetFor,
+                      () => source.cookieSource,
+                      async (qualities) =>
+                        downloadWatchedItems(
+                          source.id,
+                          keysOf([item]),
+                          [],
+                          qualities,
+                        ),
+                    ),
+                },
+              ]
+            : []
+        }
+        onDownload={async (picked, skipped) => {
+          const askItems = askItemsNeedingQuality(picked, presetFor)
+          if (askItems.length === 0) {
+            await downloadWatchedItems(source.id, keysOf(picked), keysOf(skipped))
+            return
+          }
+          await qualityFlow.prompt(askItems, presetFor, () => source.cookieSource, async (qualities, includedKeys) => {
+            const skippedAsk = new Set(askItems.map(itemKey).filter((k) => !includedKeys.has(k)))
+            const finalPicked = picked.filter((item) => !skippedAsk.has(itemKey(item)))
+            if (finalPicked.length === 0) return
+            await downloadWatchedItems(source.id, keysOf(finalPicked), keysOf(skipped), qualities)
+          })
+        }}
+        onSkipAll={(skipped) => skipWatchedItems(source.id, keysOf(skipped))}
+      />
+      {qualityFlow.modal}
+    </>
   )
 }
 
@@ -1005,6 +1063,18 @@ function NewItems({ source }: { source: WatchedSource }) {
 function LockedItems({ source }: { source: WatchedSource }) {
   const sectionKey = `locked:${source.id}`
   const [shown, setShown] = useState(() => watchedMemory.unfoldedSections.get(sectionKey) ?? false)
+  const { data: presets } = usePresets()
+  const rulePresets = useRulePresets(shown ? source.lockedItems.map((item) => item.video) : [])
+  const qualityFlow = useWatchedQualityFlow()
+
+  const presetFor = (item: WatchedItem): Preset | null => {
+    if (!presets || !isVideoEligibleForQuality(item.video)) return null
+    const index = source.lockedItems.indexOf(item)
+    const ruleId = index >= 0 ? rulePresets[index]?.presetId : null
+    const id = source.presetId ?? ruleId ?? presets.defaultId
+    return presets.presets.find((candidate) => candidate.id === id) ?? null
+  }
+
   return (
     <div className="flex flex-col gap-2">
       <ExpandToggle
@@ -1025,6 +1095,23 @@ function LockedItems({ source }: { source: WatchedSource }) {
           items={source.lockedItems}
           allowLocked
           showUploader={source.kind === "playlist"}
+          extraMenuItems={(item) =>
+            isVideoEligibleForQuality(item.video)
+              ? [
+                  {
+                    label: strings.qualityPicker.chooseQuality,
+                    icon: SlidersHorizontal,
+                    onSelect: () =>
+                      qualityFlow.prompt(
+                        [item],
+                        presetFor,
+                        () => source.cookieSource,
+                        async (qualities) => downloadWatchedItems(source.id, keysOf([item]), [], qualities),
+                      ),
+                  },
+                ]
+              : []
+          }
           actions={({ picked }, run, busy) => (
             <>
               <Button
@@ -1040,7 +1127,25 @@ function LockedItems({ source }: { source: WatchedSource }) {
                 loading={busy}
                 disabled={picked.length === 0}
                 data-tooltip={text.downloadLockedHint}
-                onClick={() => run(() => downloadWatchedItems(source.id, keysOf(picked), []), picked)}
+                onClick={() =>
+                  run(async () => {
+                    const askItems = askItemsNeedingQuality(picked, presetFor)
+                    if (askItems.length === 0) {
+                      return downloadWatchedItems(source.id, keysOf(picked), [])
+                    }
+                    return qualityFlow.prompt(
+                      askItems,
+                      presetFor,
+                      () => source.cookieSource,
+                      async (qualities, includedKeys) => {
+                        const skippedAsk = new Set(askItems.map(itemKey).filter((k) => !includedKeys.has(k)))
+                        const finalPicked = picked.filter((item) => !skippedAsk.has(itemKey(item)))
+                        if (finalPicked.length === 0) return
+                        await downloadWatchedItems(source.id, keysOf(finalPicked), [], qualities)
+                      },
+                    )
+                  }, picked)
+                }
               >
                 {text.downloadSelected(picked.length)}
               </Button>
@@ -1048,6 +1153,7 @@ function LockedItems({ source }: { source: WatchedSource }) {
           )}
         />
       )}
+      {qualityFlow.modal}
     </div>
   )
 }
@@ -1056,6 +1162,18 @@ function LockedItems({ source }: { source: WatchedSource }) {
 function SkippedItems({ source }: { source: WatchedSource }) {
   const sectionKey = `skipped:${source.id}`
   const [shown, setShown] = useState(() => watchedMemory.unfoldedSections.get(sectionKey) ?? false)
+  const { data: presets } = usePresets()
+  const rulePresets = useRulePresets(shown ? source.skippedItems.map((item) => item.video) : [])
+  const qualityFlow = useWatchedQualityFlow()
+
+  const presetFor = (item: WatchedItem): Preset | null => {
+    if (!presets || !isVideoEligibleForQuality(item.video)) return null
+    const index = source.skippedItems.indexOf(item)
+    const ruleId = index >= 0 ? rulePresets[index]?.presetId : null
+    const id = source.presetId ?? ruleId ?? presets.defaultId
+    return presets.presets.find((candidate) => candidate.id === id) ?? null
+  }
+
   return (
     <div className="flex flex-col gap-2">
       <ExpandToggle
@@ -1076,18 +1194,54 @@ function SkippedItems({ source }: { source: WatchedSource }) {
           items={source.skippedItems}
           allowLocked
           showUploader={source.kind === "playlist"}
+          extraMenuItems={(item) =>
+            isVideoEligibleForQuality(item.video)
+              ? [
+                  {
+                    label: strings.qualityPicker.chooseQuality,
+                    icon: SlidersHorizontal,
+                    onSelect: () =>
+                      qualityFlow.prompt(
+                        [item],
+                        presetFor,
+                        () => source.cookieSource,
+                        async (qualities) => downloadWatchedItems(source.id, keysOf([item]), [], qualities),
+                      ),
+                  },
+                ]
+              : []
+          }
           actions={({ picked }, run, busy) => (
             <Button
               variant="secondary"
               loading={busy}
               disabled={picked.length === 0}
-              onClick={() => run(() => downloadWatchedItems(source.id, keysOf(picked), []), picked)}
+              onClick={() =>
+                run(async () => {
+                  const askItems = askItemsNeedingQuality(picked, presetFor)
+                  if (askItems.length === 0) {
+                    return downloadWatchedItems(source.id, keysOf(picked), [])
+                  }
+                  return qualityFlow.prompt(
+                    askItems,
+                    presetFor,
+                    () => source.cookieSource,
+                    async (qualities, includedKeys) => {
+                      const skippedAsk = new Set(askItems.map(itemKey).filter((k) => !includedKeys.has(k)))
+                      const finalPicked = picked.filter((item) => !skippedAsk.has(itemKey(item)))
+                      if (finalPicked.length === 0) return
+                      await downloadWatchedItems(source.id, keysOf(finalPicked), [], qualities)
+                    },
+                  )
+                }, picked)
+              }
             >
               {text.downloadSelected(picked.length)}
             </Button>
           )}
         />
       )}
+      {qualityFlow.modal}
     </div>
   )
 }
@@ -1102,13 +1256,26 @@ function AllNewItems({
   disabledSites: readonly string[]
 }) {
   const { data: options } = useWatchedOptions()
+  const { data: presets } = usePresets()
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
   const newItems = allNewItems(sources, disabledSites)
   const lockedItems = allLockedItems(sources, disabledSites)
+  const allCombined = [...newItems, ...lockedItems]
+  const rulePresets = useRulePresets(allCombined.map((item) => item.video))
+  const qualityFlow = useWatchedQualityFlow()
   if (newItems.length === 0 && lockedItems.length === 0) {
     return <p className="text-fg-secondary">{text.allNewNone}</p>
   }
   const byId = new Map(sources.map((source) => [source.id, source]))
+  const presetFor = (item: SourcedItem): Preset | null => {
+    if (!presets || !isVideoEligibleForQuality(item.video)) return null
+    const index = allCombined.indexOf(item)
+    const ruleId = index >= 0 ? rulePresets[index]?.presetId : null
+    const sourcePreset = byId.get(item.sourceId)?.presetId
+    const id = sourcePreset ?? ruleId ?? presets.defaultId
+    return presets.presets.find((candidate) => candidate.id === id) ?? null
+  }
+  const cookieFor = (item: SourcedItem): CookieSource | null => byId.get(item.sourceId)?.cookieSource ?? null
   const unfollowSource = async (item: SourcedItem) => {
     setActionError(null)
     const source = byId.get(item.sourceId)
@@ -1142,6 +1309,24 @@ function AllNewItems({
         showUploader={false}
         sourceOf={(item: SourcedItem) => item.sourceName}
         extraMenuItems={(item) => [
+          ...(isVideoEligibleForQuality(item.video)
+            ? [
+                {
+                  label: strings.qualityPicker.chooseQuality,
+                  icon: SlidersHorizontal,
+                  onSelect: () =>
+                    qualityFlow.prompt(
+                      [item],
+                      presetFor,
+                      cookieFor,
+                      async (qualities) =>
+                        item.video.fanbox?.locked
+                          ? downloadLockedWatchedItems(keysOf([item]), qualities)
+                          : downloadNewWatchedItems(keysOf([item]), [], qualities),
+                    ),
+                },
+              ]
+            : []),
           {
             ...allNewUnfollowMenuItem(item, () => void unfollowSource(item)),
             icon: Trash2,
@@ -1151,14 +1336,41 @@ function AllNewItems({
           lockedItems.length > 0
             ? {
                 items: lockedItems,
-                onDownload: (picked) => downloadLockedWatchedItems(keysOf(picked)),
+                onDownload: async (picked) => {
+                  const askItems = askItemsNeedingQuality(picked, presetFor)
+                  if (askItems.length === 0) {
+                    await downloadLockedWatchedItems(keysOf(picked))
+                    return
+                  }
+                  await qualityFlow.prompt(askItems, presetFor, cookieFor, async (qualities, includedKeys) => {
+                    const skippedAsk = new Set(askItems.map(itemKey).filter((k) => !includedKeys.has(k)))
+                    const finalPicked = picked.filter((item) => !skippedAsk.has(itemKey(item)))
+                    if (finalPicked.length > 0) {
+                      await downloadLockedWatchedItems(keysOf(finalPicked), qualities)
+                    }
+                  })
+                },
                 onSkipSelected: (picked) => skipLockedAllWatchedItems(keysOf(picked)),
               }
             : undefined
         }
-        onDownload={(picked, skipped) => downloadNewWatchedItems(keysOf(picked), keysOf(skipped))}
+        onDownload={async (picked, skipped) => {
+          const askItems = askItemsNeedingQuality(picked, presetFor)
+          if (askItems.length === 0) {
+            await downloadNewWatchedItems(keysOf(picked), keysOf(skipped))
+            return
+          }
+          await qualityFlow.prompt(askItems, presetFor, cookieFor, async (qualities, includedKeys) => {
+            const skippedAsk = new Set(askItems.map(itemKey).filter((k) => !includedKeys.has(k)))
+            const finalPicked = picked.filter((item) => !skippedAsk.has(itemKey(item)))
+            if (finalPicked.length > 0) {
+              await downloadNewWatchedItems(keysOf(finalPicked), keysOf(skipped), qualities)
+            }
+          })
+        }}
         onSkipAll={(skipped) => skipNewWatchedItems(keysOf(skipped))}
       />
+      {qualityFlow.modal}
     </Card>
   )
 }
@@ -1330,7 +1542,7 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
       chooseTab(null)
       watchedMemory.seenUnreviewed.delete(scopeKey)
     } catch (caught) {
-      setError(describeWatchedError(caught))
+      if (!isCancelled(caught)) setError(describeWatchedError(caught))
     } finally {
       setBusy(false)
     }
@@ -1343,7 +1555,7 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
       await action()
       lockedTicks.clearActed(acted)
     } catch (caught) {
-      setError(describeWatchedError(caught))
+      if (!isCancelled(caught)) setError(describeWatchedError(caught))
     } finally {
       setBusy(false)
     }
@@ -1538,6 +1750,7 @@ interface PlainItemPickerProps<Item extends WatchedItem> {
   /** Lets locked posts be ticked (Requires Subscription and Skipped Before). */
   allowLocked?: boolean
   showUploader: boolean
+  extraMenuItems?: (item: Item) => readonly MenuItem[]
   /** The buttons under the items, given those shown (the type filter's) and which of them are ticked, a way to run an
    * action (which shows its error, and clears ticks for `acted` once done) and whether one runs. */
   actions: (
@@ -1561,6 +1774,7 @@ function PlainItemPicker<Item extends WatchedItem>({
   items,
   allowLocked = false,
   showUploader,
+  extraMenuItems,
   actions,
 }: PlainItemPickerProps<Item>) {
   const [busy, setBusy] = useState(false)
@@ -1588,7 +1802,9 @@ function PlainItemPicker<Item extends WatchedItem>({
     setError(null)
     action()
       .then(() => pickedState.clearActed(acted))
-      .catch((caught: unknown) => setError(describeWatchedError(caught)))
+      .catch((caught: unknown) => {
+        if (!isCancelled(caught)) setError(describeWatchedError(caught))
+      })
       .finally(() => setBusy(false))
   }
 
@@ -1613,6 +1829,7 @@ function PlainItemPicker<Item extends WatchedItem>({
         layout={layout}
         allowLocked={allowLocked}
         showUploader={showUploader}
+        extraMenuItems={extraMenuItems}
         isSelected={isTicked}
         disabled={busy}
         onSelect={tick}
@@ -1625,6 +1842,96 @@ function PlainItemPicker<Item extends WatchedItem>({
       <div className="flex justify-end gap-2">{actions({ shown, picked, unpicked }, run, busy)}</div>
     </div>
   )
+}
+
+function useWatchedQualityFlow() {
+  const [state, setState] = useState<{
+    queue: readonly WatchedItem[]
+    presets: readonly (Preset | null)[]
+    cookies: readonly (CookieSource | null)[]
+    index: number
+    qualities: ItemQuality[]
+    includedKeys: Set<string>
+    onDone: (qualities: ItemQuality[], includedKeys: ReadonlySet<string>) => Promise<unknown>
+    resolve: () => void
+    reject: (reason: unknown) => void
+  } | null>(null)
+
+  const prompt = <Item extends WatchedItem>(
+    queue: readonly Item[],
+    presetFor: (item: Item) => Preset | null,
+    cookieFor: (item: Item) => CookieSource | null,
+    onDone: (qualities: ItemQuality[], includedKeys: ReadonlySet<string>) => Promise<unknown>,
+  ): Promise<void> => {
+    if (queue.length === 0) return Promise.resolve()
+    return new Promise((resolve, reject) => {
+      setState({
+        queue,
+        presets: queue.map(presetFor),
+        cookies: queue.map(cookieFor),
+        index: 0,
+        qualities: [],
+        includedKeys: new Set(),
+        onDone,
+        resolve,
+        reject,
+      })
+    })
+  }
+
+  const currentItem = state ? state.queue[state.index] : null
+  const modal =
+    state && currentItem ? (
+      <QualityPickerModal
+        video={currentItem.video}
+        basePreset={state.presets[state.index] ?? null}
+        cookieSource={state.cookies[state.index] ?? null}
+        isOverwrite={currentItem.lastDownload !== null}
+        batchProgress={state.queue.length > 1 ? { current: state.index + 1, total: state.queue.length } : null}
+        onSkip={
+          state.queue.length > 1
+            ? () => {
+                const next = state.index + 1
+                if (next < state.queue.length) {
+                  setState({ ...state, index: next })
+                } else {
+                  const { onDone, qualities, includedKeys, resolve, reject } = state
+                  setState(null)
+                  if (includedKeys.size > 0) {
+                    void onDone(qualities, includedKeys).then(resolve, reject)
+                  } else {
+                    reject({ kind: "cancelled" })
+                  }
+                }
+              }
+            : undefined
+        }
+        onConfirm={async (selection: QualitySelection) => {
+          const nextQualities = [
+            ...state.qualities,
+            { site: currentItem.video.site, videoId: currentItem.video.videoId, quality: selection },
+          ]
+          const nextIncluded = new Set(state.includedKeys)
+          nextIncluded.add(itemKey(currentItem))
+          const next = state.index + 1
+          if (next < state.queue.length) {
+            setState({ ...state, index: next, qualities: nextQualities, includedKeys: nextIncluded })
+          } else {
+            const { onDone, resolve } = state
+            setState(null)
+            await onDone(nextQualities, nextIncluded)
+            resolve()
+          }
+        }}
+        onClose={() => {
+          const { reject } = state
+          setState(null)
+          reject({ kind: "cancelled" })
+        }}
+      />
+    ) : null
+
+  return { prompt, modal }
 }
 
 function keysOf(items: readonly WatchedItem[]): ItemKey[] {

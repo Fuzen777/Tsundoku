@@ -77,6 +77,7 @@ impl FormatSizes {
                     .max()?;
                 Some(video + best_audio.unwrap_or(0))
             }
+            PresetOutput::Ask => None,
         }
     }
 }

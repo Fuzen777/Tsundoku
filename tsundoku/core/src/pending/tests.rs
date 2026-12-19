@@ -3954,3 +3954,52 @@ fn remembers_removed_links_under_removed_before_and_supports_undo_manual_add_sta
     assert_eq!(test.links.removed_links_count().unwrap(), 0);
     assert!(!test.links.list()[0].removed_before);
 }
+
+#[test]
+fn ask_every_time_stays_in_pending_on_right_away_and_starts_with_quality() {
+    let test = Test::new();
+    test.links
+        .presets
+        .set_default(crate::presets::ASK_PRESET_ID)
+        .unwrap();
+    let mut adding = test.links.options();
+    adding.download_right_away = true;
+    test.links.set_options(adding).unwrap();
+
+    let url = "https://www.youtube.com/watch?v=askvid01";
+    assert_eq!(test.links.add_sent(&[url.to_owned()]).unwrap().added, 1);
+
+    wait_until(
+        "copied video stays Ready in Pending instead of auto-starting",
+        || {
+            test.link(url)
+                .is_some_and(|pending| pending.state == PendingState::Ready)
+        },
+    );
+    assert!(test.queue.items().is_empty());
+
+    let pending_id = test.link(url).unwrap().id;
+    test.links
+        .start_with_quality(
+            pending_id,
+            crate::presets::ASK_PRESET_ID,
+            crate::formats::QualitySelection {
+                mode: crate::formats::QualityMode::Audio,
+                format_selector: "251".to_owned(),
+                container: None,
+                audio_format: Some(crate::presets::AudioFormat::Mp3),
+                height: None,
+                summary: "Opus 160 kbps -> MP3".to_owned(),
+                embed_subtitles: false,
+                subtitle_languages: "en.*".to_owned(),
+            },
+        )
+        .unwrap();
+
+    assert!(test.links.list().is_empty());
+    let queued = test.queue.items();
+    assert_eq!(queued.len(), 1);
+    let args = queued[0].preset.as_ref().unwrap().to_args().unwrap();
+    assert_eq!(&args[..3], ["-f", "251", "-x"]);
+    assert!(args.contains(&"mp3".to_owned()));
+}

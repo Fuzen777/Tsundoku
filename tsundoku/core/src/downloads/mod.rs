@@ -281,6 +281,10 @@ pub struct QueuePick {
     /// A folder picked for it instead of the one the rules give.
     #[serde(default)]
     pub folder: Option<String>,
+    /// Per-item one-off quality selection from the quality modal (`TSUN-113`).
+    #[serde(default)]
+    #[ts(optional)]
+    pub quality: Option<crate::formats::QualitySelection>,
 }
 
 /// What a download was picked from: a channel, playlist or account, as its listing was read. Saved with the download,
@@ -450,6 +454,8 @@ pub struct QueueAddOptions {
     pub cookie_source: Option<CookieSource>,
     /// In-memory browser stream headers (`Cookie`, `Referer`, …).
     pub headers: Vec<SentHeader>,
+    /// Pre-built custom preset snapshot from an on-the-fly quality pick (`TSUN-113`).
+    pub custom_preset: Option<Preset>,
 }
 
 /// IPC options for adding a single video or post to the queue.
@@ -463,6 +469,9 @@ pub struct QueueAddParams {
     #[ts(type = "number | null")]
     pub package_id: Option<i64>,
     pub cookie_source: Option<CookieSource>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub quality: Option<crate::formats::QualitySelection>,
 }
 
 impl From<QueueAddParams> for QueueAddOptions {
@@ -776,8 +785,26 @@ impl DownloadQueue {
                 package_id: None,
                 cookie_source: None,
                 headers,
+                custom_preset: None,
             },
         )
+    }
+
+    /// Adds a video using a one-off `QualitySelection` (`TSUN-113`), inheriting non-format defaults from `preset_id`.
+    pub fn add_video_with_quality(
+        &self,
+        video: VideoInfo,
+        preset_id: &str,
+        quality: crate::formats::QualitySelection,
+        overwrite: bool,
+        mut options: QueueAddOptions,
+    ) -> Result<QueueItem, DownloadError> {
+        let base = self.presets.get(preset_id);
+        let custom_preset = quality
+            .to_one_off_preset(base.as_ref())
+            .map_err(|error| DownloadError::Preset { error })?;
+        options.custom_preset = Some(custom_preset);
+        self.add_video_with(video, preset_id, overwrite, options)
     }
 
     /// Adds a video with a preset and full `QueueAddOptions` (including `package_id` and browser `headers`).
@@ -820,12 +847,21 @@ impl DownloadQueue {
             custom_name,
             package_id,
             cookie_source,
+            custom_preset,
             ..
         } = choices;
         let cookie_source = cookie_source.and_then(CookieSource::normalized);
-        let preset = self.presets.get(preset_id).ok_or(DownloadError::Preset {
-            error: PresetError::NotFound,
-        })?;
+        let preset = match custom_preset {
+            Some(preset) => preset,
+            None => self.presets.get(preset_id).ok_or(DownloadError::Preset {
+                error: PresetError::NotFound,
+            })?,
+        };
+        if preset.is_ask() {
+            return Err(DownloadError::Preset {
+                error: PresetError::NeedsQualityChoice,
+            });
+        }
         preset
             .validate()
             .map_err(|error| DownloadError::Preset { error })?;
@@ -920,6 +956,7 @@ impl DownloadQueue {
                 package_id: None,
                 cookie_source: None,
                 headers: Vec::new(),
+                custom_preset: None,
             },
         )
     }
@@ -958,6 +995,7 @@ impl DownloadQueue {
                 package_id: None,
                 cookie_source: None,
                 headers,
+                custom_preset: None,
             },
         )
     }
@@ -1087,6 +1125,7 @@ impl DownloadQueue {
             preset_id,
             overwrite,
             folder,
+            quality,
         } in picks
         {
             let effective_preset_id = if video.post.is_none() && video.files.is_none() {
@@ -1094,15 +1133,28 @@ impl DownloadQueue {
             } else {
                 preset_id
             };
+            let base_preset = effective_preset_id
+                .as_deref()
+                .and_then(|id| self.presets.get(id));
+            let custom_preset = match quality {
+                Some(quality) if video.post.is_none() && video.files.is_none() => {
+                    match quality.to_one_off_preset(base_preset.as_ref()) {
+                        Ok(preset) => Some(preset),
+                        Err(error) => {
+                            first_error.get_or_insert(DownloadError::Preset { error });
+                            continue;
+                        }
+                    }
+                }
+                _ => None,
+            };
             let effective_folder = folder.or_else(|| {
                 let (template, settings, download_folder) = watched_folder.as_ref()?;
-                let preset = effective_preset_id
-                    .as_deref()
-                    .and_then(|id| self.presets.get(id));
+                let preset = custom_preset.as_ref().or(base_preset.as_ref());
                 Some(crate::watched::fill_folder_template(
                     template,
                     &video,
-                    preset.as_ref(),
+                    preset,
                     &settings.file_types,
                     download_folder,
                 ))
@@ -1112,6 +1164,7 @@ impl DownloadQueue {
                 source: source.clone(),
                 package_id,
                 cookie_source: cookie_source.clone(),
+                custom_preset,
                 ..QueueAddOptions::default()
             };
             let inserted = match effective_preset_id {

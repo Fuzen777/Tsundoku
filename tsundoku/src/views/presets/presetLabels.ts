@@ -12,10 +12,11 @@ export function heightLabel(height: number | null): string {
   return height === null ? strings.presets.fields.best : strings.presets.fields.upTo(height)
 }
 
-/** One line about what a preset makes: "Video · Up to 1080p · MP4". */
+/** One line about what a preset makes: "Video · Up to 1080p · MP4", or "Ask every time". */
 export function presetSummary(preset: Preset): string {
   const { output } = preset
   const fields = strings.presets.fields
+  if (output.kind === "ask") return strings.presets.summary.ask
   return output.kind === "video"
     ? strings.presets.summary.video(heightLabel(output.maxHeight), fields.containers[output.container])
     : strings.presets.summary.audio(fields.audioFormats[output.format])

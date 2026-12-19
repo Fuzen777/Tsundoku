@@ -26,4 +26,8 @@ subtitleLanguages: string, sponsorBlock: SponsorBlock,
 /**
  * More yt-dlp arguments, after Tsundoku's own, so they can override them.
  */
-extraArguments: string, };
+extraArguments: string, 
+/**
+ * Explicit yt-dlp `-f` selector from a one-off quality pick (`TSUN-113`), overriding the generic preset selector.
+ */
+formatSelector?: string, };

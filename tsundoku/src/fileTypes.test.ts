@@ -3,7 +3,7 @@ import type { FileType } from "./bindings/FileType"
 import type { PresetOutput } from "./bindings/PresetOutput"
 import type { VideoInfo } from "./bindings/VideoInfo"
 import fileTypesFile from "../core/src/file_types.json"
-import { contentType, DEFAULT_FILE_TYPES, IMAGES, MIXED, typeOfFile } from "./fileTypes"
+import { contentType, DEFAULT_FILE_TYPES, IMAGES, MIXED, presetExtension, typeOfFile } from "./fileTypes"
 
 /** A list of types the shared cases name, as the core's tests build it. */
 function typesNamed(name: string | undefined): FileType[] {
@@ -93,5 +93,9 @@ describe("file types", () => {
   it.each(fileTypesFile.kindCases as KindCase[])("decides a download's kind: $about", (test) => {
     const output = test.source === "media" ? (test.output as PresetOutput) : null
     expect(contentType(typesNamed(test.types), videoOf(test), output)).toBe(test.expect)
+  })
+
+  it("maps Ask Every Time preset output to default mp4 extension", () => {
+    expect(presetExtension({ kind: "ask" })).toBe("mp4")
   })
 })

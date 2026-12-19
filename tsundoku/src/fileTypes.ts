@@ -55,6 +55,7 @@ function presentOrOther(types: readonly FileType[], id: string): string {
 
 /** The extension a preset's file gets (`file_types::preset_extension`). */
 export function presetExtension(output: PresetOutput): string {
+  if (output.kind === "ask") return "mp4"
   if (output.kind === "video") return output.container === "mkv" ? "mkv" : "mp4"
   return output.format === "original" ? "m4a" : output.format
 }

@@ -24,6 +24,7 @@ import {
   PanelBottomOpen,
   Pencil,
   RefreshCw,
+  SlidersHorizontal,
   Trash2,
   X,
   type LucideIcon,
@@ -50,8 +51,13 @@ import {
   setPendingPreset,
   setPendingRule,
   setPendingRules,
+  startPendingLinkWithQuality,
   startPendingLinks,
 } from "../api"
+import type { Preset } from "../bindings/Preset"
+import type { QualitySelection } from "../bindings/QualitySelection"
+import { QualityPickerModal } from "../components/QualityPickerModal"
+import { canChoosePendingQuality, partitionAskPendingLinks } from "../qualityPicker"
 import {
   AFTER_GROUPS,
   arrange,
@@ -218,6 +224,11 @@ export function PendingView() {
   const [creatingPackage, setCreatingPackage] = useState<{ ids: number[]; initialBaseFolder: string } | null>(null)
   const [editingPackage, setEditingPackage] = useState<Package | null>(null)
   const [skipRuleLink, setSkipRuleLink] = useState<PendingLink | null>(null)
+  const [qualityQueue, setQualityQueue] = useState<{
+    links: PendingLink[]
+    index: number
+    fallbackPresetId: string
+  } | null>(null)
   const [busy, setBusy] = useState(false)
   const removeLinks = useRemoveLinks()
   const copy = useCopy()
@@ -245,6 +256,18 @@ export function PendingView() {
   )
   const rulePresetOf = new Map(readLinks.map(({ link }, index) => [link.id, rulePresets[index] ?? null]))
   const followedPreset = (link: PendingLink) => rulePresetOf.get(link.id)?.presetId ?? presetId
+  const resolvedPresetObj = (link: PendingLink): Preset | null => {
+    const id = link.presetId ?? followedPreset(link)
+    return presets?.presets.find((candidate) => candidate.id === id) ?? null
+  }
+  const openChooseQuality = (link: PendingLink) => {
+    setError(null)
+    setQualityQueue({
+      links: [link],
+      index: 0,
+      fallbackPresetId: link.presetId ?? followedPreset(link) ?? "best-video",
+    })
+  }
   const destinations = useDownloadDestinations(
     readLinks.map(({ link, video }) =>
       destinationRequest(video, link.presetId ?? followedPreset(link), link.ruleId, needsDestinations),
@@ -388,7 +411,8 @@ export function PendingView() {
 
   async function start(toStart: PendingLink[]) {
     if (!presetId || toStart.length === 0) return
-    const replacing = toStart.filter((link) => replacesFile(link, followedPreset(link), presets)).length
+    const { direct, ask } = partitionAskPendingLinks(toStart, resolvedPresetObj)
+    const replacing = direct.filter((link) => replacesFile(link, followedPreset(link), presets)).length
     if (
       replacing > 0 &&
       !(await confirmWithUser({
@@ -400,14 +424,21 @@ export function PendingView() {
     ) {
       return
     }
-    await run(async () => {
-      await startPendingLinks(
-        toStart.map((link) => link.id),
-        presetId,
-      )
-      // Links that start once they're read stay, unticked.
+    if (direct.length > 0) {
+      await run(async () => {
+        await startPendingLinks(
+          direct.map((link) => link.id),
+          presetId,
+        )
+        // Links that start once they're read stay, unticked.
+        setSelection(new Set())
+      })
+    } else if (ask.length > 0) {
       setSelection(new Set())
-    })
+    }
+    if (ask.length > 0) {
+      setQualityQueue({ links: ask, index: 0, fallbackPresetId: presetId })
+    }
   }
 
   function openNewPackageDialog(targetLinks: readonly PendingLink[]) {
@@ -585,6 +616,7 @@ export function PendingView() {
       batchMenu={!shownFor && selection.has(link.id) ? batchContextMenu : null}
       onSelect={(on) => toggle(link.id, on)}
       onStart={() => void start([link])}
+      onChooseQuality={canChoosePendingQuality(link) && !busy ? () => openChooseQuality(link) : null}
       onRename={() => setRenaming(link)}
       onNewPackage={() => openNewPackageDialog([link])}
       onAddToSkipRule={() => setSkipRuleLink(link)}
@@ -614,6 +646,7 @@ export function PendingView() {
         batchMenu: selection.has(link.id) ? batchContextMenu : null,
         onSelect: (on) => toggle(link.id, on),
         onStart: startsFromTile(link) && presetId && !busy ? () => void start([link]) : null,
+        onChooseQuality: canChoosePendingQuality(link) && !busy ? () => openChooseQuality(link) : null,
       })}
     />
   )
@@ -856,6 +889,59 @@ export function PendingView() {
           onClose={() => setSkipRuleLink(null)}
         />
       )}
+      {qualityQueue && qualityQueue.links[qualityQueue.index]?.preview?.video && (
+        <QualityPickerModal
+          video={qualityQueue.links[qualityQueue.index].preview!.video}
+          basePreset={resolvedPresetObj(qualityQueue.links[qualityQueue.index])}
+          cookieSource={qualityQueue.links[qualityQueue.index].cookieSource}
+          ruleId={qualityQueue.links[qualityQueue.index].ruleId}
+          isOverwrite={Boolean(qualityQueue.links[qualityQueue.index].preview?.lastDownload)}
+          batchProgress={{ current: qualityQueue.index + 1, total: qualityQueue.links.length }}
+          onSkip={
+            qualityQueue.links.length > 1
+              ? () =>
+                  setQualityQueue((current) =>
+                    current && current.index + 1 < current.links.length
+                      ? { ...current, index: current.index + 1 }
+                      : null,
+                  )
+              : undefined
+          }
+          onConfirm={async (selection: QualitySelection) => {
+            const currentLink = qualityQueue.links[qualityQueue.index]
+            const last = currentLink.preview?.lastDownload
+            if (
+              last &&
+              last.preset === selection.summary &&
+              !(await confirmWithUser({
+                title: strings.pending.overwriteTitle,
+                message: strings.pending.overwriteMessage(1),
+                confirmLabel: strings.pending.overwriteConfirm,
+                cancelLabel: strings.dialogs.cancel,
+              }))
+            ) {
+              return
+            }
+            const baseId = currentLink.presetId ?? followedPreset(currentLink) ?? qualityQueue.fallbackPresetId
+            await startPendingLinkWithQuality(currentLink.id, baseId, selection)
+            setQualityQueue((current) =>
+              current && current.index + 1 < current.links.length
+                ? { ...current, index: current.index + 1 }
+                : null,
+            )
+          }}
+          onConfirmFallback={async () => {
+            const currentLink = qualityQueue.links[qualityQueue.index]
+            await startPendingLinks([currentLink.id], "best-video")
+            setQualityQueue((current) =>
+              current && current.index + 1 < current.links.length
+                ? { ...current, index: current.index + 1 }
+                : null,
+            )
+          }}
+          onClose={() => setQualityQueue(null)}
+        />
+      )}
     </Page>
   )
 }
@@ -879,6 +965,7 @@ interface PendingRowProps {
   batchMenu: { label: string; items: () => ContextMenuItem[] } | null
   onSelect: (selected: boolean) => void
   onStart: () => void
+  onChooseQuality?: (() => void) | null
   onRename: () => void
   onNewPackage: () => void
   onAddToSkipRule: () => void
@@ -909,6 +996,7 @@ function PendingRow({
   batchMenu,
   onSelect,
   onStart,
+  onChooseQuality = null,
   onRename,
   onNewPackage,
   onAddToSkipRule,
@@ -990,6 +1078,15 @@ function PendingRow({
             label: preview?.lastDownload ? strings.pending.downloadAgain : strings.pending.start,
             icon: Download,
             onSelect: onStart,
+          },
+        ]
+      : []),
+    ...(onChooseQuality
+      ? [
+          {
+            label: strings.qualityPicker.chooseQuality,
+            icon: SlidersHorizontal,
+            onSelect: onChooseQuality,
           },
         ]
       : []),
@@ -1276,13 +1373,23 @@ function PendingRow({
           link.state !== "needsPassword" &&
           !preview?.inQueue &&
           !link.startWhenRead && (
-            <IconButton
-              label={preview?.lastDownload ? strings.pending.downloadAgain : strings.pending.start}
-              icon={Download}
-              variant="secondary"
-              disabled={busy || !presetId || nothingPicked}
-              onClick={onStart}
-            />
+            <>
+              {onChooseQuality && (
+                <IconButton
+                  label={strings.qualityPicker.chooseQuality}
+                  icon={SlidersHorizontal}
+                  disabled={busy}
+                  onClick={onChooseQuality}
+                />
+              )}
+              <IconButton
+                label={preview?.lastDownload ? strings.pending.downloadAgain : strings.pending.start}
+                icon={Download}
+                variant="secondary"
+                disabled={busy || !presetId || nothingPicked}
+                onClick={onStart}
+              />
+            </>
           )
         )}
         <IconButton label={strings.copyLink.label} icon={Link} onClick={() => copyLink(pageOf(link))} />
@@ -1448,6 +1555,7 @@ interface PendingTileFacts {
   onSelect: (selected: boolean) => void
   /** Starts it, or null when it can't start from here now. */
   onStart: (() => void) | null
+  onChooseQuality?: (() => void) | null
 }
 
 interface PendingTilesProps {
@@ -1634,6 +1742,15 @@ function PendingTile({
             label: link.preview?.lastDownload ? strings.pending.downloadAgain : strings.pending.start,
             icon: Download,
             onSelect: facts.onStart,
+          },
+        ]
+      : []),
+    ...(facts.onChooseQuality
+      ? [
+          {
+            label: strings.qualityPicker.chooseQuality,
+            icon: SlidersHorizontal,
+            onSelect: facts.onChooseQuality,
           },
         ]
       : []),
@@ -2026,5 +2143,6 @@ function replacesFile(link: PendingLink, followedPresetId: string | null, preset
   const video = link.preview?.video
   if (!last || video?.post || video?.files) return false
   const preset = presets?.presets.find((candidate) => candidate.id === (link.presetId ?? followedPresetId))
-  return preset?.name === last.preset
+  if (!preset || preset.output.kind === "ask") return false
+  return preset.name === last.preset
 }

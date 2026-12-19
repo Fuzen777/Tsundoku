@@ -240,6 +240,8 @@ export function describePresetError(error: unknown): ErrorDescription {
       return { message: text.notFound }
     case "isDefault":
       return { message: text.isDefault }
+    case "needsQualityChoice":
+      return { message: text.needsQualityChoice }
     case "storage":
       return { message: text.storage, detail: error.detail }
   }

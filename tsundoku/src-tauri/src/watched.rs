@@ -242,8 +242,9 @@ pub fn download_watched_items(
     id: i64,
     items: Vec<ItemKey>,
     skipped: Vec<ItemKey>,
+    qualities: Option<Vec<tsundoku_core::formats::ItemQuality>>,
 ) -> Result<usize, WatchedError> {
-    watched.download(id, &items, &skipped)
+    watched.download_with_qualities(id, &items, &skipped, &qualities.unwrap_or_default())
 }
 
 /// Skip All: these items of the source, those the picker shows, are skipped.
@@ -263,8 +264,9 @@ pub fn download_new_watched_items(
     watched: Watched<'_>,
     items: Vec<ItemKey>,
     skipped: Vec<ItemKey>,
+    qualities: Option<Vec<tsundoku_core::formats::ItemQuality>>,
 ) -> Result<usize, WatchedError> {
-    watched.download_new(&items, &skipped)
+    watched.download_new_with_qualities(&items, &skipped, &qualities.unwrap_or_default())
 }
 
 /// All New Items' Skip All: these items, those it shows, are skipped in every source where they're new.
@@ -292,8 +294,9 @@ pub fn skip_locked_watched_items(
 pub fn download_locked_watched_items(
     watched: Watched<'_>,
     items: Vec<ItemKey>,
+    qualities: Option<Vec<tsundoku_core::formats::ItemQuality>>,
 ) -> Result<usize, WatchedError> {
-    watched.download_locked(&items)
+    watched.download_locked_with_qualities(&items, &qualities.unwrap_or_default())
 }
 
 /// All New Items' Requires Subscription Skip Selected: moves these locked items to Skipped Before across sources.

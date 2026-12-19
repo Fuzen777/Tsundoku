@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager, Runtime, State, UriSchemeContext, UriSchemeRespo
 use tsundoku_core::browsers::CookieSource;
 use tsundoku_core::data_folder::{DataPaths, HistoryData};
 use tsundoku_core::downloads::DownloadQueue;
+use tsundoku_core::formats::{VideoFormats, VideoFormatsParams};
 use tsundoku_core::history::{
     History, HistoryError, HistoryExportFormat, HistoryFile, HistoryFilters, HistoryGroupCount,
     HistoryInsights, HistoryPage, HistoryQuery, HistorySize, PastDownload, folder_count,
@@ -85,6 +86,53 @@ pub async fn fetch_preview(
             detail: error.to_string(),
         })
     })
+}
+
+/// Returns cached format choices for `video` when present, or fetches fresh stream metadata via `yt-dlp`.
+#[tauri::command]
+pub async fn video_formats(
+    app: AppHandle,
+    params: VideoFormatsParams,
+) -> Result<VideoFormats, PreviewError> {
+    let VideoFormatsParams {
+        video,
+        password,
+        cookie_source,
+        rule_id,
+        refresh,
+    } = params;
+    let password = password.and_then(Password::new);
+    let cookie_source = cookie_source.and_then(CookieSource::normalized);
+    tauri::async_runtime::spawn_blocking(move || {
+        let tools = app.state::<Arc<ToolManager>>();
+        let history = app.state::<Arc<History>>();
+        let previews = app.state::<Arc<PreviewService>>();
+        let queue = app.state::<Arc<DownloadQueue>>();
+        previews.video_formats(
+            PreviewDeps {
+                tools: &tools,
+                history: &history,
+                queue: &queue,
+            },
+            &video,
+            password.as_ref(),
+            cookie_source.as_ref(),
+            rule_id.as_deref(),
+            refresh.unwrap_or(false),
+        )
+    })
+    .await
+    .unwrap_or_else(|error| {
+        Err(PreviewError::Failed {
+            detail: error.to_string(),
+        })
+    })
+}
+
+/// Cancels any in-flight `video_formats` lookup.
+#[tauri::command]
+pub fn cancel_video_formats(previews: State<'_, Arc<PreviewService>>) {
+    previews.cancel_formats();
 }
 
 /// Opens a Pending link's saved listing from disk with zero network calls, returning `None` if it has not been

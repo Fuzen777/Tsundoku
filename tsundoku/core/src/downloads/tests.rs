@@ -324,6 +324,7 @@ fn adds_many_at_once_with_one_change() {
         preset_id: preset_id.map(str::to_owned),
         overwrite: false,
         folder: None,
+        quality: None,
     };
     let added = test.queue.add_many(
         vec![
@@ -387,6 +388,7 @@ fn add_from_nasa(test: &Test, video_ids: &[&str]) -> Vec<i64> {
             preset_id: Some("best-video".to_owned()),
             overwrite: false,
             folder: None,
+            quality: None,
         })
         .collect();
     test.queue.add_many(picks, Some(nasa())).unwrap();
@@ -419,6 +421,7 @@ fn downloads_picked_together_keep_their_source_through_a_restart() {
                 preset_id: Some("best-video".to_owned()),
                 overwrite: false,
                 folder: None,
+                quality: None,
             }],
             Some(nasa()),
         )
@@ -2756,6 +2759,7 @@ fn a_watched_sources_unpacking_beats_the_rules_and_settings() {
                 preset_id: None,
                 overwrite: false,
                 folder: None,
+                quality: None,
             }],
             Some(nasa()),
         )
@@ -4405,6 +4409,7 @@ fn persists_cookie_source_and_inherits_from_queue_source() {
         preset_id: Some("best-video".to_owned()),
         overwrite: false,
         folder: None,
+        quality: None,
     }];
     let zen_source = crate::browsers::CookieSource::from_parts(
         Some(crate::settings::CookiesBrowser::Zen),
@@ -4476,4 +4481,41 @@ fn opening_queue_shields_unshielded_partial_files_in_stopped_items() {
     assert!(temp.join("audio.m4a.part.tsundoku.part").is_file());
     assert!(already.is_file());
     assert!(!temp.join("0.tsundoku.part.tsundoku.part").exists());
+}
+
+#[test]
+fn ask_every_time_requires_quality_choice_and_add_video_with_quality_applies_format_selector() {
+    let test = Test::new();
+    let refused = test
+        .queue
+        .add(video("needs-pick"), crate::presets::ASK_PRESET_ID, false);
+    assert_eq!(
+        refused,
+        Err(DownloadError::Preset {
+            error: PresetError::NeedsQualityChoice
+        })
+    );
+
+    let item = test
+        .queue
+        .add_video_with_quality(
+            video("picked-quality"),
+            crate::presets::ASK_PRESET_ID,
+            crate::formats::QualitySelection {
+                mode: crate::formats::QualityMode::Video,
+                format_selector: "137+140".to_owned(),
+                container: Some(crate::presets::VideoContainer::Mp4),
+                audio_format: None,
+                height: Some(1080),
+                summary: "1080p MP4".to_owned(),
+                embed_subtitles: true,
+                subtitle_languages: "en.*".to_owned(),
+            },
+            false,
+            QueueAddOptions::default(),
+        )
+        .unwrap();
+    let args = item.preset.as_ref().unwrap().to_args().unwrap();
+    assert_eq!(&args[..2], ["-f", "137+140"]);
+    assert!(args.contains(&"--embed-subs".to_owned()));
 }
