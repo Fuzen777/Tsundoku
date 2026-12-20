@@ -100,6 +100,7 @@ import {
   saveListArrangements,
   savePickerLayouts,
   saveWatchedOptions,
+  saveWhatsNewOptions,
   setBrowserOptions,
   setPaused,
   togglePaused,
@@ -140,6 +141,8 @@ import type { ToolCaches } from "./bindings/ToolCaches"
 import type { ToolStatus } from "./bindings/ToolStatus"
 import type { ToolsOverview } from "./bindings/ToolsOverview"
 import type { UpdateChannel } from "./bindings/UpdateChannel"
+import type { WhatsNew } from "./bindings/WhatsNew"
+import type { WhatsNewSettings } from "./bindings/WhatsNewSettings"
 import type { VideoInfo } from "./bindings/VideoInfo"
 import type { TorrentArrangement } from "./bindings/TorrentArrangement"
 import type { WatchedArrangement } from "./bindings/WatchedArrangement"
@@ -1294,7 +1297,7 @@ export function useLibtorrentRelease() {
   })
 }
 
-/** Closes the What's New card until a newer version runs, with the error if that couldn't be saved. */
+/** Closes the What's New dialog until a newer version runs, preserving the auto-open preference. */
 export function useDismissWhatsNew() {
   const queryClient = useQueryClient()
   const [error, setError] = useState<ErrorDescription | null>(null)
@@ -1302,12 +1305,34 @@ export function useDismissWhatsNew() {
     setError(null)
     try {
       await dismissWhatsNew()
-      queryClient.setQueryData(queryKeys.whatsNew, [])
+      queryClient.setQueryData<WhatsNew>(queryKeys.whatsNew, (current) =>
+        current ? { ...current, sections: [] } : { sections: [], previousVersion: null, autoOpen: true },
+      )
     } catch (caught) {
       setError(describeDownloadError(caught))
     }
   }
   return { dismiss, error }
+}
+
+/** Saves Settings → Info → About's What's New preferences and updates cached query state. */
+export function useSaveWhatsNewOptions() {
+  const queryClient = useQueryClient()
+  const [error, setError] = useState<ErrorDescription | null>(null)
+  const save = async (options: WhatsNewSettings) => {
+    setError(null)
+    const previous = queryClient.getQueryData<WhatsNew>(queryKeys.whatsNew)
+    queryClient.setQueryData<WhatsNew>(queryKeys.whatsNew, (current) =>
+      current ? { ...current, autoOpen: options.autoOpen } : { sections: [], previousVersion: null, autoOpen: options.autoOpen },
+    )
+    try {
+      await saveWhatsNewOptions(options)
+    } catch (caught) {
+      if (previous) queryClient.setQueryData(queryKeys.whatsNew, previous)
+      setError(describeDownloadError(caught))
+    }
+  }
+  return { save, error }
 }
 
 /** Groups a download by what picks its folder (`ruleGroup`), once the rules and the download folder are known. */

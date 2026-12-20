@@ -51,7 +51,8 @@ import { LongPathsBanner } from "./components/LongPathsControl"
 import { UpdateBanner } from "./components/UpdateBanner"
 import { ViewTabs } from "./components/ViewTabs"
 import { WindowControls } from "./components/WindowControls"
-import { WhatsNewCard } from "./components/WhatsNewCard"
+import { WhatsNewDialog } from "./components/WhatsNewDialog"
+import { useAppUpdateOffer } from "./useAppUpdateOffer"
 import { describeDownloadError, type ErrorDescription } from "./errors"
 import { ASK_BEFORE_ADDING_OVER, checkingTime, type LinkFilesRead, readLinkFiles } from "./linkFiles"
 import {
@@ -544,10 +545,12 @@ export function App() {
     setPresetsTarget({ presetId })
     setShownView("presets")
   }, [])
-  // The What's New card opened by hand (Settings → About), to browse every version's changes, until it's closed.
+  // The What's New dialog opened by hand (Settings → Info → About), to browse every version's changes.
   const [browsingWhatsNew, setBrowsingWhatsNew] = useState(false)
   const [fullPagePicker, setFullPagePicker] = useState(false)
   const showWhatsNew = useCallback(() => setBrowsingWhatsNew(true), [])
+  const updateOffer = useAppUpdateOffer()
+  const showUpdateOffer = updateOffer.openOffer
   const [previewSource, setPreviewSource] = useState<PreviewSource | null>(null)
   const [galleryRequest, setGalleryRequest] = useState<MultiImageRequest | null>(null)
   const previewFile = useCallback((source: PreviewSource) => {
@@ -573,6 +576,7 @@ export function App() {
       createRule,
       showPreset,
       showWhatsNew,
+      showUpdateOffer,
       previewFile,
       previewImages,
       explainRule,
@@ -592,6 +596,7 @@ export function App() {
       createRule,
       showPreset,
       showWhatsNew,
+      showUpdateOffer,
       previewFile,
       previewImages,
       explainRule,
@@ -692,10 +697,9 @@ export function App() {
             {/* Hidden while it has nothing to show, so it takes no room. */}
             <div className="flex flex-col gap-3 pr-4 pb-3 empty:hidden">
               <PixivWarningNotice />
-              <UpdateBanner />
+              <UpdateBanner offer={updateOffer} />
               <ExtensionUpdateBanner />
               <LongPathsBanner />
-              <WhatsNewCard browsing={browsingWhatsNew} onStopBrowsing={() => setBrowsingWhatsNew(false)} />
               {addError && (
                 <Card className="flex items-start gap-3 p-4">
                   <div className="min-w-0 flex-1">
@@ -782,6 +786,12 @@ export function App() {
             </main>
           </div>
         </div>
+        <WhatsNewDialog
+          browsingHistory={browsingWhatsNew}
+          onCloseHistory={() => setBrowsingWhatsNew(false)}
+          onOpenHistory={showWhatsNew}
+          updateOffer={updateOffer}
+        />
       </OfferToastContext>
       {previewSource && (
         <FilePreviewLightbox

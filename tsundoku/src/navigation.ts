@@ -122,9 +122,10 @@ export interface AppActions {
   createRule: (draft: FolderRule) => void
   /** Opens Presets with `presetId` selected (`Open Presets` toast after Save as Preset…). */
   showPreset: (presetId: string) => void
-  /** Opens the What's New card above the view on the running version's changes, with the earlier versions' to
-   * pick from. */
+  /** Opens the What's New dialog to browse every version's changes. */
   showWhatsNew: () => void
+  /** Opens the Update Offer dialog for an available Tsundoku update. */
+  showUpdateOffer: () => void
   /** Opens Tsundoku's built-in file previewer lightbox for a completed download or torrent file. */
   previewFile: (source: PreviewSource) => void
   /** Opens the full-window multi-image gallery lightbox for a post across any view. */
@@ -171,6 +172,7 @@ export const AppActionsContext = createContext<AppActions>({
   createRule: () => {},
   showPreset: () => {},
   showWhatsNew: () => {},
+  showUpdateOffer: () => {},
   previewFile: () => {},
   previewImages: () => {},
   explainRule: () => {},

@@ -1303,6 +1303,7 @@ export const strings = {
   },
   appUpdate: {
     available: (version: string) => `Tsundoku ${version} is available.`,
+    viewUpdate: "View Update",
     install: "Install and Restart",
     later: "Later",
     downloading: (received: string, total: string | null) =>
@@ -1314,6 +1315,7 @@ export const strings = {
     portable: "This portable copy doesn't update itself yet: replace it with a newer one to update.",
     whatsNew: "What's New",
     releaseNotes: "Release Notes",
+    sourceLabel: "GitHub Releases",
   },
   extensionUpdate: {
     available: (shipped: string) => `Browser extension ${shipped} is available.`,
@@ -1324,15 +1326,16 @@ export const strings = {
     later: "Later",
     tabTooltip: "Browser extension update available",
   },
-  /** The card that says what changed after an update, or any version's changes when it's opened from Settings. */
+  /** The What's New dialog (post-update, changelog history, and Settings → Info → About controls). */
   whatsNew: {
-    title: (version: string) => `What's New in Tsundoku ${version}`,
-    close: "Close",
     open: "What's New",
-    browseTitle: "What's New in Tsundoku",
-    version: "Version",
-    versionOption: (version: string, date: string | null) => (date === null ? version : `${version} · ${date}`),
-    none: "This copy of Tsundoku came without its release notes.",
+    autoOpen: "Show What's New After Updating",
+    autoOpenHint: "When off, shows a quiet toast instead of opening the modal.",
+    unseenTooltip: "New release notes available",
+    fallbackToast: (version: string, previous: string | null) =>
+      previous
+        ? `Updated to v${version} — see what changed since v${previous}.`
+        : `Updated to v${version} — see what changed.`,
   },
   /** libtorrent's releases, which only dev builds and portable copies built on a PC look for: Settings → About, and a
    * toast once for each newer one. */

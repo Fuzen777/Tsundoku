@@ -22,6 +22,8 @@ import type { DebugLogMode } from "./bindings/DebugLogMode"
 import type { DebugLogStatus } from "./bindings/DebugLogStatus"
 import type { ButtonPlace } from "./bindings/ButtonPlace"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
+import type { WhatsNew } from "./bindings/WhatsNew"
+import type { WhatsNewSettings } from "./bindings/WhatsNewSettings"
 import type { LibtorrentNotice } from "./bindings/LibtorrentNotice"
 import type { ClickNLoadStatus } from "./bindings/ClickNLoadStatus"
 import type { ClipRange } from "./bindings/ClipRange"
@@ -2952,21 +2954,58 @@ export async function checkForAppUpdate(): Promise<AppUpdate | null> {
   }
 }
 
-/** What changed since the version that ran last, newest first, for the What's New card; none on a first install or
- * once it's closed. In a browser, `?whatsnew` shows stand-ins. */
-export function getWhatsNew(): Promise<ChangelogSection[]> {
-  if (!isTauri()) return Promise.resolve(addressHas("whatsnew") ? standIns.whatsNew : [])
-  return invoke<ChangelogSection[]>("whats_new")
+let standInWhatsNewAutoOpen = true
+
+/** What changed since the version that ran last, newest first, for the What's New dialog; empty on a first install or
+ * once dismissed. In a browser, `?whatsnew` shows multi-patch stand-ins, `?whatsnew=single` a single release, and
+ * `?whatsnew=quiet` tests the quiet fallback toast with auto-open turned off. */
+export function getWhatsNew(): Promise<WhatsNew> {
+  if (!isTauri()) {
+    const param = new URLSearchParams(window.location.search).get("whatsnew")
+    if (param === null && !addressHas("whatsnew")) {
+      return Promise.resolve({ sections: [], previousVersion: null, autoOpen: standInWhatsNewAutoOpen })
+    }
+    if (param === "single") {
+      return Promise.resolve({
+        sections: standIns.whatsNew.slice(0, 1),
+        previousVersion: "0.2.239",
+        autoOpen: true,
+      })
+    }
+    if (param === "quiet") {
+      standInWhatsNewAutoOpen = false
+      return Promise.resolve({
+        sections: standIns.whatsNew,
+        previousVersion: "0.2.238",
+        autoOpen: false,
+      })
+    }
+    return Promise.resolve({
+      sections: standIns.whatsNew,
+      previousVersion: "0.2.238",
+      autoOpen: standInWhatsNewAutoOpen,
+    })
+  }
+  return invoke<WhatsNew>("whats_new")
 }
 
-/** Every version's changes up to the running one, newest first, for the What's New card opened by hand, which browses
- * them. In a browser, stand-ins. */
+/** Saves Settings → Info → About's What's New preferences. Rejects with a DownloadError. */
+export async function saveWhatsNewOptions(options: WhatsNewSettings): Promise<void> {
+  if (!isTauri()) {
+    standInWhatsNewAutoOpen = options.autoOpen
+    return
+  }
+  await invoke("save_whats_new_options", { options })
+}
+
+/** Every version's changes up to the running one, newest first, for the What's New dialog opened by hand. In a browser,
+ * stand-ins. */
 export function getReleaseNotes(): Promise<ChangelogSection[]> {
   if (!isTauri()) return Promise.resolve(standIns.releaseNotes)
   return invoke<ChangelogSection[]>("release_notes")
 }
 
-/** Closes the What's New card until a newer version runs. Rejects with a DownloadError. */
+/** Closes the What's New dialog until a newer version runs. Rejects with a DownloadError. */
 export async function dismissWhatsNew(): Promise<void> {
   if (!isTauri()) return
   await invoke("dismiss_whats_new")

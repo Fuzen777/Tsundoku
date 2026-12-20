@@ -13,8 +13,10 @@ import {
 } from "lucide-react"
 import { useChapters, type Chapter } from "../chapters"
 import { middleClickClearProps } from "../middleClickClear"
+import appIconSvg from "../../src-tauri/icons/source.svg?raw"
 import { Button } from "../components/Button"
 import { Card } from "../components/Card"
+import { Checkbox } from "../components/Field"
 import { Page } from "../components/Page"
 import { Section } from "../components/Section"
 import { StatusMessage } from "../components/StatusMessage"
@@ -26,7 +28,7 @@ import {
   type SettingsTarget,
   useAppActions,
 } from "../navigation"
-import { useAppInfo, useAppUpdate, useBrowserStatus } from "../queries"
+import { useAppInfo, useAppUpdate, useBrowserStatus, useSaveWhatsNewOptions, useWhatsNew } from "../queries"
 import { scrollWithin } from "../scrollWithin"
 import {
   SETTINGS_TABS,
@@ -468,31 +470,64 @@ function SettingsSearchBox({ onPick }: { onPick: (entry: SettingsSearchEntry) =>
  * Settings → Info → About: running version, What's New, Check for Updates, and linked libtorrent version.
  */
 function AboutSection() {
-  const { showWhatsNew } = useAppActions()
+  const { showWhatsNew, showUpdateOffer } = useAppActions()
   const { data: appInfo } = useAppInfo()
+  const { data: whatsNew } = useWhatsNew()
+  const saveWhatsNew = useSaveWhatsNewOptions()
   const update = useAppUpdate()
   const checked = update.isFetchedAfterMount
+  const hasUnseen = (whatsNew?.sections.length ?? 0) > 0
 
   return (
     <Section title={text.about}>
       <Card className="flex flex-col gap-3 px-4 py-3">
         <div className="flex items-center gap-3">
+          <span
+            aria-hidden
+            className="flex size-10 shrink-0 overflow-hidden rounded-lg [&_svg]:size-full"
+            dangerouslySetInnerHTML={{ __html: appIconSvg }}
+          />
           <div className="min-w-0 flex-1">
             <p className="font-medium">{strings.appName}</p>
             {appInfo && (
-              <p className="text-fg-secondary">
+              <p className="text-fg-secondary tabular-nums">
                 {appInfo.portable ? strings.versionPortable(appInfo.version) : strings.version(appInfo.version)}
               </p>
             )}
           </div>
-          <Button size="sm" onClick={showWhatsNew}>
+          <Button
+            size="sm"
+            onClick={showWhatsNew}
+            data-tooltip={hasUnseen ? strings.whatsNew.unseenTooltip : undefined}
+            className="relative"
+          >
             {strings.whatsNew.open}
+            {hasUnseen && (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute -top-1 -right-1 size-2 rounded-full bg-accent"
+              />
+            )}
           </Button>
+          {update.data && (
+            <Button size="sm" variant="primary" onClick={showUpdateOffer}>
+              {strings.appUpdate.viewUpdate}
+            </Button>
+          )}
           {appInfo && !appInfo.portable && (
             <Button size="sm" loading={update.isFetching} onClick={() => void update.refetch()}>
               {strings.appUpdate.check}
             </Button>
           )}
+        </div>
+        <div id="settings-whats-new-auto-open" className="flex scroll-mt-4 flex-col gap-1 border-t border-line pt-3">
+          <Checkbox
+            label={strings.whatsNew.autoOpen}
+            checked={whatsNew?.autoOpen ?? true}
+            onChange={(autoOpen) => void saveWhatsNew.save({ autoOpen })}
+          />
+          <p className="pl-6 text-xs text-fg-muted">{strings.whatsNew.autoOpenHint}</p>
+          {saveWhatsNew.error && <StatusMessage tone="danger" {...saveWhatsNew.error} />}
         </div>
         {appInfo?.portable && <StatusMessage tone="neutral" message={strings.appUpdate.portable} />}
         {checked && !update.isFetching && update.isError && (

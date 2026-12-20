@@ -72,6 +72,24 @@ pub struct Settings {
     pub dismissed_long_paths_offer: bool,
     /// The version that ran last, so the first start on a newer one can say what changed (`changelog::whats_new`).
     pub last_run_version: Option<String>,
+    /// Settings → Info → About: whether What's New opens automatically after an update.
+    #[serde(deserialize_with = "default_if_unreadable")]
+    pub whats_new: WhatsNewSettings,
+}
+
+/// Settings → Info → About: whether What's New opens automatically after an update. On to start with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct WhatsNewSettings {
+    /// Open the What's New modal automatically on the first launch after an update.
+    pub auto_open: bool,
+}
+
+impl Default for WhatsNewSettings {
+    fn default() -> Self {
+        Self { auto_open: true }
+    }
 }
 
 /// Settings → Browser: whether Tsundoku takes downloads from the browser, or only looks at them. On to start with.
@@ -3701,5 +3719,15 @@ mod tests {
             reparsed.downloads.double_click,
             parsed.downloads.double_click
         );
+    }
+
+    #[test]
+    fn whats_new_auto_open_defaults_to_true() {
+        assert!(Settings::default().whats_new.auto_open);
+        let legacy = Settings::from_json(br#"{}"#).expect("empty settings parse");
+        assert!(legacy.whats_new.auto_open);
+        let disabled = Settings::from_json(br#"{ "whatsNew": { "autoOpen": false } }"#)
+            .expect("whatsNew settings parse");
+        assert!(!disabled.whats_new.auto_open);
     }
 }

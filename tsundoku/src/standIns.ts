@@ -840,58 +840,81 @@ let standInRemovedLinksCount = 3
 export const standIns = {
   /** A newer release, with `?update` in the address. */
   appUpdate: {
-    version: "0.2.0",
+    version: "0.3.1",
     notes: [
       "### Added",
       "",
-      "- **Group and sort the queue**: a toolbar above the list groups downloads by folder, site or status.",
-      "- **Back up and restore**: Settings → About's `Back Up…` saves your settings and history in one file.",
+      "- **Batch Tag Editor** - Update tags across multiple queued items from the right-click menu.",
+      "- **Proxy Health Check** - Test your SOCKS5 proxy directly from **Settings → Torrents**.",
       "",
       "### Fixed",
       "",
-      "- **Long titles** no longer push the row's buttons out of the card. See the [README](https://github.com/Fuzen777/Tsundoku#readme).",
+      "- **Long Titles** - Long titles no longer push row action buttons out of narrow cards. See the [README](https://github.com/Fuzen777/Tsundoku#readme).",
     ].join("\n"),
   },
   /** What changed since the last run, with `?whatsnew` in the address. */
   whatsNew: [
     {
-      version: "0.1.47",
-      date: "2026-11-06",
-      body: "### Added\n\n- **What's New after an update**: the first start on a newer version says what changed, once.",
+      version: "0.3.0",
+      date: "2026-12-20",
+      body: [
+        "Rolls up everything since 0.2.0 into the shared What's New experience.",
+        "",
+        "### Added",
+        "",
+        "- **What's New & Update Dialog** - Centered modal for post-update highlights, searchable changelog history, and update offers with live download progress.",
+        "- **Download Options & Clip Trimmer** - Pick video **Resolution** pills, **Codec & Format** cards, and trim clips with live preview.",
+        "",
+        "### Improved",
+        "",
+        "- **Separate Pause Transfers** - Left-clicking the title bar Pause button pauses transfers while keeping **Watching the Clipboard** and **Scheduled Checks** running.",
+      ].join("\n"),
     },
     {
-      version: "0.1.46",
-      date: "2026-11-06",
-      body: "### Fixed\n\n- **Copy Details' labels**: the button says its name when you hover it, and `Copied` once it has copied.",
+      version: "0.2.239",
+      date: "2026-12-20",
+      body: "### Fixed\n\n- **Original Audio Track Priority** - Original audio tracks stay pinned first and marked **Best** even when a dubbed track has a higher bitrate.",
     },
   ] satisfies ChangelogSection[],
-  /** Every version's changes, for the What's New card opened from Settings → About. */
+  /** Every version's changes, for the What's New dialog opened from Settings → Info → About. */
   releaseNotes: [
     {
-      version: "0.1.47",
-      date: "2026-11-06",
-      body: "### Added\n\n- **What's New after an update**: the first start on a newer version says what changed, once.",
+      version: "0.3.0",
+      date: "2026-12-20",
+      body: [
+        "Rolls up everything since 0.2.0 into the shared What's New experience.",
+        "",
+        "### Added",
+        "",
+        "- **What's New & Update Dialog** - Centered modal for post-update highlights, searchable changelog history, and update offers with live download progress.",
+        "- **Torrents** - Download and seed torrents via built-in libtorrent with **Slots**, **Rings**, and **Compact** layouts.",
+        "",
+        "### Improved",
+        "",
+        "- **Feeds & Adaptive Scheduling** - Renamed Watched to **Feeds** with **Cards** and **Compact** layouts and per-source **Auto** / **Manual** / **Off** schedules.",
+        "",
+        "### Fixed",
+        "",
+        "- **Browser Hand-Over & Toast Stacking** - Fixed slow-connection hand-over races and unified extension toast stacking.",
+      ].join("\n"),
     },
     {
-      version: "0.1.46",
-      date: "2026-11-06",
-      body: "### Fixed\n\n- **Copy Details' labels**: the button says its name when you hover it, and `Copied` once it has copied.",
+      version: "0.2.0",
+      date: "2026-11-18",
+      body: [
+        "Everything since 0.1.0.",
+        "",
+        "### Added",
+        "",
+        "- **Posts of images**: Instagram, X, Bluesky, Pixiv, Tumblr and other image posts preview and download.",
+        "- **Shared files and folders**: MEGA, MediaFire, Google Drive, Dropbox, OneDrive and more download directly.",
+      ].join("\n"),
     },
     {
       version: "0.1.0",
       date: "2026-11-05",
-      body: [
-        "The first release.",
-        "",
-        "### Added",
-        "",
-        ...Array.from(
-          { length: 14 },
-          (_, index) => `- **Feature ${index + 1}**: what it does, in a sentence long enough to wrap at the window's minimum width.`,
-        ),
-      ].join("\n"),
+      body: "The first release.\n\n### New\n\n- **Install and update**: a per-user installer with automatic update checks.",
     },
-    { version: "0.0.9", date: null, body: "- **Before the first release**: a section without a date." },
   ] satisfies ChangelogSection[],
   /** A copy that looks: its word on libtorrent, with `?libtorrent` in the address: a newer release, announced. */
   browserStatus: {

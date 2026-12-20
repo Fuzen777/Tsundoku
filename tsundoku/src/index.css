@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "@fuzen/ui/styles.css";
 
 /*
   Theme tokens (DESIGN.md → Color). Each value is light-dark(light, dark), so the UI follows the theme picked in
@@ -108,6 +109,29 @@
 :root {
   color-scheme: light dark;
   --progress-bar-height: 4px;
+
+  /* Shared @fuzen/ui What's New tokens (follows Light/Dark/Auto + all 7 Accent Colors; keeps Argus Semantic --fui-cat-*). */
+  --fui-font-sans: var(--font-sans);
+  --fui-font-mono: var(--font-mono);
+  --fui-page: var(--color-bg);
+  --fui-surface: var(--color-bg);
+  --fui-control: var(--color-input);
+  --fui-control-hover: var(--color-input-hover);
+  --fui-active: var(--color-input-hover);
+  --fui-border: var(--color-line-strong);
+  --fui-border-soft: var(--color-line);
+  --fui-accent: var(--color-accent);
+  --fui-fg: var(--color-fg);
+  --fui-fg-secondary: var(--color-fg-secondary);
+  --fui-fg-muted: var(--color-fg-muted);
+  --fui-sig-fill: var(--color-accent-fill);
+  --fui-sig-fill-hover: var(--color-accent-fill-hover);
+  --fui-sig-text: var(--color-accent);
+  --fui-on-sig: var(--color-on-accent);
+  --fui-error: var(--color-danger);
+  --fui-warning: var(--color-warning);
+  --fui-success: var(--color-success);
+  --fui-scrim: var(--color-scrim);
 }
 
 /* Overlapping dual-handle range slider used by ClipTrimmer.tsx (TSUN-131): tracks stay click-through so both thumbs

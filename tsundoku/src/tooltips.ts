@@ -37,7 +37,7 @@ const RECHECK_MS = 200
 /** Up to 28 rem wide (a long title, a path), its lines kept: a picture's hover text gives its title and details a line
  * each. `tooltip` draws its arrow (index.css). */
 const BOX_CLASSES = classes(
-  "tooltip pointer-events-none fixed z-50 max-w-md whitespace-pre-line wrap-break-word",
+  "tooltip pointer-events-none fixed z-[1100] max-w-md whitespace-pre-line wrap-break-word",
   TOOLTIP_CLASSES,
 )
 

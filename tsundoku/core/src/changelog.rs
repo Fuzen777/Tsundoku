@@ -8,7 +8,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::app_info::compare_versions;
-use crate::settings::{SettingsError, SettingsStore};
+use crate::settings::{SettingsError, SettingsStore, WhatsNewSettings};
 
 /// One version's section of CHANGELOG.md.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -23,9 +23,21 @@ pub struct ChangelogSection {
     pub body: String,
 }
 
+/// Unread changes since the version that ran last, with the previous version for version tiles and
+/// the user's auto-open preference (`Settings → Info → About`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WhatsNew {
+    pub sections: Vec<ChangelogSection>,
+    pub previous_version: Option<String>,
+    pub auto_open: bool,
+}
+
 /// Every version's section, in the order the file has them (the newest first). A section starts at a `## <version>`
-/// heading, with " · <date>" after the version if it's dated, and runs to the next `## ` heading; anything before the
-/// first one (the title and the introduction) is left out, and so is a `## ` heading that doesn't start with a version.
+/// heading, with " · <date>", " - <date>", or " – <date>" after the version if it's dated, and runs to the next
+/// `## ` heading; anything before the first one (the title and the introduction) is left out, and so is a `## `
+/// heading that doesn't start with a version.
 pub fn sections(changelog: &str) -> Vec<ChangelogSection> {
     let mut sections: Vec<ChangelogSection> = Vec::new();
     let mut current: Option<(ChangelogSection, Vec<&str>)> = None;
@@ -46,10 +58,24 @@ pub fn sections(changelog: &str) -> Vec<ChangelogSection> {
 }
 
 fn section_heading(heading: &str) -> Option<ChangelogSection> {
-    let (version, date) = match heading.split_once('·') {
-        Some((version, date)) => (version.trim(), Some(date.trim().to_owned())),
-        None => (heading.trim(), None),
+    let trimmed = heading.trim();
+    let (raw_version, date) = if let Some((version, date)) = trimmed.split_once('·') {
+        (version.trim(), Some(date.trim().to_owned()))
+    } else if let Some((version, date)) = trimmed.split_once(" - ") {
+        (version.trim(), Some(date.trim().to_owned()))
+    } else if let Some((version, date)) = trimmed.split_once(" – ") {
+        (version.trim(), Some(date.trim().to_owned()))
+    } else {
+        (trimmed, None)
     };
+    let unwrapped = raw_version
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once("](").map(|(label, _)| label))
+        .unwrap_or(raw_version);
+    let version = unwrapped
+        .strip_prefix(['v', 'V'])
+        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        .unwrap_or(unwrapped);
     let is_version = version.starts_with(|character: char| character.is_ascii_digit())
         && version.contains('.')
         && !version.contains(char::is_whitespace);
@@ -112,21 +138,28 @@ pub fn note_start(
 /// nothing to show (the same version, an older one, or no section for it), `current` is recorded right away;
 /// otherwise once the card is dismissed (`dismiss`), so a start in the tray, with the window never opened, doesn't
 /// lose it.
-pub fn whats_new(
-    settings: &SettingsStore,
-    changelog: &str,
-    current: &str,
-) -> Vec<ChangelogSection> {
-    let shown = changes_since(
-        changelog,
-        settings.get().last_run_version.as_deref(),
-        current,
-    );
-    if shown.is_empty() {
+pub fn whats_new(settings: &SettingsStore, changelog: &str, current: &str) -> WhatsNew {
+    let snapshot = settings.get();
+    let previous_version = snapshot.last_run_version.clone();
+    let auto_open = snapshot.whats_new.auto_open;
+    let sections = changes_since(changelog, previous_version.as_deref(), current);
+    if sections.is_empty() {
         // Best effort: if it can't be saved, the next start works it out again.
         let _ = record(settings, current);
     }
-    shown
+    WhatsNew {
+        sections,
+        previous_version,
+        auto_open,
+    }
+}
+
+/// Saves Settings → Info → About's What's New preferences.
+pub fn save_options(
+    settings: &SettingsStore,
+    options: WhatsNewSettings,
+) -> Result<(), SettingsError> {
+    settings.update(|settings| settings.whats_new = options)
 }
 
 /// The What's New card was dismissed: it doesn't show again until a newer version runs.
@@ -263,25 +296,53 @@ All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://s
     }
 
     #[test]
+    fn reads_hyphen_en_dash_and_linked_version_headings() {
+        let sample = "# Changelog
+
+## 0.3.0 - 2026-12-20
+
+- **Rollup** - Added.
+
+## 0.2.1 – 2026-12-19
+
+- **En dash** - Changed.
+
+## [v0.2.0](https://example.com) · 2026-11-18
+
+- **Linked** - Done.
+";
+        let parsed = sections(sample);
+        assert_eq!(versions(&parsed), ["0.3.0", "0.2.1", "0.2.0"]);
+        assert_eq!(parsed[0].date.as_deref(), Some("2026-12-20"));
+        assert_eq!(parsed[1].date.as_deref(), Some("2026-12-19"));
+        assert_eq!(parsed[2].date.as_deref(), Some("2026-11-18"));
+    }
+
+    #[test]
     fn tells_once_and_never_on_a_first_install() {
         let folder = tempfile::tempdir().unwrap();
         let settings = SettingsStore::open(folder.path().join("settings.json")).unwrap();
 
         note_start(&settings, "0.1.9", true).unwrap();
-        assert!(whats_new(&settings, CHANGELOG, "0.1.9").is_empty());
+        let first = whats_new(&settings, CHANGELOG, "0.1.9");
+        assert!(first.sections.is_empty());
+        assert_eq!(first.previous_version.as_deref(), Some("0.1.9"));
+        assert!(first.auto_open);
         assert_eq!(settings.get().last_run_version.as_deref(), Some("0.1.9"));
 
+        let upgraded = whats_new(&settings, CHANGELOG, "0.2.0");
+        assert_eq!(versions(&upgraded.sections), ["0.2.0", "0.1.10"]);
+        assert_eq!(upgraded.previous_version.as_deref(), Some("0.1.9"));
+        assert!(upgraded.auto_open);
         assert_eq!(
-            versions(&whats_new(&settings, CHANGELOG, "0.2.0")),
-            ["0.2.0", "0.1.10"]
-        );
-        assert_eq!(
-            versions(&whats_new(&settings, CHANGELOG, "0.2.0")),
+            versions(&whats_new(&settings, CHANGELOG, "0.2.0").sections),
             ["0.2.0", "0.1.10"],
             "it stays until it's dismissed"
         );
+        save_options(&settings, WhatsNewSettings { auto_open: false }).unwrap();
+        assert!(!whats_new(&settings, CHANGELOG, "0.2.0").auto_open);
         dismiss(&settings, "0.2.0").unwrap();
-        assert!(whats_new(&settings, CHANGELOG, "0.2.0").is_empty());
+        assert!(whats_new(&settings, CHANGELOG, "0.2.0").sections.is_empty());
         assert_eq!(
             SettingsStore::open(folder.path().join("settings.json"))
                 .unwrap()
@@ -297,9 +358,8 @@ All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://s
         let folder = tempfile::tempdir().unwrap();
         let settings = SettingsStore::open(folder.path().join("settings.json")).unwrap();
         note_start(&settings, "0.1.10", false).unwrap();
-        assert_eq!(
-            versions(&whats_new(&settings, CHANGELOG, "0.1.10")),
-            ["0.1.10"]
-        );
+        let shown = whats_new(&settings, CHANGELOG, "0.1.10");
+        assert_eq!(versions(&shown.sections), ["0.1.10"]);
+        assert_eq!(shown.previous_version, None);
     }
 }

@@ -795,6 +795,7 @@ pub fn run() {
             whats_new::whats_new,
             whats_new::dismiss_whats_new,
             whats_new::release_notes,
+            whats_new::save_whats_new_options,
             libtorrent_release::libtorrent_release,
             downloads::list_arrangements,
             downloads::save_list_arrangements,

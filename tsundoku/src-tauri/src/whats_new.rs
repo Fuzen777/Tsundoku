@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use tauri::{AppHandle, State};
-use tsundoku_core::changelog::{self, ChangelogSection};
+use tsundoku_core::changelog::{self, ChangelogSection, WhatsNew};
 use tsundoku_core::downloads::DownloadError;
-use tsundoku_core::settings::SettingsStore;
+use tsundoku_core::settings::{SettingsStore, WhatsNewSettings};
 
 /// The changelog as it was when this build was made, so a copy tells its own changes without the network.
 const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
@@ -21,15 +21,26 @@ pub fn note_start(app: &AppHandle, settings: &SettingsStore, first_install: bool
     );
 }
 
-/// What changed since the version that ran last, newest first, for the What's New card; empty when there's nothing
+/// What changed since the version that ran last, newest first, for the What's New dialog; empty when there's nothing
 /// to tell.
 #[tauri::command]
-pub fn whats_new(app: AppHandle, settings: State<'_, Arc<SettingsStore>>) -> Vec<ChangelogSection> {
+pub fn whats_new(app: AppHandle, settings: State<'_, Arc<SettingsStore>>) -> WhatsNew {
     changelog::whats_new(
         &settings,
         CHANGELOG,
         &app.package_info().version.to_string(),
     )
+}
+
+/// Saves Settings → Info → About's What's New preferences.
+#[tauri::command]
+pub fn save_whats_new_options(
+    settings: State<'_, Arc<SettingsStore>>,
+    options: WhatsNewSettings,
+) -> Result<(), DownloadError> {
+    changelog::save_options(&settings, options).map_err(|error| DownloadError::Storage {
+        detail: error.to_string(),
+    })
 }
 
 /// Every version's changes up to the running one, newest first, for the What's New card opened by hand (Settings →

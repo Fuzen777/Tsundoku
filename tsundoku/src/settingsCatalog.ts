@@ -276,6 +276,13 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
 
   // Info
   entry("about", "settings-about", text.about, ["version", "update", "what's new", "libtorrent", "changelog", "portable"]),
+  entry(
+    "whats-new-auto-open",
+    "settings-about",
+    strings.whatsNew.autoOpen,
+    ["what's new", "changelog", "release notes", "auto open", "after updating", "toast", "modal"],
+    { elementId: "settings-whats-new-auto-open" },
+  ),
   entry("shortcuts", "settings-shortcuts", text.keyboardShortcuts, ["keyboard", "shortcuts", "ctrl+v", "ctrl+l", "hotkeys"]),
   entry("supported-sites", "settings-sites", text.sites.title, ["supported sites", "extractors", "sites", "signed in"]),
 ]
