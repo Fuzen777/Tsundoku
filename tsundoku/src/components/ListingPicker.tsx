@@ -1296,6 +1296,8 @@ const PICTURE_SIZES = {
   small: { round: "size-14", thumbnail: "w-24" },
   /** A link's row in Pending, once its picker listed it. */
   row: { round: "size-12", thumbnail: "w-24" },
+  /** A compact Feeds source row. */
+  compact: { round: "size-7", thumbnail: "h-7 w-12" },
   tiny: { round: "size-6", thumbnail: null },
 } as const
 

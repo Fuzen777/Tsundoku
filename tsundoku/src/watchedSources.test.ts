@@ -4,6 +4,7 @@ import type { WatchedSource } from "./bindings/WatchedSource"
 import { normalizeContainerId } from "./cookieSources"
 import { stepTwoStepConfirm, menuConfirmTarget } from "./twoStepConfirm"
 import {
+  activeDisplayPreset,
   allLockedItems,
   allNewItems,
   allNewUnfollowMenuItem,
@@ -13,10 +14,12 @@ import {
   findWatchedSource,
   formatSampleItem,
   formatWatchedPreviewTooltip,
+  hiddenDisplayCount,
   isExpanded,
   isSiteDisabled,
   isSourceEffectivelyDisabled,
   latestDownloadsQuery,
+  matchesOnlyWithNew,
   newCount,
   newItemStartsTicked,
   orderedSampleVideos,
@@ -26,6 +29,7 @@ import {
   sourceLabels,
   sourceName,
   stripShape,
+  WATCHED_DISPLAY_PRESETS,
   watchedSites,
 } from "./watchedSources"
 
@@ -175,6 +179,39 @@ describe("arrangeSources", () => {
 
   it("has no groups for no sources", () => {
     expect(arrangeSources([], DEFAULT_WATCHED_ARRANGEMENT).groups).toEqual([])
+  })
+
+  it("filters to sources with new items, errors, or active checks when onlyWithNew is enabled", () => {
+    const quiet = source(4, { name: "Quiet" })
+    const busy = source(5, { name: "Checking", checking: true })
+    const hasNew = source(6, { name: "Has New", newItems: [item("n1")] })
+    const { groups } = arrangeSources([quiet, busy, hasNew, broken], {
+      ...DEFAULT_WATCHED_ARRANGEMENT,
+      onlyWithNew: true,
+    })
+    expect(groups.flatMap((group) => ids(group.items)).sort((a, b) => a - b)).toEqual([3, 5, 6])
+    expect(
+      arrangeSources([quiet], { ...DEFAULT_WATCHED_ARRANGEMENT, onlyWithNew: true }).groups,
+    ).toEqual([])
+  })
+})
+
+describe("display presets and only-with-new helpers", () => {
+  it("recognizes Everyday, Inspect, and custom display states", () => {
+    expect(activeDisplayPreset(WATCHED_DISPLAY_PRESETS.inspect)).toBe("inspect")
+    expect(activeDisplayPreset(WATCHED_DISPLAY_PRESETS.everyday)).toBe("everyday")
+    expect(hiddenDisplayCount(WATCHED_DISPLAY_PRESETS.inspect)).toBe(0)
+    expect(hiddenDisplayCount(WATCHED_DISPLAY_PRESETS.everyday)).toBe(3)
+    const custom = { showLatestDownloads: false, showDetails: true, showExtraActions: true }
+    expect(activeDisplayPreset(custom)).toBeNull()
+    expect(hiddenDisplayCount(custom)).toBe(1)
+  })
+
+  it("retains new, failed, and checking sources in matchesOnlyWithNew", () => {
+    expect(matchesOnlyWithNew(source(1))).toBe(false)
+    expect(matchesOnlyWithNew(source(2, { newItems: [item("x")] }))).toBe(true)
+    expect(matchesOnlyWithNew(source(3, { lastError: failed }))).toBe(true)
+    expect(matchesOnlyWithNew(source(4, { checking: true }))).toBe(true)
   })
 })
 

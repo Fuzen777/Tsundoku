@@ -3056,7 +3056,17 @@ export const standIns = {
   listArrangements: {
     pending: { group: "none", byStatus: true, sort: "added", descending: false },
     queue: { group: "none", byStatus: false, sort: "added", descending: false },
-    watched: { show: "sources", group: "site", sort: "mostNew", descending: true },
+    watched: {
+      show: "sources",
+      group: "site",
+      sort: "mostNew",
+      descending: true,
+      layout: "cards",
+      showLatestDownloads: true,
+      showDetails: true,
+      showExtraActions: true,
+      onlyWithNew: false,
+    },
     history: { group: "none", sort: "downloaded", descending: true },
     torrents: { group: "none", byStatus: false, sort: "added", descending: false, layout: "slots" },
   } satisfies ListArrangements,

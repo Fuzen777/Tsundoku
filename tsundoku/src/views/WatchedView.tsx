@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CircleAlert,
   Clock,
   ExternalLink,
   Eye,
@@ -60,6 +61,7 @@ import type { Preset } from "../bindings/Preset"
 import type { QualitySelection } from "../bindings/QualitySelection"
 import type { WatchedGroup } from "../bindings/WatchedGroup"
 import type { WatchedItem } from "../bindings/WatchedItem"
+import type { WatchedLayout } from "../bindings/WatchedLayout"
 import type { WatchedShow } from "../bindings/WatchedShow"
 import type { WatchedSort } from "../bindings/WatchedSort"
 import type { WatchedSource } from "../bindings/WatchedSource"
@@ -83,7 +85,7 @@ import { PickerViewControls } from "../components/PickerViewControls"
 import { PresentItem } from "../components/PresentItem"
 import { ProgressBar } from "../components/ProgressBar"
 import { QualityPickerModal } from "../components/QualityPickerModal"
-import { SegmentedControl } from "../components/SegmentedControl"
+import { SegmentedControl, ToggleButton } from "../components/SegmentedControl"
 import { SourcePicture } from "../components/SourcePicture"
 import { SourcePictureField } from "../components/SourcePictureField"
 import { StatusMessage } from "../components/StatusMessage"
@@ -152,10 +154,12 @@ import {
 } from "../watchedSchedule"
 import { useWatchedCheckWave } from "../watchedCheckWave"
 import {
+  activeDisplayPreset,
   allLockedItems,
   allNewItems,
   allNewUnfollowMenuItem,
   arrangeSources,
+  hiddenDisplayCount,
   isExpanded,
   isSiteDisabled,
   isSourceEffectivelyDisabled,
@@ -165,9 +169,13 @@ import {
   sourceDisableStatus,
   sourceName,
   stripShape,
+  WATCHED_DISPLAY_PRESETS,
+  WATCHED_LAYOUTS,
   WATCHED_SORTS,
   watchedSites,
   type SourcedItem,
+  type WatchedDisplayFlags,
+  type WatchedDisplayPreset,
 } from "../watchedSources"
 import { useWatchedPickedSet, useWatchedTabTicks, watchedMemory } from "../watchedTicks"
 
@@ -177,6 +185,11 @@ const SHOWS: readonly WatchedShow[] = ["sources", "allNew"]
 const GROUP_OPTIONS = (["none", "site"] as const satisfies readonly WatchedGroup[]).map((group) => ({
   value: group,
   label: text.groups[group],
+}))
+const LAYOUT_OPTIONS = WATCHED_LAYOUTS.map((layout) => ({
+  value: layout,
+  label: text.layouts[layout],
+  hint: text.layoutHints[layout],
 }))
 
 const EMPTY_SEEN: ReadonlySet<string> = new Set()
@@ -200,7 +213,12 @@ export function WatchedView() {
   const setSiteDisabled = useSetWatchedSiteDisabled()
   const { groups, headings } = arrangeSources(sources, arrangement, disabledSites)
   const shown = groups.flatMap((group) => group.items)
-  const enabledShown = shown.filter((source) => !isSourceEffectivelyDisabled(source, disabledSites))
+  const allArranged = arrangement.onlyWithNew
+    ? arrangeSources(sources, { ...arrangement, onlyWithNew: false }, disabledSites).groups.flatMap(
+        (group) => group.items,
+      )
+    : shown
+  const enabledShown = allArranged.filter((source) => !isSourceEffectivelyDisabled(source, disabledSites))
   const sites = watchedSites(sources)
   const { data: paused = NOTHING_PAUSED } = usePaused()
   const waiting = allNewItems(sources, disabledSites).length
@@ -252,6 +270,9 @@ export function WatchedView() {
       source={source}
       disabledSites={disabledSites}
       expanded={isExpanded(source, expansion, disabledSites)}
+      layout={arrangement.layout}
+      display={arrangement}
+      group={arrangement.group}
       onToggle={() => toggle(source)}
     />
   )
@@ -316,6 +337,17 @@ export function WatchedView() {
             />
             {!showingAll && (
               <>
+                <SegmentedControl<WatchedLayout>
+                  label={text.layout}
+                  options={LAYOUT_OPTIONS}
+                  value={arrangement.layout}
+                  disabled={!ready}
+                  middleClickClear={{
+                    active: arrangement.layout !== "cards",
+                    onClear: () => void change({ layout: "cards" }),
+                  }}
+                  onChange={(layout) => void change({ layout })}
+                />
                 <span className="ml-2 text-xs text-fg-secondary">{text.groupBy}</span>
                 <SegmentedControl
                   label={text.groupBy}
@@ -344,6 +376,22 @@ export function WatchedView() {
                   disabled={!ready}
                   onClick={() => void change({ descending: !arrangement.descending })}
                 />
+                <ToggleButton
+                  label={text.onlyWithNew}
+                  hint={text.onlyWithNewHint}
+                  pressed={arrangement.onlyWithNew}
+                  disabled={!ready}
+                  middleClickClear={{
+                    active: arrangement.onlyWithNew,
+                    onClear: () => void change({ onlyWithNew: false }),
+                  }}
+                  onChange={(onlyWithNew) => void change({ onlyWithNew })}
+                />
+                <WatchedDisplayMenu
+                  flags={arrangement}
+                  disabled={!ready}
+                  onChange={(updates) => void change(updates)}
+                />
                 {sites.length > 0 && (
                   <WatchedSitesMenu
                     sites={sites}
@@ -362,6 +410,13 @@ export function WatchedView() {
           {error && <StatusMessage tone="danger" {...error} />}
           {showingAll ? (
             <AllNewItems sources={sources} disabledSites={disabledSites} />
+          ) : shown.length === 0 && arrangement.onlyWithNew ? (
+            <div className="flex flex-col items-center gap-3 py-8">
+              <EmptyState icon={Rss} title={text.onlyWithNewEmptyTitle} body={text.onlyWithNewEmptyBody} />
+              <Button size="sm" variant="secondary" onClick={() => void change({ onlyWithNew: false })}>
+                {text.showAllSources}
+              </Button>
+            </div>
           ) : (
             <GroupedList
               view="watched"
@@ -420,17 +475,26 @@ export function WatchedView() {
                 return [checkAction]
               }}
               renderItem={card}
-              // As many columns as fit at 40 rem or more each, so every group's cards are as wide; an opened card grows
-              // taller in its place, the cards beside it keeping their height.
-              renderItems={(items) => (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(min(40rem,100%),1fr))] items-start gap-3">
-                  {items.map((source) => (
-                    <PresentItem key={source.id} itemKey={source.id}>
-                      {card(source)}
-                    </PresentItem>
-                  ))}
-                </div>
-              )}
+              // Cards fill as many columns as fit at 40 rem or more each; Compact stacks single-line expandable rows.
+              renderItems={(items) =>
+                arrangement.layout === "compact" ? (
+                  <div className="flex flex-col gap-1.5">
+                    {items.map((source) => (
+                      <PresentItem key={source.id} itemKey={source.id}>
+                        {card(source)}
+                      </PresentItem>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(min(40rem,100%),1fr))] items-start gap-3">
+                    {items.map((source) => (
+                      <PresentItem key={source.id} itemKey={source.id}>
+                        {card(source)}
+                      </PresentItem>
+                    ))}
+                  </div>
+                )
+              }
             />
           )}
         </div>
@@ -552,19 +616,169 @@ function WatchedSitesMenu({ sites, sources, disabledSites, onToggleSite }: Watch
   )
 }
 
+interface WatchedDisplayMenuProps {
+  flags: WatchedDisplayFlags
+  disabled: boolean
+  onChange: (updates: Partial<WatchedDisplayFlags>) => void
+}
+
+/** Toolbar popover with Everyday / Inspect quick presets and persisted per-element toggles for Feeds sources. */
+function WatchedDisplayMenu({ flags, disabled, onChange }: WatchedDisplayMenuProps) {
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const [anchor, setAnchor] = useState<DOMRect | null>(null)
+  const preset = activeDisplayPreset(flags)
+  const hiddenCount = hiddenDisplayCount(flags)
+
+  useEffect(() => {
+    if (!anchor) return
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
+      setAnchor(null)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setAnchor(null)
+        buttonRef.current?.focus()
+      }
+    }
+    const close = () => setAnchor(null)
+    document.addEventListener("mousedown", onPointerDown)
+    document.addEventListener("keydown", onKeyDown)
+    window.addEventListener("resize", close)
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown)
+      document.removeEventListener("keydown", onKeyDown)
+      window.removeEventListener("resize", close)
+    }
+  }, [anchor])
+
+  const left = anchor ? Math.max(8, Math.min(anchor.left, window.innerWidth - 280)) : 0
+  const top = anchor ? Math.min(anchor.bottom + 4, window.innerHeight - 16) : 0
+  const presets: readonly WatchedDisplayPreset[] = ["everyday", "inspect"]
+  const badgeLabel =
+    preset === "everyday"
+      ? text.displayPresets.everyday
+      : hiddenCount > 0
+        ? text.displayHiddenCount(hiddenCount)
+        : null
+
+  return (
+    <>
+      <Button
+        ref={buttonRef}
+        size="sm"
+        variant="secondary"
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={anchor !== null}
+        data-tooltip={text.displayMenuHint}
+        onClick={() => setAnchor((was) => (was ? null : (buttonRef.current?.getBoundingClientRect() ?? null)))}
+      >
+        <SlidersHorizontal size={14} className="text-fg-secondary" aria-hidden />
+        {text.displayMenu}
+        {badgeLabel && (
+          <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[11px] font-medium text-accent tabular-nums">
+            {badgeLabel}
+          </span>
+        )}
+        <ChevronDown size={14} className="text-fg-muted" aria-hidden />
+      </Button>
+      {anchor &&
+        createPortal(
+          <div
+            ref={panelRef}
+            role="menu"
+            aria-label={text.displayMenu}
+            style={{ left, top }}
+            className="fixed z-50 flex max-h-[calc(100vh-16px)] w-68 max-w-[calc(100vw-16px)] flex-col gap-2 overflow-y-auto rounded-md border border-line-strong bg-bg p-2.5 shadow-lg"
+          >
+            <div className="grid grid-cols-2 gap-1.5">
+              {presets.map((entry) => {
+                const selected = preset === entry
+                return (
+                  <button
+                    key={entry}
+                    type="button"
+                    aria-pressed={selected}
+                    data-tooltip={text.displayPresetHints[entry]}
+                    onClick={() => onChange(WATCHED_DISPLAY_PRESETS[entry])}
+                    className={classes(
+                      "rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent",
+                      selected
+                        ? "border-accent bg-accent-fill text-on-accent"
+                        : "border-line bg-input text-fg-secondary hover:bg-input-hover hover:text-fg",
+                    )}
+                  >
+                    {text.displayPresets[entry]}
+                  </button>
+                )
+              })}
+            </div>
+            <div role="separator" className="border-t border-line" />
+            <p className="px-1 text-xs font-medium text-fg-muted">{text.displayShowHeading}</p>
+            <div className="flex flex-col gap-2 px-1">
+              <label className="flex cursor-pointer items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={flags.showLatestDownloads}
+                  className="mt-0.5 size-4 shrink-0 accent-accent"
+                  onChange={(event) => onChange({ showLatestDownloads: event.target.checked })}
+                />
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-xs font-medium text-fg">{text.displayToggles.latestDownloads}</span>
+                  <span className="text-[11px] text-fg-muted">{text.displayToggles.latestDownloadsHint}</span>
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={flags.showDetails}
+                  className="mt-0.5 size-4 shrink-0 accent-accent"
+                  onChange={(event) => onChange({ showDetails: event.target.checked })}
+                />
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-xs font-medium text-fg">{text.displayToggles.details}</span>
+                  <span className="text-[11px] text-fg-muted">{text.displayToggles.detailsHint}</span>
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={flags.showExtraActions}
+                  className="mt-0.5 size-4 shrink-0 accent-accent"
+                  onChange={(event) => onChange({ showExtraActions: event.target.checked })}
+                />
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-xs font-medium text-fg">{text.displayToggles.extraActions}</span>
+                  <span className="text-[11px] text-fg-muted">{text.displayToggles.extraActionsHint}</span>
+                </span>
+              </label>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  )
+}
+
 interface SourceCardProps {
   source: WatchedSource
   disabledSites: readonly string[]
   expanded: boolean
+  layout: WatchedLayout
+  display: WatchedDisplayFlags
+  group: WatchedGroup
   onToggle: () => void
 }
 
 /**
  * A source: its chevron, picture, name, kind and site, and what checks found, with its actions on the right. Open, it
  * shows where it saves, its new items and what was skipped before. A failed check's message and the editor show either
- * way.
+ * way. Renders either a multi-column Card or a single-line expandable Compact row.
  */
-function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardProps) {
+function SourceCard({ source, disabledSites, expanded, layout, display, group, onToggle }: SourceCardProps) {
   const { data: presets } = usePresets()
   const { data: watchedOptions } = useWatchedOptions()
   const { data: paused = NOTHING_PAUSED } = usePaused()
@@ -674,8 +888,14 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
     },
   ]
   const moreItems: ContextMenuItem[] = [
+    ...(!display.showExtraActions && source.downloadedCount > 0
+      ? [{ label: text.showInHistory, icon: History, onSelect: () => showWatchedDownloads(source.id) }]
+      : []),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(source.url)) },
     { label: scheduleText.menuLabel, icon: Clock, items: scheduleMenuItems },
+    ...(!display.showExtraActions
+      ? [{ label: text.edit, icon: Pencil, onSelect: () => setEditing("edit") }]
+      : []),
     { label: text.rename, icon: TextCursorInput, onSelect: () => setEditing("rename") },
     togglePinnedItem,
     toggleDisabledItem,
@@ -697,68 +917,14 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
   ]
   const checkProgress = useWatchedProgress(source)
   const checkingDisplay = useListingProgressDisplay(checkProgress, source.kind, text.checking)
-  return (
-    <Card className={classes("relative flex flex-col gap-3 p-4", effectivelyDisabled && "opacity-75")}>
-      <div className="flex items-start gap-3" onContextMenu={menu.onContextMenu} onKeyDown={menu.openFromKey}>
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-label={expanded ? text.collapse(name) : text.expand(name)}
-          onClick={onToggle}
-          className="flex min-w-0 flex-1 items-start gap-3 rounded text-left focus-visible:outline-2 focus-visible:outline-accent"
-        >
-          <Chevron size={16} className="mt-5 shrink-0 text-fg-secondary" aria-hidden />
-          <SourcePicture listing={source} picture={source.picture} />
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-semibold" data-tooltip={name}>
-                {name}
-              </span>
-              {source.pinned && (
-                <span
-                  className="inline-flex shrink-0 text-accent"
-                  data-tooltip={text.pinnedBadge}
-                  aria-label={text.pinnedBadge}
-                >
-                  <Pin size={13} aria-hidden />
-                </span>
-              )}
-              {disableBadge && (
-                <span className="shrink-0 rounded bg-input px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
-                  {disableBadge}
-                </span>
-              )}
-            </span>
-            <span className="truncate text-xs text-fg-secondary">
-              {joinDetails([strings.picker.kinds[source.kind], source.siteName])}
-            </span>
-            <SourceSummary source={source} checkingLabel={checkingDisplay.text} />
-            {scheduleTimer && (
-              <span
-                className={classes(
-                  "inline-flex w-fit items-center gap-1 text-xs tabular-nums",
-                  scheduleTimer.muted ? "text-fg-muted" : "text-fg-secondary",
-                )}
-                data-tooltip={scheduleTimer.tooltip}
-              >
-                <Clock size={12} className="shrink-0 text-fg-muted" aria-hidden />
-                <span>{scheduleTimer.text}</span>
-              </span>
-            )}
-            {expanded && (
-              <span className="truncate text-xs text-fg-muted" data-tooltip={source.folder ?? undefined}>
-                {joinDetails([
-                  source.folder ? text.savesIn(source.folder) : text.savesByRules,
-                  presetName && text.startsAs(presetName),
-                  source.newItemsStart && text.newItemsStartLine[source.newItemsStart],
-                  source.unpack && describeUnpacking(source.unpack),
-                ])}
-              </span>
-            )}
-          </span>
-        </button>
-        <div className="flex shrink-0 items-center gap-1">
-          {(cookieSources.length > 0 || source.cookieSource !== null || source.resolvedCookies !== null) && (
+  const compact = layout === "compact"
+  const waiting = source.newItems.length
+  const errorSummary = source.lastError && !source.checking ? describePreviewError(source.lastError) : null
+  const rowActions = (
+    <div className={classes("flex shrink-0 items-center", compact ? "gap-0.5" : "gap-1")}>
+      {display.showExtraActions &&
+        (cookieSources.length > 0 || source.cookieSource !== null || source.resolvedCookies !== null) && (
+          <span className={compact ? "hidden @3xl:inline-flex" : "inline-flex"}>
             <CookieSourceSwitcher
               value={source.cookieSource}
               resolvedCookies={source.resolvedCookies}
@@ -766,42 +932,216 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
               disabled={source.checking}
               onChange={(next) => act(() => setWatchedCookieSource(source.id, next))}
             />
-          )}
-          <IconButton
-            label={source.checking ? text.checking : text.checkNow}
-            icon={RefreshCw}
-            variant="secondary"
-            disabled={source.checking}
-            onClick={check}
-          />
+          </span>
+        )}
+      <IconButton
+        label={source.checking ? text.checking : text.checkNow}
+        icon={RefreshCw}
+        variant={compact ? "ghost" : "secondary"}
+        disabled={source.checking}
+        onClick={check}
+      />
+      {display.showExtraActions && (
+        <>
           <IconButton
             label={text.showInHistory}
             icon={History}
             disabled={source.downloadedCount === 0}
             onClick={() => showWatchedDownloads(source.id)}
           />
-          <IconButton label={text.edit} icon={Pencil} onClick={() => setEditing((shown) => (shown ? false : "edit"))} />
-          <MenuButton label={text.moreActions} icon={MoreHorizontal} items={moreItems} />
+          <IconButton
+            label={text.edit}
+            icon={Pencil}
+            onClick={() => setEditing((shown) => (shown ? false : "edit"))}
+          />
+        </>
+      )}
+      <MenuButton label={text.moreActions} icon={MoreHorizontal} items={moreItems} />
+    </div>
+  )
+  const expandedMeta = expanded && (
+    <span className="truncate text-xs text-fg-muted" data-tooltip={source.folder ?? undefined}>
+      {joinDetails([
+        source.folder ? text.savesIn(source.folder) : text.savesByRules,
+        presetName && text.startsAs(presetName),
+        source.newItemsStart && text.newItemsStartLine[source.newItemsStart],
+        source.unpack && describeUnpacking(source.unpack),
+      ])}
+    </span>
+  )
+  const newBadge = waiting > 0 && (
+    <span className="shrink-0 rounded-full bg-accent-fill px-2 py-0.5 text-[11px] font-medium text-on-accent tabular-nums">
+      {text.groupNew(waiting)}
+    </span>
+  )
+  return (
+    <Card
+      className={classes(
+        "relative flex flex-col",
+        compact ? "@container gap-2 px-3 py-1.5" : "gap-3 p-4",
+        effectivelyDisabled && "opacity-75",
+      )}
+    >
+      {compact ? (
+        <div
+          className="flex min-h-9 items-center gap-2.5 overflow-hidden"
+          onContextMenu={menu.onContextMenu}
+          onKeyDown={menu.openFromKey}
+        >
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={expanded ? text.collapse(name) : text.expand(name)}
+            onClick={onToggle}
+            className="flex min-w-0 flex-1 items-center gap-2.5 rounded text-left focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <Chevron size={15} className="shrink-0 text-fg-secondary" aria-hidden />
+            <SourcePicture listing={source} picture={source.picture} size="compact" />
+            <span className="min-w-0 truncate font-semibold" data-tooltip={name}>
+              {name}
+            </span>
+            {source.pinned && (
+              <span
+                className="inline-flex shrink-0 text-accent"
+                data-tooltip={text.pinnedBadge}
+                aria-label={text.pinnedBadge}
+              >
+                <Pin size={13} aria-hidden />
+              </span>
+            )}
+            {disableBadge && (
+              <span className="shrink-0 rounded bg-input px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
+                {disableBadge}
+              </span>
+            )}
+            {newBadge}
+            <span className="ml-auto flex min-w-0 shrink items-center gap-2 overflow-hidden text-xs text-fg-muted tabular-nums">
+              {source.checking ? (
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-fg-secondary">
+                  <Loader2 size={12} className="shrink-0 motion-safe:animate-spin" aria-hidden />
+                  <span className="hidden max-w-44 truncate @xl:inline">{checkingDisplay.text}</span>
+                </span>
+              ) : errorSummary ? (
+                <span
+                  className="inline-flex shrink-0 items-center gap-1 rounded bg-danger/15 px-1.5 py-0.5 text-[11px] font-medium text-danger"
+                  data-tooltip={errorSummary.message}
+                >
+                  <CircleAlert size={12} aria-hidden />
+                  {text.checkFailedBadge}
+                </span>
+              ) : (
+                display.showDetails && (
+                  <span className="hidden min-w-0 items-center gap-2 truncate @4xl:inline-flex">
+                    {group === "none" && <span className="shrink-0">{source.siteName}</span>}
+                    <span className="shrink-0">
+                      {source.lastCheckedAt === null
+                        ? text.neverChecked
+                        : text.checked(formatTimeAgo(source.lastCheckedAt))}
+                    </span>
+                    {scheduleTimer && (
+                      <span
+                        className={classes(
+                          "inline-flex shrink-0 items-center gap-1",
+                          scheduleTimer.muted ? "text-fg-muted" : "text-fg-secondary",
+                        )}
+                        data-tooltip={scheduleTimer.tooltip}
+                      >
+                        <Clock size={11} className="shrink-0 text-fg-muted" aria-hidden />
+                        <span>{scheduleTimer.text}</span>
+                      </span>
+                    )}
+                  </span>
+                )
+              )}
+            </span>
+          </button>
+          {rowActions}
         </div>
-      </div>
+      ) : (
+        <div className="flex items-start gap-3" onContextMenu={menu.onContextMenu} onKeyDown={menu.openFromKey}>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={expanded ? text.collapse(name) : text.expand(name)}
+            onClick={onToggle}
+            className="flex min-w-0 flex-1 items-start gap-3 rounded text-left focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <Chevron size={16} className="mt-5 shrink-0 text-fg-secondary" aria-hidden />
+            <SourcePicture listing={source} picture={source.picture} />
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate font-semibold" data-tooltip={name}>
+                  {name}
+                </span>
+                {source.pinned && (
+                  <span
+                    className="inline-flex shrink-0 text-accent"
+                    data-tooltip={text.pinnedBadge}
+                    aria-label={text.pinnedBadge}
+                  >
+                    <Pin size={13} aria-hidden />
+                  </span>
+                )}
+                {disableBadge && (
+                  <span className="shrink-0 rounded bg-input px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
+                    {disableBadge}
+                  </span>
+                )}
+                {!display.showDetails && newBadge}
+              </span>
+              {display.showDetails ? (
+                <>
+                  <span className="truncate text-xs text-fg-secondary">
+                    {joinDetails([strings.picker.kinds[source.kind], source.siteName])}
+                  </span>
+                  <SourceSummary source={source} checkingLabel={checkingDisplay.text} />
+                  {scheduleTimer && (
+                    <span
+                      className={classes(
+                        "inline-flex w-fit items-center gap-1 text-xs tabular-nums",
+                        scheduleTimer.muted ? "text-fg-muted" : "text-fg-secondary",
+                      )}
+                      data-tooltip={scheduleTimer.tooltip}
+                    >
+                      <Clock size={12} className="shrink-0 text-fg-muted" aria-hidden />
+                      <span>{scheduleTimer.text}</span>
+                    </span>
+                  )}
+                </>
+              ) : (
+                source.checking && (
+                  <span className="truncate text-xs text-fg-secondary tabular-nums">{checkingDisplay.text}</span>
+                )
+              )}
+              {expandedMeta}
+            </span>
+          </button>
+          {rowActions}
+        </div>
+      )}
       {source.checking && <ProgressBar value={checkingDisplay.fraction} label={checkingDisplay.text} />}
       {menu.at && (
         <ContextMenu label={strings.tiles.menu(name)} items={cardMenuItems()} at={menu.at} onClose={menu.close} />
       )}
       {/* Folding and unfolding slide (Collapsible). */}
-      <Collapsible open={!expanded && source.downloadedCount > 0} gap={3}>
-        {/* Under the name, past the chevron and the picture (a playlist's is wider). */}
-        <LatestDownloads sourceId={source.id} className={source.kind === "playlist" ? "pl-34" : "pl-24"} />
-      </Collapsible>
-      {source.lastError && !source.checking && (
-        <StatusMessage tone="danger" {...describePreviewError(source.lastError)}>
-          {fixFor(source.lastError) && (
+      {!compact && (
+        <Collapsible open={display.showLatestDownloads && !expanded && source.downloadedCount > 0} gap={3}>
+          {/* Under the name, past the chevron and the picture (a playlist's is wider). */}
+          <LatestDownloads sourceId={source.id} className={source.kind === "playlist" ? "pl-34" : "pl-24"} />
+        </Collapsible>
+      )}
+      {errorSummary && (
+        <StatusMessage tone="danger" {...errorSummary}>
+          {source.lastError && fixFor(source.lastError) && (
             <FailureFixes error={source.lastError} link={source.url} onRetry={check} />
           )}
         </StatusMessage>
       )}
       {error && <StatusMessage tone="danger" {...error} />}
       {editing && <SourceEditor source={source} focusName={editing === "rename"} onDone={() => setEditing(false)} />}
+      {compact && expanded && (
+        <div className="border-t border-line pt-2">{expandedMeta}</div>
+      )}
       <Collapsible open={expanded && hasItems} gap={3} className="flex flex-col gap-3 border-t border-line pt-3">
         {source.newItems.length > 0 && <NewItems source={source} />}
         {source.lockedItems.length > 0 && <LockedItems source={source} />}

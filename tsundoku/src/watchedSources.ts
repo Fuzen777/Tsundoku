@@ -5,6 +5,7 @@ import type { HistoryVideo } from "./bindings/HistoryVideo"
 import type { NewItemsStart } from "./bindings/NewItemsStart"
 import type { WatchedArrangement } from "./bindings/WatchedArrangement"
 import type { WatchedItem } from "./bindings/WatchedItem"
+import type { WatchedLayout } from "./bindings/WatchedLayout"
 import type { WatchedSort } from "./bindings/WatchedSort"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import type { VideoInfo } from "./bindings/VideoInfo"
@@ -25,6 +26,64 @@ export const DEFAULT_WATCHED_ARRANGEMENT: WatchedArrangement = {
   group: "site",
   sort: "mostNew",
   descending: true,
+  layout: "cards",
+  showLatestDownloads: true,
+  showDetails: true,
+  showExtraActions: true,
+  onlyWithNew: false,
+}
+
+/** The source layouts in the order the toolbar lists them. */
+export const WATCHED_LAYOUTS: readonly WatchedLayout[] = ["cards", "compact"]
+
+export type WatchedDisplayFlags = Pick<
+  WatchedArrangement,
+  "showLatestDownloads" | "showDetails" | "showExtraActions"
+>
+
+export type WatchedDisplayPreset = "everyday" | "inspect"
+
+/** Quick Display popover presets: Everyday trims visual clutter; Inspect reveals every detail and row action. */
+export const WATCHED_DISPLAY_PRESETS: Record<WatchedDisplayPreset, WatchedDisplayFlags> = {
+  everyday: {
+    showLatestDownloads: false,
+    showDetails: false,
+    showExtraActions: false,
+  },
+  inspect: {
+    showLatestDownloads: true,
+    showDetails: true,
+    showExtraActions: true,
+  },
+}
+
+/** The matching preset name when display flags match one exactly, or `null` when customized. */
+export function activeDisplayPreset(flags: WatchedDisplayFlags): WatchedDisplayPreset | null {
+  if (flags.showLatestDownloads && flags.showDetails && flags.showExtraActions) return "inspect"
+  if (!flags.showLatestDownloads && !flags.showDetails && !flags.showExtraActions) return "everyday"
+  return null
+}
+
+/** How many optional source elements are currently turned off. */
+export function hiddenDisplayCount(flags: WatchedDisplayFlags): number {
+  return (
+    Number(!flags.showLatestDownloads) + Number(!flags.showDetails) + Number(!flags.showExtraActions)
+  )
+}
+
+/** Whether a source stays visible under **Only With New**: new items, active errors, or in-progress checks. */
+export function matchesOnlyWithNew(
+  source: Pick<WatchedSource, "newItems" | "lastError" | "checking">,
+): boolean {
+  return source.newItems.length > 0 || source.lastError !== null || source.checking
+}
+
+/** Filters sources by the toolbar's **Only With New** toggle. */
+export function filterSources(
+  sources: readonly WatchedSource[],
+  arrangement: Pick<WatchedArrangement, "onlyWithNew">,
+): WatchedSource[] {
+  return arrangement.onlyWithNew ? sources.filter(matchesOnlyWithNew) : [...sources]
 }
 
 /** The sorts in the order the toolbar lists them. */
@@ -114,7 +173,8 @@ export function arrangeSources(
   arrangement: WatchedArrangement,
   disabledSites: readonly string[] = [],
 ): ArrangedSources {
-  const sorted = sortSources(sources, arrangement.sort, arrangement.descending)
+  const filtered = filterSources(sources, arrangement)
+  const sorted = sortSources(filtered, arrangement.sort, arrangement.descending)
   const failed = sorted.filter((source) => needsAttention(source, disabledSites))
   const pinned = sorted.filter(
     (source) => !isSourceEffectivelyDisabled(source, disabledSites) && source.lastError === null && source.pinned,

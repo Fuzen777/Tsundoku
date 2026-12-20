@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.231 · 2026-12-20
+
+### Improved
+
+- **Feeds Compact Sources Layout, Display Toggles, and Only With New Filter (TSUN-150)**: added a persisted **Cards | Compact** layout switcher on **Feeds → Sources** (Compact renders single-line expandable rows with 28 px avatars / 48×28 px playlist thumbnails, prominent new-items pills, concise status/error badges, and inline expansion underneath), a **Display** popover with **Everyday** and **Inspect** quick presets plus three independent persisted toggles (**Latest Downloads Strip**, **Details & Schedule**, and **Extra Row Actions**; source pictures, new-items counts, errors, `Check Now`, and `⋯` always stay visible, and hidden `Show Downloads in History` / `Edit` buttons move into `⋯`), and a standalone **Only With New** toolbar filter that retains sources with new items, active checks, or errors while keeping **Check All** acting on every enabled source.
+
 ## 0.2.230 · 2026-12-20
 
 ### Added

@@ -13,15 +13,18 @@ interface SourcePictureProps {
   listing: { kind: ListingKind; thumbnailUrl: string | null }
   /** The picture picked for it by hand, if any, shown instead. */
   picture: PickedPicture | null
+  /** Small on Cards (default), or compact on single-line Feeds rows. */
+  size?: "small" | "compact"
 }
 
-/** A watched source's picture, small: the one picked for it, cropped, else its listing's own (`ListingPicture`). The
- * listing's shows too when the picked one doesn't load, or in a browser, where it can't be read. */
-export function SourcePicture({ listing, picture }: SourcePictureProps) {
+/** A watched source's picture, small or compact: the one picked for it, cropped, else its listing's own
+ * (`ListingPicture`). The listing's shows too when the picked one doesn't load, or in a browser, where it can't be
+ * read. */
+export function SourcePicture({ listing, picture, size = "small" }: SourcePictureProps) {
   const url = picture && watchedPictureUrl(picture.file)
   const [failed, setFailed] = useState<string | null>(null)
-  if (!picture || !url || failed === url) return <ListingPicture listing={listing} size="small" />
-  return <CroppedPicture kind={listing.kind} url={url} crop={picture.crop} onError={() => setFailed(url)} />
+  if (!picture || !url || failed === url) return <ListingPicture listing={listing} size={size} />
+  return <CroppedPicture kind={listing.kind} url={url} crop={picture.crop} size={size} onError={() => setFailed(url)} />
 }
 
 /** A channel's, playlist's or account's picture in the Downloads view, which shows the picture picked for it when it's
@@ -36,18 +39,23 @@ interface CroppedPictureProps {
   kind: ListingKind
   url: string
   crop: PictureCrop
+  size?: "small" | "compact"
   onError?: () => void
 }
 
-/** `crop` of a picture in a source's small frame: a 56 px circle, or a 96 px 16:9 thumbnail for a playlist. */
-export function CroppedPicture({ kind, url, crop, onError }: CroppedPictureProps) {
+/** `crop` of a picture in a source's small frame (56 px circle or 96 px 16:9 playlist thumbnail) or compact frame
+ * (28 px circle or 48×28 px playlist thumbnail). */
+export function CroppedPicture({ kind, url, crop, size = "small", onError }: CroppedPictureProps) {
+  const frame =
+    size === "compact"
+      ? kind === "playlist"
+        ? "h-7 w-12 rounded"
+        : "size-7 rounded-full"
+      : kind === "playlist"
+        ? "aspect-video w-24 rounded-md"
+        : "size-14 rounded-full"
   return (
-    <div
-      className={classes(
-        "relative shrink-0 overflow-hidden bg-input",
-        kind === "playlist" ? "aspect-video w-24 rounded-md" : "size-14 rounded-full",
-      )}
-    >
+    <div className={classes("relative shrink-0 overflow-hidden bg-input", frame)}>
       <img
         src={sitePictureUrl(url)}
         alt=""

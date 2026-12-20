@@ -2092,6 +2092,11 @@ pub struct WatchedArrangement {
     pub sort: WatchedSort,
     /// The most, the latest or Z first.
     pub descending: bool,
+    pub layout: WatchedLayout,
+    pub show_latest_downloads: bool,
+    pub show_details: bool,
+    pub show_extra_actions: bool,
+    pub only_with_new: bool,
 }
 
 impl Default for WatchedArrangement {
@@ -2101,8 +2106,23 @@ impl Default for WatchedArrangement {
             group: WatchedGroup::Site,
             sort: WatchedSort::MostNew,
             descending: true,
+            layout: WatchedLayout::Cards,
+            show_latest_downloads: true,
+            show_details: true,
+            show_extra_actions: true,
+            only_with_new: false,
         }
     }
+}
+
+/// How each followed source is drawn in Feeds → Sources.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum WatchedLayout {
+    #[default]
+    Cards,
+    Compact,
 }
 
 /// What the Watched view lists.
@@ -2782,6 +2802,28 @@ mod tests {
                 group: WatchedGroup::None,
                 sort: WatchedSort::LatestPost,
                 descending: true,
+                layout: WatchedLayout::Cards,
+                show_latest_downloads: true,
+                show_details: true,
+                show_extra_actions: true,
+                only_with_new: false,
+            }
+        );
+
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{ "lists": { "watched": { "layout": "compact", "showLatestDownloads": false, "showDetails": false, "showExtraActions": false, "onlyWithNew": true } } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store_in(&folder).get().lists.watched,
+            WatchedArrangement {
+                layout: WatchedLayout::Compact,
+                show_latest_downloads: false,
+                show_details: false,
+                show_extra_actions: false,
+                only_with_new: true,
+                ..WatchedArrangement::default()
             }
         );
 
@@ -2795,6 +2837,17 @@ mod tests {
             lists,
             ListArrangements::default(),
             "a sort from a newer version resets the arrangements"
+        );
+
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{ "lists": { "watched": { "layout": "fromANewerVersion" } } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store_in(&folder).get().lists,
+            ListArrangements::default(),
+            "a layout from a newer version resets the arrangements"
         );
     }
 
