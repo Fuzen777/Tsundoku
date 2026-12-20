@@ -12,23 +12,23 @@ Drop a link on the window or hit **Ctrl+V**, and explore the tabs from there. Be
 
 ## What It Downloads
 
-You don’t pick a tool for each link : Tsundoku figures out what it is and sends it to the right backend (or downloads it itself). Settings → **Supported Sites** lists every supported site in one searchable list.
+You don’t pick a tool for each link : Tsundoku figures out what it is and sends it to the right backend (or downloads it itself). Settings → **Info → Supported Sites** lists every supported site in one searchable list.
 
 - **Videos and Audio** - Anything `yt-dlp` supports (YouTube and well over a thousand other sites), with editable presets for quality, format, embeds and SponsorBlock.
 - **Image Posts** - Instagram, X, Bluesky, Tumblr and other gallery sites through `gallery-dl`. Paced sites wait between files to avoid rate limits, and multi-file posts let you pick only what you want.
-  - **Pixiv, Fanbox and Patreon** - Signed in through Settings → **Sign-Ins** for Pixiv and Fanbox ; covers Pixiv animations (lossless WebM) and novels (EPUB), plus links inside Fanbox and Patreon posts sent to **Pending**. *Lightly tested so far ; Patreon only covers free posts for images and files (members’ videos go through browser cookies).*
+  - **Pixiv, Fanbox and Patreon** - Signed in through Settings → **Accounts → Sign-Ins** for Pixiv and Fanbox ; covers Pixiv animations (lossless WebM) and novels (EPUB), plus links inside Fanbox and Patreon posts sent to **Pending**. *Lightly tested so far ; Patreon only covers free posts for images and files (members’ videos go through browser cookies).*
 - **File Hosts and Direct Links** - Files and shared folders from hosts like MEGA, MediaFire, Google Drive, Dropbox, OneDrive, 1fichier, WeTransfer and a dozen more, plus mirror pages (MultiUp, Mirrored.to), short links and direct HTTP file links. Shared folders open as a file tree, and sites that throw up a human check pause in a built-in window until you pass it instead of failing.
 - **Torrents** - Built-in `libtorrent` client (v1, hybrid and v2) in its own **Torrents** tab, with magnet links, `.torrent` files, watch-folder pickup, file selection, seeding limits and a separate unfinished folder so half-done files don’t land in your destination folders. *Newer addition, only tested by me so far.*
-- **Browser Downloads** - An optional extension that hands regular browser downloads, `.torrent` files and `magnet:` links straight to Tsundoku with duplicate warnings and rules. Hold **Alt** while clicking to let the browser handle one yourself. *Zen and Firefox only for now ; ships as an unsigned `.xpi` you install from Settings → Browser.*
+- **Browser Downloads** - An optional extension that hands regular browser downloads, `.torrent` files and `magnet:` links straight to Tsundoku with duplicate warnings and rules. Hold **Alt** while clicking to let the browser handle one yourself. *Zen and Firefox only for now ; ships as an unsigned `.xpi` you install from Settings → **Browser & Capture → Browser Extension**.*
 - **Archives** - Zip, 7z and RAR archives (including split parts) can unpack automatically once downloaded, trying passwords you’ve listed or used before.
 
 ## Getting Links In
 
 One link opens a preview card with what it is, where it’ll go and whether you already have it. Anything larger – multiple pasted links, dropped text or bookmark files, copied links via **Watch Clipboard** or a global shortcut, FileCrypt **Click’n’Load** buttons, or the optional browser send buttons – lands in **Pending** to check in the background and start in batches.
 
-Channels, playlists and accounts (YouTube, Instagram, X and Pixiv) open in a visual picker instead of queuing everything at once. You can also save them in **Watched** and hit **Check All** later to pull up only what’s been posted since last time.
+Channels, playlists and accounts (YouTube, Instagram, X and Pixiv) open in a visual picker instead of queuing everything at once. You can also follow them in **Feeds** and either hit **Check All** or turn on automatic background checks (adaptive or on a schedule) to pull up only what’s been posted since last time.
 
-The title bar’s **Pause** button pauses downloads, torrents, seeding and clipboard watching in one click, and **Keep Running in the Tray** lets everything finish in the background.
+The title bar’s **Pause** button pauses downloads, torrents, seeding, clipboard watching and scheduled checks in one click, and **Keep Running in the Tray** lets everything finish in the background.
 
 ## Rules
 
@@ -50,7 +50,7 @@ Download the `-setup.exe` from the [latest release](https://github.com/Fuzen777/
 
 On first start, Tsundoku finds `yt-dlp`, `gallery-dl`, `FFmpeg` and `Deno` on your PC or downloads their official builds itself and keeps them up to date. Browser cookies default to **Automatic**, picking whichever browser profile is signed in to each link’s site.
 
-Portable mode works by placing an empty `.portable.txt` next to `Tsundoku.exe`, which keeps settings, history, tools and logs in a local `data` folder (portable copies don’t self-update). You can back up and restore your settings, rules and history from Settings → **About**.
+Portable mode works by placing an empty `.portable.txt` next to `Tsundoku.exe`, which keeps settings, history, tools and logs in a local `data` folder (portable copies don’t self-update). You can back up and restore your settings, rules and history from Settings → **Advanced → Data & Maintenance**.
 
 *New features land in this repository before a release is cut, so the latest release may not have everything listed above yet.*
 
@@ -61,8 +61,7 @@ Windows 11, 64-bit. Windows 10 should work, but I haven’t tested it.
 ### Known Limitations
 
 - Live streams and upcoming premieres aren’t supported.
-- **Watched** sources are checked manually (**Check Now** / **Check All**) ; scheduled background checks aren’t in yet.
-- Chromium browsers (Chrome, Edge, Brave…) lock and encrypt their cookies on Windows, so automatic cookie sign-in only works reliably with Firefox-based browsers like Zen.
+- Chromium browsers (Chrome, Edge, Brave…) lock and encrypt their cookies on Windows, so automatic browser cookie reading only works reliably with Firefox-based browsers like Zen. Use Tsundoku’s built-in **Sign-Ins** (Settings → **Accounts → Sign-Ins**) or import a `cookies.txt` file instead.
 - Password-protected links on file hosts aren’t supported yet (video passwords and archive passwords are).
 
 ### Building
