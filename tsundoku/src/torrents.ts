@@ -105,6 +105,16 @@ export function torrentRuns(torrent: Torrent): boolean {
   return torrent.state === "checking" || torrent.state === "downloading"
 }
 
+/** Whether `TorrentEdgeBar` renders a visible 4 px bottom bar for this torrent in the given layout. */
+export function torrentHasEdgeBar(
+  torrent: Torrent,
+  progress: TorrentProgress | null,
+  piecesOnly = false,
+): boolean {
+  if (torrent.state === "downloading" && Boolean(progress?.pieces)) return true
+  return !piecesOnly && (torrentRuns(torrent) || torrent.state === "moving")
+}
+
 /** How many torrents are not finished yet, for the Torrents tab badge. */
 export function unfinishedTorrentCount(torrents: readonly Pick<Torrent, "state">[]): number {
   return torrents.filter((torrent) => torrent.state !== "finished").length

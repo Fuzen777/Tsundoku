@@ -132,6 +132,7 @@ import {
   isTorrentFilter,
   picksFiles,
   readingStatus,
+  torrentHasEdgeBar,
   showsFiles,
   torrentContents,
   torrentFolder,
@@ -911,9 +912,11 @@ function TorrentRow({
   const placing = Boolean(video) && torrent.state === "ready"
   const waitingForRoot = torrent.state === "ready" && torrent.startWhenRead && startBlocked
   const problem = torrent.state === "needsAttention" ? torrent.problem : null
-  const hasMessages = Boolean(
+  const hasEdgeBar = torrentHasEdgeBar(torrent, progress, layout === "rings")
+  const hasPickedMismatch = Boolean(placing && destination?.pickedMismatch)
+  const hasBanners = Boolean(
     warnsDownloaded ||
-      placing ||
+      hasPickedMismatch ||
       waitingForRoot ||
       hold ||
       filesChanged ||
@@ -922,7 +925,18 @@ function TorrentRow({
       launchWarning ||
       actionError,
   )
-  const messages = (
+  const hasMessages = Boolean(placing || hasBanners)
+  const destinationLine = placing ? (
+    <DestinationLine
+      destination={destination}
+      chosenFolder={torrent.folder}
+      onChoose={(folder) => act(() => setTorrentFolder(torrent.id, folder))}
+      chosenRuleId={torrent.ruleId}
+      onChooseRule={(ruleId) => act(() => setTorrentRule(torrent.id, ruleId))}
+      prioritizeTorrents
+    />
+  ) : null
+  const banners = (
     <>
       {warnsDownloaded && torrent.lastDownload && (
         <StatusMessage
@@ -933,19 +947,7 @@ function TorrentRow({
           )}
         />
       )}
-      {placing && (
-        <>
-          <DestinationLine
-            destination={destination}
-            chosenFolder={torrent.folder}
-            onChoose={(folder) => act(() => setTorrentFolder(torrent.id, folder))}
-            chosenRuleId={torrent.ruleId}
-            onChooseRule={(ruleId) => act(() => setTorrentRule(torrent.id, ruleId))}
-            prioritizeTorrents
-          />
-          <PickedRuleWarning destination={destination} />
-        </>
-      )}
+      {hasPickedMismatch && <PickedRuleWarning destination={destination} />}
       {waitingForRoot && <StatusMessage tone="neutral" message={strings.torrents.startsWhenRootChosen} />}
       {hold && <StatusMessage tone="neutral" message={hold} />}
       {filesChanged && <StatusMessage tone="warning" message={strings.torrents.filesChanged} detail={filesChanged} />}
@@ -1034,7 +1036,7 @@ function TorrentRow({
     return (
       <Card
         data-select-key={String(torrent.id)}
-        className={classes(TORRENT_COLUMNS, "relative py-1 pr-3 pl-4", ringed, focusable)}
+        className={classes(TORRENT_COLUMNS, "relative pr-3 pl-4", hasEdgeBar ? "pt-1 pb-2" : "py-1", ringed, focusable)}
         {...cardEvents}
       >
         {selectCheckbox}
@@ -1048,7 +1050,12 @@ function TorrentRow({
           <div className="col-[6/-2] min-w-0">{compactLead}</div>
         )}
         {buttons}
-        {hasMessages && <div className="col-[5/-1] flex flex-col gap-1.5 pb-2">{messages}</div>}
+        {hasMessages && (
+          <div className="col-[5/-1] flex flex-col gap-1.5 pb-2">
+            {destinationLine}
+            {hasBanners && banners}
+          </div>
+        )}
         <TorrentEdgeBar torrent={torrent} progress={progress} />
         {contextMenu}
       </Card>
@@ -1057,34 +1064,37 @@ function TorrentRow({
   return (
     <Card
       data-select-key={String(torrent.id)}
-      className={classes("relative flex items-start gap-3 p-3", ringed, focusable)}
+      className={classes("relative flex flex-col gap-2", hasEdgeBar ? "px-3 pt-3 pb-4" : "p-3", ringed, focusable)}
       {...cardEvents}
     >
-      <div className="flex h-10 shrink-0 items-center">{selectCheckbox}</div>
-      {layout === "rings" ? (
-        <TorrentRing torrent={torrent} progress={progress} />
-      ) : (
-        <TorrentTile torrent={torrent} progress={progress} />
-      )}
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <TorrentNameLine
-          torrent={torrent}
-          title={title}
-          details={layout === "rings" ? "all" : "tracker"}
-          unstarted={!started && !reading}
-        />
-        {started ? (
-          layout === "rings" ? (
-            <TorrentChips torrent={torrent} progress={progress} />
-          ) : (
-            <TorrentStatSlots torrent={torrent} progress={progress} />
-          )
+      <div className="flex items-center gap-3">
+        {selectCheckbox}
+        {layout === "rings" ? (
+          <TorrentRing torrent={torrent} progress={progress} />
         ) : (
-          readingLead
+          <TorrentTile torrent={torrent} progress={progress} />
         )}
-        {messages}
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <TorrentNameLine
+            torrent={torrent}
+            title={title}
+            details={layout === "rings" ? "all" : "tracker"}
+            unstarted={!started && !reading}
+          />
+          {started ? (
+            layout === "rings" ? (
+              <TorrentChips torrent={torrent} progress={progress} />
+            ) : (
+              <TorrentStatSlots torrent={torrent} progress={progress} />
+            )
+          ) : (
+            readingLead
+          )}
+          {destinationLine}
+        </div>
+        {buttons}
       </div>
-      {buttons}
+      {hasBanners && <div className="flex flex-col gap-1.5">{banners}</div>}
       <TorrentEdgeBar torrent={torrent} progress={progress} piecesOnly={layout === "rings"} />
       {contextMenu}
     </Card>

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.224 · 2026-12-20
+
+### Fixed
+
+- **Vertically Centered Torrent Rows Across Layouts (TSUN-146)**: updated `TorrentRow` in **Slots** and **Rings** to vertically center the checkbox, tile/ring, primary text stack (including `DestinationLine`), and right-side action buttons while placing warnings/errors cleanly below the row so multi-line banners never pull controls down. Added shared `torrentHasEdgeBar` bottom-padding compensation (`pb-4` in **Slots**/**Rings**, `pb-2` in **Compact**) whenever the 4 px `TorrentEdgeBar` is visible so active rows stay visually balanced.
+
 ## 0.2.223 · 2026-12-20
 
 ### Fixed

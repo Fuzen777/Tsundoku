@@ -20,10 +20,10 @@ import { strings } from "../strings"
 import {
   pieceRuns,
   torrentFraction,
+  torrentHasEdgeBar,
   torrentIdle,
   torrentKind,
   torrentNameContents,
-  torrentRuns,
   torrentRing,
   torrentSlots,
   torrentTone,
@@ -216,8 +216,8 @@ const EDGE = "absolute inset-x-0 bottom-0 h-1 overflow-hidden rounded-b-[7px] bg
  * it (sliding while that isn't known); nothing otherwise. `piecesOnly` (Rings, whose ring says how far) draws only the
  * pieces. */
 export function TorrentEdgeBar({ torrent, progress, piecesOnly = false }: TorrentPartProps & { piecesOnly?: boolean }) {
+  if (!torrentHasEdgeBar(torrent, progress, piecesOnly)) return null
   if (torrent.state === "downloading" && progress?.pieces) return <TorrentPieceBar pieces={progress.pieces} edge />
-  if (piecesOnly || !(torrentRuns(torrent) || torrent.state === "moving")) return null
   const fraction = torrentFraction(torrent, progress)
   const percent = fraction === undefined ? undefined : Math.round(Math.min(Math.max(fraction, 0), 1) * 100)
   return (
