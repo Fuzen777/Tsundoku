@@ -974,6 +974,7 @@ struct InfoJson {
     automatic_captions: HashMap<String, Vec<SubtitleTrackJson>>,
     #[serde(default)]
     tags: Option<Vec<String>>,
+    language: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1004,6 +1005,7 @@ struct FormatJson {
     filesize_approx: Option<f64>,
     format_note: Option<String>,
     language: Option<String>,
+    language_preference: Option<i64>,
     url: Option<String>,
     protocol: Option<String>,
     #[serde(default)]
@@ -1069,6 +1071,7 @@ pub(crate) fn parse_info(json: &str) -> Result<VideoInfo, PreviewError> {
             filesize_approx: info.filesize_approx,
             format_note: None,
             language: None,
+            language_preference: None,
             url: None,
             protocol: None,
             http_headers: HashMap::new(),
@@ -1098,6 +1101,7 @@ pub(crate) fn parse_info(json: &str) -> Result<VideoInfo, PreviewError> {
                 filesize_approx: format.filesize_approx,
                 format_note: format.format_note.clone(),
                 language: format.language.clone(),
+                language_preference: format.language_preference,
                 url: format.url.clone(),
                 protocol: format.protocol.clone(),
                 http_headers: format.http_headers.clone(),
@@ -1142,6 +1146,7 @@ pub(crate) fn parse_info(json: &str) -> Result<VideoInfo, PreviewError> {
         let preview_context = crate::formats::PreviewSourceContext {
             http_headers: &info.http_headers,
             cookies: info.cookies.as_deref(),
+            video_language: info.language.as_deref(),
         };
         crate::formats::build_video_formats(
             &raw_formats,

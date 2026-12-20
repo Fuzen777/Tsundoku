@@ -2399,6 +2399,11 @@ export const strings = {
     resolutionsSummary: (resolutions: number, formats: number) =>
       `${resolutions} ${resolutions === 1 ? "resolution" : "resolutions"} · ${formats} ${formats === 1 ? "format" : "formats"}`,
     audioOptionsCount: (count: number) => `${count} audio ${count === 1 ? "option" : "options"}`,
+    audioTrack: "Audio Track",
+    audioTrackOriginal: (label: string) => `${label} (Original)`,
+    audioTrackDefault: "Default",
+    audioFormatsForLanguage: (count: number, languages: number) =>
+      `${count} ${count === 1 ? "format" : "formats"} · ${languages} languages`,
     convertTo: "Convert To",
     advancedTitle: "Advanced Format Selector",
     advancedShow: "Show",

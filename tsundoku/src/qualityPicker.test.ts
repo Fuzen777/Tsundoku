@@ -12,14 +12,18 @@ import {
   canChoosePendingQuality,
   canDeletePreset,
   defaultModalState,
+  findActiveAudioLanguageGroup,
   findActiveResolutionGroup,
   findMatchingPreset,
   formatQualityFooterSummary,
+  groupAudioOptionsByLanguage,
   groupVideoOptions,
   isAskPreset,
   isVideoEligibleForQuality,
   partitionAskPendingLinks,
+  pickAudioOptionForLanguage,
   pickOptionForResolution,
+  resolveVideoOptionWithAudioLanguage,
   suggestedPresetName,
   toggleSubtitleLanguage,
 } from "./qualityPicker"
@@ -97,6 +101,7 @@ const sampleFormats: VideoFormats = {
       ext: "webm",
       abrKbps: 160,
       language: "en",
+      isOriginal: true,
       estimatedBytes: 4_000_000,
       recommended: true,
     },
@@ -118,6 +123,7 @@ const sampleFormats: VideoFormats = {
       filesize: 196_000_000,
       formatNote: null,
       language: null,
+      isOriginalAudio: false,
     },
     {
       formatId: "137",
@@ -135,6 +141,7 @@ const sampleFormats: VideoFormats = {
       filesize: 76_000_000,
       formatNote: null,
       language: null,
+      isOriginalAudio: false,
     },
   ],
   audioStreams: [
@@ -154,6 +161,7 @@ const sampleFormats: VideoFormats = {
       filesize: 4_000_000,
       formatNote: null,
       language: "en",
+      isOriginalAudio: true,
     },
     {
       formatId: "140-drc",
@@ -171,6 +179,7 @@ const sampleFormats: VideoFormats = {
       filesize: 3_200_000,
       formatNote: "DRC",
       language: "en",
+      isOriginalAudio: true,
     },
   ],
   subtitles: [
@@ -459,5 +468,172 @@ describe("qualityPicker helpers", () => {
     const audioDraft = { ...draft, tab: "audio" as const, audioConvert: "mp3" as const }
     const audioSelection = buildQualitySelection(richFormats, audioDraft)
     expect(formatQualityFooterSummary(richFormats, audioDraft, audioSelection)).toContain("Opus 160 kbps → MP3")
+  })
+
+  it("groups multi-language audio with Original pinned first, preserves codec, and re-pairs video selection", () => {
+    const multiFormats: VideoFormats = {
+      ...sampleFormats,
+      audioOptions: [
+        {
+          id: "251-ta",
+          formatId: "251-ta",
+          formatSelector: "251-ta",
+          codec: "Opus",
+          ext: "webm",
+          abrKbps: 119,
+          language: "ta",
+          languagePreference: -10,
+          isOriginal: false,
+          estimatedBytes: 4_200_000,
+          recommended: false,
+        },
+        {
+          id: "140-ta",
+          formatId: "140-ta",
+          formatSelector: "140-ta",
+          codec: "AAC",
+          ext: "m4a",
+          abrKbps: 128,
+          language: "ta",
+          languagePreference: -10,
+          isOriginal: false,
+          estimatedBytes: 4_500_000,
+          recommended: false,
+        },
+        {
+          id: "251-en",
+          formatId: "251-en",
+          formatSelector: "251-en",
+          codec: "Opus",
+          ext: "webm",
+          abrKbps: 118,
+          language: "en-US",
+          languagePreference: 10,
+          isOriginal: true,
+          estimatedBytes: 4_100_000,
+          recommended: true,
+        },
+        {
+          id: "140-en",
+          formatId: "140-en",
+          formatSelector: "140-en",
+          codec: "AAC",
+          ext: "m4a",
+          abrKbps: 127,
+          language: "en-US",
+          languagePreference: 10,
+          isOriginal: true,
+          estimatedBytes: 4_400_000,
+          recommended: false,
+        },
+      ],
+      audioStreams: [
+        {
+          formatId: "251-en",
+          ext: "webm",
+          width: null,
+          height: null,
+          fps: null,
+          vcodec: null,
+          acodec: "Opus",
+          hasVideo: false,
+          hasAudio: true,
+          tbrKbps: 118,
+          vbrKbps: null,
+          abrKbps: 118,
+          filesize: 4_100_000,
+          formatNote: "original (default)",
+          language: "en-US",
+          languagePreference: 10,
+          isOriginalAudio: true,
+        },
+        {
+          formatId: "140-en",
+          ext: "m4a",
+          width: null,
+          height: null,
+          fps: null,
+          vcodec: null,
+          acodec: "AAC",
+          hasVideo: false,
+          hasAudio: true,
+          tbrKbps: 127,
+          vbrKbps: null,
+          abrKbps: 127,
+          filesize: 4_400_000,
+          formatNote: "original (default)",
+          language: "en-US",
+          languagePreference: 10,
+          isOriginalAudio: true,
+        },
+        {
+          formatId: "251-ta",
+          ext: "webm",
+          width: null,
+          height: null,
+          fps: null,
+          vcodec: null,
+          acodec: "Opus",
+          hasVideo: false,
+          hasAudio: true,
+          tbrKbps: 119,
+          vbrKbps: null,
+          abrKbps: 119,
+          filesize: 4_200_000,
+          formatNote: "Tamil",
+          language: "ta",
+          languagePreference: -10,
+          isOriginalAudio: false,
+        },
+        {
+          formatId: "140-ta",
+          ext: "m4a",
+          width: null,
+          height: null,
+          fps: null,
+          vcodec: null,
+          acodec: "AAC",
+          hasVideo: false,
+          hasAudio: true,
+          tbrKbps: 128,
+          vbrKbps: null,
+          abrKbps: 128,
+          filesize: 4_500_000,
+          formatNote: "Tamil",
+          language: "ta",
+          languagePreference: -10,
+          isOriginalAudio: false,
+        },
+      ],
+    }
+
+    // Single-language formats keep audioLanguage null so the Audio Track dropdown stays hidden.
+    expect(groupAudioOptionsByLanguage(sampleFormats.audioOptions)).toHaveLength(1)
+    expect(defaultModalState(sampleFormats, null).audioLanguage).toBeNull()
+
+    const groups = groupAudioOptionsByLanguage(multiFormats.audioOptions)
+    expect(groups.map((g) => g.code)).toEqual(["en-US", "ta"])
+    expect(groups[0].isOriginal).toBe(true)
+    expect(groups[0].label).toContain("(Original)")
+
+    const tamilGroup = findActiveAudioLanguageGroup(groups, "ta")!
+    expect(pickAudioOptionForLanguage(tamilGroup, "AAC", 127).formatId).toBe("140-ta")
+    expect(pickAudioOptionForLanguage(tamilGroup, "Opus", 118).formatId).toBe("251-ta")
+
+    const draft = defaultModalState(multiFormats, null)
+    expect(draft.audioLanguage).toBe("en-us")
+    expect(draft.audioOptionId).toBe("251-en")
+
+    const videoOptionEn = resolveVideoOptionWithAudioLanguage(multiFormats.videoOptions[1], "en-us", multiFormats)
+    expect(videoOptionEn.formatSelector).toBe("137+140-en")
+    expect(videoOptionEn.container).toBe("mp4")
+
+    const videoSelTa = buildQualitySelection(multiFormats, {
+      ...draft,
+      videoOptionId: "137+140",
+      audioLanguage: "ta",
+    })
+    expect(videoSelTa?.formatSelector).toBe("137+140-ta")
+    expect(videoSelTa?.container).toBe("mp4")
   })
 })

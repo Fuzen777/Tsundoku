@@ -3,4 +3,4 @@
 /**
  * One human-readable Audio Only option shown in the Audio Only tab.
  */
-export type AudioOption = { id: string, formatId: string, formatSelector: string, codec: string | null, ext: string, abrKbps: number | null, language: string | null, estimatedBytes: number | null, recommended: boolean, };
+export type AudioOption = { id: string, formatId: string, formatSelector: string, codec: string | null, ext: string, abrKbps: number | null, language: string | null, languagePreference?: number, isOriginal: boolean, estimatedBytes: number | null, recommended: boolean, };

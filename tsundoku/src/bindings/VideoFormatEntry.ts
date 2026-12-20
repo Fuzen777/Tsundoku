@@ -3,4 +3,4 @@
 /**
  * One raw format entry extracted from yt-dlp for Advanced stream picking.
  */
-export type VideoFormatEntry = { formatId: string, ext: string, width: number | null, height: number | null, fps: number | null, vcodec: string | null, acodec: string | null, hasVideo: boolean, hasAudio: boolean, tbrKbps: number | null, vbrKbps: number | null, abrKbps: number | null, filesize: number | null, formatNote: string | null, language: string | null, };
+export type VideoFormatEntry = { formatId: string, ext: string, width: number | null, height: number | null, fps: number | null, vcodec: string | null, acodec: string | null, hasVideo: boolean, hasAudio: boolean, tbrKbps: number | null, vbrKbps: number | null, abrKbps: number | null, filesize: number | null, formatNote: string | null, language: string | null, languagePreference?: number, isOriginalAudio: boolean, };

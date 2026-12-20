@@ -21,11 +21,15 @@ import {
   buildQualitySelection,
   buildRuleDraftFromQuality,
   defaultModalState,
+  findActiveAudioLanguageGroup,
   findActiveResolutionGroup,
   findMatchingPreset,
   formatQualityFooterSummary,
+  groupAudioOptionsByLanguage,
   groupVideoOptions,
+  pickAudioOptionForLanguage,
   pickOptionForResolution,
+  resolveVideoOptionWithAudioLanguage,
   subtitleLanguageList,
   suggestedPresetName,
   toggleSubtitleLanguage,
@@ -97,6 +101,7 @@ export function QualityPickerModal({
   const subtitleInputId = useId()
   const videoStreamId = useId()
   const audioStreamId = useId()
+  const audioTrackId = useId()
 
   const [refreshTick, setRefreshTick] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
@@ -175,6 +180,12 @@ export function QualityPickerModal({
   const footerSummary = formats && draft ? formatQualityFooterSummary(formats, draft, selection) : null
   const resolutionGroups = formats ? groupVideoOptions(formats.videoOptions) : []
   const activeGroup = findActiveResolutionGroup(resolutionGroups, draft?.videoOptionId ?? null)
+  const activeVideoOption = formats
+    ? (formats.videoOptions.find((candidate) => candidate.id === draft?.videoOptionId) ?? formats.videoOptions[0] ?? null)
+    : null
+  const audioLanguageGroups = formats ? groupAudioOptionsByLanguage(formats.audioOptions) : []
+  const hasMultiLanguageAudio = audioLanguageGroups.length >= 2
+  const activeAudioGroup = findActiveAudioLanguageGroup(audioLanguageGroups, draft?.audioLanguage ?? null)
   const hasAnyOptions =
     formats !== null &&
     (formats.videoOptions.length > 0 ||
@@ -301,9 +312,31 @@ export function QualityPickerModal({
   const leftCountText =
     draft && formats
       ? draft.tab === "audio"
-        ? text.audioOptionsCount(formats.audioOptions.length)
+        ? hasMultiLanguageAudio && activeAudioGroup
+          ? text.audioFormatsForLanguage(activeAudioGroup.options.length, audioLanguageGroups.length)
+          : text.audioOptionsCount(formats.audioOptions.length)
         : text.resolutionsSummary(resolutionGroups.length, formats.videoOptions.length)
       : null
+
+  function handleAudioLanguageChange(nextKey: string) {
+    if (!draft || !formats) return
+    const nextGroup = findActiveAudioLanguageGroup(audioLanguageGroups, nextKey)
+    if (!nextGroup) return
+    const currentAudio = formats.audioOptions.find((candidate) => candidate.id === draft.audioOptionId) ?? null
+    const nextAudio = pickAudioOptionForLanguage(
+      nextGroup,
+      draft.preferredAudioCodec ?? currentAudio?.codec ?? null,
+      currentAudio?.abrKbps ?? null,
+    )
+    const activeVideo =
+      formats.videoOptions.find((candidate) => candidate.id === draft.videoOptionId) ?? formats.videoOptions[0] ?? null
+    const resolvedVideo = activeVideo ? resolveVideoOptionWithAudioLanguage(activeVideo, nextGroup.key, formats) : null
+    updateDraft({
+      audioLanguage: nextGroup.key,
+      audioOptionId: nextAudio.id,
+      rawAudioId: draft.useRawStreams ? draft.rawAudioId : (resolvedVideo?.audioFormatId ?? nextAudio.formatId),
+    })
+  }
 
   return createPortal(
     <div
@@ -457,20 +490,25 @@ export function QualityPickerModal({
                             role="radiogroup"
                             aria-label={text.codecFormatFor(activeGroup.label)}
                           >
-                            {activeGroup.options.map((option) => {
-                              const active = (draft.videoOptionId ?? activeGroup.options[0]?.id) === option.id
+                            {activeGroup.options.map((rawOption) => {
+                              const option = resolveVideoOptionWithAudioLanguage(rawOption, draft.audioLanguage, formats)
+                              const active = (draft.videoOptionId ?? activeGroup.options[0]?.id) === rawOption.id
                               const codecs = [option.videoCodec, option.audioCodec].filter(Boolean).join(" + ")
                               return (
                                 <button
-                                  key={option.id}
+                                  key={rawOption.id}
                                   type="button"
                                   role="radio"
                                   aria-checked={active}
                                   disabled={submitting}
                                   onClick={() =>
                                     updateDraft({
-                                      videoOptionId: option.id,
-                                      preferredCodec: option.videoCodec ?? draft.preferredCodec,
+                                      videoOptionId: rawOption.id,
+                                      preferredCodec: rawOption.videoCodec ?? draft.preferredCodec,
+                                      rawVideoId: draft.useRawStreams ? draft.rawVideoId : option.videoFormatId,
+                                      rawAudioId: draft.useRawStreams
+                                        ? draft.rawAudioId
+                                        : (option.audioFormatId ?? draft.rawAudioId),
                                     })
                                   }
                                   className={classes(
@@ -515,64 +553,108 @@ export function QualityPickerModal({
                           </div>
                         </div>
                       )}
+
+                      {hasMultiLanguageAudio && activeAudioGroup && activeVideoOption?.audioFormatId !== null && (
+                        <div className="border-t border-line pt-3">
+                          <Field label={text.audioTrack} htmlFor={audioTrackId}>
+                            <SelectInput
+                              id={audioTrackId}
+                              className="w-full"
+                              value={activeAudioGroup.key}
+                              disabled={submitting}
+                              onChange={(event) => handleAudioLanguageChange(event.target.value)}
+                            >
+                              {audioLanguageGroups.map((group) => (
+                                <option key={group.key} value={group.key}>
+                                  {group.label}
+                                </option>
+                              ))}
+                            </SelectInput>
+                          </Field>
+                        </div>
+                      )}
                     </div>
                   )}
                 </>
               )}
 
               {!draft.useRawStreams && draft.tab === "audio" && (
-                <div className="flex flex-col gap-1.5" role="radiogroup" aria-label={text.tabs.audio}>
-                  {formats.audioOptions.length === 0 ? (
-                    <p className="text-xs text-fg-muted">{text.noFormatsTitle}</p>
-                  ) : (
-                    formats.audioOptions.map((option) => {
-                      const active = draft.audioOptionId === option.id
-                      const label = text.audioLabel(option.codec, option.abrKbps, option.ext)
-                      const meta = joinDetails([
-                        option.language,
-                        option.estimatedBytes !== null
-                          ? text.sizeEstimate(formatBytes(option.estimatedBytes))
-                          : null,
-                      ])
-                      return (
-                        <button
-                          key={option.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          disabled={submitting}
-                          onClick={() => updateDraft({ audioOptionId: option.id })}
-                          className={classes(
-                            "flex items-center justify-between gap-3 rounded-md border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent",
-                            active
-                              ? "border-accent bg-accent/10"
-                              : "border-line bg-card hover:bg-input",
-                          )}
-                        >
-                          <span className="flex min-w-0 items-center gap-2.5">
-                            <span
-                              className={classes(
-                                "flex size-4 shrink-0 items-center justify-center rounded-full border",
-                                active
-                                  ? "border-accent-fill bg-accent-fill text-on-accent"
-                                  : "border-line-strong bg-surface",
-                              )}
-                              aria-hidden
-                            >
-                              {active && <Check size={10} strokeWidth={3} />}
-                            </span>
-                            <span className="truncate font-medium text-fg tabular-nums">{label}</span>
-                            {option.recommended && (
-                              <span className="shrink-0 rounded-full border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
-                                {text.bestBadge}
-                              </span>
-                            )}
-                          </span>
-                          {meta && <span className="shrink-0 text-xs text-fg-secondary tabular-nums">{meta}</span>}
-                        </button>
-                      )
-                    })
+                <div className="flex flex-col gap-3">
+                  {hasMultiLanguageAudio && activeAudioGroup && (
+                    <Field label={text.audioTrack} htmlFor={audioTrackId}>
+                      <SelectInput
+                        id={audioTrackId}
+                        className="w-full"
+                        value={activeAudioGroup.key}
+                        disabled={submitting}
+                        onChange={(event) => handleAudioLanguageChange(event.target.value)}
+                      >
+                        {audioLanguageGroups.map((group) => (
+                          <option key={group.key} value={group.key}>
+                            {group.label}
+                          </option>
+                        ))}
+                      </SelectInput>
+                    </Field>
                   )}
+                  <div className="flex flex-col gap-1.5" role="radiogroup" aria-label={text.tabs.audio}>
+                    {(activeAudioGroup?.options ?? []).length === 0 ? (
+                      <p className="text-xs text-fg-muted">{text.noFormatsTitle}</p>
+                    ) : (
+                      (activeAudioGroup?.options ?? []).map((option, index) => {
+                        const active = draft.audioOptionId === option.id
+                        const label = text.audioLabel(option.codec, option.abrKbps, option.ext)
+                        const meta =
+                          option.estimatedBytes !== null
+                            ? text.sizeEstimate(formatBytes(option.estimatedBytes))
+                            : null
+                        const isBest = option.recommended || index === 0
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            disabled={submitting}
+                            onClick={() =>
+                              updateDraft({
+                                audioOptionId: option.id,
+                                preferredAudioCodec: option.codec ?? draft.preferredAudioCodec,
+                                rawAudioId: draft.useRawStreams ? draft.rawAudioId : option.formatId,
+                              })
+                            }
+                            className={classes(
+                              "flex items-center justify-between gap-3 rounded-md border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent",
+                              active
+                                ? "border-accent bg-accent/10"
+                                : "border-line bg-card hover:bg-input",
+                            )}
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={classes(
+                                  "flex size-4 shrink-0 items-center justify-center rounded-full border",
+                                  active
+                                    ? "border-accent-fill bg-accent-fill text-on-accent"
+                                    : "border-line-strong bg-surface",
+                                )}
+                                aria-hidden
+                              >
+                                {active && <Check size={10} strokeWidth={3} />}
+                              </span>
+                              <span className="truncate font-medium text-fg tabular-nums">{label}</span>
+                              {isBest && (
+                                <span className="shrink-0 rounded-full border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
+                                  {text.bestBadge}
+                                </span>
+                              )}
+                            </span>
+                            {meta && <span className="shrink-0 text-xs text-fg-secondary tabular-nums">{meta}</span>}
+                          </button>
+                        )
+                      })
+                    )}
+                  </div>
                 </div>
               )}
             </div>

@@ -1,10 +1,12 @@
 import type { AudioFormat } from "./bindings/AudioFormat"
+import type { AudioOption } from "./bindings/AudioOption"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { PendingLink } from "./bindings/PendingLink"
 import type { Preset } from "./bindings/Preset"
 import type { QualitySelection } from "./bindings/QualitySelection"
 import type { RuleCondition } from "./bindings/RuleCondition"
 import type { VideoContainer } from "./bindings/VideoContainer"
+import type { VideoFormatEntry } from "./bindings/VideoFormatEntry"
 import type { VideoFormats } from "./bindings/VideoFormats"
 import type { VideoInfo } from "./bindings/VideoInfo"
 import type { VideoOption } from "./bindings/VideoOption"
@@ -22,6 +24,8 @@ export interface QualityDraft {
   videoOptionId: string | null
   preferredCodec: string | null
   audioOptionId: string | null
+  audioLanguage: string | null
+  preferredAudioCodec: string | null
   audioConvert: AudioFormat
   embedSubtitles: boolean
   subtitleLanguages: string
@@ -29,6 +33,16 @@ export interface QualityDraft {
   rawVideoId: string
   rawAudioId: string
   advancedContainer: VideoContainer
+}
+
+/** One audio language bucket grouping codec/bitrate variants in the picker (`TSUN-155`). */
+export interface AudioLanguageGroup {
+  key: string
+  code: string | null
+  label: string
+  isOriginal: boolean
+  languagePreference: number | null
+  options: AudioOption[]
 }
 
 /** One resolution + fps bucket aggregating codec/container variants in the compact picker (`TSUN-153`). */
@@ -85,15 +99,20 @@ export function defaultModalState(formats: VideoFormats, basePreset: Preset | nu
     pickedVideo = matching ?? fallbackHeight ?? pickedVideo
   }
 
-  const pickedAudio = formats.audioOptions[0] ?? null
+  const audioGroups = groupAudioOptionsByLanguage(formats.audioOptions)
+  const audioLanguage = audioGroups.length >= 2 ? audioGroups[0].key : null
+  const pickedAudio = (audioLanguage ? audioGroups[0].options[0] : formats.audioOptions[0]) ?? null
   const audioConvert: AudioFormat = basePreset?.output.kind === "audio" ? basePreset.output.format : "original"
-  const rawVideoId = pickedVideo?.videoFormatId ?? formats.videoStreams[0]?.formatId ?? ""
-  const rawAudioId = pickedVideo?.audioFormatId ?? pickedAudio?.formatId ?? formats.audioStreams[0]?.formatId ?? ""
+  const resolvedInitialVideo =
+    pickedVideo && audioLanguage ? resolveVideoOptionWithAudioLanguage(pickedVideo, audioLanguage, formats) : pickedVideo
+  const rawVideoId = resolvedInitialVideo?.videoFormatId ?? formats.videoStreams[0]?.formatId ?? ""
+  const rawAudioId =
+    resolvedInitialVideo?.audioFormatId ?? pickedAudio?.formatId ?? formats.audioStreams[0]?.formatId ?? ""
   const advancedContainer: VideoContainer =
     basePreset?.output.kind === "video"
       ? basePreset.output.container
-      : pickedVideo
-        ? toVideoContainer(pickedVideo.container)
+      : resolvedInitialVideo
+        ? toVideoContainer(resolvedInitialVideo.container)
         : "mkv"
 
   return {
@@ -101,6 +120,8 @@ export function defaultModalState(formats: VideoFormats, basePreset: Preset | nu
     videoOptionId: pickedVideo?.id ?? null,
     preferredCodec: pickedVideo?.videoCodec ?? null,
     audioOptionId: pickedAudio?.id ?? null,
+    audioLanguage,
+    preferredAudioCodec: pickedAudio?.codec ?? null,
     audioConvert,
     embedSubtitles: basePreset ? basePreset.embedSubtitles : false,
     subtitleLanguages: basePreset?.subtitleLanguages.trim() || "en.*",
@@ -163,6 +184,200 @@ export function pickOptionForResolution(group: VideoResolutionGroup, preferredCo
   return group.options[0]
 }
 
+const DEFAULT_AUDIO_LANGUAGE_KEY = "__default__"
+
+function normalizeAudioLanguageKey(language: string | null | undefined): string {
+  const trimmed = language?.trim()
+  return trimmed ? trimmed.toLowerCase() : DEFAULT_AUDIO_LANGUAGE_KEY
+}
+
+function isDrcAudioStream(stream: VideoFormatEntry): boolean {
+  return (
+    stream.formatId.endsWith("-drc") ||
+    (stream.formatNote?.toLowerCase().includes("drc") ?? false)
+  )
+}
+
+function audioGroupTier(isOriginal: boolean, languagePreference: number | null): number {
+  if (isOriginal) return 2
+  if ((languagePreference ?? 0) >= 0) return 1
+  return 0
+}
+
+/** Formats a BCP-47 audio language code for the **Audio Track** selector, annotating original tracks. */
+export function formatAudioLanguageLabel(code: string | null, isOriginal: boolean): string {
+  let base: string = strings.qualityPicker.audioTrackDefault
+  if (code) {
+    try {
+      const displayNames = new Intl.DisplayNames(["en"], { type: "language" })
+      base = displayNames.of(code) ?? code
+    } catch {
+      base = code
+    }
+  }
+  return isOriginal ? strings.qualityPicker.audioTrackOriginal(base) : base
+}
+
+/** Groups `AudioOption[]` by language, pinning Original/Default tracks first (`TSUN-155`). */
+export function groupAudioOptionsByLanguage(options: readonly AudioOption[]): AudioLanguageGroup[] {
+  const groups: AudioLanguageGroup[] = []
+  const byKey = new Map<string, AudioLanguageGroup>()
+  for (const option of options) {
+    const trimmedCode = option.language?.trim() || null
+    const key = normalizeAudioLanguageKey(trimmedCode)
+    let group = byKey.get(key)
+    if (!group) {
+      group = {
+        key,
+        code: trimmedCode,
+        label: "",
+        isOriginal: option.isOriginal,
+        languagePreference: option.languagePreference ?? null,
+        options: [],
+      }
+      byKey.set(key, group)
+      groups.push(group)
+    } else {
+      if (option.isOriginal) group.isOriginal = true
+      if (option.languagePreference !== undefined) {
+        group.languagePreference =
+          group.languagePreference === null
+            ? option.languagePreference
+            : Math.max(group.languagePreference, option.languagePreference)
+      }
+    }
+    group.options.push(option)
+  }
+
+  for (const group of groups) {
+    group.label = formatAudioLanguageLabel(group.code, group.isOriginal)
+  }
+
+  return groups
+    .map((group, index) => ({ group, index }))
+    .sort((a, b) => {
+      const tierDiff =
+        audioGroupTier(b.group.isOriginal, b.group.languagePreference) -
+        audioGroupTier(a.group.isOriginal, a.group.languagePreference)
+      if (tierDiff !== 0) return tierDiff
+      const prefDiff = (b.group.languagePreference ?? 0) - (a.group.languagePreference ?? 0)
+      if (prefDiff !== 0) return prefDiff
+      return a.index - b.index
+    })
+    .map(({ group }) => group)
+}
+
+/** Returns the active audio language group matching `audioLanguageKey`, else the first group. */
+export function findActiveAudioLanguageGroup(
+  groups: readonly AudioLanguageGroup[],
+  audioLanguageKey: string | null,
+): AudioLanguageGroup | null {
+  if (groups.length === 0) return null
+  if (audioLanguageKey !== null) {
+    const wanted = normalizeAudioLanguageKey(audioLanguageKey)
+    const found = groups.find((group) => group.key === wanted)
+    if (found) return found
+  }
+  return groups[0]
+}
+
+/** Picks the best audio option inside `group`, preserving `preferredAudioCodec` and closest bitrate. */
+export function pickAudioOptionForLanguage(
+  group: AudioLanguageGroup,
+  preferredAudioCodec: string | null,
+  preferredAbr: number | null = null,
+): AudioOption {
+  let pool = group.options
+  if (preferredAudioCodec) {
+    const wanted = preferredAudioCodec.trim().toLowerCase()
+    const matchingCodec = pool.filter((opt) => opt.codec?.trim().toLowerCase() === wanted)
+    if (matchingCodec.length > 0) pool = matchingCodec
+  }
+  if (preferredAbr !== null && pool.length > 1) {
+    return pool.reduce((best, candidate) => {
+      const bestDist = Math.abs((best.abrKbps ?? 0) - preferredAbr)
+      const candDist = Math.abs((candidate.abrKbps ?? 0) - preferredAbr)
+      return candDist < bestDist ? candidate : best
+    })
+  }
+  return pool[0]
+}
+
+function audioStreamScore(stream: VideoFormatEntry): number {
+  const codec = stream.acodec?.toLowerCase() ?? ""
+  const rank =
+    codec === "flac" ? 4 : codec === "opus" ? 3 : codec === "aac" ? 2 : codec === "mp3" || codec === "vorbis" ? 1 : 0
+  return rank * 1_000_000 + (stream.abrKbps ?? stream.tbrKbps ?? 0)
+}
+
+/**
+ * Re-pairs a separate-stream `VideoOption` with the best compatible audio stream for `audioLanguageKey`,
+ * updating `formatSelector`, `audioFormatId`, `audioCodec`, `container`, and `estimatedBytes` (`TSUN-155`).
+ */
+export function resolveVideoOptionWithAudioLanguage(
+  option: VideoOption,
+  audioLanguageKey: string | null,
+  formats: VideoFormats,
+): VideoOption {
+  if (audioLanguageKey === null || option.audioFormatId === null) return option
+  const wantedKey = normalizeAudioLanguageKey(audioLanguageKey)
+  const matchingLang = formats.audioStreams.filter(
+    (stream) => normalizeAudioLanguageKey(stream.language) === wantedKey,
+  )
+  if (matchingLang.length === 0) return option
+
+  const nonDrc = matchingLang.filter((stream) => !isDrcAudioStream(stream))
+  const pool = nonDrc.length > 0 ? nonDrc : matchingLang
+
+  const currentAudio = formats.audioStreams.find((stream) => stream.formatId === option.audioFormatId) ?? null
+  if (currentAudio && normalizeAudioLanguageKey(currentAudio.language) === wantedKey) {
+    return option
+  }
+
+  const wantedExt = currentAudio?.ext ?? (option.audioCodec?.toLowerCase() === "aac" ? "m4a" : option.audioCodec?.toLowerCase() === "opus" ? "webm" : null)
+  const wantedCodec = currentAudio?.acodec?.toLowerCase() ?? option.audioCodec?.toLowerCase() ?? null
+
+  const compatible = pool.filter(
+    (stream) =>
+      (wantedExt !== null && stream.ext.toLowerCase() === wantedExt.toLowerCase()) ||
+      (wantedCodec !== null && stream.acodec?.toLowerCase() === wantedCodec),
+  )
+  const candidates = compatible.length > 0 ? compatible : pool
+  const pickedAudio = candidates.reduce((best, candidate) => {
+    const scoreDiff = audioStreamScore(candidate) - audioStreamScore(best)
+    if (scoreDiff !== 0) return scoreDiff > 0 ? candidate : best
+    return (candidate.filesize ?? 0) > (best.filesize ?? 0) ? candidate : best
+  })
+
+  const videoStream = formats.videoStreams.find((stream) => stream.formatId === option.videoFormatId) ?? null
+  const container = videoStream
+    ? videoStream.ext === "mp4" && pickedAudio.ext === "m4a"
+      ? "mp4"
+      : "mkv"
+    : option.container
+
+  let estimatedBytes = option.estimatedBytes
+  if (videoStream?.filesize !== null && videoStream?.filesize !== undefined) {
+    estimatedBytes = videoStream.filesize + (pickedAudio.filesize ?? 0)
+  } else if (
+    currentAudio?.filesize !== null &&
+    currentAudio?.filesize !== undefined &&
+    option.estimatedBytes !== null &&
+    pickedAudio.filesize !== null
+  ) {
+    estimatedBytes = Math.max(0, option.estimatedBytes - currentAudio.filesize) + pickedAudio.filesize
+  }
+
+  return {
+    ...option,
+    audioFormatId: pickedAudio.formatId,
+    formatSelector: `${option.videoFormatId}+${pickedAudio.formatId}`,
+    audioCodec: pickedAudio.acodec ?? option.audioCodec,
+    container,
+    estimatedBytes,
+  }
+}
+
 /** Compact live summary pill displayed in the `QualityPickerModal` footer beside Download (`TSUN-153`). */
 export function formatQualityFooterSummary(
   formats: VideoFormats,
@@ -187,9 +402,14 @@ export function formatQualityFooterSummary(
       option.estimatedBytes !== null ? strings.qualityPicker.sizeEstimate(formatBytes(option.estimatedBytes)) : null,
     ])
   }
-  const option =
+  const rawOption =
     formats.videoOptions.find((candidate) => candidate.id === draft.videoOptionId) ?? formats.videoOptions[0]
-  if (!option) return selection.summary
+  if (!rawOption) return selection.summary
+  const option = resolveVideoOptionWithAudioLanguage(rawOption, draft.audioLanguage, formats)
+  const audioLangLabel =
+    draft.audioLanguage !== null && option.audioFormatId !== null
+      ? (formats.audioStreams.find((s) => s.formatId === option.audioFormatId)?.language ?? null)
+      : null
   const res = option.height
     ? strings.qualityPicker.resolutionFps(option.height, option.fps)
     : strings.qualityPicker.unknownQuality
@@ -197,6 +417,7 @@ export function formatQualityFooterSummary(
     res,
     option.videoCodec,
     option.container.toUpperCase(),
+    audioLangLabel,
     option.estimatedBytes !== null ? strings.qualityPicker.sizeEstimate(formatBytes(option.estimatedBytes)) : null,
   ])
 }
@@ -264,9 +485,10 @@ export function buildQualitySelection(formats: VideoFormats, draft: QualityDraft
     }
   }
 
-  const option =
+  const rawOption =
     formats.videoOptions.find((candidate) => candidate.id === draft.videoOptionId) ?? formats.videoOptions[0]
-  if (!option) return null
+  if (!rawOption) return null
+  const option = resolveVideoOptionWithAudioLanguage(rawOption, draft.audioLanguage, formats)
   const container = toVideoContainer(option.container)
   const res = option.height
     ? strings.qualityPicker.resolutionFps(option.height, option.fps)

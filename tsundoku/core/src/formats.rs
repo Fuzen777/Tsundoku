@@ -35,6 +35,11 @@ pub struct VideoFormatEntry {
     pub filesize: Option<u64>,
     pub format_note: Option<String>,
     pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub language_preference: Option<i32>,
+    #[serde(default)]
+    pub is_original_audio: bool,
 }
 
 /// One subtitle or automatic-caption language listed for a video.
@@ -79,6 +84,11 @@ pub struct AudioOption {
     pub ext: String,
     pub abr_kbps: Option<u32>,
     pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub language_preference: Option<i32>,
+    #[serde(default)]
+    pub is_original: bool,
     #[ts(type = "number | null")]
     pub estimated_bytes: Option<u64>,
     pub recommended: bool,
@@ -263,10 +273,11 @@ pub(crate) struct RawFragment {
     pub duration: Option<f64>,
 }
 
-/// Video-level HTTP headers and cookies forwarded when registering clip-preview tokens.
+/// Video-level HTTP headers, cookies, and language forwarded when building options and registering clip-preview tokens.
 pub(crate) struct PreviewSourceContext<'a> {
     pub http_headers: &'a HashMap<String, String>,
     pub cookies: Option<&'a str>,
+    pub video_language: Option<&'a str>,
 }
 
 /// Raw format fields extracted from yt-dlp JSON.
@@ -286,6 +297,7 @@ pub(crate) struct RawFormat {
     pub filesize_approx: Option<f64>,
     pub format_note: Option<String>,
     pub language: Option<String>,
+    pub language_preference: Option<i64>,
     pub url: Option<String>,
     pub protocol: Option<String>,
     pub http_headers: HashMap<String, String>,
@@ -327,6 +339,11 @@ pub(crate) fn build_video_formats(
         .filter(|entry| !entry.has_video && entry.has_audio)
         .cloned()
         .collect();
+
+    mark_original_audio(
+        &mut audio_streams,
+        preview_context.and_then(|ctx| ctx.video_language),
+    );
 
     video_streams.sort_by(|a, b| compare_video_entries(b, a));
     audio_streams.sort_by(|a, b| compare_audio_entries(b, a));
@@ -689,6 +706,10 @@ fn to_entry(raw: &RawFormat, duration_seconds: Option<f64>) -> Option<VideoForma
             .map(str::trim)
             .filter(|lang| !lang.is_empty())
             .map(str::to_owned),
+        language_preference: raw
+            .language_preference
+            .map(|pref| pref.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32),
+        is_original_audio: false,
     })
 }
 
@@ -776,11 +797,74 @@ fn compare_video_entries(a: &VideoFormatEntry, b: &VideoFormatEntry) -> std::cmp
         .then_with(|| a.filesize.unwrap_or(0).cmp(&b.filesize.unwrap_or(0)))
 }
 
+fn audio_lang_tier(is_original: bool, language_preference: Option<i32>) -> u8 {
+    if is_original {
+        2
+    } else if language_preference.unwrap_or(0) >= 0 {
+        1
+    } else {
+        0
+    }
+}
+
+fn primary_subtag(lang: &str) -> &str {
+    lang.split(['-', '_']).next().unwrap_or(lang)
+}
+
+fn mark_original_audio(audio_streams: &mut [VideoFormatEntry], video_language: Option<&str>) {
+    for entry in audio_streams.iter_mut() {
+        let note_marks_original = entry.format_note.as_deref().is_some_and(|note| {
+            let lower = note.to_ascii_lowercase();
+            lower.contains("original") || lower.contains("default")
+        });
+        let pref_marks_original = entry.language_preference.is_some_and(|pref| pref > 0);
+        entry.is_original_audio = note_marks_original || pref_marks_original;
+    }
+    if audio_streams.iter().any(|entry| entry.is_original_audio) {
+        return;
+    }
+    let Some(vlang) = video_language
+        .map(str::trim)
+        .filter(|lang| !lang.is_empty())
+    else {
+        return;
+    };
+    let distinct_languages: HashSet<String> = audio_streams
+        .iter()
+        .filter_map(|entry| entry.language.as_deref())
+        .map(|lang| lang.trim().to_ascii_lowercase())
+        .filter(|lang| !lang.is_empty())
+        .collect();
+    if distinct_languages.len() < 2 {
+        return;
+    }
+    let wanted = vlang.to_ascii_lowercase();
+    let wanted_primary = primary_subtag(&wanted);
+    for entry in audio_streams.iter_mut() {
+        let matches = entry.language.as_deref().is_some_and(|lang| {
+            let candidate = lang.trim().to_ascii_lowercase();
+            candidate == wanted || primary_subtag(&candidate) == wanted_primary
+        });
+        if matches {
+            entry.is_original_audio = true;
+        }
+    }
+}
+
 fn compare_audio_entries(a: &VideoFormatEntry, b: &VideoFormatEntry) -> std::cmp::Ordering {
     let a_rate = a.abr_kbps.or(a.tbr_kbps).unwrap_or(0.0);
     let b_rate = b.abr_kbps.or(b.tbr_kbps).unwrap_or(0.0);
     (!is_drc(a))
         .cmp(&!is_drc(b))
+        .then_with(|| {
+            audio_lang_tier(a.is_original_audio, a.language_preference)
+                .cmp(&audio_lang_tier(b.is_original_audio, b.language_preference))
+        })
+        .then_with(|| {
+            a.language_preference
+                .unwrap_or(0)
+                .cmp(&b.language_preference.unwrap_or(0))
+        })
         .then_with(|| codec_rank(a.acodec.as_deref()).cmp(&codec_rank(b.acodec.as_deref())))
         .then_with(|| a_rate.total_cmp(&b_rate))
         .then_with(|| a.filesize.unwrap_or(0).cmp(&b.filesize.unwrap_or(0)))
@@ -820,22 +904,39 @@ fn summarize_audio(audio_streams: &[VideoFormatEntry]) -> Vec<AudioOption> {
             ext: entry.ext.clone(),
             abr_kbps: abr,
             language: entry.language.clone(),
+            language_preference: entry.language_preference,
+            is_original: entry.is_original_audio,
             estimated_bytes: entry.filesize,
             recommended: false,
         };
         best_by_key
             .entry(key)
             .and_modify(|existing| {
+                let merged_original = existing.is_original || candidate.is_original;
+                let merged_pref =
+                    match (existing.language_preference, candidate.language_preference) {
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                        (Some(a), None) | (None, Some(a)) => Some(a),
+                        (None, None) => None,
+                    };
                 if candidate.estimated_bytes.unwrap_or(0) > existing.estimated_bytes.unwrap_or(0) {
                     *existing = candidate.clone();
                 }
+                existing.is_original = merged_original;
+                existing.language_preference = merged_pref;
             })
             .or_insert(candidate);
     }
     let mut options: Vec<AudioOption> = best_by_key.into_values().collect();
     options.sort_by(|a, b| {
-        codec_rank(b.codec.as_deref())
-            .cmp(&codec_rank(a.codec.as_deref()))
+        audio_lang_tier(b.is_original, b.language_preference)
+            .cmp(&audio_lang_tier(a.is_original, a.language_preference))
+            .then_with(|| {
+                b.language_preference
+                    .unwrap_or(0)
+                    .cmp(&a.language_preference.unwrap_or(0))
+            })
+            .then_with(|| codec_rank(b.codec.as_deref()).cmp(&codec_rank(a.codec.as_deref())))
             .then_with(|| b.abr_kbps.unwrap_or(0).cmp(&a.abr_kbps.unwrap_or(0)))
             .then_with(|| {
                 b.estimated_bytes
@@ -1392,5 +1493,118 @@ mod tests {
             .expect("stream");
         assert_eq!(stream.height, Some(480));
         assert!(!stream.has_audio);
+    }
+
+    #[test]
+    fn prioritizes_original_audio_over_higher_bitrate_dubbed_tracks() {
+        let formats = vec![
+            RawFormat {
+                tbr: Some(119.0),
+                abr: Some(119.0),
+                language: Some("ta".to_owned()),
+                language_preference: Some(-10),
+                format_note: Some("medium, Tamil".to_owned()),
+                filesize: Some(2_400_000.0),
+                ..raw("251-ta", "webm", None, None, "none", "opus")
+            },
+            RawFormat {
+                tbr: Some(118.0),
+                abr: Some(118.0),
+                language: Some("en-US".to_owned()),
+                language_preference: Some(10),
+                format_note: Some("medium, original (default)".to_owned()),
+                filesize: Some(2_350_000.0),
+                ..raw("251-en", "webm", None, None, "none", "opus")
+            },
+            RawFormat {
+                tbr: Some(128.0),
+                abr: Some(128.0),
+                language: Some("ta".to_owned()),
+                language_preference: Some(-10),
+                format_note: Some("medium, Tamil".to_owned()),
+                filesize: Some(2_600_000.0),
+                ..raw("140-ta", "m4a", None, None, "none", "mp4a.40.2")
+            },
+            RawFormat {
+                tbr: Some(127.0),
+                abr: Some(127.0),
+                language: Some("en-US".to_owned()),
+                language_preference: Some(10),
+                format_note: Some("medium, original (default)".to_owned()),
+                filesize: Some(2_550_000.0),
+                ..raw("140-en", "m4a", None, None, "none", "mp4a.40.2")
+            },
+            RawFormat {
+                tbr: Some(4000.0),
+                filesize: Some(50_000_000.0),
+                ..raw("137", "mp4", Some(1080), Some(30.0), "avc1.640028", "none")
+            },
+            RawFormat {
+                tbr: Some(3800.0),
+                filesize: Some(48_000_000.0),
+                ..raw(
+                    "248",
+                    "webm",
+                    Some(1080),
+                    Some(30.0),
+                    "vp09.00.40.08",
+                    "none",
+                )
+            },
+        ];
+        let parsed = build_video_formats(&formats, Some(160.0), &[], &[], None);
+        assert_eq!(parsed.audio_options[0].format_id, "251-en");
+        assert!(parsed.audio_options[0].recommended);
+        assert!(parsed.audio_options[0].is_original);
+        assert_eq!(parsed.audio_options[0].language_preference, Some(10));
+        let ta_opus = parsed
+            .audio_options
+            .iter()
+            .find(|opt| opt.format_id == "251-ta")
+            .unwrap();
+        assert!(!ta_opus.is_original);
+        assert_eq!(ta_opus.language_preference, Some(-10));
+
+        let mp4_1080 = parsed
+            .video_options
+            .iter()
+            .find(|opt| opt.video_format_id == "137")
+            .unwrap();
+        assert_eq!(mp4_1080.audio_format_id.as_deref(), Some("140-en"));
+        let vp9_1080 = parsed
+            .video_options
+            .iter()
+            .find(|opt| opt.video_format_id == "248")
+            .unwrap();
+        assert_eq!(vp9_1080.audio_format_id.as_deref(), Some("251-en"));
+    }
+
+    #[test]
+    fn falls_back_to_video_language_when_audio_tracks_lack_original_markers() {
+        let formats = vec![
+            RawFormat {
+                tbr: Some(130.0),
+                abr: Some(130.0),
+                language: Some("en".to_owned()),
+                ..raw("251-en", "webm", None, None, "none", "opus")
+            },
+            RawFormat {
+                tbr: Some(115.0),
+                abr: Some(115.0),
+                language: Some("ja-JP".to_owned()),
+                ..raw("251-ja", "webm", None, None, "none", "opus")
+            },
+        ];
+        let headers = HashMap::new();
+        let ctx = PreviewSourceContext {
+            http_headers: &headers,
+            cookies: None,
+            video_language: Some("ja"),
+        };
+        let parsed = build_video_formats(&formats, Some(120.0), &[], &[], Some(&ctx));
+        assert_eq!(parsed.audio_options[0].format_id, "251-ja");
+        assert!(parsed.audio_options[0].is_original);
+        assert!(parsed.audio_options[0].recommended);
+        assert!(!parsed.audio_options[1].is_original);
     }
 }

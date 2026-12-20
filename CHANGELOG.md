@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.238 · 2026-12-20
+
+### Improved
+
+- **Audio Track Picker** - On multi-language videos, **Download Options** now shows a dedicated **Audio Track** selector on both **Video + Audio** and **Audio Only**, grouping dubbed formats by language so you only see the formats for the selected track (preserving your chosen codec and bitrate when switching languages, and re-pairing the **Video + Audio** stream expression, container, and size estimate). The selector stays hidden when a video has only one audio language.
+
+### Fixed
+
+- **Original Audio Track Priority** - Original or default audio tracks are now pinned first and marked **Best** even when a dubbed track has a slightly higher bitrate, and **Video + Audio** pairs video streams with original-language audio by default (falling back to the video's own language when stream markers are missing).
+
 ## 0.2.237 · 2026-12-20
 
 ### Improved
