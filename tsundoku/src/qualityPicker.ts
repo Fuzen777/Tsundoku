@@ -70,11 +70,7 @@ function toVideoContainer(value: string): VideoContainer {
 /** Builds initial selection state in `QualityPickerModal` from `formats` and optional `basePreset`. */
 export function defaultModalState(formats: VideoFormats, basePreset: Preset | null): QualityDraft {
   const defaultTab: "video" | "audio" =
-    formats.videoOptions.length === 0 && formats.audioOptions.length > 0
-      ? "audio"
-      : basePreset?.output.kind === "audio" && formats.audioOptions.length > 0
-        ? "audio"
-        : "video"
+    formats.videoOptions.length === 0 && formats.audioOptions.length > 0 ? "audio" : "video"
 
   let pickedVideo = formats.videoOptions[0] ?? null
   if (basePreset?.output.kind === "video") {

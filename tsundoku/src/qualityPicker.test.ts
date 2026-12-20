@@ -210,6 +210,17 @@ describe("qualityPicker helpers", () => {
     expect(draft.tab).toBe("video")
     expect(draft.videoOptionId).toBe("137+140")
 
+    // Even when the base preset is audio-only, Download Options stays on Video + Audio when video options exist,
+    // while still remembering the audio conversion format if the user switches to Audio Only.
+    const mp3Preset = makePreset("audio-mp3", "Audio MP3", { kind: "audio", format: "mp3" })
+    const fromAudioPreset = defaultModalState(sampleFormats, mp3Preset)
+    expect(fromAudioPreset.tab).toBe("video")
+    expect(fromAudioPreset.audioConvert).toBe("mp3")
+
+    // When a media item has no video options, it defaults to Audio Only.
+    const audioOnlyDraft = defaultModalState({ ...sampleFormats, videoOptions: [] }, mp4Preset)
+    expect(audioOnlyDraft.tab).toBe("audio")
+
     const videoSel = buildQualitySelection(sampleFormats, draft)
     expect(videoSel).toMatchObject({
       mode: "video",

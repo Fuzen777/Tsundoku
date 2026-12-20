@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.236 · 2026-12-20
+
+### Fixed
+
+- **Download Options Default Tab** - **Download Options** now always opens on **Video + Audio** whenever video formats exist, even if the matched preset is audio-only (while still keeping that preset's **Convert To** format when you switch to **Audio Only**). Audio-only items still default to **Audio Only**.
+
 ## 0.2.235 · 2026-12-20
 
 ### Improved
