@@ -80,6 +80,16 @@ function source(id: number, facts: Partial<WatchedSource> = {}): WatchedSource {
     pinned: false,
     cookieSource: null,
     resolvedCookies: null,
+    scheduleOverride: null,
+    scheduleInfo: {
+      effectiveMode: "off",
+      overridden: false,
+      effectiveIntervalSecs: null,
+      nextCheckAt: null,
+      medianPostGapSecs: null,
+      dailyHour: null,
+      dailyMinute: null,
+    },
     ...facts,
   }
 }

@@ -102,11 +102,13 @@ import type { ItemKey } from "./bindings/ItemKey"
 import type { LongPathsNotice } from "./bindings/LongPathsNotice"
 import type { LongPathsStatus } from "./bindings/LongPathsStatus"
 import type { NewWatchedSource } from "./bindings/NewWatchedSource"
+import type { SourceScheduleOverride } from "./bindings/SourceScheduleOverride"
 import type { WatchedFolderPreview } from "./bindings/WatchedFolderPreview"
 import type { WatchedFolderPreviewRequest } from "./bindings/WatchedFolderPreviewRequest"
 import type { WatchedItem } from "./bindings/WatchedItem"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import type { WatchedSettings } from "./bindings/WatchedSettings"
+import { computeStandInScheduleInfo } from "./watchedSchedule"
 import type { VideoFormats } from "./bindings/VideoFormats"
 import type { VideoFormatsParams } from "./bindings/VideoFormatsParams"
 import type { VideoPreview } from "./bindings/VideoPreview"
@@ -1863,6 +1865,8 @@ export const standIns = {
       pinned: false,
       cookieSource,
       resolvedCookies: source.resolvedCookies ?? standInAttribution(cookieSource),
+      scheduleOverride: null,
+      scheduleInfo: computeStandInScheduleInfo(standIns.watchedOptions.schedule, null, now, false, null, now),
     }
     standInAddedWatched.push(created)
     if (queuedVideos.length > 0) {
@@ -1890,6 +1894,16 @@ export const standIns = {
       queued: queuedVideos.map((video): ItemKey => ({ site: video.site, videoId: video.videoId })),
     }
   },
+  saveWatchedOptions(options: WatchedSettings): void {
+    standIns.watchedOptions = { ...options }
+    notifyStandInWatched()
+  },
+  setWatchedScheduleOverride(id: number, scheduleOverride: SourceScheduleOverride | null): void {
+    standInWatchedScheduleOverrides.set(id, scheduleOverride)
+    const added = standInAddedWatched.find((source) => source.id === id)
+    if (added) added.scheduleOverride = scheduleOverride
+    notifyStandInWatched()
+  },
   setWatchedSiteDisabled(siteName: string, disabled: boolean): WatchedSettings {
     const key = siteName.trim().toLowerCase()
     const next = new Set(standIns.watchedOptions.disabledSites)
@@ -1898,6 +1912,7 @@ export const standIns = {
       else next.delete(key)
     }
     standIns.watchedOptions = { ...standIns.watchedOptions, disabledSites: [...next].sort() }
+    notifyStandInWatched()
     return standIns.watchedOptions
   },
   debugLog: {
@@ -3850,6 +3865,15 @@ function standInAttribution(source: CookieSource | null): CookieAttribution {
 const standInRemovedSources = new Set<number>()
 const standInAddedWatched: WatchedSource[] = []
 const standInWatchedSourceOverrides = new Map<number, CookieSource | null>()
+const standInWatchedScheduleOverrides = new Map<number, SourceScheduleOverride | null>([
+  [1, { kind: "auto", cap: { kind: "global" } }],
+  [3, { kind: "manual", schedule: { kind: "every", hours: 72 } }],
+])
+const STAND_IN_POST_GAPS = new Map<number, number>([
+  [1, 14 * 86_400],
+  [2, 7 * 86_400],
+  [5, 2 * 86_400],
+])
 let nextStandInWatchedId = 100
 
 function resolveStandInFolderTemplate(template: string, video: VideoInfo, presetName: string): string {
@@ -3882,7 +3906,7 @@ function watchedStandIns(): WatchedSource[] {
   const channel = listingStandIn("channel")
   const account = listingStandIn("account")
   const now = Math.floor(Date.now() / 1000)
-  const sources: WatchedSource[] = [
+  const sources: Omit<WatchedSource, "scheduleOverride" | "scheduleInfo">[] = [
     {
       id: 1,
       url: channel.url,
@@ -4111,17 +4135,32 @@ function watchedStandIns(): WatchedSource[] {
     .filter((source) => !standInRemovedSources.has(source.id))
     .map((source) => {
       const override = standInWatchedSourceOverrides.has(source.id)
-        ? standInWatchedSourceOverrides.get(source.id) ?? null
+        ? (standInWatchedSourceOverrides.get(source.id) ?? null)
         : source.cookieSource
       const resolvedCookies = standInWatchedSourceOverrides.has(source.id)
         ? standInAttribution(override)
         : source.resolvedCookies
+      const disabled = source.disabled || standInDisabledSources.has(source.id)
+      const scheduleOverride = standInWatchedScheduleOverrides.has(source.id)
+        ? (standInWatchedScheduleOverrides.get(source.id) ?? null)
+        : null
+      const effectivelyDisabled =
+        disabled || standIns.watchedOptions.disabledSites.includes(source.siteName.trim().toLowerCase())
       return {
         ...source,
-        disabled: source.disabled || standInDisabledSources.has(source.id),
+        disabled,
         pinned: source.pinned || standInPinnedSources.has(source.id),
         cookieSource: override,
         resolvedCookies,
+        scheduleOverride,
+        scheduleInfo: computeStandInScheduleInfo(
+          standIns.watchedOptions.schedule,
+          scheduleOverride,
+          source.lastCheckedAt,
+          effectivelyDisabled,
+          STAND_IN_POST_GAPS.get(source.id) ?? null,
+          now,
+        ),
       }
     })
 }

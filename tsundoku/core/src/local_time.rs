@@ -65,6 +65,11 @@ impl Day {
     pub(crate) fn since(self, earlier: Self) -> i64 {
         self.0 - earlier.0
     }
+
+    /// Days since 1970-01-01.
+    pub(crate) fn epoch_days(self) -> i64 {
+        self.0
+    }
 }
 
 impl fmt::Display for Day {

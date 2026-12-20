@@ -6,7 +6,9 @@ import type { NewItemsStart } from "./NewItemsStart";
 import type { PreviewError } from "./PreviewError";
 import type { RuleUnpacking } from "./RuleUnpacking";
 import type { SourcePicture } from "./SourcePicture";
+import type { SourceScheduleOverride } from "./SourceScheduleOverride";
 import type { WatchedItem } from "./WatchedItem";
+import type { WatchedSourceScheduleInfo } from "./WatchedSourceScheduleInfo";
 
 /**
  * A pinned channel, playlist or account, as the Watched view shows it.
@@ -93,4 +95,12 @@ cookieSource: CookieSource | null,
 /**
  * Last concrete `Browser · Profile · Container` identity resolved when checking or following this Feed.
  */
-resolvedCookies: CookieAttribution | null, };
+resolvedCookies: CookieAttribution | null, 
+/**
+ * Per-source check schedule override (`None` = Follow Global).
+ */
+scheduleOverride: SourceScheduleOverride | null, 
+/**
+ * Core-computed effective schedule summary, cadence metadata, and next due timestamp.
+ */
+scheduleInfo: WatchedSourceScheduleInfo, };

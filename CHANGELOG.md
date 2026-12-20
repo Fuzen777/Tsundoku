@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.230 · 2026-12-20
+
+### Added
+
+- **Per-Source Adaptive (Auto), Manual, and Off Feed Check Timers With Global Cap (TSUN-144)**: unified **Settings → Downloads → Feeds → Check Automatically** into **Off | Auto | Manual** (defaulting to **Off**; legacy `Every`/`Daily` settings migrate seamlessly into **Manual**). **Auto** mode inspects up to 10 recent posts (preferring `upload_date` / `approximate_date` and falling back to distinct `first_seen_at` timestamps ignoring initial bulk-follow batches), computes the median inter-post gap with hiatus slowdown (`max(median, elapsed since last post)`) and instant snap-back when a new post arrives, divides by 3, snaps to clean steps (`1h` to `30d`), and clamps within the global **Minimum Interval** floor and **Maximum Cap** (or **No Cap**). **Manual** supports intervals from **Every Hour** up to **Every 30 Days** plus **Daily at a Time**. Added SQLite migration 58 (`watched_sources.schedule`) for independent per-source overrides (**Follow Global | Auto** with optional Cap override | **Manual | Off**) via **Edit** and a one-click **Check Schedule** card submenu, subtle per-card timer hints (`Auto · next in …`, `Every 3d · next in …`, `Manual only`) with explanatory cadence tooltips, and preserved manual **Check All** checking all enabled sources immediately regardless of per-source timers.
+
 ## 0.2.229 · 2026-12-20
 
 ### Improved

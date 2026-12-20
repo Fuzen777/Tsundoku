@@ -1939,6 +1939,8 @@ export const strings = {
     schedule: {
       nextCheck: (time: string) => `Next check: ${time}`,
       nextCheckIn: (countdown: string) => `Next check in ${countdown}`,
+      countdownDaysHours: (days: number, hours: number) => `${days}d ${hours}h`,
+      countdownDays: (days: number) => `${days}d`,
       countdownHoursMinutes: (hours: number, minutes: number) => `${hours}h ${minutes}m`,
       countdownHours: (hours: number) => `${hours}h`,
       countdownMinutes: (minutes: number) => `${minutes}m`,
@@ -1946,6 +1948,18 @@ export const strings = {
       paused: "Scheduled checks paused",
       pausedHint: "Scheduled checks are paused. Resume them from the Pause button in the title bar.",
       noSources: "Starts once you follow a source.",
+      autoShort: (next: string) => `Auto · ${next}`,
+      manualShort: (cadence: string, next: string) => `${cadence} · ${next}`,
+      manualOnly: "Manual only",
+      manualOnlyTooltip: "Automatic checks are turned off for this source. Use Check Now or Check All to check it.",
+      nextIn: (countdown: string) => `next in ${countdown}`,
+      dueSoon: "due soon",
+      pausedShort: "paused",
+      autoTooltip: (postGap: string, interval: string, nextClock: string) =>
+        `Posts ~every ${postGap} → checking every ${interval} · Next check ${nextClock}`,
+      autoLearningTooltip: (interval: string, nextClock: string) =>
+        `Checking every ${interval} (learning post pace) · Next check ${nextClock}`,
+      manualTooltip: (cadence: string, nextClock: string) => `Checking ${cadence} · Next check ${nextClock}`,
     },
   },
   /** Granular progress messages while reading channels, playlists, accounts, and watched sources. */
@@ -3104,13 +3118,41 @@ export const strings = {
     watchedSchedule: {
       label: "Check Automatically",
       hint: "Checks followed sources on a schedule while Tsundoku runs, including in the tray. Failed checks wait for the next cycle.",
+      modes: {
+        off: "Off",
+        auto: "Auto",
+        manual: "Manual",
+      },
       off: "Off",
-      every: (hours: number) => (hours === 1 ? "Every Hour" : `Every ${hours} Hours`),
+      followGlobal: "Follow Global",
+      manualOnly: "Manual Only",
+      minInterval: "Minimum Interval",
+      maxCap: "Maximum Cap",
+      followGlobalCap: "Follow Global Cap",
+      noCap: "No Cap",
+      interval: "Interval",
+      every: (hours: number) =>
+        hours === 1
+          ? "Every Hour"
+          : hours === 24
+            ? "Every 24 Hours"
+            : hours > 24 && hours % 24 === 0
+              ? `Every ${hours / 24} Days`
+              : `Every ${hours} Hours`,
       daily: "Daily at a Time",
       timeLabel: "Check Time",
+      sourceScheduleLabel: "Check Schedule",
+      sourceScheduleHint: (globalSummary: string) =>
+        `Follow Global uses Settings → Downloads → Feeds (${globalSummary}).`,
+      menuLabel: "Check Schedule",
+      editSchedule: "Edit Schedule…",
+      autoRangeSummary: (min: string, max: string | null) =>
+        max === null ? `Auto · ${min}+ (No Cap)` : `Auto · ${min}–${max}`,
+      dailyAtSummary: (time: string) => `Daily at ${time}`,
       notifyNew: "Notify When Scheduled Checks Find New Items",
       notifyNewHint: "Shows one summary notification per scheduled run while Tsundoku's window isn't in front.",
-      notifyNewNeedsSchedule: "Turn on Check Automatically under Downloads → Feeds to enable this.",
+      notifyNewNeedsSchedule:
+        "Turn on Check Automatically under Downloads → Feeds, or enable a schedule on a source, to enable this.",
     },
     background: "Running in the Background",
     /** Its name in the sidebar's list of sections, where the full one doesn't fit. */

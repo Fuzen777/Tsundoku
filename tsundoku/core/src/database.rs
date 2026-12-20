@@ -529,6 +529,8 @@ const MIGRATIONS: &[&str] = &[
     // 57: optional clip time range and exact-cut flag on queue_items (TSUN-131).
     "ALTER TABLE queue_items ADD COLUMN clip_range TEXT;
     ALTER TABLE queue_items ADD COLUMN exact_cut INTEGER NOT NULL DEFAULT 0;",
+    // 58: per-source check schedule override JSON (`SourceScheduleOverride`, NULL = Follow Global; TSUN-144).
+    "ALTER TABLE watched_sources ADD COLUMN schedule TEXT;",
 ];
 
 pub struct Database {
@@ -1391,6 +1393,38 @@ mod tests {
             .unwrap();
         assert_eq!(clip_range, None);
         assert_eq!(exact_cut, 0);
+    }
+
+    #[test]
+    fn adds_schedule_column_to_watched_sources() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tsundoku.db");
+        let schedule_migration = MIGRATIONS
+            .iter()
+            .position(|migration| {
+                migration.contains("ALTER TABLE watched_sources ADD COLUMN schedule")
+            })
+            .unwrap();
+        {
+            let mut connection = Connection::open(&path).unwrap();
+            for (index, migration) in MIGRATIONS.iter().take(schedule_migration).enumerate() {
+                run_migration(&mut connection, index, migration).unwrap();
+            }
+            connection
+                .execute(
+                    "INSERT INTO watched_sources (url, kind, name, site_name, added_at)
+                     VALUES ('https://youtube.com/@artist', 'channel', 'Artist', 'youtube.com', 10)",
+                    [],
+                )
+                .unwrap();
+        }
+        let database = Database::open(&path).unwrap();
+        assert_eq!(version(&database), MIGRATIONS.len() as i64);
+        let schedule: Option<String> = database
+            .lock()
+            .query_row("SELECT schedule FROM watched_sources", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(schedule, None);
     }
 
     #[test]

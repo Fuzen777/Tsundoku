@@ -9,7 +9,7 @@ use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, UriSchemeContext, UriSchemeResponder};
 use tsundoku_core::browsers::CookieSource;
 use tsundoku_core::downloads::DownloadError;
-use tsundoku_core::settings::WatchedSettings;
+use tsundoku_core::settings::{SourceScheduleOverride, WatchedSettings};
 use tsundoku_core::watched::picture::{self, PictureCrop};
 use tsundoku_core::watched::{
     AddedWatchedSource, ItemKey, NewWatchedSource, ScheduledCheckSummary, WatchedEditParams,
@@ -67,11 +67,27 @@ pub fn add_watched_source(
 /// Settings → Watched's), Unpack Archives (`None` for the rules', else Settings → Archives'), and Cookie Container.
 #[tauri::command]
 pub fn edit_watched_source(
+    app: AppHandle,
     watched: Watched<'_>,
     id: i64,
     params: WatchedEditParams,
 ) -> Result<(), WatchedError> {
-    watched.edit_source(id, params)
+    watched.edit_source(id, params)?;
+    crate::pause::changed(&app);
+    Ok(())
+}
+
+/// Updates only the per-source check schedule override (`None` = Follow Global).
+#[tauri::command]
+pub fn set_watched_schedule_override(
+    app: AppHandle,
+    watched: Watched<'_>,
+    id: i64,
+    schedule_override: Option<SourceScheduleOverride>,
+) -> Result<(), WatchedError> {
+    watched.set_schedule_override(id, schedule_override)?;
+    crate::pause::changed(&app);
+    Ok(())
 }
 
 /// Updates only the cookie source of an existing watched source (`None` for Automatic).

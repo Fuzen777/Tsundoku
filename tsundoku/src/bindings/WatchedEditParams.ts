@@ -2,8 +2,9 @@
 import type { CookieSource } from "./CookieSource";
 import type { NewItemsStart } from "./NewItemsStart";
 import type { RuleUnpacking } from "./RuleUnpacking";
+import type { SourceScheduleOverride } from "./SourceScheduleOverride";
 
 /**
  * Editable fields for an existing watched source (`edit_watched_source`).
  */
-export type WatchedEditParams = { customName: string | null, folder: string | null, presetId: string | null, newItemsStart: NewItemsStart | null, unpack: RuleUnpacking | null, cookieSource: CookieSource | null, };
+export type WatchedEditParams = { customName: string | null, folder: string | null, presetId: string | null, newItemsStart: NewItemsStart | null, unpack: RuleUnpacking | null, cookieSource: CookieSource | null, scheduleOverride: SourceScheduleOverride | null, };

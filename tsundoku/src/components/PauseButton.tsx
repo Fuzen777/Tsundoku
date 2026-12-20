@@ -2,7 +2,8 @@ import { useRef } from "react"
 import { Pause, Play } from "lucide-react"
 import type { ErrorDescription } from "../errors"
 import { anyPaused, NOTHING_PAUSED, pauseButtonLabel, pauseChoices } from "../pause"
-import { useAddingOptions, useChangePaused, usePaused, useWatchedOptions } from "../queries"
+import { useAddingOptions, useChangePaused, usePaused, useWatchedOptions, useWatchedSources } from "../queries"
+import { hasActiveWatchedSchedule } from "../watchedSchedule"
 import { strings } from "../strings"
 import { useContextMenu } from "../useContextMenu"
 import { ContextMenu } from "./ContextMenu"
@@ -19,8 +20,9 @@ export function PauseButton({ onError }: { onError: (error: ErrorDescription) =>
   const { data: paused = NOTHING_PAUSED } = usePaused()
   const { data: adding } = useAddingOptions()
   const { data: watched } = useWatchedOptions()
+  const { data: watchedSources = [] } = useWatchedSources()
   const watching = adding?.watchClipboard ?? false
-  const scheduledWatched = (watched?.schedule.kind ?? "off") !== "off"
+  const scheduledWatched = hasActiveWatchedSchedule(watched?.schedule, watchedSources, watched?.disabledSites)
   const { toggle, set } = useChangePaused(onError)
   const button = useRef<HTMLButtonElement>(null)
   const menu = useContextMenu(button)

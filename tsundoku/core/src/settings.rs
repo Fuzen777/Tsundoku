@@ -826,35 +826,202 @@ pub struct BackgroundSettings {
     pub start_with_windows: bool,
 }
 
-/// How often Tsundoku checks watched sources automatically.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// Default minimum check interval (hours) for Adaptive (`Auto`) Feed scheduling.
+pub const DEFAULT_AUTO_MIN_HOURS: u32 = 1;
+/// Default maximum check interval cap (hours) for Adaptive (`Auto`) Feed scheduling (7 days).
+pub const DEFAULT_AUTO_MAX_HOURS: u32 = 168;
+/// Upper bound (hours) for manual intervals and adaptive caps (30 days).
+pub const MAX_SCHEDULE_HOURS: u32 = 720;
+
+/// Fixed interval or daily local-clock schedule used by `Manual` Feed check timers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export)]
-pub enum WatchedSchedule {
-    #[default]
-    Off,
-    /// Check overdue sources every `hours` hours (1, 3, 6, 12, or 24 in the UI).
+pub enum ManualCheckSchedule {
+    /// Check overdue sources every `hours` hours (`1..=MAX_SCHEDULE_HOURS`).
     Every { hours: u32 },
     /// Check once a day at local clock time (`hour`: 0..=23, `minute`: 0..=59).
     Daily { hour: u8, minute: u8 },
 }
 
-impl WatchedSchedule {
-    /// Whether automatic scheduled checks are enabled.
-    pub fn is_enabled(self) -> bool {
-        !matches!(self, Self::Off)
-    }
-
+impl ManualCheckSchedule {
     /// Normalizes interval and clock bounds.
     pub fn checked(self) -> Self {
         match self {
-            Self::Off => Self::Off,
             Self::Every { hours } => Self::Every {
-                hours: hours.clamp(1, 24),
+                hours: hours.clamp(1, MAX_SCHEDULE_HOURS),
             },
             Self::Daily { hour, minute } => Self::Daily {
                 hour: hour.min(23),
                 minute: minute.min(59),
+            },
+        }
+    }
+}
+
+/// Optional maximum-interval cap override for a single Feed source running in `Auto` mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum AutoCapOverride {
+    /// Inherit the global `Auto` cap (or `DEFAULT_AUTO_MAX_HOURS` when global is not `Auto`).
+    #[default]
+    Global,
+    /// Cap adaptive intervals at `hours` hours (`1..=MAX_SCHEDULE_HOURS`).
+    Hours { hours: u32 },
+    /// Remove the upper cap (still snaps up to `MAX_SCHEDULE_HOURS`).
+    NoCap,
+}
+
+impl AutoCapOverride {
+    pub fn checked(self) -> Self {
+        match self {
+            Self::Global => Self::Global,
+            Self::Hours { hours } => Self::Hours {
+                hours: hours.clamp(1, MAX_SCHEDULE_HOURS),
+            },
+            Self::NoCap => Self::NoCap,
+        }
+    }
+}
+
+/// Per-source automatic check schedule override (`watched_sources.schedule`, `None` = Follow Global).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum SourceScheduleOverride {
+    Auto {
+        #[serde(default)]
+        cap: AutoCapOverride,
+    },
+    Manual {
+        schedule: ManualCheckSchedule,
+    },
+    Off,
+}
+
+impl SourceScheduleOverride {
+    pub fn is_enabled(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    pub fn checked(self) -> Self {
+        match self {
+            Self::Auto { cap } => Self::Auto { cap: cap.checked() },
+            Self::Manual { schedule } => Self::Manual {
+                schedule: schedule.checked(),
+            },
+            Self::Off => Self::Off,
+        }
+    }
+}
+
+/// How often Tsundoku checks watched sources automatically at the global level.
+/// Deserializes both the unified `off` / `auto` / `manual` shape and legacy `every` / `daily` entries cleanly.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum WatchedSchedule {
+    #[default]
+    Off,
+    /// Adaptive cadence derived from recent post gaps, clamped within `[min_hours, max_hours]`.
+    #[serde(rename_all = "camelCase")]
+    #[ts(rename_all = "camelCase")]
+    Auto {
+        min_hours: u32,
+        max_hours: Option<u32>,
+    },
+    /// Fixed interval or daily local-clock time.
+    Manual { schedule: ManualCheckSchedule },
+}
+
+impl<'de> Deserialize<'de> for WatchedSchedule {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(tag = "kind", rename_all = "camelCase")]
+        enum Wire {
+            Off,
+            Auto {
+                #[serde(
+                    default = "default_auto_min_hours",
+                    rename = "minHours",
+                    alias = "min_hours"
+                )]
+                min_hours: u32,
+                #[serde(
+                    default = "default_auto_max_hours",
+                    rename = "maxHours",
+                    alias = "max_hours"
+                )]
+                max_hours: Option<u32>,
+            },
+            Manual {
+                schedule: ManualCheckSchedule,
+            },
+            // Legacy pre-0.2.230 formats migrated transparently into `Manual`.
+            Every {
+                hours: u32,
+            },
+            Daily {
+                hour: u8,
+                minute: u8,
+            },
+        }
+
+        fn default_auto_min_hours() -> u32 {
+            DEFAULT_AUTO_MIN_HOURS
+        }
+        fn default_auto_max_hours() -> Option<u32> {
+            Some(DEFAULT_AUTO_MAX_HOURS)
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        Ok(match wire {
+            Wire::Off => Self::Off,
+            Wire::Auto {
+                min_hours,
+                max_hours,
+            } => Self::Auto {
+                min_hours,
+                max_hours,
+            },
+            Wire::Manual { schedule } => Self::Manual { schedule },
+            Wire::Every { hours } => Self::Manual {
+                schedule: ManualCheckSchedule::Every { hours },
+            },
+            Wire::Daily { hour, minute } => Self::Manual {
+                schedule: ManualCheckSchedule::Daily { hour, minute },
+            },
+        }
+        .checked())
+    }
+}
+
+impl WatchedSchedule {
+    /// Whether global automatic scheduled checks are enabled.
+    pub fn is_enabled(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    /// Normalizes interval, floor/cap, and clock bounds.
+    pub fn checked(self) -> Self {
+        match self {
+            Self::Off => Self::Off,
+            Self::Auto {
+                min_hours,
+                max_hours,
+            } => {
+                let min = min_hours.clamp(1, MAX_SCHEDULE_HOURS);
+                Self::Auto {
+                    min_hours: min,
+                    max_hours: max_hours.map(|hours| hours.clamp(min, MAX_SCHEDULE_HOURS)),
+                }
+            }
+            Self::Manual { schedule } => Self::Manual {
+                schedule: schedule.checked(),
             },
         }
     }
@@ -2518,19 +2685,58 @@ mod tests {
         let parsed = store_in(&folder).get().watched.checked();
         assert_eq!(
             parsed.schedule,
-            WatchedSchedule::Daily {
-                hour: 23,
-                minute: 59
+            WatchedSchedule::Manual {
+                schedule: ManualCheckSchedule::Daily {
+                    hour: 23,
+                    minute: 59
+                }
             }
         );
         assert!(!parsed.notify_new);
+        // Legacy `every` JSON migrates transparently into `Manual`.
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{ "watched": { "schedule": { "kind": "every", "hours": 6 } } }"#,
+        )
+        .unwrap();
         assert_eq!(
-            WatchedSchedule::Every { hours: 0 }.checked(),
-            WatchedSchedule::Every { hours: 1 }
+            store_in(&folder).get().watched.schedule,
+            WatchedSchedule::Manual {
+                schedule: ManualCheckSchedule::Every { hours: 6 }
+            }
+        );
+        // New `auto` JSON clamps min/max cleanly.
+        fs::write(
+            folder.path().join("settings.json"),
+            r#"{ "watched": { "schedule": { "kind": "auto", "minHours": 6, "maxHours": 3 } } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            store_in(&folder).get().watched.schedule,
+            WatchedSchedule::Auto {
+                min_hours: 6,
+                max_hours: Some(6)
+            }
         );
         assert_eq!(
-            WatchedSchedule::Every { hours: 48 }.checked(),
-            WatchedSchedule::Every { hours: 24 }
+            WatchedSchedule::Manual {
+                schedule: ManualCheckSchedule::Every { hours: 0 }
+            }
+            .checked(),
+            WatchedSchedule::Manual {
+                schedule: ManualCheckSchedule::Every { hours: 1 }
+            }
+        );
+        assert_eq!(
+            WatchedSchedule::Manual {
+                schedule: ManualCheckSchedule::Every { hours: 1000 }
+            }
+            .checked(),
+            WatchedSchedule::Manual {
+                schedule: ManualCheckSchedule::Every {
+                    hours: MAX_SCHEDULE_HOURS
+                }
+            }
         );
 
         fs::write(

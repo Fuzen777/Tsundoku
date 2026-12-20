@@ -2231,7 +2231,7 @@ fn streams_watched_check_progress_events_and_clears_at_end() {
 
 #[test]
 fn scheduled_check_skips_recent_and_held_sources_and_emits_one_summary() {
-    use crate::settings::{WatchedSchedule, WatchedSettings};
+    use crate::settings::{ManualCheckSchedule, WatchedSchedule, WatchedSettings};
 
     let test = Test::new();
     let now = now_seconds();
@@ -2281,7 +2281,9 @@ fn scheduled_check_skips_recent_and_held_sources_and_emits_one_summary() {
 
     test.sources
         .set_options(WatchedSettings {
-            schedule: WatchedSchedule::Every { hours: 3 },
+            schedule: WatchedSchedule::Manual {
+                schedule: ManualCheckSchedule::Every { hours: 3 },
+            },
             ..WatchedSettings::default()
         })
         .unwrap();
@@ -2323,7 +2325,7 @@ fn scheduled_check_skips_recent_and_held_sources_and_emits_one_summary() {
 
 #[test]
 fn scheduled_check_respects_pause_and_clears_pause_when_toggled() {
-    use crate::settings::{WatchedSchedule, WatchedSettings};
+    use crate::settings::{ManualCheckSchedule, WatchedSchedule, WatchedSettings};
 
     let test = Test::new();
     let now = now_seconds();
@@ -2335,7 +2337,9 @@ fn scheduled_check_respects_pause_and_clears_pause_when_toggled() {
     test.reader.lists(&["a2", "a1"]);
 
     let enabled = WatchedSettings {
-        schedule: WatchedSchedule::Every { hours: 1 },
+        schedule: WatchedSchedule::Manual {
+            schedule: ManualCheckSchedule::Every { hours: 1 },
+        },
         ..WatchedSettings::default()
     };
     test.sources.set_options(enabled.clone()).unwrap();
@@ -2364,7 +2368,7 @@ fn scheduled_check_respects_pause_and_clears_pause_when_toggled() {
 
 #[test]
 fn scheduled_check_records_error_quietly_without_summary() {
-    use crate::settings::{WatchedSchedule, WatchedSettings};
+    use crate::settings::{ManualCheckSchedule, WatchedSchedule, WatchedSettings};
 
     let test = Test::new();
     let now = now_seconds();
@@ -2378,7 +2382,9 @@ fn scheduled_check_records_error_quietly_without_summary() {
     });
     test.sources
         .set_options(WatchedSettings {
-            schedule: WatchedSchedule::Every { hours: 1 },
+            schedule: WatchedSchedule::Manual {
+                schedule: ManualCheckSchedule::Every { hours: 1 },
+            },
             ..WatchedSettings::default()
         })
         .unwrap();
@@ -2397,7 +2403,7 @@ fn scheduled_check_records_error_quietly_without_summary() {
 
 #[test]
 fn scheduler_thread_runs_after_settle_and_stops_on_drop() {
-    use crate::settings::{WatchedSchedule, WatchedSettings};
+    use crate::settings::{ManualCheckSchedule, WatchedSchedule, WatchedSettings};
 
     let test = Test::new();
     let now = now_seconds();
@@ -2409,7 +2415,9 @@ fn scheduler_thread_runs_after_settle_and_stops_on_drop() {
     test.reader.lists(&["a2", "a1"]);
     test.sources
         .set_options(WatchedSettings {
-            schedule: WatchedSchedule::Every { hours: 1 },
+            schedule: WatchedSchedule::Manual {
+                schedule: ManualCheckSchedule::Every { hours: 1 },
+            },
             ..WatchedSettings::default()
         })
         .unwrap();
@@ -2435,7 +2443,7 @@ fn scheduler_thread_runs_after_settle_and_stops_on_drop() {
 
 #[test]
 fn disabling_sources_and_sites_independently_skips_batch_and_scheduled_checks() {
-    use crate::settings::{WatchedSchedule, WatchedSettings};
+    use crate::settings::{ManualCheckSchedule, WatchedSchedule, WatchedSettings};
 
     let test = Test::new();
     let now = now_seconds();
@@ -2542,7 +2550,9 @@ fn disabling_sources_and_sites_independently_skips_batch_and_scheduled_checks() 
     test.reader.lists(&["new_b", "b1"]);
     test.sources
         .set_options(WatchedSettings {
-            schedule: WatchedSchedule::Every { hours: 1 },
+            schedule: WatchedSchedule::Manual {
+                schedule: ManualCheckSchedule::Every { hours: 1 },
+            },
             ..WatchedSettings::default()
         })
         .unwrap();
@@ -2558,6 +2568,116 @@ fn disabling_sources_and_sites_independently_skips_batch_and_scheduled_checks() 
     // Turning A back on makes its new item count immediately without losing it.
     test.sources.set_disabled(id_a, false).unwrap();
     assert_eq!(test.sources.new_count(), 2);
+}
+
+#[test]
+fn per_source_schedule_overrides_work_with_global_off_and_manual_check_all() {
+    use crate::settings::{
+        AutoCapOverride, ManualCheckSchedule, SourceScheduleOverride, WatchedSchedule,
+        WatchedSettings,
+    };
+
+    let test = Test::new();
+    let now = now_seconds();
+    let overridden_manual = test.add_at(
+        "https://www.youtube.com/@manual/videos",
+        &["m1"],
+        FirstItems::FromNow,
+    );
+    let follow_global = test.add_at(
+        "https://www.youtube.com/@global/videos",
+        &["g1"],
+        FirstItems::FromNow,
+    );
+    let overridden_off = test.add_at(
+        "https://www.instagram.com/manualonly/",
+        &["o1"],
+        FirstItems::FromNow,
+    );
+
+    for id in [overridden_manual, follow_global, overridden_off] {
+        test.sources
+            .store
+            .set_checked(id, now - 30 * 3600, None)
+            .unwrap();
+    }
+
+    // Global Off + one source overridden to Manual -> schedule_enabled() is true, only that source runs!
+    test.sources
+        .set_schedule_override(
+            overridden_manual,
+            Some(SourceScheduleOverride::Manual {
+                schedule: ManualCheckSchedule::Every { hours: 1 },
+            }),
+        )
+        .unwrap();
+    assert!(test.sources.schedule_enabled());
+    assert_eq!(
+        test.source(overridden_manual).schedule_info.effective_mode,
+        EffectiveScheduleMode::Manual
+    );
+    assert!(test.source(overridden_manual).schedule_info.overridden);
+    assert_eq!(
+        test.source(follow_global).schedule_info.effective_mode,
+        EffectiveScheduleMode::Off
+    );
+    test.reader
+        .lists_for("https://www.youtube.com/@manual/videos", &["m2", "m1"]);
+    assert_eq!(test.sources.run_scheduled_due(), 1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while test.source(overridden_manual).checking {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(test.source(overridden_manual).new_items.len(), 1);
+    assert_eq!(test.source(follow_global).new_items.len(), 0);
+
+    // Global Auto + one source overridden to Off -> scheduler skips `overridden_off`, Check All still checks it!
+    test.sources
+        .set_schedule_override(overridden_off, Some(SourceScheduleOverride::Off))
+        .unwrap();
+    test.sources
+        .set_schedule_override(
+            follow_global,
+            Some(SourceScheduleOverride::Auto {
+                cap: AutoCapOverride::Hours { hours: 24 },
+            }),
+        )
+        .unwrap();
+    test.sources
+        .set_options(WatchedSettings {
+            schedule: WatchedSchedule::Auto {
+                min_hours: 1,
+                max_hours: Some(168),
+            },
+            ..WatchedSettings::default()
+        })
+        .unwrap();
+    test.sources
+        .store
+        .set_checked(overridden_manual, now - 300, None)
+        .unwrap();
+    test.reader
+        .lists_for("https://www.youtube.com/@global/videos", &["g2", "g1"]);
+    test.reader
+        .lists_for("https://www.instagram.com/manualonly/", &["o2", "o1"]);
+    assert_eq!(test.sources.run_scheduled_due(), 1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while test.source(follow_global).checking {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(test.source(follow_global).new_items.len(), 1);
+    assert_eq!(test.source(overridden_off).new_items.len(), 0);
+
+    // Manual Check All checks even a source whose automatic timer is Off.
+    test.sources.check_many(&[overridden_off]).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while test.source(overridden_off).checking {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(test.source(overridden_off).new_items.len(), 1);
 }
 
 #[test]

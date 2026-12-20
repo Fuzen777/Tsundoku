@@ -10,28 +10,58 @@ import { NOTHING_PAUSED } from "../../pause"
 import { usePaused, useSaveWatchedOptions, useWatchedSources } from "../../queries"
 import { strings } from "../../strings"
 import {
+  AUTO_CAP_HOURS,
+  AUTO_MIN_HOURS,
+  DEFAULT_AUTO_MAX_HOURS,
+  DEFAULT_AUTO_MIN_HOURS,
+  DEFAULT_DAILY_TIME,
   formatTimeInputValue,
+  MANUAL_INTERVAL_HOURS,
+  manualFromOptionValue,
+  manualOptionValue,
   parseTimeInputValue,
-  SCHEDULE_INTERVAL_HOURS,
-  scheduleFromOptionValue,
-  scheduleOptionValue,
   useWatchedScheduleStatus,
 } from "../../watchedSchedule"
-import { isSourceEffectivelyDisabled, NEW_ITEMS_STARTS } from "../../watchedSources"
+import { NEW_ITEMS_STARTS } from "../../watchedSources"
 
 const text = strings.settings
 const scheduleText = text.watchedSchedule
 const watchedText = strings.watched
 
-/** Settings → Watched: whether what checks find starts ticked, and how often sources are checked automatically. */
+type GlobalScheduleMode = WatchedSchedule["kind"]
+
+const MODE_OPTIONS: readonly { value: GlobalScheduleMode; label: string }[] = [
+  { value: "off", label: scheduleText.modes.off },
+  { value: "auto", label: scheduleText.modes.auto },
+  { value: "manual", label: scheduleText.modes.manual },
+]
+
+/** Settings → Downloads → Feeds: new items default and unified Off | Auto | Manual check scheduling with Auto floor/cap. */
 export function WatchedSection() {
   const { options, save, error } = useSaveWatchedOptions()
   const { data: sources = [] } = useWatchedSources()
   const { data: paused = NOTHING_PAUSED } = usePaused()
   const schedule: WatchedSchedule = options?.schedule ?? { kind: "off" }
   const disabledSites = options?.disabledSites ?? []
-  const eligibleSources = sources.filter((source) => !isSourceEffectivelyDisabled(source, disabledSites))
-  const scheduleStatus = useWatchedScheduleStatus(schedule, eligibleSources, paused.watched)
+  const scheduleStatus = useWatchedScheduleStatus(schedule, sources, paused.watched, disabledSites)
+
+  const switchMode = (nextMode: GlobalScheduleMode) => {
+    if (nextMode === "off") {
+      void save({ schedule: { kind: "off" } })
+    } else if (nextMode === "auto") {
+      const next =
+        schedule.kind === "auto"
+          ? schedule
+          : { kind: "auto" as const, minHours: DEFAULT_AUTO_MIN_HOURS, maxHours: DEFAULT_AUTO_MAX_HOURS }
+      void save({ schedule: next })
+    } else {
+      const next =
+        schedule.kind === "manual"
+          ? schedule
+          : { kind: "manual" as const, schedule: { kind: "every" as const, hours: 6 } }
+      void save({ schedule: next })
+    }
+  }
 
   return (
     <Section
@@ -54,33 +84,96 @@ export function WatchedSection() {
           />
         </Field>
         <Field label={scheduleText.label} hint={scheduleText.hint}>
-          <div className="flex flex-wrap items-center gap-2">
-            <SelectInput
-              aria-label={scheduleText.label}
-              value={scheduleOptionValue(schedule)}
-              disabled={!options}
-              onChange={(event) => void save({ schedule: scheduleFromOptionValue(event.target.value, schedule) })}
-            >
-              <option value="off">{scheduleText.off}</option>
-              {SCHEDULE_INTERVAL_HOURS.map((hours) => (
-                <option key={hours} value={`every:${hours}`}>
-                  {scheduleText.every(hours)}
-                </option>
-              ))}
-              <option value="daily">{scheduleText.daily}</option>
-            </SelectInput>
-            {schedule.kind === "daily" && (
-              <input
-                type="time"
-                aria-label={scheduleText.timeLabel}
-                value={formatTimeInputValue(schedule.hour, schedule.minute)}
+          <div className="flex flex-col gap-2.5">
+            <div>
+              <SegmentedControl<GlobalScheduleMode>
+                label={scheduleText.label}
+                options={MODE_OPTIONS}
+                value={schedule.kind}
                 disabled={!options}
-                className={classes(INPUT_CLASSES, "w-auto tabular-nums")}
-                onChange={(event) => {
-                  const parsed = parseTimeInputValue(event.target.value)
-                  if (parsed) void save({ schedule: { kind: "daily", ...parsed } })
-                }}
+                onChange={switchMode}
               />
+            </div>
+            {schedule.kind === "auto" && (
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-2 text-xs text-fg-secondary">
+                  <span>{scheduleText.minInterval}</span>
+                  <SelectInput
+                    aria-label={scheduleText.minInterval}
+                    value={String(schedule.minHours)}
+                    disabled={!options}
+                    onChange={(event) => {
+                      const minHours = Number(event.target.value)
+                      const maxHours =
+                        schedule.maxHours === null ? null : Math.max(minHours, schedule.maxHours)
+                      void save({ schedule: { kind: "auto", minHours, maxHours } })
+                    }}
+                  >
+                    {AUTO_MIN_HOURS.map((hours) => (
+                      <option key={hours} value={String(hours)}>
+                        {scheduleText.every(hours)}
+                      </option>
+                    ))}
+                  </SelectInput>
+                </label>
+                <label className="flex items-center gap-2 text-xs text-fg-secondary">
+                  <span>{scheduleText.maxCap}</span>
+                  <SelectInput
+                    aria-label={scheduleText.maxCap}
+                    value={schedule.maxHours === null ? "none" : String(schedule.maxHours)}
+                    disabled={!options}
+                    onChange={(event) => {
+                      const raw = event.target.value
+                      const maxHours = raw === "none" ? null : Math.max(schedule.minHours, Number(raw))
+                      void save({ schedule: { kind: "auto", minHours: schedule.minHours, maxHours } })
+                    }}
+                  >
+                    {AUTO_CAP_HOURS.filter((hours) => hours >= schedule.minHours).map((hours) => (
+                      <option key={hours} value={String(hours)}>
+                        {scheduleText.every(hours)}
+                      </option>
+                    ))}
+                    <option value="none">{scheduleText.noCap}</option>
+                  </SelectInput>
+                </label>
+              </div>
+            )}
+            {schedule.kind === "manual" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <SelectInput
+                  aria-label={scheduleText.interval}
+                  value={manualOptionValue(schedule.schedule)}
+                  disabled={!options}
+                  onChange={(event) =>
+                    void save({
+                      schedule: {
+                        kind: "manual",
+                        schedule: manualFromOptionValue(event.target.value, schedule.schedule),
+                      },
+                    })
+                  }
+                >
+                  {MANUAL_INTERVAL_HOURS.map((hours) => (
+                    <option key={hours} value={`every:${hours}`}>
+                      {scheduleText.every(hours)}
+                    </option>
+                  ))}
+                  <option value="daily">{scheduleText.daily}</option>
+                </SelectInput>
+                {schedule.schedule.kind === "daily" && (
+                  <input
+                    type="time"
+                    aria-label={scheduleText.timeLabel}
+                    value={formatTimeInputValue(schedule.schedule.hour, schedule.schedule.minute)}
+                    disabled={!options}
+                    className={classes(INPUT_CLASSES, "w-auto tabular-nums")}
+                    onChange={(event) => {
+                      const parsed = parseTimeInputValue(event.target.value) ?? DEFAULT_DAILY_TIME
+                      void save({ schedule: { kind: "manual", schedule: { kind: "daily", ...parsed } } })
+                    }}
+                  />
+                )}
+              </div>
             )}
           </div>
           {scheduleStatus && (

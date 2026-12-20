@@ -6,6 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener"
 import { formatSlowIpcMessage, SLOW_IPC_THRESHOLD_MS } from "./debugLog"
 import type { FileType } from "./bindings/FileType"
 import { DEFAULT_FILE_TYPES } from "./fileTypes"
+import { hasActiveWatchedSchedule } from "./watchedSchedule"
 import { relaunch } from "@tauri-apps/plugin-process"
 import { check } from "@tauri-apps/plugin-updater"
 import type { AddedLinks } from "./bindings/AddedLinks"
@@ -118,6 +119,7 @@ import type { RuleExamples } from "./bindings/RuleExamples"
 import type { ShownError } from "./bindings/ShownError"
 import type { SiteSignIn } from "./bindings/SiteSignIn"
 import type { SiteSignInSessionState } from "./bindings/SiteSignInSessionState"
+import type { SourceScheduleOverride } from "./bindings/SourceScheduleOverride"
 import type { SupportedSites } from "./bindings/SupportedSites"
 import type { TakeBrowserRule } from "./bindings/TakeBrowserRule"
 import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
@@ -1926,7 +1928,7 @@ function pausedInBrowser(): Paused {
     torrents: addressHas("paused"),
     seeding: addressHas("paused"),
     clipboard: addressHas("paused") && standIns.addingOptions.watchClipboard,
-    watched: addressHas("paused") && standIns.watchedOptions.schedule.kind !== "off",
+    watched: addressHas("paused") && hasActiveWatchedSchedule(standIns.watchedOptions.schedule, standIns.watchedSources(), standIns.watchedOptions.disabledSites),
   }
   return standInPaused
 }
@@ -1954,7 +1956,7 @@ export function togglePaused(): Promise<Paused> {
       torrents: pausing,
       seeding: pausing,
       clipboard: pausing && standIns.addingOptions.watchClipboard,
-      watched: pausing && standIns.watchedOptions.schedule.kind !== "off",
+      watched: pausing && hasActiveWatchedSchedule(standIns.watchedOptions.schedule, standIns.watchedSources(), standIns.watchedOptions.disabledSites),
     })
   }
   return invoke<Paused>("toggle_paused")
@@ -2249,6 +2251,18 @@ export async function setWatchedCookieSource(id: number, cookieSource: CookieSou
   await invoke("set_watched_cookie_source", { id, cookieSource })
 }
 
+/** Updates only a watched source's per-source check schedule override (`null` = Follow Global). */
+export async function setWatchedScheduleOverride(
+  id: number,
+  scheduleOverride: SourceScheduleOverride | null,
+): Promise<void> {
+  if (!isTauri()) {
+    standIns.setWatchedScheduleOverride(id, scheduleOverride)
+    return
+  }
+  await invoke("set_watched_schedule_override", { id, scheduleOverride })
+}
+
 /** Resolves a live Save In folder preview for a watched source or a listing being watched. */
 export function previewWatchedFolder(request: WatchedFolderPreviewRequest): Promise<WatchedFolderPreview | null> {
   if (!isTauri()) return Promise.resolve(standIns.watchedFolderPreview(request))
@@ -2264,7 +2278,7 @@ export function getWatchedOptions(): Promise<WatchedSettings> {
 /** Saves Settings → Watched, and resolves to the options as saved. Rejects with a DownloadError. */
 export function saveWatchedOptions(options: WatchedSettings): Promise<WatchedSettings> {
   if (!isTauri()) {
-    standIns.watchedOptions = { ...options }
+    standIns.saveWatchedOptions(options)
     return Promise.resolve({ ...standIns.watchedOptions })
   }
   return invoke<WatchedSettings>("save_watched_options", { options })

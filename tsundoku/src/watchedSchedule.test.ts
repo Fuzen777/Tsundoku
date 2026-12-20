@@ -1,128 +1,128 @@
 import { describe, expect, it } from "vitest"
 import type { WatchedSchedule } from "./bindings/WatchedSchedule"
+import type { WatchedSource } from "./bindings/WatchedSource"
 import { formatClockTime } from "./format"
 import { shouldSwitchToAllNew } from "./queueEvents"
 import {
+  capOverrideFromOptionValue,
+  capOverrideOptionValue,
+  computeStandInScheduleInfo,
+  describeSourceTimer,
   describeWatchedSchedule,
+  formatGlobalScheduleSummary,
   formatTimeInputValue,
-  nextScheduledCheckMs,
+  hasActiveWatchedSchedule,
+  manualFromOptionValue,
+  manualOptionValue,
   parseTimeInputValue,
-  scheduleFromOptionValue,
-  scheduleOptionValue,
 } from "./watchedSchedule"
 
+type SampleSource = Pick<WatchedSource, "disabled" | "siteName" | "scheduleOverride" | "scheduleInfo">
+
+function makeSource(
+  globalSchedule: WatchedSchedule,
+  scheduleOverride: WatchedSource["scheduleOverride"],
+  lastCheckedAt: number | null,
+  medianPostGapSecs: number | null,
+  nowSec: number,
+  disabled = false,
+): SampleSource {
+  return {
+    disabled,
+    siteName: "youtube.com",
+    scheduleOverride,
+    scheduleInfo: computeStandInScheduleInfo(
+      globalSchedule,
+      scheduleOverride,
+      lastCheckedAt,
+      disabled,
+      medianPostGapSecs,
+      nowSec,
+    ),
+  }
+}
+
 describe("watchedSchedule helpers", () => {
-  it("round-trips schedule option values and daily time input strings", () => {
-    const off: WatchedSchedule = { kind: "off" }
-    const every6: WatchedSchedule = { kind: "every", hours: 6 }
-    const daily: WatchedSchedule = { kind: "daily", hour: 21, minute: 5 }
+  it("round-trips manual intervals, cap overrides, daily times, and global summaries", () => {
+    expect(manualOptionValue({ kind: "every", hours: 72 })).toBe("every:72")
+    expect(manualOptionValue({ kind: "daily", hour: 21, minute: 5 })).toBe("daily")
+    expect(manualFromOptionValue("every:168")).toEqual({ kind: "every", hours: 168 })
+    expect(manualFromOptionValue("daily")).toEqual({ kind: "daily", hour: 9, minute: 0 })
 
-    expect(scheduleOptionValue(off)).toBe("off")
-    expect(scheduleOptionValue(every6)).toBe("every:6")
-    expect(scheduleOptionValue(daily)).toBe("daily")
-
-    expect(scheduleFromOptionValue("every:12", off)).toEqual({ kind: "every", hours: 12 })
-    expect(scheduleFromOptionValue("daily", off)).toEqual({ kind: "daily", hour: 9, minute: 0 })
-    expect(scheduleFromOptionValue("daily", daily)).toEqual(daily)
-    expect(scheduleFromOptionValue("off", daily)).toEqual({ kind: "off" })
+    expect(capOverrideOptionValue({ kind: "global" })).toBe("global")
+    expect(capOverrideOptionValue({ kind: "hours", hours: 48 })).toBe("hours:48")
+    expect(capOverrideOptionValue({ kind: "noCap" })).toBe("noCap")
+    expect(capOverrideFromOptionValue("hours:72")).toEqual({ kind: "hours", hours: 72 })
+    expect(capOverrideFromOptionValue("noCap")).toEqual({ kind: "noCap" })
 
     expect(formatTimeInputValue(7, 5)).toBe("07:05")
     expect(parseTimeInputValue("21:45")).toEqual({ hour: 21, minute: 45 })
     expect(parseTimeInputValue("25:00")).toBeNull()
-    expect(parseTimeInputValue("bad")).toBeNull()
+
+    expect(formatGlobalScheduleSummary({ kind: "off" })).toBe("Off")
+    expect(formatGlobalScheduleSummary({ kind: "auto", minHours: 1, maxHours: 168 })).toBe("Auto · 1h–7d")
+    expect(formatGlobalScheduleSummary({ kind: "auto", minHours: 3, maxHours: null })).toBe("Auto · 3h+ (No Cap)")
+    expect(formatGlobalScheduleSummary({ kind: "manual", schedule: { kind: "every", hours: 72 } })).toBe("Every 3 Days")
   })
 
-  it("computes next check timestamps and subtle status labels", () => {
+  it("handles mixed global and per-source overrides and subtle card timer hints", () => {
     const now = new Date(2026, 11, 13, 8, 0, 0, 0).getTime()
     const nowSec = Math.floor(now / 1000)
 
-    expect(describeWatchedSchedule({ kind: "off" }, [{ lastCheckedAt: null, checking: false }], false, now)).toBeNull()
+    const off: WatchedSchedule = { kind: "off" }
+    const globalAuto: WatchedSchedule = { kind: "auto", minHours: 1, maxHours: 168 }
 
-    expect(
-      describeWatchedSchedule({ kind: "every", hours: 3 }, [{ lastCheckedAt: nowSec, checking: false }], true, now),
-    ).toEqual({
-      text: "Scheduled checks paused",
-      paused: true,
-      tooltip: "Scheduled checks are paused. Resume them from the Pause button in the title bar.",
+    // Global Off with no overrides -> inactive
+    const quiet = makeSource(off, null, nowSec - 3600, null, nowSec)
+    expect(hasActiveWatchedSchedule(off, [quiet])).toBe(false)
+    expect(describeWatchedSchedule(off, [quiet], false, now, "en-US")).toBeNull()
+    expect(describeSourceTimer(quiet, off, false, now, "en-US")).toBeNull()
+
+    // Global Off with one overridden Auto source -> active!
+    const autoOverride = makeSource(off, { kind: "auto", cap: { kind: "global" } }, nowSec - 3600, 14 * 86_400, nowSec)
+    expect(hasActiveWatchedSchedule(off, [quiet, autoOverride])).toBe(true)
+    const hint = describeSourceTimer(autoOverride, off, false, now, "en-US")
+    expect(hint?.text).toContain("Auto · next in")
+    expect(hint?.tooltip).toContain("Posts ~every 14d → checking every 3d")
+
+    // Learning Auto source (no median post gap yet)
+    const learning = makeSource(globalAuto, null, nowSec - 3600, null, nowSec)
+    const learningHint = describeSourceTimer(learning, globalAuto, false, now, "en-US")
+    expect(learningHint?.tooltip).toContain("learning post pace")
+
+    // Per-source Off overriding an active global schedule -> "Manual only"
+    const manualOnly = makeSource(globalAuto, { kind: "off" }, nowSec - 3600, null, nowSec)
+    expect(describeSourceTimer(manualOnly, globalAuto, false, now, "en-US")).toEqual({
+      text: "Manual only",
+      tooltip: "Automatic checks are turned off for this source. Use Check Now or Check All to check it.",
+      muted: true,
     })
 
-    expect(describeWatchedSchedule({ kind: "every", hours: 3 }, [], false, now)).toEqual({
-      text: "Starts once you follow a source.",
-      paused: false,
-    })
+    // Non-overridden fixed manual schedule stays quiet on individual cards
+    const globalManual: WatchedSchedule = { kind: "manual", schedule: { kind: "every", hours: 6 } }
+    const inheritingManual = makeSource(globalManual, null, nowSec - 3600, null, nowSec)
+    expect(describeSourceTimer(inheritingManual, globalManual, false, now, "en-US")).toBeNull()
 
-    // Within 60s -> Next check soon with no tooltip.
-    expect(
-      describeWatchedSchedule({ kind: "every", hours: 1 }, [{ lastCheckedAt: nowSec - 3570, checking: false }], false, now, "en-US"),
-    ).toEqual({ text: "Next check soon", paused: false })
+    // Relative countdown within 24h + exact clock tooltip
+    const status = describeWatchedSchedule(globalManual, [inheritingManual], false, now, "en-US")
+    expect(status).toEqual({ text: "Next check in 5h", paused: false, tooltip: "Next check: 1:00 PM" })
 
-    // 45 minutes out -> relative countdown + exact clock time in tooltip.
-    expect(
-      describeWatchedSchedule({ kind: "every", hours: 1 }, [{ lastCheckedAt: nowSec - 900, checking: false }], false, now, "en-US"),
-    ).toEqual({ text: "Next check in 45m", paused: false, tooltip: "Next check: 8:45 AM" })
+    // Paused state
+    expect(describeWatchedSchedule(globalManual, [inheritingManual], true, now, "en-US")?.paused).toBe(true)
 
-    // Checked 1 hour ago on a 3h interval -> next check in 2 hours (10:00 AM).
-    expect(nextScheduledCheckMs({ kind: "every", hours: 3 }, [{ lastCheckedAt: nowSec - 3600 }], now)).toBe(
-      (nowSec + 2 * 3600) * 1000,
+    // Beyond 24h -> exact clock readout
+    const manual3d = makeSource(
+      off,
+      { kind: "manual", schedule: { kind: "every", hours: 72 } },
+      nowSec - 3600,
+      null,
+      nowSec,
     )
-    const status = describeWatchedSchedule(
-      { kind: "every", hours: 3 },
-      [{ lastCheckedAt: nowSec - 3600, checking: false }],
-      false,
-      now,
-      "en-US",
-    )
-    expect(status).toEqual({ text: "Next check in 2h", paused: false, tooltip: "Next check: 10:00 AM" })
-
-    // 2h 15m out -> combined hours + minutes countdown.
-    expect(
-      describeWatchedSchedule(
-        { kind: "every", hours: 3 },
-        [{ lastCheckedAt: nowSec - 45 * 60, checking: false }],
-        false,
-        now,
-        "en-US",
-      ),
-    ).toEqual({ text: "Next check in 2h 15m", paused: false, tooltip: "Next check: 10:15 AM" })
-
-    // Exactly 24h out -> relative countdown still applies with tooltip.
-    const exact24h = now + 24 * 3600 * 1000
-    expect(
-      describeWatchedSchedule(
-        { kind: "every", hours: 24 },
-        [{ lastCheckedAt: nowSec, checking: false }],
-        false,
-        now,
-        "en-US",
-      ),
-    ).toEqual({
-      text: "Next check in 24h",
-      paused: false,
-      tooltip: `Next check: ${formatClockTime(exact24h, "en-US", undefined, now)}`,
-    })
-
-    // Beyond 24h (e.g. checked after today's 09:00 daily slot while currently 08:00? Simulate 09:30 -> tomorrow 09:00 is 23h 30m,
-    // while checking against yesterday's future slot doesn't happen, so pass a daily schedule whose slot is >24h away via future check timestamp).
-    const atMorning = new Date(2026, 11, 13, 8, 0, 0, 0).getTime()
-    const next25h = atMorning + 25 * 3600 * 1000
-    expect(
-      describeWatchedSchedule(
-        { kind: "every", hours: 24 },
-        [{ lastCheckedAt: Math.floor((atMorning + 3600 * 1000) / 1000), checking: false }],
-        false,
-        atMorning,
-        "en-US",
-      ),
-    ).toEqual({
-      text: `Next check: ${formatClockTime(next25h, "en-US", undefined, atMorning)}`,
+    const expectedMs = (nowSec + 71 * 3600) * 1000
+    expect(describeWatchedSchedule(off, [manual3d], false, now, "en-US")).toEqual({
+      text: `Next check: ${formatClockTime(expectedMs, "en-US", undefined, now)}`,
       paused: false,
     })
-
-    // Daily at 09:00 while local time is 08:00 and source checked yesterday evening -> due at 09:00 today.
-    const yesterdayEveningSec = nowSec - 12 * 3600
-    expect(
-      nextScheduledCheckMs({ kind: "daily", hour: 9, minute: 0 }, [{ lastCheckedAt: yesterdayEveningSec }], now),
-    ).toBe(new Date(2026, 11, 13, 9, 0, 0, 0).getTime())
   })
 })
 

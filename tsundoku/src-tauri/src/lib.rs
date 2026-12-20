@@ -804,6 +804,7 @@ pub fn run() {
             watched::watched_sources,
             watched::add_watched_source,
             watched::edit_watched_source,
+            watched::set_watched_schedule_override,
             watched::set_watched_cookie_source,
             watched::preview_watched_folder,
             watched::watched_options,

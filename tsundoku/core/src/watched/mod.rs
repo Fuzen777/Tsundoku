@@ -23,6 +23,7 @@
 
 pub mod picture;
 pub mod schedule;
+pub use schedule::{EffectiveScheduleMode, WatchedSourceScheduleInfo};
 mod store;
 #[cfg(test)]
 mod tests;
@@ -51,7 +52,7 @@ use crate::local_time;
 use crate::metadata::{PreviewError, VideoInfo};
 use crate::presets::PresetManager;
 use crate::rules::{self, Destination, DestinationSource, RuleSubject, RuleUnpacking};
-use crate::settings::{SettingsStore, WatchedSettings};
+use crate::settings::{SettingsStore, SourceScheduleOverride, WatchedSchedule, WatchedSettings};
 use crate::sites;
 use crate::sync::lock;
 use picture::{PictureCrop, SourcePicture};
@@ -244,6 +245,11 @@ pub struct WatchedSource {
     /// Last concrete `Browser · Profile · Container` identity resolved when checking or following this Feed.
     #[serde(default)]
     pub resolved_cookies: Option<CookieAttribution>,
+    /// Per-source check schedule override (`None` = Follow Global).
+    #[serde(default)]
+    pub schedule_override: Option<SourceScheduleOverride>,
+    /// Core-computed effective schedule summary, cadence metadata, and next due timestamp.
+    pub schedule_info: WatchedSourceScheduleInfo,
 }
 
 /// An item of a watched source, with what the history and the queue say about it now.
@@ -382,6 +388,8 @@ pub struct WatchedEditParams {
     pub new_items_start: Option<NewItemsStart>,
     pub unpack: Option<RuleUnpacking>,
     pub cookie_source: Option<CookieSource>,
+    #[serde(default)]
+    pub schedule_override: Option<SourceScheduleOverride>,
 }
 
 /// Request to resolve a live Save In folder preview for a watched source or a listing being watched.
@@ -605,6 +613,7 @@ impl WatchedSources {
             pinned: false,
             cookie_source,
             resolved_cookies: new.resolved_cookies,
+            schedule_override: None,
         };
         let queued: Vec<ItemKey> = items
             .iter()
@@ -653,6 +662,7 @@ impl WatchedSources {
                 new_items_start,
                 unpack,
                 cookie_source: None,
+                schedule_override: None,
             },
         )?;
         self.notify();
@@ -680,11 +690,37 @@ impl WatchedSources {
                 new_items_start: params.new_items_start,
                 unpack: params.unpack,
                 cookie_source: Some(cookie_source),
+                schedule_override: Some(
+                    params
+                        .schedule_override
+                        .map(SourceScheduleOverride::checked),
+                ),
             },
         )?;
         if source_changed {
             self.store.set_resolved_cookies(id, None)?;
         }
+        self.scheduler_wake.1.notify_all();
+        self.notify();
+        Ok(())
+    }
+
+    /// Updates only the per-source check schedule override (`None` = Follow Global).
+    pub fn set_schedule_override(
+        &self,
+        id: i64,
+        schedule_override: Option<SourceScheduleOverride>,
+    ) -> Result<(), WatchedError> {
+        let checked = schedule_override.map(SourceScheduleOverride::checked);
+        let had_schedule = self.schedule_enabled();
+        self.store.set_schedule_override(id, checked)?;
+        let has_schedule = self.schedule_enabled();
+        if had_schedule != has_schedule {
+            let _ = self
+                .settings
+                .update(|settings| settings.paused.watched = false);
+        }
+        self.scheduler_wake.1.notify_all();
         self.notify();
         Ok(())
     }
@@ -837,25 +873,41 @@ impl WatchedSources {
         self.settings.get().watched.checked()
     }
 
-    /// Whether automatic scheduled checks are currently configured.
+    /// Whether automatic scheduled checks are currently active globally OR via any enabled source's override.
     pub fn schedule_enabled(&self) -> bool {
-        self.options().schedule.is_enabled()
+        let watched = self.options();
+        if watched.schedule.is_enabled() {
+            return true;
+        }
+        self.store.sources().is_ok_and(|sources| {
+            sources.iter().any(|source| {
+                !self.is_effectively_disabled(source, &watched)
+                    && source
+                        .schedule_override
+                        .is_some_and(SourceScheduleOverride::is_enabled)
+            })
+        })
     }
 
-    /// Saves Settings → Watched. Changing whether automatic checks are enabled clears Pause Everything's pause of them.
+    /// Saves Settings → Watched. Changing whether automatic checks are active clears Pause Everything's pause of them.
     pub fn set_options(&self, options: WatchedSettings) -> Result<WatchedSettings, DownloadError> {
         let options = options.checked();
+        let had_schedule = self.schedule_enabled();
         self.settings
             .update(|settings| {
-                if settings.watched.schedule.is_enabled() != options.schedule.is_enabled() {
-                    settings.paused.watched = false;
-                }
                 settings.watched = options.clone();
             })
             .map_err(|error| DownloadError::Storage {
                 detail: error.to_string(),
             })?;
+        let has_schedule = self.schedule_enabled();
+        if had_schedule != has_schedule {
+            let _ = self
+                .settings
+                .update(|settings| settings.paused.watched = false);
+        }
         self.scheduler_wake.1.notify_all();
+        self.notify();
         Ok(options)
     }
 
@@ -942,10 +994,10 @@ impl WatchedSources {
     /// Queues any overdue eligible sources for background checking. Returns how many were queued.
     pub(crate) fn run_scheduled_due(&self) -> usize {
         let settings = self.settings.get();
-        let schedule = settings.watched.schedule.checked();
-        if !schedule.is_enabled() || settings.paused.watched {
+        if settings.paused.watched {
             return 0;
         }
+        let global_schedule = settings.watched.schedule.checked();
         let Ok(sources) = self.store.sources() else {
             return 0;
         };
@@ -955,14 +1007,26 @@ impl WatchedSources {
         let due: Vec<StoredSource> = sources
             .into_iter()
             .filter(|source| {
-                !checking.contains(&source.id)
-                    && self.is_source_eligible_for_schedule(source)
-                    && schedule::is_source_overdue(
-                        schedule,
+                if checking.contains(&source.id) || !self.is_source_eligible_for_schedule(source) {
+                    return false;
+                }
+                let effective =
+                    schedule::resolve_source_schedule(global_schedule, source.schedule_override);
+                if !effective.is_enabled() {
+                    return false;
+                }
+                if matches!(effective, WatchedSchedule::Auto { .. }) {
+                    let samples = self.samples_for(source.id);
+                    schedule::is_source_overdue_with_samples(
+                        effective,
+                        &samples,
                         source.last_checked_at,
                         now,
                         local_secs,
                     )
+                } else {
+                    schedule::is_source_overdue(effective, source.last_checked_at, now, local_secs)
+                }
             })
             .collect();
         if due.is_empty() {
@@ -987,24 +1051,55 @@ impl WatchedSources {
         queued
     }
 
+    fn samples_for(&self, source_id: i64) -> Vec<schedule::PostTimestampSample> {
+        self.store
+            .items(source_id)
+            .map(|items| post_samples_of(&items))
+            .unwrap_or_default()
+    }
+
     /// How long the scheduler thread should wait before polling again (clamped to `schedule::POLL_STEP` so sleep/wake
     /// jumps and settings changes are noticed cleanly).
     fn next_scheduler_wait(&self) -> Duration {
         let settings = self.settings.get();
-        let schedule = settings.watched.schedule.checked();
-        if !schedule.is_enabled() || settings.paused.watched {
+        if settings.paused.watched {
             return schedule::POLL_STEP;
         }
+        let global_schedule = settings.watched.schedule.checked();
         let Ok(sources) = self.store.sources() else {
             return schedule::POLL_STEP;
         };
         let now = now_seconds();
         let local_secs = local_time::local_seconds_of_day();
-        let times = sources
-            .iter()
-            .filter(|source| self.is_source_eligible_for_schedule(source))
-            .map(|source| source.last_checked_at);
-        let Some(next_at) = schedule::next_check_at(schedule, times, now, local_secs) else {
+        let mut earliest: Option<i64> = None;
+        for source in &sources {
+            if !self.is_source_eligible_for_schedule(source) {
+                continue;
+            }
+            let effective =
+                schedule::resolve_source_schedule(global_schedule, source.schedule_override);
+            if !effective.is_enabled() {
+                continue;
+            }
+            let samples = if matches!(effective, WatchedSchedule::Auto { .. }) {
+                self.samples_for(source.id)
+            } else {
+                Vec::new()
+            };
+            let info = schedule::evaluate_source_schedule(
+                global_schedule,
+                source.schedule_override,
+                &samples,
+                source.last_checked_at,
+                false,
+                now,
+                local_secs,
+            );
+            if let Some(at) = info.next_check_at {
+                earliest = Some(earliest.map_or(at, |prev| prev.min(at)));
+            }
+        }
+        let Some(next_at) = earliest else {
             return schedule::POLL_STEP;
         };
         let secs_left = u64::try_from(next_at.saturating_sub(now)).unwrap_or(0);
@@ -1850,6 +1945,18 @@ impl WatchedSources {
         checking: bool,
         downloaded_count: u32,
     ) -> WatchedSource {
+        let watched = self.settings.get().watched.checked();
+        let disabled = self.is_effectively_disabled(&source, &watched);
+        let samples = post_samples_of(&items);
+        let schedule_info = schedule::evaluate_source_schedule(
+            watched.schedule,
+            source.schedule_override,
+            &samples,
+            source.last_checked_at,
+            disabled,
+            now_seconds(),
+            local_time::local_seconds_of_day(),
+        );
         let latest_post = items
             .iter()
             .filter_map(|item| {
@@ -1909,6 +2016,8 @@ impl WatchedSources {
             pinned: source.pinned,
             cookie_source: source.cookie_source,
             resolved_cookies: source.resolved_cookies,
+            schedule_override: source.schedule_override,
+            schedule_info,
         }
     }
 
@@ -2118,6 +2227,17 @@ fn blank_to_none(value: Option<String>) -> Option<String> {
     value
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
+}
+
+fn post_samples_of(items: &[StoredItem]) -> Vec<schedule::PostTimestampSample> {
+    items
+        .iter()
+        .map(|item| schedule::PostTimestampSample {
+            upload_date: item.video.upload_date.clone(),
+            approximate_date: item.approximate_date.clone(),
+            first_seen_at: item.first_seen_at,
+        })
+        .collect()
 }
 
 fn now_seconds() -> i64 {

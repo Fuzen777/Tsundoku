@@ -2,7 +2,8 @@ import { Card } from "../../components/Card"
 import { Checkbox } from "../../components/Field"
 import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
-import { useSaveAddingOptions, useSaveWatchedOptions } from "../../queries"
+import { useSaveAddingOptions, useSaveWatchedOptions, useWatchedSources } from "../../queries"
+import { hasActiveWatchedSchedule } from "../../watchedSchedule"
 import { strings } from "../../strings"
 
 const text = strings.settings
@@ -15,7 +16,8 @@ const scheduleText = text.watchedSchedule
 export function NotificationsSection() {
   const adding = useSaveAddingOptions()
   const watched = useSaveWatchedOptions()
-  const scheduleOff = (watched.options?.schedule.kind ?? "off") === "off"
+  const { data: sources = [] } = useWatchedSources()
+  const scheduleOff = !hasActiveWatchedSchedule(watched.options?.schedule, sources, watched.options?.disabledSites)
 
   return (
     <Section title={text.notifications}>

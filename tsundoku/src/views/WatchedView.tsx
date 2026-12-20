@@ -3,8 +3,10 @@ import { createPortal } from "react-dom"
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
+  Check,
   ChevronDown,
   ChevronRight,
+  Clock,
   ExternalLink,
   Eye,
   EyeOff,
@@ -13,6 +15,7 @@ import {
   History,
   Link,
   Loader2,
+  MoreHorizontal,
   Pencil,
   Pin,
   PinOff,
@@ -36,6 +39,7 @@ import {
   openWebPage,
   removeWatchedSource,
   setWatchedCookieSource,
+  setWatchedScheduleOverride,
   showDownloadInFolder,
   skipLockedAllWatchedItems,
   skipLockedWatchedItems,
@@ -43,7 +47,11 @@ import {
   skipWatchedItems,
 } from "../api"
 import { describeUnpacking, UNPACKING_CHOICES, type UnpackingChoice } from "../archives"
+import type { AutoCapOverride } from "../bindings/AutoCapOverride"
 import type { CookieSource } from "../bindings/CookieSource"
+import type { ManualCheckSchedule } from "../bindings/ManualCheckSchedule"
+import type { SourceScheduleOverride } from "../bindings/SourceScheduleOverride"
+import type { WatchedSchedule } from "../bindings/WatchedSchedule"
 import type { HistoryVideo } from "../bindings/HistoryVideo"
 import type { ItemKey } from "../bindings/ItemKey"
 import type { ItemQuality } from "../bindings/ItemQuality"
@@ -60,14 +68,15 @@ import { Button } from "../components/Button"
 import { Card } from "../components/Card"
 import { Collapsible } from "../components/Collapsible"
 import { CookieSourceSelect, CookieSourceSwitcher } from "../components/CookieSourceSelect"
-import { ContextMenu } from "../components/ContextMenu"
+import { ContextMenu, type ContextMenuItem } from "../components/ContextMenu"
 import { EmptyState } from "../components/EmptyState"
 import { FailureFixes } from "../components/FailureFixes"
 import { Field, SelectInput, TextInput, Checkbox } from "../components/Field"
 import { IconButton } from "../components/IconButton"
 import { ExpandToggle } from "../components/LinkButton"
 import { ListedItems } from "../components/ListingPicker"
-import { Menu, type MenuItem } from "../components/Menu"
+import { type MenuItem } from "../components/Menu"
+import { MenuButton } from "../components/MenuButton"
 import { Page } from "../components/Page"
 import { PickerToolbar } from "../components/PickerToolbar"
 import { PickerViewControls } from "../components/PickerViewControls"
@@ -78,7 +87,7 @@ import { SegmentedControl } from "../components/SegmentedControl"
 import { SourcePicture } from "../components/SourcePicture"
 import { SourcePictureField } from "../components/SourcePictureField"
 import { StatusMessage } from "../components/StatusMessage"
-import { classes } from "../components/styles"
+import { classes, INPUT_CLASSES } from "../components/styles"
 import { Thumbnail } from "../components/Thumbnail"
 import { WatchedFolderField } from "../components/WatchedFolderField"
 import { useCopyLink } from "../copyLink"
@@ -126,7 +135,21 @@ import { askItemsNeedingQuality, isVideoEligibleForQuality } from "../qualityPic
 import { strings } from "../strings"
 import { useContextMenu } from "../useContextMenu"
 import { useTypeFilter } from "../useTypeFilter"
-import { useWatchedScheduleStatus } from "../watchedSchedule"
+import {
+  AUTO_CAP_HOURS,
+  capOverrideFromOptionValue,
+  capOverrideOptionValue,
+  DEFAULT_DAILY_TIME,
+  describeSourceTimer,
+  formatGlobalScheduleSummary,
+  formatTimeInputValue,
+  MANUAL_INTERVAL_HOURS,
+  manualFromOptionValue,
+  manualOptionValue,
+  parseTimeInputValue,
+  useScheduleNow,
+  useWatchedScheduleStatus,
+} from "../watchedSchedule"
 import { useWatchedCheckWave } from "../watchedCheckWave"
 import {
   allLockedItems,
@@ -182,7 +205,12 @@ export function WatchedView() {
   const { data: paused = NOTHING_PAUSED } = usePaused()
   const waiting = allNewItems(sources, disabledSites).length
   const showingAll = arrangement.show === "allNew"
-  const scheduleStatus = useWatchedScheduleStatus(watchedOptions?.schedule, enabledShown, paused.watched)
+  const scheduleStatus = useWatchedScheduleStatus(
+    watchedOptions?.schedule,
+    sources,
+    paused.watched,
+    disabledSites,
+  )
   const checkWave = useWatchedCheckWave(sources)
 
   useEffect(() => {
@@ -538,6 +566,8 @@ interface SourceCardProps {
  */
 function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardProps) {
   const { data: presets } = usePresets()
+  const { data: watchedOptions } = useWatchedOptions()
+  const { data: paused = NOTHING_PAUSED } = usePaused()
   const { showWatchedDownloads } = useAppActions()
   const { data: cookieSources = [] } = useBrowserCookieSources()
   const setSourceDisabled = useSetWatchedSourceDisabled()
@@ -546,6 +576,13 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
   const menu = useContextMenu()
   const [editing, setEditing] = useState<false | "edit" | "rename">(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
+  const globalSchedule: WatchedSchedule = watchedOptions?.schedule ?? { kind: "off" }
+  const timerActive = !paused.watched && source.scheduleInfo.effectiveMode !== "off"
+  const nowMs = useScheduleNow(timerActive)
+  const scheduleTimer =
+    !source.checking && !source.disabled && !isSiteDisabled(source.siteName, disabledSites)
+      ? describeSourceTimer(source, globalSchedule, paused.watched, nowMs)
+      : null
   const presetName = presets?.presets.find((preset) => preset.id === source.presetId)?.name
   const Chevron = expanded ? ChevronDown : ChevronRight
   const hasItems =
@@ -578,30 +615,80 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
   }
 
   const check = () => act(() => checkWatchedSource(source.id))
-  const togglePinnedItem: MenuItem = {
+  const togglePinnedItem: ContextMenuItem = {
     label: source.pinned ? text.unpin : text.pin,
     icon: source.pinned ? PinOff : Pin,
     onSelect: () => act(() => setSourcePinned(source.id, !source.pinned)),
   }
-  const toggleDisabledItem: MenuItem = {
+  const toggleDisabledItem: ContextMenuItem = {
     label: source.disabled ? text.enable : text.disable,
     icon: source.disabled ? Eye : EyeOff,
     onSelect: () => act(() => setSourceDisabled(source.id, !source.disabled)),
   }
-  const moreItems: MenuItem[] = [
+  const scheduleText = strings.settings.watchedSchedule
+  const override = source.scheduleOverride
+  const setSchedule = (next: SourceScheduleOverride | null) =>
+    act(() => setWatchedScheduleOverride(source.id, next))
+  const isEveryHours = (hours: number) =>
+    override?.kind === "manual" && override.schedule.kind === "every" && override.schedule.hours === hours
+  const scheduleMenuItems: ContextMenuItem[] = [
+    {
+      label: scheduleText.followGlobal,
+      icon: override === null ? Check : undefined,
+      onSelect: () => setSchedule(null),
+    },
+    {
+      label: scheduleText.modes.auto,
+      icon: override?.kind === "auto" ? Check : undefined,
+      onSelect: () => setSchedule({ kind: "auto", cap: { kind: "global" } }),
+    },
+    {
+      label: scheduleText.every(6),
+      icon: isEveryHours(6) ? Check : undefined,
+      onSelect: () => setSchedule({ kind: "manual", schedule: { kind: "every", hours: 6 } }),
+    },
+    {
+      label: scheduleText.every(24),
+      icon: isEveryHours(24) ? Check : undefined,
+      onSelect: () => setSchedule({ kind: "manual", schedule: { kind: "every", hours: 24 } }),
+    },
+    {
+      label: scheduleText.every(72),
+      icon: isEveryHours(72) ? Check : undefined,
+      onSelect: () => setSchedule({ kind: "manual", schedule: { kind: "every", hours: 72 } }),
+    },
+    {
+      label: scheduleText.every(168),
+      icon: isEveryHours(168) ? Check : undefined,
+      onSelect: () => setSchedule({ kind: "manual", schedule: { kind: "every", hours: 168 } }),
+    },
+    {
+      label: scheduleText.manualOnly,
+      icon: override?.kind === "off" ? Check : undefined,
+      onSelect: () => setSchedule({ kind: "off" }),
+    },
+    {
+      label: scheduleText.editSchedule,
+      separatorBefore: true,
+      onSelect: () => setEditing("edit"),
+    },
+  ]
+  const moreItems: ContextMenuItem[] = [
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(source.url)) },
+    { label: scheduleText.menuLabel, icon: Clock, items: scheduleMenuItems },
     { label: text.rename, icon: TextCursorInput, onSelect: () => setEditing("rename") },
     togglePinnedItem,
     toggleDisabledItem,
     { label: text.remove, icon: Trash2, danger: true, onSelect: () => act(remove) },
   ]
-  const cardMenuItems = (): MenuItem[] => [
+  const cardMenuItems = (): ContextMenuItem[] => [
     ...(!source.checking ? [{ label: text.checkNow, icon: RefreshCw, onSelect: check }] : []),
     ...(source.downloadedCount > 0
       ? [{ label: text.showInHistory, icon: History, onSelect: () => showWatchedDownloads(source.id) }]
       : []),
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(source.url)) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(source.url) },
+    { label: scheduleText.menuLabel, icon: Clock, items: scheduleMenuItems },
     { label: text.edit, icon: Pencil, onSelect: () => setEditing("edit") },
     { label: text.rename, icon: TextCursorInput, onSelect: () => setEditing("rename") },
     togglePinnedItem,
@@ -646,6 +733,18 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
               {joinDetails([strings.picker.kinds[source.kind], source.siteName])}
             </span>
             <SourceSummary source={source} checkingLabel={checkingDisplay.text} />
+            {scheduleTimer && (
+              <span
+                className={classes(
+                  "inline-flex w-fit items-center gap-1 text-xs tabular-nums",
+                  scheduleTimer.muted ? "text-fg-muted" : "text-fg-secondary",
+                )}
+                data-tooltip={scheduleTimer.tooltip}
+              >
+                <Clock size={12} className="shrink-0 text-fg-muted" aria-hidden />
+                <span>{scheduleTimer.text}</span>
+              </span>
+            )}
             {expanded && (
               <span className="truncate text-xs text-fg-muted" data-tooltip={source.folder ?? undefined}>
                 {joinDetails([
@@ -682,7 +781,7 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
             onClick={() => showWatchedDownloads(source.id)}
           />
           <IconButton label={text.edit} icon={Pencil} onClick={() => setEditing((shown) => (shown ? false : "edit"))} />
-          <Menu label={text.moreActions} items={moreItems} />
+          <MenuButton label={text.moreActions} icon={MoreHorizontal} items={moreItems} />
         </div>
       </div>
       {source.checking && <ProgressBar value={checkingDisplay.fraction} label={checkingDisplay.text} />}
@@ -892,8 +991,29 @@ function SourceEditor({
   const [newItemsStart, setNewItemsStart] = useState<NewItemsStart | "default">(source.newItemsStart ?? "default")
   const [unpack, setUnpack] = useState<UnpackingChoice>(source.unpack ?? "default")
   const [cookieSource, setCookieSource] = useState<CookieSource | null>(source.cookieSource ?? null)
+  const [scheduleMode, setScheduleMode] = useState<"global" | "auto" | "manual" | "off">(
+    source.scheduleOverride === null ? "global" : source.scheduleOverride.kind,
+  )
+  const [autoCap, setAutoCap] = useState<AutoCapOverride>(
+    source.scheduleOverride?.kind === "auto" ? source.scheduleOverride.cap : { kind: "global" },
+  )
+  const [manualSchedule, setManualSchedule] = useState<ManualCheckSchedule>(
+    source.scheduleOverride?.kind === "manual"
+      ? source.scheduleOverride.schedule
+      : { kind: "every", hours: 24 },
+  )
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<ErrorDescription | null>(null)
+  const scheduleText = strings.settings.watchedSchedule
+  const globalSummary = formatGlobalScheduleSummary(watchedOptions?.schedule ?? { kind: "off" })
+  const builtScheduleOverride: SourceScheduleOverride | null =
+    scheduleMode === "global"
+      ? null
+      : scheduleMode === "auto"
+        ? { kind: "auto", cap: autoCap }
+        : scheduleMode === "manual"
+          ? { kind: "manual", schedule: manualSchedule }
+          : { kind: "off" }
 
   useEffect(() => {
     if (!focusName) return
@@ -914,6 +1034,7 @@ function SourceEditor({
         newItemsStart: newItemsStart === "default" ? null : newItemsStart,
         unpack: unpack === "default" ? null : unpack,
         cookieSource,
+        scheduleOverride: builtScheduleOverride,
       })
       onDone()
     } catch (caught) {
@@ -996,6 +1117,73 @@ function SourceEditor({
           disabled={saving}
           onChange={setUnpack}
         />
+      </Field>
+      <Field label={scheduleText.sourceScheduleLabel} hint={scheduleText.sourceScheduleHint(globalSummary)}>
+        <div className="flex flex-col gap-2">
+          <div>
+            <SegmentedControl<"global" | "auto" | "manual" | "off">
+              label={scheduleText.sourceScheduleLabel}
+              options={[
+                { value: "global", label: scheduleText.followGlobal },
+                { value: "auto", label: scheduleText.modes.auto },
+                { value: "manual", label: scheduleText.modes.manual },
+                { value: "off", label: scheduleText.modes.off },
+              ]}
+              value={scheduleMode}
+              disabled={saving}
+              onChange={setScheduleMode}
+            />
+          </div>
+          {scheduleMode === "auto" && (
+            <label className="flex flex-wrap items-center gap-2 text-xs text-fg-secondary">
+              <span>{scheduleText.maxCap}</span>
+              <SelectInput
+                aria-label={scheduleText.maxCap}
+                value={capOverrideOptionValue(autoCap)}
+                disabled={saving}
+                onChange={(event) => setAutoCap(capOverrideFromOptionValue(event.target.value))}
+              >
+                <option value="global">{scheduleText.followGlobalCap}</option>
+                {AUTO_CAP_HOURS.map((hours) => (
+                  <option key={hours} value={`hours:${hours}`}>
+                    {scheduleText.every(hours)}
+                  </option>
+                ))}
+                <option value="noCap">{scheduleText.noCap}</option>
+              </SelectInput>
+            </label>
+          )}
+          {scheduleMode === "manual" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <SelectInput
+                aria-label={scheduleText.interval}
+                value={manualOptionValue(manualSchedule)}
+                disabled={saving}
+                onChange={(event) => setManualSchedule(manualFromOptionValue(event.target.value, manualSchedule))}
+              >
+                {MANUAL_INTERVAL_HOURS.map((hours) => (
+                  <option key={hours} value={`every:${hours}`}>
+                    {scheduleText.every(hours)}
+                  </option>
+                ))}
+                <option value="daily">{scheduleText.daily}</option>
+              </SelectInput>
+              {manualSchedule.kind === "daily" && (
+                <input
+                  type="time"
+                  aria-label={scheduleText.timeLabel}
+                  value={formatTimeInputValue(manualSchedule.hour, manualSchedule.minute)}
+                  disabled={saving}
+                  className={classes(INPUT_CLASSES, "w-auto tabular-nums")}
+                  onChange={(event) => {
+                    const parsed = parseTimeInputValue(event.target.value) ?? DEFAULT_DAILY_TIME
+                    setManualSchedule({ kind: "daily", ...parsed })
+                  }}
+                />
+              )}
+            </div>
+          )}
+        </div>
       </Field>
       {error && <StatusMessage tone="danger" {...error} />}
       <div className="flex justify-end gap-2">

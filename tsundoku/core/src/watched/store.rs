@@ -14,6 +14,7 @@ use crate::database::Database;
 use crate::listing::ListingKind;
 use crate::metadata::{PreviewError, VideoInfo};
 use crate::rules::RuleUnpacking;
+use crate::settings::SourceScheduleOverride;
 
 /// Editable fields written to `watched_sources` in one update.
 pub(super) struct StoredChoices {
@@ -23,6 +24,7 @@ pub(super) struct StoredChoices {
     pub new_items_start: Option<NewItemsStart>,
     pub unpack: Option<RuleUnpacking>,
     pub cookie_source: Option<Option<CookieSource>>,
+    pub schedule_override: Option<Option<SourceScheduleOverride>>,
 }
 
 /// Where an item of a source stands.
@@ -86,6 +88,7 @@ pub(super) struct StoredSource {
     pub pinned: bool,
     pub cookie_source: Option<CookieSource>,
     pub resolved_cookies: Option<CookieAttribution>,
+    pub schedule_override: Option<SourceScheduleOverride>,
 }
 
 impl StoredSource {
@@ -112,7 +115,7 @@ pub(super) struct WatchedStore {
     database: Arc<Database>,
 }
 
-const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack, custom_name, disabled, cookie_browser, cookie_profile, cookie_container, pinned, resolved_cookies";
+const SOURCE_COLUMNS: &str = "id, url, kind, name, site_name, thumbnail_url, folder, preset, added_at, last_checked_at, last_error, picture, new_items_start, unpack, custom_name, disabled, cookie_browser, cookie_profile, cookie_container, pinned, resolved_cookies, schedule";
 
 impl WatchedStore {
     pub fn new(database: Arc<Database>) -> Self {
@@ -368,8 +371,8 @@ impl WatchedStore {
             .execute(
                 "INSERT INTO watched_sources (url, kind, name, custom_name, site_name, thumbnail_url, folder, preset,
                     added_at, last_checked_at, last_error, new_items_start, unpack, cookie_browser, cookie_profile,
-                    cookie_container, resolved_cookies)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, ?13, ?14, ?15, ?16)",
+                    cookie_container, resolved_cookies, schedule)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                 params![
                     source.url,
                     kind_name(source.kind),
@@ -387,6 +390,7 @@ impl WatchedStore {
                     cookie_profile,
                     cookie_container,
                     source.resolved_cookies.as_ref().map(to_json),
+                    source.schedule_override.as_ref().map(to_json),
                 ],
             )
             .map_err(storage_error)?;
@@ -475,6 +479,7 @@ impl WatchedStore {
             new_items_start,
             unpack,
             cookie_source,
+            schedule_override,
         } = choices;
         let connection = self.database.lock();
         let changed = match cookie_source {
@@ -513,6 +518,33 @@ impl WatchedStore {
         }
         .map_err(storage_error)?;
         if changed == 0 {
+            return Err(WatchedError::NotFound);
+        }
+        if let Some(next_schedule) = schedule_override {
+            connection
+                .execute(
+                    "UPDATE watched_sources SET schedule = ?2 WHERE id = ?1",
+                    params![source, next_schedule.as_ref().map(to_json)],
+                )
+                .map_err(storage_error)?;
+        }
+        Ok(())
+    }
+
+    /// Updates only a watched source's per-source schedule override (`NULL` = Follow Global).
+    pub fn set_schedule_override(
+        &self,
+        id: i64,
+        schedule_override: Option<SourceScheduleOverride>,
+    ) -> Result<(), WatchedError> {
+        let connection = self.database.lock();
+        let updated = connection
+            .execute(
+                "UPDATE watched_sources SET schedule = ?2 WHERE id = ?1",
+                params![id, schedule_override.as_ref().map(to_json)],
+            )
+            .map_err(storage_error)?;
+        if updated == 0 {
             return Err(WatchedError::NotFound);
         }
         Ok(())
@@ -794,6 +826,10 @@ fn source_from_row(row: &Row<'_>) -> rusqlite::Result<StoredSource> {
         resolved_cookies: row
             .get::<_, Option<String>>(20)?
             .and_then(|json| from_json(&json)),
+        schedule_override: row
+            .get::<_, Option<String>>(21)?
+            .and_then(|json| from_json::<SourceScheduleOverride>(&json))
+            .map(SourceScheduleOverride::checked),
     })
 }
 
