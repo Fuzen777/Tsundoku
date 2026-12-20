@@ -107,3 +107,25 @@ export function ruleSaveStatus({ touched, busy, result }: RuleSaveState): RuleSa
   }
   return { kind: "idle" }
 }
+
+/** Finds a saved rule's current index by ID after closing/discarding another editor may have shifted indices. */
+export function resolveRuleIndexById(rules: readonly FolderRule[], ruleId: string): number {
+  return rules.findIndex((rule) => rule.id === ruleId)
+}
+
+/** Computes the insertion index for a new automatic or manual rule against the latest saved list. */
+export function insertIndexForNewRule(rules: readonly FolderRule[], manual: boolean): number {
+  if (manual) return rules.length
+  const firstManual = rules.findIndex((rule) => rule.manual)
+  return firstManual < 0 ? rules.length : firstManual
+}
+
+/** Flushes/closes the currently open editor before opening another, aborting if closing fails or is cancelled. */
+export async function runAfterClosingEditor(
+  closeCurrent: () => Promise<boolean>,
+  openNext: () => void,
+): Promise<boolean> {
+  if (!(await closeCurrent())) return false
+  openNext()
+  return true
+}

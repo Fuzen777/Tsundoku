@@ -27,6 +27,8 @@ interface SkipRuleCardProps {
   presets: readonly Preset[]
   fileTypes: readonly FileType[]
   disabled: boolean
+  /** Disables only opening the editor (defaults to `disabled`), so another open rule can auto-collapse. */
+  editDisabled?: boolean
   onEdit: () => void
   onToggle: () => void
 }
@@ -41,6 +43,7 @@ export function SkipRuleCard({
   presets,
   fileTypes,
   disabled,
+  editDisabled = disabled,
   onEdit,
   onToggle,
 }: SkipRuleCardProps) {
@@ -67,7 +70,7 @@ export function SkipRuleCard({
         <Button size="sm" variant="ghost" disabled={disabled} onClick={onToggle}>
           {rule.enabled ? text.turnOff : text.turnOn}
         </Button>
-        <IconButton label={`${text.edit} ${title}`} icon={Pencil} disabled={disabled} onClick={onEdit} />
+        <IconButton label={`${text.edit} ${title}`} icon={Pencil} disabled={editDisabled} onClick={onEdit} />
       </div>
     </Card>
   )

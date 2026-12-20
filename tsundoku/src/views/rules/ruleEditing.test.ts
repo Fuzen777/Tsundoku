@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest"
 import type { FolderRule } from "../../bindings/FolderRule"
 import {
+  insertIndexForNewRule,
   isUnfinishedRule,
+  resolveRuleIndexById,
   ruleSaveStatus,
+  runAfterClosingEditor,
   sameRule,
   tabOfRuleError,
   unfinishedReason,
@@ -91,5 +94,42 @@ describe("saving a rule as it's edited", () => {
     expect(sameRule(list[1], { ...list[1] })).toBe(true)
     expect(sameRule(list[1], list[2])).toBe(false)
     expect(sameRule(null, list[1])).toBe(false)
+  })
+
+  it("re-resolves target rule indices safely by ID and computes new-rule insertion positions", () => {
+    const withManual = [...list, { ...rule("manual-1", "M"), manual: true }]
+    expect(resolveRuleIndexById(withManual, "rule-2")).toBe(2)
+    expect(resolveRuleIndexById(withManual, "missing")).toBe(-1)
+    expect(insertIndexForNewRule(withManual, false)).toBe(3)
+    expect(insertIndexForNewRule(withManual, true)).toBe(4)
+    expect(insertIndexForNewRule(list, false)).toBe(3)
+
+    // After discarding an unsaved rule above rule-2, resolving by ID keeps the right row.
+    const afterDiscard = [withManual[0], withManual[2], withManual[3]]
+    expect(resolveRuleIndexById(afterDiscard, "rule-2")).toBe(1)
+  })
+
+  it("auto-closes the open editor before opening another and aborts on cancel", async () => {
+    const order: string[] = []
+    const switched = await runAfterClosingEditor(
+      async () => {
+        order.push("close-regular")
+        return true
+      },
+      () => order.push("open-skip"),
+    )
+    expect(switched).toBe(true)
+    expect(order).toEqual(["close-regular", "open-skip"])
+
+    const cancelledOrder: string[] = []
+    const aborted = await runAfterClosingEditor(
+      async () => {
+        cancelledOrder.push("confirm-cancelled")
+        return false
+      },
+      () => cancelledOrder.push("should-not-open"),
+    )
+    expect(aborted).toBe(false)
+    expect(cancelledOrder).toEqual(["confirm-cancelled"])
   })
 })

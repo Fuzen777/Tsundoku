@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.237 · 2026-12-20
+
+### Improved
+
+- **Auto-Collapse Open Rule Editor** - Clicking **Edit**, **Duplicate**, **Add Rule**, **Add Manual Rule**, or **Add Rule from Link…** while another rule (or built-in **Skip from Clipboard** / **Leave to Browser** rule) is open now automatically saves and collapses the previous editor before opening the new one, asking to confirm only when the open rule has unsavable edits.
+
 ## 0.2.236 · 2026-12-20
 
 ### Fixed

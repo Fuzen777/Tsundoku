@@ -53,8 +53,11 @@ import {
 } from "./rules/ruleFilters"
 import {
   AUTOSAVE_DELAY_MS,
+  insertIndexForNewRule,
   isUnfinishedRule,
+  resolveRuleIndexById,
   ruleSaveStatus,
+  runAfterClosingEditor,
   sameRule,
   tabOfRuleError,
   withDraft,
@@ -423,12 +426,15 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
     if (!row) return
     revealTarget.current = null
     scrollWithin(row, targetId === RULE_EDITOR_ID ? "start" : "center", "smooth")
-  }, [isFiltered, rules, skipRules, editing?.key])
+  }, [isFiltered, rules, skipRules, editing?.key, editingSkip?.key])
 
   if (!rules) return <Page title={strings.nav.rules} scrollRef={scrollRef} onScroll={markShown} />
   const activeSkipRules = skipRules ?? DEFAULT_SKIP_RULES
   const downloadFolder = options?.folder ?? defaultFolder ?? ""
-  const busy = saving || editing !== null || editingSkip !== null
+  const mutating = saving || finishing || skipFinishing
+  const isEditing = editing !== null || editingSkip !== null
+  const rowMutateDisabled = mutating || isEditing
+  const editOpenDisabled = mutating
   // The core keeps the catch-all first, so rules below it are the ones that move, and the manual rules last.
   const firstMovable = rules[0]?.id === CATCH_ALL_RULE_ID ? 1 : 0
   const firstManual = rules.findIndex((rule) => rule.manual)
@@ -467,8 +473,8 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
     }
   }
 
-  function startEditingSkip(which: SkipRuleKey) {
-    const current = activeSkipRules[which]
+  function startEditingSkip(which: SkipRuleKey, ruleOverride?: SkipRule) {
+    const current = ruleOverride ?? activeSkipRules[which]
     setError(null)
     setSkipEditError(null)
     setSkipTouched(false)
@@ -483,13 +489,14 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
     void storeSkip({ ...activeSkipRules, [which]: { ...current, enabled: !current.enabled } })
   }
 
-  async function closeEditingSkip() {
-    if (!latestSkip.current || skipFinishing) return
+  async function closeEditingSkip(): Promise<boolean> {
+    if (!latestSkip.current) return true
+    if (skipFinishing) return false
     setSkipFinishing(true)
     const saved = await saveEditedSkip()
     setSkipFinishing(false)
     const current = latestSkip.current
-    if (!current) return
+    if (!current) return true
     if (!saved && skipTouched) {
       const confirmed = await confirmWithUser({
         title: text.closeUnsaved.title,
@@ -497,12 +504,13 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
         confirmLabel: text.closeUnsaved.confirm,
         cancelLabel: text.closeUnsaved.cancel,
       })
-      if (!confirmed || latestSkip.current?.key !== current.key) return
+      if (!confirmed || latestSkip.current?.key !== current.key) return false
     }
     skipAutosave.current.sent = JSON.stringify(current.draft)
     latestSkip.current = null
     setSkipEditError(null)
     setEditingSkip(null)
+    return true
   }
 
   async function undoEditingSkip() {
@@ -598,14 +606,15 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
   /** Closing (its × or Escape): saves what's left to save, then closes the editor. When the rule can't be saved as it
    * is, it asks first: closing then drops the draft, the rule keeping its last saved version, or a new rule never saved
    * going. A rule just added and never edited goes without a word. */
-  async function closeEditing() {
-    if (!latest.current || finishing) return
+  async function closeEditing(): Promise<boolean> {
+    if (!latest.current) return true
+    if (finishing) return false
     setFinishing(true)
     const saved = await saveEdited()
     setFinishing(false)
     // A new rule saved meanwhile has its ID and place now.
     const current = latest.current
-    if (!current) return
+    if (!current) return true
     if (!saved && (touched || !current.isNew)) {
       const confirmed = await confirmWithUser({
         title: text.closeUnsaved.title,
@@ -613,13 +622,62 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
         confirmLabel: text.closeUnsaved.confirm,
         cancelLabel: text.closeUnsaved.cancel,
       })
-      if (!confirmed || latest.current?.key !== current.key) return
+      if (!confirmed || latest.current?.key !== current.key) return false
     }
     // What's dropped isn't saved when the view is left.
     autosave.current.sent = JSON.stringify(current.draft)
     latest.current = null
     setEditError(null)
     setEditing(null)
+    return true
+  }
+
+  async function closeOpenEditor(): Promise<boolean> {
+    if (latest.current) return closeEditing()
+    if (latestSkip.current) return closeEditingSkip()
+    return true
+  }
+
+  async function switchToEditRule(ruleId: string) {
+    if (mutating) return
+    await runAfterClosingEditor(closeOpenEditor, () => {
+      const latestRules = queryClient.getQueryData<FolderRule[]>(queryKeys.folderRules) ?? rules ?? []
+      const index = resolveRuleIndexById(latestRules, ruleId)
+      if (index < 0) return
+      revealTarget.current = RULE_EDITOR_ID
+      startEditing(index, latestRules[index], false)
+    })
+  }
+
+  async function switchToDuplicateRule(ruleId: string) {
+    if (mutating) return
+    await runAfterClosingEditor(closeOpenEditor, () => {
+      const latestRules = queryClient.getQueryData<FolderRule[]>(queryKeys.folderRules) ?? rules ?? []
+      const index = resolveRuleIndexById(latestRules, ruleId)
+      if (index < 0) return
+      revealTarget.current = RULE_EDITOR_ID
+      startEditing(index + 1, copyOfRule(latestRules[index]), true)
+    })
+  }
+
+  async function switchToAddRule(draftRule: FolderRule, clearFilters = false) {
+    if (mutating) return
+    await runAfterClosingEditor(closeOpenEditor, () => {
+      const latestRules = queryClient.getQueryData<FolderRule[]>(queryKeys.folderRules) ?? rules ?? []
+      const insertAt = insertIndexForNewRule(latestRules, draftRule.manual)
+      revealTarget.current = RULE_EDITOR_ID
+      if (clearFilters) clearFilter()
+      startEditing(insertAt, draftRule, true)
+    })
+  }
+
+  async function switchToEditSkip(which: SkipRuleKey) {
+    if (mutating) return
+    await runAfterClosingEditor(closeOpenEditor, () => {
+      const latestSkipRules = queryClient.getQueryData<SkipRules>(queryKeys.skipRules) ?? activeSkipRules
+      revealTarget.current = RULES_SECTION_IDS[which]
+      startEditingSkip(which, latestSkipRules[which])
+    })
   }
 
   /** Undo: once the saves in line are done, takes the rule back to how it was when opened and saves that, the editor
@@ -703,13 +761,14 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
         fileTypes={fileTypes}
         downloadFolder={downloadFolder}
         folder={rule.folder ? shownFolder(rule.folder, downloadFolder) : null}
-        disabled={busy}
+        disabled={rowMutateDisabled}
+        editDisabled={editOpenDisabled}
         canMoveUp={!isFiltered && index > listStart(index)}
         canMoveDown={!isFiltered && index >= firstMovable && index < listEnd(index) - 1}
-        onEdit={() => startEditing(index, rule, false)}
-        onDuplicate={() => startEditing(index + 1, copyOfRule(rule), true)}
+        onEdit={() => void switchToEditRule(rule.id)}
+        onDuplicate={() => void switchToDuplicateRule(rule.id)}
         onMove={(by) => moveBefore(index, by < 0 ? index - 1 : index + 2)}
-        draggable={!busy && !isFiltered && index >= firstMovable}
+        draggable={!rowMutateDisabled && !isFiltered && index >= firstMovable}
         dropMark={
           dragged === null || dropBefore === null || movedRule(rules, dragged, dropBefore) === null
             ? null
@@ -820,8 +879,9 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
               rule={rule}
               presets={presets}
               fileTypes={fileTypes}
-              disabled={busy}
-              onEdit={() => startEditingSkip(which)}
+              disabled={rowMutateDisabled}
+              editDisabled={editOpenDisabled}
+              onEdit={() => void switchToEditSkip(which)}
               onToggle={() => toggleSkip(which)}
             />
           )}
@@ -838,7 +898,7 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
       actions={
         <>
           <HelpMenu label={text.help.label} topics={helpTopics(downloadFolder)} />
-          <Button size="sm" disabled={busy} onClick={() => startEditing(manualStart, newRule(), true)}>
+          <Button size="sm" disabled={editOpenDisabled} onClick={() => void switchToAddRule(newRule())}>
             <Plus size={14} />
             {text.addRule}
           </Button>
@@ -866,13 +926,7 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
             clearFilter()
           }}
           onAddRule={
-            busy
-              ? undefined
-              : (rule) => {
-                  revealTarget.current = RULE_EDITOR_ID
-                  clearFilter()
-                  startEditing(manualStart, rule, true)
-                }
+            editOpenDisabled ? undefined : (rule) => void switchToAddRule(rule, true)
           }
         />
         {(rules.length > 0 || isFiltered) && (
@@ -960,8 +1014,8 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={busy}
-                      onClick={() => startEditing(rules.length, newRule(true), true)}
+                      disabled={editOpenDisabled}
+                      onClick={() => void switchToAddRule(newRule(true))}
                     >
                       <Plus size={14} />
                       {text.addManualRule}
@@ -1100,6 +1154,8 @@ interface RuleRowProps {
   folder: string | null
   /** While another rule is edited or the list is saving. */
   disabled: boolean
+  /** Disables only Edit and Duplicate while a save/close is actively in flight. */
+  editDisabled: boolean
   canMoveUp: boolean
   canMoveDown: boolean
   onEdit: () => void
@@ -1129,6 +1185,7 @@ function RuleRow({
   downloadFolder,
   folder,
   disabled,
+  editDisabled,
   canMoveUp,
   canMoveDown,
   onEdit,
@@ -1245,12 +1302,12 @@ function RuleRow({
             disabled={disabled || !canMoveDown}
             onClick={() => onMove(1)}
           />
-          <IconButton label={text.edit} icon={Pencil} disabled={disabled} onClick={onEdit} />
+          <IconButton label={text.edit} icon={Pencil} disabled={editDisabled} onClick={onEdit} />
           {isCatchAll ? (
             // Keeps the buttons lined up with the other rows'.
             <span className="size-8" />
           ) : (
-            <IconButton label={text.duplicate} icon={Copy} disabled={disabled} onClick={onDuplicate} />
+            <IconButton label={text.duplicate} icon={Copy} disabled={editDisabled} onClick={onDuplicate} />
           )}
           {disabled ? (
             // Keeps the row's layout while the menu is hidden.
