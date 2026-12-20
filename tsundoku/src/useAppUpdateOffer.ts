@@ -1,9 +1,13 @@
 import { useCallback, useMemo, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { parseReleaseBody, type ChangelogRelease, type UpdateOfferState } from "@fuzen/ui/core"
-import type { AppUpdate } from "./api"
+import { confirmWithUser, queryKeys, type AppUpdate } from "./api"
+import type { QueueItem } from "./bindings/QueueItem"
+import type { Torrent } from "./bindings/Torrent"
 import type { ErrorDescription } from "./errors"
-import { useAppInfo, useAppUpdate } from "./queries"
+import { useAppUpdate } from "./queries"
 import { strings } from "./strings"
+import { torrentRuns } from "./torrents"
 
 const text = strings.appUpdate
 
@@ -28,22 +32,15 @@ export function parseUpdateOfferReleases(update: Pick<AppUpdate, "version" | "no
 /** Builds the `@fuzen/ui` `UpdateOfferState` shared by `UpdateBanner` and `WhatsNewDialog`. */
 export function buildUpdateOfferState({
   update,
-  portable,
   progress,
   error,
 }: {
   update: Pick<AppUpdate, "version">
-  portable: boolean
+  portable?: boolean
   progress: UpdateDownloadProgress | null
   error: ErrorDescription | null
 }): UpdateOfferState {
-  const phase = portable
-    ? "portable"
-    : error
-      ? "failed"
-      : progress
-        ? "downloading"
-        : "available"
+  const phase = error ? "failed" : progress ? "downloading" : "available"
 
   return {
     phase,
@@ -73,8 +70,8 @@ export interface AppUpdateOfferController {
 
 /** Coordinates the slim `UpdateBanner` and `<WhatsNewModal mode="offer">` from one shared state source. */
 export function useAppUpdateOffer(): AppUpdateOfferController {
+  const queryClient = useQueryClient()
   const { data: update = null } = useAppUpdate()
-  const { data: appInfo } = useAppInfo()
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null)
   const [offerOpen, setOfferOpen] = useState(false)
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(null)
@@ -82,6 +79,20 @@ export function useAppUpdateOffer(): AppUpdateOfferController {
 
   const install = useCallback(async () => {
     if (!update) return
+    const items = queryClient.getQueryData<QueueItem[]>(queryKeys.queue) ?? []
+    const torrents = queryClient.getQueryData<Torrent[]>(queryKeys.torrents) ?? []
+    const running =
+      items.filter((item) => item.state === "running").length +
+      torrents.filter((torrent) => torrentRuns(torrent)).length
+    if (running > 0) {
+      const confirmed = await confirmWithUser({
+        title: text.restartWhileRunningTitle,
+        message: text.restartWhileRunningMessage(running),
+        confirmLabel: text.install,
+        cancelLabel: strings.dialogs.cancel,
+      })
+      if (!confirmed) return
+    }
     setError(null)
     setProgress({ received: 0, total: null })
     try {
@@ -90,7 +101,7 @@ export function useAppUpdateOffer(): AppUpdateOfferController {
       setProgress(null)
       setError({ message: text.failed, detail: String(caught) })
     }
-  }, [update])
+  }, [queryClient, update])
 
   const openOffer = useCallback(() => {
     if (update) setOfferOpen(true)
@@ -102,10 +113,9 @@ export function useAppUpdateOffer(): AppUpdateOfferController {
     if (update) setDismissedVersion(update.version)
   }, [update])
 
-  const portable = appInfo?.portable ?? false
   const offerState = useMemo(
-    () => (update ? buildUpdateOfferState({ update, portable, progress, error }) : null),
-    [update, portable, progress, error],
+    () => (update ? buildUpdateOfferState({ update, progress, error }) : null),
+    [update, progress, error],
   )
   const offerReleases = useMemo(() => (update ? parseUpdateOfferReleases(update) : []), [update])
   const bannerVisible = update !== null && dismissedVersion !== update.version

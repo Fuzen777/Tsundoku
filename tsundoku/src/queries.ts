@@ -1256,17 +1256,18 @@ export function useSaveAppearanceOptions() {
 
 /**
  * A newer release of Tsundoku, checked once at startup; Settings → About checks again. Not retried: while the
- * repository is private, GitHub refuses, and that says nothing worth showing. A portable copy doesn't check: the
- * update would install Tsundoku instead of replacing the portable copy.
+ * repository is private, GitHub refuses, and that says nothing worth showing. Installed copies use `latest.json`,
+ * while portable copies use `portable-latest.json`.
  */
 export function useAppUpdate() {
   const { data: appInfo } = useAppInfo()
+  const portable = appInfo?.portable ?? false
   return useQuery({
     queryKey: queryKeys.appUpdate,
-    queryFn: checkForAppUpdate,
+    queryFn: () => checkForAppUpdate(portable),
     staleTime: Infinity,
     retry: false,
-    enabled: appInfo !== undefined && !appInfo.portable,
+    enabled: appInfo !== undefined,
   })
 }
 

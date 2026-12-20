@@ -128,10 +128,87 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release edit $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --notes-file .github/release-notes.md
 
+      - name: Package, sign, and upload portable release
+        if: github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          RELEASE_NOTES: ${{ steps.changes.outputs.notes }}
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $exePath = "tsundoku/target/release/Tsundoku.exe"
+          if (-not (Test-Path $exePath)) {
+            throw "Release binary not found at $exePath"
+          }
+          $stage = Join-Path $env:RUNNER_TEMP "portable-stage"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item $exePath (Join-Path $stage "Tsundoku.exe")
+          [System.IO.File]::WriteAllText(
+            (Join-Path $stage ".portable.txt"),
+            "This file marks this folder as a portable copy of Tsundoku. Keep it beside Tsundoku.exe.",
+            [System.Text.UTF8Encoding]::new($false)
+          )
+          $zipPath = Join-Path $env:RUNNER_TEMP "Tsundoku-$version-portable.zip"
+          if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath)
+
+          Push-Location tsundoku
+          npx --no-install tauri signer sign --app-version $version $zipPath
+          $signExit = $LASTEXITCODE
+          Pop-Location
+          if ($signExit -ne 0) { throw "Failed to sign portable ZIP ($signExit)" }
+          $sigPath = "$zipPath.sig"
+          if (-not (Test-Path $sigPath)) { throw "Signature file missing at $sigPath" }
+          $signature = (Get-Content $sigPath -Raw).Trim()
+
+          $manifest = [ordered]@{
+            version   = $version
+            notes     = $env:RELEASE_NOTES
+            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = [ordered]@{
+              "windows-x86_64" = [ordered]@{
+                signature = $signature
+                url       = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$($env:GITHUB_REF_NAME)/Tsundoku-$version-portable.zip"
+              }
+            }
+          }
+          $manifestPath = Join-Path $env:RUNNER_TEMP "portable-latest.json"
+          [System.IO.File]::WriteAllText(
+            $manifestPath,
+            ($manifest | ConvertTo-Json -Depth 5),
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+          gh release upload $env:GITHUB_REF_NAME $zipPath $manifestPath --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Failed to upload portable release assets" }
+
       - name: Build without publishing
         if: github.event_name == 'workflow_dispatch'
         working-directory: tsundoku
         run: npm run tauri build
+
+      - name: Package portable build artifact
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $stage = Join-Path $env:RUNNER_TEMP "portable-stage"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item "tsundoku/target/release/Tsundoku.exe" (Join-Path $stage "Tsundoku.exe")
+          [System.IO.File]::WriteAllText(
+            (Join-Path $stage ".portable.txt"),
+            "This file marks this folder as a portable copy of Tsundoku. Keep it beside Tsundoku.exe.",
+            [System.Text.UTF8Encoding]::new($false)
+          )
+          $zipPath = Join-Path $env:RUNNER_TEMP "Tsundoku-$version-portable.zip"
+          if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath)
 
       - name: Keep the installer with the run
         if: github.event_name == 'workflow_dispatch'
@@ -139,4 +216,12 @@ jobs:
         with:
           name: Tsundoku-${{ steps.version.outputs.version }}-setup
           path: tsundoku/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+      - name: Keep the portable ZIP with the run
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Tsundoku-${{ steps.version.outputs.version }}-portable
+          path: ${{ runner.temp }}\Tsundoku-${{ steps.version.outputs.version }}-portable.zip
           if-no-files-found: error

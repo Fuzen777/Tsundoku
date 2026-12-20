@@ -514,7 +514,7 @@ function AboutSection() {
               {strings.appUpdate.viewUpdate}
             </Button>
           )}
-          {appInfo && !appInfo.portable && (
+          {appInfo && (
             <Button size="sm" loading={update.isFetching} onClick={() => void update.refetch()}>
               {strings.appUpdate.check}
             </Button>
@@ -529,7 +529,6 @@ function AboutSection() {
           <p className="pl-6 text-xs text-fg-muted">{strings.whatsNew.autoOpenHint}</p>
           {saveWhatsNew.error && <StatusMessage tone="danger" {...saveWhatsNew.error} />}
         </div>
-        {appInfo?.portable && <StatusMessage tone="neutral" message={strings.appUpdate.portable} />}
         {checked && !update.isFetching && update.isError && (
           <StatusMessage tone="danger" message={strings.appUpdate.checkFailed} detail={String(update.error)} />
         )}

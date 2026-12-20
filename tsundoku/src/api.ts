@@ -37,6 +37,8 @@ import type { AccountError } from "./bindings/AccountError"
 import type { FanboxSignIn } from "./bindings/FanboxSignIn"
 import type { PixivAccount } from "./bindings/PixivAccount"
 import type { PixivWarningStatus } from "./bindings/PixivWarningStatus"
+import type { PortableUpdateInfo } from "./bindings/PortableUpdateInfo"
+import type { PortableUpdateProgress } from "./bindings/PortableUpdateProgress"
 import type { Paused } from "./bindings/Paused"
 import type { Destination } from "./bindings/Destination"
 import type { DestinationQuery } from "./bindings/DestinationQuery"
@@ -243,6 +245,8 @@ export const queryKeys = {
 
 /** Sent by the core while a tool is installed or updated. */
 const TOOL_PROGRESS_EVENT = "tool-progress"
+/** Sent while downloading a signed portable release update ZIP. */
+const PORTABLE_UPDATE_PROGRESS_EVENT = "portable-update-progress"
 /** Sent by the core when a tool changed on its own, such as yt-dlp's or gallery-dl's daily update. */
 const TOOLS_CHANGED_EVENT = "tools-changed"
 /** Sent by the core when an incoming link folds into an active Pending or Downloads item as an alternate mirror. */
@@ -2918,12 +2922,12 @@ function releasePageOf(version: string): string {
 }
 
 /**
- * Asks GitHub for a newer release, through the updater's latest.json, whose notes the release run takes from that
- * version's CHANGELOG section. Resolves to null when there's none, and always in development. Rejects when GitHub
- * can't be asked, as while the repository is private. In a browser, `?update` shows one with notes and
- * `?update=bare` one without, which can't be installed.
+ * Asks GitHub for a newer release: installed copies use the updater's `latest.json`, while portable copies use
+ * `portable-latest.json` and perform a signed in-place executable swap. Resolves to null when there's none, and always
+ * in development. Rejects when GitHub can't be asked, as while the repository is private. In a browser, `?update` shows
+ * one with notes (`?portable&update` for portable mode) and `?update=bare` one without.
  */
-export async function checkForAppUpdate(): Promise<AppUpdate | null> {
+export async function checkForAppUpdate(portable = false): Promise<AppUpdate | null> {
   if (!isTauri()) {
     if (!addressHas("update")) return null
     const bare = new URLSearchParams(window.location.search).get("update") === "bare"
@@ -2931,6 +2935,25 @@ export async function checkForAppUpdate(): Promise<AppUpdate | null> {
     return { version, notes: bare ? null : notes, releasePage: releasePageOf(version), install: outsideTauri }
   }
   if (import.meta.env.DEV) return null
+  if (portable) {
+    const portableUpdate = await invoke<PortableUpdateInfo | null>("check_portable_update")
+    if (!portableUpdate) return null
+    return {
+      version: portableUpdate.version,
+      notes: portableUpdate.notes?.trim() || null,
+      releasePage: releasePageOf(portableUpdate.version),
+      install: async (onProgress) => {
+        const unlisten = await listen<PortableUpdateProgress>(PORTABLE_UPDATE_PROGRESS_EVENT, (event) => {
+          onProgress(event.payload.received, event.payload.total)
+        })
+        try {
+          await invoke("install_portable_update", { update: portableUpdate })
+        } finally {
+          unlisten()
+        }
+      },
+    }
+  }
   const update = await check()
   if (!update) return null
   return {

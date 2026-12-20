@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.3.2 · 2026-12-20
+
+### Added
+
+- **Portable Self-Updating** - Portable copies (`Tsundoku.exe` beside `.portable.txt`) can now check for, download, verify, and install signed updates directly from GitHub Releases without touching `.portable.txt`, `data/`, or your downloads. Updates use the same **Check for Updates** button, banner, **What's New / Update Offer** modal, and **Install and Restart** flow as installed copies, with a confirmation prompt if downloads are running and automatic cleanup of old binaries on the next start.
+
 ## 0.3.1 · 2026-12-20
 
 ### Improved

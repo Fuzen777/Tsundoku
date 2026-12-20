@@ -49,6 +49,7 @@ pub mod pending;
 pub mod pixiv_account;
 pub mod pixiv_novel;
 pub mod pixiv_warning;
+pub mod portable_update;
 pub mod post_links;
 pub mod post_names;
 pub mod presets;

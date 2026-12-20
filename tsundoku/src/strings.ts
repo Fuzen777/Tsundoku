@@ -1312,7 +1312,11 @@ export const strings = {
     check: "Check for Updates",
     upToDate: "Tsundoku is up to date.",
     checkFailed: "Couldn't check for updates.",
-    portable: "This portable copy doesn't update itself yet: replace it with a newer one to update.",
+    restartWhileRunningTitle: "Downloads Are Running",
+    restartWhileRunningMessage: (count: number) =>
+      count === 1
+        ? "A download is still running. Install the update and restart Tsundoku anyway? Next time, it can continue where it left off."
+        : `${count} downloads are still running. Install the update and restart Tsundoku anyway? Next time, they can continue where they left off.`,
     whatsNew: "What's New",
     releaseNotes: "Release Notes",
     sourceLabel: "GitHub Releases",

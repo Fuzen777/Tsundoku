@@ -18,6 +18,7 @@ mod packages;
 mod pause;
 mod pending;
 mod pixiv_messages;
+mod portable_update;
 mod queue_status;
 mod report;
 mod shell;
@@ -477,16 +478,21 @@ fn make_portable_if_marked(context: &mut tauri::Context) {
     if cfg!(debug_assertions) {
         return;
     }
-    let Some(folder) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| data_folder::portable_folder_of(&exe))
-    else {
+    let Some(exe) = std::env::current_exe().ok() else {
         return;
     };
+    let Some(folder) = data_folder::portable_folder_of(&exe) else {
+        return;
+    };
+    let exe_name = exe
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(tsundoku_core::portable_update::EXE_NAME);
     context.config_mut().app.app_directories_override = Some(AppDirectoriesOverride::Root(
         folder.join(data_folder::PORTABLE_DATA_FOLDER),
     ));
-    data_folder::set_portable_folder(folder);
+    data_folder::set_portable_folder(folder.clone());
+    tsundoku_core::portable_update::cleanup_stale_binaries(&folder, exe_name);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -508,6 +514,11 @@ pub fn run() {
     #[cfg(windows)]
     if let Some(code) = browser::helper_mode(&context.config().identifier) {
         std::process::exit(code);
+    }
+    // When relaunched after a portable in-place swap, wait for the dying process to release the single-instance lock.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(pid) = tsundoku_core::portable_update::parse_wait_for_pid_arg(&args) {
+        tsundoku_core::portable_update::wait_for_parent_pid(pid, Duration::from_secs(30));
     }
     // A failed start says why before the app closes, rather than closing without a word.
     start_failure::watch();
@@ -954,6 +965,8 @@ pub fn run() {
             long_paths_status,
             enable_long_paths,
             dismiss_long_paths_offer,
+            portable_update::check_portable_update,
+            portable_update::install_portable_update,
         ])
         .build(context)
         .expect("error while building tauri application")

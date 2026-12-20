@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { buildUpdateOfferState, parseUpdateOfferReleases } from "./useAppUpdateOffer"
 
 describe("buildUpdateOfferState", () => {
-  it("reports available, downloading, failed, and portable phases", () => {
+  it("reports available, downloading, and failed phases for both installed and portable copies", () => {
     const update = { version: "v0.3.1" }
     expect(buildUpdateOfferState({ update, portable: false, progress: null, error: null })).toEqual({
       phase: "available",
@@ -49,7 +49,7 @@ describe("buildUpdateOfferState", () => {
         progress: null,
         error: null,
       }).phase,
-    ).toBe("portable")
+    ).toBe("available")
   })
 })
 
