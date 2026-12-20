@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.235 · 2026-12-20
+
+### Improved
+
+- **Download Options** - Renamed **Choose Quality** to **Download Options** across the preview card, Pending, Feeds, Listing Picker, and Presets guidance to reflect that the dialog covers more than video quality.
+
 ## 0.2.234 · 2026-12-20
 
 ### Improved

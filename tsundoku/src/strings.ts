@@ -2232,8 +2232,8 @@ export const strings = {
       ask: "Ask every time",
     },
     askIntro:
-      "Ask Every Time lets you pick video quality, audio format, subtitles, or exact streams before each download starts. The settings below act as defaults when choosing a quality.",
-    askArgumentsNote: "Format arguments are chosen in the quality picker when each download starts.",
+      "Ask Every Time lets you pick video quality, audio format, subtitles, or exact streams before each download starts. The settings below act as defaults when opening Download Options.",
+    askArgumentsNote: "Format arguments are chosen in Download Options when each download starts.",
     fields: {
       name: "Name",
       type: "Type",
@@ -2327,8 +2327,8 @@ export const strings = {
     staticThumbnailBadge: "Thumbnail Preview",
   },
   qualityPicker: {
-    chooseQuality: "Choose Quality…",
-    title: "Choose Quality",
+    chooseQuality: "Download Options…",
+    title: "Download Options",
     batchProgress: (current: number, total: number) => `${current} of ${total}`,
     tabs: {
       video: "Video + Audio",
