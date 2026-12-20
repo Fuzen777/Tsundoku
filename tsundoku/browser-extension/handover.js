@@ -25,8 +25,10 @@ import {
   RESTYLE_STORAGE_KEYS,
   buildPresetCss,
   isHostPaused,
+  isRestyleTargetTab,
   normalizeHost,
   normalizeRestyleSettings,
+  partitionRestyleTabs,
   shouldScanUrl,
 } from './restyle.js'
 import { accentColorForAppearance, renderProgressIconImageData } from './downloads.js'
@@ -216,6 +218,18 @@ const adoptedOffers = new Set()
 /** The sites a download was offered from: the only ones Tsundoku is given cookies for. */
 let offeredHosts = []
 const offeredHostSet = new Set()
+/** Cached restyling settings kept in sync with `browser.storage.local` for live multi-tab broadcasts. */
+let restyleSettings = normalizeRestyleSettings(null)
+let latestUrlStatusRevision = 0
+/** Background tabs invalidated while hidden (`tabId -> revision`), refreshed as soon as activated. */
+const dirtyRestyleTabs = new Map()
+
+const restyleSettingsReady = browser.storage.local
+  .get(RESTYLE_STORAGE_KEYS)
+  .then((stored) => {
+    restyleSettings = normalizeRestyleSettings(stored)
+  })
+  .catch(() => null)
 
 /** How many times this page has started: more than once in a session means the browser put it to sleep. */
 const starts = (async () => {
@@ -315,6 +329,15 @@ browser.storage.onChanged.addListener((changes, area) => {
     detectStreams = changes.detectStreams.newValue
     if (!detectStreams) tabStreams.clear()
     void refreshActiveStreamBadge()
+  }
+  if (area === 'local' && RESTYLE_STORAGE_KEYS.some((key) => key in changes)) {
+    void browser.storage.local
+      .get(RESTYLE_STORAGE_KEYS)
+      .then((stored) => {
+        restyleSettings = normalizeRestyleSettings(stored)
+        if (!restyleSettings.enabled) dirtyRestyleTabs.clear()
+      })
+      .catch(() => null)
   }
 })
 
@@ -510,15 +533,68 @@ async function resolveToastTab(preferredTabId, preferActive = false) {
 
 async function broadcastUrlStatuses(preferredTabId, statuses, afterClose) {
   if (!statuses || Object.keys(statuses).length === 0) return
-  const preferActive = afterClose ? Boolean(await afterClose) : false
-  const tab = await resolveToastTab(preferredTabId, preferActive)
-  if (!tab || typeof tab.id !== 'number') return
+  await restyleSettingsReady
+  if (afterClose) await afterClose
+  if (!restyleSettings.enabled) return
+  let tabs
   try {
-    await browser.tabs.sendMessage(tab.id, { type: 'tsundokuUrlStatus', statuses })
+    tabs = await browser.tabs.query({ url: ['http://*/*', 'https://*/*'] })
   } catch {
-    // Restricted or unloaded page.
+    tabs = []
   }
+  const eligible = tabs.filter((tab) => isRestyleTargetTab(tab, restyleSettings))
+  eligible.sort((a, b) => Number(b.id === preferredTabId) - Number(a.id === preferredTabId))
+  await Promise.allSettled(
+    eligible.map((tab) => browser.tabs.sendMessage(tab.id, { type: 'tsundokuUrlStatus', statuses })),
+  )
 }
+
+async function notifyRestyleTabsUrlsChanged(revision) {
+  latestUrlStatusRevision = Math.max(latestUrlStatusRevision + 1, Number(revision) || 0)
+  await restyleSettingsReady
+  if (!restyleSettings.enabled) {
+    dirtyRestyleTabs.clear()
+    return
+  }
+  let tabs
+  try {
+    tabs = await browser.tabs.query({ url: ['http://*/*', 'https://*/*'] })
+  } catch {
+    return
+  }
+  const { activeTabIds, hiddenTabIds } = partitionRestyleTabs(tabs, restyleSettings)
+  for (const tabId of hiddenTabIds) {
+    dirtyRestyleTabs.set(tabId, latestUrlStatusRevision)
+  }
+  await Promise.allSettled(
+    activeTabIds.map((tabId) => {
+      dirtyRestyleTabs.delete(tabId)
+      return browser.tabs.sendMessage(tabId, {
+        type: 'tsundokuRefreshStatuses',
+        revision: latestUrlStatusRevision,
+      })
+    }),
+  )
+}
+
+browser.tabs?.onActivated?.addListener(({ tabId }) => {
+  if (!dirtyRestyleTabs.has(tabId)) return
+  const revision = dirtyRestyleTabs.get(tabId)
+  dirtyRestyleTabs.delete(tabId)
+  void (async () => {
+    await restyleSettingsReady
+    if (!restyleSettings.enabled) return
+    const tab = await browser.tabs.get(tabId).catch(() => null)
+    if (!isRestyleTargetTab(tab, restyleSettings)) return
+    await browser.tabs
+      .sendMessage(tabId, { type: 'tsundokuRefreshStatuses', revision })
+      .catch(() => null)
+  })()
+})
+
+browser.tabs?.onRemoved?.addListener((tabId) => {
+  dirtyRestyleTabs.delete(tabId)
+})
 
 function isTorrentOffer(offer) {
   if (!offer) return false
@@ -737,11 +813,15 @@ async function sendStream(stream, tabId) {
     rawError === 'noApp'
       ? "Tsundoku isn't running"
       : rawError ?? (reply ? null : "Tsundoku didn't answer.")
-  return {
+  const result = {
     ok: Boolean(reply && !reply.error),
     outcome,
     error,
   }
+  if (result.ok && payload.url) {
+    void pushSentUrlRestyle(tabId, payload.url, result)
+  }
+  return result
 }
 
 function trim(map, most) {
@@ -821,6 +901,7 @@ async function greet(opened, { noLaunch = false } = {}) {
     if (popupPorts.size > 0) {
       tell('subscribeDownloads')
     }
+    void notifyRestyleTabsUrlsChanged()
     void browser.storage.local.set(updates).catch(() => null)
   } else if (answer?.error === 'noApp') {
     if (noLaunch) {
@@ -977,6 +1058,10 @@ function fromApp(opened, message) {
   if (message.type === 'downloadsSnapshot' && message.snapshot) {
     latestDownloadsSnapshot = message.snapshot
     broadcastPopupMessage({ type: 'downloadsSnapshot', snapshot: message.snapshot })
+    return
+  }
+  if (message.type === 'urlStatusesChanged') {
+    void notifyRestyleTabsUrlsChanged(message.revision)
     return
   }
   if (message.type === 'eraseDownload' && typeof message.downloadId === 'number') {
@@ -1905,15 +1990,12 @@ browser.runtime.onMessage.addListener((message, sender) => {
         return { ok: false, status: 'drm', drmSystem: resolved.drmSystem ?? null }
       }
       let reply
-      let notifyUrl
       if (resolved.mode === 'page') {
-        notifyUrl = resolved.url
         reply = await sendLink(resolved.url, pageUrl || resolved.url, storeId)
+        void pushSentUrlRestyle(tabId, resolved.url, reply)
       } else if (resolved.mode === 'stream') {
-        notifyUrl = resolved.stream.url
         reply = await sendStream(resolved.stream, tabId)
       } else {
-        notifyUrl = resolved.url
         reply = await sendStream(
           {
             url: resolved.url,
@@ -1927,7 +2009,6 @@ browser.runtime.onMessage.addListener((message, sender) => {
           tabId,
         )
       }
-      if (notifyUrl) void pushSentUrlRestyle(tabId, notifyUrl, reply)
       return {
         ok: Boolean(reply?.ok),
         status: floatingReplyStatus(reply),

@@ -748,6 +748,104 @@
     }
   }
 
+  /**
+   * Diffs canonical `checkUrls` statuses against previously cached statuses so additions, upgrades, downgrades, and
+   * removals (live unmarking) all apply accurately.
+   * @param {Iterable<string>} trackedUrls
+   * @param {Map<string, 'downloaded' | 'queued' | null>} previousCache
+   * @param {Record<string, unknown> | null | undefined} incomingStatuses
+   * @returns {{ toStamp: Array<{ url: string, status: 'downloaded' | 'queued' }>, toUnmark: string[], unchanged: string[] }}
+   */
+  function diffCanonicalStatuses(trackedUrls, previousCache, incomingStatuses) {
+    const toStamp = []
+    const toUnmark = []
+    const unchanged = []
+    for (const url of trackedUrls) {
+      const raw = incomingStatuses ? incomingStatuses[url] : null
+      const nextStatus = raw === 'downloaded' || raw === 'queued' ? raw : null
+      const prevRaw = previousCache.get(url)
+      const prevStatus = prevRaw === 'downloaded' || prevRaw === 'queued' ? prevRaw : null
+      if (nextStatus !== null && nextStatus !== prevStatus) {
+        toStamp.push({ url, status: nextStatus })
+      } else if (nextStatus === null && prevStatus !== null) {
+        toUnmark.push(url)
+      } else {
+        unchanged.push(url)
+      }
+    }
+    return { toStamp, toUnmark, unchanged }
+  }
+
+  /**
+   * Coordinates visibility-aware live refreshes: visible active tabs refresh immediately (coalescing mid-flight
+   * invalidations into one follow-up pass), while hidden tabs stay dirty until `onVisibilityChange()`.
+   */
+  function createVisibilityRefreshController({ isVisible, isActive, runRefresh }) {
+    let dirty = false
+    let dirtyRevision = 0
+    let inFlight = false
+    let rerunNeeded = false
+
+    async function executeLoop() {
+      inFlight = true
+      try {
+        do {
+          rerunNeeded = false
+          dirty = false
+          await runRefresh()
+        } while (rerunNeeded && isActive() && isVisible())
+      } finally {
+        inFlight = false
+        if (rerunNeeded && isActive() && !isVisible()) {
+          dirty = true
+          rerunNeeded = false
+        }
+      }
+    }
+
+    function requestRefresh(revision = 0) {
+      if (!isActive()) {
+        dirty = false
+        rerunNeeded = false
+        return 'inactive'
+      }
+      if (!isVisible()) {
+        dirty = true
+        dirtyRevision = Math.max(dirtyRevision, Number(revision) || 0)
+        return 'deferred'
+      }
+      if (inFlight) {
+        rerunNeeded = true
+        return 'queued'
+      }
+      void executeLoop()
+      return 'started'
+    }
+
+    function onVisibilityChange() {
+      if (dirty && isVisible() && isActive()) {
+        return requestRefresh(dirtyRevision)
+      }
+      return 'noop'
+    }
+
+    function reset() {
+      dirty = false
+      rerunNeeded = false
+    }
+
+    function isDirty() {
+      return dirty
+    }
+
+    return {
+      requestRefresh,
+      onVisibilityChange,
+      reset,
+      isDirty,
+    }
+  }
+
   globalThis.TsundokuRestyleOverlay = {
     MIN_MEDIA_SIZE,
     OVERLAY_HOST_ATTR,
@@ -760,5 +858,7 @@
     computeOverlayLayout,
     classifyCandidateElement,
     createOverlayManager,
+    diffCanonicalStatuses,
+    createVisibilityRefreshController,
   }
 })()

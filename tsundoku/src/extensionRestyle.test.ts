@@ -8,9 +8,11 @@ import {
   buildPresetCss,
   chunkUrls,
   isHostPaused,
+  isRestyleTargetTab,
   mergeStatus,
   normalizeHost,
   normalizeRestyleSettings,
+  partitionRestyleTabs,
   shouldScanUrl,
   togglePausedSite,
 } from "../browser-extension/restyle.js"
@@ -84,6 +86,25 @@ interface RestyleOverlayApi {
     minSize?: number
     preset?: string
   }) => OverlayManager
+  diffCanonicalStatuses: (
+    trackedUrls: Iterable<string>,
+    previousCache: Map<string, "downloaded" | "queued" | null>,
+    incomingStatuses: Record<string, unknown>,
+  ) => {
+    toStamp: Array<{ url: string; status: "downloaded" | "queued" }>
+    toUnmark: string[]
+    unchanged: string[]
+  }
+  createVisibilityRefreshController: (args: {
+    isVisible: () => boolean
+    isActive: () => boolean
+    runRefresh: () => Promise<void> | void
+  }) => {
+    requestRefresh: (revision?: number) => "inactive" | "deferred" | "queued" | "started"
+    onVisibilityChange: () => "inactive" | "deferred" | "queued" | "started" | "noop"
+    reset: () => void
+    isDirty: () => boolean
+  }
 }
 
 const overlayApi = (globalThis as unknown as { TsundokuRestyleOverlay: RestyleOverlayApi })
@@ -613,5 +634,105 @@ describe("extension restyle overlay geometry and lifecycle", () => {
       globalThis.IntersectionObserver = origIO
       globalThis.ResizeObserver = origRO
     }
+  })
+
+  it("filters and partitions active vs hidden restyle tabs cleanly", () => {
+    const tabs = [
+      { id: 1, url: "https://example.com/a", active: true, incognito: false },
+      { id: 2, url: "https://example.com/b", active: false, incognito: false },
+      { id: 3, url: "https://paused.example/c", active: true, incognito: false },
+      { id: 4, url: "https://example.com/d", active: true, incognito: true },
+      { id: 5, url: "about:debugging", active: true, incognito: false },
+      { id: 6, url: "http://other.test/e", active: false, incognito: false },
+    ]
+    const disabled = { enabled: false, pausedSites: ["paused.example"] }
+    expect(isRestyleTargetTab(tabs[0], disabled)).toBe(false)
+    expect(partitionRestyleTabs(tabs, disabled)).toEqual({ activeTabIds: [], hiddenTabIds: [] })
+
+    const activeSettings = { enabled: true, pausedSites: ["paused.example"] }
+    expect(isRestyleTargetTab(tabs[0], activeSettings)).toBe(true)
+    expect(isRestyleTargetTab(tabs[2], activeSettings)).toBe(false)
+    expect(isRestyleTargetTab(tabs[3], activeSettings)).toBe(false)
+    expect(isRestyleTargetTab(tabs[4], activeSettings)).toBe(false)
+    expect(partitionRestyleTabs(tabs, activeSettings)).toEqual({
+      activeTabIds: [1],
+      hiddenTabIds: [2, 6],
+    })
+  })
+
+  it("diffs canonical statuses for additions, upgrades, downgrades, and live unmarking", () => {
+    const previous = new Map<string, "downloaded" | "queued" | null>([
+      ["https://a.test/new", null],
+      ["https://a.test/upgrade", "queued"],
+      ["https://a.test/downgrade", "downloaded"],
+      ["https://a.test/removed-q", "queued"],
+      ["https://a.test/removed-d", "downloaded"],
+      ["https://a.test/same-d", "downloaded"],
+      ["https://a.test/same-none", null],
+    ])
+    const incoming = {
+      "https://a.test/new": "queued",
+      "https://a.test/upgrade": "downloaded",
+      "https://a.test/downgrade": "queued",
+      "https://a.test/same-d": "downloaded",
+    }
+    expect(overlayApi.diffCanonicalStatuses(previous.keys(), previous, incoming)).toEqual({
+      toStamp: [
+        { url: "https://a.test/new", status: "queued" },
+        { url: "https://a.test/upgrade", status: "downloaded" },
+        { url: "https://a.test/downgrade", status: "queued" },
+      ],
+      toUnmark: ["https://a.test/removed-q", "https://a.test/removed-d"],
+      unchanged: ["https://a.test/same-d", "https://a.test/same-none"],
+    })
+  })
+
+  it("defers refreshes while hidden, flushes on visibility change, and coalesces mid-flight invalidations", async () => {
+    let visible = false
+    let active = true
+    let runs = 0
+    let releaseFirst: (() => void) | null = null
+    const runRefresh = () => {
+      runs += 1
+      if (runs === 1) {
+        return new Promise<void>((resolve) => {
+          releaseFirst = resolve
+        })
+      }
+      return undefined
+    }
+    const controller = overlayApi.createVisibilityRefreshController({
+      isVisible: () => visible,
+      isActive: () => active,
+      runRefresh,
+    })
+
+    // Hidden tab defers cleanly without running refresh yet.
+    expect(controller.requestRefresh(1)).toBe("deferred")
+    expect(controller.isDirty()).toBe(true)
+    expect(runs).toBe(0)
+
+    // Becoming visible immediately starts the deferred refresh.
+    visible = true
+    expect(controller.onVisibilityChange()).toBe("started")
+    expect(runs).toBe(1)
+    expect(controller.isDirty()).toBe(false)
+
+    // Bursts arriving mid-flight coalesce into one follow-up pass.
+    expect(controller.requestRefresh(2)).toBe("queued")
+    expect(controller.requestRefresh(3)).toBe("queued")
+    expect(releaseFirst).not.toBeNull()
+    releaseFirst!()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(runs).toBe(2)
+
+    // Reset and inactive states cleanly clear dirty tracking.
+    visible = false
+    expect(controller.requestRefresh(4)).toBe("deferred")
+    controller.reset()
+    expect(controller.isDirty()).toBe(false)
+    active = false
+    expect(controller.requestRefresh(5)).toBe("inactive")
   })
 })

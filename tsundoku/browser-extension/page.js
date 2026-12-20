@@ -713,13 +713,17 @@
     }
   }
 
-  function applyStamp(element, status) {
+  function applyStamp(element, status, options = {}) {
     if (!restyleActive || !element.isConnected) return
     if (element.tagName === 'IMG' && element.closest('a[data-tsundoku-status], area[data-tsundoku-status]')) {
       return
     }
+    const validIncoming = status === 'downloaded' || status === 'queued' ? status : null
+    if (!validIncoming) return
     const current = element.getAttribute('data-tsundoku-status')
-    const merged = mergeRestyleStatus(current === 'downloaded' || current === 'queued' ? current : null, status)
+    const merged = options.replace
+      ? validIncoming
+      : mergeRestyleStatus(current === 'downloaded' || current === 'queued' ? current : null, validIncoming)
     if (!merged) return
 
     const inspection = inspectCandidateMedia(element)
@@ -920,6 +924,7 @@
       .catch(() => null)
     if (!config || !config.active) {
       restyleActive = false
+      refreshController?.reset()
       stopObserver()
       removeStylesheets()
       clearAllStamps()
@@ -965,17 +970,82 @@
     true,
   )
 
+  async function refreshTrackedStatuses() {
+    if (!restyleActive) return
+    pruneDisconnectedNodes()
+    const trackedUrls = Array.from(elementsByUrl.keys())
+    if (trackedUrls.length === 0) return
+
+    const incomingStatuses = {}
+    for (let index = 0; index < trackedUrls.length; index += CHECK_CHUNK_SIZE) {
+      if (!restyleActive) return
+      const chunk = trackedUrls.slice(index, index + CHECK_CHUNK_SIZE)
+      const reply = await browser.runtime.sendMessage({ type: 'checkUrls', urls: chunk }).catch(() => null)
+      if (!restyleActive || !reply || reply.offline === true) return
+      Object.assign(incomingStatuses, reply.statuses ?? {})
+    }
+
+    if (!restyleActive || !overlay?.diffCanonicalStatuses) return
+    const { toStamp, toUnmark } = overlay.diffCanonicalStatuses(trackedUrls, statusCache, incomingStatuses)
+
+    for (const url of toUnmark) {
+      statusCache.set(url, null)
+      const elements = elementsByUrl.get(url)
+      if (!elements) continue
+      for (const element of elements) {
+        clearElementStamp(element)
+        if (element.matches?.('a, area')) {
+          for (const nestedImg of element.querySelectorAll('img[src]')) {
+            const imgUrl = candidateUrlOf(nestedImg)
+            const imgStatus = imgUrl ? statusCache.get(imgUrl) : null
+            if (imgStatus === 'downloaded' || imgStatus === 'queued') {
+              applyStamp(nestedImg, imgStatus, { replace: true })
+            }
+          }
+        }
+      }
+    }
+
+    for (const { url, status } of toStamp) {
+      statusCache.set(url, status)
+      const elements = elementsByUrl.get(url)
+      if (!elements) continue
+      for (const element of elements) {
+        applyStamp(element, status, { replace: true })
+      }
+    }
+  }
+
+  const refreshController = overlay?.createVisibilityRefreshController
+    ? overlay.createVisibilityRefreshController({
+        isVisible: () => document.visibilityState === 'visible',
+        isActive: () => restyleActive,
+        runRefresh: refreshTrackedStatuses,
+      })
+    : null
+
+  document.addEventListener('visibilitychange', () => {
+    refreshController?.onVisibilityChange()
+  })
+
   browser.runtime.onMessage.addListener((message) => {
+    if (message?.type === 'tsundokuRefreshStatuses') {
+      refreshController?.requestRefresh(message.revision)
+      return undefined
+    }
     if (message?.type !== 'tsundokuUrlStatus' || !message.statuses) return undefined
     for (const [url, incoming] of Object.entries(message.statuses)) {
       if (incoming !== 'downloaded' && incoming !== 'queued') continue
       const merged = mergeRestyleStatus(statusCache.get(url), incoming)
       statusCache.set(url, merged)
-      if (!restyleActive) continue
       const stripped = url.split('#')[0]
       for (const [trackedUrl, elements] of elementsByUrl) {
         if (trackedUrl === url || trackedUrl.split('#')[0] === stripped) {
-          for (const element of elements) applyStamp(element, merged)
+          const trackedMerged = mergeRestyleStatus(statusCache.get(trackedUrl), merged)
+          statusCache.set(trackedUrl, trackedMerged)
+          if (restyleActive) {
+            for (const element of elements) applyStamp(element, trackedMerged)
+          }
         }
       }
     }

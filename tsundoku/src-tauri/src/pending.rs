@@ -37,6 +37,7 @@ impl PendingListener for EventListener {
     fn changed(&self, links: &[PendingLink]) {
         let _ = self.app.emit(PENDING_CHANGED_EVENT, links);
         background::pending_changed(&self.app, links);
+        crate::browser::notify_url_statuses_changed(&self.app);
     }
 
     fn copied_link_read(&self, video: &VideoInfo, started: bool) {

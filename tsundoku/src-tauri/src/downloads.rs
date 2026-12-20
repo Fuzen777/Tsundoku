@@ -56,6 +56,7 @@ impl QueueListener for EventListener {
         let _ = self.app.emit(QUEUE_CHANGED_EVENT, items);
         crate::background::queue_changed(&self.app, items);
         self.status.changed(&self.app, items);
+        crate::browser::notify_url_statuses_changed(&self.app);
     }
 
     fn progress(&self, id: i64, progress: &DownloadProgress) {

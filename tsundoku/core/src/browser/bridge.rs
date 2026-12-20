@@ -100,6 +100,8 @@ const CANCELLED_BY_USER: &str = "USER_CANCELED";
 const PENDING_TAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long `cookies_for` waits for the extension to answer `getCookies`.
 const COOKIES_WAIT: Duration = Duration::from_secs(5);
+/// Trailing debounce interval coalescing bursts of desktop list changes into a single `urlStatusesChanged` push.
+const URL_STATUS_DEBOUNCE: Duration = Duration::from_millis(250);
 
 /// A browser that connected through the helper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -383,6 +385,12 @@ struct TakeState {
     closed_offers: VecDeque<String>,
 }
 
+#[derive(Default)]
+struct UrlStatusPushState {
+    generation: u64,
+    scheduled: bool,
+}
+
 /// The app's end of every helper's connection.
 pub struct Bridge {
     seen: SeenList,
@@ -409,6 +417,8 @@ pub struct Bridge {
     take_state: Mutex<TakeState>,
     adoptable: Mutex<VecDeque<(String, AdoptMeta)>>,
     picked_check: fn(&str, Option<&str>) -> bool,
+    url_status_debounce: Duration,
+    url_status_push: Mutex<UrlStatusPushState>,
 }
 
 impl Bridge {
@@ -449,6 +459,8 @@ impl Bridge {
             take_state: Mutex::new(TakeState::default()),
             adoptable: Mutex::new(VecDeque::new()),
             picked_check: picked_folder::is_picked_folder,
+            url_status_debounce: URL_STATUS_DEBOUNCE,
+            url_status_push: Mutex::new(UrlStatusPushState::default()),
         }))
     }
 
@@ -664,6 +676,92 @@ impl Bridge {
                 }
             }
         });
+    }
+
+    #[cfg(test)]
+    fn new_with_url_status_debounce(
+        folder: PathBuf,
+        app_version: String,
+        shipped_extension: Option<String>,
+        take: bool,
+        listener: Arc<dyn BridgeListener>,
+        sink: Arc<dyn TakeSink>,
+        debounce: Duration,
+    ) -> reqwest::Result<Arc<Self>> {
+        let mut bridge = Self::new(folder, app_version, shipped_extension, take, listener, sink)?;
+        Arc::get_mut(&mut bridge)
+            .expect("unique bridge")
+            .url_status_debounce = debounce;
+        Ok(bridge)
+    }
+
+    /// Signals connected browser extensions that Pending, Downloads, Torrents, or History changed.
+    /// Rapid bursts coalesce behind a trailing debounce and do nothing when no extension is connected.
+    pub fn notify_url_statuses_changed(self: &Arc<Self>) {
+        if self
+            .connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+        {
+            return;
+        }
+        let mut state = self
+            .url_status_push
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.generation = state.generation.wrapping_add(1);
+        if state.scheduled {
+            return;
+        }
+        state.scheduled = true;
+        let mut seen_gen = state.generation;
+        drop(state);
+
+        let debounce = self.url_status_debounce;
+        let weak = Arc::downgrade(self);
+        thread::spawn(move || {
+            loop {
+                thread::sleep(debounce);
+                let Some(bridge) = weak.upgrade() else {
+                    return;
+                };
+                let revision = {
+                    let mut state = bridge
+                        .url_status_push
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if state.generation != seen_gen {
+                        seen_gen = state.generation;
+                        continue;
+                    }
+                    state.scheduled = false;
+                    state.generation
+                };
+                bridge.broadcast_url_statuses_changed(revision);
+                return;
+            }
+        });
+    }
+
+    fn broadcast_url_statuses_changed(&self, revision: u64) {
+        let senders: Vec<Arc<dyn FrameSender>> = self
+            .connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        if senders.is_empty() {
+            return;
+        }
+        let msg = json!({
+            "type": "urlStatusesChanged",
+            "revision": revision,
+        });
+        for sender in senders {
+            sender.send_json(&msg);
+        }
     }
 
     fn broadcast_config(&self) {
@@ -3491,5 +3589,86 @@ mod tests {
         assert_eq!(toasts[0].target, NotificationTarget::Queue);
         assert_eq!(toasts[0].kind, Some(NotificationKind::BrowserTaken));
         assert_eq!(toasts[0].tone, NotificationTone::Success);
+    }
+
+    #[test]
+    fn notify_url_statuses_changed_coalesces_bursts_and_broadcasts_to_all_connected_extensions() {
+        let folder = tempfile::tempdir().unwrap();
+        let heard = Arc::new(Heard::default());
+        let sink = Arc::new(TestSink::default());
+        let bridge = Bridge::new_with_url_status_debounce(
+            folder.path().to_path_buf(),
+            "0.2.232".to_owned(),
+            Some("0.5.14".to_owned()),
+            false,
+            Arc::clone(&heard) as Arc<dyn BridgeListener>,
+            Arc::clone(&sink) as Arc<dyn TakeSink>,
+            Duration::from_millis(30),
+        )
+        .unwrap();
+
+        // Calling with zero connected extensions spawns nothing and is a safe no-op.
+        bridge.notify_url_statuses_changed();
+        assert!(
+            !bridge
+                .url_status_push
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .scheduled
+        );
+
+        let connect_client = |bridge: &Arc<Bridge>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let helper = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (app_end, _) = listener.accept().unwrap();
+            let serving = Arc::clone(bridge);
+            thread::spawn(move || serving.serve(Arc::new(app_end)));
+            helper
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            send(
+                &helper,
+                json!({
+                    "id": "h",
+                    "type": "hello",
+                    "extension": "0.5.14",
+                    "enabled": true,
+                    "browser": { "name": "Firefox", "version": "161.0.1" }
+                }),
+            );
+            let _greeting = answer(&helper);
+            helper
+        };
+
+        let conn1 = connect_client(&bridge);
+        let conn2 = connect_client(&bridge);
+
+        // Five rapid notifications coalesce into a single broadcast with revision 5 to every connected client.
+        for _ in 0..5 {
+            bridge.notify_url_statuses_changed();
+        }
+        let push1 = answer(&conn1);
+        let push2 = answer(&conn2);
+        assert_eq!(
+            push1,
+            json!({ "type": "urlStatusesChanged", "revision": 5 })
+        );
+        assert_eq!(
+            push2,
+            json!({ "type": "urlStatusesChanged", "revision": 5 })
+        );
+
+        // Another change after flush delivers a fresh broadcast (revision 6) to every connected client.
+        bridge.notify_url_statuses_changed();
+        let next1 = answer(&conn1);
+        let next2 = answer(&conn2);
+        assert_eq!(
+            next1,
+            json!({ "type": "urlStatusesChanged", "revision": 6 })
+        );
+        assert_eq!(
+            next2,
+            json!({ "type": "urlStatusesChanged", "revision": 6 })
+        );
     }
 }

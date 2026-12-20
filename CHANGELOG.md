@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.232 · 2026-12-20
+
+### Improved
+
+- **Live Instant Link and Image Marking Across Tabs (TSUN-151, Extension 0.5.14)**: Tsundoku now pushes a trailing-debounced (`250 ms`) `urlStatusesChanged` signal over the native bridge whenever **Pending**, **Downloads**, **Torrents**, **History** (`Forget`), or **Restore Backup** changes (never launching a closed app). The browser extension fans optimistic `tsundokuUrlStatus` updates across all eligible open tabs (including `sendStream` sends), immediately re-checks visible active tabs against canonical `checkUrls` matching while marking hidden tabs dirty to refresh the instant you switch to them, and performs live **unmarking** when items are removed from Tsundoku (clearing stamps, tooltips, and Shadow DOM overlays without unmarking while offline).
+
 ## 0.2.231 · 2026-12-20
 
 ### Improved

@@ -41,6 +41,7 @@ impl TorrentListener for EventListener {
     fn changed(&self, torrents: &[Torrent]) {
         let _ = self.app.emit(TORRENTS_CHANGED_EVENT, torrents);
         self.status.torrents_changed(&self.app, torrents);
+        crate::browser::notify_url_statuses_changed(&self.app);
     }
 
     fn progress(&self, progress: &[TorrentProgress]) {

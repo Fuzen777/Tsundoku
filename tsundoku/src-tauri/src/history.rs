@@ -553,8 +553,14 @@ pub fn video_downloads(
 
 /// Removes a video from the history and `archive.txt`, so it can be downloaded again. Its files stay.
 #[tauri::command]
-pub fn forget_video(history: State<'_, Arc<History>>, video_id: i64) -> Result<(), HistoryError> {
-    history.forget(video_id)
+pub fn forget_video(
+    app: AppHandle,
+    history: State<'_, Arc<History>>,
+    video_id: i64,
+) -> Result<(), HistoryError> {
+    history.forget(video_id)?;
+    crate::browser::notify_url_statuses_changed(&app);
+    Ok(())
 }
 
 /// The IDs of every video the history view's query matches, for ticking them all. Off the async runtime's threads,
@@ -613,10 +619,15 @@ pub async fn history_data_size(
 /// Forgets several videos at once, as `forget_video` does each, and answers how many were in the history.
 #[tauri::command]
 pub fn forget_videos(
+    app: AppHandle,
     history: State<'_, Arc<History>>,
     video_ids: Vec<i64>,
 ) -> Result<u32, HistoryError> {
-    history.forget_all(&video_ids)
+    let count = history.forget_all(&video_ids)?;
+    if count > 0 {
+        crate::browser::notify_url_statuses_changed(&app);
+    }
+    Ok(count)
 }
 
 /// History's Move Files…: moves the videos' files into `folder`, off the async runtime's threads, since a move to

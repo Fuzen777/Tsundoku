@@ -155,6 +155,38 @@ export function mergeStatus(existing, incoming) {
 }
 
 /**
+ * Whether a browser tab is eligible for live restyle pushes and refreshes.
+ * @param {{ id?: unknown, incognito?: boolean, url?: string | null } | null | undefined} tab
+ * @param {{ enabled?: boolean, pausedSites?: readonly string[] } | null | undefined} settings
+ * @returns {boolean}
+ */
+export function isRestyleTargetTab(tab, settings) {
+  if (!settings || settings.enabled !== true) return false
+  if (!tab || typeof tab.id !== 'number' || tab.incognito) return false
+  const url = typeof tab.url === 'string' ? tab.url : ''
+  if (!/^https?:/i.test(url)) return false
+  return !isHostPaused(url, settings.pausedSites)
+}
+
+/**
+ * Partitions eligible restyle tabs into immediately visible (`active`) and background (`hidden`) tab IDs.
+ * @param {readonly Array<{ id?: unknown, incognito?: boolean, url?: string | null, active?: boolean }> | null | undefined} tabs
+ * @param {{ enabled?: boolean, pausedSites?: readonly string[] } | null | undefined} settings
+ * @returns {{ activeTabIds: number[], hiddenTabIds: number[] }}
+ */
+export function partitionRestyleTabs(tabs, settings) {
+  const activeTabIds = []
+  const hiddenTabIds = []
+  if (!Array.isArray(tabs)) return { activeTabIds, hiddenTabIds }
+  for (const tab of tabs) {
+    if (!isRestyleTargetTab(tab, settings)) continue
+    if (tab.active === true) activeTabIds.push(/** @type {number} */ (tab.id))
+    else hiddenTabIds.push(/** @type {number} */ (tab.id))
+  }
+  return { activeTabIds, hiddenTabIds }
+}
+
+/**
  * Builds non-invasive built-in preset CSS. Media badges and outlines live in the floating Shadow DOM overlay;
  * host styles are limited to lightweight inline text-link badges and opacity-only dimming for `dimmed-badge`.
  * @param {string | null | undefined} preset

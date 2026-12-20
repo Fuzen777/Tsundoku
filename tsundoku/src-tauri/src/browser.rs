@@ -90,6 +90,20 @@ impl Browser {
             bridge.set_download_progress(indicator);
         }
     }
+
+    /// Signals connected extensions to re-verify tracked page URLs after list mutations.
+    pub fn url_statuses_changed(&self) {
+        if let Some(bridge) = &self.bridge {
+            bridge.notify_url_statuses_changed();
+        }
+    }
+}
+
+/// Safely notifies connected browser extensions that Pending, Downloads, Torrents, or History changed.
+pub fn notify_url_statuses_changed(app: &AppHandle) {
+    if let Some(browser) = app.try_state::<Browser>() {
+        browser.url_statuses_changed();
+    }
 }
 
 struct EventListener {

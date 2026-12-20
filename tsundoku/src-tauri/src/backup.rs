@@ -46,5 +46,8 @@ pub async fn save_backup(app: AppHandle, path: PathBuf) -> Result<(), BackupErro
 /// backup in the data folder's `backups\`.
 #[tauri::command]
 pub async fn restore_backup(app: AppHandle, path: PathBuf) -> Result<(), BackupError> {
-    with_backup_data(app, move |data| backup::restore(data, &path).map(|_| ())).await
+    let notify_app = app.clone();
+    with_backup_data(app, move |data| backup::restore(data, &path).map(|_| ())).await?;
+    crate::browser::notify_url_statuses_changed(&notify_app);
+    Ok(())
 }
