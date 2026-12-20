@@ -6,15 +6,17 @@ import { FlatCardContext } from "../tileRows"
  * (`FlatCardContext`). */
 export function Card({
   className,
+  selected = false,
   ref,
   ...props
-}: Omit<HTMLAttributes<HTMLDivElement>, "title"> & { ref?: Ref<HTMLDivElement> }) {
+}: Omit<HTMLAttributes<HTMLDivElement>, "title"> & { selected?: boolean; ref?: Ref<HTMLDivElement> }) {
   const flat = useContext(FlatCardContext)
+  const surface = selected ? "rounded-lg border border-accent/45 bg-accent/10" : "rounded-lg border border-line bg-card"
   const card = (
     <div
       ref={ref}
       {...props}
-      className={[!flat && "rounded-lg border border-line bg-card", className].filter(Boolean).join(" ")}
+      className={[!flat && surface, className].filter(Boolean).join(" ")}
     />
   )
   return flat ? <FlatCardContext value={false}>{card}</FlatCardContext> : card

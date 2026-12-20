@@ -138,11 +138,13 @@ export function findScrollContainer(element: HTMLElement): HTMLElement {
 export interface UseMarqueeSelectionOptions {
   enabled?: boolean
   scrollRef?: RefObject<HTMLElement | null>
+  /** Optional shared range-selection anchor ref synchronized with external click/keyboard handlers. */
+  anchorRef?: RefObject<string | null>
   orderedKeys: readonly string[]
   isSelected: (key: string) => boolean
   isDisabled?: (key: string) => boolean
   ignorePointerDown?: (target: EventTarget | null) => boolean
-  onCommit: (keys: string[], selected: boolean) => void
+  onCommit: (keys: string[], selected: boolean, lastTouchedKey?: string | null) => void
 }
 
 export interface MarqueeSelection {
@@ -156,6 +158,7 @@ export interface MarqueeSelection {
  * (including virtualized scroll containers and nested scopes via `data-marquee-scope`).
  */
 export function useMarqueeSelection(options: UseMarqueeSelectionOptions): MarqueeSelection {
+  const { anchorRef: externalAnchorRef } = options
   const [container, setContainer] = useState<HTMLElement | null>(null)
   const bindContainer = useCallback<RefCallback<HTMLElement>>((node) => {
     setContainer((current) => (current === node ? current : node))
@@ -169,7 +172,7 @@ export function useMarqueeSelection(options: UseMarqueeSelectionOptions): Marque
     optionsRef.current = options
   })
 
-  const anchorKeyRef = useRef<string | null>(null)
+  const internalAnchorKeyRef = useRef<string | null>(null)
   const shiftHeldRef = useRef(false)
 
   useEffect(() => {
@@ -376,8 +379,14 @@ export function useMarqueeSelection(options: UseMarqueeSelectionOptions): Marque
       window.setTimeout(() => window.removeEventListener("click", stopClick, true), 0)
 
       if (committedKeys.length > 0 && target !== null) {
-        if (nextAnchor !== null) anchorKeyRef.current = nextAnchor
-        optionsRef.current.onCommit(committedKeys, target)
+        if (nextAnchor !== null) {
+          if (externalAnchorRef) {
+            externalAnchorRef.current = nextAnchor
+          } else {
+            internalAnchorKeyRef.current = nextAnchor
+          }
+        }
+        optionsRef.current.onCommit(committedKeys, target, nextAnchor)
       }
     }
 
@@ -419,22 +428,30 @@ export function useMarqueeSelection(options: UseMarqueeSelectionOptions): Marque
       container.removeEventListener("pointerdown", onPointerDown, true)
       container.removeAttribute("data-marquee-scope")
     }
-  }, [container])
+  }, [container, externalAnchorRef])
 
-  const handleToggle = useCallback((key: string, checked: boolean) => {
-    const shifted = shiftHeldRef.current
-    shiftHeldRef.current = false
-    const { orderedKeys, isDisabled, onCommit } = optionsRef.current
-    if (shifted && anchorKeyRef.current !== null && orderedKeys.includes(anchorKeyRef.current)) {
-      const range = computeRangeKeys(orderedKeys, anchorKeyRef.current, key, isDisabled)
-      if (range.length > 0) {
-        onCommit(range, checked)
-        return
+  const handleToggle = useCallback(
+    (key: string, checked: boolean) => {
+      const shifted = shiftHeldRef.current
+      shiftHeldRef.current = false
+      const currentAnchor = externalAnchorRef ? externalAnchorRef.current : internalAnchorKeyRef.current
+      const { orderedKeys, isDisabled, onCommit } = optionsRef.current
+      if (shifted && currentAnchor !== null && orderedKeys.includes(currentAnchor)) {
+        const range = computeRangeKeys(orderedKeys, currentAnchor, key, isDisabled)
+        if (range.length > 0) {
+          onCommit(range, checked, key)
+          return
+        }
       }
-    }
-    anchorKeyRef.current = key
-    onCommit([key], checked)
-  }, [])
+      if (externalAnchorRef) {
+        externalAnchorRef.current = key
+      } else {
+        internalAnchorKeyRef.current = key
+      }
+      onCommit([key], checked, key)
+    },
+    [externalAnchorRef],
+  )
 
   return { bindContainer, bindOverlay, handleToggle }
 }

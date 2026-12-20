@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react"
 import { middleClickClearProps } from "../middleClickClear"
 import { useQueryClient } from "@tanstack/react-query"
 import {
+  CheckCheck,
   CircleStop,
   ClipboardCopy,
   Download,
@@ -22,6 +23,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  X,
   type LucideIcon,
 } from "lucide-react"
 import {
@@ -116,8 +118,19 @@ import {
 } from "../queries"
 import { useTorrentProgress, useTorrentsComputed } from "../queueEvents"
 import { onAControl } from "../queueItems"
-import { useDeleteKey } from "../shortcuts"
+import { useDeleteKey, isTextEntry } from "../shortcuts"
 import { strings } from "../strings"
+import {
+  applyTorrentMarquee,
+  clearTorrentSelection,
+  clickTorrentRow,
+  isTorrentEscapeKey,
+  isTorrentSelectAllKey,
+  reconcileTorrentSelection,
+  selectAllTorrents,
+  toggleTorrentGroupSelection,
+  type TorrentSelectionState,
+} from "../torrentSelection"
 import {
   TORRENT_FILTERS,
   canLocateFiles,
@@ -195,7 +208,6 @@ export function TorrentsView() {
   }, [filter])
   const [search, setSearch] = useState("")
   const debouncedSearch = useDebouncedValue(search, 150)
-  const [detailsId, setDetailsId] = useState<number | null>(null)
   // The torrent whose files the picker shows.
   const [filesOf, setFilesOf] = useState<number | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
@@ -274,42 +286,40 @@ export function TorrentsView() {
 
   // Changing search or filter drops hidden torrents from the active selection so off-screen items aren't acted on.
   const filterKey = `${filter}\0${debouncedSearch.trim().toLowerCase()}`
-  const [ticked, setTicked] = useState<{ filterKey: string; ids: ReadonlySet<number> }>({
+  const anchorKeyRef = useRef<string | null>(null)
+  const [selState, setSelState] = useState<TorrentSelectionState & { filterKey: string }>(() => ({
     filterKey,
-    ids: new Set(),
-  })
-  const selection = useMemo(() => {
-    const visible = new Set(shown.map((torrent) => torrent.id))
-    const kept = new Set<number>()
-    for (const id of ticked.ids) {
-      if (visible.has(id)) kept.add(id)
-    }
-    return kept
-  }, [ticked.ids, shown])
-  if (ticked.filterKey !== filterKey) {
-    setTicked({ filterKey, ids: selection })
+    ...clearTorrentSelection(),
+  }))
+  const visibleIds = useMemo(() => shown.map((torrent) => torrent.id), [shown])
+  const currentSelection = useMemo(
+    () => reconcileTorrentSelection(selState, visibleIds),
+    [selState, visibleIds],
+  )
+  const selection = currentSelection.ids
+  const detailsId = currentSelection.detailsId
+  if (selState.filterKey !== filterKey) {
+    setSelState({ filterKey, ...currentSelection })
   }
+  useEffect(() => {
+    anchorKeyRef.current = currentSelection.anchorId === null ? null : String(currentSelection.anchorId)
+  }, [currentSelection.anchorId])
+
   const selected = shown.filter((torrent) => selection.has(torrent.id))
   const selectedIds = selected.map((torrent) => torrent.id)
   const allSelected = shown.length > 0 && selected.length === shown.length
-  const someSelected = selected.length > 0 && selected.length < shown.length
-  const selectAllRef = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (selectAllRef.current) selectAllRef.current.indeterminate = someSelected
-  }, [someSelected])
 
-  const setSelection = (update: (current: ReadonlySet<number>) => ReadonlySet<number>) =>
-    setTicked((current) => ({ filterKey, ids: update(current.filterKey === filterKey ? current.ids : new Set()) }))
-
-  const selectAllOf = (groupTorrents: readonly Torrent[], on: boolean) =>
-    setSelection((current) => {
-      const next = new Set(current)
-      for (const torrent of groupTorrents) {
-        if (on) next.add(torrent.id)
-        else next.delete(torrent.id)
-      }
-      return next
+  const updateSelectionState = (
+    update: (current: TorrentSelectionState) => TorrentSelectionState,
+  ) => {
+    setSelState((prev) => {
+      const base: TorrentSelectionState =
+        prev.filterKey === filterKey ? prev : reconcileTorrentSelection(prev, visibleIds)
+      const next = update(base)
+      anchorKeyRef.current = next.anchorId === null ? null : String(next.anchorId)
+      return { filterKey, ...next }
     })
+  }
 
   const orderedKeys = groups.flatMap((entry) => {
     const collect = (node: ItemGroup<Torrent>, prefix: string): string[] => {
@@ -321,22 +331,39 @@ export function TorrentsView() {
     }
     return collect(entry, "")
   })
+  const orderedIds = useMemo(() => orderedKeys.map(Number), [orderedKeys])
 
-  const { bindContainer, bindOverlay, handleToggle } = useMarqueeSelection({
+  const { bindContainer, bindOverlay } = useMarqueeSelection({
     enabled: shown.length > 0,
     scrollRef,
+    anchorRef: anchorKeyRef,
     orderedKeys,
     isSelected: (key) => selection.has(Number(key)),
-    onCommit: (keys, on) =>
-      setSelection((current) => {
-        const next = new Set(current)
-        for (const key of keys) {
-          const id = Number(key)
-          if (on) next.add(id)
-          else next.delete(id)
-        }
-        return next
-      }),
+    onCommit: (keys, on, lastTouched) => {
+      const committedIds = keys.map(Number)
+      const lastId = lastTouched ? Number(lastTouched) : null
+      updateSelectionState((current) => applyTorrentMarquee(current, committedIds, on, lastId))
+    },
+  })
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || renaming || filesOf !== null) return
+      if (isTextEntry(document.activeElement)) return
+      if (isTorrentSelectAllKey(event) && visibleIds.length > 0) {
+        if (document.querySelector('[role="dialog"]')) return
+        event.preventDefault()
+        updateSelectionState(() => selectAllTorrents(visibleIds))
+        return
+      }
+      if (isTorrentEscapeKey(event) && (selection.size > 0 || detailsId !== null)) {
+        if (document.querySelector('[role="dialog"], [role="menu"]')) return
+        event.preventDefault()
+        updateSelectionState(() => clearTorrentSelection())
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
   })
 
   async function runBatch(action: () => Promise<unknown>) {
@@ -423,10 +450,48 @@ export function TorrentsView() {
   useDeleteKey(selected.length > 0 && !batchBusy ? triggerRemoveSelected : null)
   const confirmRemoveSelectedLabel = strings.torrents.confirmRemove(selected.length)
 
+  const groupActionsFor = (groupTorrents: readonly Torrent[]): HeadingAction[] => {
+    const groupIds = groupTorrents.map((torrent) => torrent.id)
+    const allInGroupSelected = groupIds.length > 0 && groupIds.every((id) => selection.has(id))
+    const selectAction: HeadingAction = allInGroupSelected
+      ? {
+          label: strings.torrents.batches.deselectGroup,
+          icon: X,
+          inline: true,
+          onSelect: () => updateSelectionState((current) => toggleTorrentGroupSelection(current, groupIds, false)),
+        }
+      : {
+          label: strings.torrents.batches.selectGroup,
+          icon: CheckCheck,
+          inline: true,
+          onSelect: () => updateSelectionState((current) => toggleTorrentGroupSelection(current, groupIds, true)),
+        }
+    return [selectAction, ...batchMenuFor(groupTorrents)]
+  }
+
+  const handleEmptyAreaClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || (selection.size === 0 && detailsId === null)) return
+    const target = event.target as Element | null
+    if (!target) return
+    if (
+      target.closest(
+        '[data-select-key], [data-sticky-columns], button, a, input, select, textarea, [role="menu"], [role="menuitem"], [role="dialog"]',
+      )
+    ) {
+      return
+    }
+    updateSelectionState(() => clearTorrentSelection())
+  }
+
   // Gone from the list, its details close, and so does its files picker.
   const detailed = torrents.find((torrent) => torrent.id === detailsId) ?? null
   const filesShown = torrents.find((torrent) => torrent.id === filesOf) ?? null
-  const toggleDetails = (id: number) => setDetailsId((current) => (current === id ? null : id))
+  const toggleDetails = (id: number) =>
+    updateSelectionState((current) =>
+      current.detailsId === id
+        ? { ...current, detailsId: null }
+        : { ids: new Set([id]), detailsId: id, anchorId: id },
+    )
   const hasSearchQuery = debouncedSearch.trim() !== ""
   const renderTorrentRow = (torrent: Torrent) => (
     <TorrentRow
@@ -437,7 +502,15 @@ export function TorrentsView() {
       batchMenuItems={selection.has(torrent.id) && selected.length >= 2 ? batchMenuFor(selected) : null}
       startBlocked={rootNotChosen}
       detailsShown={torrent.id === detailsId}
-      onSelect={(checked) => handleToggle(String(torrent.id), checked)}
+      onRowClick={(event) =>
+        updateSelectionState((current) =>
+          clickTorrentRow(current, torrent.id, {
+            ctrl: event.ctrlKey || event.metaKey,
+            shift: event.shiftKey,
+            orderedIds,
+          }),
+        )
+      }
       onToggleDetails={() => toggleDetails(torrent.id)}
       onShowFiles={() => setFilesOf(torrent.id)}
       onRename={() => setRenaming(torrent)}
@@ -507,25 +580,35 @@ export function TorrentsView() {
           <WaysToAdd ways={TORRENT_WAYS} />
         </EmptyState>
       ) : (
-        <div className="flex flex-col gap-3">
+        <div className="flex min-h-full flex-col gap-3" onClick={handleEmptyAreaClick}>
           <div ref={bindHead} className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <label className="flex items-center gap-2 text-fg-secondary">
-                <input
-                  ref={selectAllRef}
-                  type="checkbox"
-                  className="size-4 accent-accent"
-                  aria-label={strings.torrents.selectAll}
-                  data-tooltip={strings.torrents.selectAll}
-                  checked={allSelected}
-                  disabled={shown.length === 0}
-                  onChange={(event) => selectAllOf(shown, event.target.checked)}
-                />
+              <div className="flex items-center gap-2 text-fg-secondary">
                 <span className="tabular-nums">
                   {strings.torrents.count(shown.length)}
                   {selected.length > 0 && strings.separator + strings.torrents.selectedCount(selected.length)}
                 </span>
-              </label>
+                {selected.length > 0 && (
+                  <div className="flex items-center gap-1">
+                    {!allSelected && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => updateSelectionState(() => selectAllTorrents(visibleIds))}
+                      >
+                        {strings.torrents.selectAll}
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => updateSelectionState(() => clearTorrentSelection())}
+                    >
+                      {strings.torrents.clearSelection}
+                    </Button>
+                  </div>
+                )}
+              </div>
               <div className="relative min-w-48 flex-1 sm:max-w-xs">
                 <Search
                   size={14}
@@ -566,16 +649,15 @@ export function TorrentsView() {
             // Padded so the ring of the row whose details show isn't cut off at the top. Compact's columns leave some out
             // where the list is narrow (a container query on it), and its header names them.
             <>
-              <div ref={bindContainer} className="flex flex-col gap-1.5 pt-0.5 @container">
+              <div ref={bindContainer} className="flex flex-1 flex-col gap-1.5 pt-0.5 @container">
                 {layout === "compact" && <TorrentColumnsHeader sticky />}
-                <div ref={bindList}>
+                <div ref={bindList} className="flex-1">
                   {virtualized ? (
                     <VirtualGroupedListBody
                       entries={virtualEntries}
                       rows={virtualRows}
                       folds={folds}
-                      selection={{ isSelected: (torrent) => selection.has(torrent.id), onSelect: selectAllOf }}
-                      groupActions={(groupItems) => batchMenuFor(groupItems.items)}
+                      groupActions={(groupItems) => groupActionsFor(groupItems.items)}
                       renderItem={renderTorrentRow}
                       stickyHeaders
                       stickyTop={stickyTop}
@@ -588,8 +670,7 @@ export function TorrentsView() {
                       grouped={grouped}
                       keyOf={(torrent) => torrent.id}
                       folds={folds}
-                      selection={{ isSelected: (torrent) => selection.has(torrent.id), onSelect: selectAllOf }}
-                      groupActions={(groupItems) => batchMenuFor(groupItems.items)}
+                      groupActions={(groupItems) => groupActionsFor(groupItems.items)}
                       renderItem={renderTorrentRow}
                       stickyHeaders
                       stickyTop={stickyTop}
@@ -603,21 +684,21 @@ export function TorrentsView() {
         </div>
       )}
       <DetailsDock>
-        {detailed ? (
-          <TorrentDetailsPanel
-            torrent={detailed}
-            onShowFiles={() => setFilesOf(detailed.id)}
-            onHide={() => setDetailsId(null)}
+        {selected.length >= 2 ? (
+          <TorrentBatchPanel
+            selected={selected}
+            busy={batchBusy}
+            startBlocked={rootNotChosen}
+            onRemoveKeepingFiles={(ids) => runBatch(() => removeKeepingFiles(ids))}
+            onRemoveWithFiles={(targets) => runBatch(() => removeWithFiles(targets))}
+            onClearSelection={() => updateSelectionState(() => clearTorrentSelection())}
           />
         ) : (
-          selected.length >= 2 && (
-            <TorrentBatchPanel
-              selected={selected}
-              busy={batchBusy}
-              startBlocked={rootNotChosen}
-              onRemoveKeepingFiles={(ids) => runBatch(() => removeKeepingFiles(ids))}
-              onRemoveWithFiles={(targets) => runBatch(() => removeWithFiles(targets))}
-              onClearSelection={() => setSelection(() => new Set())}
+          detailed && (
+            <TorrentDetailsPanel
+              torrent={detailed}
+              onShowFiles={() => setFilesOf(detailed.id)}
+              onHide={() => updateSelectionState((current) => ({ ...current, detailsId: null }))}
             />
           )
         )}
@@ -651,9 +732,9 @@ interface TorrentRowProps {
   batchMenuItems: readonly HeadingAction[] | null
   /** True while Settings → Torrents → Torrent Folder isn't chosen yet. */
   startBlocked: boolean
-  /** Whether the details panel shows it: its row is ringed. */
+  /** Whether the details panel currently displays this torrent. */
   detailsShown: boolean
-  onSelect: (selected: boolean) => void
+  onRowClick: (event: MouseEvent<HTMLDivElement>) => void
   /** Shows its details in the panel, or hides them. */
   onToggleDetails: () => void
   /** Pick Files, or Show Files once it started: opens the files picker on it. */
@@ -687,7 +768,7 @@ function TorrentRow({
   batchMenuItems,
   startBlocked,
   detailsShown,
-  onSelect,
+  onRowClick,
   onToggleDetails,
   onShowFiles,
   onRename,
@@ -988,7 +1069,7 @@ function TorrentRow({
   const cardEvents = {
     tabIndex: canOpen ? 0 : undefined,
     onClick: (event: MouseEvent<HTMLDivElement>) => {
-      if (event.detail < 2 && !onAControl(event.target)) onToggleDetails()
+      if (event.detail < 2 && !onAControl(event.target)) onRowClick(event)
     },
     onDoubleClick: (event: MouseEvent<HTMLDivElement>) => {
       if (!canOpen || onAControl(event.target)) return
@@ -1002,7 +1083,9 @@ function TorrentRow({
     },
     onBlur: doubleClick.onBlurDisarm(doubleClickKey),
     onMouseDown: (event: MouseEvent<HTMLDivElement>) => {
-      if (canOpen && (event.detail > 1 || event.button === 1) && !onAControl(event.target)) event.preventDefault()
+      if ((event.shiftKey || (canOpen && (event.detail > 1 || event.button === 1))) && !onAControl(event.target)) {
+        event.preventDefault()
+      }
     },
     onAuxClick: (event: MouseEvent<HTMLDivElement>) => {
       if (canOpen && event.button === 1 && !onAControl(event.target)) {
@@ -1020,32 +1103,23 @@ function TorrentRow({
       menu.openFromKey(event)
     },
   }
-  const ringed = detailsShown && "ring-2 ring-accent"
   const focusable = canOpen && "focus-visible:outline-2 focus-visible:outline-accent"
-  const selectCheckbox = (
-    <input
-      type="checkbox"
-      className="size-4 shrink-0 accent-accent"
-      aria-label={strings.torrents.select(title)}
-      checked={selected}
-      onChange={(event) => onSelect(event.target.checked)}
-    />
-  )
 
   if (layout === "compact") {
     return (
       <Card
+        selected={selected}
+        aria-selected={selected}
+        data-selected={selected ? "true" : undefined}
         data-select-key={String(torrent.id)}
         className={classes(
           TORRENT_COLUMNS,
-          "relative pr-3 pl-4",
+          "relative pr-3 pl-4 transition-colors",
           hasEdgeBar ? "pt-1 pb-[calc(0.25rem+var(--progress-bar-height,4px))]" : "py-1",
-          ringed,
           focusable,
         )}
         {...cardEvents}
       >
-        {selectCheckbox}
         <TorrentHealthDot torrent={torrent} progress={progress} />
         <TorrentKindIcon torrent={torrent} />
         {started ? <TorrentProgressPill torrent={torrent} progress={progress} /> : <span />}
@@ -1053,11 +1127,11 @@ function TorrentRow({
         {started ? (
           <TorrentColumnCells torrent={torrent} progress={progress} />
         ) : (
-          <div className="col-[6/-2] min-w-0">{compactLead}</div>
+          <div className="col-[5/-2] min-w-0">{compactLead}</div>
         )}
         {buttons}
         {hasMessages && (
-          <div className="col-[5/-1] flex flex-col gap-1.5 pb-2">
+          <div className="col-[4/-1] flex flex-col gap-1.5 pb-2">
             {destinationLine}
             {hasBanners && banners}
           </div>
@@ -1069,17 +1143,18 @@ function TorrentRow({
   }
   return (
     <Card
+      selected={selected}
+      aria-selected={selected}
+      data-selected={selected ? "true" : undefined}
       data-select-key={String(torrent.id)}
       className={classes(
-        "relative flex flex-col gap-2",
+        "relative flex flex-col gap-2 transition-colors",
         hasEdgeBar ? "px-3 pt-3 pb-[calc(0.75rem+var(--progress-bar-height,4px))]" : "p-3",
-        ringed,
         focusable,
       )}
       {...cardEvents}
     >
       <div className="flex items-center gap-3">
-        {selectCheckbox}
         {layout === "rings" ? (
           <TorrentRing torrent={torrent} progress={progress} />
         ) : (

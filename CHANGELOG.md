@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.229 · 2026-12-20
+
+### Improved
+
+- **Checkbox-Free Torrents Selection & Subtle Card Highlighting (TSUN-147)**: removed all visible checkboxes from the **Torrents** view (per-row checkboxes across **Slots**, **Rings**, and **Compact**, group-heading checkboxes, and the top-bar Select All checkbox). Selected torrent cards now use a calm accent wash and subtle accent border (`bg-accent/10 border-accent/45`, replacing the heavy `ring-2` details halo) with `aria-selected`. Added Explorer/qBittorrent-style interactions: plain click selects/opens Details (clicking the sole selected row again deselects and closes Details, or reopens if closed via `×`), `Ctrl+click` toggles, `Shift+click` selects contiguous ranges (sharing the anchor with marquee drag), `Ctrl+A` selects all visible torrents (prioritizing Windows `VK_A` for split layouts), `Escape` or clicking empty background clears selection, the top bar shows `N selected` with ghost **Select All** / **Clear** buttons, and group headings offer one-click **Select Group** / **Deselect Group**. Compact columns and sub-row spans shifted cleanly to drop the leading checkbox column.
+
 ## 0.2.228 · 2026-12-20
 
 ### Added

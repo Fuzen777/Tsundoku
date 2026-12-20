@@ -517,7 +517,7 @@ export const strings = {
     noneInSearch: "No torrents match this search.",
     clearSearch: "Clear Search",
     selectAll: "Select All",
-    select: (title: string) => `Select ${title}`,
+    clearSelection: "Clear",
     selectedCount: (count: number) => `${count.toLocaleString()} selected`,
     removeSelected: "Remove Selected",
     confirmRemove: (count: number) =>
@@ -527,6 +527,8 @@ export const strings = {
     removeManyWithFilesMessage: (count: number, started: number) =>
       `${count.toLocaleString()} ${count === 1 ? "torrent leaves" : "torrents leave"} the list, and what the ${started.toLocaleString()} started ${started === 1 ? "torrent downloaded is" : "torrents downloaded are"} deleted. This can't be undone.`,
     batches: {
+      selectGroup: "Select Group",
+      deselectGroup: "Deselect Group",
       start: (count: number) => `Start ${counted(count, "Torrent", "Torrents")}`,
       pause: (count: number) => `Pause ${counted(count, "Torrent", "Torrents")}`,
       resume: (count: number) => `Resume ${counted(count, "Torrent", "Torrents")}`,
