@@ -907,6 +907,7 @@ pub fn run() {
             pause::paused,
             pause::set_paused,
             pause::toggle_paused,
+            pause::toggle_transfers_paused,
             appearance::appearance_options,
             appearance::save_appearance_options,
             appearance::pick_color,

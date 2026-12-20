@@ -33,13 +33,25 @@ pub async fn set_paused(app: AppHandle, paused: Paused) -> Result<Paused, Downlo
     off_the_window(move || apply(&app, |_| paused)).await
 }
 
-/// The button's click: everything resumed when anything is paused, else everything paused.
+/// The button's click: resumes transfers while any transfer is paused, else pauses transfers, leaving automation
+/// monitors untouched.
+#[tauri::command]
+pub async fn toggle_transfers_paused(app: AppHandle) -> Result<Paused, DownloadError> {
+    off_the_window(move || toggle_transfers(&app)).await
+}
+
+/// The button's click, and the tray's Pause Transfers. Waits for the engine: not on the window's thread.
+pub fn toggle_transfers(app: &AppHandle) -> Result<Paused, DownloadError> {
+    apply(app, Paused::toggled_transfers)
+}
+
+/// The tray's Pause Everything: everything resumed when anything is paused, else everything paused.
 #[tauri::command]
 pub async fn toggle_paused(app: AppHandle) -> Result<Paused, DownloadError> {
     off_the_window(move || toggle(&app)).await
 }
 
-/// The click, and the tray's Pause Everything. Waits for the engine: not on the window's thread.
+/// The tray's Pause Everything. Waits for the engine: not on the window's thread.
 pub fn toggle(app: &AppHandle) -> Result<Paused, DownloadError> {
     let watching = app.state::<Arc<PendingLinks>>().options().watch_clipboard;
     let scheduled_watched = app.state::<Arc<WatchedSources>>().schedule_enabled();

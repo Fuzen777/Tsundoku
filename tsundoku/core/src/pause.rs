@@ -39,9 +39,14 @@ pub struct Paused {
 }
 
 impl Paused {
-    /// Whether anything is paused: the button's click then resumes everything.
+    /// Whether anything is paused (transfers or automation monitors).
     pub fn any(self) -> bool {
-        self.downloads || self.torrents || self.seeding || self.clipboard || self.watched
+        self.any_transfers() || self.clipboard || self.watched
+    }
+
+    /// Whether any transfer part (downloads, torrent downloads, or seeding) is paused.
+    pub fn any_transfers(self) -> bool {
+        self.downloads || self.torrents || self.seeding
     }
 
     /// Everything paused: the clipboard watcher only while it's on (`watching`), and scheduled Watched checks only
@@ -56,13 +61,24 @@ impl Paused {
         }
     }
 
-    /// The button's click, and the tray's Pause Everything: everything resumed when anything is paused, else everything
-    /// paused.
+    /// The tray's Pause Everything: everything resumed when anything is paused, else everything paused.
     pub fn toggled(self, watching: bool, scheduled_watched: bool) -> Self {
         if self.any() {
             Self::default()
         } else {
             Self::everything(watching, scheduled_watched)
+        }
+    }
+
+    /// The title bar Pause button's click and the tray's Pause Transfers: resumes downloads, torrent downloads, and
+    /// seeding when any transfer is paused, else pauses all three, leaving automation monitors untouched.
+    pub fn toggled_transfers(self) -> Self {
+        let pause = !self.any_transfers();
+        Self {
+            downloads: pause,
+            torrents: pause,
+            seeding: pause,
+            ..self
         }
     }
 }
@@ -143,5 +159,59 @@ mod tests {
                 ..Paused::default()
             }
         );
+    }
+
+    #[test]
+    fn toggled_transfers_pauses_and_resumes_only_transfers_leaving_monitors_untouched() {
+        let nothing = Paused::default();
+        assert!(!nothing.any_transfers());
+        assert_eq!(
+            nothing.toggled_transfers(),
+            Paused {
+                downloads: true,
+                torrents: true,
+                seeding: true,
+                clipboard: false,
+                watched: false,
+            }
+        );
+
+        let mixed = Paused {
+            downloads: false,
+            torrents: false,
+            seeding: true,
+            clipboard: true,
+            watched: true,
+        };
+        assert!(mixed.any_transfers());
+        assert_eq!(
+            mixed.toggled_transfers(),
+            Paused {
+                downloads: false,
+                torrents: false,
+                seeding: false,
+                clipboard: true,
+                watched: true,
+            }
+        );
+
+        let clipboard_only = Paused {
+            clipboard: true,
+            ..Paused::default()
+        };
+        assert!(!clipboard_only.any_transfers());
+        assert!(clipboard_only.any());
+        let with_transfers_paused = clipboard_only.toggled_transfers();
+        assert_eq!(
+            with_transfers_paused,
+            Paused {
+                downloads: true,
+                torrents: true,
+                seeding: true,
+                clipboard: true,
+                watched: false,
+            }
+        );
+        assert_eq!(with_transfers_paused.toggled_transfers(), clipboard_only);
     }
 }

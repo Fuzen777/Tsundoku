@@ -103,6 +103,7 @@ import {
   setBrowserOptions,
   setPaused,
   togglePaused,
+  toggleTransfersPaused,
 } from "./api"
 import { DEFAULT_FILE_TYPES } from "./fileTypes"
 import type { FileType } from "./bindings/FileType"
@@ -1099,6 +1100,7 @@ export function useChangePaused(onError: (error: ErrorDescription) => void) {
   }
   return {
     toggle: () => change(togglePaused),
+    toggleTransfers: () => change(toggleTransfersPaused),
     set: (paused: Paused) => change(() => setPaused(paused)),
   }
 }

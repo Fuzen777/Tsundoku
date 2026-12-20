@@ -63,6 +63,7 @@ const OPEN_ID: &str = "open";
 const WATCH_ID: &str = "watch-clipboard";
 const START_ALL_ID: &str = "start-all";
 const PAUSE_ALL_ID: &str = "pause-all";
+const PAUSE_TRANSFERS_ID: &str = "pause-transfers";
 const PAUSE_EVERYTHING_ID: &str = "pause-everything";
 const QUIT_ID: &str = "quit";
 
@@ -86,7 +87,9 @@ mod text {
     pub const PAUSE_ALL: &str = "Pause All Downloads";
     pub const RESUME_ALL: &str = "Resume All Downloads";
 
-    /// As the title bar's Pause button says it.
+    /// As the title bar's Pause button and its right-click menu say them.
+    pub const PAUSE_TRANSFERS: &str = "Pause Transfers";
+    pub const RESUME_TRANSFERS: &str = "Resume Transfers";
     pub const PAUSE_EVERYTHING: &str = "Pause Everything";
     pub const RESUME_EVERYTHING: &str = "Resume Everything";
 
@@ -238,6 +241,7 @@ pub struct TrayMenu {
 }
 
 struct TrayItems {
+    pause_transfers: MenuItem<Wry>,
     pause_everything: MenuItem<Wry>,
     watch: CheckMenuItem<Wry>,
     start_all: MenuItem<Wry>,
@@ -551,6 +555,13 @@ fn show_tray(app: &AppHandle, show: bool) -> tauri::Result<()> {
         .try_state::<Arc<SettingsStore>>()
         .map(|settings| settings.get().paused)
         .unwrap_or_default();
+    let pause_transfers = MenuItem::with_id(
+        app,
+        PAUSE_TRANSFERS_ID,
+        pause_transfers_text(paused),
+        true,
+        None::<&str>,
+    )?;
     let pause_everything = MenuItem::with_id(
         app,
         PAUSE_EVERYTHING_ID,
@@ -587,6 +598,7 @@ fn show_tray(app: &AppHandle, show: bool) -> tauri::Result<()> {
         &[
             &open,
             &PredefinedMenuItem::separator(app)?,
+            &pause_transfers,
             &pause_everything,
             &PredefinedMenuItem::separator(app)?,
             &watch,
@@ -619,6 +631,7 @@ fn show_tray(app: &AppHandle, show: bool) -> tauri::Result<()> {
     }
     tray.build(app)?;
     tray_menu.set_items(Some(TrayItems {
+        pause_transfers,
         pause_everything,
         watch,
         start_all,
@@ -642,6 +655,13 @@ fn on_menu_item(app: &AppHandle, id: &str) {
         }
         START_ALL_ID => start_all_pending(app),
         PAUSE_ALL_ID => pause_or_resume_all(app),
+        PAUSE_TRANSFERS_ID => {
+            // Off the menu's thread: pausing torrents waits for the engine. What it couldn't save shows in the views.
+            let app = app.clone();
+            thread::spawn(move || {
+                let _ = crate::pause::toggle_transfers(&app);
+            });
+        }
         PAUSE_EVERYTHING_ID => {
             // Off the menu's thread: pausing torrents waits for the engine. What it couldn't save shows in the views.
             let app = app.clone();
@@ -665,6 +685,14 @@ fn pause_or_resume_all(app: &AppHandle) {
     };
 }
 
+fn pause_transfers_text(paused: Paused) -> &'static str {
+    if paused.any_transfers() {
+        text::RESUME_TRANSFERS
+    } else {
+        text::PAUSE_TRANSFERS
+    }
+}
+
 fn pause_everything_text(paused: Paused) -> &'static str {
     if paused.any() {
         text::RESUME_EVERYTHING
@@ -673,9 +701,10 @@ fn pause_everything_text(paused: Paused) -> &'static str {
     }
 }
 
-/// Keeps Pause Everything current: Resume Everything while anything is paused.
+/// Keeps Pause Transfers and Pause Everything current.
 pub fn paused_changed(app: &AppHandle, paused: Paused) {
     TrayMenu::with_items(app, move |items| {
+        let _ = items.pause_transfers.set_text(pause_transfers_text(paused));
         let _ = items
             .pause_everything
             .set_text(pause_everything_text(paused));
@@ -1173,4 +1202,41 @@ fn window_in_front(app: &AppHandle) -> bool {
             && !window.is_minimized().unwrap_or(true)
             && window.is_focused().unwrap_or(false)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_pause_labels_distinguish_transfers_from_monitors() {
+        let nothing = Paused::default();
+        assert_eq!(pause_transfers_text(nothing), text::PAUSE_TRANSFERS);
+        assert_eq!(pause_everything_text(nothing), text::PAUSE_EVERYTHING);
+
+        let transfer_only = Paused {
+            downloads: true,
+            ..Paused::default()
+        };
+        assert_eq!(pause_transfers_text(transfer_only), text::RESUME_TRANSFERS);
+        assert_eq!(
+            pause_everything_text(transfer_only),
+            text::RESUME_EVERYTHING
+        );
+
+        let monitor_only = Paused {
+            clipboard: true,
+            ..Paused::default()
+        };
+        assert_eq!(pause_transfers_text(monitor_only), text::PAUSE_TRANSFERS);
+        assert_eq!(pause_everything_text(monitor_only), text::RESUME_EVERYTHING);
+
+        let both = Paused {
+            seeding: true,
+            watched: true,
+            ..Paused::default()
+        };
+        assert_eq!(pause_transfers_text(both), text::RESUME_TRANSFERS);
+        assert_eq!(pause_everything_text(both), text::RESUME_EVERYTHING);
+    }
 }

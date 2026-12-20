@@ -1,7 +1,7 @@
 import { useRef } from "react"
 import { Pause, Play } from "lucide-react"
 import type { ErrorDescription } from "../errors"
-import { anyPaused, NOTHING_PAUSED, pauseButtonLabel, pauseChoices } from "../pause"
+import { anyPaused, anyTransfersPaused, NOTHING_PAUSED, pauseButtonLabel, pauseChoices } from "../pause"
 import { useAddingOptions, useChangePaused, usePaused, useWatchedOptions, useWatchedSources } from "../queries"
 import { hasActiveWatchedSchedule } from "../watchedSchedule"
 import { strings } from "../strings"
@@ -10,11 +10,11 @@ import { ContextMenu } from "./ContextMenu"
 import { IconButton } from "./IconButton"
 
 /**
- * The title bar's Pause button, just before Settings: a click pauses everything Tsundoku does by itself (the
- * downloads, the torrents downloading and seeding, the clipboard watcher while Watch Clipboard is on, and scheduled
- * Watched checks while a schedule is enabled), or resumes everything while anything is paused; a right-click (or the
- * keyboard's menu key) opens a menu to pause or resume each part. It shows Play in the paused amber while anything is
- * paused. What's paused is kept across a restart, and the tray's Pause Everything does the same (`tsundoku_core::pause`).
+ * The title bar's Pause button, just before Settings: a click pauses or resumes transfers (downloads, torrent
+ * downloads, and seeding) leaving automation monitors untouched; a right-click (or the keyboard's menu key) opens a
+ * grouped menu with quick actions plus Transfers and Automation toggles. The glyph shows Play when any transfer is
+ * paused (matching left-click) and stays amber whenever anything—transfers or monitors—is paused. What's paused is
+ * kept across a restart (`tsundoku_core::pause`).
  */
 export function PauseButton({ onError }: { onError: (error: ErrorDescription) => void }) {
   const { data: paused = NOTHING_PAUSED } = usePaused()
@@ -23,18 +23,19 @@ export function PauseButton({ onError }: { onError: (error: ErrorDescription) =>
   const { data: watchedSources = [] } = useWatchedSources()
   const watching = adding?.watchClipboard ?? false
   const scheduledWatched = hasActiveWatchedSchedule(watched?.schedule, watchedSources, watched?.disabledSites)
-  const { toggle, set } = useChangePaused(onError)
+  const { toggleTransfers, set } = useChangePaused(onError)
   const button = useRef<HTMLButtonElement>(null)
   const menu = useContextMenu(button)
+  const transfersPaused = anyTransfersPaused(paused)
   const anything = anyPaused(paused)
   return (
     <>
       <IconButton
         ref={button}
         label={pauseButtonLabel(paused, watching, scheduledWatched)}
-        icon={anything ? Play : Pause}
+        icon={transfersPaused ? Play : Pause}
         iconClassName={anything ? "text-warning" : undefined}
-        onClick={() => void toggle()}
+        onClick={() => void toggleTransfers()}
         onContextMenu={menu.onContextMenu}
         onKeyDown={(event) => void menu.openFromKey(event)}
       />
@@ -44,6 +45,7 @@ export function PauseButton({ onError }: { onError: (error: ErrorDescription) =>
           items={pauseChoices(paused, watching, scheduledWatched).map((choice) => ({
             label: choice.label,
             icon: choice.icon,
+            group: choice.group,
             onSelect: () => void set(choice.paused),
           }))}
           at={menu.at}

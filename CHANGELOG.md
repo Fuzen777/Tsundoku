@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.239 · 2026-12-20
+
+### Improved
+
+- **Separate Pause Transfers From Automation Monitors** - Left-clicking the title bar Pause button now pauses or resumes only transfers (**Downloads**, **Torrent Downloads**, and **Seeding**), leaving **Watching the Clipboard** and **Scheduled Checks** running. Its icon reflects what a click will do (**Play** when any transfer is paused, **Pause** otherwise) while staying amber whenever anything—including a background monitor—is paused. Its right-click menu now groups quick actions (**Pause Transfers** / **Resume Transfers**, plus **Pause Everything** / **Resume Everything** when automation monitors are active or paused) above separate **Transfers** and **Automation** sections, and the system tray menu now offers both **Pause Transfers** / **Resume Transfers** and **Pause Everything** / **Resume Everything**.
+
 ## 0.2.238 · 2026-12-20
 
 ### Improved

@@ -1954,7 +1954,7 @@ export function setPaused(paused: Paused): Promise<Paused> {
   return invoke<Paused>("set_paused", { paused })
 }
 
-/** The Pause button's click: resumes everything while anything is paused, else pauses everything. */
+/** The tray's Pause Everything: resumes everything while anything is paused, else pauses everything. */
 export function togglePaused(): Promise<Paused> {
   if (!isTauri()) {
     const now = pausedInBrowser()
@@ -1968,6 +1968,22 @@ export function togglePaused(): Promise<Paused> {
     })
   }
   return invoke<Paused>("toggle_paused")
+}
+
+/** The Pause button's click: resumes transfers while any transfer is paused, else pauses transfers, leaving automation
+ * monitors untouched. */
+export function toggleTransfersPaused(): Promise<Paused> {
+  if (!isTauri()) {
+    const now = pausedInBrowser()
+    const pausing = !(now.downloads || now.torrents || now.seeding)
+    return setPaused({
+      ...now,
+      downloads: pausing,
+      torrents: pausing,
+      seeding: pausing,
+    })
+  }
+  return invoke<Paused>("toggle_transfers_paused")
 }
 
 export function onPausedChanged(handler: (paused: Paused) => void): Promise<UnlistenFn> {

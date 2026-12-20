@@ -243,11 +243,18 @@ export const strings = {
     rightClickForAuto: "Right-Click to Follow Windows",
     followingWindows: "Following Windows",
   },
-  /** The title bar's Pause button (`PauseButton`, pause.ts): a click pauses everything Tsundoku does by itself, or
-   * resumes everything while anything is paused; its right-click menu pauses or resumes each part. */
+  /** The title bar's Pause button (`PauseButton`, pause.ts): a click pauses or resumes transfers (downloads, torrent
+   * downloads, and seeding) leaving automation monitors untouched; its right-click menu offers quick actions plus
+   * grouped Transfers and Automation sections. */
   pauseButton: {
+    pauseTransfers: "Pause Transfers",
+    resumeTransfers: "Resume Transfers",
     pauseEverything: "Pause Everything",
     resumeEverything: "Resume Everything",
+    groups: {
+      transfers: "Transfers",
+      automation: "Automation",
+    },
     /** What's paused, under what a click does. */
     paused: (parts: string[]) => `Paused: ${listOf(parts)}`,
     rightClickToChoose: "Right-Click to Choose What",
