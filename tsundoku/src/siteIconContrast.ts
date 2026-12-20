@@ -1,6 +1,18 @@
 import type { ResolvedTheme } from "./theme"
 
-export type SiteIconTreatment = "none" | "invert" | "backing"
+export type SiteIconTreatment = "none" | "invert" | "backing" | "outline"
+
+export const SMALL_ICON_MAX_PX = 14
+export const DEFAULT_ICON_SIZE_PX = 16
+export const LARGE_BACKING_MIN_PX = 24
+
+export interface SiteIconPresentation {
+  treatment: SiteIconTreatment
+  iconSizePx: number
+  isSmall: boolean
+  imgClassName: string
+  wrapperClassName: string | null
+}
 
 export interface SiteIconMetrics {
   darkContrastingShare: number
@@ -118,8 +130,63 @@ export function analyzeImageData(data: Uint8ClampedArray, width: number, height:
   }
 }
 
-/** Chooses whether a site icon should stay untouched, invert cleanly, or sit on a contrasting backing disk. */
-export function chooseSiteIconTreatment(metrics: SiteIconMetrics | null, theme: ResolvedTheme): SiteIconTreatment {
+const SIZE_UTILITY_PREFIX = /^(?:size|w|h)-/
+const SIZE_SCALE_PATTERN = /^(?:size|w|h)-(\d+(?:\.\d+)?)$/
+const SIZE_PX_PATTERN = /^(?:size|w|h)-\[(\d+(?:\.\d+)?)px\]$/
+const SIZE_REM_PATTERN = /^(?:size|w|h)-\[(\d+(?:\.\d+)?)rem\]$/
+
+/** Reads the smallest declared Tailwind size/width/height utility from `className` in pixels, defaulting to 16 px. */
+export function parseSiteIconSizePx(className?: string): number {
+  if (!className) return DEFAULT_ICON_SIZE_PX
+
+  let smallest: number | null = null
+  for (const token of className.split(/\s+/)) {
+    if (!token) continue
+    let parsed: number | null = null
+    const scaleMatch = SIZE_SCALE_PATTERN.exec(token)
+    if (scaleMatch) {
+      parsed = Number(scaleMatch[1]) * 4
+    } else {
+      const pxMatch = SIZE_PX_PATTERN.exec(token)
+      if (pxMatch) {
+        parsed = Number(pxMatch[1])
+      } else {
+        const remMatch = SIZE_REM_PATTERN.exec(token)
+        if (remMatch) parsed = Number(remMatch[1]) * 16
+      }
+    }
+    if (parsed !== null && Number.isFinite(parsed) && parsed > 0) {
+      smallest = smallest === null ? parsed : Math.min(smallest, parsed)
+    }
+  }
+
+  return smallest ?? DEFAULT_ICON_SIZE_PX
+}
+
+/** Splits Tailwind `size-*`/`w-*`/`h-*` utilities from layout classes so the image always keeps its declared size. */
+export function splitSiteIconClassName(className?: string): { sizeClasses: string; otherClasses: string } {
+  if (!className) return { sizeClasses: "size-4", otherClasses: "" }
+
+  const sizeTokens: string[] = []
+  const otherTokens: string[] = []
+  for (const token of className.split(/\s+/)) {
+    if (!token) continue
+    if (SIZE_UTILITY_PREFIX.test(token)) sizeTokens.push(token)
+    else otherTokens.push(token)
+  }
+
+  return {
+    sizeClasses: sizeTokens.length > 0 ? sizeTokens.join(" ") : "size-4",
+    otherClasses: otherTokens.join(" "),
+  }
+}
+
+/** Chooses whether a site icon stays untouched, inverts, sits on an outer backing disk, or uses a tight halo. */
+export function chooseSiteIconTreatment(
+  metrics: SiteIconMetrics | null,
+  theme: ResolvedTheme,
+  iconSizePx = DEFAULT_ICON_SIZE_PX,
+): SiteIconTreatment {
   if (!metrics) return "none"
 
   const contrastingShare = theme === "dark" ? metrics.darkContrastingShare : metrics.lightContrastingShare
@@ -130,7 +197,51 @@ export function chooseSiteIconTreatment(metrics: SiteIconMetrics | null, theme: 
     metrics.meanChroma <= MONOCHROME_MAX_MEAN_CHROMA && metrics.chromaticShare < MONOCHROME_MAX_CHROMATIC_SHARE
   if (isMonochrome && metrics.hasTransparentBackground) return "invert"
 
-  return "backing"
+  return iconSizePx <= SMALL_ICON_MAX_PX ? "outline" : "backing"
+}
+
+/** Computes wrapper and image classes so small icons never shrink and standard icons keep backing outside the glyph. */
+export function siteIconPresentation(
+  metrics: SiteIconMetrics | null,
+  theme: ResolvedTheme,
+  className?: string,
+): SiteIconPresentation {
+  const iconSizePx = parseSiteIconSizePx(className)
+  const isSmall = iconSizePx <= SMALL_ICON_MAX_PX
+  const { sizeClasses, otherClasses } = splitSiteIconClassName(className)
+  const treatment = chooseSiteIconTreatment(metrics, theme, iconSizePx)
+
+  if (isSmall) {
+    const imgClassName = [
+      sizeClasses,
+      "shrink-0 rounded-sm object-contain",
+      treatment === "invert" ? "invert" : "",
+      treatment === "outline" ? "site-icon-outline" : "",
+      otherClasses,
+    ]
+      .filter(Boolean)
+      .join(" ")
+    return { treatment, iconSizePx, isSmall, imgClassName, wrapperClassName: null }
+  }
+
+  const backingRing = iconSizePx >= LARGE_BACKING_MIN_PX ? "p-1 -m-1" : "p-0.5 -m-0.5"
+  const wrapperClassName = [
+    "inline-flex shrink-0 items-center justify-center",
+    treatment === "backing" ? `rounded-full bg-icon-backing ${backingRing}` : "",
+    otherClasses,
+  ]
+    .filter(Boolean)
+    .join(" ")
+  const imgClassName = [
+    sizeClasses,
+    "shrink-0 object-contain",
+    treatment !== "backing" ? "rounded-sm" : "",
+    treatment === "invert" ? "invert" : "",
+  ]
+    .filter(Boolean)
+    .join(" ")
+
+  return { treatment, iconSizePx, isSmall, imgClassName, wrapperClassName }
 }
 
 export function getCachedSiteIconMetrics(cacheKey: string): SiteIconMetrics | null | undefined {

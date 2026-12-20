@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.225 · 2026-12-20
+
+### Fixed
+
+- **Size-Aware Site Icon Contrast (TSUN-125)**: updated `SiteIcon` and `siteIconContrast.ts` so small icons (`<= 14px`, such as `12px` tracker favicons in **Torrents**) keep their full glyph size with a tight semantic halo and subtle luminance adjustment (`--color-icon-halo`) instead of a padded backing circle that crushed the glyph. Standard and larger icons (`>= 16px`) now place the circular backing disk (`--color-icon-backing`) on an outer wrapper with negative margin compensation so the icon glyph stays unshrunk with zero layout shift across Dark, Light, and Auto themes.
+
 ## 0.2.224 · 2026-12-20
 
 ### Fixed

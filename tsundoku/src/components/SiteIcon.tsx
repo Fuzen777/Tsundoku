@@ -1,13 +1,12 @@
 import { useState, type ReactNode } from "react"
 import { siteIconUrl } from "../api"
 import {
-  chooseSiteIconTreatment,
   getCachedSiteIconMetrics,
   measureSiteIcon,
+  siteIconPresentation,
   type SiteIconMetrics,
 } from "../siteIconContrast"
 import { useResolvedTheme } from "../theme"
-import { classes } from "./styles"
 
 interface SiteIconProps {
   /** A page on the site, whose host names the icon. */
@@ -30,29 +29,35 @@ export function SiteIcon({ page, site, fallback = null, className }: SiteIconPro
 
   const cached = getCachedSiteIconMetrics(url)
   const metrics = cached !== undefined ? cached : measured?.url === url ? measured.metrics : null
-  const treatment = chooseSiteIconTreatment(metrics, resolvedTheme)
-  const hasExplicitSize = className !== undefined && /\b(?:size|w|h)-/.test(className)
+  const { treatment, imgClassName, wrapperClassName } = siteIconPresentation(metrics, resolvedTheme, className)
 
-  return (
+  const img = (
     <img
       src={url}
       alt={site}
       draggable={false}
       crossOrigin="anonymous"
-      data-tooltip={site}
+      data-tooltip={wrapperClassName === null ? site : undefined}
       data-contrast-treatment={treatment}
-      className={classes(
-        !hasExplicitSize && "size-4",
-        "shrink-0 object-contain",
-        treatment === "backing" ? "rounded-full bg-icon-backing p-0.5" : "rounded-sm",
-        treatment === "invert" && "invert",
-        className,
-      )}
+      data-icon-theme={resolvedTheme}
+      className={imgClassName}
       onLoad={(event) => {
         const next = measureSiteIcon(event.currentTarget, url)
         setMeasured({ url, metrics: next })
       }}
       onError={() => setFailed(url)}
     />
+  )
+
+  if (wrapperClassName === null) return img
+
+  return (
+    <span
+      data-tooltip={site}
+      data-icon-backing={treatment === "backing" ? "true" : undefined}
+      className={wrapperClassName}
+    >
+      {img}
+    </span>
   )
 }

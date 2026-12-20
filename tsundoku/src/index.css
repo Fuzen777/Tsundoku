@@ -60,6 +60,8 @@
   --color-tooltip-key: light-dark(rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.14));
   /* Soft contrasting backing disk behind low-contrast colored site icons (`SiteIcon.tsx`, `siteIconContrast.ts`) */
   --color-icon-backing: light-dark(rgb(0 0 0 / 0.75), rgb(255 255 255 / 0.9));
+  /* Tight contrasting halo around small (<= 14 px) low-contrast site icons so glyphs keep their full size */
+  --color-icon-halo: light-dark(rgb(0 0 0 / 0.52), rgb(255 255 255 / 0.78));
 
   /* A progress bar's slider, for work whose length isn't known (ProgressBar.tsx) */
   --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
@@ -375,6 +377,16 @@ optgroup {
   outline-offset: -2px;
   background-color: color-mix(in oklab, var(--color-accent) 14%, transparent);
   border-radius: 6px;
+}
+
+/* Small (<= 14 px) low-contrast colored site icons keep full glyph size with a tight contrasting halo and subtle
+   luminance lift/dim instead of a padded backing circle (`SiteIcon.tsx`, TSUN-125). */
+.site-icon-outline[data-icon-theme="dark"] {
+  filter: brightness(1.38) contrast(1.06) drop-shadow(0 0 0.75px var(--color-icon-halo))
+    drop-shadow(0 0 0.4px var(--color-icon-halo));
+}
+.site-icon-outline[data-icon-theme="light"] {
+  filter: brightness(0.86) contrast(1.08) drop-shadow(0 0 0.75px var(--color-icon-halo));
 }
 
 /* Custom stacking notification overlay window (`ToastOverlay.tsx`). */

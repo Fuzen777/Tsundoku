@@ -4962,6 +4962,9 @@ const STAND_IN_SITE_ICONS: Record<string, string> = {
   "mega.nz": svgDataUrl(
     `<circle cx="16" cy="16" r="15" fill="#d9272e"/><text x="16" y="17" fill="#ffffff" font-family="system-ui,sans-serif" font-size="16" font-weight="700" text-anchor="middle" dominant-baseline="middle">M</text>`,
   ),
+  "torrent.example.org": svgDataUrl(
+    `<path fill="#5c0d11" d="M2 5h10v4H6v5h5v4H6v5h6v4H2V5Zm12 9h4v4h-4v-4Zm6-9h4v9h4V5h4v22h-4v-9h-4v9h-4V5Z"/>`,
+  ),
 }
 
 /** Representative inline SVG favicons used in browser preview mode so site-icon contrast handling runs live. */
