@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.233 · 2026-12-20
+
+### Added
+
+- **Explain Rule Match** - Right-click any item in Pending, Downloads, History, Torrents, or Settings → Browser → Seen in the Browser and choose **More → Explain Rule Match** (or open it from the row's **…** menu) to see why your rules matched without re-fetching URLs. Shows every decision outcome (including conditional **Save In** branches and built-in **Leave to Browser** / **Skip from Clipboard** rules), per-condition traces highlighting the exact matched or blocking value (marking matches **via Extra Link** or **via Page**), a compact copyable **What Rules Saw** table, warnings for missing legacy History details, and one-click **Edit Rule** and **Open in Test a Link** shortcuts.
+
 ## 0.2.232 · 2026-12-20
 
 ### Improved

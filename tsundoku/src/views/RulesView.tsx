@@ -135,6 +135,10 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
   const [filter, setFilter] = useState<RuleFilter>(() => target?.filter ?? "all")
   const [search, setSearch] = useState("")
   const [pendingDraft, setPendingDraft] = useState<FolderRule | null>(() => target?.draftRule ?? null)
+  const [pendingEditRuleNumber, setPendingEditRuleNumber] = useState<number | null>(() => target?.editRuleNumber ?? null)
+  const [pendingEditSkip, setPendingEditSkip] = useState<SkipRuleKey | null>(() => target?.editSkipRule ?? null)
+  const [testerLink, setTesterLink] = useState<string | null>(() => target?.testLink ?? null)
+  const [testerLinkKey, setTesterLinkKey] = useState<number>(() => (target?.testLink ? 1 : 0))
   const [lastTarget, setLastTarget] = useState<RulesTarget | null>(target)
   const [editorSeq, setEditorSeq] = useState(0)
   const [editing, setEditing] = useState<Editing | null>(null)
@@ -156,6 +160,12 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
       setFilter(target.filter)
       setSearch("")
       setPendingDraft(target.draftRule ?? null)
+      setPendingEditRuleNumber(target.editRuleNumber ?? null)
+      setPendingEditSkip(target.editSkipRule ?? null)
+      if (target.testLink) {
+        setTesterLink(target.testLink)
+        setTesterLinkKey((current) => current + 1)
+      }
     }
   }
   if (pendingDraft && rules) {
@@ -171,6 +181,22 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
     setSaveResult({ kind: "none" })
     setEditing({ index, draft: pendingDraft, isNew: true, opened: null, key: -nextKeySeq })
   }
+  if (pendingEditRuleNumber !== null && rules) {
+    const index = pendingEditRuleNumber - 1
+    const existing = rules[index]
+    setPendingEditRuleNumber(null)
+    if (existing) {
+      const nextKeySeq = editorSeq + 1
+      setEditorSeq(nextKeySeq)
+      setError(null)
+      setEditError(null)
+      setTouched(false)
+      setWaiting(false)
+      setSaveResult({ kind: "none" })
+      setEditing({ index, draft: existing, isNew: false, opened: existing, key: -nextKeySeq })
+    }
+  }
+  const lastSkipTargetKey = useRef<number | null>(null)
   // The rule edited as last rendered, for saves that run later; what saving it has done; the next editor's key.
   const latest = useRef<Editing | null>(null)
   const autosave = useRef<Autosave>({ sent: null, refused: false, queue: Promise.resolve() })
@@ -186,6 +212,18 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
   const [skipSaveResult, setSkipSaveResult] = useState<RuleSaveResult>({ kind: "none" })
   const latestSkip = useRef<EditingSkip | null>(null)
   const skipAutosave = useRef<Autosave>({ sent: null, refused: false, queue: Promise.resolve() })
+  if (pendingEditSkip !== null && skipRules) {
+    const current = skipRules[pendingEditSkip]
+    const nextKeySeq = editorSeq + 1
+    setPendingEditSkip(null)
+    setEditorSeq(nextKeySeq)
+    setError(null)
+    setSkipEditError(null)
+    setSkipTouched(false)
+    setSkipWaiting(false)
+    setSkipSaveResult({ kind: "none" })
+    setEditingSkip({ which: pendingEditSkip, draft: current, opened: current, key: -nextKeySeq })
+  }
   // While a rule is dragged: its place, and where it would go (before the rule at `before`, or at the end).
   const [dragged, setDragged] = useState<number | null>(null)
   const [dropBefore, setDropBefore] = useState<number | null>(null)
@@ -357,10 +395,26 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
   useEffect(() => {
     if (!editing || editing.key >= 0 || lastDraftKey.current === editing.key) return
     lastDraftKey.current = editing.key
-    autosave.current = { ...autosave.current, sent: null, refused: false }
+    autosave.current = {
+      ...autosave.current,
+      sent: editing.isNew ? null : JSON.stringify(editing.draft),
+      refused: false,
+    }
     const row = document.getElementById(RULE_EDITOR_ID)
     if (row) scrollWithin(row, "start", "smooth")
   }, [editing])
+
+  useEffect(() => {
+    if (!editingSkip || editingSkip.key >= 0 || lastSkipTargetKey.current === editingSkip.key) return
+    lastSkipTargetKey.current = editingSkip.key
+    skipAutosave.current = {
+      ...skipAutosave.current,
+      sent: JSON.stringify(editingSkip.draft),
+      refused: false,
+    }
+    const section = document.getElementById(RULES_SECTION_IDS[editingSkip.which])
+    if (section) scrollWithin(section, "start", "smooth")
+  }, [editingSkip])
 
   useEffect(() => {
     const targetId = revealTarget.current
@@ -801,6 +855,8 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
         {/* The rules fill the width; the sentences explaining them keep to a width that reads well. */}
         <p className="max-w-3xl text-fg-secondary">{text.intro}</p>
         <RuleTester
+          initialLink={testerLink}
+          initialLinkKey={testerLinkKey}
           onRevealRule={(ruleNumber) => {
             revealTarget.current = `rule-${ruleNumber}`
             clearFilter()

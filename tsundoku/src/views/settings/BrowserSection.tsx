@@ -6,11 +6,16 @@ import { showBrowserExtension } from "../../api"
 import { seenDetails, seenReason } from "../../browserSeen"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
+import { ContextMenu } from "../../components/ContextMenu"
 import { EmptyState } from "../../components/EmptyState"
 import { Checkbox } from "../../components/Field"
+import { Menu } from "../../components/Menu"
 import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
+import { explainRuleMenuItem, moreExplainSubmenu } from "../../explainRule"
 import { formatDay, formatTimeAgo } from "../../format"
+import { useAppActions } from "../../navigation"
+import { useContextMenu } from "../../useContextMenu"
 import {
   useBrowserSeen,
   useBrowserStatus,
@@ -161,8 +166,15 @@ export function BrowserSection() {
 /** A download the browser showed, with what Tsundoku would have done. */
 function SeenRow({ download }: { download: SeenDownload }) {
   const { verdict } = download
+  const { explainRule } = useAppActions()
+  const menu = useContextMenu()
+  const target = { kind: "browserSeen" as const, id: download.id }
   return (
-    <li className="flex flex-col gap-0.5 border-t border-line py-2">
+    <li
+      className="flex flex-col gap-0.5 border-t border-line py-2"
+      onContextMenu={menu.onContextMenu}
+      onKeyDown={menu.openFromKey}
+    >
       <div className="flex items-center gap-3">
         <p className="min-w-0 flex-1 truncate font-medium" data-tooltip={download.name}>
           {download.name || text.unnamed}
@@ -204,12 +216,21 @@ function SeenRow({ download }: { download: SeenDownload }) {
             {text.looking}
           </span>
         )}
+        <Menu label={strings.rules.explain.moreMenu} items={[explainRuleMenuItem(explainRule, target)]} />
       </div>
       <p className="text-xs text-fg-secondary tabular-nums">{seenDetails(download)}</p>
       {verdict.kind === "duplicate" && (
         <p className="text-xs text-fg-muted">{text.downloadedBeforeAt(formatDay(verdict.downloadedAt))}</p>
       )}
       {verdict.kind === "left" && <p className="text-xs text-fg-muted">{seenReason(verdict.reason)}</p>}
+      {menu.at && (
+        <ContextMenu
+          label={strings.tiles.menu(download.name || text.unnamed)}
+          items={[moreExplainSubmenu(explainRule, target)]}
+          at={menu.at}
+          onClose={menu.close}
+        />
+      )}
     </li>
   )
 }

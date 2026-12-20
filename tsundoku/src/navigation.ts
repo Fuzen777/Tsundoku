@@ -11,6 +11,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import type { CookieSource } from "./bindings/CookieSource"
+import type { ExplainTarget } from "./bindings/ExplainTarget"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { PreviewSource } from "./bindings/PreviewSource"
 import type { LinkFilesRead } from "./linkFiles"
@@ -128,6 +129,14 @@ export interface AppActions {
   previewFile: (source: PreviewSource) => void
   /** Opens the full-window multi-image gallery lightbox for a post across any view. */
   previewImages: (request: MultiImageRequest) => void
+  /** Opens the in-place **Explain Rule Match** modal for a stored item without losing scroll position. */
+  explainRule: (target: ExplainTarget) => void
+  /** Navigates to Rules, clears filters, scrolls to `#rule-N`, and opens that rule's editor. */
+  editRuleNumber: (ruleNumber: number) => void
+  /** Navigates to Rules and opens a built-in skip rule (`Skip from Clipboard` / `Leave to Browser`). */
+  editSkipRule: (which: "skipClipboard" | "leaveBrowser") => void
+  /** Navigates to Rules → Test a Link pre-filled with `link`. */
+  testLinkInRules: (link: string) => void
 }
 
 /** What the history opens showing, when another view sends the user there: a new object each time, so the history
@@ -140,6 +149,9 @@ export interface HistoryTarget {
 export interface RulesTarget {
   filter: RuleFilter
   draftRule?: FolderRule
+  editRuleNumber?: number
+  editSkipRule?: "skipClipboard" | "leaveBrowser"
+  testLink?: string
 }
 
 /** What Presets opens selecting, when another view sends the user there: a new object each time. */
@@ -161,6 +173,10 @@ export const AppActionsContext = createContext<AppActions>({
   showWhatsNew: () => {},
   previewFile: () => {},
   previewImages: () => {},
+  explainRule: () => {},
+  editRuleNumber: () => {},
+  editSkipRule: () => {},
+  testLinkInRules: () => {},
 })
 
 export function useAppActions(): AppActions {

@@ -105,6 +105,7 @@ import { useFoldedGroups } from "../foldedGroups"
 import { useNowEverySecond } from "../holds"
 import { useMarqueeSelection } from "../marqueeSelection"
 import { useAppActions } from "../navigation"
+import { explainRuleMenuItem, moreExplainSubmenu } from "../explainRule"
 import { classifyTorrent, useDoubleClickAction } from "../doubleClickAction"
 import {
   useAddingOptions,
@@ -775,7 +776,7 @@ function TorrentRow({
   onRemoveWithFiles,
 }: TorrentRowProps) {
   const [actionError, setActionError] = useState<ErrorDescription | null>(null)
-  const { previewFile } = useAppActions()
+  const { previewFile, explainRule } = useAppActions()
   const doubleClick = useDoubleClickAction()
   const doubleClickKey = `torrent:${torrent.id}`
   const launchWarning = doubleClick.armedWarning(doubleClickKey)
@@ -1042,6 +1043,7 @@ function TorrentRow({
     ...actions.filter((action) => action.on === "more"),
     ...removals.filter((action) => action.on === "more" && !action.danger),
     ...copies.map((item) => ({ ...item, group: strings.torrents.copy.label })),
+    explainRuleMenuItem(explainRule, { kind: "torrent", id: torrent.id }),
     ...removals.filter((action) => action.on === "more" && action.danger),
   ]
   const buttons = (
@@ -1059,6 +1061,7 @@ function TorrentRow({
           ...actions,
           ...moves.menuItems,
           ...(copies.length > 0 ? [{ label: strings.torrents.copy.label, icon: ClipboardCopy, items: copies }] : []),
+          moreExplainSubmenu(explainRule, { kind: "torrent", id: torrent.id }),
           ...removals,
         ]
       }

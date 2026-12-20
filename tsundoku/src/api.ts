@@ -38,6 +38,8 @@ import type { PixivWarningStatus } from "./bindings/PixivWarningStatus"
 import type { Paused } from "./bindings/Paused"
 import type { Destination } from "./bindings/Destination"
 import type { DestinationQuery } from "./bindings/DestinationQuery"
+import type { ExplainTarget } from "./bindings/ExplainTarget"
+import type { RuleExplanation } from "./bindings/RuleExplanation"
 import type { DetectedTool } from "./bindings/DetectedTool"
 import type { DownloadLog } from "./bindings/DownloadLog"
 import type { DownloadProgressEvent } from "./bindings/DownloadProgressEvent"
@@ -1067,6 +1069,12 @@ export function saveSkipRules(skipRules: SkipRules): Promise<SkipRules> {
 export function getRuleSkipClipboard(link: string): Promise<boolean> {
   if (!isTauri()) return Promise.resolve(standIns.ruleSkipClipboard(link))
   return invoke<boolean>("rule_skip_clipboard", { link })
+}
+
+/** Read-only **Explain Rule Match** evaluation across Pending, Downloads, History, Torrents, and Seen in the Browser. */
+export function explainRuleMatch(target: ExplainTarget): Promise<RuleExplanation> {
+  if (!isTauri()) return Promise.resolve(standIns.explainRuleMatch(target))
+  return invoke<RuleExplanation>("explain_rule_match", { target })
 }
 
 /** Where a download would go and what decided it: with a preset for a video, none for a post. */

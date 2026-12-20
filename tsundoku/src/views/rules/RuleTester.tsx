@@ -1,4 +1,4 @@
-import { useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react"
 import { ClipboardPaste, Download, History, Loader2, Plus } from "lucide-react"
 import { clipboardText, fetchPreview, linksInCopy } from "../../api"
 import type { FolderRule } from "../../bindings/FolderRule"
@@ -83,10 +83,15 @@ async function linkIn(copied: string): Promise<string | null> {
  * to the preview card, and the answers follow the rules as they're edited.
  */
 export function RuleTester({
+  initialLink = null,
+  initialLinkKey,
   onRevealRule,
   onRevealSection,
   onAddRule,
 }: {
+  /** Pre-fills the link box and runs the test once per incremented `initialLinkKey`. */
+  initialLink?: string | null
+  initialLinkKey?: number
   onRevealRule?: (ruleNumber: number) => void
   onRevealSection?: (sectionId: string) => void
   /** Opens a new rule, filled in from the link tested. */
@@ -99,6 +104,37 @@ export function RuleTester({
   const [ruleId, setRuleId] = useState<string | null>(null)
   // A later test's answer wins over an earlier one still on its way.
   const latestTest = useRef(0)
+  const [lastInitialKey, setLastInitialKey] = useState<number | undefined>(undefined)
+  const lastFetchedKey = useRef<number | undefined>(undefined)
+
+  if (initialLink && initialLinkKey !== undefined && initialLinkKey !== lastInitialKey) {
+    setLastInitialKey(initialLinkKey)
+    setLink(initialLink)
+    setTrial({ stage: "reading" })
+  }
+
+  useEffect(() => {
+    if (!initialLink || initialLinkKey === undefined || initialLinkKey === lastFetchedKey.current) return
+    lastFetchedKey.current = initialLinkKey
+    const tested = initialLink.trim()
+    if (!tested) return
+    const number = ++latestTest.current
+    fetchPreview(tested)
+      .then((preview) => {
+        if (number !== latestTest.current) return
+        setTrial({ stage: "ready", link: tested, preview })
+        const title =
+          preview.kind === "video"
+            ? preview.video.title
+            : preview.kind === "listing"
+              ? preview.listing.title
+              : preview.title
+        setRecent(remembered({ link: tested, title }))
+      })
+      .catch((error: unknown) => {
+        if (number === latestTest.current) setTrial({ stage: "failed", error: describePreviewError(error) })
+      })
+  }, [initialLink, initialLinkKey])
 
   async function test(tested: string) {
     tested = tested.trim()

@@ -31,7 +31,7 @@ use super::look::{self, LeftReason, LookAnswer, ProbeBody, reason_in_words};
 use super::offer::{BrowserImageBatch, BrowserStream, MAX_SEND_IMAGES, Offer, OfferVia, host_of};
 use super::picked_folder;
 use super::registration::HelperRegistration;
-use super::seen::{BrowserOutcome, SEEN_KEPT, SeenDownload, SeenList};
+use super::seen::{BrowserOutcome, SEEN_KEPT, SeenDownload, SeenList, SeenRuleContext};
 use crate::app_info::compare_versions;
 use crate::atomic_file::write_atomically;
 use crate::debug_log::{self, Area};
@@ -484,6 +484,11 @@ impl Bridge {
     /// What the browser offered, newest first.
     pub fn seen(&self) -> Vec<SeenDownload> {
         self.seen.list()
+    }
+
+    /// Returns the `SeenDownload` and retained in-memory offer context for `id`, if still kept.
+    pub fn seen_rule_context(&self, id: &str) -> Option<(SeenDownload, SeenRuleContext)> {
+        self.seen.rule_context(id)
     }
 
     /// Clears the in-memory Seen in the Browser list and notifies the UI.

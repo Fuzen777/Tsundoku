@@ -21,6 +21,7 @@ import {
 } from "./api"
 import type { AddedTorrents } from "./bindings/AddedTorrents"
 import type { CookieSource } from "./bindings/CookieSource"
+import type { ExplainTarget } from "./bindings/ExplainTarget"
 import type { FoldedMirror } from "./bindings/FoldedMirror"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { FoundLinks } from "./bindings/FoundLinks"
@@ -29,6 +30,7 @@ import type { PreviewSource } from "./bindings/PreviewSource"
 import { ChaptersContext, type ChapterTarget, type ShownChapters } from "./chapters"
 import { AddBar, type AddBarHandle } from "./components/AddBar"
 import { BatchPatternDialog } from "./components/BatchPatternDialog"
+import { ExplainRuleModal } from "./components/ExplainRuleModal"
 import { AppTitle } from "./components/AppTitle"
 import { BandwidthMeter } from "./components/BandwidthMeter"
 import { Button } from "./components/Button"
@@ -132,6 +134,7 @@ export function App() {
   // The text of the add bar's field, shown once Type a Link opens it: the link shown last, or what was typed.
   const [link, setLink] = useState("")
   const [batchPatternOpen, setBatchPatternOpen] = useState(false)
+  const [explainTarget, setExplainTarget] = useState<ExplainTarget | null>(null)
   const [addError, setAddError] = useState<ErrorDescription | null>(null)
   // Why Paste Link added nothing, beside it for a few seconds: a new object each time, so saying it again starts the
   // wait again.
@@ -512,6 +515,28 @@ export function App() {
     setRulesTarget({ filter: "all", draftRule })
     setShownView("rules")
   }, [])
+  const explainRule = useCallback((target: ExplainTarget) => setExplainTarget(target), [])
+  const editRuleNumber = useCallback((ruleNumber: number) => {
+    setHistoryTarget(null)
+    setPresetsTarget(null)
+    setChapterTarget(null)
+    setRulesTarget({ filter: "all", editRuleNumber: ruleNumber })
+    setShownView("rules")
+  }, [])
+  const editSkipRule = useCallback((which: "skipClipboard" | "leaveBrowser") => {
+    setHistoryTarget(null)
+    setPresetsTarget(null)
+    setChapterTarget(null)
+    setRulesTarget({ filter: "all", editSkipRule: which })
+    setShownView("rules")
+  }, [])
+  const testLinkInRules = useCallback((testLink: string) => {
+    setHistoryTarget(null)
+    setPresetsTarget(null)
+    setChapterTarget(null)
+    setRulesTarget({ filter: "all", testLink })
+    setShownView("rules")
+  }, [])
   const showPreset = useCallback((presetId: string) => {
     setHistoryTarget(null)
     setRulesTarget(null)
@@ -550,6 +575,10 @@ export function App() {
       showWhatsNew,
       previewFile,
       previewImages,
+      explainRule,
+      editRuleNumber,
+      editSkipRule,
+      testLinkInRules,
     }),
     [
       navigate,
@@ -565,6 +594,10 @@ export function App() {
       showWhatsNew,
       previewFile,
       previewImages,
+      explainRule,
+      editRuleNumber,
+      editSkipRule,
+      testLinkInRules,
     ],
   )
 
@@ -766,6 +799,15 @@ export function App() {
             closePreview()
             setShownView("pending")
           }}
+        />
+      )}
+      {explainTarget && (
+        <ExplainRuleModal
+          target={explainTarget}
+          onClose={() => setExplainTarget(null)}
+          onEditRule={editRuleNumber}
+          onEditSkipRule={editSkipRule}
+          onOpenInTester={testLinkInRules}
         />
       )}
     </AppActionsContext>

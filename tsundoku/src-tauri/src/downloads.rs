@@ -16,13 +16,14 @@ use tsundoku_core::packages::PackageStore;
 use tsundoku_core::passwords::Password;
 use tsundoku_core::pending::PendingLinks;
 use tsundoku_core::presets::{Preset, PresetError, PresetManager, PresetsOverview};
-use tsundoku_core::rules::examples::RuleExamples;
+use tsundoku_core::rules::examples::{Past, RuleExamples, preset_of};
+use tsundoku_core::rules::explain::{self, ExplainInput, ExplainTarget, RuleExplanation};
 use tsundoku_core::rules::suggestions::{self, RuleSuggestions};
 use tsundoku_core::rules::trial::RuleTrial;
 use tsundoku_core::rules::{
     self, CookiesFromRule, Destination, DestinationQuery, FolderRule, InspectRemoteZipRule,
-    RightAwayRule, RuleError, RuleManager, RulePreset, RulePresetQuery, RuleSubject, SkipRules,
-    TakeBrowserAction, TakeBrowserRule, UnpackingRule,
+    RightAwayRule, RuleError, RuleField, RuleManager, RulePreset, RulePresetQuery, RuleSubject,
+    SkipRules, TakeBrowserAction, TakeBrowserRule, UnpackingRule,
 };
 use tsundoku_core::settings::{
     DownloadSettings, FoldedHeaders, ListArrangements, PickerLayouts, SettingsStore,
@@ -775,4 +776,293 @@ pub async fn open_download_log(queue: Queue<'_>, id: i64) -> Result<(), Download
         unexpected,
     )
     .await
+}
+
+/// Read-only **Explain Rule Match** inspection across all 5 views (`Pending`, `Downloads`, `History`, `Torrents`,
+/// and `Settings → Browser → Seen in the Browser`), evaluating strictly against stored metadata without re-fetching.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn explain_rule_match(
+    target: ExplainTarget,
+    settings: State<'_, Arc<SettingsStore>>,
+    pending: State<'_, Arc<PendingLinks>>,
+    queue: Queue<'_>,
+    history: State<'_, Arc<tsundoku_core::history::History>>,
+    torrents: State<'_, Arc<tsundoku_core::torrents::Torrents>>,
+    packages: State<'_, Arc<PackageStore>>,
+    browser: State<'_, crate::browser::Browser>,
+) -> Result<RuleExplanation, String> {
+    let current = settings.get();
+    let presets = &current.presets.list;
+    let package_name = |id: Option<i64>| {
+        id.and_then(|pkg_id| packages.get(pkg_id).ok().flatten().map(|pkg| pkg.name))
+    };
+
+    match target {
+        ExplainTarget::Pending { id } => {
+            let link = pending
+                .list()
+                .into_iter()
+                .find(|entry| entry.id == id)
+                .ok_or_else(|| "This pending link is no longer available.".to_owned())?;
+            let pkg = package_name(link.package_id);
+            let video = link
+                .preview
+                .as_ref()
+                .map(|preview| preview.video.clone())
+                .unwrap_or_else(|| rules::video_for_link(&link.link));
+            let preset = link
+                .preset_id
+                .as_deref()
+                .and_then(|preset_id| presets.iter().find(|p| p.id == preset_id))
+                .or_else(|| presets.iter().find(|p| p.id == current.presets.default_id));
+            let extra_links_owned: Vec<String> = {
+                let mut extras = Vec::new();
+                if !link.link.is_empty() && !link.link.eq_ignore_ascii_case(&video.url) {
+                    extras.push(link.link.clone());
+                }
+                for mirror in &link.mirrors {
+                    if !mirror.url.is_empty() && !extras.contains(&mirror.url) {
+                        extras.push(mirror.url.clone());
+                    }
+                }
+                extras
+            };
+            let extra_refs: Vec<&str> = extra_links_owned.iter().map(String::as_str).collect();
+            let is_browser = video.direct.as_ref().is_some_and(|d| d.from_browser);
+            let is_torrent = video.site == tsundoku_core::torrents::SITE;
+            let title = if !video.title.trim().is_empty() {
+                video.title.clone()
+            } else {
+                link.link.clone()
+            };
+            let subtitle = video.site_name.clone();
+            Ok(explain::explain(
+                &current,
+                &ExplainInput {
+                    title,
+                    subtitle,
+                    link: Some(link.link),
+                    video: &video,
+                    preset,
+                    known_size: None,
+                    picked_rule_id: link.rule_id.as_deref(),
+                    chosen_folder: link.folder.as_deref(),
+                    package_name: pkg.as_deref(),
+                    extra_links: &extra_refs,
+                    missing_fields: Vec::new(),
+                    is_browser_item: is_browser,
+                    is_torrent,
+                },
+            ))
+        }
+        ExplainTarget::Queue { id } => {
+            let item = queue
+                .items()
+                .into_iter()
+                .find(|entry| entry.id == id)
+                .ok_or_else(|| "This download is no longer in Downloads.".to_owned())?;
+            let pkg = package_name(item.package_id);
+            let is_browser = item.video.direct.as_ref().is_some_and(|d| d.from_browser);
+            let is_torrent = item.video.site == tsundoku_core::torrents::SITE;
+            let extra_links_owned: Vec<String> = item
+                .direct
+                .as_ref()
+                .map(|direct| {
+                    let mut extras = Vec::new();
+                    if !direct.download_url.is_empty()
+                        && !direct.download_url.eq_ignore_ascii_case(&item.video.url)
+                    {
+                        extras.push(direct.download_url.clone());
+                    }
+                    extras
+                })
+                .unwrap_or_default();
+            let extra_refs: Vec<&str> = extra_links_owned.iter().map(String::as_str).collect();
+            let known_size = item.direct.as_ref().and_then(|d| d.expected_size).map(Some);
+            Ok(explain::explain(
+                &current,
+                &ExplainInput {
+                    title: item.video.title.clone(),
+                    subtitle: item.video.site_name.clone(),
+                    link: Some(item.video.url.clone()),
+                    video: &item.video,
+                    preset: item.preset.as_ref(),
+                    known_size,
+                    picked_rule_id: item.rule_id.as_deref(),
+                    chosen_folder: item.folder_chosen.then_some(item.folder.as_str()),
+                    package_name: pkg.as_deref(),
+                    extra_links: &extra_refs,
+                    missing_fields: Vec::new(),
+                    is_browser_item: is_browser,
+                    is_torrent,
+                },
+            ))
+        }
+        ExplainTarget::History { video_id } => {
+            let download = history
+                .example_download(video_id)
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| "This item is no longer in History.".to_owned())?;
+            let past = Past::of(&download);
+            let preset = preset_of(&download, presets);
+            let mut missing_fields = Vec::new();
+            if !past.size_known {
+                missing_fields.push(RuleField::Size);
+            }
+            if !past.page_known {
+                missing_fields.push(RuleField::Page);
+            }
+            if !past.tags_known {
+                missing_fields.push(RuleField::Tags);
+            }
+            if !past.trackers_known {
+                missing_fields.push(RuleField::Tracker);
+            }
+            if past.as_if_from_browser.is_some() {
+                missing_fields.push(RuleField::Source);
+            }
+            let is_browser = past.video.direct.as_ref().is_some_and(|d| d.from_browser);
+            let is_torrent = past.video.site == tsundoku_core::torrents::SITE;
+            Ok(explain::explain(
+                &current,
+                &ExplainInput {
+                    title: past.video.title.clone(),
+                    subtitle: past.video.site_name.clone(),
+                    link: Some(past.video.url.clone()),
+                    video: &past.video,
+                    preset,
+                    known_size: download.rule_details.size,
+                    picked_rule_id: None,
+                    chosen_folder: None,
+                    package_name: None,
+                    extra_links: &[],
+                    missing_fields,
+                    is_browser_item: is_browser,
+                    is_torrent,
+                },
+            ))
+        }
+        ExplainTarget::Torrent { id } => {
+            let torrent = torrents
+                .list()
+                .into_iter()
+                .find(|entry| entry.id == id)
+                .ok_or_else(|| "This torrent is no longer available.".to_owned())?;
+            let title = torrent
+                .custom_name
+                .clone()
+                .or_else(|| torrent.name.clone())
+                .or_else(|| torrent.info_hash.clone())
+                .unwrap_or_else(|| "Torrent".to_owned());
+            let link = torrent.link.clone().or_else(|| torrent.magnet_link.clone());
+            let video = torrent.video.clone().unwrap_or_else(|| {
+                let mut stand_in = crate::browser::torrent_stand_in_for_explain(
+                    link.clone().unwrap_or_default(),
+                    title.clone(),
+                    None,
+                );
+                stand_in.trackers = torrent
+                    .trackers
+                    .iter()
+                    .map(|tracker| tracker.url.clone())
+                    .collect();
+                stand_in
+            });
+            Ok(explain::explain(
+                &current,
+                &ExplainInput {
+                    title,
+                    subtitle: tsundoku_core::torrents::SITE_NAME.to_owned(),
+                    link,
+                    video: &video,
+                    preset: None,
+                    known_size: None,
+                    picked_rule_id: torrent.rule_id.as_deref(),
+                    chosen_folder: torrent.folder.as_deref(),
+                    package_name: None,
+                    extra_links: &[],
+                    missing_fields: Vec::new(),
+                    is_browser_item: false,
+                    is_torrent: true,
+                },
+            ))
+        }
+        ExplainTarget::BrowserSeen { id } => {
+            let (seen, ctx) = browser
+                .seen_rule_context(&id)
+                .ok_or_else(|| "This browser download is no longer kept in memory.".to_owned())?;
+            let offer = tsundoku_core::browser::Offer {
+                id: seen.id.clone(),
+                via: seen
+                    .via
+                    .unwrap_or(tsundoku_core::browser::OfferVia::Headers),
+                url: ctx.url.clone(),
+                first_url: ctx.first_url.clone(),
+                page: ctx.page.clone(),
+                name: ctx.name.clone(),
+                size: ctx.size,
+                kind: ctx.kind.clone(),
+                why: String::new(),
+                frame: None,
+                store_id: None,
+                path: None,
+                download_id: None,
+                skip_duplicate: false,
+                headers: Vec::new(),
+            };
+            let direct_video = tsundoku_core::downloads::video_for_direct(&offer, ctx.size);
+            let video = if ctx.is_torrent {
+                crate::browser::torrent_stand_in_for_explain(
+                    ctx.url.clone(),
+                    direct_video.title.clone(),
+                    ctx.page.clone(),
+                )
+            } else {
+                direct_video
+            };
+            let mut extra_owned = Vec::new();
+            if !ctx.url.is_empty() && !ctx.url.eq_ignore_ascii_case(&video.url) {
+                extra_owned.push(ctx.url.clone());
+            }
+            if let Some(first) = ctx.first_url.as_deref()
+                && !first.is_empty()
+                && !first.eq_ignore_ascii_case(&video.url)
+                && !extra_owned
+                    .iter()
+                    .any(|item| item.eq_ignore_ascii_case(first))
+            {
+                extra_owned.push(first.to_owned());
+            }
+            let extra_refs: Vec<&str> = extra_owned.iter().map(String::as_str).collect();
+            let title = if !ctx.name.trim().is_empty() {
+                ctx.name.clone()
+            } else {
+                seen.site.clone()
+            };
+            let link = ctx
+                .first_url
+                .clone()
+                .or_else(|| ctx.page.clone())
+                .or_else(|| (!ctx.url.is_empty()).then_some(ctx.url.clone()));
+            Ok(explain::explain(
+                &current,
+                &ExplainInput {
+                    title,
+                    subtitle: seen.site,
+                    link,
+                    video: &video,
+                    preset: None,
+                    known_size: Some(ctx.size),
+                    picked_rule_id: None,
+                    chosen_folder: None,
+                    package_name: None,
+                    extra_links: &extra_refs,
+                    missing_fields: Vec::new(),
+                    is_browser_item: true,
+                    is_torrent: ctx.is_torrent,
+                },
+            ))
+        }
+    }
 }

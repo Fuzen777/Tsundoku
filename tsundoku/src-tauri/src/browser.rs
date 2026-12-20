@@ -11,8 +11,8 @@ use tsundoku_core::browser::{
     Bridge, BridgeListener, BrowserImageBatch, BrowserStatus, BrowserStream, ExtensionAppearance,
     ExtensionDownloadControl, ExtensionDownloadItem, ExtensionDownloadKind, ExtensionDownloadState,
     ExtensionDownloadsSnapshot, ExtensionProgressIndicator, ExtensionToast, HelperRegistration,
-    Offer, SeenDownload, SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink, UrlStatus,
-    extension, host_name, magnet_display_name, resolve_url_statuses,
+    Offer, SeenDownload, SeenRuleContext, SentImagesOutcome, SentLinkOutcome, ShippedExtension,
+    TakeSink, UrlStatus, extension, host_name, magnet_display_name, resolve_url_statuses,
 };
 use tsundoku_core::downloads::{
     AdoptedDirect, BrowserCookies, DownloadQueue, QueueState, TakenDirect, video_for_direct,
@@ -97,6 +97,18 @@ impl Browser {
             bridge.notify_url_statuses_changed();
         }
     }
+
+    /// Returns the `SeenDownload` and retained in-memory offer context for **Explain Rule Match**.
+    pub fn seen_rule_context(&self, id: &str) -> Option<(SeenDownload, SeenRuleContext)> {
+        self.bridge
+            .as_ref()
+            .and_then(|bridge| bridge.seen_rule_context(id))
+    }
+}
+
+/// Builds a `VideoInfo` stand-in for a torrent link/name/page (used by `take_browser_rule` and **Explain Rule Match**).
+pub fn torrent_stand_in_for_explain(url: String, title: String, page: Option<String>) -> VideoInfo {
+    torrent_stand_in(url, title, page)
 }
 
 /// Safely notifies connected browser extensions that Pending, Downloads, Torrents, or History changed.

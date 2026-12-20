@@ -120,6 +120,7 @@ import {
   type HistoryEntry,
 } from "../historyList"
 import { type HistoryTarget, useAppActions } from "../navigation"
+import { explainRuleMenuItem, moreExplainSubmenu } from "../explainRule"
 import { columnsFor, TILE_GAP, tileWidthIn } from "../pickerLayout"
 import { classifyFileName, classifyHistoryVideo, useDoubleClickAction } from "../doubleClickAction"
 import {
@@ -1100,7 +1101,7 @@ function HistoryTile({
   onRename,
   onError,
 }: HistoryTileProps) {
-  const { showLink, previewFile, previewImages } = useAppActions()
+  const { showLink, previewFile, previewImages, explainRule } = useAppActions()
   const copyLink = useCopyLink()
   const queryClient = useQueryClient()
   const doubleClick = useDoubleClickAction()
@@ -1196,6 +1197,7 @@ function HistoryTile({
         : []),
       ...(exists ? [] : [{ label: text.locateFiles, icon: FolderSearch, onSelect: () => void onLocateFiles(video.id) }]),
       { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
+      moreExplainSubmenu(explainRule, { kind: "history", videoId: video.id }),
       { label: text.forget, icon: Trash2, danger: true, onSelect: () => run(() => forgetOne(queryClient, video)) },
     ]
   }
@@ -1326,7 +1328,7 @@ const HistoryRow = memo(function HistoryRow({
   onRename,
   onHide,
 }: HistoryRowProps) {
-  const { showLink, previewFile, previewImages } = useAppActions()
+  const { showLink, previewFile, previewImages, explainRule } = useAppActions()
   const copyLink = useCopyLink()
   const queryClient = useQueryClient()
   const [error, setError] = useState<ErrorDescription | null>(null)
@@ -1395,6 +1397,7 @@ const HistoryRow = memo(function HistoryRow({
         : []),
       ...(exists ? [] : [{ label: text.locateFiles, icon: FolderSearch, onSelect: () => void onLocateFiles(video.id) }]),
       { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
+      moreExplainSubmenu(explainRule, { kind: "history", videoId: video.id }),
       { label: text.forget, icon: Trash2, danger: true, onSelect: forget },
     ]
   }
@@ -1529,6 +1532,7 @@ const HistoryRow = memo(function HistoryRow({
             { label: text.downloadAgain, onSelect: () => showLink(video.url) },
             ...(exists ? [] : [{ label: text.locateFiles, onSelect: () => void onLocateFiles(video.id) }]),
             { label: text.moveFiles, onSelect: () => void onMoveFiles([video.id]) },
+            explainRuleMenuItem(explainRule, { kind: "history", videoId: video.id }),
             { label: text.forget, onSelect: forget, danger: true },
           ]}
         />

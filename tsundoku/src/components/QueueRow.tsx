@@ -45,6 +45,7 @@ import { canTryNow, describeHold, holdEnd, useTimeLeft } from "../holds"
 import { videoGalleryInfo } from "../multiImagePreview"
 import { alternateMirrors, switchMirrorMenuItems } from "../mirrors"
 import { useAppActions } from "../navigation"
+import { explainRuleMenuItem, moreExplainSubmenu } from "../explainRule"
 import { pickSummary } from "../postFiles"
 import { cachedPreviewSource } from "../previewThumbnails"
 import { classifyQueueItem, useDoubleClickAction } from "../doubleClickAction"
@@ -134,7 +135,7 @@ export function QueueRow({
   const look = useQueueLook()
   const copyLink = useCopyLink()
   const menu = useContextMenu()
-  const { previewFile, previewImages } = useAppActions()
+  const { previewFile, previewImages, explainRule } = useAppActions()
   const rowRef = useRef<HTMLDivElement>(null)
   const doubleClick = useDoubleClickAction(rowRef)
   const doubleClickKey = `queue:${item.id}`
@@ -445,21 +446,24 @@ export function QueueRow({
         ) : (
           <IconButton label={strings.queue.cancel} icon={Trash2} onClick={() => act(cancelDownload)} />
         )}
-        {(item.state === "waiting" || item.state === "stopped" || item.state === "failed") && (
-          <Menu
-            label={strings.queue.moreActions}
-            items={[
-              ...(item.state === "waiting" ? [{ label: strings.queue.downloadNext, onSelect: () => act(downloadNext) }] : []),
-              ...(canRelinkQueueItem(item)
-                ? [{ label: strings.queue.relink.menuLabel, onSelect: () => look.onRelink?.(item) }]
-                : []),
-              { label: strings.queue.changeFolder, onSelect: () => act((id) => changeFolder(id, item)) },
-              ...(item.folderChosen
-                ? [{ label: strings.queue.usualFolder, onSelect: () => act((id) => moveToFolder(id, item, null)) }]
-                : []),
-            ]}
-          />
-        )}
+        <Menu
+          label={strings.queue.moreActions}
+          items={[
+            ...(item.state === "waiting" ? [{ label: strings.queue.downloadNext, onSelect: () => act(downloadNext) }] : []),
+            ...(canRelinkQueueItem(item)
+              ? [{ label: strings.queue.relink.menuLabel, onSelect: () => look.onRelink?.(item) }]
+              : []),
+            ...(item.state === "waiting" || item.state === "stopped" || item.state === "failed"
+              ? [
+                  { label: strings.queue.changeFolder, onSelect: () => act((id) => changeFolder(id, item)) },
+                  ...(item.folderChosen
+                    ? [{ label: strings.queue.usualFolder, onSelect: () => act((id) => moveToFolder(id, item, null)) }]
+                    : []),
+                ]
+              : []),
+            explainRuleMenuItem(explainRule, { kind: "queue", id: item.id }),
+          ]}
+        />
         {onHide && <IconButton label={strings.tiles.hideDetails} icon={PanelBottomClose} onClick={onHide} />}
       </div>
       {item.state === "running" || savingInWindow ? (
@@ -492,8 +496,11 @@ export function QueueRow({
                     onSwitch: (url) => act((id) => switchQueueMirror(id, url).then(() => undefined)),
                   })
                 : []
-            const extra = [...pkgItems, ...mirrorItems]
-            if (extra.length === 0) return base
+            const extra = [
+              ...pkgItems,
+              ...mirrorItems,
+              moreExplainSubmenu(explainRule, { kind: "queue", id: item.id }),
+            ]
             const tailIndex = base.length - 1
             return [...base.slice(0, tailIndex), ...extra, ...base.slice(tailIndex)]
           })()}

@@ -3388,8 +3388,8 @@ fn download_from_row(row: &Row, offset: usize) -> rusqlite::Result<PastDownload>
     })
 }
 
-/// A video in the history with its latest download, as the Rules editor's examples see it (`rules::examples`).
-pub(crate) struct ExampleDownload {
+/// A video in the history with its latest download, as the Rules editor's examples and Explain Rule Match see it.
+pub struct ExampleDownload {
     /// What the history keeps of it: no handle (`account`), tags, trackers, page or playlist (`video_from_row`).
     pub video: VideoInfo,
     /// The preset's name when it was downloaded.
@@ -3398,6 +3398,26 @@ pub(crate) struct ExampleDownload {
     pub file_path: String,
     /// What its rules matched on besides (`downloads.rule_details`).
     pub rule_details: RuleDetails,
+}
+
+impl History {
+    /// Looks up a single video's latest download with its saved `RuleDetails` for Explain Rule Match.
+    pub fn example_download(&self, video_id: i64) -> Result<Option<ExampleDownload>, HistoryError> {
+        let connection = self.database.lock();
+        let mut statement = connection.prepare(&format!(
+            "SELECT {VIDEO_COLUMNS}, d.preset, d.file_path, d.rule_details {VIDEOS_WITH_LATEST_DOWNLOAD}
+            WHERE v.id = ?1 ORDER BY d.downloaded_at DESC, d.id DESC LIMIT 1"
+        ))?;
+        let mut rows = statement.query_map([video_id], |row| {
+            Ok(ExampleDownload {
+                video: video_from_row(row)?,
+                preset: row.get(DOWNLOAD_OFFSET)?,
+                file_path: row.get(DOWNLOAD_OFFSET + 1)?,
+                rule_details: RuleDetails::from_column(row.get(DOWNLOAD_OFFSET + 2)?),
+            })
+        })?;
+        rows.next().transpose().map_err(HistoryError::from)
+    }
 }
 
 /// The `limit` videos most recently downloaded, newest first, each with its latest download.

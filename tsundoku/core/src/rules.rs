@@ -27,6 +27,7 @@ use crate::settings::{SettingsError, SettingsStore, UnpackPlace};
 use crate::sites;
 
 pub mod examples;
+pub mod explain;
 pub mod suggestions;
 pub mod trial;
 
@@ -956,7 +957,11 @@ impl<'a> RuleSubject<'a> {
         self.values_with(field, &[])
     }
 
-    fn values_with<'b>(&'b self, field: RuleField, extra_links: &'b [&'b str]) -> Vec<&'b str> {
+    pub(crate) fn values_with<'b>(
+        &'b self,
+        field: RuleField,
+        extra_links: &'b [&'b str],
+    ) -> Vec<&'b str> {
         let video = self.video;
         match field {
             RuleField::Site => {
@@ -1096,7 +1101,7 @@ pub fn tracker_site(tracker: &str) -> Option<&str> {
     (!host.is_empty()).then_some(host)
 }
 
-fn conditions_match(
+pub(crate) fn conditions_match(
     conditions: &[RuleCondition],
     subject: &RuleSubject<'_>,
     extra_links: &[&str],
@@ -1224,7 +1229,7 @@ impl FolderRule {
     }
 
     /// Whether takes the downloads it matches by itself: when it's on and isn't applied only by hand.
-    fn applies_by_itself(&self) -> bool {
+    pub(crate) fn applies_by_itself(&self) -> bool {
         self.enabled && !self.manual
     }
 
@@ -1288,7 +1293,7 @@ impl FolderRule {
 
     /// Resolves the folder this rule chooses for `subject` (returning `(path, Some(branch_number))` when a conditional
     /// override matched bottom-up, `(base_path, None)` when only base `folder` is set, or `None` if neither applies).
-    fn resolved_folder(
+    pub(crate) fn resolved_folder(
         &self,
         subject: &RuleSubject<'_>,
         picked: bool,
@@ -1513,7 +1518,7 @@ impl RuleCondition {
     }
 
     /// Whether its comparison is a size's: Over or Under.
-    fn compares_size(&self) -> bool {
+    pub(crate) fn compares_size(&self) -> bool {
         matches!(self.operator, RuleOperator::Over | RuleOperator::Under)
     }
 
@@ -1551,7 +1556,7 @@ impl RuleCondition {
 
     /// What Is, Is Not, Contains and Doesn't Contain compare to: each line of its value, trimmed, blank lines left out.
     /// A pattern or a size is its whole value.
-    fn listed_values(&self) -> Box<dyn Iterator<Item = &str> + '_> {
+    pub(crate) fn listed_values(&self) -> Box<dyn Iterator<Item = &str> + '_> {
         let value = self.value.trim();
         if self.takes_list() {
             Box::new(value.lines().map(str::trim).filter(|line| !line.is_empty()))
@@ -1628,7 +1633,7 @@ impl RuleCondition {
 
     /// Whether it compares letter case: when it asks to, on a field of text (not the kind, the source or the preset,
     /// whose values are picked from a list, nor the size).
-    fn minds_case(&self) -> bool {
+    pub(crate) fn minds_case(&self) -> bool {
         self.case_sensitive
             && !matches!(
                 self.field,
@@ -1637,7 +1642,7 @@ impl RuleCondition {
     }
 
     /// Its value as a pattern, ignoring case unless it minds it.
-    fn pattern(&self) -> Result<Regex, regex::Error> {
+    pub(crate) fn pattern(&self) -> Result<Regex, regex::Error> {
         RegexBuilder::new(self.value.trim())
             .case_insensitive(!self.minds_case())
             .build()
@@ -2190,14 +2195,14 @@ pub fn leaves_to_browser(rule: &SkipRule, subject: &RuleSubject<'_>, extra_links
 }
 
 /// A rule's number, from 1, as the Rules view lists them.
-fn rule_number(index: usize) -> u32 {
+pub(crate) fn rule_number(index: usize) -> u32 {
     u32::try_from(index + 1).unwrap_or(u32::MAX)
 }
 
 /// The rule picked by hand for one download, by its ID, with its place in the list: it decides everything it sets
 /// (its folder, preset and file name) before any other rule, whatever its conditions, and even while it's off, since
 /// it was picked. What it doesn't set is left to the rules as usual. `None` when none was picked, or it's gone.
-fn picked_rule<'a>(
+pub(crate) fn picked_rule<'a>(
     rules: &'a [FolderRule],
     picked: Option<&str>,
 ) -> Option<(usize, &'a FolderRule)> {

@@ -195,19 +195,19 @@ struct Found {
 }
 
 /// A download from the history as its rules saw it: its video with what `history::RuleDetails` kept put back.
-struct Past {
-    video: VideoInfo,
-    size_known: bool,
-    page_known: bool,
-    tags_known: bool,
-    trackers_known: bool,
+pub struct Past {
+    pub video: VideoInfo,
+    pub size_known: bool,
+    pub page_known: bool,
+    pub tags_known: bool,
+    pub trackers_known: bool,
     /// The video as if the browser gave it, when it isn't known whether it did: a Source condition that comes out the
     /// same either way is known, since that only tells the Browser source from a file host's.
-    as_if_from_browser: Option<VideoInfo>,
+    pub as_if_from_browser: Option<VideoInfo>,
 }
 
 impl Past {
-    fn of(download: &ExampleDownload) -> Self {
+    pub fn of(download: &ExampleDownload) -> Self {
         let details = &download.rule_details;
         let mut video = download.video.clone();
         // A file host's link is never a direct file, kept or not.
@@ -353,7 +353,7 @@ fn rules_with(saved: &[FolderRule], mut draft: FolderRule) -> (Vec<FolderRule>, 
 
 /// The preset a video was downloaded with, found by the name the history keeps (or its ID), while it still exists. A
 /// post, a file host's files and a torrent have none.
-fn preset_of<'a>(download: &ExampleDownload, presets: &'a [Preset]) -> Option<&'a Preset> {
+pub fn preset_of<'a>(download: &ExampleDownload, presets: &'a [Preset]) -> Option<&'a Preset> {
     let video = &download.video;
     if video.post.is_some() || video.files.is_some() || video.site == crate::torrents::SITE {
         return None;

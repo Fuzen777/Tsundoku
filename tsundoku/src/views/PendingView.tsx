@@ -142,6 +142,7 @@ import { videoGalleryInfo } from "../multiImagePreview"
 import { useHeldTicks } from "../heldTicks"
 import { describeSiteWait, useTimeLeft } from "../holds"
 import { useAppActions } from "../navigation"
+import { moreExplainSubmenu } from "../explainRule"
 import { isPackageBundleKey, packageMap, pendingBundleKey, sharedBaseFolder } from "../packages"
 import { acceptsBatchRuleOrFolder, pendingBatchMenuItems, pendingDestinationMenuItems } from "../pendingBatch"
 import {
@@ -1021,7 +1022,7 @@ function PendingRow({
   const { data: cookieSources = [] } = useBrowserCookieSources()
   const removeLinks = useRemoveLinks()
   const copyLink = useCopyLink()
-  const { pickFromPending, previewImages } = useAppActions()
+  const { pickFromPending, previewImages, explainRule } = useAppActions()
   const { data: rules } = useFolderRules()
   const ruleLabel = useRuleLabel()
   const listed = useListed(link)
@@ -1161,6 +1162,7 @@ function PendingRow({
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(pageOf(link))) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(pageOf(link)) },
     { label: strings.pending.skipRule.menuLabel, icon: Ban, onSelect: onAddToSkipRule },
+    moreExplainSubmenu(explainRule, { kind: "pending", id: link.id }),
     { label: strings.pending.remove, icon: Trash2, danger: true, onSelect: () => act(() => removeLinks([link.id])) },
   ]
 
@@ -1735,7 +1737,7 @@ function PendingTile({
 }) {
   const removeLinks = useRemoveLinks()
   const copyLink = useCopyLink()
-  const { pickFromPending, previewImages } = useAppActions()
+  const { pickFromPending, previewImages, explainRule } = useAppActions()
   const { data: rules } = useFolderRules()
   const ruleLabel = useRuleLabel()
   const listed = useListed(link)
@@ -1861,6 +1863,7 @@ function PendingTile({
     place.shown
       ? { label: strings.tiles.hideDetails, icon: PanelBottomClose, onSelect: onHide }
       : { label: strings.tiles.showDetails, icon: PanelBottomOpen, onSelect: () => onShow(null) },
+    moreExplainSubmenu(explainRule, { kind: "pending", id: link.id }),
     { label: strings.pending.remove, icon: Trash2, danger: true, onSelect: () => act(() => removeLinks([link.id])) },
   ]
   const isPost = video?.post != null

@@ -85,10 +85,52 @@ pub struct SeenDownload {
     pub browser: Option<BrowserOutcome>,
 }
 
+/// In-memory-only offer metadata kept alongside a `SeenDownload` so Settings → Browser → Seen in the Browser
+/// can explain rule matches without storing URLs on disk or exposing them in `SeenDownload`.
+#[derive(Debug, Clone)]
+pub struct SeenRuleContext {
+    pub url: String,
+    pub page: Option<String>,
+    pub first_url: Option<String>,
+    pub name: String,
+    pub size: Option<u64>,
+    pub kind: String,
+    pub is_torrent: bool,
+}
+
+impl SeenRuleContext {
+    fn from_offer(offer: &Offer, size: Option<u64>) -> Self {
+        Self {
+            url: offer.url.clone(),
+            page: offer.page.clone(),
+            first_url: offer.first_url.clone(),
+            name: offer.name.clone(),
+            size: size.or(offer.size),
+            kind: offer.kind.clone(),
+            is_torrent: offer.is_torrent()
+                || is_torrent_url_or_name(&offer.url, &offer.name, &offer.kind),
+        }
+    }
+}
+
+fn is_torrent_url_or_name(url: &str, name: &str, kind: &str) -> bool {
+    kind.split(';')
+        .next()
+        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/x-bittorrent"))
+        || url.to_ascii_lowercase().starts_with("magnet:")
+        || name.to_ascii_lowercase().ends_with(".torrent")
+        || url
+            .split(['?', '#'])
+            .next()
+            .is_some_and(|base| base.to_ascii_lowercase().ends_with(".torrent"))
+}
+
 struct Entry {
     shown: SeenDownload,
     /// The extension said what came of it: a look ending after that doesn't change the verdict.
     decided: bool,
+    /// In-memory URL/page/size context for Explain Rule Match (never serialized or logged).
+    context: Option<SeenRuleContext>,
 }
 
 /// The list, newest last inside, at most `SEEN_KEPT`.
@@ -100,6 +142,7 @@ pub struct SeenList {
 impl SeenList {
     /// Notes a download offered, being looked at.
     pub fn offered(&self, offer: &Offer, at: i64) -> SeenDownload {
+        let context = SeenRuleContext::from_offer(offer, None);
         self.add_with_decided(
             SeenDownload {
                 id: offer.id.clone(),
@@ -115,11 +158,13 @@ impl SeenList {
                 browser: None,
             },
             false,
+            Some(context),
         )
     }
 
     /// Notes an offered download that Tsundoku immediately left to the browser (e.g. `LeftReason::PickedFolder`).
     pub fn left_offer(&self, offer: &Offer, reason: LeftReason, at: i64) -> SeenDownload {
+        let context = SeenRuleContext::from_offer(offer, None);
         self.add_with_decided(
             SeenDownload {
                 id: offer.id.clone(),
@@ -135,6 +180,7 @@ impl SeenList {
                 browser: None,
             },
             true,
+            Some(context),
         )
     }
 
@@ -146,6 +192,16 @@ impl SeenList {
         name: String,
         at: i64,
     ) -> SeenDownload {
+        let is_magnet = page_or_url.to_ascii_lowercase().starts_with("magnet:");
+        let context = SeenRuleContext {
+            url: page_or_url.to_owned(),
+            page: (!is_magnet).then(|| page_or_url.to_owned()),
+            first_url: None,
+            name: name.clone(),
+            size: None,
+            kind: "application/x-bittorrent".to_owned(),
+            is_torrent: true,
+        };
         self.add_with_decided(
             SeenDownload {
                 id,
@@ -161,6 +217,7 @@ impl SeenList {
                 browser: None,
             },
             true,
+            Some(context),
         )
     }
 
@@ -173,6 +230,15 @@ impl SeenList {
         reason: LeftReason,
         at: i64,
     ) -> SeenDownload {
+        let context = SeenRuleContext {
+            url: url.to_owned(),
+            page: None,
+            first_url: None,
+            name: name.clone(),
+            size: None,
+            kind: String::new(),
+            is_torrent: is_torrent_url_or_name(url, &name, ""),
+        };
         self.add_with_decided(
             SeenDownload {
                 id,
@@ -188,12 +254,18 @@ impl SeenList {
                 browser: None,
             },
             false,
+            Some(context),
         )
     }
 
     /// Notes what the look found, unless the extension already gave up on it.
     pub fn looked(&self, id: &str, answer: &LookAnswer) -> Option<SeenDownload> {
         self.change(id, |entry| {
+            if let LookAnswer::File { size } = answer
+                && let Some(context) = &mut entry.context
+            {
+                context.size = Some(*size);
+            }
             if entry.decided {
                 return;
             }
@@ -261,6 +333,7 @@ impl SeenList {
         downloaded_at: i64,
         at: i64,
     ) -> SeenDownload {
+        let context = SeenRuleContext::from_offer(offer, size);
         self.add_with_decided(
             SeenDownload {
                 id: offer.id.clone(),
@@ -276,11 +349,21 @@ impl SeenList {
                 browser: None,
             },
             true,
+            Some(context),
         )
     }
 
     /// Notes a link sent straight to Pending or Torrents via the extension context menu or popup.
     pub fn sent_link(&self, id: String, url: &str, name: String, at: i64) -> SeenDownload {
+        let context = SeenRuleContext {
+            url: url.to_owned(),
+            page: None,
+            first_url: None,
+            name: name.clone(),
+            size: None,
+            kind: String::new(),
+            is_torrent: is_torrent_url_or_name(url, &name, ""),
+        };
         self.add_with_decided(
             SeenDownload {
                 id,
@@ -296,6 +379,7 @@ impl SeenList {
                 browser: None,
             },
             true,
+            Some(context),
         )
     }
 
@@ -315,6 +399,15 @@ impl SeenList {
             .and_then(host_of)
             .or_else(|| host_of(url))
             .unwrap_or_default();
+        let context = SeenRuleContext {
+            url: url.to_owned(),
+            page: page.map(str::to_owned),
+            first_url: None,
+            name: name.clone(),
+            size,
+            kind: kind.clone(),
+            is_torrent: is_torrent_url_or_name(url, &name, &kind),
+        };
         self.add_with_decided(
             SeenDownload {
                 id,
@@ -332,6 +425,7 @@ impl SeenList {
                 browser: None,
             },
             true,
+            Some(context),
         )
     }
 
@@ -342,7 +436,23 @@ impl SeenList {
 
     /// Notes what the browser did with it.
     pub fn browser_ended(&self, id: &str, outcome: BrowserOutcome) -> Option<SeenDownload> {
-        self.change(id, |entry| entry.shown.browser = Some(outcome))
+        self.change(id, |entry| {
+            if let BrowserOutcome::Finished { size: Some(size) } = &outcome
+                && let Some(context) = &mut entry.context
+            {
+                context.size = Some(*size);
+            }
+            entry.shown.browser = Some(outcome);
+        })
+    }
+
+    /// Returns the `SeenDownload` and retained in-memory offer context for `id`, if still kept.
+    pub fn rule_context(&self, id: &str) -> Option<(SeenDownload, SeenRuleContext)> {
+        self.lock()
+            .iter()
+            .rev()
+            .find(|entry| entry.shown.id == id)
+            .and_then(|entry| Some((entry.shown.clone(), entry.context.clone()?)))
     }
 
     /// The downloads, newest first.
@@ -354,13 +464,19 @@ impl SeenList {
             .collect()
     }
 
-    fn add_with_decided(&self, shown: SeenDownload, decided: bool) -> SeenDownload {
+    fn add_with_decided(
+        &self,
+        shown: SeenDownload,
+        decided: bool,
+        context: Option<SeenRuleContext>,
+    ) -> SeenDownload {
         let mut entries = self.lock();
         // The same download offered again (the extension restarted) replaces the first.
         entries.retain(|entry| entry.shown.id != shown.id);
         entries.push_back(Entry {
             shown: shown.clone(),
             decided,
+            context,
         });
         while entries.len() > SEEN_KEPT {
             entries.pop_front();

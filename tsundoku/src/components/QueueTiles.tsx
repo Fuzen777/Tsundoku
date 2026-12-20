@@ -50,6 +50,7 @@ import { describeHold } from "../holds"
 import { videoGalleryInfo } from "../multiImagePreview"
 import { switchMirrorMenuItems } from "../mirrors"
 import { useAppActions } from "../navigation"
+import { moreExplainSubmenu } from "../explainRule"
 import { cachedPreviewSource } from "../previewThumbnails"
 import { knownTileShapes } from "../masonryLayout"
 import { classifyQueueItem, useDoubleClickAction } from "../doubleClickAction"
@@ -150,7 +151,7 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
   const progress = useDownloadProgress(item)
   const { act, removeWithUndo, actOnFile } = useItemActions(item, onError)
   const copyLink = useCopyLink()
-  const { previewFile, previewImages } = useAppActions()
+  const { previewFile, previewImages, explainRule } = useAppActions()
   const doubleClick = useDoubleClickAction()
   const doubleClickKey = `queue-tile:${item.id}`
   const launchWarning = doubleClick.armedWarning(doubleClickKey)
@@ -334,8 +335,11 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
                 onSwitch: (url) => act((id) => switchQueueMirror(id, url).then(() => undefined)),
               })
             : []
-        const extra = [...pkgItems, ...mirrorItems]
-        if (extra.length === 0) return base
+        const extra = [
+          ...pkgItems,
+          ...mirrorItems,
+          moreExplainSubmenu(explainRule, { kind: "queue", id: item.id }),
+        ]
         const tailIndex = base.length - 1
         return [...base.slice(0, tailIndex), ...extra, ...base.slice(tailIndex)]
       }}

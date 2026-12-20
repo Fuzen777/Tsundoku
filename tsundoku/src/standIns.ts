@@ -1,3 +1,5 @@
+import type { ExplainTarget } from "./bindings/ExplainTarget"
+import type { RuleExplanation } from "./bindings/RuleExplanation"
 import type { FanboxSignIn } from "./bindings/FanboxSignIn"
 import type { RuleTrial } from "./bindings/RuleTrial"
 import type { PixivAccount } from "./bindings/PixivAccount"
@@ -2413,6 +2415,416 @@ export const standIns = {
       }
     })
     notifyStandInPending()
+  },
+  explainRuleMatch(target: ExplainTarget): RuleExplanation {
+    const catchAllTrace: RuleExplanation["matchedRules"][number] = {
+      kind: "catchAll",
+      ruleNumber: 1,
+      ruleId: "catch-all",
+      name: null,
+      manual: false,
+      matched: true,
+      decidedAspects: [],
+      conditions: [],
+      folderOverrides: [],
+    }
+    switch (target.kind) {
+      case "browserSeen": {
+        const seen = standIns.browserSeen().find((entry) => entry.id === target.id)
+        const name = seen?.name ?? "Hotbars 0.9.5-fix2 (Vortex).zip"
+        const site = seen?.site ?? "mediafire.com"
+        const isLeft = seen?.verdict.kind === "left"
+        const fileUrl = `https://download1350.mediafire.com/xcy0xs8wpuoha9r/${encodeURIComponent(name)}`
+        const extraLink = "https://misskon.com/redirect/hotbars-vortex"
+        const pageUrl = "https://example.org/gallery/hotbars-095"
+        const matchedRules: RuleExplanation["matchedRules"] = [
+          { ...catchAllTrace, decidedAspects: ["fileName"] },
+          {
+            kind: "automatic",
+            ruleNumber: 7,
+            ruleId: "rule-7",
+            name: "Small Browser Downloads",
+            manual: false,
+            matched: true,
+            decidedAspects: ["folder", "takeBrowser"],
+            conditions: [
+              {
+                field: "link",
+                operator: "contains",
+                value: "misskon.com",
+                caseSensitive: false,
+                join: "all",
+                matched: true,
+                matchedValue: extraLink,
+                matchedVia: "extraLink",
+                missingData: false,
+              },
+              {
+                field: "page",
+                operator: "contains",
+                value: "gallery",
+                caseSensitive: false,
+                join: "any",
+                matched: true,
+                matchedValue: pageUrl,
+                matchedVia: "page",
+                missingData: false,
+              },
+            ],
+            folderOverrides: [
+              {
+                number: 1,
+                folder: "Mods",
+                matched: true,
+                won: true,
+                conditions: [
+                  {
+                    field: "title",
+                    operator: "contains",
+                    value: name.split(".")[0] || "Hotbars",
+                    caseSensitive: false,
+                    join: "all",
+                    matched: true,
+                    matchedValue: name,
+                    matchedVia: "primary",
+                    missingData: false,
+                  },
+                ],
+              },
+              {
+                number: 2,
+                folder: "Patches",
+                matched: false,
+                won: false,
+                conditions: [
+                  {
+                    field: "title",
+                    operator: "contains",
+                    value: "hotfix-only",
+                    caseSensitive: false,
+                    join: "all",
+                    matched: false,
+                    matchedValue: null,
+                    matchedVia: null,
+                    missingData: false,
+                  },
+                ],
+              },
+            ],
+          },
+        ]
+        if (isLeft) {
+          matchedRules.push({
+            kind: "leaveBrowser",
+            ruleNumber: null,
+            ruleId: null,
+            name: "Leave to Browser",
+            manual: false,
+            matched: true,
+            decidedAspects: ["takeBrowser"],
+            conditions: [
+              {
+                field: "size",
+                operator: "under",
+                value: "50 MB",
+                caseSensitive: false,
+                join: "all",
+                matched: true,
+                matchedValue: String(seen?.size ?? 48_200_000),
+                matchedVia: "size",
+                missingData: false,
+              },
+            ],
+            folderOverrides: [],
+          })
+        }
+        return {
+          title: name,
+          subtitle: site,
+          link: extraLink,
+          outcomes: [
+            {
+              aspect: "folder",
+              value: String.raw`D:\Downloads\Browser\Mods`,
+              source: { kind: "rule", number: 7, name: "Small Browser Downloads", picked: false, folder_override: 1 },
+            },
+            { aspect: "fileName", value: name, source: { kind: "ownName" } },
+            {
+              aspect: "takeBrowser",
+              value: isLeft ? "Leave in browser" : "Adopt browser download",
+              source: isLeft
+                ? { kind: "leaveBrowser" }
+                : { kind: "rule", number: 7, name: "Small Browser Downloads", picked: false, folder_override: null },
+            },
+            { aspect: "unpack", value: "Off", source: { kind: "setting" } },
+          ],
+          matchedRules,
+          values: [
+            { field: "site", values: [site] },
+            { field: "title", values: [name] },
+            { field: "link", values: [fileUrl] },
+            { field: "page", values: [pageUrl] },
+            { field: "source", values: ["browser"] },
+          ],
+          extraLinks: [extraLink],
+          size: seen?.size ?? 48_200_000,
+          missingFields: [],
+        }
+      }
+      case "history": {
+        const videoUrl = `https://www.instagram.com/p/stand-in-${target.videoId}/`
+        return {
+          title: `History Item #${target.videoId}`,
+          subtitle: "Instagram",
+          link: videoUrl,
+          outcomes: [
+            {
+              aspect: "folder",
+              value: String.raw`D:\Hydrus\Import\Instagram\natgeo`,
+              source: { kind: "rule", number: 2, name: "Nat Geo", picked: false, folder_override: null },
+            },
+            {
+              aspect: "fileName",
+              value: "natgeo post 1",
+              source: { kind: "rule", number: 2, name: "Nat Geo", picked: false, folder_override: null },
+            },
+            { aspect: "preset", value: "Not applicable", source: { kind: "notApplicable" } },
+            { aspect: "unpack", value: "Off", source: { kind: "setting" } },
+          ],
+          matchedRules: [
+            catchAllTrace,
+            {
+              kind: "automatic",
+              ruleNumber: 2,
+              ruleId: "rule-1",
+              name: "Nat Geo",
+              manual: false,
+              matched: true,
+              decidedAspects: ["folder", "fileName"],
+              conditions: [
+                {
+                  field: "site",
+                  operator: "is",
+                  value: "Instagram",
+                  caseSensitive: false,
+                  join: "all",
+                  matched: true,
+                  matchedValue: "Instagram",
+                  matchedVia: "primary",
+                  missingData: false,
+                },
+                {
+                  field: "tags",
+                  operator: "doesNotMatch",
+                  value: "^spoiler",
+                  caseSensitive: false,
+                  join: "all",
+                  matched: true,
+                  matchedValue: null,
+                  matchedVia: null,
+                  missingData: true,
+                },
+              ],
+              folderOverrides: [],
+            },
+          ],
+          values: [
+            { field: "site", values: ["instagram", "Instagram"] },
+            { field: "uploader", values: ["natgeo"] },
+            { field: "link", values: [videoUrl] },
+            { field: "kind", values: ["images"] },
+            { field: "source", values: ["post"] },
+          ],
+          extraLinks: [],
+          size: null,
+          missingFields: ["page", "tags"],
+        }
+      }
+      case "pending": {
+        const pending = standIns.pendingLinks.find((entry) => entry.id === target.id)
+        const title = pending?.preview?.video.title ?? pending?.link ?? `Pending Link #${target.id}`
+        const url = pending?.link ?? "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        const site = pending?.preview?.video.siteName ?? "YouTube"
+        return {
+          title,
+          subtitle: site,
+          link: url,
+          outcomes: [
+            {
+              aspect: "folder",
+              value: `D:\\Downloads\\${site}`,
+              source: { kind: "rule", number: 1, name: null, picked: false, folder_override: null },
+            },
+            {
+              aspect: "preset",
+              value: "Best Audio",
+              source: { kind: "rule", number: 4, name: null, picked: false, folder_override: null },
+            },
+            {
+              aspect: "rightAway",
+              value: "Download right away",
+              source: { kind: "rule", number: 4, name: null, picked: false, folder_override: null },
+            },
+          ],
+          matchedRules: [
+            { ...catchAllTrace, decidedAspects: ["folder"] },
+            {
+              kind: "automatic",
+              ruleNumber: 4,
+              ruleId: "rule-3",
+              name: null,
+              manual: false,
+              matched: true,
+              decidedAspects: ["preset", "rightAway"],
+              conditions: [
+                {
+                  field: "title",
+                  operator: "contains",
+                  value: "zoo",
+                  caseSensitive: false,
+                  join: "all",
+                  matched: true,
+                  matchedValue: title,
+                  matchedVia: "primary",
+                  missingData: false,
+                },
+              ],
+              folderOverrides: [],
+            },
+          ],
+          values: [
+            { field: "site", values: [site] },
+            { field: "title", values: [title] },
+            { field: "link", values: [url] },
+            { field: "source", values: ["media"] },
+          ],
+          extraLinks: [],
+          size: 52_428_800,
+          missingFields: [],
+        }
+      }
+      case "queue": {
+        const item = standIns.queueItems.find((entry) => entry.id === target.id)
+        const title = item?.video.title ?? `Download #${target.id}`
+        const url = item?.video.url ?? "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        const site = item?.video.siteName ?? "YouTube"
+        return {
+          title,
+          subtitle: site,
+          link: url,
+          outcomes: [
+            {
+              aspect: "folder",
+              value: item?.folder ?? `D:\\Downloads\\${site}`,
+              source: item?.folderChosen
+                ? { kind: "chosen" }
+                : { kind: "rule", number: 1, name: null, picked: false, folder_override: null },
+            },
+            {
+              aspect: "preset",
+              value: item?.preset?.name ?? "Best Audio",
+              source: { kind: "rule", number: 4, name: null, picked: false, folder_override: null },
+            },
+            { aspect: "fileName", value: `${title}.mkv`, source: { kind: "preset", name: item?.preset?.name ?? "Best Audio" } },
+          ],
+          matchedRules: [
+            { ...catchAllTrace, decidedAspects: item?.folderChosen ? [] : ["folder"] },
+            {
+              kind: "automatic",
+              ruleNumber: 4,
+              ruleId: "rule-3",
+              name: null,
+              manual: false,
+              matched: true,
+              decidedAspects: ["preset"],
+              conditions: [
+                {
+                  field: "title",
+                  operator: "contains",
+                  value: "zoo",
+                  caseSensitive: false,
+                  join: "all",
+                  matched: true,
+                  matchedValue: title,
+                  matchedVia: "primary",
+                  missingData: false,
+                },
+              ],
+              folderOverrides: [],
+            },
+          ],
+          values: [
+            { field: "site", values: [site] },
+            { field: "title", values: [title] },
+            { field: "link", values: [url] },
+            { field: "kind", values: ["videos"] },
+            { field: "source", values: ["media"] },
+          ],
+          extraLinks: [],
+          size: item?.progress?.totalBytes ?? 223_779_000,
+          missingFields: [],
+        }
+      }
+      case "torrent": {
+        const torrent = standIns.torrents.find((entry) => entry.id === target.id)
+        const title = torrent?.customName ?? torrent?.name ?? `Torrent #${target.id}`
+        const trackerUrl = torrent?.trackers[0]?.url ?? "https://torrent.ubuntu.com/announce"
+        const link = torrent?.link ?? torrent?.magnetLink ?? "magnet:?xt=urn:btih:0123456789abcdef"
+        return {
+          title,
+          subtitle: "Torrents",
+          link,
+          outcomes: [
+            {
+              aspect: "torrentFolder",
+              value: String.raw`Torrents\Linux`,
+              source: { kind: "rule", number: 6, name: "Linux ISOs", picked: false, folder_override: null },
+            },
+            {
+              aspect: "seed",
+              value: "Keep seeding",
+              source: { kind: "rule", number: 6, name: "Linux ISOs", picked: false, folder_override: null },
+            },
+            { aspect: "unpack", value: "Off", source: { kind: "setting" } },
+          ],
+          matchedRules: [
+            catchAllTrace,
+            {
+              kind: "automatic",
+              ruleNumber: 6,
+              ruleId: "rule-6",
+              name: "Linux ISOs",
+              manual: false,
+              matched: true,
+              decidedAspects: ["torrentFolder", "seed"],
+              conditions: [
+                {
+                  field: "tracker",
+                  operator: "contains",
+                  value: "ubuntu",
+                  caseSensitive: false,
+                  join: "all",
+                  matched: true,
+                  matchedValue: trackerUrl,
+                  matchedVia: "primary",
+                  missingData: false,
+                },
+              ],
+              folderOverrides: [],
+            },
+          ],
+          values: [
+            { field: "site", values: ["torrent", "Torrents"] },
+            { field: "title", values: [title] },
+            { field: "tracker", values: [trackerUrl] },
+            { field: "source", values: ["torrent"] },
+          ],
+          extraLinks: [],
+          size: torrent?.progress?.wanted ?? 4_700_000_000,
+          missingFields: [],
+        }
+      }
+    }
   },
   ruleTrial(video: VideoInfo, presetId: string | null): RuleTrial {
     const values: RuleTrial["values"] = [
