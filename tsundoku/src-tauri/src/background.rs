@@ -365,7 +365,7 @@ pub(crate) fn send_from_extension(
         let Some(torrents) = app.try_state::<Arc<Torrents>>() else {
             return SentLinkOutcome::Nothing;
         };
-        return match torrents.add_sent(&found.magnets) {
+        return match torrents.add_browser_magnets(&found.magnets) {
             Ok(added) if added.added > 0 => SentLinkOutcome::Torrents,
             Ok(added) if added.already_here > 0 => SentLinkOutcome::AlreadyHere,
             _ => SentLinkOutcome::Nothing,
@@ -374,7 +374,7 @@ pub(crate) fn send_from_extension(
     let mut web_links = found.links;
     if !found.torrent_files.is_empty()
         && let Some(torrents) = app.try_state::<Arc<Torrents>>()
-        && let Ok(fetched) = torrents.add_sent_web_links(&found.torrent_files)
+        && let Ok(fetched) = torrents.add_browser_web_links(&found.torrent_files)
     {
         if fetched.torrents.added > 0 {
             return SentLinkOutcome::Torrents;
@@ -450,6 +450,37 @@ pub(crate) fn browser_duplicate(app: &AppHandle, name: &str, _downloaded_at: i64
         )
         .with_tone(NotificationTone::Warning),
     );
+}
+
+/// Announces that a torrent handed over by the browser was already present in Torrents.
+pub(crate) fn browser_torrent_already_here(app: &AppHandle, name: &str) {
+    announce(
+        app,
+        NotificationInput::info(
+            NotificationKind::NothingToAdd,
+            NotificationTarget::Torrents,
+            "Already in Torrents",
+            format!("{name} is in Torrents already."),
+        ),
+    );
+}
+
+/// Displays a confirmation toast forwarded from the browser extension inside Tsundoku's unified stacking overlay when
+/// Custom Notifications is enabled. Returns `false` so the extension can fall back to its in-page toast/badge.
+pub(crate) fn show_extension_toast(
+    app: &AppHandle,
+    toast: tsundoku_core::browser::ExtensionToast,
+) -> bool {
+    let Some(pending) = app.try_state::<Arc<PendingLinks>>() else {
+        return false;
+    };
+    if !pending.options().custom_notifications {
+        return false;
+    }
+    let kind = toast.kind.unwrap_or(NotificationKind::ExtensionNotice);
+    let input =
+        NotificationInput::info(kind, toast.target, toast.title, toast.body).with_tone(toast.tone);
+    crate::toast_overlay::push(app, input)
 }
 
 fn add_sent_from_browser(app: &AppHandle, urls: &[Url]) {
@@ -1066,7 +1097,7 @@ fn tell(app: &AppHandle, input: NotificationInput) {
         .options()
         .custom_notifications
     {
-        crate::toast_overlay::push(app, input);
+        let _ = crate::toast_overlay::push(app, input);
     } else {
         let _ = app
             .notification()

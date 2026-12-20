@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.226 · 2026-12-20
+
+### Fixed
+
+- **Unified Browser Extension Toast Stacking & Single Torrent Notification (TSUN-145)**: updated Tsundoku's browser extension (`0.5.13`) and native messaging bridge so torrents added from the browser (`.torrent` taken/adopted, intercepted `magnet:` links, and **Send Link** / **Send Page** resolving to **Torrents**) silence the extension's duplicate success toast and rely on Tsundoku's own desktop notification (including announcing already-present browser torrents cleanly). When **Use Custom Stacking Notifications** is enabled and Tsundoku is connected, remaining extension confirmations (`Taken by Tsundoku`, `Adopted by Tsundoku`, `Sent to Pending`, warnings/notices) now route over native messaging (`showToast`, non-launching) into Tsundoku's shared stacking toast overlay so app and extension notices stack cleanly without overlapping, skipping app-owned duplicate warnings (`AlreadyDownloaded`). Falls back to the extension's in-page toast stack and toolbar badge when Custom Notifications is off or Tsundoku is unreachable.
+
 ## 0.2.225 · 2026-12-20
 
 ### Fixed

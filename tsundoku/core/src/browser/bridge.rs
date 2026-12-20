@@ -41,6 +41,25 @@ use crate::pending::files::MAX_FILE_BYTES;
 use crate::rules::TakeBrowserRule;
 use crate::settings::{Accent, AppearanceSettings, DEFAULT_CUSTOM_ACCENT, Theme};
 use crate::site_limits::now_ms;
+use crate::toast_stack::{NotificationKind, NotificationTarget, NotificationTone};
+
+fn default_extension_toast_target() -> NotificationTarget {
+    NotificationTarget::Pending
+}
+
+/// Confirmation toast forwarded from the browser extension into Tsundoku's unified stacking overlay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionToast {
+    pub tone: NotificationTone,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default = "default_extension_toast_target")]
+    pub target: NotificationTarget,
+    #[serde(default)]
+    pub kind: Option<NotificationKind>,
+}
 
 /// Theme and accent settings shared with the browser extension so its popup, options, and in-page toasts stay
 /// matched with Tsundoku (`AppearanceSettings` subset).
@@ -322,6 +341,9 @@ pub trait TakeSink: Send + Sync {
     fn control_download(&self, _control: ExtensionDownloadControl) -> Result<(), String> {
         Ok(())
     }
+    fn show_extension_toast(&self, _toast: ExtensionToast) -> bool {
+        false
+    }
     fn browser_connected(&self);
 }
 
@@ -374,6 +396,7 @@ pub struct Bridge {
     last: Mutex<Option<BrowserConnection>>,
     take: AtomicBool,
     hold_rules: AtomicBool,
+    custom_notifications: AtomicBool,
     appearance: Mutex<ExtensionAppearance>,
     progress_indicator: Mutex<ExtensionProgressIndicator>,
     subscribed_connections: Mutex<HashSet<u64>>,
@@ -413,6 +436,7 @@ impl Bridge {
             last: Mutex::new(last),
             take: AtomicBool::new(take),
             hold_rules: AtomicBool::new(false),
+            custom_notifications: AtomicBool::new(false),
             appearance: Mutex::new(ExtensionAppearance::default()),
             progress_indicator: Mutex::new(ExtensionProgressIndicator::default()),
             subscribed_connections: Mutex::new(HashSet::new()),
@@ -492,6 +516,19 @@ impl Bridge {
         if previous != hold {
             self.broadcast_config();
             self.listener.connections_changed();
+        }
+    }
+
+    /// Whether Tsundoku's custom stacking notification overlay is enabled for extension toasts.
+    pub fn custom_notifications(&self) -> bool {
+        self.custom_notifications.load(Ordering::SeqCst)
+    }
+
+    /// Updates whether connected extensions should route confirmations into Tsundoku's stacking overlay.
+    pub fn set_custom_notifications(&self, enabled: bool) {
+        let previous = self.custom_notifications.swap(enabled, Ordering::SeqCst);
+        if previous != enabled {
+            self.broadcast_config();
         }
     }
 
@@ -634,6 +671,7 @@ impl Bridge {
             "type": "config",
             "take": self.take_enabled(),
             "hold": self.hold_enabled(),
+            "customNotifications": self.custom_notifications(),
             "appearance": self.appearance(),
         });
         let senders: Vec<Arc<dyn FrameSender>> = self
@@ -739,6 +777,7 @@ impl Bridge {
                     "extension": self.shipped_extension,
                     "take": self.take_enabled(),
                     "hold": self.hold_enabled(),
+                    "customNotifications": self.custom_notifications(),
                     "appearance": self.appearance(),
                     "progress": self.download_progress(),
                 });
@@ -874,6 +913,7 @@ impl Bridge {
                                 "take": false,
                                 "match": false,
                                 "adopt": true,
+                                "torrent": offer.is_torrent(),
                                 "reason": "adopting once finished",
                                 "status": Value::Null,
                                 "ms": 0,
@@ -1081,6 +1121,19 @@ impl Bridge {
                     }
                 });
             }
+            "showToast" => {
+                let Some(toast) = message
+                    .get("toast")
+                    .cloned()
+                    .and_then(|value| serde_json::from_value::<ExtensionToast>(value).ok())
+                    .filter(|toast| !toast.title.trim().is_empty())
+                else {
+                    reply(connection, id, json!({ "shown": false }));
+                    return;
+                };
+                let shown = self.custom_notifications() && self.sink.show_extension_toast(toast);
+                reply(connection, id, json!({ "shown": shown }));
+            }
             _ => {
                 if id.is_some() {
                     reply(connection, id, json!({ "error": "unknown message" }));
@@ -1204,6 +1257,7 @@ impl Bridge {
                     "take": false,
                     "match": false,
                     "adopt": true,
+                    "torrent": is_torrent,
                     "reason": "adopting once finished",
                     "status": look.status,
                     "ms": ms,
@@ -1264,6 +1318,7 @@ impl Bridge {
                 "take": true,
                 "match": true,
                 "duplicate": is_duplicate,
+                "torrent": is_torrent,
                 "reason": "the file",
                 "status": look.status,
                 "ms": ms,
@@ -1700,7 +1755,7 @@ impl Bridge {
                         if let Some(download_id) = download_id {
                             bridge.send_erase_download(meta.conn_id, download_id);
                         }
-                        bridge.send_adopted(meta.conn_id, &offer_id, &meta.offer, false);
+                        bridge.send_adopted(meta.conn_id, &offer_id, &meta.offer, false, true);
                         debug_log::write(
                             Area::Browser,
                             format_args!("Adopted a finished .torrent from {site}"),
@@ -1739,7 +1794,7 @@ impl Bridge {
                         if let Some(download_id) = download_id {
                             bridge.send_erase_download(meta.conn_id, download_id);
                         }
-                        bridge.send_adopted(meta.conn_id, &offer_id, &meta.offer, true);
+                        bridge.send_adopted(meta.conn_id, &offer_id, &meta.offer, true, false);
                         bridge.listener.duplicate_caught(&name, downloaded_at);
                         debug_log::write(
                             Area::Browser,
@@ -1769,7 +1824,7 @@ impl Bridge {
                     if let Some(download_id) = download_id {
                         bridge.send_erase_download(meta.conn_id, download_id);
                     }
-                    bridge.send_adopted(meta.conn_id, &offer_id, &meta.offer, false);
+                    bridge.send_adopted(meta.conn_id, &offer_id, &meta.offer, false, false);
                     debug_log::write(
                         Area::Browser,
                         format_args!("Adopted a finished browser download from {site}"),
@@ -1868,7 +1923,14 @@ impl Bridge {
         );
     }
 
-    fn send_adopted(&self, conn_id: u64, offer_id: &str, offer: &Offer, duplicate: bool) {
+    fn send_adopted(
+        &self,
+        conn_id: u64,
+        offer_id: &str,
+        offer: &Offer,
+        duplicate: bool,
+        torrent: bool,
+    ) {
         self.send_to_connection(
             conn_id,
             json!({
@@ -1879,6 +1941,7 @@ impl Bridge {
                 "firstUrl": offer.first_url,
                 "page": offer.page,
                 "duplicate": duplicate,
+                "torrent": torrent,
             }),
         );
     }
@@ -2025,7 +2088,7 @@ where
     let _ = write_frame(&mut &**connection, answer.to_string().as_bytes());
 }
 
-fn magnet_display_name(magnet: &str) -> String {
+pub fn magnet_display_name(magnet: &str) -> String {
     Url::parse(magnet)
         .ok()
         .and_then(|url| {
@@ -2142,6 +2205,7 @@ mod tests {
         sent_images: Mutex<Vec<(BrowserImageBatch, Option<String>)>>,
         downloads_snapshot_state: Mutex<ExtensionDownloadsSnapshot>,
         download_controls: Mutex<Vec<ExtensionDownloadControl>>,
+        extension_toasts: Mutex<Vec<ExtensionToast>>,
         send_outcome: Mutex<Option<SentLinkOutcome>>,
         url_statuses: Mutex<HashMap<String, super::super::UrlStatus>>,
         connected: AtomicUsize,
@@ -2267,6 +2331,10 @@ mod tests {
         fn control_download(&self, control: ExtensionDownloadControl) -> Result<(), String> {
             self.download_controls.lock().unwrap().push(control);
             Ok(())
+        }
+        fn show_extension_toast(&self, toast: ExtensionToast) -> bool {
+            self.extension_toasts.lock().unwrap().push(toast);
+            true
         }
         fn browser_connected(&self) {
             self.connected.fetch_add(1, Ordering::SeqCst);
@@ -2578,6 +2646,7 @@ mod tests {
         );
         let verdict = answer(&helper);
         assert_eq!(verdict["match"], true);
+        assert_eq!(verdict["torrent"], true);
         send(
             &helper,
             json!({ "type": "decision", "offerId": "t-take", "cancelled": true, "answered": true, "ms": 20, "holdMs": 3000 }),
@@ -2611,6 +2680,7 @@ mod tests {
         assert_eq!(adopted["type"], "adopted");
         assert_eq!(adopted["offerId"], "t-refuse");
         assert_eq!(adopted["duplicate"], false);
+        assert_eq!(adopted["torrent"], true);
         wait_for(|| sink.torrents.lock().unwrap().len() == 2 && !saved_torrent.exists());
         assert!(sink.adopted.lock().unwrap().is_empty());
 
@@ -3348,5 +3418,78 @@ mod tests {
         assert_eq!(progress_msg["type"], "downloadProgress");
         assert_eq!(progress_msg["progress"]["active"], true);
         assert_eq!(progress_msg["progress"]["percent"], 55);
+    }
+
+    #[test]
+    fn syncs_custom_notifications_and_routes_extension_toasts() {
+        let folder = tempfile::tempdir().unwrap();
+        let (bridge, _heard, sink, helper) = connected_with(folder.path(), false, |_, _| false);
+
+        send(
+            &helper,
+            json!({
+                "id": "n1",
+                "type": "hello",
+                "extension": "0.5.13",
+                "enabled": true,
+                "browser": { "name": "Zen", "version": "1.0" }
+            }),
+        );
+        let greeting = answer(&helper);
+        assert_eq!(greeting["customNotifications"], false);
+
+        // Disabled custom notifications returns shown: false and does not call the sink.
+        send(
+            &helper,
+            json!({
+                "id": "n2",
+                "type": "showToast",
+                "toast": { "tone": "success", "title": "Taken by Tsundoku", "body": "file.zip", "target": "queue", "kind": "browserTaken" }
+            }),
+        );
+        let disabled_reply = answer(&helper);
+        assert_eq!(disabled_reply["replyTo"], "n2");
+        assert_eq!(disabled_reply["shown"], false);
+        assert!(sink.extension_toasts.lock().unwrap().is_empty());
+
+        // Enabling broadcasts config update.
+        bridge.set_custom_notifications(true);
+        let config = answer(&helper);
+        assert_eq!(config["type"], "config");
+        assert_eq!(config["customNotifications"], true);
+
+        // Empty title is rejected cleanly.
+        send(
+            &helper,
+            json!({
+                "id": "n3",
+                "type": "showToast",
+                "toast": { "tone": "info", "title": "   ", "body": "blank" }
+            }),
+        );
+        let blank_reply = answer(&helper);
+        assert_eq!(blank_reply["replyTo"], "n3");
+        assert_eq!(blank_reply["shown"], false);
+        assert!(sink.extension_toasts.lock().unwrap().is_empty());
+
+        // Valid toast forwards to sink and returns shown: true.
+        send(
+            &helper,
+            json!({
+                "id": "n4",
+                "type": "showToast",
+                "toast": { "tone": "success", "title": "Taken by Tsundoku", "body": "file.zip", "target": "queue", "kind": "browserTaken" }
+            }),
+        );
+        let shown_reply = answer(&helper);
+        assert_eq!(shown_reply["replyTo"], "n4");
+        assert_eq!(shown_reply["shown"], true);
+        let toasts = sink.extension_toasts.lock().unwrap();
+        assert_eq!(toasts.len(), 1);
+        assert_eq!(toasts[0].title, "Taken by Tsundoku");
+        assert_eq!(toasts[0].body, "file.zip");
+        assert_eq!(toasts[0].target, NotificationTarget::Queue);
+        assert_eq!(toasts[0].kind, Some(NotificationKind::BrowserTaken));
+        assert_eq!(toasts[0].tone, NotificationTone::Success);
     }
 }

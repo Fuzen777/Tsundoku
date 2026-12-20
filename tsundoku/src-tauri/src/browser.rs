@@ -10,9 +10,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tsundoku_core::browser::{
     Bridge, BridgeListener, BrowserImageBatch, BrowserStatus, BrowserStream, ExtensionAppearance,
     ExtensionDownloadControl, ExtensionDownloadItem, ExtensionDownloadKind, ExtensionDownloadState,
-    ExtensionDownloadsSnapshot, ExtensionProgressIndicator, HelperRegistration, Offer,
-    SeenDownload, SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink, UrlStatus,
-    extension, host_name, resolve_url_statuses,
+    ExtensionDownloadsSnapshot, ExtensionProgressIndicator, ExtensionToast, HelperRegistration,
+    Offer, SeenDownload, SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink, UrlStatus,
+    extension, host_name, magnet_display_name, resolve_url_statuses,
 };
 use tsundoku_core::downloads::{
     AdoptedDirect, BrowserCookies, DownloadQueue, QueueState, TakenDirect, video_for_direct,
@@ -74,6 +74,13 @@ impl Browser {
     pub fn appearance_changed(&self, appearance: &AppearanceSettings) {
         if let Some(bridge) = &self.bridge {
             bridge.set_appearance(ExtensionAppearance::from(appearance));
+        }
+    }
+
+    /// Updates connected extensions when Settings → General changes Use Custom Stacking Notifications.
+    pub fn custom_notifications_changed(&self, enabled: bool) {
+        if let Some(bridge) = &self.bridge {
+            bridge.set_custom_notifications(enabled);
         }
     }
 
@@ -215,7 +222,12 @@ impl TakeSink for QueueTakeSink {
             .ok_or_else(|| "the torrent list is closed".to_owned())?;
         torrents
             .add_browser_file(name, bytes, skip_duplicate)
-            .map(|added| added.added > 0 || added.already_here > 0)
+            .map(|added| {
+                if added.added == 0 && added.already_here > 0 {
+                    crate::background::browser_torrent_already_here(&self.app, name);
+                }
+                added.added > 0 || added.already_here > 0
+            })
             .map_err(|error| error.to_string())
     }
 
@@ -226,7 +238,15 @@ impl TakeSink for QueueTakeSink {
             .ok_or_else(|| "the torrent list is closed".to_owned())?;
         torrents
             .add_browser_magnet(link, skip_duplicate)
-            .map(|added| added.added > 0 || added.already_here > 0)
+            .map(|added| {
+                if added.added == 0 && added.already_here > 0 {
+                    crate::background::browser_torrent_already_here(
+                        &self.app,
+                        &magnet_display_name(link),
+                    );
+                }
+                added.added > 0 || added.already_here > 0
+            })
             .map_err(|error| error.to_string())
     }
 
@@ -671,6 +691,10 @@ impl TakeSink for QueueTakeSink {
         }
     }
 
+    fn show_extension_toast(&self, toast: ExtensionToast) -> bool {
+        crate::background::show_extension_toast(&self.app, toast)
+    }
+
     fn browser_connected(&self) {
         if let Some(queue) = self.queue.upgrade() {
             queue.browser_connected();
@@ -714,6 +738,7 @@ pub fn start(
     .ok();
     if let Some(bridge) = &bridge {
         bridge.set_rules_hold(hold_rules);
+        bridge.set_custom_notifications(settings.get().adding.custom_notifications);
         bridge.set_appearance(ExtensionAppearance::from(&settings.get().appearance));
         let cloned = Arc::clone(bridge);
         let cookies: Arc<dyn BrowserCookies> = cloned;

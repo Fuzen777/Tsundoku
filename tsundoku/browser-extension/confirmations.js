@@ -2,12 +2,17 @@
 
 /** @typedef {'success' | 'info' | 'warning' | 'error'} ToastTone */
 
+/** @typedef {'pending' | 'queue' | 'torrents' | 'watched'} ToastTarget */
+
 /**
  * @typedef {object} ConfirmationToast
  * @property {ToastTone} tone
  * @property {string} badge
  * @property {string} title
  * @property {string} detail
+ * @property {ToastTarget} [target]
+ * @property {string} [kind]
+ * @property {boolean} [overlayOwnedByApp]
  */
 
 export const BADGE_COLORS = {
@@ -86,17 +91,18 @@ export function resolveActionBadge({ flash = null, streamCount = 0, updateAvaila
 
 /**
  * Confirmation payload for Take-mode download offers; null stays silent (Leave rules, non-matching Rules mode, picked
- * folders, user-cancelled downloads, or offers already adopted in the meantime).
+ * folders, user-cancelled downloads, torrent hand-overs announced by Tsundoku, or offers already adopted).
  * @param {{
  *   name?: string | null,
  *   answered: boolean,
  *   taken: boolean,
  *   duplicate?: boolean,
+ *   isTorrent?: boolean,
  *   browserFinished?: boolean,
  *   pickedFolder?: boolean,
  *   userCancelled?: boolean,
  *   alreadyAdopted?: boolean,
- *   verdict?: { take?: boolean, match?: boolean, adopt?: boolean, error?: string } | null,
+ *   verdict?: { take?: boolean, match?: boolean, adopt?: boolean, torrent?: boolean, error?: string } | null,
  *   reason?: string | null,
  * }} input
  * @returns {ConfirmationToast | null}
@@ -106,6 +112,7 @@ export function downloadToast({
   answered,
   taken,
   duplicate,
+  isTorrent,
   browserFinished,
   pickedFolder,
   userCancelled,
@@ -116,20 +123,27 @@ export function downloadToast({
   if (alreadyAdopted || pickedFolder || userCancelled) return null
   const itemName = name || 'Download'
   const matched = verdict?.take === true && verdict?.match === true
-  if ((taken || (!taken && browserFinished && matched)) && duplicate) {
+  const succeeded = taken || (!taken && browserFinished && matched)
+  if (succeeded && (isTorrent === true || verdict?.torrent === true)) return null
+  if (succeeded && duplicate) {
     return {
       tone: 'warning',
       badge: '!',
       title: 'Already downloaded — sent to Pending',
       detail: itemName,
+      target: 'pending',
+      kind: 'alreadyDownloaded',
+      overlayOwnedByApp: true,
     }
   }
-  if (taken || (!taken && browserFinished && matched)) {
+  if (succeeded) {
     return {
       tone: 'success',
       badge: '✓',
       title: 'Taken by Tsundoku',
       detail: itemName,
+      target: 'queue',
+      kind: 'browserTaken',
     }
   }
   if (!answered) {
@@ -139,6 +153,8 @@ export function downloadToast({
       badge: '!',
       title: noApp ? "Tsundoku isn't running" : 'Left to the browser',
       detail: noApp ? 'Left to the browser' : reason || 'No answer in time',
+      target: 'queue',
+      kind: 'extensionNotice',
     }
   }
   if (verdict?.take !== true) return null
@@ -148,6 +164,8 @@ export function downloadToast({
       badge: '!',
       title: 'Left to the browser',
       detail: reason ? `${itemName} (${reason})` : itemName,
+      target: 'queue',
+      kind: 'extensionNotice',
     }
   }
   return null
@@ -183,10 +201,12 @@ export function recordSentence(entry) {
 
 /**
  * Confirmation payload for a finished browser download adopted (or caught as a duplicate) by Tsundoku.
- * @param {{ name?: string | null, duplicate?: boolean }} input
- * @returns {ConfirmationToast}
+ * Returns null for adopted `.torrent` files since Tsundoku itself announces them once added to Torrents.
+ * @param {{ name?: string | null, duplicate?: boolean, torrent?: boolean }} input
+ * @returns {ConfirmationToast | null}
  */
-export function adoptedToast({ name, duplicate }) {
+export function adoptedToast({ name, duplicate, torrent = false }) {
+  if (torrent) return null
   const itemName = name || 'Download'
   if (duplicate) {
     return {
@@ -194,6 +214,9 @@ export function adoptedToast({ name, duplicate }) {
       badge: '!',
       title: 'Already downloaded — sent to Pending',
       detail: itemName,
+      target: 'pending',
+      kind: 'alreadyDownloaded',
+      overlayOwnedByApp: true,
     }
   }
   return {
@@ -201,11 +224,14 @@ export function adoptedToast({ name, duplicate }) {
     badge: '✓',
     title: 'Adopted by Tsundoku',
     detail: itemName,
+    target: 'queue',
+    kind: 'browserAdopted',
   }
 }
 
 /**
- * Confirmation payload for intercepted magnet clicks/redirects.
+ * Confirmation payload for intercepted magnet clicks/redirects. Handled magnets stay silent so Tsundoku's desktop
+ * `Added to Torrents` notification is the single authoritative toast.
  * @param {{
  *   name?: string | null,
  *   answered: boolean,
@@ -215,15 +241,8 @@ export function adoptedToast({ name, duplicate }) {
  * @returns {ConfirmationToast | null}
  */
 export function magnetToast({ name, answered, handled, reply }) {
+  if (handled) return null
   const itemName = name || 'Magnet Link'
-  if (handled) {
-    return {
-      tone: 'success',
-      badge: '✓',
-      title: 'Sent to Torrents',
-      detail: itemName,
-    }
-  }
   if (!answered) {
     const noApp = reply?.error === 'noApp'
     return {
@@ -231,22 +250,26 @@ export function magnetToast({ name, answered, handled, reply }) {
       badge: '!',
       title: noApp ? "Tsundoku isn't running" : 'Left to the browser',
       detail: noApp ? 'Left to the browser' : itemName,
+      target: 'torrents',
+      kind: 'extensionNotice',
     }
   }
   return null
 }
 
 /**
- * Confirmation payload for context menu Send Link / Send Media / Send Page actions.
+ * Confirmation payload for context menu Send Link / Send Media / Send Page actions. Returns null when `outcome` is
+ * `'torrents'` so Tsundoku's desktop notification is the single authoritative toast.
  * @param {{
  *   name?: string | null,
  *   ok: boolean,
  *   outcome?: string | null,
  *   error?: string | null,
+ *   target?: ToastTarget,
  * }} input
- * @returns {ConfirmationToast}
+ * @returns {ConfirmationToast | null}
  */
-export function sendLinkToast({ name, ok, outcome, error }) {
+export function sendLinkToast({ name, ok, outcome, error, target }) {
   const itemName = name || 'Link'
   if (!ok) {
     return {
@@ -254,22 +277,19 @@ export function sendLinkToast({ name, ok, outcome, error }) {
       badge: '!',
       title: error === 'noApp' ? "Tsundoku isn't running" : error || "Tsundoku didn't answer",
       detail: itemName,
+      target: target ?? 'pending',
+      kind: 'extensionNotice',
     }
   }
-  if (outcome === 'torrents') {
-    return {
-      tone: 'success',
-      badge: '✓',
-      title: 'Sent to Torrents',
-      detail: itemName,
-    }
-  }
+  if (outcome === 'torrents') return null
   if (outcome === 'pending') {
     return {
       tone: 'success',
       badge: '✓',
       title: 'Sent to Pending',
       detail: itemName,
+      target: 'pending',
+      kind: 'addedToPending',
     }
   }
   if (outcome === 'alreadyHere') {
@@ -278,6 +298,8 @@ export function sendLinkToast({ name, ok, outcome, error }) {
       badge: '✓',
       title: 'Already in Tsundoku',
       detail: itemName,
+      target: target ?? 'pending',
+      kind: 'extensionNotice',
     }
   }
   return {
@@ -285,6 +307,8 @@ export function sendLinkToast({ name, ok, outcome, error }) {
     badge: '!',
     title: 'Nothing to download',
     detail: itemName,
+    target: 'pending',
+    kind: 'nothingToAdd',
   }
 }
 
@@ -299,7 +323,7 @@ export function sendLinkToast({ name, ok, outcome, error }) {
  *   drmSystem?: string | null,
  *   noneDetected?: boolean,
  * }} input
- * @returns {ConfirmationToast}
+ * @returns {ConfirmationToast | null}
  */
 export function streamToast({ name, ok, outcome, error, drm, drmSystem, noneDetected }) {
   const itemName = name || 'Video'
@@ -309,6 +333,8 @@ export function streamToast({ name, ok, outcome, error, drm, drmSystem, noneDete
       badge: '!',
       title: drmSystem ? `DRM protected (${drmSystem})` : 'DRM protected — unsupported',
       detail: itemName,
+      target: 'pending',
+      kind: 'extensionNotice',
     }
   }
   if (noneDetected) {
@@ -317,7 +343,48 @@ export function streamToast({ name, ok, outcome, error, drm, drmSystem, noneDete
       badge: '!',
       title: 'No video stream detected yet',
       detail: 'Start playing the video first, or use Send Page.',
+      target: 'pending',
+      kind: 'extensionNotice',
     }
   }
   return sendLinkToast({ name: itemName, ok: Boolean(ok), outcome, error })
+}
+
+/**
+ * Routes a confirmation toast: prefers Tsundoku's unified stacking overlay when connected with Custom Notifications
+ * enabled (skipping app-owned duplicates such as `AlreadyDownloaded`), otherwise falls back to the in-page toast and
+ * finally the toolbar badge.
+ * @param {ConfirmationToast | null} toast
+ * @param {{
+ *   confirmInPage: boolean,
+ *   useAppOverlay: boolean,
+ *   sendToAppOverlay: (payload: {
+ *     tone: ToastTone,
+ *     title: string,
+ *     body: string,
+ *     target: ToastTarget,
+ *     kind: string,
+ *   }) => Promise<boolean> | boolean,
+ *   sendToPage: (toast: ConfirmationToast) => Promise<boolean> | boolean,
+ *   flashBadge: (toast: ConfirmationToast) => void,
+ * }} deps
+ * @returns {Promise<'skipped' | 'appOwned' | 'overlay' | 'page' | 'badge'>}
+ */
+export async function deliverConfirmation(toast, deps) {
+  if (!toast || !deps.confirmInPage) return 'skipped'
+  if (deps.useAppOverlay) {
+    if (toast.overlayOwnedByApp) return 'appOwned'
+    const shownInOverlay = await deps.sendToAppOverlay({
+      tone: toast.tone,
+      title: toast.title,
+      body: toast.detail || '',
+      target: toast.target || 'pending',
+      kind: toast.kind || 'extensionNotice',
+    })
+    if (shownInOverlay) return 'overlay'
+  }
+  const shownInPage = await deps.sendToPage(toast)
+  if (shownInPage) return 'page'
+  deps.flashBadge(toast)
+  return 'badge'
 }

@@ -202,7 +202,7 @@ describe("toast suppression and popup records", () => {
       notifiedSuccessOffers.add("o-410")
     }
     expect(shouldSuppressAdoptedToast("o-410", notifiedSuccessOffers)).toBe(false)
-    expect(adoptedToast({ name: "once.bin", duplicate: false }).title).toBe("Adopted by Tsundoku")
+    expect(adoptedToast({ name: "once.bin", duplicate: false })?.title).toBe("Adopted by Tsundoku")
 
     const errorToast = downloadToast({
       name: "slow.zip",

@@ -114,8 +114,8 @@ pub fn run(identifier: &str, exe: &Path, start_args: &str) -> i32 {
 }
 
 /// Whether the helper should start Tsundoku in the background when no pipe is listening for `message`:
-/// quiet page-restyling and popup status probes (`noLaunch: true`, `checkUrls`, `downloadsSnapshot`,
-/// `subscribeDownloads`, `unsubscribeDownloads`) never launch Tsundoku on their own.
+/// quiet page-restyling, toast overlay forwarding, and popup status probes (`noLaunch: true`, `checkUrls`,
+/// `downloadsSnapshot`, `subscribeDownloads`, `unsubscribeDownloads`, `showToast`) never launch Tsundoku on their own.
 fn should_launch_for_first_message(message: &[u8]) -> bool {
     let Ok(parsed) = serde_json::from_slice::<Value>(message) else {
         return true;
@@ -125,7 +125,13 @@ fn should_launch_for_first_message(message: &[u8]) -> bool {
     }
     !matches!(
         parsed.get("type").and_then(Value::as_str),
-        Some("checkUrls" | "downloadsSnapshot" | "subscribeDownloads" | "unsubscribeDownloads")
+        Some(
+            "checkUrls"
+                | "downloadsSnapshot"
+                | "subscribeDownloads"
+                | "unsubscribeDownloads"
+                | "showToast"
+        )
     )
 }
 
@@ -321,6 +327,9 @@ mod tests {
         ));
         assert!(!should_launch_for_first_message(
             br#"{"id":"e7","type":"unsubscribeDownloads"}"#
+        ));
+        assert!(!should_launch_for_first_message(
+            br#"{"id":"e8","type":"showToast","toast":{"tone":"success","title":"Taken by Tsundoku"}}"#
         ));
         assert!(should_launch_for_first_message(
             br#"{"id":"e3","type":"hello","enabled":true}"#

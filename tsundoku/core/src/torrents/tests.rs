@@ -3993,6 +3993,26 @@ fn browser_torrent_and_magnet_go_straight_to_torrents_and_wait_if_in_history() {
         .add_browser_magnet(&magnet(&hash(2)), false)
         .unwrap();
     assert_eq!(mag.added, 1);
+
+    // Browser-sent magnet batch uses Origin::Browser and announces once metadata is read.
+    let announced_before = test.listener.announced.lock().unwrap().len();
+    let sent = test
+        .torrents
+        .add_browser_magnets(&[magnet(&hash(3))])
+        .unwrap();
+    assert_eq!(sent.added, 1);
+    let sent_id = test
+        .torrents
+        .list()
+        .into_iter()
+        .find(|entry| entry.info_hash.as_deref() == Some(&hash(3)))
+        .expect("sent browser magnet")
+        .id;
+    test.wait_for_state(sent_id, TorrentState::Ready);
+    assert!(
+        test.listener.announced.lock().unwrap().len() > announced_before,
+        "add_browser_magnets should announce via copied_magnet_read"
+    );
 }
 
 impl Test {

@@ -813,6 +813,20 @@ impl Torrents {
         )
     }
 
+    /// Adds magnet links sent from the browser extension (`Send Link` / `Send Page`) using `Origin::Browser` so
+    /// Tsundoku announces them once read without duplicating an extension toast.
+    pub fn add_browser_magnets(&self, links: &[String]) -> Result<AddedTorrents, DownloadError> {
+        self.insert_magnets(links, Origin::Browser, false)
+    }
+
+    /// Fetches web links to `.torrent` files sent from the browser extension using `Origin::Browser`.
+    pub fn add_browser_web_links(
+        &self,
+        links: &[String],
+    ) -> Result<FetchedTorrentLinks, DownloadError> {
+        self.fetch_and_add(links, Origin::Browser, FetchLimits::default())
+    }
+
     /// Fetches web links to .torrent files pasted, typed or dropped in the window (`web_links`): each that's a
     /// torrent is added as a dropped .torrent file is, and the others are answered, to go on as the web links they
     /// are.

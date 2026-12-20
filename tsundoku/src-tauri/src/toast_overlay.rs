@@ -131,12 +131,13 @@ pub fn allows_custom_notifications() -> bool {
 }
 
 /// Pushes a notification into the custom overlay stack, creating and showing the non-focus-stealing window if needed.
-pub fn push(app: &AppHandle, input: NotificationInput) {
+/// Returns `true` when the toast was accepted into the overlay stack.
+pub fn push(app: &AppHandle, input: NotificationInput) -> bool {
     if !allows_custom_notifications() {
-        return;
+        return false;
     }
     let Some(state) = app.try_state::<ToastOverlayState>() else {
-        return;
+        return false;
     };
     let _ = state
         .inner
@@ -144,6 +145,7 @@ pub fn push(app: &AppHandle, input: NotificationInput) {
         .unwrap_or_else(PoisonError::into_inner)
         .push(Instant::now(), input);
     sync_window(app, true, true);
+    true
 }
 
 /// Clears all queued custom toasts and destroys the overlay window (called when turning off the setting or on exit).

@@ -397,6 +397,9 @@ pub fn save_adding_options(
     if !saved.custom_notifications {
         crate::toast_overlay::clear_and_destroy(&app);
     }
+    if let Some(browser) = app.try_state::<crate::browser::Browser>() {
+        browser.custom_notifications_changed(saved.custom_notifications);
+    }
     // Listens or stops as the setting says, and listens again after the port was taken (Settings' Try Again).
     click_n_load::apply(&app, saved.click_n_load);
     Ok(saved)

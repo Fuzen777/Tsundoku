@@ -51,6 +51,9 @@ pub enum NotificationKind {
     RunFinished,
     PixivWarning,
     WatchedFound,
+    BrowserTaken,
+    BrowserAdopted,
+    ExtensionNotice,
 }
 
 /// A single toast card rendered by the custom overlay window.
@@ -130,6 +133,8 @@ impl ToastStack {
         let added = input.count.max(1);
         if let Some(existing) = self.items.iter_mut().rev().find(|item| {
             item.toast.kind == input.kind
+                && (input.kind != NotificationKind::ExtensionNotice
+                    || item.toast.title == input.title)
                 && now.saturating_duration_since(item.updated_at) <= COALESCE_WINDOW
         }) {
             existing.toast.count = existing.toast.count.saturating_add(added);
@@ -217,6 +222,14 @@ fn coalesced_copy(
         NotificationKind::WatchedFound => (
             "Watched".to_owned(),
             format!("{count} new items found across watched checks."),
+        ),
+        NotificationKind::BrowserTaken => (
+            "Taken by Tsundoku".to_owned(),
+            format!("{count} downloads taken from your browser."),
+        ),
+        NotificationKind::BrowserAdopted => (
+            "Adopted by Tsundoku".to_owned(),
+            format!("{count} downloads adopted from your browser."),
         ),
         _ => (latest_title.to_owned(), latest_body.to_owned()),
     }
@@ -372,5 +385,109 @@ mod tests {
             coalesced[0].body,
             "2 downloads were downloaded before — sent to Pending."
         );
+    }
+
+    #[test]
+    fn coalesces_browser_taken_and_adopted_and_separates_distinct_extension_notices() {
+        let mut stack = ToastStack::default();
+        let t0 = Instant::now();
+
+        stack.push(
+            t0,
+            NotificationInput::info(
+                NotificationKind::BrowserTaken,
+                NotificationTarget::Queue,
+                "Taken by Tsundoku",
+                "first.zip",
+            )
+            .with_tone(NotificationTone::Success),
+        );
+        let taken = stack.push(
+            t0 + Duration::from_millis(200),
+            NotificationInput::info(
+                NotificationKind::BrowserTaken,
+                NotificationTarget::Queue,
+                "Taken by Tsundoku",
+                "second.zip",
+            )
+            .with_tone(NotificationTone::Success),
+        );
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].count, 2);
+        assert_eq!(taken[0].title, "Taken by Tsundoku");
+        assert_eq!(taken[0].body, "2 downloads taken from your browser.");
+
+        // Distinct kinds (e.g. AddedToTorrents alongside BrowserTaken) stack separately.
+        let stacked = stack.push(
+            t0 + Duration::from_millis(300),
+            NotificationInput::info(
+                NotificationKind::AddedToTorrents,
+                NotificationTarget::Torrents,
+                "Added to Torrents",
+                "Release Pack",
+            ),
+        );
+        assert_eq!(stacked.len(), 2);
+
+        // BrowserAdopted coalesces independently from BrowserTaken.
+        stack.push(
+            t0 + Duration::from_millis(350),
+            NotificationInput::info(
+                NotificationKind::BrowserAdopted,
+                NotificationTarget::Queue,
+                "Adopted by Tsundoku",
+                "a.zip",
+            )
+            .with_tone(NotificationTone::Success),
+        );
+        let adopted = stack.push(
+            t0 + Duration::from_millis(450),
+            NotificationInput::info(
+                NotificationKind::BrowserAdopted,
+                NotificationTarget::Queue,
+                "Adopted by Tsundoku",
+                "b.zip",
+            )
+            .with_tone(NotificationTone::Success),
+        );
+        assert_eq!(adopted.len(), 3);
+        assert_eq!(adopted[2].count, 2);
+        assert_eq!(adopted[2].body, "2 downloads adopted from your browser.");
+
+        // ExtensionNotice stacks on distinct titles and coalesces only when titles match.
+        stack.push(
+            t0 + Duration::from_millis(500),
+            NotificationInput::info(
+                NotificationKind::ExtensionNotice,
+                NotificationTarget::Pending,
+                "DRM protected (Widevine)",
+                "Movie",
+            )
+            .with_tone(NotificationTone::Warning),
+        );
+        let distinct = stack.push(
+            t0 + Duration::from_millis(600),
+            NotificationInput::info(
+                NotificationKind::ExtensionNotice,
+                NotificationTarget::Queue,
+                "Left to the browser",
+                "page.zip (HTML page)",
+            )
+            .with_tone(NotificationTone::Warning),
+        );
+        assert_eq!(distinct.len(), 5);
+        let same_title = stack.push(
+            t0 + Duration::from_millis(700),
+            NotificationInput::info(
+                NotificationKind::ExtensionNotice,
+                NotificationTarget::Queue,
+                "Left to the browser",
+                "other.zip (410 Gone)",
+            )
+            .with_tone(NotificationTone::Warning),
+        );
+        assert_eq!(same_title.len(), 5);
+        assert_eq!(same_title[4].title, "Left to the browser");
+        assert_eq!(same_title[4].count, 2);
     }
 }

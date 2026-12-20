@@ -3,6 +3,7 @@ import {
   BADGE_COLORS,
   UPDATE_BADGE,
   adoptedToast,
+  deliverConfirmation,
   downloadToast,
   isOlderVersion,
   magnetToast,
@@ -21,6 +22,8 @@ describe("downloadToast", () => {
       badge: "✓",
       title: "Taken by Tsundoku",
       detail: "video.mp4",
+      target: "queue",
+      kind: "browserTaken",
     })
 
     expect(
@@ -36,6 +39,8 @@ describe("downloadToast", () => {
       badge: "✓",
       title: "Taken by Tsundoku",
       detail: "fast.zip",
+      target: "queue",
+      kind: "browserTaken",
     })
 
     expect(
@@ -45,7 +50,29 @@ describe("downloadToast", () => {
       badge: "!",
       title: "Already downloaded — sent to Pending",
       detail: "repeat.mkv",
+      target: "pending",
+      kind: "alreadyDownloaded",
+      overlayOwnedByApp: true,
     })
+
+    // Torrents added via the browser stay silent so Tsundoku's desktop notification is the single toast.
+    expect(
+      downloadToast({
+        name: "arch.torrent",
+        answered: true,
+        taken: true,
+        verdict: { take: true, match: true, torrent: true },
+      }),
+    ).toBeNull()
+    expect(
+      downloadToast({
+        name: "download.php",
+        answered: true,
+        taken: true,
+        isTorrent: true,
+        verdict: { take: true, match: true },
+      }),
+    ).toBeNull()
   })
 
   it("reports failures and fallback mismatches while staying silent on Leave or Look answers", () => {
@@ -56,6 +83,8 @@ describe("downloadToast", () => {
       badge: "!",
       title: "Tsundoku isn't running",
       detail: "Left to the browser",
+      target: "queue",
+      kind: "extensionNotice",
     })
 
     expect(
@@ -65,6 +94,8 @@ describe("downloadToast", () => {
       badge: "!",
       title: "Left to the browser",
       detail: "no answer in time",
+      target: "queue",
+      kind: "extensionNotice",
     })
 
     expect(
@@ -80,6 +111,8 @@ describe("downloadToast", () => {
       badge: "!",
       title: "Left to the browser",
       detail: "page.zip (HTML page)",
+      target: "queue",
+      kind: "extensionNotice",
     })
 
     expect(
@@ -108,6 +141,9 @@ describe("downloadToast", () => {
       badge: "!",
       title: "Already downloaded — sent to Pending",
       detail: "repeat-fast.zip",
+      target: "pending",
+      kind: "alreadyDownloaded",
+      overlayOwnedByApp: true,
     })
 
     expect(
@@ -173,36 +209,39 @@ describe("downloadToast", () => {
 })
 
 describe("adoptedToast", () => {
-  it("reports Adopted by Tsundoku and post-finish duplicates", () => {
+  it("reports Adopted by Tsundoku and post-finish duplicates while silencing adopted torrents", () => {
     expect(adoptedToast({ name: "archive.zip", duplicate: false })).toEqual({
       tone: "success",
       badge: "✓",
       title: "Adopted by Tsundoku",
       detail: "archive.zip",
+      target: "queue",
+      kind: "browserAdopted",
     })
     expect(adoptedToast({ name: "archive.zip", duplicate: true })).toEqual({
       tone: "warning",
       badge: "!",
       title: "Already downloaded — sent to Pending",
       detail: "archive.zip",
+      target: "pending",
+      kind: "alreadyDownloaded",
+      overlayOwnedByApp: true,
     })
+    expect(adoptedToast({ name: "release.torrent", duplicate: false, torrent: true })).toBeNull()
   })
 })
 
 describe("magnetToast", () => {
-  it("reports Sent to Torrents, unreachable app, and silent declines", () => {
-    expect(magnetToast({ name: "Release Pack", answered: true, handled: true })).toEqual({
-      tone: "success",
-      badge: "✓",
-      title: "Sent to Torrents",
-      detail: "Release Pack",
-    })
+  it("silences handled magnets and reports unreachable app or silent declines", () => {
+    expect(magnetToast({ name: "Release Pack", answered: true, handled: true })).toBeNull()
 
     expect(magnetToast({ name: "Release Pack", answered: false, handled: false, reply: { error: "noApp" } })).toEqual({
       tone: "error",
       badge: "!",
       title: "Tsundoku isn't running",
       detail: "Left to the browser",
+      target: "torrents",
+      kind: "extensionNotice",
     })
 
     expect(magnetToast({ name: "Release Pack", answered: true, handled: false })).toBeNull()
@@ -210,36 +249,47 @@ describe("magnetToast", () => {
 })
 
 describe("sendLinkToast", () => {
-  it("covers Torrents, Pending, Already in Tsundoku, Nothing to download, and errors", () => {
-    expect(sendLinkToast({ name: "arch.torrent", ok: true, outcome: "torrents" })).toEqual({
-      tone: "success",
-      badge: "✓",
-      title: "Sent to Torrents",
-      detail: "arch.torrent",
-    })
+  it("silences Torrents success and covers Pending, Already in Tsundoku, Nothing to download, and errors", () => {
+    expect(sendLinkToast({ name: "arch.torrent", ok: true, outcome: "torrents" })).toBeNull()
     expect(sendLinkToast({ name: "watch", ok: true, outcome: "pending" })).toEqual({
       tone: "success",
       badge: "✓",
       title: "Sent to Pending",
       detail: "watch",
+      target: "pending",
+      kind: "addedToPending",
     })
     expect(sendLinkToast({ name: "watch", ok: true, outcome: "alreadyHere" })).toEqual({
       tone: "info",
       badge: "✓",
       title: "Already in Tsundoku",
       detail: "watch",
+      target: "pending",
+      kind: "extensionNotice",
+    })
+    expect(sendLinkToast({ name: "arch.torrent", ok: true, outcome: "alreadyHere", target: "torrents" })).toEqual({
+      tone: "info",
+      badge: "✓",
+      title: "Already in Tsundoku",
+      detail: "arch.torrent",
+      target: "torrents",
+      kind: "extensionNotice",
     })
     expect(sendLinkToast({ name: "page", ok: true, outcome: "none" })).toEqual({
       tone: "warning",
       badge: "!",
       title: "Nothing to download",
       detail: "page",
+      target: "pending",
+      kind: "nothingToAdd",
     })
     expect(sendLinkToast({ name: "page", ok: false, error: "noApp" })).toEqual({
       tone: "error",
       badge: "!",
       title: "Tsundoku isn't running",
       detail: "page",
+      target: "pending",
+      kind: "extensionNotice",
     })
     expect(Object.keys(BADGE_COLORS)).toEqual(["success", "info", "warning", "error"])
   })
@@ -252,19 +302,168 @@ describe("streamToast", () => {
       badge: "!",
       title: "DRM protected (Widevine)",
       detail: "Movie",
+      target: "pending",
+      kind: "extensionNotice",
     })
     expect(streamToast({ noneDetected: true })).toEqual({
       tone: "warning",
       badge: "!",
       title: "No video stream detected yet",
       detail: "Start playing the video first, or use Send Page.",
+      target: "pending",
+      kind: "extensionNotice",
     })
     expect(streamToast({ name: "Clip", ok: true, outcome: "pending" })).toEqual({
       tone: "success",
       badge: "✓",
       title: "Sent to Pending",
       detail: "Clip",
+      target: "pending",
+      kind: "addedToPending",
     })
+  })
+})
+
+describe("deliverConfirmation", () => {
+  it("routes to app overlay when enabled, skips app-owned duplicates, and falls back to page then badge", async () => {
+    const taken = downloadToast({
+      name: "video.mp4",
+      answered: true,
+      taken: true,
+      verdict: { take: true, match: true },
+    })
+    const duplicate = downloadToast({
+      name: "dup.zip",
+      answered: true,
+      taken: true,
+      duplicate: true,
+      verdict: { take: true, match: true },
+    })
+
+    const sentOverlay: unknown[] = []
+    let pageCalls = 0
+    let badgeCalls = 0
+
+    expect(
+      await deliverConfirmation(null, {
+        confirmInPage: true,
+        useAppOverlay: true,
+        sendToAppOverlay: () => true,
+        sendToPage: () => true,
+        flashBadge: () => {
+          badgeCalls += 1
+        },
+      }),
+    ).toBe("skipped")
+
+    expect(
+      await deliverConfirmation(taken, {
+        confirmInPage: false,
+        useAppOverlay: true,
+        sendToAppOverlay: () => true,
+        sendToPage: () => true,
+        flashBadge: () => {
+          badgeCalls += 1
+        },
+      }),
+    ).toBe("skipped")
+
+    expect(
+      await deliverConfirmation(taken, {
+        confirmInPage: true,
+        useAppOverlay: true,
+        sendToAppOverlay: (payload) => {
+          sentOverlay.push(payload)
+          return true
+        },
+        sendToPage: () => {
+          pageCalls += 1
+          return true
+        },
+        flashBadge: () => {
+          badgeCalls += 1
+        },
+      }),
+    ).toBe("overlay")
+    expect(sentOverlay).toEqual([
+      {
+        tone: "success",
+        title: "Taken by Tsundoku",
+        body: "video.mp4",
+        target: "queue",
+        kind: "browserTaken",
+      },
+    ])
+    expect(pageCalls).toBe(0)
+    expect(badgeCalls).toBe(0)
+
+    // App-owned duplicates (AlreadyDownloaded) never send a competing card when overlay is active.
+    expect(
+      await deliverConfirmation(duplicate, {
+        confirmInPage: true,
+        useAppOverlay: true,
+        sendToAppOverlay: () => {
+          sentOverlay.push("should-not-send")
+          return true
+        },
+        sendToPage: () => {
+          pageCalls += 1
+          return true
+        },
+        flashBadge: () => {
+          badgeCalls += 1
+        },
+      }),
+    ).toBe("appOwned")
+    expect(sentOverlay).toHaveLength(1)
+    expect(pageCalls).toBe(0)
+
+    // Falls back to in-page toast when overlay is off or rejected.
+    expect(
+      await deliverConfirmation(taken, {
+        confirmInPage: true,
+        useAppOverlay: true,
+        sendToAppOverlay: () => false,
+        sendToPage: () => {
+          pageCalls += 1
+          return true
+        },
+        flashBadge: () => {
+          badgeCalls += 1
+        },
+      }),
+    ).toBe("page")
+    expect(pageCalls).toBe(1)
+
+    expect(
+      await deliverConfirmation(duplicate, {
+        confirmInPage: true,
+        useAppOverlay: false,
+        sendToAppOverlay: () => true,
+        sendToPage: () => {
+          pageCalls += 1
+          return true
+        },
+        flashBadge: () => {
+          badgeCalls += 1
+        },
+      }),
+    ).toBe("page")
+    expect(pageCalls).toBe(2)
+
+    // Falls back to toolbar badge when page refuses/is restricted.
+    expect(
+      await deliverConfirmation(taken, {
+        confirmInPage: true,
+        useAppOverlay: false,
+        sendToAppOverlay: () => false,
+        sendToPage: () => false,
+        flashBadge: () => {
+          badgeCalls += 1
+        },
+      }),
+    ).toBe("badge")
+    expect(badgeCalls).toBe(1)
   })
 })
 

@@ -13,6 +13,7 @@ import {
   DEFAULT_ACTION_TITLE,
   UPDATE_BADGE,
   adoptedToast,
+  deliverConfirmation,
   downloadToast,
   isOlderVersion,
   magnetToast,
@@ -107,6 +108,7 @@ const DOWNLOAD_TYPES = new Set([
 let enabled = null
 let take = null
 let hold = null
+let customNotifications = false
 let confirmInPage = null
 let detectStreams = null
 let badgeTimer = null
@@ -518,19 +520,37 @@ async function broadcastUrlStatuses(preferredTabId, statuses, afterClose) {
   }
 }
 
+function isTorrentOffer(offer) {
+  if (!offer) return false
+  const kind = typeof offer.kind === 'string' ? offer.kind.split(';')[0].trim().toLowerCase() : ''
+  if (kind === 'application/x-bittorrent') return true
+  const pattern = /\.torrent(?:$|[?#])/i
+  return pattern.test(String(offer.name ?? '')) || pattern.test(String(offer.url ?? ''))
+}
+
 async function notifyConfirmation(preferredTabId, toast, options = {}) {
-  if (!toast || !(await shouldConfirmInPage())) return
   const preferActive = options.afterClose ? Boolean(await options.afterClose) : false
-  const tab = await resolveToastTab(preferredTabId, preferActive)
-  if (tab && typeof tab.id === 'number') {
-    try {
-      const reply = await browser.tabs.sendMessage(tab.id, { type: 'tsundokuToast', toast }, { frameId: 0 })
-      if (reply?.shown === true) return
-    } catch {
-      // Restricted page (about:, store, WebExtension) or unloaded page: fall back to toolbar badge.
-    }
-  }
-  flashBadge(toast)
+  await deliverConfirmation(toast, {
+    confirmInPage: await shouldConfirmInPage(),
+    useAppOverlay: Boolean(app && port && customNotifications),
+    sendToAppOverlay: async (payload) => {
+      if (!port) return false
+      const reply = await askOn(port, 'showToast', { toast: payload }, 1500)
+      return reply?.shown === true
+    },
+    sendToPage: async (payload) => {
+      const tab = await resolveToastTab(preferredTabId, preferActive)
+      if (!tab || typeof tab.id !== 'number') return false
+      try {
+        const reply = await browser.tabs.sendMessage(tab.id, { type: 'tsundokuToast', toast: payload }, { frameId: 0 })
+        return reply?.shown === true
+      } catch {
+        // Restricted page (about:, store, WebExtension) or unloaded page: fall back to toolbar badge.
+        return false
+      }
+    },
+    flashBadge,
+  })
 }
 
 /** Answers Tsundoku with a link sent from context menu or popup. */
@@ -651,9 +671,10 @@ browser.contextMenus?.onClicked.addListener((info, tab) => {
         : info.pageUrl || tab?.url
   if (!target || !/^(https?|magnet):/i.test(target)) return
   const name = /^magnet:/i.test(target) ? magnetDisplayName(target) : lastPart(target)
+  const toastTarget = /^magnet:|\.torrent(?:$|[?#])/i.test(target) ? 'torrents' : 'pending'
   void sendLink(target, info.pageUrl || tab?.url || null, tab?.cookieStoreId ?? null).then((reply) => {
     void pushSentUrlRestyle(tab?.id ?? -1, target, reply)
-    return notifyConfirmation(tab?.id ?? -1, sendLinkToast({ name, ...reply }))
+    return notifyConfirmation(tab?.id ?? -1, sendLinkToast({ name, target: toastTarget, ...reply }))
   })
 })
 
@@ -750,6 +771,7 @@ function connect({ launch = true } = {}) {
       port = null
       app = null
       portNoLaunch = false
+      customNotifications = false
       latestDownloadsSnapshot = null
       currentProgressIndicator = { active: false, percent: null, failed: false }
       updateToolbarProgressIcon()
@@ -783,6 +805,7 @@ async function greet(opened, { noLaunch = false } = {}) {
     lastNoLaunchMissAt = 0
     take = answer.take === true
     hold = typeof answer.hold === 'boolean' ? answer.hold : take
+    customNotifications = answer.customNotifications === true
     extensionUpdateAvailable = isOlderVersion(payload.extension, answer.extension)
     applyIdleGlobalBadge()
     void refreshActiveStreamBadge()
@@ -933,6 +956,9 @@ function fromApp(opened, message) {
       updates.lastTake = take
       updates.lastHold = hold
     }
+    if (typeof message.customNotifications === 'boolean') {
+      customNotifications = message.customNotifications
+    }
     if (message.appearance) {
       currentAppearance = normalizeAppearance(message.appearance)
       updates[APPEARANCE_STORAGE_KEY] = currentAppearance
@@ -973,8 +999,8 @@ function fromApp(opened, message) {
     const alreadyNotified = shouldSuppressAdoptedToast(message.offerId, notifiedSuccessOffers)
     if (!alreadyNotified) {
       addBounded(notifiedSuccessOffers, message.offerId)
-      const toast = adoptedToast({ name: message.name, duplicate })
-      void notifyConfirmation(ctx?.tabId ?? -1, toast, { afterClose: ctx?.afterClose })
+      const toast = adoptedToast({ name: message.name, duplicate, torrent: message.torrent === true })
+      if (toast) void notifyConfirmation(ctx?.tabId ?? -1, toast, { afterClose: ctx?.afterClose })
     }
     const updates = {}
     for (const candidateUrl of [message.url, message.firstUrl, message.page]) {
@@ -1380,6 +1406,7 @@ function finalizeTakeDecision(offer, verdict, outcome = { cancelled: false }, { 
     answered,
     taken: cancelled,
     duplicate,
+    isTorrent: Boolean(verdict?.torrent) || isTorrentOffer(offer),
     browserFinished,
     pickedFolder,
     userCancelled,

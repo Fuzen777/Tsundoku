@@ -192,7 +192,7 @@ mod tests {
             .map(|name| name.unwrap().into_owned())
             .collect();
         names.sort_unstable();
-        assert_eq!(version(), "0.5.12");
+        assert_eq!(version(), "0.5.13");
         assert_eq!(
             names,
             [

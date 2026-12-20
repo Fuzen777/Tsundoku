@@ -3,4 +3,4 @@
 /**
  * Logical category of a notification, used for burst coalescing.
  */
-export type NotificationKind = "addedToPending" | "downloading" | "addedToTorrents" | "nothingToAdd" | "startedPending" | "alreadyDownloaded" | "downloadFailed" | "downloadCheck" | "runFinished" | "pixivWarning" | "watchedFound";
+export type NotificationKind = "addedToPending" | "downloading" | "addedToTorrents" | "nothingToAdd" | "startedPending" | "alreadyDownloaded" | "downloadFailed" | "downloadCheck" | "runFinished" | "pixivWarning" | "watchedFound" | "browserTaken" | "browserAdopted" | "extensionNotice";
