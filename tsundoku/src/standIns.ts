@@ -6,7 +6,10 @@ import type { SiteSignIn } from "./bindings/SiteSignIn"
 import type { SiteSignInSessionState } from "./bindings/SiteSignInSessionState"
 import type { AddingSettings } from "./bindings/AddingSettings"
 import type { AppInfo } from "./bindings/AppInfo"
+import type { DebugLogExportOptions } from "./bindings/DebugLogExportOptions"
+import type { DebugLogExportPreview } from "./bindings/DebugLogExportPreview"
 import type { DebugLogStatus } from "./bindings/DebugLogStatus"
+import { buildStandInDebugLogExport, previewStandInDebugLogExport } from "./debugLog"
 import type { AppearanceSettings } from "./bindings/AppearanceSettings"
 import type { BackgroundSettings } from "./bindings/BackgroundSettings"
 import type { ChangelogSection } from "./bindings/ChangelogSection"
@@ -1917,6 +1920,9 @@ export const standIns = {
     standIns.debugLog = { ...standIns.debugLog, verbose }
     return standIns.debugLog
   },
+  previewDebugLogExport: (options: DebugLogExportOptions): DebugLogExportPreview =>
+    previewStandInDebugLogExport(options),
+  buildDebugLogExport: (options: DebugLogExportOptions): string => buildStandInDebugLogExport(options),
   appearanceOptions: {
     theme: "auto",
     backdrop: "off",

@@ -3811,6 +3811,62 @@ export const strings = {
       `This log covers ${firstDay} to ${lastDay}. The one before it is kept too.`,
     openDebugLog: "Open Log",
     showDebugLog: "Show in Folder",
+    exportDebugLog: "Export Log…",
+    debugLogExport: {
+      title: "Export Debug Log",
+      subtitle: "Passwords, cookies, Authorization headers, tracker passkeys, and auth tokens are always removed.",
+      timeRange: "Time Range",
+      ranges: {
+        lastHour: "Last Hour",
+        last24Hours: "Last 24 Hours",
+        currentLog: "Current Log",
+        allKeptLogs: "All Kept Logs",
+      },
+      includeSummary: "Include App & Tools Summary",
+      includeSummaryHint:
+        "Prepends Tsundoku, Windows, tool, and libtorrent versions plus non-sensitive settings.",
+      privacyHeading: "Privacy Redactions",
+      privacy: {
+        hidePaths: {
+          label: "Hide Windows Username & Local Paths",
+          hint: "Masks user folders and local Windows or network paths into <user> and <path>.",
+        },
+        redactUrlsToDomain: {
+          label: "Redact URLs to Domain Only",
+          hint: "Keeps the site domain while stripping paths, video IDs, query strings, and magnet links.",
+        },
+        hideTitlesAndCreators: {
+          label: "Hide Titles, Filenames & Creator Names",
+          hint: "Redacts quoted titles, media filenames, and uploader or creator labels.",
+        },
+        hideBrowserProfiles: {
+          label: "Hide Browser Profile & Container Names",
+          hint: "Masks browser profile names, profile folders, and Firefox/Zen container labels.",
+        },
+        redactIpsAndProxies: {
+          label: "Redact IP Addresses & Proxy Hosts",
+          hint: "Masks IPv4/IPv6 addresses and proxy hostnames while preserving version numbers.",
+        },
+      },
+      previewHeading: "Sanitized Preview",
+      previewStats: (lines: number, size: string) => `${lines.toLocaleString()} ${lines === 1 ? "line" : "lines"} · ${size}`,
+      previewLoading: "Preparing sanitized preview…",
+      previewEmpty: "No log entries match the selected time range.",
+      previewTruncated: (shownLines: number, totalLines: number) =>
+        `Showing the first ${shownLines.toLocaleString()} of ${totalLines.toLocaleString()} lines. Copying or saving exports the entire sanitized log.`,
+      copyToClipboard: "Copy to Clipboard",
+      copiedButton: "Copied",
+      copiedStatus: "Copied sanitized log to clipboard.",
+      saveToFile: "Save to File…",
+      saveAsZip: "Save as .zip…",
+      saveFileTitle: "Export Sanitized Debug Log",
+      saveZipTitle: "Export Sanitized Debug Log Archive",
+      logFilterName: "Log File",
+      zipFilterName: "ZIP Archive",
+      savedStatus: (fileName: string) => `Saved ${fileName}.`,
+      exportFailed: "Couldn't export the debug log.",
+      copyFailed: "Couldn't copy the debug log.",
+    },
     debugLogVerbose: "Verbose Logging",
     debugLogVerboseHint:
       "Includes per-profile cookie probes, rule routing decisions, startup phase timings, torrent file scans, and slow UI calls. Passwords and cookies are still omitted.",

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.228 · 2026-12-20
+
+### Added
+
+- **Debug Log Export Modal With Privacy Toggles, Range Picker, and Multiple Formats (TSUN-142)**: added **Export Log…** in **Settings → Advanced → Data & Maintenance → Debug Log** (beside **Open Log** and **Show in Folder**). The modal supports four time ranges (**Last Hour**, **Last 24 Hours**, **Current Log**, **All Kept Logs**) keeping multiline entries grouped with their parent timestamp, unconditionally strips secrets (passwords, cookies, `Authorization` headers, Bearer/JWT/API tokens, URL credentials/sensitive query values, and tracker passkeys), and provides five toggleable privacy redactions (**Hide Windows Username & Local Paths** on, **Redact URLs to Domain Only** on, **Hide Titles, Filenames & Creator Names** off, **Hide Browser Profile & Container Names** off, **Redact IP Addresses & Proxy Hosts** on), plus an **Include App & Tools Summary** header toggle (on by default), a live sanitized monospace preview with line count and byte-size readout, **Copy to Clipboard**, **Save to File…** (`.log`/`.txt`), and **Save as .zip…** (Deflate `.zip`).
+
 ## 0.2.227 · 2026-12-20
 
 ### Added

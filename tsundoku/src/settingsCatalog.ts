@@ -258,9 +258,15 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   entry("data-folder", "settings-data", text.dataFolder, ["data folder", "appdata", "settings", "database"], {
     elementId: "settings-data-folder",
   }),
-  entry("debug-log", "settings-data", text.debugLog, ["debug", "log", "logging", "verbose", "troubleshoot", "diagnostics"], {
-    elementId: "settings-debug-log",
-  }),
+  entry(
+    "debug-log",
+    "settings-data",
+    text.debugLog,
+    ["debug", "log", "logging", "verbose", "troubleshoot", "diagnostics", "export", "privacy", "redact", "share", "bug report", "zip"],
+    {
+      elementId: "settings-debug-log",
+    },
+  ),
   entry("backup", "settings-data", text.backup, ["backup", "back up", "restore", "export", "import", "zip"], {
     elementId: "settings-backup",
   }),

@@ -21,6 +21,13 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod export;
+pub use export::{
+    DebugLogExportFormat, DebugLogExportOptions, DebugLogExportPreview, DebugLogExportRange,
+    DebugLogPrivacyOptions, DebugLogSummaryContext,
+};
+
+use crate::bug_report::UserNames;
 use crate::local_time::{self, Day, LocalMoment};
 use crate::metadata::VideoInfo;
 use crate::settings::{SettingsError, SettingsStore};
@@ -189,6 +196,33 @@ impl DebugLog {
             .into_iter()
             .max_by_key(|(first_day, _)| *first_day)
             .map(|(_, path)| path)
+    }
+
+    /// All kept logs in chronological order (oldest first, newest last).
+    pub fn all_logs(&self) -> Vec<PathBuf> {
+        let mut logs = logs_in(&self.folder);
+        logs.sort_by_key(|(first_day, _)| *first_day);
+        logs.into_iter().map(|(_, path)| path).collect()
+    }
+
+    /// Builds the full sanitized debug log export string according to `options`.
+    pub fn build_export(
+        &self,
+        options: DebugLogExportOptions,
+        summary: &DebugLogSummaryContext,
+        user: &UserNames,
+    ) -> String {
+        export::build_export_at(self, options, summary, user, local_time::now())
+    }
+
+    /// Builds the live preview payload (truncated for display if massive) with exact full totals.
+    pub fn preview_export(
+        &self,
+        options: DebugLogExportOptions,
+        summary: &DebugLogSummaryContext,
+        user: &UserNames,
+    ) -> DebugLogExportPreview {
+        export::preview_export_at(self, options, summary, user, local_time::now())
     }
 
     /// Turns the debug log off, on or to Advanced, saved in `settings`. On and Advanced go on with the log being

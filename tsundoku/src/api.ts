@@ -14,6 +14,9 @@ import type { AddingSettings } from "./bindings/AddingSettings"
 import type { AppInfo } from "./bindings/AppInfo"
 import type { AppearanceSettings } from "./bindings/AppearanceSettings"
 import type { BackgroundSettings } from "./bindings/BackgroundSettings"
+import type { DebugLogExportFormat } from "./bindings/DebugLogExportFormat"
+import type { DebugLogExportOptions } from "./bindings/DebugLogExportOptions"
+import type { DebugLogExportPreview } from "./bindings/DebugLogExportPreview"
 import type { DebugLogMode } from "./bindings/DebugLogMode"
 import type { DebugLogStatus } from "./bindings/DebugLogStatus"
 import type { ButtonPlace } from "./bindings/ButtonPlace"
@@ -387,6 +390,40 @@ export async function openDebugLog(): Promise<void> {
 export async function showDebugLog(): Promise<void> {
   if (!isTauri()) return outsideTauri()
   await invoke("show_debug_log")
+}
+
+/** Returns the live sanitized debug log preview and full export size/line counts. */
+export function previewDebugLogExport(options: DebugLogExportOptions): Promise<DebugLogExportPreview> {
+  if (!isTauri()) return Promise.resolve(standIns.previewDebugLogExport(options))
+  return invoke<DebugLogExportPreview>("preview_debug_log_export", { options })
+}
+
+/** Returns the complete sanitized debug log export text for clipboard copy. */
+export function buildDebugLogExport(options: DebugLogExportOptions): Promise<string> {
+  if (!isTauri()) return Promise.resolve(standIns.buildDebugLogExport(options))
+  return invoke<string>("build_debug_log_export", { options })
+}
+
+/** Opens the native save dialog for exporting a sanitized debug log as `.log`/`.txt` or `.zip`. */
+export async function chooseDebugLogExportDestination(
+  title: string,
+  fileName: string,
+  format: DebugLogExportFormat,
+  filterName: string,
+): Promise<string | null> {
+  if (!isTauri()) return null
+  const extensions = format === "zip" ? ["zip"] : ["log", "txt"]
+  return save({ title, defaultPath: fileName, filters: [{ name: filterName, extensions }] })
+}
+
+/** Writes the sanitized debug log export to `path` as plain `.log` or Deflate `.zip`. */
+export function saveDebugLogExport(
+  options: DebugLogExportOptions,
+  format: DebugLogExportFormat,
+  path: string,
+): Promise<number> {
+  if (!isTauri()) return outsideTauri()
+  return invoke<number>("save_debug_log_export", { options, format, path })
 }
 
 /** Opens the download folder in File Explorer, making it if it isn't there yet. Rejects with Windows' reason. */

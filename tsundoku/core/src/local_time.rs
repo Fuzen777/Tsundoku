@@ -84,11 +84,48 @@ fn days_in_month(year: i64, month: u32) -> u32 {
 }
 
 /// A moment as the local clock shows it: its day and its time of day.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct LocalMoment {
     pub day: Day,
     /// Since midnight.
     pub milliseconds: u32,
+}
+
+impl LocalMoment {
+    /// Parses `"YYYY-MM-DD HH:MM:SS.mmm"` from the start of a debug log line (followed by a space or end of line).
+    pub(crate) fn parse_prefix(line: &str) -> Option<Self> {
+        let bytes = line.as_bytes();
+        if bytes.len() < 23 {
+            return None;
+        }
+        if bytes[10] != b' ' || bytes[13] != b':' || bytes[16] != b':' || bytes[19] != b'.' {
+            return None;
+        }
+        if bytes.len() > 23 && bytes[23] != b' ' {
+            return None;
+        }
+        let day = Day::parse(line.get(0..10)?)?;
+        let hour: u32 = line.get(11..13)?.parse().ok()?;
+        let minute: u32 = line.get(14..16)?.parse().ok()?;
+        let second: u32 = line.get(17..19)?.parse().ok()?;
+        let millis: u32 = line.get(20..23)?.parse().ok()?;
+        if hour > 23 || minute > 59 || second > 59 || millis > 999 {
+            return None;
+        }
+        let milliseconds = ((hour * 60 + minute) * 60 + second) * 1000 + millis;
+        Some(Self { day, milliseconds })
+    }
+
+    /// The moment `hours` earlier on the local clock, rolling across midnight, months, and years cleanly.
+    pub(crate) fn minus_hours(self, hours: u32) -> Self {
+        let day_ms = i64::from(DAY) * 1000;
+        let total =
+            self.day.0 * day_ms + i64::from(self.milliseconds) - i64::from(hours) * 3_600_000;
+        Self {
+            day: Day(total.div_euclid(day_ms)),
+            milliseconds: total.rem_euclid(day_ms) as u32,
+        }
+    }
 }
 
 impl fmt::Display for LocalMoment {
@@ -250,6 +287,37 @@ mod tests {
             milliseconds: ((14 * 60 + 3) * 60 + 22) * 1000 + 123,
         };
         assert_eq!(moment.to_string(), "2026-12-06 14:03:22.123");
+    }
+
+    #[test]
+    fn parses_log_prefixes_and_subtracts_hours_across_boundaries() {
+        let parsed =
+            LocalMoment::parse_prefix("2026-12-06 14:03:22.123  Pending   started").unwrap();
+        assert_eq!(parsed.to_string(), "2026-12-06 14:03:22.123");
+        assert_eq!(
+            LocalMoment::parse_prefix("2026-12-06 14:03:22.123"),
+            Some(parsed)
+        );
+        assert!(parsed.minus_hours(1) < parsed);
+        assert_eq!(parsed.minus_hours(1).to_string(), "2026-12-06 13:03:22.123");
+        assert_eq!(
+            parsed.minus_hours(24).to_string(),
+            "2026-12-05 14:03:22.123"
+        );
+        let new_year = LocalMoment::parse_prefix("2027-01-01 00:30:00.500  App       hi").unwrap();
+        assert_eq!(
+            new_year.minus_hours(1).to_string(),
+            "2026-12-31 23:30:00.500"
+        );
+        for invalid in [
+            "                                   indented continuation",
+            "2026-12-06 14:03:22.123x not a space",
+            "2026-12-06 24:00:00.000  App       bad hour",
+            "2026-02-30 10:00:00.000  App       bad day",
+            "short",
+        ] {
+            assert_eq!(LocalMoment::parse_prefix(invalid), None, "{invalid}");
+        }
     }
 
     #[test]

@@ -2,6 +2,7 @@ import { useState } from "react"
 import type { DebugLogMode } from "../../bindings/DebugLogMode"
 import { openDebugLog, showDebugLog } from "../../api"
 import { Button } from "../../components/Button"
+import { DebugLogExportDialog } from "../../components/DebugLogExportDialog"
 import { Checkbox } from "../../components/Field"
 import { SegmentedControl } from "../../components/SegmentedControl"
 import { StatusMessage } from "../../components/StatusMessage"
@@ -24,6 +25,7 @@ const MODE_OPTIONS = [
 export function DebugLogRow() {
   const { status, save, saveVerbose, error } = useDebugLog()
   const [openError, setOpenError] = useState<string | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
   const mode = status?.mode ?? "off"
   const verbose = status?.verbose ?? false
 
@@ -60,6 +62,9 @@ export function DebugLogRow() {
           disabled={!status}
           onChange={(chosen) => void save(chosen)}
         />
+        <Button size="sm" disabled={!status?.hasLog} onClick={() => setExportOpen(true)}>
+          {text.exportDebugLog}
+        </Button>
         <Button size="sm" disabled={!status?.hasLog} onClick={() => void open(openDebugLog)}>
           {text.openDebugLog}
         </Button>
@@ -80,6 +85,7 @@ export function DebugLogRow() {
       )}
       {error !== null && <StatusMessage tone="danger" message={text.debugLogSaveFailed} detail={error} />}
       {openError !== null && <StatusMessage tone="danger" message={text.debugLogOpenFailed} detail={openError} />}
+      <DebugLogExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
     </>
   )
 }
