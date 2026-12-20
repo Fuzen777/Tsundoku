@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tsundoku_core::browser::ResolvedTheme;
 use tsundoku_core::downloads::DownloadError;
 use tsundoku_core::settings::{AppearanceSettings, SettingsStore, Theme, WindowBackdrop};
 #[cfg(windows)]
@@ -90,6 +91,36 @@ impl Backdrop {
     }
 }
 
+/// Maps a Tauri window theme to Tsundoku's `ResolvedTheme`.
+pub fn resolved_from_tauri_theme(theme: tauri::Theme) -> ResolvedTheme {
+    match theme {
+        tauri::Theme::Dark => ResolvedTheme::Dark,
+        _ => ResolvedTheme::Light,
+    }
+}
+
+/// Resolves the concrete light/dark theme Tsundoku currently renders for `theme`, falling back to Windows'
+/// `AppsUseLightTheme` registry value when `Theme::Auto` is active and the main window is not yet available.
+pub fn resolve_theme(app: &AppHandle, theme: Theme) -> Option<ResolvedTheme> {
+    match theme {
+        Theme::Light => Some(ResolvedTheme::Light),
+        Theme::Dark => Some(ResolvedTheme::Dark),
+        Theme::Auto => app
+            .get_webview_window("main")
+            .and_then(|window| window.theme().ok())
+            .map(resolved_from_tauri_theme)
+            .or_else(|| {
+                system::windows_prefers_dark().map(|dark| {
+                    if dark {
+                        ResolvedTheme::Dark
+                    } else {
+                        ResolvedTheme::Light
+                    }
+                })
+            }),
+    }
+}
+
 /// Gives the window the theme: Light or Dark, or `None` for Windows' own, which it then follows as it changes.
 pub fn apply_theme(window: &WebviewWindow, theme: Theme) -> tauri::Result<()> {
     window.set_theme(match theme {
@@ -134,7 +165,7 @@ pub fn save_appearance_options(
         );
     }
     if let Some(browser) = app.try_state::<crate::browser::Browser>() {
-        browser.appearance_changed(&options);
+        browser.appearance_changed(&options, resolve_theme(&app, options.theme));
     }
     Ok(options)
 }

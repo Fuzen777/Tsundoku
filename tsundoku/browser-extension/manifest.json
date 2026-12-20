@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tsundoku",
-  "version": "0.5.14",
+  "version": "0.5.15",
   "description": "Shows Tsundoku the browser's downloads, torrents, and magnets, hands them over when Take Browser Downloads is on, and optionally restyles links already in Tsundoku.",
   "browser_specific_settings": {
     "gecko": {

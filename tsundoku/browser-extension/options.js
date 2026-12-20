@@ -15,9 +15,12 @@ import {
 } from './videoButton.js'
 import {
   APPEARANCE_STORAGE_KEY,
+  THEME_OVERRIDE_STORAGE_KEY,
   appearanceFromSearch,
   applyAppearanceToRoot,
   normalizeAppearance,
+  normalizeThemeOverride,
+  themeOverrideFromSearch,
 } from './theme.js'
 
 const extBrowser = typeof globalThis.browser !== 'undefined' ? globalThis.browser : null
@@ -57,8 +60,13 @@ let positionsStatusTimer = null
 let localFallbackStored = {}
 
 const searchAppearance = appearanceFromSearch(globalThis.location?.search ?? '')
-if (searchAppearance) {
-  applyAppearanceToRoot(document.documentElement, searchAppearance)
+const searchThemeOverride = themeOverrideFromSearch(globalThis.location?.search ?? '')
+if (searchAppearance || searchThemeOverride) {
+  applyAppearanceToRoot(
+    document.documentElement,
+    searchAppearance ?? normalizeAppearance(null),
+    searchThemeOverride ?? undefined,
+  )
 }
 
 function showCssStatus(text) {
@@ -93,12 +101,17 @@ function writeStorage(values) {
 }
 
 function render(stored) {
-  if (stored?.[APPEARANCE_STORAGE_KEY]) {
-    applyAppearanceToRoot(document.documentElement, stored[APPEARANCE_STORAGE_KEY])
-  } else if (searchAppearance) {
-    applyAppearanceToRoot(document.documentElement, searchAppearance)
-  } else {
-    applyAppearanceToRoot(document.documentElement, normalizeAppearance(null))
+  const appearance = stored?.[APPEARANCE_STORAGE_KEY]
+    ? normalizeAppearance(stored[APPEARANCE_STORAGE_KEY])
+    : (searchAppearance ?? normalizeAppearance(null))
+  const themeOverride =
+    stored && THEME_OVERRIDE_STORAGE_KEY in stored
+      ? normalizeThemeOverride(stored[THEME_OVERRIDE_STORAGE_KEY])
+      : normalizeThemeOverride(searchThemeOverride)
+  applyAppearanceToRoot(document.documentElement, appearance, themeOverride)
+
+  for (const input of document.querySelectorAll('input[name="themeOverride"]')) {
+    input.checked = input.value === themeOverride
   }
 
   const settings = normalizeRestyleSettings(stored)
@@ -198,10 +211,17 @@ async function load() {
         ...STREAM_STORAGE_KEYS,
         ...FLOATING_VIDEO_STORAGE_KEYS,
         APPEARANCE_STORAGE_KEY,
+        THEME_OVERRIDE_STORAGE_KEY,
       ])
     : localFallbackStored
   render(stored)
 }
+
+document.getElementById('theme-override-form')?.addEventListener('change', (event) => {
+  if (event.target.name === 'themeOverride') {
+    void writeStorage({ [THEME_OVERRIDE_STORAGE_KEY]: normalizeThemeOverride(event.target.value) })
+  }
+})
 
 document.getElementById('detect-streams')?.addEventListener('change', (event) => {
   void writeStorage({ detectStreams: event.target.checked })
@@ -278,9 +298,13 @@ document.getElementById('pause-site-input')?.addEventListener('keydown', (event)
 extBrowser?.storage?.onChanged?.addListener((changes, area) => {
   if (area !== 'local') return
   if (
-    [...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS, ...FLOATING_VIDEO_STORAGE_KEYS, APPEARANCE_STORAGE_KEY].some(
-      (key) => key in changes,
-    )
+    [
+      ...RESTYLE_STORAGE_KEYS,
+      ...STREAM_STORAGE_KEYS,
+      ...FLOATING_VIDEO_STORAGE_KEYS,
+      APPEARANCE_STORAGE_KEY,
+      THEME_OVERRIDE_STORAGE_KEY,
+    ].some((key) => key in changes)
   ) {
     void load()
   }

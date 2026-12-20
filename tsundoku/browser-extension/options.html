@@ -240,6 +240,30 @@
         flex: 1;
       }
 
+      .theme-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px 14px;
+      }
+
+      .theme-row-label {
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--color-fg);
+      }
+
+      .theme-hint {
+        margin: 8px 0 0;
+        font-size: 12px;
+        color: var(--color-fg-secondary);
+      }
+
+      .theme-segmented label {
+        white-space: nowrap;
+      }
+
       .switch-stack {
         display: flex;
         flex-direction: column;
@@ -307,12 +331,42 @@
         <img class="brand-icon" src="icon.svg" alt="" />
         <div>
           <h1>Tsundoku Extension Options</h1>
-          <p>Configure video stream detection and non-invasive page restyling for links already in Tsundoku.</p>
+          <p>Configure appearance, video stream detection, and non-invasive page restyling for links already in Tsundoku.</p>
         </div>
       </header>
 
       <div class="page-content">
         <main class="sections">
+          <div class="section-block">
+            <h2>Appearance</h2>
+            <section class="ts-card card-pad">
+              <div class="theme-row">
+                <span class="theme-row-label">Theme</span>
+                <form id="theme-override-form" class="ts-segmented theme-segmented" role="radiogroup" aria-label="Theme">
+                  <label>
+                    <input type="radio" name="themeOverride" value="follow" checked />
+                    <span>Follow Tsundoku</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="themeOverride" value="light" />
+                    <span>Light</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="themeOverride" value="dark" />
+                    <span>Dark</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="themeOverride" value="auto" />
+                    <span>Browser Auto</span>
+                  </label>
+                </form>
+              </div>
+              <p class="theme-hint">
+                Follow Tsundoku matches Tsundoku's active light or dark look. Accent color always syncs with Tsundoku.
+              </p>
+            </section>
+          </div>
+
           <div class="section-block">
             <h2>Video Stream Detection</h2>
             <section class="ts-card card-pad">

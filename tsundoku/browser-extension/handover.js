@@ -45,7 +45,7 @@ import {
   saveDomainPlacement,
   toggleHiddenSite,
 } from './videoButton.js'
-import { APPEARANCE_STORAGE_KEY, normalizeAppearance } from './theme.js'
+import { APPEARANCE_STORAGE_KEY, THEME_OVERRIDE_STORAGE_KEY, normalizeAppearance, normalizeThemeOverride } from './theme.js'
 import {
   MAX_MANIFEST_INSPECT_BYTES,
   classifyStreamResponse,
@@ -120,7 +120,7 @@ let port = null
 const popupPorts = new Set()
 let latestDownloadsSnapshot = null
 let currentProgressIndicator = { active: false, percent: null, failed: false }
-let currentAppearance = { theme: 'auto', accent: 'indigo', customAccent: '#165e83' }
+let currentAppearance = { theme: 'auto', resolvedTheme: null, accent: 'indigo', customAccent: '#165e83' }
 let toolbarIconShowingProgress = false
 
 function updateToolbarProgressIcon() {
@@ -1042,6 +1042,7 @@ function fromApp(opened, message) {
     }
     if (message.appearance) {
       currentAppearance = normalizeAppearance(message.appearance)
+      if (app) app = { ...app, appearance: currentAppearance }
       updates[APPEARANCE_STORAGE_KEY] = currentAppearance
       updateToolbarProgressIcon()
     }
@@ -1926,18 +1927,21 @@ browser.runtime.onMessage.addListener((message, sender) => {
       const stored = await browser.storage.local.get([
         ...FLOATING_VIDEO_STORAGE_KEYS,
         APPEARANCE_STORAGE_KEY,
+        THEME_OVERRIDE_STORAGE_KEY,
       ])
       const floating = normalizeFloatingVideoSettings(stored)
       const host = normalizeHost(sender?.tab?.url || message.host || '')
       const hidden = isFloatingVideoHidden(host, floating.hiddenSites)
       const placement = getDomainPlacement(floating.positions, host)
       const appearance = normalizeAppearance(app?.appearance ?? stored?.[APPEARANCE_STORAGE_KEY])
+      const themeOverride = normalizeThemeOverride(stored?.[THEME_OVERRIDE_STORAGE_KEY])
       return {
         active: on && floating.enabled && !hidden,
         enabled: on && floating.enabled,
         hidden,
         placement,
         appearance,
+        themeOverride,
       }
     })()
   }
@@ -2265,10 +2269,12 @@ browser.runtime.onMessage.addListener((message, sender) => {
       ...RESTYLE_STORAGE_KEYS,
       ...FLOATING_VIDEO_STORAGE_KEYS,
       APPEARANCE_STORAGE_KEY,
+      THEME_OVERRIDE_STORAGE_KEY,
     ])
     const restyleSettings = normalizeRestyleSettings(restyleStored)
     const floatingSettings = normalizeFloatingVideoSettings(restyleStored)
     const appearance = normalizeAppearance(reached?.appearance ?? restyleStored?.[APPEARANCE_STORAGE_KEY])
+    const themeOverride = normalizeThemeOverride(restyleStored?.[THEME_OVERRIDE_STORAGE_KEY])
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true }).catch(() => [])
     const tabId = tab?.id ?? -1
     const canSendPage = Boolean(tab && !tab.incognito && /^https?:/i.test(tab.url ?? ''))
@@ -2309,6 +2315,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
       restyleEnabled: restyleSettings.enabled,
       restylePausedSites: restyleSettings.pausedSites,
       appearance,
+      themeOverride,
       app: reached,
       appError,
       downloadsSnapshot,

@@ -33,9 +33,12 @@ import {
 import { STREAM_STORAGE_KEYS, formatStreamBadge, normalizeStreamSettings } from './streams.js'
 import {
   APPEARANCE_STORAGE_KEY,
+  THEME_OVERRIDE_STORAGE_KEY,
   appearanceFromSearch,
   applyAppearanceToRoot,
   normalizeAppearance,
+  normalizeThemeOverride,
+  themeOverrideFromSearch,
 } from './theme.js'
 import {
   FLOATING_VIDEO_STORAGE_KEYS,
@@ -236,10 +239,11 @@ const standalonePreviewState = {
   restyleEnabled: true,
   restylePausedSites: [],
   appearance: appearanceFromSearch(globalThis.location?.search ?? '') ?? normalizeAppearance(null),
-  app: { version: '0.2.222', extension: '0.5.12', take: true },
+  themeOverride: themeOverrideFromSearch(globalThis.location?.search ?? '') ?? normalizeThemeOverride(null),
+  app: { version: '0.3.1', extension: '0.5.15', take: true },
   appError: null,
   downloadsSnapshot: PREVIEW_DOWNLOADS_SNAPSHOT,
-  version: '0.5.12',
+  version: '0.5.15',
   records: [
     { at: Date.now() - 120000, kind: 'taken', name: 'Sample_Archive.zip' },
     { at: Date.now() - 60000, kind: 'sent', name: 'Mountain Timelapse (1080p)', outcome: 'pending' },
@@ -247,7 +251,10 @@ const standalonePreviewState = {
   ],
 }
 
-applyAppearanceToRoot(document.documentElement, standalonePreviewState.appearance)
+let currentSyncedAppearance = standalonePreviewState.appearance
+let currentThemeOverride = standalonePreviewState.themeOverride
+
+applyAppearanceToRoot(document.documentElement, currentSyncedAppearance, currentThemeOverride)
 
 function outcomeText(reply) {
   if (!reply?.ok) return reply?.error || "Couldn't send page."
@@ -345,8 +352,12 @@ function updateStreamsBadge(state) {
 
 function show(state) {
   if (state.appearance) {
-    applyAppearanceToRoot(document.documentElement, state.appearance)
+    currentSyncedAppearance = normalizeAppearance(state.appearance)
   }
+  if (state.themeOverride !== undefined) {
+    currentThemeOverride = normalizeThemeOverride(state.themeOverride)
+  }
+  applyAppearanceToRoot(document.documentElement, currentSyncedAppearance, currentThemeOverride)
 
   const versionChip = document.getElementById('app-version')
   if (versionChip) {
@@ -776,11 +787,16 @@ async function refreshSettingsFromStorage() {
       ...STREAM_STORAGE_KEYS,
       ...FLOATING_VIDEO_STORAGE_KEYS,
       APPEARANCE_STORAGE_KEY,
+      THEME_OVERRIDE_STORAGE_KEY,
     ])
     .catch(() => ({}))
   if (stored?.[APPEARANCE_STORAGE_KEY]) {
-    applyAppearanceToRoot(document.documentElement, stored[APPEARANCE_STORAGE_KEY])
+    currentSyncedAppearance = normalizeAppearance(stored[APPEARANCE_STORAGE_KEY])
   }
+  if (THEME_OVERRIDE_STORAGE_KEY in stored) {
+    currentThemeOverride = normalizeThemeOverride(stored[THEME_OVERRIDE_STORAGE_KEY])
+  }
+  applyAppearanceToRoot(document.documentElement, currentSyncedAppearance, currentThemeOverride)
   const normalized = normalizeRestyleSettings(stored)
   showRestyleControls({ enabled: normalized.enabled, pausedSites: normalized.pausedSites })
   const floating = normalizeFloatingVideoSettings(stored)
@@ -1000,12 +1016,22 @@ document.getElementById('restyle-options')?.addEventListener('click', () => {
 extBrowser?.storage?.onChanged?.addListener((changes, area) => {
   if (area !== 'local') return
   if (changes[APPEARANCE_STORAGE_KEY]?.newValue) {
-    applyAppearanceToRoot(document.documentElement, changes[APPEARANCE_STORAGE_KEY].newValue)
+    currentSyncedAppearance = normalizeAppearance(changes[APPEARANCE_STORAGE_KEY].newValue)
+  }
+  if (THEME_OVERRIDE_STORAGE_KEY in changes) {
+    currentThemeOverride = normalizeThemeOverride(changes[THEME_OVERRIDE_STORAGE_KEY].newValue)
+  }
+  if (changes[APPEARANCE_STORAGE_KEY]?.newValue || THEME_OVERRIDE_STORAGE_KEY in changes) {
+    applyAppearanceToRoot(document.documentElement, currentSyncedAppearance, currentThemeOverride)
   }
   if (
-    [...RESTYLE_STORAGE_KEYS, ...STREAM_STORAGE_KEYS, ...FLOATING_VIDEO_STORAGE_KEYS, APPEARANCE_STORAGE_KEY].some(
-      (key) => key in changes,
-    )
+    [
+      ...RESTYLE_STORAGE_KEYS,
+      ...STREAM_STORAGE_KEYS,
+      ...FLOATING_VIDEO_STORAGE_KEYS,
+      APPEARANCE_STORAGE_KEY,
+      THEME_OVERRIDE_STORAGE_KEY,
+    ].some((key) => key in changes)
   ) {
     void refreshSettingsFromStorage()
   }

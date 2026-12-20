@@ -22,6 +22,7 @@
     'floatingVideoHiddenSites',
     'floatingVideoPositions',
     'tsundokuAppearance',
+    'tsundokuThemeOverride',
   ]
 
   function normalizeHost(value) {
@@ -205,13 +206,16 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg'
   const THEMES = ['auto', 'light', 'dark']
+  const RESOLVED_THEMES = ['light', 'dark']
+  const THEME_OVERRIDES = ['follow', 'light', 'dark', 'auto']
   const ACCENTS = ['indigo', 'teal', 'green', 'amber', 'rose', 'purple', 'custom']
 
   const hostName = normalizeHost(globalThis.location?.hostname ?? '')
   let featureEnabled = true
   let siteHidden = false
   let placement = { ...DEFAULT_PLACEMENT }
-  let appearance = { theme: 'auto', accent: 'indigo', customAccent: '#165e83' }
+  let appearance = { theme: 'auto', resolvedTheme: null, accent: 'indigo', customAccent: '#165e83' }
+  let themeOverride = 'follow'
 
   /** @type {Map<string, string[]>} */
   const blobToUrls = new Map()
@@ -238,16 +242,27 @@
 
   function normalizeAppearance(raw) {
     const theme = typeof raw?.theme === 'string' && THEMES.includes(raw.theme) ? raw.theme : 'auto'
+    const resolvedTheme =
+      theme === 'light' || theme === 'dark'
+        ? theme
+        : typeof raw?.resolvedTheme === 'string' && RESOLVED_THEMES.includes(raw.resolvedTheme)
+          ? raw.resolvedTheme
+          : null
     const accent = typeof raw?.accent === 'string' && ACCENTS.includes(raw.accent) ? raw.accent : 'indigo'
     const rawHex = typeof raw?.customAccent === 'string' ? raw.customAccent.trim().toLowerCase() : ''
     const customAccent = /^#[0-9a-f]{6}$/.test(rawHex) ? rawHex : '#165e83'
-    return { theme, accent, customAccent }
+    return { theme, resolvedTheme, accent, customAccent }
   }
 
-  function applyAppearance(raw) {
+  function applyAppearance(raw, rawOverride) {
     appearance = normalizeAppearance(raw)
+    if (rawOverride !== undefined) {
+      themeOverride = typeof rawOverride === 'string' && THEME_OVERRIDES.includes(rawOverride) ? rawOverride : 'follow'
+    }
     if (!hostEl) return
-    hostEl.setAttribute('data-theme', appearance.theme)
+    const effectiveTheme =
+      themeOverride !== 'follow' ? themeOverride : (appearance.resolvedTheme ?? appearance.theme)
+    hostEl.setAttribute('data-theme', effectiveTheme)
     hostEl.setAttribute('data-accent', appearance.accent)
     hostEl.style.setProperty('--accent-custom', appearance.customAccent)
   }
@@ -888,7 +903,9 @@
     featureEnabled = config.active !== false && config.enabled !== false
     siteHidden = config.hidden === true
     if (config.placement) placement = normalizePlacement(config.placement)
-    if (config.appearance) applyAppearance(config.appearance)
+    if (config.appearance || config.themeOverride !== undefined) {
+      applyAppearance(config.appearance ?? appearance, config.themeOverride)
+    }
     if (!featureEnabled || siteHidden) {
       activeVideo = null
       hidePill()

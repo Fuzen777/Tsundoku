@@ -61,20 +61,52 @@ pub struct ExtensionToast {
     pub kind: Option<NotificationKind>,
 }
 
+/// The concrete light/dark look Tsundoku is currently rendering (even when `Theme::Auto` is active).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResolvedTheme {
+    Light,
+    Dark,
+}
+
 /// Theme and accent settings shared with the browser extension so its popup, options, and in-page toasts stay
 /// matched with Tsundoku (`AppearanceSettings` subset).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionAppearance {
     pub theme: Theme,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_theme: Option<ResolvedTheme>,
     pub accent: Accent,
     pub custom_accent: String,
+}
+
+impl ExtensionAppearance {
+    /// Builds an extension appearance payload, resolving `Theme::Auto` with `system_theme` when known.
+    pub fn from_settings(
+        settings: &AppearanceSettings,
+        system_theme: Option<ResolvedTheme>,
+    ) -> Self {
+        let checked = settings.clone().checked();
+        let resolved_theme = match checked.theme {
+            Theme::Light => Some(ResolvedTheme::Light),
+            Theme::Dark => Some(ResolvedTheme::Dark),
+            Theme::Auto => system_theme,
+        };
+        Self {
+            theme: checked.theme,
+            resolved_theme,
+            accent: checked.accent,
+            custom_accent: checked.custom_accent,
+        }
+    }
 }
 
 impl Default for ExtensionAppearance {
     fn default() -> Self {
         Self {
             theme: Theme::Auto,
+            resolved_theme: None,
             accent: Accent::Indigo,
             custom_accent: DEFAULT_CUSTOM_ACCENT.to_owned(),
         }
@@ -83,12 +115,7 @@ impl Default for ExtensionAppearance {
 
 impl From<&AppearanceSettings> for ExtensionAppearance {
     fn from(settings: &AppearanceSettings) -> Self {
-        let checked = settings.clone().checked();
-        Self {
-            theme: checked.theme,
-            accent: checked.accent,
-            custom_accent: checked.custom_accent,
-        }
+        Self::from_settings(settings, None)
     }
 }
 
@@ -3395,11 +3422,48 @@ mod tests {
     }
 
     #[test]
+    fn resolves_extension_appearance_from_settings_and_system_theme() {
+        let mut settings = AppearanceSettings {
+            theme: Theme::Auto,
+            accent: Accent::Teal,
+            custom_accent: "#165e83".to_owned(),
+            ..AppearanceSettings::default()
+        };
+        assert_eq!(
+            ExtensionAppearance::from_settings(&settings, Some(ResolvedTheme::Dark)),
+            ExtensionAppearance {
+                theme: Theme::Auto,
+                resolved_theme: Some(ResolvedTheme::Dark),
+                accent: Accent::Teal,
+                custom_accent: "#165e83".to_owned(),
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(ExtensionAppearance::from_settings(&settings, None)).unwrap(),
+            json!({ "theme": "auto", "accent": "teal", "customAccent": "#165e83" })
+        );
+
+        settings.theme = Theme::Light;
+        assert_eq!(
+            ExtensionAppearance::from_settings(&settings, Some(ResolvedTheme::Dark)).resolved_theme,
+            Some(ResolvedTheme::Light)
+        );
+
+        settings.theme = Theme::Dark;
+        assert_eq!(
+            ExtensionAppearance::from_settings(&settings, Some(ResolvedTheme::Light))
+                .resolved_theme,
+            Some(ResolvedTheme::Dark)
+        );
+    }
+
+    #[test]
     fn hello_and_config_sync_appearance_settings() {
         let folder = tempfile::tempdir().unwrap();
         let (bridge, _heard, _sink, helper) = connected_with(folder.path(), false, |_, _| false);
         bridge.set_appearance(ExtensionAppearance {
             theme: Theme::Dark,
+            resolved_theme: Some(ResolvedTheme::Dark),
             accent: Accent::Rose,
             custom_accent: "#165e83".to_owned(),
         });
@@ -3409,7 +3473,7 @@ mod tests {
             json!({
                 "id": "a1",
                 "type": "hello",
-                "extension": "0.5.8",
+                "extension": "0.5.15",
                 "enabled": true,
                 "browser": { "name": "Firefox", "version": "161.0.1" }
             }),
@@ -3417,12 +3481,13 @@ mod tests {
         let greeting = answer(&helper);
         assert_eq!(
             greeting["appearance"],
-            json!({ "theme": "dark", "accent": "rose", "customAccent": "#165e83" })
+            json!({ "theme": "dark", "resolvedTheme": "dark", "accent": "rose", "customAccent": "#165e83" })
         );
 
         // Unchanged appearance skips redundant broadcast.
         bridge.set_appearance(ExtensionAppearance {
             theme: Theme::Dark,
+            resolved_theme: Some(ResolvedTheme::Dark),
             accent: Accent::Rose,
             custom_accent: "#165e83".to_owned(),
         });
@@ -3430,6 +3495,7 @@ mod tests {
         // Updated appearance broadcasts `{ type: "config", ... }` with the new appearance payload.
         bridge.set_appearance(ExtensionAppearance {
             theme: Theme::Light,
+            resolved_theme: Some(ResolvedTheme::Light),
             accent: Accent::Custom,
             custom_accent: "#abcdef".to_owned(),
         });
@@ -3439,7 +3505,32 @@ mod tests {
         assert_eq!(config["hold"], false);
         assert_eq!(
             config["appearance"],
-            json!({ "theme": "light", "accent": "custom", "customAccent": "#abcdef" })
+            json!({ "theme": "light", "resolvedTheme": "light", "accent": "custom", "customAccent": "#abcdef" })
+        );
+
+        // Switching only `resolved_theme` while `theme == Auto` broadcasts a fresh config update.
+        bridge.set_appearance(ExtensionAppearance {
+            theme: Theme::Auto,
+            resolved_theme: Some(ResolvedTheme::Dark),
+            accent: Accent::Custom,
+            custom_accent: "#abcdef".to_owned(),
+        });
+        let auto_dark = answer(&helper);
+        assert_eq!(
+            auto_dark["appearance"],
+            json!({ "theme": "auto", "resolvedTheme": "dark", "accent": "custom", "customAccent": "#abcdef" })
+        );
+
+        bridge.set_appearance(ExtensionAppearance {
+            theme: Theme::Auto,
+            resolved_theme: Some(ResolvedTheme::Light),
+            accent: Accent::Custom,
+            custom_accent: "#abcdef".to_owned(),
+        });
+        let auto_light = answer(&helper);
+        assert_eq!(
+            auto_light["appearance"],
+            json!({ "theme": "auto", "resolvedTheme": "light", "accent": "custom", "customAccent": "#abcdef" })
         );
     }
 

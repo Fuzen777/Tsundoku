@@ -238,6 +238,18 @@ pub(crate) fn processes() -> Vec<RunningProcess> {
     processes
 }
 
+/// Whether Windows apps use dark mode (`AppsUseLightTheme == 0`), or `None` when unreadable or not on Windows.
+#[cfg(windows)]
+pub fn windows_prefers_dark() -> Option<bool> {
+    const KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    registry::user_number(KEY, "AppsUseLightTheme").map(|value| value == 0)
+}
+
+#[cfg(not(windows))]
+pub fn windows_prefers_dark() -> Option<bool> {
+    None
+}
+
 /// The first build of Windows 10 (1809) whose composition supports Acrylic translucency.
 pub const FIRST_ACRYLIC_WINDOWS_BUILD: u32 = 17763;
 
@@ -309,12 +321,12 @@ mod registry {
 
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
-        HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
     };
 
     /// A text value under `HKEY_LOCAL_MACHINE`.
     pub fn text(key: &str, name: &str) -> Option<String> {
-        let data = value(key, name, RRF_RT_REG_SZ)?;
+        let data = value(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ)?;
         let characters: Vec<u16> = data
             .as_chunks::<2>()
             .0
@@ -327,11 +339,17 @@ mod registry {
 
     /// A number (DWORD) value under `HKEY_LOCAL_MACHINE`.
     pub fn number(key: &str, name: &str) -> Option<u32> {
-        let data = value(key, name, RRF_RT_REG_DWORD)?;
+        let data = value(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_DWORD)?;
         Some(u32::from_le_bytes(data.get(..4)?.try_into().ok()?))
     }
 
-    fn value(key: &str, name: &str, kind: u32) -> Option<Vec<u8>> {
+    /// A number (DWORD) value under `HKEY_CURRENT_USER`.
+    pub fn user_number(key: &str, name: &str) -> Option<u32> {
+        let data = value(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD)?;
+        Some(u32::from_le_bytes(data.get(..4)?.try_into().ok()?))
+    }
+
+    fn value(root: HKEY, key: &str, name: &str, kind: u32) -> Option<Vec<u8>> {
         let key = wide(key);
         let name = wide(name);
         let mut size = 0u32;
@@ -339,7 +357,7 @@ mod registry {
         // the second writes at most `size` bytes into `data`, which has that many.
         unsafe {
             let status = RegGetValueW(
-                HKEY_LOCAL_MACHINE,
+                root,
                 key.as_ptr(),
                 name.as_ptr(),
                 kind,
@@ -352,7 +370,7 @@ mod registry {
             }
             let mut data = vec![0u8; size as usize];
             let status = RegGetValueW(
-                HKEY_LOCAL_MACHINE,
+                root,
                 key.as_ptr(),
                 name.as_ptr(),
                 kind,

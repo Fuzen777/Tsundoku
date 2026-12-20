@@ -130,36 +130,57 @@
     const TOAST_TTL_MS = 2600
     const EXIT_MS = 160
     const APPEARANCE_KEY = 'tsundokuAppearance'
+    const THEME_OVERRIDE_KEY = 'tsundokuThemeOverride'
     const THEMES = ['auto', 'light', 'dark']
+    const RESOLVED_THEMES = ['light', 'dark']
+    const THEME_OVERRIDES = ['follow', 'light', 'dark', 'auto']
     const ACCENTS = ['indigo', 'teal', 'green', 'amber', 'rose', 'purple', 'custom']
     const DEFAULT_ACCENT_HEX = '#165e83'
     const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 
-    let toastAppearance = { theme: 'auto', accent: 'indigo', customAccent: DEFAULT_ACCENT_HEX }
+    let toastAppearance = { theme: 'auto', resolvedTheme: null, accent: 'indigo', customAccent: DEFAULT_ACCENT_HEX }
+    let toastThemeOverride = 'follow'
     let host = null
     let stack = null
     const active = []
 
+    const effectiveToastTheme = () => {
+      if (toastThemeOverride !== 'follow') return toastThemeOverride
+      return toastAppearance.resolvedTheme ?? toastAppearance.theme
+    }
+
     const applyHostAppearance = (targetHost) => {
       if (!targetHost) return
-      targetHost.dataset.theme = toastAppearance.theme
+      targetHost.dataset.theme = effectiveToastTheme()
       targetHost.dataset.accent = toastAppearance.accent
       targetHost.style.setProperty('--accent-custom', toastAppearance.customAccent)
     }
 
     const updateToastAppearance = (raw) => {
       const theme = typeof raw?.theme === 'string' && THEMES.includes(raw.theme) ? raw.theme : 'auto'
+      const resolvedTheme =
+        theme === 'light' || theme === 'dark'
+          ? theme
+          : typeof raw?.resolvedTheme === 'string' && RESOLVED_THEMES.includes(raw.resolvedTheme)
+            ? raw.resolvedTheme
+            : null
       const accent = typeof raw?.accent === 'string' && ACCENTS.includes(raw.accent) ? raw.accent : 'indigo'
       const rawHex = typeof raw?.customAccent === 'string' ? raw.customAccent.trim().toLowerCase() : ''
       const customAccent = /^#[0-9a-f]{6}$/.test(rawHex) ? rawHex : DEFAULT_ACCENT_HEX
-      toastAppearance = { theme, accent, customAccent }
+      toastAppearance = { theme, resolvedTheme, accent, customAccent }
+      applyHostAppearance(host)
+    }
+
+    const updateToastThemeOverride = (raw) => {
+      toastThemeOverride = typeof raw === 'string' && THEME_OVERRIDES.includes(raw) ? raw : 'follow'
       applyHostAppearance(host)
     }
 
     void browser.storage.local
-      .get([APPEARANCE_KEY])
+      .get([APPEARANCE_KEY, THEME_OVERRIDE_KEY])
       .then((stored) => {
         if (stored?.[APPEARANCE_KEY]) updateToastAppearance(stored[APPEARANCE_KEY])
+        if (THEME_OVERRIDE_KEY in (stored ?? {})) updateToastThemeOverride(stored[THEME_OVERRIDE_KEY])
       })
       .catch(() => null)
 
@@ -167,6 +188,9 @@
       if (area !== 'local') return
       if (changes[APPEARANCE_KEY]?.newValue) {
         updateToastAppearance(changes[APPEARANCE_KEY].newValue)
+      }
+      if (THEME_OVERRIDE_KEY in changes) {
+        updateToastThemeOverride(changes[THEME_OVERRIDE_KEY].newValue)
       }
     })
 

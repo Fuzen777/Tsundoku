@@ -545,8 +545,29 @@ pub fn run() {
                 .build(),
         )
         .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                toast_overlay::clear_and_destroy(window.app_handle());
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::Destroyed => {
+                    toast_overlay::clear_and_destroy(window.app_handle());
+                }
+                tauri::WindowEvent::ThemeChanged(new_theme) => {
+                    let handle = window.app_handle();
+                    if let (Some(settings), Some(browser)) = (
+                        handle.try_state::<Arc<SettingsStore>>(),
+                        handle.try_state::<browser::Browser>(),
+                    ) {
+                        let saved_appearance = settings.get().appearance;
+                        if saved_appearance.theme == tsundoku_core::settings::Theme::Auto {
+                            browser.appearance_changed(
+                                &saved_appearance,
+                                Some(appearance::resolved_from_tauri_theme(*new_theme)),
+                            );
+                        }
+                    }
+                }
+                _ => {}
             }
         })
         .plugin(tauri_plugin_opener::init())
@@ -610,6 +631,12 @@ pub fn run() {
             // stop the app.
             let saved_appearance = app.state::<Arc<SettingsStore>>().get().appearance;
             let _ = appearance::apply_theme(&window, saved_appearance.theme);
+            if let Some(browser) = app.try_state::<browser::Browser>() {
+                browser.appearance_changed(
+                    &saved_appearance,
+                    appearance::resolve_theme(app.handle(), saved_appearance.theme),
+                );
+            }
             app.state::<appearance::Backdrop>()
                 .apply(&window, saved_appearance.backdrop);
 

@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.3.1 · 2026-12-20
+
+### Improved
+
+- **Browser Extension Theme Sync & Override** - When Tsundoku is set to **Auto**, the browser extension (`0.5.15`) now receives Tsundoku's active light or dark look (including live Windows theme changes) instead of following the browser's color scheme, and adds a **Theme** setting in **Extension Options** (**Follow Tsundoku**, **Light**, **Dark**, **Browser Auto**) while keeping your accent color synced across all modes.
+
 ## 0.3.0 - 2026-12-20
 
 Everything since 0.2.0. Tsundoku gains built-in torrents, full browser extension hand-over and popup monitoring, Download Options with live clip trimming, in-app previews, named packages, Pixiv/Fanbox/Patreon support, mirror folding, remote `.zip` peeking, adaptive Feeds scheduling, tabbed Settings, and the new shared What's New dialog.

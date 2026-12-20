@@ -24,8 +24,8 @@ mod url_status;
 pub use self::bridge::{
     Bridge, BridgeListener, BrowserConnection, BrowserStatus, ExtensionAppearance,
     ExtensionDownloadControl, ExtensionDownloadItem, ExtensionDownloadKind, ExtensionDownloadState,
-    ExtensionDownloadsSnapshot, ExtensionProgressIndicator, ExtensionToast, SentImagesOutcome,
-    SentLinkOutcome, ShippedExtension, TakeSink, magnet_display_name,
+    ExtensionDownloadsSnapshot, ExtensionProgressIndicator, ExtensionToast, ResolvedTheme,
+    SentImagesOutcome, SentLinkOutcome, ShippedExtension, TakeSink, magnet_display_name,
 };
 pub use self::look::{HOLD, LeftReason, Look, LookAnswer, REDIRECT_HOLD, client, look};
 pub(crate) use self::offer::host_of;

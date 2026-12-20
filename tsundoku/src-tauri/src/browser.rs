@@ -11,8 +11,9 @@ use tsundoku_core::browser::{
     Bridge, BridgeListener, BrowserImageBatch, BrowserStatus, BrowserStream, ExtensionAppearance,
     ExtensionDownloadControl, ExtensionDownloadItem, ExtensionDownloadKind, ExtensionDownloadState,
     ExtensionDownloadsSnapshot, ExtensionProgressIndicator, ExtensionToast, HelperRegistration,
-    Offer, SeenDownload, SeenRuleContext, SentImagesOutcome, SentLinkOutcome, ShippedExtension,
-    TakeSink, UrlStatus, extension, host_name, magnet_display_name, resolve_url_statuses,
+    Offer, ResolvedTheme, SeenDownload, SeenRuleContext, SentImagesOutcome, SentLinkOutcome,
+    ShippedExtension, TakeSink, UrlStatus, extension, host_name, magnet_display_name,
+    resolve_url_statuses,
 };
 use tsundoku_core::downloads::{
     AdoptedDirect, BrowserCookies, DownloadQueue, QueueState, TakenDirect, video_for_direct,
@@ -70,10 +71,17 @@ impl Browser {
         }
     }
 
-    /// Updates connected extensions when Settings → Appearance changes theme or accent color.
-    pub fn appearance_changed(&self, appearance: &AppearanceSettings) {
+    /// Updates connected extensions when Settings → Appearance or the resolved Windows theme changes.
+    pub fn appearance_changed(
+        &self,
+        appearance: &AppearanceSettings,
+        resolved_theme: Option<ResolvedTheme>,
+    ) {
         if let Some(bridge) = &self.bridge {
-            bridge.set_appearance(ExtensionAppearance::from(appearance));
+            bridge.set_appearance(ExtensionAppearance::from_settings(
+                appearance,
+                resolved_theme,
+            ));
         }
     }
 
@@ -765,7 +773,11 @@ pub fn start(
     if let Some(bridge) = &bridge {
         bridge.set_rules_hold(hold_rules);
         bridge.set_custom_notifications(settings.get().adding.custom_notifications);
-        bridge.set_appearance(ExtensionAppearance::from(&settings.get().appearance));
+        let saved_appearance = settings.get().appearance;
+        bridge.set_appearance(ExtensionAppearance::from_settings(
+            &saved_appearance,
+            crate::appearance::resolve_theme(app, saved_appearance.theme),
+        ));
         let cloned = Arc::clone(bridge);
         let cookies: Arc<dyn BrowserCookies> = cloned;
         queue.set_browser_cookies(Arc::downgrade(&cookies));
