@@ -1922,6 +1922,7 @@ export const standIns = {
     backdrop: "off",
     accent: "indigo",
     customAccent: "#165e83",
+    progressBarHeight: "normal",
     sidebarCollapsed: false,
     virtualizeAbove: 300,
   } as AppearanceSettings,

@@ -219,7 +219,7 @@ interface ChoiceCardProps {
 
 function ChoiceCard({ icon, title, description, children }: ChoiceCardProps) {
   return (
-    <Card className="flex flex-col gap-3 p-4">
+    <Card className="relative flex flex-col gap-3 p-4">
       <IconHeading icon={icon} title={title} description={description} />
       {/* min-w-0: a fieldset is at least as wide as its content by default, so a long path would overflow the card. */}
       <fieldset className="flex min-w-0 flex-col gap-1">
@@ -352,7 +352,7 @@ interface SetupToolCardProps {
 function SetupToolCard({ id, found, size, choice, onChoose, outcome, working }: SetupToolCardProps) {
   const stage = useToolStage(id)
   return (
-    <Card className="flex flex-col gap-3 p-4">
+    <Card className="relative flex flex-col gap-3 p-4">
       <ToolHeading id={id} />
       {outcome?.state === "ready" ? (
         <StatusMessage tone="success" message={strings.setup.ready(outcome.status.version)} />

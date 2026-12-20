@@ -111,7 +111,7 @@ export function PreviewCard({
   return (
     // A picker's items scroll in their own column, so the card stays within 60% of the window; with notices above it
     // too (an update's What's New), it gives up room before the view does, its items first, then scrolling whole.
-    <Card className={classes("flex flex-col gap-3 p-4", picking && "max-h-[60vh] min-h-0 overflow-y-auto")}>
+    <Card className={classes("relative flex flex-col gap-3 p-4", picking && "max-h-[60vh] min-h-0 overflow-y-auto")}>
       {state.stage === "loading" && <LoadingPreview state={state} onClose={onClose} />}
       {state.stage === "failed" &&
         (needsPassword(state.error) ? (
@@ -203,7 +203,7 @@ function LoadingPreview({
   const display = useListingProgressDisplay(state.progress, state.listing, fallback)
   const showsBar = state.listing !== null || state.progress !== null
   return (
-    <div className="flex flex-col gap-2">
+    <>
       <div className="flex items-center gap-3">
         <Loader2 size={16} className="shrink-0 animate-spin text-fg-secondary" />
         <div className="min-w-0 flex-1">
@@ -213,7 +213,7 @@ function LoadingPreview({
         <IconButton label={strings.preview.cancel} icon={X} onClick={onClose} />
       </div>
       {showsBar && <ProgressBar value={display.fraction} label={display.text} />}
-    </div>
+    </>
   )
 }
 

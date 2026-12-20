@@ -1115,9 +1115,9 @@ function FoldedPicker({ listing, details, picked, cacheOnDisk = false, onExpand,
 function RefreshProgressBanner({ progress, kind }: { progress: ListingProgress | null; kind: Listing["kind"] }) {
   const display = useListingProgressDisplay(progress, kind, strings.picker.refreshing)
   return (
-    <div className="flex flex-col gap-1">
+    <div className="relative overflow-hidden rounded-md border border-line bg-input/60 px-3 pt-1.5 pb-[calc(0.375rem+var(--progress-bar-height,4px))]">
       <p className="text-xs text-fg-secondary tabular-nums">{display.text}</p>
-      <ProgressBar value={display.fraction} label={display.text} />
+      <ProgressBar value={display.fraction} label={display.text} rounded="none" />
     </div>
   )
 }
@@ -1208,7 +1208,13 @@ function LoadRow({
       {error && <StatusMessage tone="danger" {...error} />}
       {loading !== null || pause ? (
         <>
-          <div className="flex flex-col items-center gap-1">
+          <div
+            className={classes(
+              "relative flex flex-col items-center gap-1",
+              !pause &&
+                "w-full max-w-lg overflow-hidden rounded-lg border border-line bg-card px-4 pt-2.5 pb-[calc(0.625rem+var(--progress-bar-height,4px))]",
+            )}
+          >
             <div className="flex items-center gap-3">
               {!pause && <Loader2 size={14} className="shrink-0 animate-spin text-accent" aria-hidden />}
               {pause ? (
@@ -1225,12 +1231,8 @@ function LoadRow({
             {!pause && loading !== "next" && loadProgress !== null && (
               <p className="text-xs text-fg-muted tabular-nums">{display.text}</p>
             )}
+            {!pause && <ProgressBar value={barFraction} label={display.text} />}
           </div>
-          {!pause && (
-            <div className="w-full max-w-md">
-              <ProgressBar value={barFraction} label={display.text} />
-            </div>
-          )}
           {note ? (
             <p className="max-w-xl text-center text-xs text-fg-secondary">{note}</p>
           ) : (

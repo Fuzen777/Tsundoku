@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.227 · 2026-12-20
+
+### Added
+
+- **Unified Border-Hugging Progress Bars & Configurable Height (TSUN-143)**: converted `ProgressBar` to hug the bottom border of its host container across **Downloads** rows/tiles/source groups/packages, **Feeds** source cards, **Preview Card**, **Listing Picker**, **Update Banner**, **Tools**, and **First-Run Setup** (matching **Torrents** so progress bars take zero extra vertical space), and reused it inside `TorrentEdgeBar`. Added a live **Progress Bar Height** setting (**Normal** `4px`, **Medium** `6px`, **Tall** `8px`) under **Settings → General → Appearance** powered by `--progress-bar-height`, with dynamic bottom-padding compensation on torrent rows and picker banners.
+
 ## 0.2.226 · 2026-12-20
 
 ### Fixed

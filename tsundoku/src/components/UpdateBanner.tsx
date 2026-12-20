@@ -43,7 +43,7 @@ export function UpdateBanner() {
     text.downloading(formatBytes(progress.received), progress.total === null ? null : formatBytes(progress.total))
 
   return (
-    <Card className="flex flex-col gap-3 p-4">
+    <Card className="relative flex flex-col gap-3 p-4">
       <div className="flex items-center gap-3">
         <CircleArrowUp size={18} className="shrink-0 text-accent" />
         <p className="min-w-0 flex-1 font-medium">{text.available(update.version)}</p>
@@ -59,10 +59,7 @@ export function UpdateBanner() {
         )}
       </div>
       {progress && progressText && (
-        <div className="flex flex-col gap-1.5">
-          <ProgressBar value={progress.total ? progress.received / progress.total : undefined} label={progressText} />
-          <p className="text-xs text-fg-secondary tabular-nums">{progressText}</p>
-        </div>
+        <p className="text-xs text-fg-secondary tabular-nums">{progressText}</p>
       )}
       {update.notes ? (
         <div className="ml-7.5 flex flex-col gap-2">
@@ -79,6 +76,9 @@ export function UpdateBanner() {
         </div>
       )}
       {error && <StatusMessage tone="danger" {...error} />}
+      {progress && progressText && (
+        <ProgressBar value={progress.total ? progress.received / progress.total : undefined} label={progressText} />
+      )}
     </Card>
   )
 }

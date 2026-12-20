@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Check, Pipette } from "lucide-react"
 import type { Accent } from "../../bindings/Accent"
 import type { AppearanceSettings } from "../../bindings/AppearanceSettings"
+import type { ProgressBarHeight } from "../../bindings/ProgressBarHeight"
 import type { Theme } from "../../bindings/Theme"
 import type { WindowBackdrop } from "../../bindings/WindowBackdrop"
 import { pickColor } from "../../api"
@@ -24,6 +25,12 @@ const THEME_OPTIONS = [
 ] as const satisfies readonly { value: Theme; label: string }[]
 
 const ACCENTS: readonly Accent[] = ["indigo", "teal", "green", "amber", "rose", "purple"]
+
+const PROGRESS_BAR_HEIGHT_OPTIONS = [
+  { value: "normal", label: text.progressBarHeights.normal, hint: text.progressBarHeightHints.normal },
+  { value: "medium", label: text.progressBarHeights.medium, hint: text.progressBarHeightHints.medium },
+  { value: "tall", label: text.progressBarHeights.tall, hint: text.progressBarHeightHints.tall },
+] as const satisfies readonly { value: ProgressBarHeight; label: string; hint: string }[]
 
 const SWATCH_CLASSES =
   "flex size-7 items-center justify-center rounded-full bg-accent-fill text-on-accent transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40"
@@ -110,6 +117,15 @@ export function AppearanceSection() {
             })}
             <CustomAccentSwatch options={options} onPick={(customAccent) => void save({ accent: "custom", customAccent })} />
           </div>
+        </Field>
+        <Field label={text.progressBarHeight} hint={text.progressBarHeightHint}>
+          <SegmentedControl
+            label={text.progressBarHeight}
+            options={PROGRESS_BAR_HEIGHT_OPTIONS}
+            value={options?.progressBarHeight ?? "normal"}
+            disabled={!options}
+            onChange={(progressBarHeight) => void save({ progressBarHeight })}
+          />
         </Field>
         {error && <StatusMessage tone="danger" {...error} />}
       </Card>

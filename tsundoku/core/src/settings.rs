@@ -910,6 +910,17 @@ impl WatchedSettings {
     }
 }
 
+/// Height of border-hugging progress bars across cards, rows, and tiles (`--progress-bar-height`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ProgressBarHeight {
+    #[default]
+    Normal,
+    Medium,
+    Tall,
+}
+
 /// How Tsundoku looks. Settings → Appearance edits it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
@@ -925,6 +936,8 @@ pub struct AppearanceSettings {
     /// The color picked for `Accent::Custom`, as `#rrggbb`, kept when another accent is picked. The UI works out its
     /// shades for light and dark.
     pub custom_accent: String,
+    /// Height of border-hugging progress bars across cards, rows, and tiles.
+    pub progress_bar_height: ProgressBarHeight,
     /// Whether the sidebar is folded to a narrow strip, its chapters hidden and the add bar's buttons as icons alone.
     /// Its Collapse Sidebar and Expand Sidebar buttons change it.
     pub sidebar_collapsed: bool,
@@ -949,6 +962,7 @@ impl Default for AppearanceSettings {
             backdrop: WindowBackdrop::default(),
             accent: Accent::default(),
             custom_accent: DEFAULT_CUSTOM_ACCENT.to_owned(),
+            progress_bar_height: ProgressBarHeight::default(),
             sidebar_collapsed: false,
             virtualize_above: DEFAULT_VIRTUALIZE_ABOVE,
         }
@@ -2338,6 +2352,29 @@ mod tests {
         }
         .checked();
         assert_eq!(clamped.virtualize_above, MAX_VIRTUALIZE_ABOVE);
+    }
+
+    #[test]
+    fn appearance_progress_bar_height_defaults_and_round_trips() {
+        assert_eq!(
+            AppearanceSettings::default().progress_bar_height,
+            ProgressBarHeight::Normal
+        );
+        let legacy = Settings::from_json(br#"{ "appearance": { "theme": "dark" } }"#).unwrap();
+        assert_eq!(
+            legacy.appearance.progress_bar_height,
+            ProgressBarHeight::Normal
+        );
+        for (height, expected) in [
+            (ProgressBarHeight::Normal, r#""normal""#),
+            (ProgressBarHeight::Medium, r#""medium""#),
+            (ProgressBarHeight::Tall, r#""tall""#),
+        ] {
+            let encoded = serde_json::to_string(&height).unwrap();
+            assert_eq!(encoded, expected);
+            let decoded: ProgressBarHeight = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, height);
+        }
     }
 
     #[test]

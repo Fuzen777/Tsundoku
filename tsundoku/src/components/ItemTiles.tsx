@@ -298,14 +298,14 @@ export function ItemTile({
             <span className="truncate">{warning}</span>
           </span>
         ) : (
-          bottom && <span className="absolute inset-x-1 bottom-1">{bottom}</span>
+          bottom
         )}
       </div>
       {bottomRight && labels !== "hidden" && (
         <span
           className={classes(
             "absolute right-1 z-10 origin-bottom-right",
-            bottom ? "bottom-2.5" : "bottom-1",
+            bottom ? "bottom-[calc(0.25rem+var(--progress-bar-height,4px))]" : "bottom-1",
             labels !== "full" && "scale-75",
           )}
         >

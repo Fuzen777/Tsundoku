@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react"
 import type { Accent } from "./bindings/Accent"
 import type { AppInfo } from "./bindings/AppInfo"
 import type { AppearanceSettings } from "./bindings/AppearanceSettings"
+import type { ProgressBarHeight } from "./bindings/ProgressBarHeight"
 import type { Theme } from "./bindings/Theme"
 import type { WindowBackdrop } from "./bindings/WindowBackdrop"
 
@@ -104,12 +105,33 @@ export function useWindowsDark(): boolean {
   )
 }
 
-/** The theme, window backdrop and accent, as Settings → Appearance has them. */
+/** Resolves the configured border-hugging progress bar height to its CSS pixel value. */
+export function progressBarHeightPx(height?: ProgressBarHeight): string {
+  switch (height) {
+    case "medium":
+      return "6px"
+    case "tall":
+      return "8px"
+    case "normal":
+    case undefined:
+      return "4px"
+  }
+}
+
+/** Updates `:root`'s `--progress-bar-height` custom property live so every progress bar resizes together. */
+export function applyProgressBarHeight(height?: ProgressBarHeight) {
+  const root = document.documentElement
+  root.style.setProperty("--progress-bar-height", progressBarHeightPx(height))
+  root.dataset.progressBarHeight = height ?? "normal"
+}
+
+/** The theme, window backdrop, accent, and progress bar height, as Settings → Appearance has them. */
 export function applyAppearance(
-  { theme, backdrop, accent, customAccent }: AppearanceSettings,
+  { theme, backdrop, accent, customAccent, progressBarHeight }: AppearanceSettings,
   support?: BackdropSupport,
 ) {
   applyTheme(theme)
   applyBackdrop(backdrop, support)
   applyAccent(accent, customAccent)
+  applyProgressBarHeight(progressBarHeight)
 }

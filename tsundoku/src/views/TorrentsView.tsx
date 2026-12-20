@@ -1036,7 +1036,13 @@ function TorrentRow({
     return (
       <Card
         data-select-key={String(torrent.id)}
-        className={classes(TORRENT_COLUMNS, "relative pr-3 pl-4", hasEdgeBar ? "pt-1 pb-2" : "py-1", ringed, focusable)}
+        className={classes(
+          TORRENT_COLUMNS,
+          "relative pr-3 pl-4",
+          hasEdgeBar ? "pt-1 pb-[calc(0.25rem+var(--progress-bar-height,4px))]" : "py-1",
+          ringed,
+          focusable,
+        )}
         {...cardEvents}
       >
         {selectCheckbox}
@@ -1064,7 +1070,12 @@ function TorrentRow({
   return (
     <Card
       data-select-key={String(torrent.id)}
-      className={classes("relative flex flex-col gap-2", hasEdgeBar ? "px-3 pt-3 pb-4" : "p-3", ringed, focusable)}
+      className={classes(
+        "relative flex flex-col gap-2",
+        hasEdgeBar ? "px-3 pt-3 pb-[calc(0.75rem+var(--progress-bar-height,4px))]" : "p-3",
+        ringed,
+        focusable,
+      )}
       {...cardEvents}
     >
       <div className="flex items-center gap-3">

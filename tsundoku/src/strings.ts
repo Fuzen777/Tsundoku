@@ -3155,6 +3155,19 @@ export const strings = {
       purple: "Purple",
       custom: "Pick a Color",
     },
+    progressBarHeight: "Progress Bar Height",
+    progressBarHeightHint:
+      "Height of the border-hugging progress bars across Downloads, Torrents, Feeds and tool updates.",
+    progressBarHeights: {
+      normal: "Normal",
+      medium: "Medium",
+      tall: "Tall",
+    },
+    progressBarHeightHints: {
+      normal: "4 px — compact default.",
+      medium: "6 px — slightly easier to spot at a glance.",
+      tall: "8 px — bold progress bar.",
+    },
     virtualizeAbove: "Virtualize Lists Above",
     virtualizeAboveUnit: "items",
     virtualizeAboveHint:

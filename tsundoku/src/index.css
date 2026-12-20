@@ -107,6 +107,7 @@
 
 :root {
   color-scheme: light dark;
+  --progress-bar-height: 4px;
 }
 
 /* Overlapping dual-handle range slider used by ClipTrimmer.tsx (TSUN-131): tracks stay click-through so both thumbs

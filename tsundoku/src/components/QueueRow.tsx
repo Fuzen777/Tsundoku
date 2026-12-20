@@ -245,7 +245,7 @@ export function QueueRow({
       tabIndex={canSpacePreview ? 0 : undefined}
       // A download that just finished flashes green as it's drawn, in Downloading or again under Done.
       className={classes(
-        "flex items-start gap-3 p-3",
+        "relative flex items-start gap-3 p-3",
         canSpacePreview && "focus-visible:outline-2 focus-visible:outline-accent",
         justFinished(item.id) && "motion-safe:animate-finished",
       )}
@@ -315,16 +315,6 @@ export function QueueRow({
             }
           />
         </div>
-        {(item.state === "running" || savingInWindow) ? (
-          <ProgressBar value={progress?.fraction ?? undefined} label={stage} />
-        ) : (
-          (item.state === "stopped" || item.state === "waiting") &&
-          hasMeaningfulProgress(progress) &&
-          progress.fraction !== null &&
-          progress.fraction > 0 && (
-            <ProgressBar value={progress.fraction} label={stage} tone="muted" />
-          )
-        )}
         {hold && (
           <StatusMessage tone="neutral" message={describeHold(hold)} detail={holdTimeLeft ?? undefined}>
             {hold.kind === "browserCheck" && (
@@ -472,6 +462,16 @@ export function QueueRow({
         )}
         {onHide && <IconButton label={strings.tiles.hideDetails} icon={PanelBottomClose} onClick={onHide} />}
       </div>
+      {item.state === "running" || savingInWindow ? (
+        <ProgressBar value={progress?.fraction ?? undefined} label={stage} />
+      ) : (
+        (item.state === "stopped" || item.state === "waiting") &&
+        hasMeaningfulProgress(progress) &&
+        progress.fraction !== null &&
+        progress.fraction > 0 && (
+          <ProgressBar value={progress.fraction} label={stage} tone="muted" />
+        )
+      )}
       {menu.at && (
         <ContextMenu
           label={strings.tiles.menu(item.video.title)}

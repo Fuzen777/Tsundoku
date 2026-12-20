@@ -1,4 +1,6 @@
-import { useState } from "react"
+import { useContext, useState } from "react"
+import { progressBarTrackClasses, type ProgressBarRounded } from "../progressBar"
+import { FlatCardContext } from "../tileRows"
 import { classes } from "./styles"
 
 interface ProgressBarProps {
@@ -8,14 +10,17 @@ interface ProgressBarProps {
   label: string
   /** Accent while active; muted for paused downloads keeping partial progress. */
   tone?: "accent" | "muted"
+  /** Bottom corner rounding matching the host `relative` container (`card` by default, `tile`, or `none`). */
+  rounded?: ProgressBarRounded
 }
 
 /**
- * A thin bar for an action in progress. Its fill glides to each new value over half a second, about as often as a
- * download's progress comes, so it moves steadily rather than in steps (DESIGN.md → Motion); going back, such as a
- * download's next file starting, it jumps.
+ * A border-hugging bottom-edge bar for an action in progress. Its height follows `--progress-bar-height` from
+ * Settings → General → Appearance, and its fill glides to each new value over half a second (DESIGN.md → Motion); going
+ * back, such as a download's next file starting, it jumps.
  */
-export function ProgressBar({ value, label, tone = "accent" }: ProgressBarProps) {
+export function ProgressBar({ value, label, tone = "accent", rounded = "card" }: ProgressBarProps) {
+  const flat = useContext(FlatCardContext)
   const percent = value === undefined ? undefined : Math.round(Math.min(Math.max(value, 0), 1) * 100)
   const [last, setLast] = useState(percent)
   const [rising, setRising] = useState(true)
@@ -31,14 +36,14 @@ export function ProgressBar({ value, label, tone = "accent" }: ProgressBarProps)
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent}
-      className="relative h-1 overflow-hidden rounded-full bg-line"
+      className={progressBarTrackClasses(rounded, flat)}
     >
       {percent === undefined ? (
-        !muted && <div className="absolute inset-y-0 left-0 w-1/3 animate-indeterminate rounded-full bg-accent" />
+        !muted && <div className="absolute inset-y-0 left-0 w-1/3 animate-indeterminate bg-accent" />
       ) : (
         <div
           className={classes(
-            "h-full rounded-full",
+            "h-full",
             muted
               ? "bg-fg-muted/50"
               : classes("bg-accent", rising && "transition-[width] duration-500 ease-linear motion-reduce:transition-none"),

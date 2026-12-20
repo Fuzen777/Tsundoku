@@ -64,7 +64,7 @@ export function ToolsSection() {
     <Section title={strings.settings.tools}>
       {overview.data ? (
         <>
-          <Card className="flex flex-col gap-3 p-4">
+          <Card className="relative flex flex-col gap-3 p-4">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <Button size="sm" loading={updateAll.isPending} onClick={() => updateAll.mutate()}>
                 {strings.settings.updateAll}
@@ -255,7 +255,7 @@ function ToolCard({ status, channel, updatingAll }: ToolCardProps) {
   }
 
   return (
-    <Card className="flex flex-col gap-3 p-4">
+    <Card className="relative flex flex-col gap-3 p-4">
       <ToolHeading id={id}>{status.setup && <SourceBadge setup={status.setup} />}</ToolHeading>
       <ToolDetails status={status} />
       {updateDaily && isManaged && <p className="text-xs text-fg-muted">{strings.settings.updatesDaily}</p>}

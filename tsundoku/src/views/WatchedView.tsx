@@ -611,7 +611,7 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
   const checkProgress = useWatchedProgress(source)
   const checkingDisplay = useListingProgressDisplay(checkProgress, source.kind, text.checking)
   return (
-    <Card className={classes("flex flex-col gap-3 p-4", effectivelyDisabled && "opacity-75")}>
+    <Card className={classes("relative flex flex-col gap-3 p-4", effectivelyDisabled && "opacity-75")}>
       <div className="flex items-start gap-3" onContextMenu={menu.onContextMenu} onKeyDown={menu.openFromKey}>
         <button
           type="button"

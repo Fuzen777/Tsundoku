@@ -80,7 +80,7 @@ export function QueueSourceHeader({ source, items, folded, onFold }: QueueSource
   })()
 
   return (
-    <Card className="flex flex-col gap-2 p-3" aria-label={name} onContextMenu={menu.onContextMenu}>
+    <Card className="relative flex flex-col gap-2 p-3" aria-label={name} onContextMenu={menu.onContextMenu}>
       {/* The controls move under the name when both don't fit on one line, so the name stays readable. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-64 flex-1 items-center gap-3">

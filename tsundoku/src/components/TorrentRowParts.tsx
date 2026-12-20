@@ -32,7 +32,9 @@ import {
   type TorrentSlots,
   type TorrentTone,
 } from "../torrents"
+import { EDGE_PROGRESS_TRACK } from "../progressBar"
 import { SiteIcon } from "./SiteIcon"
+import { ProgressBar } from "./ProgressBar"
 import { classes } from "./styles"
 
 /** Each tone's look (DESIGN.md → Torrent Health): the tile and a chip tinted with it, the stage and the stats it's
@@ -199,7 +201,11 @@ export function TorrentPieceBar({ pieces, edge = false }: { pieces: string; edge
       role="img"
       aria-label={strings.torrents.pieces}
       data-tooltip={strings.torrents.pieces}
-      className={edge ? classes(EDGE, "flex") : "flex h-1 overflow-hidden rounded-full bg-line"}
+      className={
+        edge
+          ? classes(EDGE, "flex")
+          : "flex h-[var(--progress-bar-height,4px)] overflow-hidden rounded-full bg-line"
+      }
     >
       {pieceRuns(pieces).map((run, index) => (
         <div key={index} className={PIECE_FILLS[run.kind]} style={{ flex: `${run.length} 1 0` }} />
@@ -209,7 +215,7 @@ export function TorrentPieceBar({ pieces, edge = false }: { pieces: string; edge
 }
 
 /** Where a bar runs along a card's bottom edge: inside its 1 px border, following its 8 px corners. */
-const EDGE = "absolute inset-x-0 bottom-0 h-1 overflow-hidden rounded-b-[7px] bg-line"
+const EDGE = `${EDGE_PROGRESS_TRACK} rounded-b-[7px]`
 
 /** A started torrent's bar along its card's bottom edge (every layout since 0.2.87, Fuzen's ask): its pieces while it
  * downloads (`TorrentPieceBar`), else how far it's checked or moved while it's doing that, as the progress bar shows
@@ -218,27 +224,7 @@ const EDGE = "absolute inset-x-0 bottom-0 h-1 overflow-hidden rounded-b-[7px] bg
 export function TorrentEdgeBar({ torrent, progress, piecesOnly = false }: TorrentPartProps & { piecesOnly?: boolean }) {
   if (!torrentHasEdgeBar(torrent, progress, piecesOnly)) return null
   if (torrent.state === "downloading" && progress?.pieces) return <TorrentPieceBar pieces={progress.pieces} edge />
-  const fraction = torrentFraction(torrent, progress)
-  const percent = fraction === undefined ? undefined : Math.round(Math.min(Math.max(fraction, 0), 1) * 100)
-  return (
-    <div
-      role="progressbar"
-      aria-label={strings.torrents.slots.progress}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={percent}
-      className={EDGE}
-    >
-      {percent === undefined ? (
-        <div className="absolute inset-y-0 left-0 w-1/3 animate-indeterminate bg-accent" />
-      ) : (
-        <div
-          className="h-full bg-accent transition-[width] duration-500 ease-linear motion-reduce:transition-none"
-          style={{ width: `${percent}%` }}
-        />
-      )}
-    </div>
-  )
+  return <ProgressBar value={torrentFraction(torrent, progress)} label={strings.torrents.slots.progress} />
 }
 
 // ---- Rings ------------------------------------------------------------------------------------------------------

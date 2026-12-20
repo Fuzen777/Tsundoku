@@ -313,9 +313,9 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
       }
       bottom={
         downloading ? (
-          <ProgressBar value={progress?.fraction ?? undefined} label={stage} />
+          <ProgressBar value={progress?.fraction ?? undefined} label={stage} rounded="tile" />
         ) : pausedFraction !== null ? (
-          <ProgressBar value={pausedFraction} label={stage} tone="muted" />
+          <ProgressBar value={pausedFraction} label={stage} tone="muted" rounded="tile" />
         ) : undefined
       }
       menuLabel={text.menu(video.title)}

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { backdropAttribute, effectiveWindowBackdrop, resolveTheme, toggledTheme } from "./theme"
+import {
+  backdropAttribute,
+  effectiveWindowBackdrop,
+  progressBarHeightPx,
+  resolveTheme,
+  toggledTheme,
+} from "./theme"
 
 const WIN_11 = { supportsMicaBackdrop: true, supportsTranslucentBackdrop: true }
 const WIN_10 = { supportsMicaBackdrop: false, supportsTranslucentBackdrop: true }
@@ -60,5 +66,14 @@ describe("backdropAttribute & effectiveWindowBackdrop", () => {
     expect(effectiveWindowBackdrop("translucent", LEGACY)).toBe("off")
     expect(backdropAttribute("mica", LEGACY)).toBe("solid")
     expect(backdropAttribute("translucent", LEGACY)).toBe("solid")
+  })
+})
+
+describe("progressBarHeightPx", () => {
+  it("maps Normal, Medium, Tall, and unset heights to CSS pixels", () => {
+    expect(progressBarHeightPx(undefined)).toBe("4px")
+    expect(progressBarHeightPx("normal")).toBe("4px")
+    expect(progressBarHeightPx("medium")).toBe("6px")
+    expect(progressBarHeightPx("tall")).toBe("8px")
   })
 })

@@ -7,10 +7,10 @@ import { ProgressBar } from "./ProgressBar"
 export function ToolStageProgress({ stage }: { stage: ToolStage }) {
   const { text, fraction } = describeStage(stage)
   return (
-    <div className="flex flex-col gap-1.5">
-      <ProgressBar value={fraction} label={text} />
+    <>
       <p className="text-xs text-fg-secondary tabular-nums">{text}</p>
-    </div>
+      <ProgressBar value={fraction} label={text} />
+    </>
   )
 }
 

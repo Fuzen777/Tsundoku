@@ -94,7 +94,7 @@ export function QueuePackageHeader({ pkg, items, folded, onFold, onEdit, onDisso
   })()
 
   return (
-    <Card className="flex flex-col gap-2 p-3" aria-label={pkg.name} onContextMenu={menu.onContextMenu}>
+    <Card className="relative flex flex-col gap-2 p-3" aria-label={pkg.name} onContextMenu={menu.onContextMenu}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-64 flex-1 items-center gap-3">
           <IconButton

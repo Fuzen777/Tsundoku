@@ -55,6 +55,13 @@ describe("settingsCatalog", () => {
     const micaHits = searchSettings("mica")
     expect(micaHits[0]).toMatchObject({ tab: "general", sectionId: "settings-appearance" })
 
+    const barHits = searchSettings("progress bar")
+    expect(barHits[0]).toMatchObject({
+      id: "progress-bar-height",
+      tab: "general",
+      sectionId: "settings-appearance",
+    })
+
     const pixivHits = searchSettings("pixiv")
     expect(pixivHits.some((hit) => hit.tab === "accounts" && hit.sectionId === "settings-sign-ins")).toBe(true)
 

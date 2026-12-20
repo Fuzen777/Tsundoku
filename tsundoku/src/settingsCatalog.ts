@@ -85,6 +85,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   entry("theme", "settings-appearance", text.theme, ["auto", "light", "dark", "mode", "color scheme", "appearance"]),
   entry("backdrop", "settings-appearance", text.backdrop, ["mica", "acrylic", "translucent", "transparent", "blur", "off", "window"]),
   entry("accent", "settings-appearance", text.accent, ["indigo", "teal", "green", "amber", "rose", "purple", "custom", "color", "swatch"]),
+  entry("progress-bar-height", "settings-appearance", text.progressBarHeight, ["progress", "bar", "height", "normal", "medium", "tall", "thick", "thin", "size"]),
   entry("keep-in-tray", "settings-background", text.keepInTray, ["tray", "background", "minimize", "close", "running"]),
   entry("start-with-windows", "settings-background", text.startWithWindows, ["startup", "boot", "windows", "autostart", "login"]),
   entry(
