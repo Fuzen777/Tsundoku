@@ -3456,7 +3456,16 @@ impl DownloadQueue {
             }),
             files: item.video.files,
             files_pause: pause,
-            picked_files: item.video.picked_shared_files(),
+            picked_files: if item
+                .video
+                .direct
+                .as_ref()
+                .is_some_and(|direct| direct.remote_archive_selectable == Some(false))
+            {
+                None
+            } else {
+                item.video.picked_shared_files()
+            },
             shared_file_name: if item.video.files.is_some() || item.direct.is_some() {
                 item.custom_name.clone().or_else(|| item.file_name.clone())
             } else {

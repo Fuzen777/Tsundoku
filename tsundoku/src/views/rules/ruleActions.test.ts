@@ -33,12 +33,12 @@ describe("describeActions", () => {
     expect(describeActions({ ...newRule(), unpack: "off" }, [audioMp3])).toEqual(["Leaves archives packed"])
   })
 
-  it("describes remote zip inspection overrides", () => {
+  it("describes remote archive inspection overrides", () => {
     expect(describeActions({ ...newRule(), inspectRemoteZip: true }, [audioMp3])).toEqual([
-      "Inspects remote .zip contents",
+      "Inspects remote archive contents",
     ])
     expect(describeActions({ ...newRule(), inspectRemoteZip: false }, [audioMp3])).toEqual([
-      "Downloads remote .zip whole",
+      "Downloads remote archive whole",
     ])
     expect(describeActions({ ...newRule(), inspectRemoteZip: undefined }, [audioMp3])).toEqual([])
   })

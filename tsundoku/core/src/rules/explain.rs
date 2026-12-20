@@ -500,7 +500,7 @@ pub fn explain(settings: &Settings, input: &ExplainInput<'_>) -> RuleExplanation
         });
     }
 
-    // 9. Remote ZIP inspection
+    // 9. Remote archive inspection
     let inspect_rule = inspect_remote_zip_rule(rules, &subject, input.picked_rule_id);
     if let Some(decided) = inspect_rule {
         aspect_winners.push((decided.rule, ExplainAspect::InspectRemoteZip));
@@ -514,7 +514,14 @@ pub fn explain(settings: &Settings, input: &ExplainInput<'_>) -> RuleExplanation
             .to_owned(),
             source: rule_source(decided.rule, None),
         });
-    } else if input.video.url.to_ascii_lowercase().contains(".zip") {
+    } else if input
+        .video
+        .direct
+        .as_ref()
+        .is_some_and(|direct| direct.remote_zip_inspectable || direct.remote_zip_inspected)
+        || crate::remote_zip::detect_format(&input.video.title, "").is_some()
+        || crate::remote_zip::detect_format_from_url(&input.video.url).is_some()
+    {
         outcomes.push(DecisionOutcome {
             aspect: ExplainAspect::InspectRemoteZip,
             value: if settings.downloads.unpack.inspect_remote_zip {

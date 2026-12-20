@@ -5,7 +5,7 @@
 
 pub(crate) mod files;
 mod joined;
-mod rar;
+pub(crate) mod rar;
 mod sets;
 mod sevenz;
 mod zips;

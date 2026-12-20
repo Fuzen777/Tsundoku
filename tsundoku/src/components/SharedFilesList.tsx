@@ -95,6 +95,9 @@ interface SharedFilesListProps {
   /** Only shows the files, and which are picked: no box ticks them, and there are no type boxes (a torrent's files
    * once it started). */
   readOnly?: boolean
+  /** When `false`, hides per-file, folder, Select All, and type checkboxes completely (read-only preview for solid
+   * remote archives that must download in full). History marks still show. Defaults to `true`. */
+  selectable?: boolean
   /** List, a row per file in a tree of folders, or Gallery, a card per file under its folder's row (the files picker's
    * views). */
   view?: "list" | "gallery"
@@ -134,6 +137,7 @@ export function SharedFilesList({
   ofPost = false,
   disabled: disabledByOwner,
   readOnly = false,
+  selectable = true,
   view = "list",
   size = 2,
   fill = false,
@@ -144,7 +148,8 @@ export function SharedFilesList({
   onFilePreview,
   onChange,
 }: SharedFilesListProps) {
-  const disabled = disabledByOwner || readOnly
+  const showSelection = selectable
+  const disabled = disabledByOwner || readOnly || !showSelection
   const tree = useMemo(() => sharedTree(files), [files])
   const paths = useMemo(() => shownPaths(files), [files])
   const [folded, setFolded] = useState<ReadonlySet<string>>(
@@ -214,6 +219,7 @@ export function SharedFilesList({
   }
   // A post's files may come without sizes: the count then leaves the size out.
   const sized = useMemo(() => allSized(files), [files])
+  const totalBytes = useMemo(() => files.reduce((sum, file) => sum + (file.size ?? 0), 0), [files])
   const filtered = files.length > FILTER_ABOVE
   const shown: ShownFiles = {
     files,
@@ -221,6 +227,7 @@ export function SharedFilesList({
     picked,
     matching,
     disabled,
+    showSelection,
     markOf,
     progressOf,
     onToggleFile: toggleFile,
@@ -236,25 +243,33 @@ export function SharedFilesList({
   return (
     <div className={classes("flex flex-col gap-2", fill && "min-h-0 flex-1")}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <label className="flex min-w-0 items-center gap-2 text-fg-secondary">
-          {!readOnly && (
-            <input
-              ref={allBox}
-              type="checkbox"
-              className="size-4 shrink-0 accent-accent"
-              aria-label={allLabel}
-              data-tooltip={allLabel}
-              checked={scope.length > 0 && ticked === scope.length}
-              disabled={disabled || scope.length === 0}
-              onChange={(event) => onChange(withFiles(picked, scope, event.target.checked))}
-            />
-          )}
-          <span className="truncate tabular-nums">
-            {sized
-              ? text.count(picked.size, files.length, formatBytes(pickedBytes(files, picked)))
-              : strings.postFiles.count(picked.size, files.length)}
-          </span>
-        </label>
+        {showSelection ? (
+          <label className="flex min-w-0 items-center gap-2 text-fg-secondary">
+            {!readOnly && (
+              <input
+                ref={allBox}
+                type="checkbox"
+                className="size-4 shrink-0 accent-accent"
+                aria-label={allLabel}
+                data-tooltip={allLabel}
+                checked={scope.length > 0 && ticked === scope.length}
+                disabled={disabled || scope.length === 0}
+                onChange={(event) => onChange(withFiles(picked, scope, event.target.checked))}
+              />
+            )}
+            <span className="truncate tabular-nums">
+              {sized
+                ? text.count(picked.size, files.length, formatBytes(pickedBytes(files, picked)))
+                : strings.postFiles.count(picked.size, files.length)}
+            </span>
+          </label>
+        ) : (
+          <div className="flex min-w-0 items-center gap-2 text-fg-secondary">
+            <span className="truncate tabular-nums">
+              {sized ? text.previewCount(files.length, formatBytes(totalBytes)) : text.previewCountUnsized(files.length)}
+            </span>
+          </div>
+        )}
         {(filtered || controls) && (
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {filtered && (
@@ -272,7 +287,7 @@ export function SharedFilesList({
           </div>
         )}
       </div>
-      {!readOnly && types.length > 1 && (
+      {!readOnly && showSelection && types.length > 1 && (
         <div role="group" aria-label={text.types.label} className="flex flex-wrap items-center gap-x-4 gap-y-1">
           {types.map(({ type, files: ofType }) => (
             <TypeBox
@@ -307,6 +322,7 @@ interface ShownFiles {
   /** While filtering, the files that match. */
   matching: ReadonlySet<number> | null
   disabled: boolean
+  showSelection: boolean
   markOf: (index: number) => Mark | null
   progressOf?: (index: number) => FileProgress | null
   onToggleFile: (index: number, on: boolean) => void
@@ -374,6 +390,7 @@ function FileRows({ rows, shown, className }: { rows: readonly SharedRow[]; show
               mark={shown.markOf(row.index)}
               progress={shown.progressOf?.(row.index) ?? null}
               disabled={shown.disabled}
+              showSelection={shown.showSelection}
               onToggle={toggleRow}
               onMenu={shown.onFileMenu}
               onOpen={shown.onFileOpen}
@@ -399,6 +416,7 @@ function ShownFolderRow({ row, shown }: { row: Extract<SharedRow, { kind: "folde
       // While filtering, every folder is open and can't be folded.
       canFold={shown.matching === null}
       disabled={shown.disabled}
+      showSelection={shown.showSelection}
       onToggle={shown.onToggleFolder}
       onFold={shown.onFold}
     />
@@ -520,6 +538,7 @@ function FileCards({
                     progress={shown.progressOf?.(file.index) ?? null}
                     labels={labels}
                     disabled={shown.disabled}
+                    showSelection={shown.showSelection}
                     onToggle={toggleCard}
                     onMenu={shown.onFileMenu}
                     onOpen={shown.onFileOpen}
@@ -575,6 +594,7 @@ interface FolderRowProps {
   state: "all" | "some" | "none"
   canFold: boolean
   disabled?: boolean
+  showSelection: boolean
   onToggle: (folder: SharedFolder, on: boolean) => void
   onFold: (path: string) => void
 }
@@ -587,6 +607,7 @@ const FolderRow = memo(function FolderRow({
   state,
   canFold,
   disabled,
+  showSelection,
   onToggle,
   onFold,
 }: FolderRowProps) {
@@ -596,6 +617,7 @@ const FolderRow = memo(function FolderRow({
   }, [state])
   const Chevron = open ? ChevronDown : ChevronRight
   const foldLabel = open ? text.collapse(folder.name) : text.expand(folder.name)
+  const RowBody = showSelection ? "label" : "div"
   return (
     <li>
       <div
@@ -614,19 +636,21 @@ const FolderRow = memo(function FolderRow({
             <Chevron size={14} aria-hidden />
           </button>
         </Tooltip>
-        <label
+        <RowBody
           className={classes("flex min-w-0 flex-1 items-center gap-2", disabled ? "cursor-default" : "cursor-pointer")}
         >
-          <input
-            ref={box}
-            type="checkbox"
-            className="size-4 shrink-0 accent-accent"
-            // Its path from the list's top, since folders in different places may share a name.
-            aria-label={folder.path}
-            checked={state === "all"}
-            disabled={disabled}
-            onChange={(event) => onToggle(folder, event.target.checked)}
-          />
+          {showSelection && (
+            <input
+              ref={box}
+              type="checkbox"
+              className="size-4 shrink-0 accent-accent"
+              // Its path from the list's top, since folders in different places may share a name.
+              aria-label={folder.path}
+              checked={state === "all"}
+              disabled={disabled}
+              onChange={(event) => onToggle(folder, event.target.checked)}
+            />
+          )}
           <Folder size={16} className="shrink-0 text-fg-muted" aria-hidden />
           <span className="min-w-0 flex-1 truncate font-medium" data-tooltip={folder.path}>
             {folder.name}
@@ -634,7 +658,7 @@ const FolderRow = memo(function FolderRow({
           <span className="shrink-0 text-xs text-fg-secondary tabular-nums">
             {text.folderContents(folder.allFiles.length, formatBytes(folder.bytes))}
           </span>
-        </label>
+        </RowBody>
       </div>
     </li>
   )
@@ -656,6 +680,7 @@ interface FileRowProps {
   /** How far it's downloaded (a torrent's file, once it started), after its size. */
   progress?: FileProgress | null
   disabled?: boolean
+  showSelection: boolean
   onToggle: (index: number, on: boolean) => void
   onMenu?: (index: number, event: MouseEvent<HTMLElement>) => void
   onOpen?: (index: number) => void
@@ -676,6 +701,7 @@ const FileRow = memo(function FileRow({
   mark,
   progress = null,
   disabled,
+  showSelection,
   onToggle,
   onMenu,
   onOpen,
@@ -683,7 +709,7 @@ const FileRow = memo(function FileRow({
 }: FileRowProps) {
   const interactiveReadOnly = Boolean(disabled && (onOpen || onPreview))
   const triggerDoubleClick = onOpen ?? onPreview
-  const Container = interactiveReadOnly ? "div" : "label"
+  const Container = !showSelection || interactiveReadOnly ? "div" : "label"
   return (
     <li
       data-select-key={disabled ? undefined : String(index)}
@@ -720,18 +746,20 @@ const FileRow = memo(function FileRow({
         style={{ paddingLeft: 8 + depth * INDENT_PX + INDENT_PX + 4 }}
         data-tooltip={path}
       >
-        <input
-          type="checkbox"
-          className="size-4 shrink-0 accent-accent"
-          aria-label={shownPath}
-          checked={picked}
-          disabled={disabled}
-          onChange={(event) => onToggle(index, event.target.checked)}
-        />
+        {showSelection && (
+          <input
+            type="checkbox"
+            className="size-4 shrink-0 accent-accent"
+            aria-label={shownPath}
+            checked={picked}
+            disabled={disabled}
+            onChange={(event) => onToggle(index, event.target.checked)}
+          />
+        )}
         {number !== undefined && (
           <span className="w-6 shrink-0 text-right text-xs text-fg-muted tabular-nums">{number}</span>
         )}
-        <span className={classes("min-w-0 flex-1 truncate", !picked && "text-fg-muted")}>{name}</span>
+        <span className={classes("min-w-0 flex-1 truncate", showSelection && !picked && "text-fg-muted")}>{name}</span>
         {mark && (
           <span
             className={classes(
@@ -769,6 +797,7 @@ interface FileCardProps {
   /** Its words as they fit at the size the cards came to. */
   labels: TileLabels
   disabled: boolean
+  showSelection: boolean
   onToggle: (index: number, on: boolean) => void
   onMenu?: (index: number, event: MouseEvent<HTMLElement>) => void
   onOpen?: (index: number) => void
@@ -790,6 +819,7 @@ const FileCard = memo(function FileCard({
   progress,
   labels,
   disabled,
+  showSelection,
   onToggle,
   onMenu,
   onOpen,
@@ -800,7 +830,7 @@ const FileCard = memo(function FileCard({
   const sizeText = size !== null ? formatBytes(size) : null
   const interactiveReadOnly = Boolean(disabled && (onOpen || onPreview))
   const triggerDoubleClick = onOpen ?? onPreview
-  const Container = interactiveReadOnly ? "div" : "label"
+  const Container = !showSelection || interactiveReadOnly ? "div" : "label"
   return (
     <li
       data-file={index}
@@ -846,7 +876,7 @@ const FileCard = memo(function FileCard({
         <span
           className={classes(
             "flex w-full min-w-0 flex-col items-center gap-1 transition-opacity",
-            !picked && "opacity-35",
+            showSelection && !picked && "opacity-35",
           )}
         >
           <FileTypeIcon
@@ -868,14 +898,16 @@ const FileCard = memo(function FileCard({
           )}
           {labels === "full" && sizeText && <span className="text-xs text-fg-muted tabular-nums">{sizeText}</span>}
         </span>
-        <input
-          type="checkbox"
-          className="absolute top-1.5 left-1.5 size-4 accent-accent"
-          aria-label={shownPath}
-          checked={picked}
-          disabled={disabled}
-          onChange={(event) => onToggle(index, event.target.checked)}
-        />
+        {showSelection && (
+          <input
+            type="checkbox"
+            className="absolute top-1.5 left-1.5 size-4 accent-accent"
+            aria-label={shownPath}
+            checked={picked}
+            disabled={disabled}
+            onChange={(event) => onToggle(index, event.target.checked)}
+          />
+        )}
         {progress && progress.fraction !== null && (
           <span className="absolute inset-x-0 bottom-0 h-1 bg-line" aria-hidden>
             <span

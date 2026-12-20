@@ -34,7 +34,7 @@ import {
   type ClipDraft,
 } from "../clipTrimmer"
 import { isAskPreset, isVideoEligibleForQuality } from "../qualityPicker"
-import { canInspectRemoteZip, remoteZipFallbackMessage } from "../remoteZip"
+import { canInspectRemoteZip, isReadOnlyRemoteArchive, remoteZipFallbackMessage } from "../remoteZip"
 import { defaultSharedPick, sharedLeftOutMessage, withSharedPicked } from "../sharedFiles"
 import { strings } from "../strings"
 import { useListingProgressDisplay } from "../listingProgress"
@@ -567,6 +567,7 @@ function PostDownloadControls({
   // A post of one file has nothing to pick; a file host's link lists its files only when it holds several.
   const picksFiles = files.length > 1
   const picksSharedFiles = sharedFiles.length > 0
+  const readOnlyArchive = isReadOnlyRemoteArchive(video)
   const leftOutQuery = useLeftOutFiles(video, picksFiles && lastDownload !== null)
   const leftOut = leftOutQuery.data ?? null
   const leftOutSharedQuery = useLeftOutSharedFiles(video, picksSharedFiles && lastDownload !== null)
@@ -616,7 +617,12 @@ function PostDownloadControls({
     setAdding(true)
     setError(null)
     try {
-      const picks = picksSharedFiles ? withSharedPicked(video, picked) : picksFiles ? withPicked(video, picked) : video
+      const picks =
+        picksSharedFiles && !readOnlyArchive
+          ? withSharedPicked(video, picked)
+          : picksFiles
+            ? withPicked(video, picked)
+            : video
       await addPostToQueue(
         picks,
         chosenFolder,
@@ -651,12 +657,17 @@ function PostDownloadControls({
       )}
       {picksSharedFiles && (
         <>
-          {leftOutShared && <StatusMessage tone="neutral" message={sharedLeftOutMessage(leftOutShared, picked)} />}
+          {readOnlyArchive ? (
+            <StatusMessage tone="neutral" message={strings.remoteZip.solidReadOnlyNote} />
+          ) : (
+            leftOutShared && <StatusMessage tone="neutral" message={sharedLeftOutMessage(leftOutShared, picked)} />
+          )}
           <SharedFilesList
             files={sharedFiles}
             picked={picked}
             leftOut={leftOutShared}
             downloadedBefore={lastDownload !== null}
+            selectable={!readOnlyArchive}
             disabled={adding}
             onChange={setChosen}
           />
@@ -707,7 +718,7 @@ function PostDownloadControls({
           <Button
             variant="primary"
             loading={adding}
-            disabled={((picksFiles || picksSharedFiles) && picked.size === 0) || askingHistory || inspecting}
+            disabled={((picksFiles || (picksSharedFiles && !readOnlyArchive)) && picked.size === 0) || askingHistory || inspecting}
             onClick={() => void download()}
           >
             {lastDownload ? strings.preview.downloadAgain : strings.preview.download}

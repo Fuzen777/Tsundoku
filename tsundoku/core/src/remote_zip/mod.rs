@@ -1,15 +1,19 @@
-//! Peeking and selectively downloading entries from remote HTTP(S) `.zip` archives via HTTP `Range` requests
-//! (`TSUN-130`): reads only the archive tail (~64 KiB for EOCD / ZIP64) and Central Directory (capped at 4 MiB), then
-//! streams only selected entries' byte spans to disk before decompressing them with the `zip` crate.
+//! Peeking and selectively downloading entries from remote HTTP(S) `.zip`, `.7z`, and `.rar` archives via HTTP
+//! `Range` requests (`TSUN-130`, `TSUN-163`).
 //!
 //! Privacy: request headers and cookies stay in memory only and are stripped on cross-origin or HTTPS→HTTP redirects.
+
+pub(crate) mod rar;
+pub(crate) mod sevenz;
 
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::time::SystemTime;
+use std::sync::LazyLock;
+use std::time::{Duration, SystemTime};
 
+use regex::Regex;
 use reqwest::StatusCode;
 use reqwest::blocking::Client;
 use reqwest::header::{
@@ -23,6 +27,7 @@ use zip::{CompressionMethod, ZipArchive};
 use crate::browser::look;
 use crate::cancel::CancelToken;
 use crate::downloads::DownloadError;
+use crate::hosts;
 use crate::metadata::{DirectDetails, FileContents, PreviewError, SharedFile, VideoInfo};
 use crate::unpack::files::{from_local_time, safe_relative};
 
@@ -45,7 +50,7 @@ const ZIP64_LOCATOR_LEN: usize = 20;
 const ZIP64_EOCD_MIN_LEN: usize = 56;
 const LFH_FIXED_LEN: u64 = 30;
 
-/// Why inspecting a remote `.zip` fell back to downloading the whole archive normally.
+/// Why inspecting a remote archive fell back to downloading the whole archive normally.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -55,9 +60,18 @@ pub enum RemoteZipFallback {
     UnsupportedCompression,
     UnsafePath,
     CentralDirectoryTooLarge,
+    MultiPart,
     Empty,
     InvalidArchive,
     Network,
+}
+
+/// Supported single-file remote archive formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteArchiveFormat {
+    Zip,
+    SevenZip,
+    Rar,
 }
 
 impl RemoteZipFallback {
@@ -127,13 +141,81 @@ pub fn accept_ranges_bytes(headers: &HeaderMap) -> bool {
         .any(|token| token.trim().eq_ignore_ascii_case("bytes"))
 }
 
-/// Whether a direct HTTP file looks like a `.zip` archive by extension or MIME type.
+static RAR_PART_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^.+\.part\d{1,4}\.rar$").expect("valid pattern"));
+static RAR_OLD_PART_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^.+\.[rs]\d{2}$").expect("valid pattern"));
+static SPLIT_PIECE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^.+\.(7z|zip)\.\d{3,4}$").expect("valid pattern"));
+static ZIP_SPAN_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^.+\.z\d{2}$").expect("valid pattern"));
+
+/// Whether a filename belongs to a multi-part / split archive volume that cannot be peeked remotely.
+pub fn is_multipart_archive_name(file_name: &str) -> bool {
+    let trimmed = file_name.trim();
+    RAR_PART_RE.is_match(trimmed)
+        || RAR_OLD_PART_RE.is_match(trimmed)
+        || SPLIT_PIECE_RE.is_match(trimmed)
+        || ZIP_SPAN_RE.is_match(trimmed)
+}
+
+fn last_url_segment(raw_url: &str) -> Option<String> {
+    let parsed = look::web_address(raw_url)?;
+    let segment = parsed.path_segments()?.rfind(|seg| !seg.is_empty())?;
+    Some(hosts::percent_decode(segment))
+}
+
+/// Whether a URL's final path segment names a multi-part archive volume.
+pub fn is_multipart_url(raw_url: &str) -> bool {
+    last_url_segment(raw_url).is_some_and(|name| is_multipart_archive_name(&name))
+}
+
+/// Detects a supported single-file remote archive format from its filename or MIME type.
+/// Multi-part archive names always return `None`.
+pub fn detect_format(file_name: &str, media_type: &str) -> Option<RemoteArchiveFormat> {
+    if is_multipart_archive_name(file_name) {
+        return None;
+    }
+    let lower = file_name.trim().to_ascii_lowercase();
+    if lower.ends_with(".zip") {
+        return Some(RemoteArchiveFormat::Zip);
+    }
+    if lower.ends_with(".7z") {
+        return Some(RemoteArchiveFormat::SevenZip);
+    }
+    if lower.ends_with(".rar") {
+        return Some(RemoteArchiveFormat::Rar);
+    }
+    let mime = media_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    match mime.as_str() {
+        "application/zip" | "application/x-zip-compressed" => Some(RemoteArchiveFormat::Zip),
+        "application/x-7z-compressed" => Some(RemoteArchiveFormat::SevenZip),
+        "application/vnd.rar" | "application/x-rar-compressed" | "application/x-rar" => {
+            Some(RemoteArchiveFormat::Rar)
+        }
+        _ => None,
+    }
+}
+
+/// Detects a supported single-file remote archive format from a URL's final path segment.
+pub fn detect_format_from_url(url: &str) -> Option<RemoteArchiveFormat> {
+    let segment = last_url_segment(url)?;
+    detect_format(&segment, "")
+}
+
+/// Whether a direct HTTP file looks like a supported single-file remote archive (`.zip`, `.7z`, `.rar`).
+pub fn is_archive_candidate(file_name: &str, media_type: &str) -> bool {
+    detect_format(file_name, media_type).is_some()
+}
+
+/// Compatibility helper checking whether a direct HTTP file is a remote archive candidate.
 pub fn is_zip_candidate(file_name: &str, media_type: &str) -> bool {
-    file_name.to_ascii_lowercase().ends_with(".zip")
-        || matches!(
-            media_type.trim().to_ascii_lowercase().as_str(),
-            "application/zip" | "application/x-zip-compressed"
-        )
+    is_archive_candidate(file_name, media_type)
 }
 
 /// Parses `Content-Range: bytes <start>-<end>/<total>` and returns `(start, end, total)`.
@@ -147,7 +229,8 @@ pub(crate) fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
     (start <= end && end < total).then_some((start, end, total))
 }
 
-/// Inspects a direct `.zip` `VideoInfo` in place using HTTP `Range` requests, populating `shared_files` on success.
+/// Inspects a direct `.zip`, `.7z`, or `.rar` `VideoInfo` in place using HTTP `Range` requests,
+/// populating `shared_files` on success.
 pub fn inspect_video(
     video: &mut VideoInfo,
     cookie_header: Option<&str>,
@@ -155,6 +238,12 @@ pub fn inspect_video(
 ) -> Result<RemoteZipInspectOutcome, PreviewError> {
     if cancel.is_cancelled() {
         return Err(PreviewError::Cancelled);
+    }
+    if is_multipart_archive_name(&video.title) || is_multipart_url(&video.url) {
+        mark_uninspectable(video);
+        return Ok(RemoteZipInspectOutcome::Fallback {
+            reason: RemoteZipFallback::MultiPart,
+        });
     }
     let Some(archive_size) = video
         .direct
@@ -179,9 +268,69 @@ pub fn inspect_video(
         value.set_sensitive(true);
         headers.insert(COOKIE, value);
     }
-    match fetch_index_with_headers(&client, &video.url, &headers, Some(archive_size), cancel) {
-        Ok(index) => {
-            apply_index_to_video(video, &index);
+    let format = detect_format(&video.title, "")
+        .or_else(|| detect_format_from_url(&video.url))
+        .unwrap_or(RemoteArchiveFormat::Zip);
+
+    let inspected = match format {
+        RemoteArchiveFormat::Zip => {
+            fetch_index_with_headers(&client, &video.url, &headers, Some(archive_size), cancel).map(
+                |index| {
+                    let entries = index
+                        .entries
+                        .into_iter()
+                        .map(|entry| SharedFile {
+                            path: entry.path,
+                            size: entry.uncompressed_size,
+                            picked: true,
+                            thumbnail_url: None,
+                        })
+                        .collect();
+                    (index.archive_size, entries, true)
+                },
+            )
+        }
+        RemoteArchiveFormat::SevenZip => sevenz::fetch_index_with_headers(
+            &client,
+            &video.url,
+            &headers,
+            Some(archive_size),
+            cancel,
+        )
+        .map(|index| {
+            let entries = index
+                .entries
+                .into_iter()
+                .map(|entry| SharedFile {
+                    path: entry.path,
+                    size: entry.uncompressed_size,
+                    picked: true,
+                    thumbnail_url: None,
+                })
+                .collect();
+            (index.archive_size, entries, index.selectable)
+        }),
+        RemoteArchiveFormat::Rar => {
+            rar::fetch_index_with_headers(&client, &video.url, &headers, Some(archive_size), cancel)
+                .map(|index| {
+                    let entries = index
+                        .entries
+                        .into_iter()
+                        .map(|entry| SharedFile {
+                            path: entry.path,
+                            size: entry.uncompressed_size,
+                            picked: true,
+                            thumbnail_url: None,
+                        })
+                        .collect();
+                    (index.archive_size, entries, index.selectable)
+                })
+        }
+    };
+
+    match inspected {
+        Ok((confirmed_size, shared_files, selectable)) => {
+            apply_entries_to_video(video, confirmed_size, shared_files, selectable);
             Ok(RemoteZipInspectOutcome::Inspected {
                 video: Box::new(video.clone()),
             })
@@ -205,28 +354,26 @@ fn mark_uninspectable(video: &mut VideoInfo) {
     }
 }
 
-fn apply_index_to_video(video: &mut VideoInfo, index: &RemoteZipIndex) {
-    let total_uncompressed: u64 = index.entries.iter().fold(0u64, |acc, entry| {
-        acc.saturating_add(entry.uncompressed_size)
-    });
-    video.shared_files = index
-        .entries
+fn apply_entries_to_video(
+    video: &mut VideoInfo,
+    archive_size: u64,
+    shared_files: Vec<SharedFile>,
+    selectable: bool,
+) {
+    let total_uncompressed: u64 = shared_files
         .iter()
-        .map(|entry| SharedFile {
-            path: entry.path.clone(),
-            size: entry.uncompressed_size,
-            picked: true,
-            thumbnail_url: None,
-        })
-        .collect();
+        .fold(0u64, |acc, entry| acc.saturating_add(entry.size));
+    let count = u32::try_from(shared_files.len()).unwrap_or(u32::MAX);
+    video.shared_files = shared_files;
     video.files = Some(FileContents {
-        count: u32::try_from(index.entries.len()).unwrap_or(u32::MAX),
+        count,
         bytes: total_uncompressed,
     });
     let direct = video.direct.get_or_insert_with(DirectDetails::default);
-    direct.archive_size = Some(index.archive_size);
+    direct.archive_size = Some(archive_size);
     direct.remote_zip_inspectable = true;
     direct.remote_zip_inspected = true;
+    direct.remote_archive_selectable = Some(selectable);
 }
 
 /// Fetches the tail EOCD/ZIP64 and Central Directory of `url` using strict HTTP `Range` requests.
@@ -300,6 +447,33 @@ pub(crate) fn fetch_range(
     expected_total: Option<u64>,
     cancel: &CancelToken,
 ) -> Result<(Vec<u8>, u64), PeekError> {
+    fetch_range_with_timeout(
+        client,
+        raw_url,
+        base_headers,
+        start,
+        end,
+        expected_total,
+        cancel,
+        None,
+    )
+}
+
+/// Like [`fetch_range`], applying an optional per-request timeout.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "single strict HTTP Range fetch helper with optional deadline timeout"
+)]
+pub(crate) fn fetch_range_with_timeout(
+    client: &Client,
+    raw_url: &str,
+    base_headers: &HeaderMap,
+    start: u64,
+    end: u64,
+    expected_total: Option<u64>,
+    cancel: &CancelToken,
+    timeout: Option<Duration>,
+) -> Result<(Vec<u8>, u64), PeekError> {
     if start > end {
         return Err(PeekError::Fallback(RemoteZipFallback::InvalidArchive));
     }
@@ -321,9 +495,14 @@ pub(crate) fn fetch_range(
         if cancel.is_cancelled() {
             return Err(PeekError::Cancelled);
         }
-        let mut response = client
-            .get(url.clone())
-            .headers(headers.clone())
+        let mut request = client.get(url.clone()).headers(headers.clone());
+        if let Some(limit) = timeout {
+            if limit.is_zero() {
+                return Err(PeekError::Fallback(RemoteZipFallback::Network));
+            }
+            request = request.timeout(limit);
+        }
+        let mut response = request
             .send()
             .map_err(|_| PeekError::Fallback(RemoteZipFallback::Network))?;
         let status = response.status();
@@ -701,7 +880,7 @@ fn parse_central_directory(
         let name = entry
             .name()
             .map_err(|_| PeekError::Fallback(RemoteZipFallback::InvalidArchive))?;
-        if is_unsafe_zip_path(&name) {
+        if is_unsafe_archive_path(&name) {
             return Err(PeekError::Fallback(RemoteZipFallback::UnsafePath));
         }
         if entry.is_dir() || entry.is_symlink() {
@@ -715,14 +894,7 @@ fn parse_central_directory(
                 RemoteZipFallback::UnsupportedCompression,
             ));
         }
-        let Some(relative) = safe_relative(&name) else {
-            return Err(PeekError::Fallback(RemoteZipFallback::UnsafePath));
-        };
-        let path = relative
-            .components()
-            .map(|component| component.as_os_str().to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join("/");
+        let path = normalize_archive_path(&name)?;
         if !seen_paths.insert(path.clone()) {
             return Err(PeekError::Fallback(RemoteZipFallback::InvalidArchive));
         }
@@ -763,7 +935,7 @@ fn parse_central_directory(
     Ok(entries)
 }
 
-fn is_unsafe_zip_path(name: &str) -> bool {
+pub(crate) fn is_unsafe_archive_path(name: &str) -> bool {
     if name.contains('\0') || name.starts_with('/') || name.starts_with('\\') {
         return true;
     }
@@ -772,6 +944,34 @@ fn is_unsafe_zip_path(name: &str) -> bool {
         return true;
     }
     name.split(['/', '\\']).any(|segment| segment == "..")
+}
+
+/// Validates and normalizes an archive entry path to `/`-separated safe components.
+pub(crate) fn normalize_archive_path(name: &str) -> Result<String, PeekError> {
+    if is_unsafe_archive_path(name) {
+        return Err(PeekError::Fallback(RemoteZipFallback::UnsafePath));
+    }
+    let Some(relative) = safe_relative(name) else {
+        return Err(PeekError::Fallback(RemoteZipFallback::UnsafePath));
+    };
+    Ok(relative
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/"))
+}
+
+/// Standard IEEE CRC-32 (`0xEDB8_8320`) used for 7z Start Header and RAR4/RAR5 header verification.
+pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
 }
 
 fn is_supported_compression(method: CompressionMethod) -> bool {
@@ -787,7 +987,11 @@ fn is_supported_compression(method: CompressionMethod) -> bool {
     )
 }
 
-fn missing_subranges(start: u64, end_exclusive: u64, chunks: &[(u64, Vec<u8>)]) -> Vec<(u64, u64)> {
+pub(crate) fn missing_subranges(
+    start: u64,
+    end_exclusive: u64,
+    chunks: &[(u64, Vec<u8>)],
+) -> Vec<(u64, u64)> {
     let mut missing = Vec::new();
     let mut cursor = start;
     for (chunk_start, data) in chunks {
@@ -812,7 +1016,7 @@ fn missing_subranges(start: u64, end_exclusive: u64, chunks: &[(u64, Vec<u8>)]) 
     missing
 }
 
-fn insert_chunk(chunks: &mut Vec<(u64, Vec<u8>)>, start: u64, data: Vec<u8>) {
+pub(crate) fn insert_chunk(chunks: &mut Vec<(u64, Vec<u8>)>, start: u64, data: Vec<u8>) {
     if data.is_empty() {
         return;
     }
@@ -835,7 +1039,7 @@ fn insert_chunk(chunks: &mut Vec<(u64, Vec<u8>)>, start: u64, data: Vec<u8>) {
     *chunks = merged;
 }
 
-fn read_from_chunks(
+pub(crate) fn read_from_chunks(
     chunks: &[(u64, Vec<u8>)],
     position: u64,
     out: &mut [u8],
@@ -857,11 +1061,11 @@ fn read_from_chunks(
     Ok(())
 }
 
-fn read_u16_le(bytes: &[u8], offset: usize) -> u16 {
+pub(crate) fn read_u16_le(bytes: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
 }
 
-fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
+pub(crate) fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes([
         bytes[offset],
         bytes[offset + 1],
@@ -870,7 +1074,7 @@ fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
     ])
 }
 
-fn read_u64_le(bytes: &[u8], offset: usize) -> u64 {
+pub(crate) fn read_u64_le(bytes: &[u8], offset: usize) -> u64 {
     u64::from_le_bytes([
         bytes[offset],
         bytes[offset + 1],
@@ -883,7 +1087,7 @@ fn read_u64_le(bytes: &[u8], offset: usize) -> u64 {
     ])
 }
 
-fn seek_virtual(position: &mut u64, total_len: u64, pos: SeekFrom) -> io::Result<u64> {
+pub(crate) fn seek_virtual(position: &mut u64, total_len: u64, pos: SeekFrom) -> io::Result<u64> {
     let next = match pos {
         SeekFrom::Start(offset) => Some(offset),
         SeekFrom::End(delta) => total_len.checked_add_signed(delta),
@@ -894,7 +1098,11 @@ fn seek_virtual(position: &mut u64, total_len: u64, pos: SeekFrom) -> io::Result
     Ok(next)
 }
 
-fn read_chunks_at(chunks: &[(u64, Vec<u8>)], position: u64, buf: &mut [u8]) -> io::Result<usize> {
+pub(crate) fn read_chunks_at(
+    chunks: &[(u64, Vec<u8>)],
+    position: u64,
+    buf: &mut [u8],
+) -> io::Result<usize> {
     let Some((chunk_start, data)) = chunks.iter().find(|(start, bytes)| {
         let end = start.saturating_add(bytes.len() as u64);
         position >= *start && position < end
@@ -985,7 +1193,7 @@ mod tests {
     use super::*;
     use crate::hosts::test_server::{Reply, TestServer};
 
-    fn make_range_server(bytes: Vec<u8>) -> (TestServer, Arc<AtomicU64>) {
+    pub(crate) fn make_range_server(bytes: Vec<u8>) -> (TestServer, Arc<AtomicU64>) {
         let served = Arc::new(AtomicU64::new(0));
         let counter = Arc::clone(&served);
         let server = TestServer::start(move |request| {
@@ -1243,6 +1451,25 @@ mod tests {
         assert!(!accept_ranges_bytes(&headers));
         assert!(is_zip_candidate("pack.ZIP", "application/octet-stream"));
         assert!(is_zip_candidate("download", "application/zip"));
+        assert!(is_archive_candidate("pack.7z", "application/octet-stream"));
+        assert!(is_archive_candidate(
+            "download",
+            "application/x-7z-compressed"
+        ));
+        assert!(is_archive_candidate("pack.rar", "application/octet-stream"));
+        assert!(is_archive_candidate("download", "application/vnd.rar"));
+        assert!(!is_archive_candidate(
+            "pack.part1.rar",
+            "application/vnd.rar"
+        ));
+        assert!(!is_archive_candidate(
+            "pack.r00",
+            "application/octet-stream"
+        ));
+        assert!(!is_archive_candidate(
+            "pack.7z.001",
+            "application/octet-stream"
+        ));
         assert!(!is_zip_candidate("image.png", "image/png"));
     }
 }

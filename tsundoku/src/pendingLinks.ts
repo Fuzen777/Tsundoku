@@ -1,5 +1,6 @@
 import type { PendingLink } from "./bindings/PendingLink"
 import type { VideoInfo } from "./bindings/VideoInfo"
+import { isReadOnlyRemoteArchive } from "./remoteZip"
 
 /**
  * The pending links the Pending view shows and the sidebar counts: all but copied links, links from dropped files and
@@ -33,13 +34,14 @@ export function checkingCounts(links: readonly PendingLink[]): { copied: number;
   }
 }
 
-/** Whether every file of a post or a folder is unticked, which leaves nothing to start. */
+/** Whether every file of a post or a selectable folder is unticked, which leaves nothing to start. */
 export function nothingPickedIn(video: VideoInfo): boolean {
   const files = video.postFiles ?? []
   const sharedFiles = video.sharedFiles ?? []
+  const selectableShared = !isReadOnlyRemoteArchive(video)
   return (
     (files.length > 0 && files.every((file) => !file.picked)) ||
-    (sharedFiles.length > 0 && sharedFiles.every((file) => !file.picked))
+    (selectableShared && sharedFiles.length > 0 && sharedFiles.every((file) => !file.picked))
   )
 }
 

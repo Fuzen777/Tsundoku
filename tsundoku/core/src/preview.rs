@@ -1630,7 +1630,7 @@ fn try_read_direct_file(
             .to_owned();
         let video_id = crate::downloads::direct_video_id(&final_url, &title);
         let inspectable = remote_zip::accept_ranges_bytes(headers)
-            && remote_zip::is_zip_candidate(&title, &media_type);
+            && remote_zip::is_archive_candidate(&title, &media_type);
         let mut video = VideoInfo {
             site: site.clone(),
             site_name: site,
@@ -1664,6 +1664,7 @@ fn try_read_direct_file(
                 archive_size: Some(size),
                 remote_zip_inspectable: inspectable,
                 remote_zip_inspected: false,
+                remote_archive_selectable: None,
             }),
             checksum: None,
         };
@@ -2382,6 +2383,7 @@ mod tests {
                 archive_size: Some(4096),
                 remote_zip_inspectable: false,
                 remote_zip_inspected: false,
+                remote_archive_selectable: None,
             })
         );
 
@@ -2631,5 +2633,90 @@ mod tests {
         assert!(on.direct.as_ref().unwrap().remote_zip_inspected);
         assert_eq!(on.shared_files.len(), 1);
         assert_eq!(on.shared_files[0].path, "dir/file.txt");
+    }
+
+    #[test]
+    fn direct_7z_and_rar_mark_inspectable_and_reject_multipart_names() {
+        use crate::hosts::test_server::{Reply, TestServer};
+
+        let sevenz = crate::remote_zip::sevenz::tests::build_non_solid_7z(&[("a/file.txt", b"7z")]);
+        let rar = crate::remote_zip::rar::tests::build_rar5_store(&[("r/item.txt", b"rar")], false);
+        let server = TestServer::start(move |request| {
+            let body = if request.path.ends_with(".7z") {
+                sevenz.clone()
+            } else {
+                rar.clone()
+            };
+            let content_type = if request.path.ends_with(".7z") {
+                "application/x-7z-compressed"
+            } else {
+                "application/vnd.rar"
+            };
+            if let Some(range) = request.header("range") {
+                let span = range.strip_prefix("bytes=").unwrap();
+                let (s, e) = span.split_once('-').unwrap();
+                let start = s.parse::<usize>().unwrap();
+                let end = e
+                    .parse::<usize>()
+                    .unwrap_or(body.len() - 1)
+                    .min(body.len() - 1);
+                return Reply::new(206, body[start..=end].to_vec())
+                    .with("Content-Type", content_type)
+                    .with("Accept-Ranges", "bytes")
+                    .with(
+                        "Content-Range",
+                        format!("bytes {start}-{end}/{}", body.len()),
+                    );
+            }
+            Reply::new(200, body)
+                .with("Content-Type", content_type)
+                .with("Accept-Ranges", "bytes")
+        });
+
+        let cancel = CancelToken::new();
+        let mut settings = Settings::default();
+        let rar_off = try_read_direct_file(
+            &server.url("/pack.rar"),
+            false,
+            Some(DirectReadContext {
+                settings: &settings,
+                rule_id: None,
+            }),
+            &cancel,
+        )
+        .unwrap();
+        assert!(rar_off.direct.as_ref().unwrap().remote_zip_inspectable);
+        assert!(!rar_off.direct.as_ref().unwrap().remote_zip_inspected);
+
+        let multipart = try_read_direct_file(
+            &server.url("/pack.part1.rar"),
+            false,
+            Some(DirectReadContext {
+                settings: &settings,
+                rule_id: None,
+            }),
+            &cancel,
+        )
+        .unwrap();
+        assert!(!multipart.direct.as_ref().unwrap().remote_zip_inspectable);
+
+        settings.downloads.unpack.inspect_remote_zip = true;
+        let sevenz_on = try_read_direct_file(
+            &server.url("/pack.7z"),
+            false,
+            Some(DirectReadContext {
+                settings: &settings,
+                rule_id: None,
+            }),
+            &cancel,
+        )
+        .unwrap();
+        assert!(sevenz_on.direct.as_ref().unwrap().remote_zip_inspected);
+        assert_eq!(
+            sevenz_on.direct.as_ref().unwrap().remote_archive_selectable,
+            Some(true)
+        );
+        assert_eq!(sevenz_on.shared_files.len(), 1);
+        assert_eq!(sevenz_on.shared_files[0].path, "a/file.txt");
     }
 }

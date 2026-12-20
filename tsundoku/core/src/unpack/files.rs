@@ -382,7 +382,7 @@ pub(super) fn recycle(paths: &[&Path]) -> io::Result<()> {
 }
 
 /// A date written as Windows' FILETIME (100-nanosecond steps since 1601, in UTC), as rar and 7z keep them.
-pub(super) fn from_file_time(ticks: u64) -> Option<SystemTime> {
+pub(crate) fn from_file_time(ticks: u64) -> Option<SystemTime> {
     /// Seconds from 1601 to 1970.
     const TO_1970: u64 = 11_644_473_600;
     let seconds = ticks / 10_000_000;

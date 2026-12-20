@@ -2,6 +2,16 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.3.3 · 2026-12-21
+
+### Added
+
+- **Remote 7z & RAR Peeking** - Direct HTTP `.7z` and single-volume `.rar` links (RAR4 and RAR5) can now be inspected before downloading, alongside `.zip`. Non-solid and multi-block solid `.7z` archives and non-solid `.rar` archives let you pick individual files and download only the needed byte ranges; single-block solid `.7z` and solid `.rar` archives display a read-only content preview with History indicators and download in full. Multi-part volumes, encrypted headers, and servers without byte-range support fall back cleanly to normal whole-archive downloads.
+
+### Improved
+
+- **Inspect Remote Archives** - Renamed the **Inspect Remote ZIP Contents** setting and per-rule override to **Inspect Remote Archives**, covering `.zip`, `.7z`, and `.rar` links with no change to existing saved settings.
+
 ## 0.3.2 · 2026-12-20
 
 ### Added

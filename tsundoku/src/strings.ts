@@ -162,6 +162,8 @@ export const strings = {
   /** A shared folder's files, picked in a list (SharedFilesList.tsx) on the preview card and in Pending. */
   sharedFiles: {
     count: (picked: number, total: number, size: string) => `${picked} of ${total} Files · ${size}`,
+    previewCount: (total: number, size: string) => `${total} ${total === 1 ? "File" : "Files"} · ${size}`,
+    previewCountUnsized: (total: number) => `${total} ${total === 1 ? "File" : "Files"}`,
     summary: (picked: number, total: number, size: string) => `${picked} of ${total} files, ${size}`,
     selectAll: "Select All Files",
     selectShown: "Select the Files Shown",
@@ -1768,9 +1770,9 @@ export const strings = {
     newItemsStartLine: { unticked: "New items start unticked", ticked: "New items start ticked" },
     /** Whether the archives its downloads bring are unpacked, and where (Default, Skip, then the places). */
     unpackArchives: "Unpack Archives",
-    inspectRemoteZip: "Remote ZIP Archives",
+    inspectRemoteZip: "Inspect Remote Archives",
     inspectRemoteZipHint:
-      "Overrides Settings → Archives → Inspect Remote ZIP Contents for matching direct HTTP .zip links.",
+      "Overrides Settings → Archives → Inspect Remote Archives for matching direct HTTP .zip, .7z, and .rar links.",
     inspectRemoteZipChoices: {
       unset: "Use Setting",
       inspect: "Inspect Contents",
@@ -2608,7 +2610,7 @@ export const strings = {
         rightAway: "Right Away",
         browser: "Browser",
         archives: "Archives",
-        remoteZip: "Remote ZIP",
+        remoteZip: "Remote Archives",
         cookies: "Cookies",
       },
       readAs: "Read As",
@@ -2635,7 +2637,7 @@ export const strings = {
       leftPacked: "Left as they are",
       unpackedTo: (place: string) => `Unpacked: ${place}`,
       asArchiveSettingsSay: "As Settings → Archives says",
-      remoteZip: "Remote ZIP",
+      remoteZip: "Remote Archives",
       inspectsRemoteZip: "Inspects contents via HTTP Range",
       downloadsWholeRemoteZip: "Downloads whole archive",
       cookies: "Cookies",
@@ -2686,7 +2688,7 @@ export const strings = {
         takeBrowser: "Browser Downloads",
         cookies: "Cookies",
         unpack: "Archives",
-        inspectRemoteZip: "Remote ZIP",
+        inspectRemoteZip: "Remote Archives",
         seed: "Seeding",
         torrentFolder: "Torrent Folder",
         skipClipboard: "Clipboard Watching",
@@ -2846,9 +2848,9 @@ export const strings = {
     downloadRightAway: "Download Right Away",
     on: "On",
     unpackArchives: "Unpack Archives",
-    inspectRemoteZip: "Remote ZIP Archives",
+    inspectRemoteZip: "Inspect Remote Archives",
     inspectRemoteZipHint:
-      "Overrides Settings → Archives → Inspect Remote ZIP Contents for matching direct HTTP .zip links.",
+      "Overrides Settings → Archives → Inspect Remote Archives for matching direct HTTP .zip, .7z, and .rar links.",
     inspectRemoteZipChoices: {
       unset: "Use Setting",
       inspect: "Inspect Contents",
@@ -2888,8 +2890,8 @@ export const strings = {
       adoptBrowser: "Adopts browser downloads once finished",
       leaveBrowser: "Leaves browser downloads to the browser",
       cookiesFrom: (source: string) => `Cookies from ${source}`,
-      inspectRemoteZip: "Inspects remote .zip contents",
-      downloadWholeRemoteZip: "Downloads remote .zip whole",
+      inspectRemoteZip: "Inspects remote archive contents",
+      downloadWholeRemoteZip: "Downloads remote archive whole",
     },
     fields: {
       site: "Site",
@@ -3664,9 +3666,9 @@ export const strings = {
     unpackArchives: "Unpack Archives After Downloading",
     unpackArchivesHint:
       "Zip, 7z and rar archives, in one file or split into parts, are unpacked beside them. An archive split over several links is unpacked once its last part is downloaded. A rule can say otherwise for the downloads it matches, and a followed source for its own.",
-    inspectRemoteZip: "Inspect Remote ZIP Contents",
+    inspectRemoteZip: "Inspect Remote Archives",
     inspectRemoteZipHint:
-      "When enabled, direct HTTP .zip links that support byte ranges are peeked automatically so you can pick individual files before downloading. When off, you can still click Inspect Contents on any supported .zip link or override per rule.",
+      "When enabled, direct HTTP .zip, .7z, and .rar links that support byte ranges are peeked automatically so you can inspect contents or pick individual files before downloading. When off, you can still click Inspect Contents on any supported archive link or override per rule.",
     unpackPlace: "Where to Unpack",
     /** The places as the toggles name them, in Settings → Archives and a rule's editor. */
     unpackPlaceChoices: { smart: "Smart", inPlace: "In Place", archiveFolder: "Folder" },
@@ -3697,8 +3699,9 @@ export const strings = {
         "An archive that couldn't be unpacked is always kept, so Retry unpacks it without downloading again.",
       ],
       inspectRemoteZip: [
-        "Uses HTTP Range requests to read only a remote .zip archive's Central Directory (up to 4 MiB) before downloading.",
-        "When you leave every file ticked, the whole .zip downloads normally. When you pick a subset, only those files are fetched and extracted straight into the destination folder.",
+        "Uses HTTP Range requests to peek inside remote .zip, .7z, and .rar archives before downloading (up to 4 MiB of metadata).",
+        "When you leave every file ticked, the whole archive downloads normally. For .zip, non-solid or multi-block solid .7z, and non-solid single-volume .rar archives, picking a subset fetches and extracts only the needed byte ranges straight into the destination folder.",
+        "Single-block solid .7z and solid .rar archives still show a read-only preview of their contents and History indicators, then download in full.",
       ],
     },
     /** In Archives, where the passwords were before 0.2.6. */
@@ -4203,17 +4206,24 @@ export const strings = {
   remoteZip: {
     inspectContents: "Inspect Contents",
     inspecting: "Inspecting…",
+    showFiles: "Show Files",
+    solidReadOnlyNote:
+      "This is a solid archive, so individual files can't be downloaded separately. It will download in full.",
     fallback: {
-      rangeNotSupported: "This server didn't support inspecting this archive remotely. It will download as the whole .zip.",
-      encrypted: "This archive is encrypted and can't be inspected remotely. It will download as the whole .zip.",
+      rangeNotSupported:
+        "This server didn't support inspecting this archive remotely. It will download as the whole archive.",
+      encrypted: "This archive is encrypted and can't be inspected remotely. It will download as the whole archive.",
       unsupportedCompression:
-        "This archive uses a compression method that can't be extracted selectively. It will download as the whole .zip.",
-      unsafePath: "This archive contains unsafe paths and can't be extracted selectively. It will download as the whole .zip.",
+        "This archive uses a compression method that can't be extracted selectively. It will download as the whole archive.",
+      unsafePath:
+        "This archive contains unsafe paths and can't be extracted selectively. It will download as the whole archive.",
       centralDirectoryTooLarge:
-        "This archive's file list is too large to inspect remotely. It will download as the whole .zip.",
-      empty: "This archive doesn't contain any downloadable files. It will download as the whole .zip.",
-      invalidArchive: "Couldn't read this archive's file list remotely. It will download as the whole .zip.",
-      network: "Couldn't reach the server to inspect this archive. Try again, or download the whole .zip.",
+        "This archive's file list is too large or took too many requests to inspect remotely. It will download as the whole archive.",
+      multiPart:
+        "Multi-part archives can't be inspected remotely. It will download as the whole archive.",
+      empty: "This archive doesn't contain any downloadable files. It will download as the whole archive.",
+      invalidArchive: "Couldn't read this archive's file list remotely. It will download as the whole archive.",
+      network: "Couldn't reach the server to inspect this archive. Try again, or download the whole archive.",
     },
   },
 } as const

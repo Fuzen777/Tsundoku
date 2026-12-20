@@ -26,7 +26,7 @@ use crate::browser::{SentHeader, look};
 use crate::browsers;
 use crate::cancel::CancelToken;
 use crate::metadata::PreviewError;
-use crate::remote_zip::{self, PeekError};
+use crate::remote_zip::{self, PeekError, RemoteArchiveFormat, RemoteZipFallback};
 use crate::sync::lock;
 
 /// Persisted metadata for a direct HTTP file download (`queue_items.direct`). Contains NO cookies, NO `Authorization`
@@ -130,6 +130,11 @@ impl From<super::file_runner::Cancelled> for Stop {
     }
 }
 
+enum SubsetResult {
+    Extracted(Vec<(std::path::PathBuf, String)>),
+    FallbackToWhole(RemoteZipFallback),
+}
+
 pub(super) fn run(
     job: &JobSpec,
     direct: &DirectJob,
@@ -140,17 +145,24 @@ pub(super) fn run(
     if let Some(picked) = job.picked_files.as_deref()
         && !picked.is_empty()
     {
-        return match download_remote_zip_subset(job, direct, picked, cancel, &mut log, on_progress)
-        {
-            Ok(saved) => {
+        match download_remote_archive_subset(job, direct, picked, cancel, &mut log, on_progress) {
+            Ok(SubsetResult::Extracted(saved)) => {
                 let (files, shared) = saved.into_iter().unzip();
-                JobOutcome::Finished {
+                return JobOutcome::Finished {
                     files,
                     format: None,
                     shared,
-                }
+                };
             }
-            Err(Stop::Cancelled) => JobOutcome::Cancelled,
+            Ok(SubsetResult::FallbackToWhole(reason)) => {
+                write_log(
+                    &mut log,
+                    &format!(
+                        "remote selective download unavailable ({reason:?}); falling back to full download"
+                    ),
+                );
+            }
+            Err(Stop::Cancelled) => return JobOutcome::Cancelled,
             Err(Stop::NeedsBrowser(browser)) => {
                 write_log(
                     &mut log,
@@ -159,13 +171,13 @@ pub(super) fn run(
                         browser.as_deref().unwrap_or("the browser")
                     ),
                 );
-                JobOutcome::NeedsBrowser(browser)
+                return JobOutcome::NeedsBrowser(browser);
             }
             Err(Stop::Failed(error)) => {
                 write_log(&mut log, &format!("failed: {error}"));
-                JobOutcome::Failed(error)
+                return JobOutcome::Failed(error);
             }
-        };
+        }
     }
     match download(job, direct, cancel, &mut log, on_progress) {
         Ok(saved) => JobOutcome::Finished {
@@ -191,20 +203,38 @@ pub(super) fn run(
     }
 }
 
-fn download_remote_zip_subset(
+fn download_remote_archive_subset(
     job: &JobSpec,
     direct: &DirectJob,
     picked: &[String],
     cancel: &CancelToken,
     log: &mut Option<File>,
     on_progress: &mut dyn FnMut(DownloadProgress),
-) -> Result<Vec<(std::path::PathBuf, String)>, Stop> {
+) -> Result<SubsetResult, Stop> {
+    if remote_zip::is_multipart_archive_name(&direct.file.file_name)
+        || remote_zip::is_multipart_url(&direct.file.download_url)
+    {
+        return Ok(SubsetResult::FallbackToWhole(RemoteZipFallback::MultiPart));
+    }
+    let Some(format) = remote_zip::detect_format(&direct.file.file_name, "")
+        .or_else(|| remote_zip::detect_format_from_url(&direct.file.download_url))
+    else {
+        return Ok(SubsetResult::FallbackToWhole(
+            RemoteZipFallback::InvalidArchive,
+        ));
+    };
+
     make_folders(job)?;
     let site = host_label(&direct.file.download_url);
+    let label = match format {
+        RemoteArchiveFormat::Zip => "zip",
+        RemoteArchiveFormat::SevenZip => "7z",
+        RemoteArchiveFormat::Rar => "rar",
+    };
     write_log(
         log,
         &format!(
-            "=== {} remote zip selective download from {site} ({} picked)",
+            "=== {} remote {label} selective download from {site} ({} picked)",
             seconds_since_epoch(),
             picked.len()
         ),
@@ -215,14 +245,129 @@ fn download_remote_zip_subset(
         detail: error.to_string(),
     })?;
     let mut headers = resolve_subset_headers(job, direct);
-    let index = match remote_zip::fetch_index_with_headers(
-        &client,
-        &direct.file.download_url,
-        &headers,
-        direct.file.expected_size,
-        cancel,
-    ) {
-        Ok(index) => index,
+
+    match format {
+        RemoteArchiveFormat::Zip => {
+            let index = match fetch_with_cookie_retry(
+                job,
+                direct,
+                &mut headers,
+                |hdrs| {
+                    remote_zip::fetch_index_with_headers(
+                        &client,
+                        &direct.file.download_url,
+                        hdrs,
+                        direct.file.expected_size,
+                        cancel,
+                    )
+                },
+                &site,
+            )? {
+                Ok(index) => index,
+                Err(reason) => return Ok(SubsetResult::FallbackToWhole(reason)),
+            };
+            download_zip_entries(
+                &client,
+                &headers,
+                &index,
+                job,
+                direct,
+                picked,
+                &site,
+                cancel,
+                log,
+                on_progress,
+            )
+            .map(SubsetResult::Extracted)
+        }
+        RemoteArchiveFormat::SevenZip => {
+            let index = match fetch_with_cookie_retry(
+                job,
+                direct,
+                &mut headers,
+                |hdrs| {
+                    remote_zip::sevenz::fetch_index_with_headers(
+                        &client,
+                        &direct.file.download_url,
+                        hdrs,
+                        direct.file.expected_size,
+                        cancel,
+                    )
+                },
+                &site,
+            )? {
+                Ok(index) => index,
+                Err(reason) => return Ok(SubsetResult::FallbackToWhole(reason)),
+            };
+            if !index.selectable {
+                return Ok(SubsetResult::FallbackToWhole(
+                    RemoteZipFallback::UnsupportedCompression,
+                ));
+            }
+            download_sevenz_blocks(
+                &client,
+                &headers,
+                &index,
+                job,
+                direct,
+                picked,
+                &site,
+                cancel,
+                log,
+                on_progress,
+            )
+            .map(SubsetResult::Extracted)
+        }
+        RemoteArchiveFormat::Rar => {
+            let index = match fetch_with_cookie_retry(
+                job,
+                direct,
+                &mut headers,
+                |hdrs| {
+                    remote_zip::rar::fetch_index_with_headers(
+                        &client,
+                        &direct.file.download_url,
+                        hdrs,
+                        direct.file.expected_size,
+                        cancel,
+                    )
+                },
+                &site,
+            )? {
+                Ok(index) => index,
+                Err(reason) => return Ok(SubsetResult::FallbackToWhole(reason)),
+            };
+            if !index.selectable {
+                return Ok(SubsetResult::FallbackToWhole(
+                    RemoteZipFallback::UnsupportedCompression,
+                ));
+            }
+            download_rar_entries(
+                &client,
+                &headers,
+                &index,
+                job,
+                direct,
+                picked,
+                &site,
+                cancel,
+                log,
+                on_progress,
+            )
+            .map(SubsetResult::Extracted)
+        }
+    }
+}
+
+fn fetch_with_cookie_retry<T>(
+    job: &JobSpec,
+    direct: &DirectJob,
+    headers: &mut HeaderMap,
+    mut fetch: impl FnMut(&HeaderMap) -> Result<T, PeekError>,
+    site: &str,
+) -> Result<Result<T, RemoteZipFallback>, Stop> {
+    let first = fetch(headers);
+    let result = match first {
         Err(PeekError::AuthRequired(_)) => {
             let effective_source = job
                 .cookie_source
@@ -233,29 +378,37 @@ fn download_remote_zip_subset(
                 direct.file.browser.as_deref(),
                 effective_source.as_ref(),
             ) {
-                set_cookie_header(&mut headers, &cookie_header);
-                remote_zip::fetch_index_with_headers(
-                    &client,
-                    &direct.file.download_url,
-                    &headers,
-                    direct.file.expected_size,
-                    cancel,
-                )
-                .map_err(|error| map_peek_error(error, &site, &job.url, &direct.file.browser))?
+                set_cookie_header(headers, &cookie_header);
+                fetch(headers)
             } else {
-                return Err(map_peek_error(
-                    PeekError::AuthRequired(403),
-                    &site,
-                    &job.url,
-                    &direct.file.browser,
-                ));
+                Err(PeekError::AuthRequired(403))
             }
         }
-        Err(error) => {
-            return Err(map_peek_error(error, &site, &job.url, &direct.file.browser));
-        }
+        other => other,
     };
+    match result {
+        Ok(value) => Ok(Ok(value)),
+        Err(PeekError::Fallback(reason)) if reason.is_permanent() => Ok(Err(reason)),
+        Err(error) => Err(map_peek_error(error, site, &job.url, &direct.file.browser)),
+    }
+}
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "remote zip selective entry download helper"
+)]
+fn download_zip_entries(
+    client: &Client,
+    headers: &HeaderMap,
+    index: &remote_zip::RemoteZipIndex,
+    job: &JobSpec,
+    direct: &DirectJob,
+    picked: &[String],
+    site: &str,
+    cancel: &CancelToken,
+    log: &mut Option<File>,
+    on_progress: &mut dyn FnMut(DownloadProgress),
+) -> Result<Vec<(std::path::PathBuf, String)>, Stop> {
     let selected: Vec<&remote_zip::RemoteZipEntry> = index
         .entries
         .iter()
@@ -271,14 +424,14 @@ fn download_remote_zip_subset(
             entry.next_offset
         } else {
             remote_zip::fetch_exact_entry_end(
-                &client,
+                client,
                 &direct.file.download_url,
-                &headers,
+                headers,
                 index.archive_size,
                 entry,
                 cancel,
             )
-            .map_err(|error| map_peek_error(error, &site, &job.url, &direct.file.browser))?
+            .map_err(|error| map_peek_error(error, site, &job.url, &direct.file.browser))?
         };
         spans.push(end.saturating_sub(entry.header_start));
     }
@@ -329,9 +482,9 @@ fn download_remote_zip_subset(
         meter.skip(offset);
         if offset < span {
             stream_entry_range(
-                &client,
+                client,
                 &direct.file.download_url,
-                &headers,
+                headers,
                 entry.header_start,
                 span,
                 index.archive_size,
@@ -340,7 +493,7 @@ fn download_remote_zip_subset(
                 cancel,
                 &mut meter,
                 on_progress,
-                &site,
+                site,
                 &job.url,
                 &direct.file.browser,
             )?;
@@ -348,7 +501,7 @@ fn download_remote_zip_subset(
 
         let out_part = super::runner::part_path(&job.temp_folder, &format!("out-{}", entry.index));
         let modified =
-            remote_zip::extract_entry_from_part(&index, entry, &part, span, &out_part, cancel)?;
+            remote_zip::extract_entry_from_part(index, entry, &part, span, &out_part, cancel)?;
         let _ = fs::remove_file(&part);
         if let Some(mtime) = modified
             && let Ok(file) = File::open(&out_part)
@@ -361,6 +514,312 @@ fn download_remote_zip_subset(
             &format!(
                 "extracted {} ({} bytes from {} compressed span)",
                 entry.path, entry.uncompressed_size, span
+            ),
+        );
+        meter.record_file_done();
+        saved.push((placed, entry.path.clone()));
+    }
+
+    on_progress(DownloadProgress::at(DownloadStage::Finishing));
+    Ok(saved)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "remote 7z selective block download helper"
+)]
+fn download_sevenz_blocks(
+    client: &Client,
+    headers: &HeaderMap,
+    index: &remote_zip::sevenz::RemoteSevenZIndex,
+    job: &JobSpec,
+    direct: &DirectJob,
+    picked: &[String],
+    site: &str,
+    cancel: &CancelToken,
+    log: &mut Option<File>,
+    on_progress: &mut dyn FnMut(DownloadProgress),
+) -> Result<Vec<(std::path::PathBuf, String)>, Stop> {
+    use std::collections::BTreeMap;
+
+    let selected: Vec<&remote_zip::sevenz::RemoteSevenZEntry> = index
+        .entries
+        .iter()
+        .filter(|entry| picked.contains(&entry.path))
+        .collect();
+    if selected.is_empty() {
+        return Err(DownloadError::PickedFilesGone.into());
+    }
+
+    let single_name = job.custom_name.as_deref().filter(|_| selected.len() == 1);
+    let multi_folder = job.custom_name.as_deref().filter(|_| selected.len() > 1);
+    let base_folder = match multi_folder {
+        Some(custom) => job.folder.join(custom),
+        None => job.folder.clone(),
+    };
+
+    let mut saved = Vec::with_capacity(selected.len());
+    let mut by_block: BTreeMap<
+        usize,
+        Vec<(&remote_zip::sevenz::RemoteSevenZEntry, std::path::PathBuf)>,
+    > = BTreeMap::new();
+    let mut empty_entries: Vec<(&remote_zip::sevenz::RemoteSevenZEntry, std::path::PathBuf)> =
+        Vec::new();
+
+    for entry in &selected {
+        let Some(relative) = crate::unpack::files::safe_relative(&entry.path) else {
+            return Err(DownloadError::Damaged {
+                file: entry.path.clone(),
+            }
+            .into());
+        };
+        let destination = destination_of(&base_folder, &relative, single_name);
+        if fs::metadata(&destination)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == entry.uncompressed_size)
+        {
+            write_log(log, &format!("{}: already in the folder", entry.path));
+            saved.push((destination, entry.path.clone()));
+            continue;
+        }
+        if let Some(block_index) = entry.block_index {
+            by_block
+                .entry(block_index)
+                .or_default()
+                .push((entry, destination));
+        } else {
+            empty_entries.push((entry, destination));
+        }
+    }
+
+    let total_span: u64 = by_block.keys().fold(0u64, |acc, block_idx| {
+        acc.saturating_add(index.blocks.get(block_idx).map_or(0, |b| b.len))
+    });
+    let rate = job.rate_limit.as_deref().and_then(bytes_per_second);
+    let mut meter = Meter::new(total_span, rate);
+    meter.set_files_total(selected.len() as u32);
+    for _ in 0..saved.len() {
+        meter.record_file_done();
+    }
+    meter.start_transfer();
+
+    for (entry, destination) in empty_entries {
+        if cancel.is_cancelled() {
+            return Err(Stop::Cancelled);
+        }
+        let out_part =
+            super::runner::part_path(&job.temp_folder, &format!("7z-out-{}", entry.index));
+        File::create(&out_part).map_err(|error| file_error(&out_part, &error))?;
+        if let Some(mtime) = entry.modified
+            && let Ok(file) = File::open(&out_part)
+        {
+            let _ = file.set_modified(mtime);
+        }
+        let placed = place(&out_part, &destination)?;
+        meter.record_file_done();
+        saved.push((placed, entry.path.clone()));
+    }
+
+    for (block_index, entries_in_block) in by_block {
+        if cancel.is_cancelled() {
+            return Err(Stop::Cancelled);
+        }
+        let Some(&block) = index.blocks.get(&block_index) else {
+            return Err(DownloadError::Damaged {
+                file: direct.file.file_name.clone(),
+            }
+            .into());
+        };
+        let part = super::runner::part_path(&job.temp_folder, &format!("7z-block-{block_index}"));
+        let mut offset = fs::metadata(&part).map_or(0, |metadata| metadata.len());
+        if offset > block.len {
+            offset = 0;
+        }
+        meter.skip(offset);
+        if offset < block.len {
+            stream_entry_range(
+                client,
+                &direct.file.download_url,
+                headers,
+                block.start,
+                block.len,
+                index.archive_size,
+                &part,
+                offset,
+                cancel,
+                &mut meter,
+                on_progress,
+                site,
+                &job.url,
+                &direct.file.browser,
+            )?;
+        } else if block.len == 0 {
+            File::create(&part).map_err(|error| file_error(&part, &error))?;
+        }
+
+        let mut dest_by_path = std::collections::HashMap::with_capacity(entries_in_block.len());
+        let targets: Vec<remote_zip::sevenz::BlockTarget> = entries_in_block
+            .into_iter()
+            .map(|(entry, destination)| {
+                dest_by_path.insert(entry.path.clone(), destination);
+                remote_zip::sevenz::BlockTarget {
+                    path: entry.path.clone(),
+                    out_part: super::runner::part_path(
+                        &job.temp_folder,
+                        &format!("7z-out-{}", entry.index),
+                    ),
+                    modified: entry.modified,
+                }
+            })
+            .collect();
+
+        remote_zip::sevenz::extract_block_entries_from_part(
+            index,
+            block,
+            &part,
+            targets,
+            cancel,
+            |target| {
+                if let Some(mtime) = target.modified
+                    && let Ok(file) = File::open(&target.out_part)
+                {
+                    let _ = file.set_modified(mtime);
+                }
+                let destination =
+                    dest_by_path
+                        .remove(&target.path)
+                        .ok_or_else(|| DownloadError::Damaged {
+                            file: target.path.clone(),
+                        })?;
+                let placed = place(&target.out_part, &destination)?;
+                write_log(
+                    log,
+                    &format!("extracted {} from 7z block {block_index}", target.path),
+                );
+                meter.record_file_done();
+                saved.push((placed, target.path));
+                Ok(())
+            },
+        )?;
+        let _ = fs::remove_file(&part);
+    }
+
+    on_progress(DownloadProgress::at(DownloadStage::Finishing));
+    Ok(saved)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "remote rar selective entry download helper"
+)]
+fn download_rar_entries(
+    client: &Client,
+    headers: &HeaderMap,
+    index: &remote_zip::rar::RemoteRarIndex,
+    job: &JobSpec,
+    direct: &DirectJob,
+    picked: &[String],
+    site: &str,
+    cancel: &CancelToken,
+    log: &mut Option<File>,
+    on_progress: &mut dyn FnMut(DownloadProgress),
+) -> Result<Vec<(std::path::PathBuf, String)>, Stop> {
+    let selected: Vec<&remote_zip::rar::RemoteRarEntry> = index
+        .entries
+        .iter()
+        .filter(|entry| picked.contains(&entry.path))
+        .collect();
+    if selected.is_empty() {
+        return Err(DownloadError::PickedFilesGone.into());
+    }
+
+    let total_span: u64 = selected
+        .iter()
+        .fold(0u64, |acc, entry| acc.saturating_add(entry.data_len));
+    let rate = job.rate_limit.as_deref().and_then(bytes_per_second);
+    let mut meter = Meter::new(total_span, rate);
+    meter.set_files_total(selected.len() as u32);
+    meter.start_transfer();
+
+    let single_name = job.custom_name.as_deref().filter(|_| selected.len() == 1);
+    let multi_folder = job.custom_name.as_deref().filter(|_| selected.len() > 1);
+    let base_folder = match multi_folder {
+        Some(custom) => job.folder.join(custom),
+        None => job.folder.clone(),
+    };
+
+    let mut saved = Vec::with_capacity(selected.len());
+    for entry in selected {
+        if cancel.is_cancelled() {
+            return Err(Stop::Cancelled);
+        }
+        let Some(relative) = crate::unpack::files::safe_relative(&entry.path) else {
+            return Err(DownloadError::Damaged {
+                file: entry.path.clone(),
+            }
+            .into());
+        };
+        let destination = destination_of(&base_folder, &relative, single_name);
+        if fs::metadata(&destination)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == entry.uncompressed_size)
+        {
+            write_log(log, &format!("{}: already in the folder", entry.path));
+            meter.skip(entry.data_len);
+            meter.record_file_done();
+            saved.push((destination, entry.path.clone()));
+            continue;
+        }
+
+        let part = super::runner::part_path(&job.temp_folder, &format!("rar-{}", entry.index));
+        if entry.data_len > 0 {
+            let mut offset = fs::metadata(&part).map_or(0, |metadata| metadata.len());
+            if offset > entry.data_len {
+                offset = 0;
+            }
+            meter.skip(offset);
+            if offset < entry.data_len {
+                stream_entry_range(
+                    client,
+                    &direct.file.download_url,
+                    headers,
+                    entry.data_offset,
+                    entry.data_len,
+                    index.archive_size,
+                    &part,
+                    offset,
+                    cancel,
+                    &mut meter,
+                    on_progress,
+                    site,
+                    &job.url,
+                    &direct.file.browser,
+                )?;
+            }
+        } else {
+            File::create(&part).map_err(|error| file_error(&part, &error))?;
+        }
+
+        let out_part =
+            super::runner::part_path(&job.temp_folder, &format!("rar-out-{}", entry.index));
+        let modified = remote_zip::rar::extract_entry_from_part(
+            index.version,
+            entry,
+            &part,
+            &job.temp_folder,
+            &out_part,
+            cancel,
+        )?;
+        let _ = fs::remove_file(&part);
+        if let Some(mtime) = modified
+            && let Ok(file) = File::open(&out_part)
+        {
+            let _ = file.set_modified(mtime);
+        }
+        let placed = place(&out_part, &destination)?;
+        write_log(
+            log,
+            &format!(
+                "extracted {} ({} bytes from {} compressed span)",
+                entry.path, entry.uncompressed_size, entry.data_len
             ),
         );
         meter.record_file_done();
@@ -1458,5 +1917,306 @@ mod tests {
         };
         assert!(shared.is_empty());
         assert_eq!(fs::read(&files[0]).unwrap(), archive);
+    }
+
+    #[test]
+    fn downloads_only_picked_7z_entries_and_falls_back_on_single_block_solid() {
+        let big = vec![0x7Au8; 300_000];
+        let non_solid = remote_zip::sevenz::tests::build_non_solid_7z(&[
+            ("docs/readme.txt", b"selective 7z readme"),
+            ("huge/blob.bin", &big),
+            ("meta/note.txt", b"tiny note"),
+        ]);
+        let total = non_solid.len() as u64;
+        let bytes_served = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let counter = Arc::clone(&bytes_served);
+        let server_bytes = non_solid.clone();
+        let server = TestServer::start(move |request| {
+            let Some(range) = request.header("range") else {
+                counter.fetch_add(server_bytes.len() as u64, Ordering::SeqCst);
+                return Reply::new(200, server_bytes.clone())
+                    .with("Content-Type", "application/x-7z-compressed")
+                    .with("Accept-Ranges", "bytes");
+            };
+            let span = range.strip_prefix("bytes=").unwrap();
+            let (s, e) = span.split_once('-').unwrap();
+            let start = s.parse::<usize>().unwrap();
+            let end = e
+                .parse::<usize>()
+                .unwrap_or(server_bytes.len() - 1)
+                .min(server_bytes.len() - 1);
+            let slice = server_bytes[start..=end].to_vec();
+            counter.fetch_add(slice.len() as u64, Ordering::SeqCst);
+            Reply::new(206, slice)
+                .with("Content-Type", "application/x-7z-compressed")
+                .with("Accept-Ranges", "bytes")
+                .with(
+                    "Content-Range",
+                    format!("bytes {start}-{end}/{}", server_bytes.len()),
+                )
+        });
+
+        let folder = tempfile::tempdir().unwrap();
+        let mut job = test_job(folder.path(), &server.url("/pack.7z"));
+        job.picked_files = Some(vec![
+            "docs/readme.txt".to_owned(),
+            "meta/note.txt".to_owned(),
+        ]);
+        let direct = DirectJob {
+            file: test_file(&server.url("/pack.7z"), "pack.7z", Some(total), None),
+            headers: Vec::new(),
+            preserve_headers: false,
+            opened: None,
+            opened_total: None,
+            browser_cookies: None,
+        };
+        let outcome = run(&job, &direct, &CancelToken::new(), &mut |_| {});
+        let JobOutcome::Finished { files, shared, .. } = outcome else {
+            panic!("expected Finished, got {outcome:?}");
+        };
+        assert_eq!(shared, vec!["docs/readme.txt", "meta/note.txt"]);
+        assert_eq!(files.len(), 2);
+        assert_eq!(
+            fs::read(job.folder.join("docs").join("readme.txt")).unwrap(),
+            b"selective 7z readme"
+        );
+        assert_eq!(
+            fs::read(job.folder.join("meta").join("note.txt")).unwrap(),
+            b"tiny note"
+        );
+        assert!(!job.folder.join("huge").join("blob.bin").exists());
+        assert!(bytes_served.load(Ordering::SeqCst) < total / 4);
+
+        // Multi-block solid 7z: picking from block 0 skips block 1 completely.
+        let multi = remote_zip::sevenz::tests::build_solid_7z(&[
+            vec![("a/one.txt", b"first"), ("a/two.txt", b"second")],
+            vec![("b/huge.bin", &big), ("b/three.txt", b"third")],
+        ]);
+        let multi_total = multi.len() as u64;
+        let multi_served = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let multi_counter = Arc::clone(&multi_served);
+        let multi_bytes = multi.clone();
+        let multi_server = TestServer::start(move |request| {
+            let Some(range) = request.header("range") else {
+                multi_counter.fetch_add(multi_bytes.len() as u64, Ordering::SeqCst);
+                return Reply::new(200, multi_bytes.clone())
+                    .with("Content-Type", "application/x-7z-compressed")
+                    .with("Accept-Ranges", "bytes");
+            };
+            let span = range.strip_prefix("bytes=").unwrap();
+            let (s, e) = span.split_once('-').unwrap();
+            let start = s.parse::<usize>().unwrap();
+            let end = e
+                .parse::<usize>()
+                .unwrap_or(multi_bytes.len() - 1)
+                .min(multi_bytes.len() - 1);
+            let slice = multi_bytes[start..=end].to_vec();
+            multi_counter.fetch_add(slice.len() as u64, Ordering::SeqCst);
+            Reply::new(206, slice)
+                .with("Content-Type", "application/x-7z-compressed")
+                .with("Accept-Ranges", "bytes")
+                .with(
+                    "Content-Range",
+                    format!("bytes {start}-{end}/{}", multi_bytes.len()),
+                )
+        });
+        let multi_dir = tempfile::tempdir().unwrap();
+        let mut multi_job = test_job(multi_dir.path(), &multi_server.url("/multi.7z"));
+        multi_job.picked_files = Some(vec!["a/one.txt".to_owned()]);
+        let multi_direct = DirectJob {
+            file: test_file(
+                &multi_server.url("/multi.7z"),
+                "multi.7z",
+                Some(multi_total),
+                None,
+            ),
+            headers: Vec::new(),
+            preserve_headers: false,
+            opened: None,
+            opened_total: None,
+            browser_cookies: None,
+        };
+        let multi_out = run(&multi_job, &multi_direct, &CancelToken::new(), &mut |_| {});
+        let JobOutcome::Finished { shared, .. } = multi_out else {
+            panic!("expected Finished, got {multi_out:?}");
+        };
+        assert_eq!(shared, vec!["a/one.txt"]);
+        assert_eq!(
+            fs::read(multi_job.folder.join("a").join("one.txt")).unwrap(),
+            b"first"
+        );
+        assert!(multi_served.load(Ordering::SeqCst) < multi_total / 4);
+
+        // Single-block solid 7z falls back cleanly to full archive download.
+        let single = remote_zip::sevenz::tests::build_solid_7z(&[vec![
+            ("one.txt", b"alpha"),
+            ("two.txt", b"beta"),
+        ]]);
+        let single_total = single.len() as u64;
+        let single_bytes = single.clone();
+        let single_server = TestServer::start(move |request| {
+            if let Some(range) = request.header("range") {
+                let span = range.strip_prefix("bytes=").unwrap();
+                let (s, e) = span.split_once('-').unwrap();
+                let start = s.parse::<usize>().unwrap();
+                let end = e
+                    .parse::<usize>()
+                    .unwrap_or(single_bytes.len() - 1)
+                    .min(single_bytes.len() - 1);
+                return Reply::new(206, single_bytes[start..=end].to_vec())
+                    .with("Accept-Ranges", "bytes")
+                    .with(
+                        "Content-Range",
+                        format!("bytes {start}-{end}/{}", single_bytes.len()),
+                    );
+            }
+            Reply::new(200, single_bytes.clone())
+                .with("Content-Type", "application/x-7z-compressed")
+                .with("Accept-Ranges", "bytes")
+        });
+        let single_dir = tempfile::tempdir().unwrap();
+        let mut single_job = test_job(single_dir.path(), &single_server.url("/solid.7z"));
+        single_job.picked_files = Some(vec!["one.txt".to_owned()]);
+        let single_direct = DirectJob {
+            file: test_file(
+                &single_server.url("/solid.7z"),
+                "solid.7z",
+                Some(single_total),
+                None,
+            ),
+            headers: Vec::new(),
+            preserve_headers: false,
+            opened: None,
+            opened_total: None,
+            browser_cookies: None,
+        };
+        let single_out = run(
+            &single_job,
+            &single_direct,
+            &CancelToken::new(),
+            &mut |_| {},
+        );
+        let JobOutcome::Finished { files, shared, .. } = single_out else {
+            panic!("expected Finished fallback, got {single_out:?}");
+        };
+        assert!(shared.is_empty());
+        assert_eq!(fs::read(&files[0]).unwrap(), single);
+    }
+
+    #[test]
+    fn downloads_only_picked_rar_entries_and_falls_back_on_solid_rar() {
+        let big = vec![0x55u8; 250_000];
+        let rar5 = remote_zip::rar::tests::build_rar5_store(
+            &[
+                ("docs/readme.txt", b"selective rar5"),
+                ("huge/blob.bin", &big),
+                ("sub/note.txt", b"rar5 note"),
+            ],
+            false,
+        );
+        let total = rar5.len() as u64;
+        let served = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let counter = Arc::clone(&served);
+        let server_bytes = rar5.clone();
+        let server = TestServer::start(move |request| {
+            let Some(range) = request.header("range") else {
+                counter.fetch_add(server_bytes.len() as u64, Ordering::SeqCst);
+                return Reply::new(200, server_bytes.clone())
+                    .with("Content-Type", "application/vnd.rar")
+                    .with("Accept-Ranges", "bytes");
+            };
+            let span = range.strip_prefix("bytes=").unwrap();
+            let (s, e) = span.split_once('-').unwrap();
+            let start = s.parse::<usize>().unwrap();
+            let end = e
+                .parse::<usize>()
+                .unwrap_or(server_bytes.len() - 1)
+                .min(server_bytes.len() - 1);
+            let slice = server_bytes[start..=end].to_vec();
+            counter.fetch_add(slice.len() as u64, Ordering::SeqCst);
+            Reply::new(206, slice)
+                .with("Content-Type", "application/vnd.rar")
+                .with("Accept-Ranges", "bytes")
+                .with(
+                    "Content-Range",
+                    format!("bytes {start}-{end}/{}", server_bytes.len()),
+                )
+        });
+        let folder = tempfile::tempdir().unwrap();
+        let mut job = test_job(folder.path(), &server.url("/pack.rar"));
+        job.picked_files = Some(vec![
+            "docs/readme.txt".to_owned(),
+            "sub/note.txt".to_owned(),
+        ]);
+        let direct = DirectJob {
+            file: test_file(&server.url("/pack.rar"), "pack.rar", Some(total), None),
+            headers: Vec::new(),
+            preserve_headers: false,
+            opened: None,
+            opened_total: None,
+            browser_cookies: None,
+        };
+        let outcome = run(&job, &direct, &CancelToken::new(), &mut |_| {});
+        let JobOutcome::Finished { shared, .. } = outcome else {
+            panic!("expected Finished, got {outcome:?}");
+        };
+        assert_eq!(shared, vec!["docs/readme.txt", "sub/note.txt"]);
+        assert_eq!(
+            fs::read(job.folder.join("docs").join("readme.txt")).unwrap(),
+            b"selective rar5"
+        );
+        assert_eq!(
+            fs::read(job.folder.join("sub").join("note.txt")).unwrap(),
+            b"rar5 note"
+        );
+        assert!(served.load(Ordering::SeqCst) < total / 4);
+
+        // Solid single-volume RAR falls back cleanly to whole download.
+        let solid =
+            remote_zip::rar::tests::build_rar5_store(&[("one.txt", b"a"), ("two.txt", b"b")], true);
+        let solid_total = solid.len() as u64;
+        let solid_bytes = solid.clone();
+        let solid_server = TestServer::start(move |request| {
+            if let Some(range) = request.header("range") {
+                let span = range.strip_prefix("bytes=").unwrap();
+                let (s, e) = span.split_once('-').unwrap();
+                let start = s.parse::<usize>().unwrap();
+                let end = e
+                    .parse::<usize>()
+                    .unwrap_or(solid_bytes.len() - 1)
+                    .min(solid_bytes.len() - 1);
+                return Reply::new(206, solid_bytes[start..=end].to_vec())
+                    .with("Accept-Ranges", "bytes")
+                    .with(
+                        "Content-Range",
+                        format!("bytes {start}-{end}/{}", solid_bytes.len()),
+                    );
+            }
+            Reply::new(200, solid_bytes.clone())
+                .with("Content-Type", "application/vnd.rar")
+                .with("Accept-Ranges", "bytes")
+        });
+        let solid_dir = tempfile::tempdir().unwrap();
+        let mut solid_job = test_job(solid_dir.path(), &solid_server.url("/solid.rar"));
+        solid_job.picked_files = Some(vec!["one.txt".to_owned()]);
+        let solid_direct = DirectJob {
+            file: test_file(
+                &solid_server.url("/solid.rar"),
+                "solid.rar",
+                Some(solid_total),
+                None,
+            ),
+            headers: Vec::new(),
+            preserve_headers: false,
+            opened: None,
+            opened_total: None,
+            browser_cookies: None,
+        };
+        let solid_out = run(&solid_job, &solid_direct, &CancelToken::new(), &mut |_| {});
+        let JobOutcome::Finished { files, shared, .. } = solid_out else {
+            panic!("expected Finished fallback, got {solid_out:?}");
+        };
+        assert!(shared.is_empty());
+        assert_eq!(fs::read(&files[0]).unwrap(), solid);
     }
 }

@@ -1904,7 +1904,14 @@ impl PendingLinks {
                 .fetched
                 .as_mut()
                 .map(|fetched| &mut fetched.video)
-                .filter(|video| !video.shared_files.is_empty())
+                .filter(|video| {
+                    !video.shared_files.is_empty()
+                        && video
+                            .direct
+                            .as_ref()
+                            .and_then(|direct| direct.remote_archive_selectable)
+                            .unwrap_or(true)
+                })
                 .ok_or(DownloadError::WrongState)?;
             let picked: HashSet<u32> = picked.iter().copied().collect();
             for (index, file) in video.shared_files.iter_mut().enumerate() {
@@ -1969,7 +1976,14 @@ impl PendingLinks {
             };
             match outcome {
                 crate::remote_zip::RemoteZipInspectOutcome::Inspected { mut video } => {
-                    if let Ok(Some(left_out)) = self.history.left_out_shared_files(&video) {
+                    let selectable = video
+                        .direct
+                        .as_ref()
+                        .and_then(|direct| direct.remote_archive_selectable)
+                        .unwrap_or(true);
+                    if selectable
+                        && let Ok(Some(left_out)) = self.history.left_out_shared_files(&video)
+                    {
                         let left_out: HashSet<u32> = left_out.into_iter().collect();
                         for (index, file) in video.shared_files.iter_mut().enumerate() {
                             file.picked =
@@ -2003,7 +2017,14 @@ impl PendingLinks {
                 file.picked = left_out.contains(&file.number);
             }
         }
-        if let Ok(Some(left_out)) = self.history.left_out_shared_files(&fetched.video) {
+        let selectable = fetched
+            .video
+            .direct
+            .as_ref()
+            .and_then(|direct| direct.remote_archive_selectable)
+            .unwrap_or(true);
+        if selectable && let Ok(Some(left_out)) = self.history.left_out_shared_files(&fetched.video)
+        {
             let left_out: HashSet<u32> = left_out.into_iter().collect();
             for (index, file) in fetched.video.shared_files.iter_mut().enumerate() {
                 file.picked = u32::try_from(index).is_ok_and(|index| left_out.contains(&index));

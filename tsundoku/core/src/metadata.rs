@@ -114,18 +114,24 @@ pub struct DirectDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub store_id: Option<String>,
-    /// Exact HTTP `Content-Length` of a remote `.zip` archive so whole-archive download validation stays accurate
-    /// even after `video.files.bytes` reflects uncompressed entries (`TSUN-130`).
+    /// Exact HTTP `Content-Length` of a remote archive so whole-archive download validation stays accurate
+    /// even after `video.files.bytes` reflects uncompressed entries (`TSUN-130`, `TSUN-163`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub archive_size: Option<u64>,
-    /// True when the direct HTTP probe confirmed `Accept-Ranges: bytes`, known `size > 0`, and `.zip` extension
-    /// or `application/zip` MIME type (`TSUN-130`).
+    /// True when the direct HTTP probe confirmed `Accept-Ranges: bytes`, known `size > 0`, and a supported single-file
+    /// archive extension or MIME type (`.zip`, `.7z`, `.rar`).
     #[serde(default)]
     pub remote_zip_inspectable: bool,
-    /// True once remote `.zip` Central Directory inspection populated `video.shared_files` (`TSUN-130`).
+    /// True once remote archive inspection populated `video.shared_files` (`TSUN-130`, `TSUN-163`).
     #[serde(default)]
     pub remote_zip_inspected: bool,
+    /// Whether an inspected remote archive supports selective per-file/block download over HTTP `Range`.
+    /// `Some(false)` marks a read-only preview (single-block solid `.7z` or solid `.rar`) that must download in full.
+    /// Omitted (`None`) before inspection or for legacy `.zip` rows, which treat inspected archives as selectable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub remote_archive_selectable: Option<bool>,
 }
 
 /// A Fanbox post's plan.

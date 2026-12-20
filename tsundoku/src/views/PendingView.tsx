@@ -62,7 +62,7 @@ import type { Preset } from "../bindings/Preset"
 import type { QualitySelection } from "../bindings/QualitySelection"
 import { QualityPickerModal } from "../components/QualityPickerModal"
 import { canChoosePendingQuality, partitionAskPendingLinks } from "../qualityPicker"
-import { canInspectRemoteZip, remoteZipFallbackMessage } from "../remoteZip"
+import { canInspectRemoteZip, isReadOnlyRemoteArchive, remoteZipFallbackMessage } from "../remoteZip"
 import {
   AFTER_GROUPS,
   arrange,
@@ -1052,6 +1052,7 @@ function PendingRow({
   const showsFiles = filesOpen ?? localShowsFiles
   const toggleShownFiles = onToggleFiles ?? (() => setLocalShowsFiles((shown) => !shown))
   const sharedFiles = video?.sharedFiles ?? []
+  const readOnlyArchive = isReadOnlyRemoteArchive(video)
   const picksFiles = picksFilesOf(link)
   const showInspectRemoteZip =
     link.state === "ready" &&
@@ -1125,7 +1126,11 @@ function PendingRow({
     ...(picksFiles
       ? [
           {
-            label: showsFiles ? strings.postFiles.hideFiles : strings.postFiles.pickFiles,
+            label: showsFiles
+              ? strings.postFiles.hideFiles
+              : readOnlyArchive
+                ? strings.remoteZip.showFiles
+                : strings.postFiles.pickFiles,
             icon: ListChecks,
             onSelect: toggleShownFiles,
           },
@@ -1424,7 +1429,13 @@ function PendingRow({
         {gallery && openGallery && <ImagesBadge variant="row" count={gallery.count} onClick={openGallery} />}
         {picksFiles && (
           <IconButton
-            label={showsFiles ? strings.postFiles.hideFiles : strings.postFiles.pickFiles}
+            label={
+              showsFiles
+                ? strings.postFiles.hideFiles
+                : readOnlyArchive
+                  ? strings.remoteZip.showFiles
+                  : strings.postFiles.pickFiles
+            }
             icon={ListChecks}
             aria-expanded={showsFiles}
             onClick={toggleShownFiles}

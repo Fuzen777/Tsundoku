@@ -2747,10 +2747,16 @@ export const standIns = {
   inspectRemoteZip(video: VideoInfo): Promise<RemoteZipInspectOutcome> {
     return new Promise((resolve) =>
       setTimeout(() => {
-        if (video.url.toLowerCase().includes("encrypted.zip")) {
+        const lower = video.url.toLowerCase()
+        if (lower.includes(".part1.rar") || /\.r\d\d$/.test(lower)) {
+          resolve({ kind: "fallback", reason: "multiPart" })
+          return
+        }
+        if (lower.includes("encrypted.")) {
           resolve({ kind: "fallback", reason: "encrypted" })
           return
         }
+        const solid = lower.includes("solid")
         const entries = [
           { path: "GameAssets/docs/README.md", size: 4_820, picked: true },
           { path: "GameAssets/textures/hero_albedo.png", size: 18_400_000, picked: true },
@@ -2768,6 +2774,7 @@ export const standIns = {
             archiveSize: video.direct?.archiveSize ?? video.files?.bytes ?? 68_400_000,
             remoteZipInspectable: true,
             remoteZipInspected: true,
+            remoteArchiveSelectable: !solid,
           },
         }
         resolve({ kind: "inspected", video: inspected })
@@ -4241,8 +4248,10 @@ export const standIns = {
           resolve({ kind: "video", ...postStandIn })
         } else if (link.includes("gofile.io")) {
           resolve({ kind: "video", ...(link.toLowerCase().includes("again") ? filePostAgainStandIn : filePostStandIn) })
-        } else if (link.toLowerCase().endsWith(".zip")) {
-          const fileName = link.split("/").pop() || "GameAssets_v2.zip"
+        } else if (/\.(zip|7z|rar)(\?|#|$)/i.test(link) && !/\.part\d+\.rar(\?|#|$)/i.test(link)) {
+          const cleanPath = link.split("?")[0].split("#")[0]
+          const fileName = cleanPath.split("/").pop() || "GameAssets_v2.zip"
+          const isAgain = link.toLowerCase().includes("again")
           const zipVideo: VideoInfo = {
             site: "cdn.example.org",
             siteName: "cdn.example.org",
@@ -4269,6 +4278,18 @@ export const standIns = {
               remoteZipInspected: false,
             },
           }
+          const lastDownload = isAgain
+            ? {
+                id: 901,
+                downloadedAt: Math.floor(Date.now() / 1000) - 86_400 * 3,
+                preset: "Original",
+                filePath: `C:\\Downloads\\Archives\\${fileName}`,
+                fileSize: 68_400_000,
+                format: null,
+                fileExists: true,
+                fileCount: 5,
+              }
+            : null
           const ruleDecision = standIns.ruleInspectRemoteZip(zipVideo)
           const autoInspect = ruleDecision ? ruleDecision.inspect : standIns.downloadOptions.unpack.inspectRemoteZip
           if (autoInspect) {
@@ -4276,7 +4297,7 @@ export const standIns = {
               resolve({
                 kind: "video",
                 video: outcome.kind === "inspected" ? outcome.video : zipVideo,
-                lastDownload: null,
+                lastDownload,
                 inQueue: false,
                 missingJsRuntime: false,
                 mirrors: [],
@@ -4287,7 +4308,7 @@ export const standIns = {
           resolve({
             kind: "video",
             video: zipVideo,
-            lastDownload: null,
+            lastDownload,
             inQueue: false,
             missingJsRuntime: false,
             mirrors: [],

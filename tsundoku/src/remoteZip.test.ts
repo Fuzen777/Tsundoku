@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { VideoInfo } from "./bindings/VideoInfo"
-import { canInspectRemoteZip, remoteZipFallbackMessage } from "./remoteZip"
+import { canInspectRemoteZip, isReadOnlyRemoteArchive, remoteZipFallbackMessage } from "./remoteZip"
 import { strings } from "./strings"
 
 function baseZip(overrides: Partial<VideoInfo> = {}): VideoInfo {
@@ -65,8 +65,52 @@ describe("remoteZip helpers", () => {
     expect(remoteZipFallbackMessage("centralDirectoryTooLarge")).toBe(
       strings.remoteZip.fallback.centralDirectoryTooLarge,
     )
+    expect(remoteZipFallbackMessage("multiPart")).toBe(strings.remoteZip.fallback.multiPart)
     expect(remoteZipFallbackMessage("empty")).toBe(strings.remoteZip.fallback.empty)
     expect(remoteZipFallbackMessage("invalidArchive")).toBe(strings.remoteZip.fallback.invalidArchive)
     expect(remoteZipFallbackMessage("network")).toBe(strings.remoteZip.fallback.network)
+  })
+
+  it("identifies read-only solid remote archives after inspection", () => {
+    expect(isReadOnlyRemoteArchive(baseZip())).toBe(false)
+    expect(
+      isReadOnlyRemoteArchive(
+        baseZip({
+          direct: {
+            fromBrowser: false,
+            sizeUnknown: false,
+            remoteZipInspectable: true,
+            remoteZipInspected: true,
+            remoteArchiveSelectable: true,
+          },
+        }),
+      ),
+    ).toBe(false)
+    expect(
+      isReadOnlyRemoteArchive(
+        baseZip({
+          direct: {
+            fromBrowser: false,
+            sizeUnknown: false,
+            remoteZipInspectable: true,
+            remoteZipInspected: true,
+            remoteArchiveSelectable: false,
+          },
+        }),
+      ),
+    ).toBe(true)
+    expect(
+      isReadOnlyRemoteArchive(
+        baseZip({
+          direct: {
+            fromBrowser: false,
+            sizeUnknown: false,
+            remoteZipInspectable: true,
+            remoteZipInspected: true,
+          },
+        }),
+      ),
+    ).toBe(false)
+    expect(isReadOnlyRemoteArchive(null)).toBe(false)
   })
 })

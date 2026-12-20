@@ -2,7 +2,9 @@ import { useMemo, type ReactNode } from "react"
 import type { VideoInfo } from "../bindings/VideoInfo"
 import { useHeldTicks } from "../heldTicks"
 import { useLeftOutSharedFiles } from "../queries"
+import { isReadOnlyRemoteArchive } from "../remoteZip"
 import { sharedLeftOutMessage, sharedPickedOf } from "../sharedFiles"
+import { strings } from "../strings"
 import { SharedFilesList } from "./SharedFilesList"
 import { StatusMessage } from "./StatusMessage"
 import { classes } from "./styles"
@@ -35,16 +37,22 @@ export function SavedSharedFiles({
 }: SavedSharedFilesProps) {
   const { data: leftOut } = useLeftOutSharedFiles(video, downloadedBefore)
   const files = video.sharedFiles
+  const readOnlyArchive = isReadOnlyRemoteArchive(video)
   const saved = useMemo(() => sharedPickedOf(files ?? []), [files])
   const [picked, change] = useHeldTicks(saved, save, onError)
   return (
     <div className={classes("flex flex-col gap-2 pt-1", fill && "min-h-0 flex-1")}>
-      {leftOut && <StatusMessage tone="neutral" message={sharedLeftOutMessage(leftOut, picked)} />}
+      {readOnlyArchive ? (
+        <StatusMessage tone="neutral" message={strings.remoteZip.solidReadOnlyNote} />
+      ) : (
+        leftOut && <StatusMessage tone="neutral" message={sharedLeftOutMessage(leftOut, picked)} />
+      )}
       <SharedFilesList
         files={files ?? []}
         picked={picked}
         leftOut={leftOut ?? null}
         downloadedBefore={downloadedBefore}
+        selectable={!readOnlyArchive}
         view={view}
         size={size}
         fill={fill}

@@ -11,11 +11,15 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::SystemTime;
 
 use unrar_sys as native;
 
 use super::files::{EntryFile, Output, from_file_time};
 use super::{ArchiveEntry, Failure, Listing};
+use crate::cancel::CancelToken;
+use crate::downloads::DownloadError;
+use crate::metadata::PreviewError;
 use crate::sync::lock;
 
 /// The library keeps some state of its own between calls (its error handler), so one archive is read at a time.
@@ -45,6 +49,8 @@ struct Session<'s, 'a> {
     asked_password: Cell<bool>,
     /// Where the bytes of the file being tested go.
     writing: RefCell<Writing<'s, 'a>>,
+    /// Optional cancel token checked as unpacked bytes arrive.
+    cancel: Option<&'a CancelToken>,
 }
 
 struct DestFile {
@@ -95,6 +101,14 @@ struct Writing<'s, 'a> {
 
 impl<'s, 'a> Session<'s, 'a> {
     fn new(password: Option<&str>, output: Option<&'s mut Output<'a>>) -> Self {
+        Self::with_cancel(password, output, None)
+    }
+
+    fn with_cancel(
+        password: Option<&str>,
+        output: Option<&'s mut Output<'a>>,
+        cancel: Option<&'a CancelToken>,
+    ) -> Self {
         Self {
             password: password.map(|password| password.chars().map(wide_char).chain([0]).collect()),
             missing: RefCell::new(None),
@@ -105,6 +119,7 @@ impl<'s, 'a> Session<'s, 'a> {
                 dest_file: None,
                 stopped: None,
             }),
+            cancel,
         }
     }
 
@@ -115,6 +130,10 @@ impl<'s, 'a> Session<'s, 'a> {
     /// Hands data the library unpacked to the file being written. False stops the library.
     fn write(&self, data: &[u8]) -> bool {
         let mut writing = self.writing.borrow_mut();
+        if self.cancel.is_some_and(CancelToken::is_cancelled) {
+            writing.stopped = Some(Failure::Cancelled);
+            return false;
+        }
         let Writing {
             output,
             entry,
@@ -374,6 +393,84 @@ pub(super) fn extract_entries_to(
         index = index.saturating_add(1);
     }
     Ok(extracted)
+}
+
+/// Extracts the first non-directory, non-symlink entry from a single-entry RAR file straight into `dest_part`
+/// (used by remote RAR selective extraction).
+pub(crate) fn extract_single_entry_to_part(
+    archive_path: &Path,
+    dest_part: &Path,
+    entry_label: &str,
+    cancel: &CancelToken,
+) -> Result<Option<SystemTime>, DownloadError> {
+    if cancel.is_cancelled() {
+        return Err(DownloadError::YtDlp {
+            error: PreviewError::Cancelled,
+        });
+    }
+    let _one = lock(&ONE_AT_A_TIME);
+    let session = Session::with_cancel(None, None, Some(cancel));
+    let handle = open(archive_path, native::RAR_OM_EXTRACT, &session)
+        .map_err(|failure| map_single_failure(failure, entry_label, dest_part))?;
+    while let Some(header) = next_header(&handle, &session)
+        .map_err(|failure| map_single_failure(failure, entry_label, dest_part))?
+    {
+        if is_directory(&header) || header.redir_type != 0 {
+            process(&handle, &session, native::RAR_SKIP)
+                .map_err(|failure| map_single_failure(failure, entry_label, dest_part))?;
+            continue;
+        }
+        let modified_ticks = u64::from(header.mtime_high) << 32 | u64::from(header.mtime_low);
+        let modified = (modified_ticks != 0)
+            .then(|| from_file_time(modified_ticks))
+            .flatten();
+        let staging = dest_part.with_extension("unrar-tmp");
+        let file = File::create(&staging).map_err(|error| DownloadError::Folder {
+            path: staging.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        let dest = DestFile {
+            file,
+            part_path: staging,
+            final_path: dest_part.to_path_buf(),
+        };
+        session.writing.borrow_mut().dest_file = Some(dest);
+        let tested = process(&handle, &session, native::RAR_TEST);
+        let dest = session.writing.borrow_mut().dest_file.take();
+        return match (tested, dest) {
+            (Ok(()), Some(dest)) => {
+                dest.finish()
+                    .map_err(|failure| map_single_failure(failure, entry_label, dest_part))?;
+                Ok(modified)
+            }
+            (Err(failure), dest) => {
+                if let Some(dest) = dest {
+                    dest.discard();
+                }
+                let _ = fs::remove_file(dest_part);
+                Err(map_single_failure(failure, entry_label, dest_part))
+            }
+            (Ok(()), None) => Ok(modified),
+        };
+    }
+    Err(DownloadError::Damaged {
+        file: entry_label.to_owned(),
+    })
+}
+
+fn map_single_failure(failure: Failure, entry_label: &str, dest_part: &Path) -> DownloadError {
+    match failure {
+        Failure::Cancelled => DownloadError::YtDlp {
+            error: PreviewError::Cancelled,
+        },
+        Failure::Write { detail, .. } => DownloadError::Folder {
+            path: dest_part.display().to_string(),
+            detail,
+        },
+        _ => DownloadError::Damaged {
+            file: entry_label.to_owned(),
+        },
+    }
 }
 
 pub(super) fn unpack(
