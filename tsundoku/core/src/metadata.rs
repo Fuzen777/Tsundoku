@@ -961,6 +961,11 @@ struct InfoJson {
     acodec: Option<String>,
     filesize: Option<f64>,
     filesize_approx: Option<f64>,
+    url: Option<String>,
+    protocol: Option<String>,
+    #[serde(default)]
+    http_headers: HashMap<String, String>,
+    cookies: Option<String>,
     #[serde(default)]
     formats: Vec<FormatJson>,
     #[serde(default)]
@@ -974,6 +979,13 @@ struct InfoJson {
 #[derive(Deserialize)]
 struct SubtitleTrackJson {
     name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FormatFragmentJson {
+    url: Option<String>,
+    path: Option<String>,
+    duration: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -992,6 +1004,16 @@ struct FormatJson {
     filesize_approx: Option<f64>,
     format_note: Option<String>,
     language: Option<String>,
+    url: Option<String>,
+    protocol: Option<String>,
+    #[serde(default)]
+    http_headers: HashMap<String, String>,
+    cookies: Option<String>,
+    rows: Option<u32>,
+    columns: Option<u32>,
+    fragment_base_url: Option<String>,
+    #[serde(default)]
+    fragments: Vec<FormatFragmentJson>,
 }
 
 pub(crate) fn parse_info(json: &str) -> Result<VideoInfo, PreviewError> {
@@ -1047,10 +1069,18 @@ pub(crate) fn parse_info(json: &str) -> Result<VideoInfo, PreviewError> {
             filesize_approx: info.filesize_approx,
             format_note: None,
             language: None,
+            url: None,
+            protocol: None,
+            http_headers: HashMap::new(),
+            cookies: None,
+            rows: None,
+            columns: None,
+            fragment_base_url: None,
+            fragments: Vec::new(),
         },
     );
     let parsed_formats = {
-        let raw_formats: Vec<crate::formats::RawFormat> = info
+        let mut raw_formats: Vec<crate::formats::RawFormat> = info
             .formats
             .iter()
             .map(|format| crate::formats::RawFormat {
@@ -1068,8 +1098,39 @@ pub(crate) fn parse_info(json: &str) -> Result<VideoInfo, PreviewError> {
                 filesize_approx: format.filesize_approx,
                 format_note: format.format_note.clone(),
                 language: format.language.clone(),
+                url: format.url.clone(),
+                protocol: format.protocol.clone(),
+                http_headers: format.http_headers.clone(),
+                cookies: format.cookies.clone(),
+                rows: format.rows,
+                columns: format.columns,
+                fragment_base_url: format.fragment_base_url.clone(),
+                fragments: format
+                    .fragments
+                    .iter()
+                    .map(|fragment| crate::formats::RawFragment {
+                        url: fragment.url.clone(),
+                        path: fragment.path.clone(),
+                        duration: fragment.duration,
+                    })
+                    .collect(),
             })
             .collect();
+        if raw_formats.is_empty() && info.url.is_some() {
+            raw_formats.push(crate::formats::RawFormat {
+                ext: Some("mp4".to_owned()),
+                height: info.height,
+                vcodec: info.vcodec.clone(),
+                acodec: info.acodec.clone(),
+                filesize: info.filesize,
+                filesize_approx: info.filesize_approx,
+                url: info.url.clone(),
+                protocol: info.protocol.clone(),
+                http_headers: info.http_headers.clone(),
+                cookies: info.cookies.clone(),
+                ..crate::formats::RawFormat::default()
+            });
+        }
         let to_subs = |map: &HashMap<String, Vec<SubtitleTrackJson>>| {
             map.iter()
                 .map(|(code, entries)| crate::formats::RawSubtitleTrack {
@@ -1078,11 +1139,16 @@ pub(crate) fn parse_info(json: &str) -> Result<VideoInfo, PreviewError> {
                 })
                 .collect::<Vec<_>>()
         };
+        let preview_context = crate::formats::PreviewSourceContext {
+            http_headers: &info.http_headers,
+            cookies: info.cookies.as_deref(),
+        };
         crate::formats::build_video_formats(
             &raw_formats,
             info.duration,
             &to_subs(&info.subtitles),
             &to_subs(&info.automatic_captions),
+            Some(&preview_context),
         )
     };
     let video = VideoInfo {

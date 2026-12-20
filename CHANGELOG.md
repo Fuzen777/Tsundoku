@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.234 · 2026-12-20
+
+### Improved
+
+- **Quality Picker Layout & Clip Preview** - Redesigned **Choose Quality** into a wider two-column dialog: the left side replaces the flat format list with compact **Resolution** pills and **Codec & Format** cards (keeping your preferred codec when switching resolutions), while the right side keeps **Trim Clip**, **Embed Subtitles** (for video) or **Convert To** (for audio), and **Advanced Format Selector** visible without scrolling, with a live summary pill beside **Download**. The shared **Trim Clip** trimmer in both **Choose Quality** and the preview card now adds a live preview with **Play** / **Pause**, playhead scrubbing, and **Set Start Here** / **Set End Here**, playing a proxied low-resolution stream when available and falling back to scrubbed storyboard sprite sheets or the video thumbnail.
+
 ## 0.2.233 · 2026-12-20
 
 ### Added

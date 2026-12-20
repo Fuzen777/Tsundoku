@@ -1,4 +1,6 @@
+import type { ClipPreviewMedia } from "./bindings/ClipPreviewMedia"
 import type { ClipRange } from "./bindings/ClipRange"
+import type { ClipStoryboard } from "./bindings/ClipStoryboard"
 import type { VideoInfo } from "./bindings/VideoInfo"
 import { formatDuration } from "./format"
 import { strings } from "./strings"
@@ -84,4 +86,75 @@ export function normalizeClipRange(draft: ClipDraft, duration: number): ClipRang
 /** Concise badge shown in **Downloads** for trimmed video items. */
 export function formatClipBadge(range: ClipRange, exactCut: boolean): string {
   return strings.clip.queueBadge(formatDuration(range.startSeconds), formatDuration(range.endSeconds), exactCut)
+}
+
+/** Resolved CSS sprite-sheet tile coordinates for a given timestamp (`TSUN-153`). */
+export interface StoryboardFrame {
+  token: string
+  rows: number
+  columns: number
+  row: number
+  col: number
+  colPercent: number
+  rowPercent: number
+}
+
+/** Which visual preview source `ClipTrimmer` renders after considering load failures. */
+export type ClipPreviewMode = "video" | "storyboard" | "thumbnail" | "none"
+
+/** Resolves the active storyboard sprite tile at `timeSeconds`, walking cumulative fragment durations. */
+export function resolveStoryboardFrame(
+  storyboard: ClipStoryboard,
+  timeSeconds: number,
+): StoryboardFrame | null {
+  if (storyboard.fragments.length === 0) return null
+  const rows = Math.max(1, Math.round(storyboard.rows))
+  const columns = Math.max(1, Math.round(storyboard.columns))
+  const tilesPerFragment = rows * columns
+  const total =
+    storyboard.totalDurationSeconds > 0
+      ? storyboard.totalDurationSeconds
+      : storyboard.fragments.reduce((sum, fragment) => sum + Math.max(0, fragment.durationSeconds), 0)
+  const clampedTime = total > 0 ? Math.min(Math.max(0, Number.isFinite(timeSeconds) ? timeSeconds : 0), total) : 0
+
+  let elapsed = 0
+  let chosen = storyboard.fragments[storyboard.fragments.length - 1]
+  let localFraction = 1
+  for (let i = 0; i < storyboard.fragments.length; i += 1) {
+    const fragment = storyboard.fragments[i]
+    const dur = Math.max(0.001, fragment.durationSeconds)
+    const isLast = i === storyboard.fragments.length - 1
+    if (clampedTime < elapsed + dur || isLast) {
+      chosen = fragment
+      localFraction = Math.min(Math.max((clampedTime - elapsed) / dur, 0), 0.999999)
+      break
+    }
+    elapsed += dur
+  }
+
+  const tileIndex = Math.min(tilesPerFragment - 1, Math.max(0, Math.floor(localFraction * tilesPerFragment)))
+  const row = Math.floor(tileIndex / columns)
+  const col = tileIndex % columns
+  return {
+    token: chosen.token,
+    rows,
+    columns,
+    row,
+    col,
+    colPercent: columns > 1 ? (col / (columns - 1)) * 100 : 0,
+    rowPercent: rows > 1 ? (row / (rows - 1)) * 100 : 0,
+  }
+}
+
+/** Selects the best available preview mode following the hybrid cascade: video → storyboard → thumbnail → none. */
+export function resolveClipPreviewMode(
+  preview: ClipPreviewMedia | null | undefined,
+  streamFailed: boolean,
+  storyboardFailed: boolean,
+  thumbnailUrl: string | null | undefined,
+): ClipPreviewMode {
+  if (preview?.stream && !streamFailed) return "video"
+  if (preview?.storyboard && preview.storyboard.fragments.length > 0 && !storyboardFailed) return "storyboard"
+  if (thumbnailUrl && thumbnailUrl.trim().length > 0) return "thumbnail"
+  return "none"
 }

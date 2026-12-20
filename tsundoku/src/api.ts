@@ -3016,6 +3016,13 @@ export function previewAssetUrl(token: string): string {
   return convertFileSrc(token, "preview")
 }
 
+/** Resolves a `clippreview://` URL for an opaque clip-preview stream (`s-*`) or storyboard fragment (`sb-*`),
+ * passing data/blob/http(s) stand-in URLs straight through. */
+export function clipPreviewAssetUrl(token: string): string {
+  if (!isTauri() || /^(?:data:|blob:|https?:)/i.test(token)) return token
+  return convertFileSrc(token, "clippreview")
+}
+
 export function inspectFilePreview(source: PreviewSource, password: string | null = null): Promise<PreviewDescriptor> {
   if (!isTauri()) return Promise.resolve(standIns.inspectFilePreview(source, password))
   return invoke<PreviewDescriptor>("inspect_file_preview", { source, password })

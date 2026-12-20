@@ -21,7 +21,11 @@ import {
   buildQualitySelection,
   buildRuleDraftFromQuality,
   defaultModalState,
+  findActiveResolutionGroup,
   findMatchingPreset,
+  formatQualityFooterSummary,
+  groupVideoOptions,
+  pickOptionForResolution,
   subtitleLanguageList,
   suggestedPresetName,
   toggleSubtitleLanguage,
@@ -34,7 +38,6 @@ import { Button } from "./Button"
 import { Checkbox, Field, SelectInput, TextInput } from "./Field"
 import { ClipTrimmer } from "./ClipTrimmer"
 import { IconButton } from "./IconButton"
-import { ExpandToggle } from "./LinkButton"
 import { SegmentedControl } from "./SegmentedControl"
 import { StatusMessage } from "./StatusMessage"
 import { classes } from "./styles"
@@ -63,9 +66,12 @@ type LoadState =
   | { kind: "ready"; formats: VideoFormats }
 
 /**
- * Interactive quality picker modal opened by `Choose Quality…` or when starting a video whose preset is
- * `Ask Every Time` (`TSUN-113`). Defaults to clean human-readable Video + Audio options and an Audio Only tab,
- * with raw yt-dlp stream IDs behind an expandable Advanced section and 1-click Save as Preset / Create Rule footer shortcuts.
+ * Two-column interactive quality picker modal (`TSUN-113`, redesigned in `TSUN-153`):
+ * - **Left column**: `Video + Audio` / `Audio Only` segmented control, compact **Resolution** pills + **Codec & Format**
+ *   cards (preserving preferred codec across resolution switches), or concise audio radio options.
+ * - **Right column**: always-visible **Trim Clip** (with live stream / storyboard preview), **Embed Subtitles** (Video)
+ *   or **Convert To** (Audio), and expandable **Advanced Format Selector**.
+ * - **Footer**: `Save as Preset…` & `Create Rule…` on the left; live summary pill + `Cancel` + `Download` on the right.
  */
 export function QualityPickerModal({
   video,
@@ -166,6 +172,9 @@ export function QualityPickerModal({
 
   const formats = loadState.kind === "ready" ? loadState.formats : null
   const selection = formats && draft ? buildQualitySelection(formats, draft) : null
+  const footerSummary = formats && draft ? formatQualityFooterSummary(formats, draft, selection) : null
+  const resolutionGroups = formats ? groupVideoOptions(formats.videoOptions) : []
+  const activeGroup = findActiveResolutionGroup(resolutionGroups, draft?.videoOptionId ?? null)
   const hasAnyOptions =
     formats !== null &&
     (formats.videoOptions.length > 0 ||
@@ -289,6 +298,13 @@ export function QualityPickerModal({
     video.durationSeconds !== null ? formatDuration(video.durationSeconds) : null,
   ])
 
+  const leftCountText =
+    draft && formats
+      ? draft.tab === "audio"
+        ? text.audioOptionsCount(formats.audioOptions.length)
+        : text.resolutionsSummary(resolutionGroups.length, formats.videoOptions.length)
+      : null
+
   return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4 backdrop-blur-xs"
@@ -300,15 +316,16 @@ export function QualityPickerModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col gap-4 overflow-hidden rounded-md border border-line-strong bg-bg p-5 shadow-lg"
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-line-strong bg-bg shadow-lg"
       >
-        <div className="flex items-start justify-between gap-3">
+        {/* Header */}
+        <header className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2">
             <h2 id={titleId} className="text-base font-semibold text-fg">
               {text.title}
             </h2>
             {batchProgress && batchProgress.total > 1 && (
-              <span className="rounded-full border border-line bg-bg-subtle px-2 py-0.5 text-xs text-fg-secondary tabular-nums">
+              <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-xs text-fg-secondary tabular-nums">
                 {text.batchProgress(batchProgress.current, batchProgress.total)}
               </span>
             )}
@@ -323,43 +340,48 @@ export function QualityPickerModal({
             />
             <IconButton label={strings.preview.close} icon={X} disabled={submitting} onClick={onClose} />
           </div>
-        </div>
+        </header>
 
-        <div className="flex items-center gap-3 rounded-md border border-line bg-bg-subtle p-2.5">
-          <Thumbnail url={video.thumbnailUrl} className="w-24" />
+        {/* Video strip */}
+        <div className="flex items-center gap-3 border-b border-line bg-surface px-5 py-3">
+          <Thumbnail url={video.thumbnailUrl} className="w-24 shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="line-clamp-2 font-medium text-fg">{video.title}</p>
             {metaLine && <p className="truncate text-xs text-fg-secondary">{metaLine}</p>}
           </div>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
-          {loadState.kind === "loading" ? (
-            <div className="flex items-center justify-center gap-2.5 py-12 text-fg-secondary" role="status">
-              <Loader2 size={16} className="animate-spin text-accent" aria-hidden />
-              <span>{text.loading}</span>
-            </div>
-          ) : loadState.kind === "error" ? (
-            <div className="flex flex-col gap-3 py-4">
-              <StatusMessage tone="danger" {...loadState.error} />
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" onClick={triggerRefresh}>
-                  {strings.pending.tryAgain}
+        {/* Body */}
+        {loadState.kind === "loading" ? (
+          <div className="flex items-center justify-center gap-2.5 px-5 py-16 text-fg-secondary" role="status">
+            <Loader2 size={16} className="animate-spin text-accent" aria-hidden />
+            <span>{text.loading}</span>
+          </div>
+        ) : loadState.kind === "error" ? (
+          <div className="flex flex-col gap-3 p-5">
+            <StatusMessage tone="danger" {...loadState.error} />
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" onClick={triggerRefresh}>
+                {strings.pending.tryAgain}
+              </Button>
+              {onConfirmFallback && (
+                <Button size="sm" variant="primary" loading={submitting} onClick={() => void confirmFallbackDownload()}>
+                  {text.downloadDefault}
                 </Button>
-                {onConfirmFallback && (
-                  <Button size="sm" variant="primary" loading={submitting} onClick={() => void confirmFallbackDownload()}>
-                    {text.downloadDefault}
-                  </Button>
-                )}
-              </div>
+              )}
             </div>
-          ) : !hasAnyOptions || !draft ? (
-            <div className="flex flex-col items-start gap-2 rounded-md border border-line bg-bg-subtle p-4">
+          </div>
+        ) : !hasAnyOptions || !draft || !formats ? (
+          <div className="p-5">
+            <div className="flex flex-col items-start gap-2 rounded-md border border-line bg-card p-4">
               <p className="font-medium text-fg">{text.noFormatsTitle}</p>
               <p className="text-sm text-fg-secondary">{text.noFormatsBody}</p>
             </div>
-          ) : (
-            <>
+          </div>
+        ) : (
+          <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-line overflow-y-auto lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:divide-x lg:divide-y-0 lg:overflow-hidden">
+            {/* Left column: Quality selector */}
+            <div className="flex min-w-0 flex-col gap-4 p-5 lg:overflow-y-auto">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <SegmentedControl<"video" | "audio">
                   label={text.title}
@@ -371,23 +393,146 @@ export function QualityPickerModal({
                   disabled={draft.useRawStreams || submitting}
                   onChange={(tab) => updateDraft({ tab })}
                 />
+                {!draft.useRawStreams && leftCountText && (
+                  <span className="text-xs text-fg-muted tabular-nums">{leftCountText}</span>
+                )}
               </div>
 
+              {draft.useRawStreams && (
+                <div className="rounded-md border border-line bg-card px-3 py-2.5 text-xs text-fg-secondary">
+                  {text.advancedRawActive}
+                </div>
+              )}
+
               {!draft.useRawStreams && draft.tab === "video" && (
-                <div className="flex flex-col gap-1.5" role="radiogroup" aria-label={text.tabs.video}>
-                  {formats.videoOptions.length === 0 ? (
+                <>
+                  {resolutionGroups.length === 0 ? (
                     <p className="text-xs text-fg-muted">{text.noFormatsTitle}</p>
                   ) : (
-                    formats.videoOptions.map((option) => {
-                      const active = draft.videoOptionId === option.id
-                      const title = option.height
-                        ? text.resolutionFps(option.height, option.fps)
-                        : text.unknownQuality
-                      const codecs = [option.videoCodec, option.audioCodec].filter(Boolean).join(" + ")
+                    <div className="flex flex-col gap-4">
+                      {/* Resolution pills */}
+                      <div className="flex flex-col gap-2">
+                        <p className="text-xs font-medium text-fg-secondary">{text.resolutionLabel}</p>
+                        <div
+                          className="grid grid-cols-3 gap-2 sm:grid-cols-4"
+                          role="radiogroup"
+                          aria-label={text.resolutionLabel}
+                        >
+                          {resolutionGroups.map((group) => {
+                            const active = activeGroup?.key === group.key
+                            return (
+                              <button
+                                key={group.key}
+                                type="button"
+                                role="radio"
+                                aria-checked={active}
+                                disabled={submitting}
+                                onClick={() => {
+                                  const picked = pickOptionForResolution(group, draft.preferredCodec)
+                                  updateDraft({ videoOptionId: picked.id })
+                                }}
+                                className={classes(
+                                  "flex items-center justify-center gap-1 rounded-md border px-2.5 py-2 text-xs font-semibold tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-accent",
+                                  active
+                                    ? "border-accent-fill bg-accent-fill text-on-accent"
+                                    : "border-line bg-card text-fg hover:border-accent hover:bg-input",
+                                )}
+                              >
+                                <span className="truncate">{group.label}</span>
+                                {group.best && <span aria-hidden>{text.bestStar}</span>}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Codec & Format cards for selected resolution */}
+                      {activeGroup && (
+                        <div className="flex flex-col gap-2 border-t border-line pt-3">
+                          <p className="text-xs font-medium text-fg-secondary">
+                            {text.codecFormatFor(activeGroup.label)}
+                          </p>
+                          <div
+                            className="flex flex-col gap-1.5"
+                            role="radiogroup"
+                            aria-label={text.codecFormatFor(activeGroup.label)}
+                          >
+                            {activeGroup.options.map((option) => {
+                              const active = (draft.videoOptionId ?? activeGroup.options[0]?.id) === option.id
+                              const codecs = [option.videoCodec, option.audioCodec].filter(Boolean).join(" + ")
+                              return (
+                                <button
+                                  key={option.id}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={active}
+                                  disabled={submitting}
+                                  onClick={() =>
+                                    updateDraft({
+                                      videoOptionId: option.id,
+                                      preferredCodec: option.videoCodec ?? draft.preferredCodec,
+                                    })
+                                  }
+                                  className={classes(
+                                    "flex items-center justify-between gap-3 rounded-md border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent",
+                                    active
+                                      ? "border-accent bg-accent/10"
+                                      : "border-line bg-card hover:bg-input",
+                                  )}
+                                >
+                                  <span className="flex min-w-0 items-center gap-2.5">
+                                    <span
+                                      className={classes(
+                                        "flex size-4 shrink-0 items-center justify-center rounded-full border",
+                                        active
+                                          ? "border-accent-fill bg-accent-fill text-on-accent"
+                                          : "border-line-strong bg-surface",
+                                      )}
+                                      aria-hidden
+                                    >
+                                      {active && <Check size={10} strokeWidth={3} />}
+                                    </span>
+                                    <span className="truncate font-medium text-fg">
+                                      {codecs || option.container.toUpperCase()}
+                                    </span>
+                                    <span className="shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
+                                      {option.container.toUpperCase()}
+                                    </span>
+                                    {option.recommended && (
+                                      <span className="shrink-0 rounded-full border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
+                                        {text.bestBadge}
+                                      </span>
+                                    )}
+                                  </span>
+                                  {option.estimatedBytes !== null && (
+                                    <span className="shrink-0 text-xs font-medium text-fg tabular-nums">
+                                      {text.sizeEstimate(formatBytes(option.estimatedBytes))}
+                                    </span>
+                                  )}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {!draft.useRawStreams && draft.tab === "audio" && (
+                <div className="flex flex-col gap-1.5" role="radiogroup" aria-label={text.tabs.audio}>
+                  {formats.audioOptions.length === 0 ? (
+                    <p className="text-xs text-fg-muted">{text.noFormatsTitle}</p>
+                  ) : (
+                    formats.audioOptions.map((option) => {
+                      const active = draft.audioOptionId === option.id
+                      const label = text.audioLabel(option.codec, option.abrKbps, option.ext)
                       const meta = joinDetails([
-                        codecs || null,
-                        option.container.toUpperCase(),
-                        option.estimatedBytes !== null ? text.sizeEstimate(formatBytes(option.estimatedBytes)) : null,
+                        option.language,
+                        option.estimatedBytes !== null
+                          ? text.sizeEstimate(formatBytes(option.estimatedBytes))
+                          : null,
                       ])
                       return (
                         <button
@@ -396,109 +541,58 @@ export function QualityPickerModal({
                           role="radio"
                           aria-checked={active}
                           disabled={submitting}
-                          onClick={() => updateDraft({ videoOptionId: option.id })}
+                          onClick={() => updateDraft({ audioOptionId: option.id })}
                           className={classes(
                             "flex items-center justify-between gap-3 rounded-md border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent",
                             active
                               ? "border-accent bg-accent/10"
-                              : "border-line bg-bg-subtle hover:bg-input",
+                              : "border-line bg-card hover:bg-input",
                           )}
                         >
                           <span className="flex min-w-0 items-center gap-2.5">
                             <span
                               className={classes(
                                 "flex size-4 shrink-0 items-center justify-center rounded-full border",
-                                active ? "border-accent bg-accent text-white" : "border-line-strong bg-surface",
+                                active
+                                  ? "border-accent-fill bg-accent-fill text-on-accent"
+                                  : "border-line-strong bg-surface",
                               )}
                               aria-hidden
                             >
                               {active && <Check size={10} strokeWidth={3} />}
                             </span>
-                            <span className="font-medium text-fg tabular-nums">{title}</span>
+                            <span className="truncate font-medium text-fg tabular-nums">{label}</span>
                             {option.recommended && (
-                              <span className="rounded-full border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
+                              <span className="shrink-0 rounded-full border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
                                 {text.bestBadge}
                               </span>
                             )}
                           </span>
-                          <span className="truncate text-xs text-fg-secondary tabular-nums">{meta}</span>
+                          {meta && <span className="shrink-0 text-xs text-fg-secondary tabular-nums">{meta}</span>}
                         </button>
                       )
                     })
                   )}
                 </div>
               )}
+            </div>
 
-              {!draft.useRawStreams && draft.tab === "audio" && (
-                <div className="flex flex-col gap-3">
-                  <div className="flex flex-col gap-1.5" role="radiogroup" aria-label={text.tabs.audio}>
-                    {formats.audioOptions.length === 0 ? (
-                      <p className="text-xs text-fg-muted">{text.noFormatsTitle}</p>
-                    ) : (
-                      formats.audioOptions.map((option) => {
-                        const active = draft.audioOptionId === option.id
-                        const label = text.audioLabel(option.codec, option.abrKbps, option.ext)
-                        const meta = joinDetails([
-                          option.language,
-                          option.estimatedBytes !== null
-                            ? text.sizeEstimate(formatBytes(option.estimatedBytes))
-                            : null,
-                        ])
-                        return (
-                          <button
-                            key={option.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            disabled={submitting}
-                            onClick={() => updateDraft({ audioOptionId: option.id })}
-                            className={classes(
-                              "flex items-center justify-between gap-3 rounded-md border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent",
-                              active
-                                ? "border-accent bg-accent/10"
-                                : "border-line bg-bg-subtle hover:bg-input",
-                            )}
-                          >
-                            <span className="flex min-w-0 items-center gap-2.5">
-                              <span
-                                className={classes(
-                                  "flex size-4 shrink-0 items-center justify-center rounded-full border",
-                                  active ? "border-accent bg-accent text-white" : "border-line-strong bg-surface",
-                                )}
-                                aria-hidden
-                              >
-                                {active && <Check size={10} strokeWidth={3} />}
-                              </span>
-                              <span className="font-medium text-fg tabular-nums">{label}</span>
-                              {option.recommended && (
-                                <span className="rounded-full border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
-                                  {text.bestBadge}
-                                </span>
-                              )}
-                            </span>
-                            {meta && <span className="truncate text-xs text-fg-secondary tabular-nums">{meta}</span>}
-                          </button>
-                        )
-                      })
-                    )}
-                  </div>
-                  <Field label={text.audioConvert}>
-                    <SegmentedControl<AudioFormat>
-                      label={text.audioConvert}
-                      options={AUDIO_FORMATS.map((value) => ({
-                        value,
-                        label: strings.presets.fields.audioFormats[value],
-                      }))}
-                      value={draft.audioConvert}
-                      disabled={submitting}
-                      onChange={(audioConvert) => updateDraft({ audioConvert })}
-                    />
-                  </Field>
-                </div>
+            {/* Right column: Always-visible Trim Clip, Subtitles / Convert To, and Advanced */}
+            <div className="flex min-w-0 flex-col gap-3.5 bg-surface p-5 lg:overflow-y-auto">
+              {trimDuration !== null && (
+                <ClipTrimmer
+                  duration={trimDuration}
+                  value={clipDraft}
+                  clipPreview={formats.clipPreview ?? null}
+                  thumbnailUrl={video.thumbnailUrl}
+                  disabled={submitting}
+                  alwaysExpanded
+                  onChange={setClipDraft}
+                />
               )}
 
               {(draft.tab === "video" || draft.useRawStreams) && (
-                <div className="flex flex-col gap-2 rounded-md border border-line bg-bg-subtle p-3">
+                <div className="flex flex-col gap-2.5 rounded-md border border-line bg-card p-3.5">
                   <Checkbox
                     label={text.subtitles}
                     checked={draft.embedSubtitles}
@@ -526,7 +620,7 @@ export function QualityPickerModal({
                                 className={classes(
                                   "rounded-full border px-2 py-0.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent",
                                   selected
-                                    ? "border-accent bg-accent/15 font-medium text-fg"
+                                    ? "border-accent-fill bg-accent-fill font-medium text-on-accent"
                                     : "border-line bg-surface text-fg-secondary hover:bg-input",
                                 )}
                               >
@@ -552,27 +646,56 @@ export function QualityPickerModal({
                 </div>
               )}
 
-              {trimDuration !== null && (
-                <ClipTrimmer
-                  duration={trimDuration}
-                  value={clipDraft}
-                  disabled={submitting}
-                  defaultExpanded={initialClip !== null && normalizeClipRange(initialClip, trimDuration) !== null}
-                  onChange={setClipDraft}
-                />
+              {!draft.useRawStreams && draft.tab === "audio" && (
+                <div className="flex flex-col gap-2.5 rounded-md border border-line bg-card p-3.5">
+                  <h3 className="text-xs font-semibold text-fg">{text.convertTo}</h3>
+                  <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={text.convertTo}>
+                    {AUDIO_FORMATS.map((value) => {
+                      const active = draft.audioConvert === value
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={submitting}
+                          onClick={() => updateDraft({ audioConvert: value as AudioFormat })}
+                          className={classes(
+                            "rounded-md border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent",
+                            active
+                              ? "border-accent-fill bg-accent-fill text-on-accent"
+                              : "border-line bg-surface text-fg hover:border-accent",
+                          )}
+                        >
+                          {strings.presets.fields.audioFormats[value]}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
               )}
 
-              <div className="flex flex-col gap-2 border-t border-line pt-2">
-                <div className="flex items-center justify-between gap-2">
-                  <ExpandToggle
-                    expanded={advancedOpen}
-                    label={text.advancedToggle}
-                    onToggle={() => setAdvancedOpen((was) => !was)}
-                  />
-                  <span className="text-xs text-fg-muted">{text.advancedHint}</span>
-                </div>
+              {/* Advanced Format Selector */}
+              <div className="flex flex-col gap-2 rounded-md border border-line bg-card p-3">
+                <button
+                  type="button"
+                  aria-expanded={advancedOpen}
+                  onClick={() => setAdvancedOpen((was) => !was)}
+                  className="flex w-full items-center justify-between gap-2 text-xs font-medium text-fg focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  <span>{text.advancedTitle}</span>
+                  <span className="text-fg-muted">{advancedOpen ? text.advancedHide : text.advancedShow}</span>
+                </button>
                 {advancedOpen && (
-                  <div className="flex flex-col gap-3 rounded-md border border-line bg-bg-subtle p-3">
+                  <div className="flex flex-col gap-3 border-t border-line pt-2.5">
+                    {selection && (
+                      <div className="flex flex-col gap-1">
+                        <p className="text-xs text-fg-muted">{text.formatExpressionHint}</p>
+                        <pre className="overflow-x-auto rounded border border-line bg-input px-2.5 py-1.5 font-mono text-xs text-fg select-all">
+                          {`-f ${selection.formatSelector}`}
+                        </pre>
+                      </div>
+                    )}
                     <Checkbox
                       label={text.useRawStreams}
                       checked={draft.useRawStreams}
@@ -641,22 +764,15 @@ export function QualityPickerModal({
                         />
                       </Field>
                     )}
-                    {selection && (
-                      <Field label={text.formatExpression}>
-                        <pre className="rounded border border-line bg-input px-2.5 py-1.5 font-mono text-xs text-fg-secondary select-all">
-                          {`-f ${selection.formatSelector}`}
-                        </pre>
-                      </Field>
-                    )}
                   </div>
                 )}
               </div>
-            </>
-          )}
-        </div>
+            </div>
+          </div>
+        )}
 
         {savingPresetOpen && selection && (
-          <div className="flex flex-col gap-2 rounded-md border border-line bg-bg-subtle p-3">
+          <div className="border-t border-line bg-surface px-5 py-3">
             <Field label={text.savePresetName} htmlFor={nameInputId}>
               <div className="flex flex-wrap items-center gap-2">
                 <TextInput
@@ -695,9 +811,13 @@ export function QualityPickerModal({
           </div>
         )}
 
-        {actionError && <StatusMessage tone="danger" {...actionError} />}
+        {actionError && (
+          <div className="border-t border-line px-5 py-2.5">
+            <StatusMessage tone="danger" {...actionError} />
+          </div>
+        )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+        <footer className="flex flex-wrap items-center justify-between gap-2.5 border-t border-line bg-bg px-5 py-3">
           <div className="flex flex-wrap items-center gap-1.5">
             {selection && (
               <>
@@ -726,7 +846,12 @@ export function QualityPickerModal({
               </>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {footerSummary && (
+              <span className="rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-fg tabular-nums">
+                {footerSummary}
+              </span>
+            )}
             {onSkip && (
               <Button size="sm" variant="ghost" disabled={submitting} onClick={onSkip}>
                 {text.skip}
@@ -749,7 +874,7 @@ export function QualityPickerModal({
               )
             )}
           </div>
-        </div>
+        </footer>
       </div>
     </div>,
     document.body,

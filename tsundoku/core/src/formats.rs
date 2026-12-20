@@ -84,6 +84,53 @@ pub struct AudioOption {
     pub recommended: bool,
 }
 
+/// Browser-playable stream metadata for live `ClipTrimmer` scrubbing (`TSUN-153`), served via `clippreview://`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ClipPreviewStream {
+    pub token: String,
+    pub mime: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub has_audio: bool,
+}
+
+/// One storyboard sprite-sheet fragment served via `clippreview://` (`TSUN-153`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct StoryboardFragment {
+    pub token: String,
+    pub duration_seconds: f64,
+}
+
+/// Storyboard sprite grid extracted from yt-dlp `mhtml`/`images` formats (`TSUN-153`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ClipStoryboard {
+    pub width: u32,
+    pub height: u32,
+    pub rows: u32,
+    pub columns: u32,
+    pub total_duration_seconds: f64,
+    pub fragments: Vec<StoryboardFragment>,
+}
+
+/// Hybrid clip-trimmer preview payload: playable stream (primary) plus storyboard sprite sheet (fallback).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ClipPreviewMedia {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stream: Option<ClipPreviewStream>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub storyboard: Option<ClipStoryboard>,
+}
+
 /// Summarized and raw stream information for a video.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -95,6 +142,9 @@ pub struct VideoFormats {
     pub audio_streams: Vec<VideoFormatEntry>,
     pub subtitles: Vec<SubtitleLanguage>,
     pub cached: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub clip_preview: Option<ClipPreviewMedia>,
 }
 
 /// Which mode produced a user's on-the-fly quality choice.
@@ -205,8 +255,22 @@ impl QualitySelection {
     }
 }
 
+/// Raw storyboard fragment entry extracted from yt-dlp JSON.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RawFragment {
+    pub url: Option<String>,
+    pub path: Option<String>,
+    pub duration: Option<f64>,
+}
+
+/// Video-level HTTP headers and cookies forwarded when registering clip-preview tokens.
+pub(crate) struct PreviewSourceContext<'a> {
+    pub http_headers: &'a HashMap<String, String>,
+    pub cookies: Option<&'a str>,
+}
+
 /// Raw format fields extracted from yt-dlp JSON.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct RawFormat {
     pub format_id: Option<String>,
     pub ext: Option<String>,
@@ -222,6 +286,14 @@ pub(crate) struct RawFormat {
     pub filesize_approx: Option<f64>,
     pub format_note: Option<String>,
     pub language: Option<String>,
+    pub url: Option<String>,
+    pub protocol: Option<String>,
+    pub http_headers: HashMap<String, String>,
+    pub cookies: Option<String>,
+    pub rows: Option<u32>,
+    pub columns: Option<u32>,
+    pub fragment_base_url: Option<String>,
+    pub fragments: Vec<RawFragment>,
 }
 
 /// Raw subtitle entry name extracted from yt-dlp `subtitles` / `automatic_captions` maps.
@@ -231,12 +303,14 @@ pub(crate) struct RawSubtitleTrack {
     pub name: Option<String>,
 }
 
-/// Builds deduplicated human-readable options and raw stream lists from parsed yt-dlp format entries.
+/// Builds deduplicated human-readable options, raw stream lists, and optional clip-preview media from parsed yt-dlp
+/// format entries.
 pub(crate) fn build_video_formats(
     raw_formats: &[RawFormat],
     duration_seconds: Option<f64>,
     manual_subs: &[RawSubtitleTrack],
     auto_subs: &[RawSubtitleTrack],
+    preview_context: Option<&PreviewSourceContext<'_>>,
 ) -> VideoFormats {
     let entries: Vec<VideoFormatEntry> = raw_formats
         .iter()
@@ -260,6 +334,7 @@ pub(crate) fn build_video_formats(
     let audio_options = summarize_audio(&audio_streams);
     let video_options = summarize_video(&video_streams, &audio_streams);
     let subtitles = merge_subtitles(manual_subs, auto_subs);
+    let clip_preview = build_clip_preview(raw_formats, duration_seconds, preview_context);
 
     VideoFormats {
         video_options,
@@ -268,7 +343,276 @@ pub(crate) fn build_video_formats(
         audio_streams,
         subtitles,
         cached: false,
+        clip_preview,
     }
+}
+
+const MAX_STORYBOARD_FRAGMENTS: usize = 64;
+
+fn is_storyboard_format(raw: &RawFormat) -> bool {
+    let ext = raw
+        .ext
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let vcodec = clean_codec(raw.vcodec.as_deref())
+        .map(|codec| codec.to_ascii_lowercase())
+        .unwrap_or_default();
+    let note = raw
+        .format_note
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    ext == "mhtml" || vcodec == "images" || note.contains("storyboard")
+}
+
+fn is_http_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    trimmed.starts_with("https://") || trimmed.starts_with("http://")
+}
+
+fn resolve_fragment_url(base: Option<&str>, fragment: &RawFragment) -> Option<String> {
+    if let Some(url) = fragment
+        .url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+    {
+        return is_http_url(url).then(|| url.to_owned());
+    }
+    let path = fragment
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())?;
+    if is_http_url(path) {
+        return Some(path.to_owned());
+    }
+    let base_url = base.map(str::trim).filter(|b| is_http_url(b))?;
+    let joined = format!(
+        "{}/{}",
+        base_url.trim_end_matches('/'),
+        path.trim_start_matches('/')
+    );
+    is_http_url(&joined).then_some(joined)
+}
+
+fn build_clip_preview(
+    raw_formats: &[RawFormat],
+    duration_seconds: Option<f64>,
+    preview_context: Option<&PreviewSourceContext<'_>>,
+) -> Option<ClipPreviewMedia> {
+    let empty_headers = HashMap::new();
+    let info_headers = preview_context.map_or(&empty_headers, |ctx| ctx.http_headers);
+    let info_cookies = preview_context.and_then(|ctx| ctx.cookies);
+    let stream = select_preview_stream(raw_formats, info_headers, info_cookies);
+    let storyboard = select_storyboard(raw_formats, duration_seconds, info_headers, info_cookies);
+    if stream.is_none() && storyboard.is_none() {
+        return None;
+    }
+    Some(ClipPreviewMedia { stream, storyboard })
+}
+
+fn select_storyboard(
+    raw_formats: &[RawFormat],
+    duration_seconds: Option<f64>,
+    info_headers: &HashMap<String, String>,
+    info_cookies: Option<&str>,
+) -> Option<ClipStoryboard> {
+    struct StoryboardCandidate<'a> {
+        area: u64,
+        raw: &'a RawFormat,
+        fragments: Vec<(String, Option<f64>)>,
+    }
+    let mut best: Option<StoryboardCandidate<'_>> = None;
+    for raw in raw_formats {
+        if !is_storyboard_format(raw) || raw.fragments.is_empty() {
+            continue;
+        }
+        let resolved: Vec<(String, Option<f64>)> = raw
+            .fragments
+            .iter()
+            .filter_map(|fragment| {
+                let url = resolve_fragment_url(raw.fragment_base_url.as_deref(), fragment)?;
+                let dur = fragment.duration.filter(|d| d.is_finite() && *d > 0.0);
+                Some((url, dur))
+            })
+            .take(MAX_STORYBOARD_FRAGMENTS)
+            .collect();
+        if resolved.is_empty() {
+            continue;
+        }
+        let width = raw.width.unwrap_or(160).max(1) as u64;
+        let height = raw.height.unwrap_or(90).max(1) as u64;
+        let area = width.saturating_mul(height);
+        if best.as_ref().is_none_or(|current| area > current.area) {
+            best = Some(StoryboardCandidate {
+                area,
+                raw,
+                fragments: resolved,
+            });
+        }
+    }
+
+    let StoryboardCandidate {
+        raw,
+        fragments: resolved,
+        ..
+    } = best?;
+    let count = resolved.len() as f64;
+    let fallback_duration = duration_seconds
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .map_or(10.0, |d| (d / count).max(0.1));
+    let headers = crate::clip_preview::merge_headers(
+        info_headers,
+        &raw.http_headers,
+        info_cookies,
+        raw.cookies.as_deref(),
+    );
+
+    let mut fragments = Vec::with_capacity(resolved.len());
+    let mut total_duration = 0.0;
+    for (url, duration) in resolved {
+        let Some(token) = crate::clip_preview::register_storyboard(&url, headers.clone()) else {
+            continue;
+        };
+        let duration_seconds = duration.unwrap_or(fallback_duration);
+        total_duration += duration_seconds;
+        fragments.push(StoryboardFragment {
+            token,
+            duration_seconds,
+        });
+    }
+    if fragments.is_empty() {
+        return None;
+    }
+
+    Some(ClipStoryboard {
+        width: raw.width.unwrap_or(160).max(1),
+        height: raw.height.unwrap_or(90).max(1),
+        rows: raw.rows.unwrap_or(1).max(1),
+        columns: raw.columns.unwrap_or(1).max(1),
+        total_duration_seconds: total_duration,
+        fragments,
+    })
+}
+
+fn is_browser_playable_protocol(protocol: Option<&str>) -> bool {
+    match protocol.map(str::trim).filter(|p| !p.is_empty()) {
+        None => true,
+        Some(value) => matches!(value.to_ascii_lowercase().as_str(), "http" | "https"),
+    }
+}
+
+fn preview_resolution_score(height: Option<u32>) -> (u8, i32) {
+    let h = height.unwrap_or(0);
+    if (360..=480).contains(&h) {
+        (3, -(480 - h as i32))
+    } else if (240..=720).contains(&h) {
+        (2, -(h as i32 - 480).abs())
+    } else if h > 720 {
+        (1, -(h as i32))
+    } else {
+        (0, h as i32)
+    }
+}
+
+fn preview_codec_score(ext: &str, vcodec: Option<&str>) -> u8 {
+    let label = vcodec.map(format_codec_label);
+    match (ext, label.as_deref()) {
+        ("mp4", Some("H.264")) => 6,
+        ("mp4", Some("VP9")) => 5,
+        ("mp4", Some("AV1")) => 4,
+        ("mp4", _) => 3,
+        ("webm", Some("VP9")) => 3,
+        ("webm", Some("AV1")) => 2,
+        ("webm", Some("VP8")) => 2,
+        _ => 1,
+    }
+}
+
+fn select_preview_stream(
+    raw_formats: &[RawFormat],
+    info_headers: &HashMap<String, String>,
+    info_cookies: Option<&str>,
+) -> Option<ClipPreviewStream> {
+    struct StreamCandidate<'a> {
+        rank: (bool, u8, i32, u8),
+        raw: &'a RawFormat,
+        mime: &'static str,
+        has_audio: bool,
+    }
+    let mut best: Option<StreamCandidate<'_>> = None;
+    for raw in raw_formats {
+        if is_storyboard_format(raw) {
+            continue;
+        }
+        let Some(url) = raw.url.as_deref().map(str::trim).filter(|u| is_http_url(u)) else {
+            continue;
+        };
+        if !is_browser_playable_protocol(raw.protocol.as_deref()) {
+            continue;
+        }
+        let ext = raw
+            .ext
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let mime = match ext.as_str() {
+            "mp4" => "video/mp4",
+            "webm" => "video/webm",
+            _ => continue,
+        };
+        let vcodec = clean_codec(raw.vcodec.as_deref());
+        let acodec = clean_codec(raw.acodec.as_deref());
+        let has_video =
+            raw.vcodec.as_deref() != Some("none") && (raw.height.is_some() || vcodec.is_some());
+        if !has_video {
+            continue;
+        }
+        if let Some(codec) = vcodec.as_deref()
+            && format_codec_label(codec) == "HEVC"
+        {
+            continue;
+        }
+        let has_audio = raw.acodec.as_deref() != Some("none") && acodec.is_some();
+        let (res_band, res_tie) = preview_resolution_score(raw.height);
+        let codec_score = preview_codec_score(&ext, vcodec.as_deref());
+        let rank = (has_audio, res_band, res_tie, codec_score);
+        if best.as_ref().is_none_or(|current| rank > current.rank) {
+            let _ = url;
+            best = Some(StreamCandidate {
+                rank,
+                raw,
+                mime,
+                has_audio,
+            });
+        }
+    }
+
+    let StreamCandidate {
+        raw: winner,
+        mime,
+        has_audio,
+        ..
+    } = best?;
+    let url = winner.url.as_deref()?;
+    let headers = crate::clip_preview::merge_headers(
+        info_headers,
+        &winner.http_headers,
+        info_cookies,
+        winner.cookies.as_deref(),
+    );
+    let token = crate::clip_preview::register_stream(url, headers, mime)?;
+    Some(ClipPreviewStream {
+        token,
+        mime: mime.to_owned(),
+        width: winner.width,
+        height: winner.height,
+        has_audio,
+    })
 }
 
 fn to_entry(raw: &RawFormat, duration_seconds: Option<f64>) -> Option<VideoFormatEntry> {
@@ -729,6 +1073,7 @@ mod tests {
             filesize_approx: None,
             format_note: None,
             language: None,
+            ..RawFormat::default()
         }
     }
 
@@ -806,7 +1151,7 @@ mod tests {
             },
         ];
 
-        let parsed = build_video_formats(&formats, Some(20.0), &manual_subs, &auto_subs);
+        let parsed = build_video_formats(&formats, Some(20.0), &manual_subs, &auto_subs, None);
         assert!(
             !parsed.video_streams.iter().any(|s| s.format_id == "sb0"),
             "storyboard should be filtered out"
@@ -868,6 +1213,7 @@ mod tests {
             audio_streams: vec![],
             subtitles: vec![],
             cached: false,
+            clip_preview: None,
         };
         remember("test-site", "vid-cache-1", formats.clone());
         let cached = get("test-site", "vid-cache-1").unwrap();
@@ -891,5 +1237,160 @@ mod tests {
         assert_eq!(&args[..2], ["-f", "137+140"]);
         assert!(args.contains(&"--embed-subs".to_owned()));
         assert!(args.contains(&"en.*,ja".to_owned()));
+    }
+
+    #[test]
+    fn extracts_highest_res_storyboard_and_prefers_progressive_low_res_preview_stream() {
+        let formats = vec![
+            RawFormat {
+                format_id: Some("sb1".to_owned()),
+                ext: Some("mhtml".to_owned()),
+                width: Some(80),
+                height: Some(45),
+                vcodec: Some("images".to_owned()),
+                acodec: Some("none".to_owned()),
+                rows: Some(10),
+                columns: Some(10),
+                fragments: vec![RawFragment {
+                    url: Some("https://i.ytimg.com/sb/low/M0.jpg".to_owned()),
+                    path: None,
+                    duration: Some(10.0),
+                }],
+                ..RawFormat::default()
+            },
+            RawFormat {
+                format_id: Some("sb0".to_owned()),
+                ext: Some("mhtml".to_owned()),
+                width: Some(160),
+                height: Some(90),
+                vcodec: Some("images".to_owned()),
+                acodec: Some("none".to_owned()),
+                format_note: Some("storyboard".to_owned()),
+                rows: Some(5),
+                columns: Some(5),
+                fragment_base_url: Some("https://i.ytimg.com/sb/high".to_owned()),
+                fragments: vec![
+                    RawFragment {
+                        url: None,
+                        path: Some("M0.jpg".to_owned()),
+                        duration: Some(25.0),
+                    },
+                    RawFragment {
+                        url: None,
+                        path: Some("M1.jpg".to_owned()),
+                        duration: None,
+                    },
+                ],
+                ..RawFormat::default()
+            },
+            RawFormat {
+                url: Some("https://cdn.example/4k.m3u8".to_owned()),
+                protocol: Some("m3u8_native".to_owned()),
+                ..raw(
+                    "hls-4k",
+                    "mp4",
+                    Some(2160),
+                    Some(60.0),
+                    "avc1.640028",
+                    "mp4a.40.2",
+                )
+            },
+            RawFormat {
+                url: Some("https://cdn.example/hevc.mp4".to_owned()),
+                protocol: Some("https".to_owned()),
+                ..raw(
+                    "hevc-360",
+                    "mp4",
+                    Some(360),
+                    Some(30.0),
+                    "hev1.1.6.L93.B0",
+                    "mp4a.40.2",
+                )
+            },
+            RawFormat {
+                url: Some("https://cdn.example/prog-360.mp4".to_owned()),
+                protocol: Some("https".to_owned()),
+                ..raw(
+                    "18",
+                    "mp4",
+                    Some(360),
+                    Some(30.0),
+                    "avc1.42001E",
+                    "mp4a.40.2",
+                )
+            },
+            RawFormat {
+                url: Some("https://cdn.example/video-only-480.mp4".to_owned()),
+                protocol: Some("https".to_owned()),
+                ..raw("135", "mp4", Some(480), Some(30.0), "avc1.4d401e", "none")
+            },
+        ];
+        let parsed = build_video_formats(&formats, Some(60.0), &[], &[], None);
+        assert!(
+            parsed
+                .video_streams
+                .iter()
+                .all(|s| !s.format_id.starts_with("sb"))
+        );
+        let preview = parsed.clip_preview.expect("clip preview");
+        let stream = preview.stream.expect("preview stream");
+        assert!(stream.token.starts_with("s-"));
+        assert_eq!(stream.mime, "video/mp4");
+        assert_eq!(stream.height, Some(360));
+        assert!(stream.has_audio);
+
+        let sb = preview.storyboard.expect("storyboard");
+        assert_eq!(sb.width, 160);
+        assert_eq!(sb.height, 90);
+        assert_eq!(sb.rows, 5);
+        assert_eq!(sb.columns, 5);
+        assert_eq!(sb.fragments.len(), 2);
+        assert!(sb.fragments[0].token.starts_with("sb-"));
+        assert_eq!(sb.fragments[0].duration_seconds, 25.0);
+        assert_eq!(sb.fragments[1].duration_seconds, 30.0);
+        assert_eq!(sb.total_duration_seconds, 55.0);
+    }
+
+    #[test]
+    fn falls_back_to_video_only_http_stream_when_no_progressive_stream_exists() {
+        let formats = vec![
+            RawFormat {
+                url: Some("https://cdn.example/hls.m3u8".to_owned()),
+                protocol: Some("m3u8".to_owned()),
+                ..raw(
+                    "hls",
+                    "mp4",
+                    Some(480),
+                    Some(30.0),
+                    "avc1.4d401e",
+                    "mp4a.40.2",
+                )
+            },
+            RawFormat {
+                url: Some("https://cdn.example/dash.mp4".to_owned()),
+                protocol: Some("http_dash_segments".to_owned()),
+                ..raw(
+                    "dash",
+                    "mp4",
+                    Some(360),
+                    Some(30.0),
+                    "avc1.42001E",
+                    "mp4a.40.2",
+                )
+            },
+            RawFormat {
+                url: Some("https://cdn.example/v-480.mp4".to_owned()),
+                protocol: Some("https".to_owned()),
+                ..raw("135", "mp4", Some(480), Some(30.0), "avc1.4d401e", "none")
+            },
+        ];
+        let parsed = build_video_formats(&formats, Some(120.0), &[], &[], None);
+        let stream = parsed
+            .clip_preview
+            .expect("preview")
+            .stream
+            .expect("stream");
+        assert_eq!(stream.height, Some(480));
+        assert!(!stream.has_audio);
     }
 }

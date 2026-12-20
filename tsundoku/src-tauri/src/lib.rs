@@ -579,6 +579,7 @@ pub fn run() {
             history::serve_preview_thumbnail,
         )
         .register_asynchronous_uri_scheme_protocol("preview", file_preview::serve_preview)
+        .register_asynchronous_uri_scheme_protocol("clippreview", file_preview::serve_clip_preview)
         .setup(|app| {
             // A publish request can race with the original process exiting.
             if std::env::args()

@@ -7,6 +7,8 @@ import type { RuleCondition } from "./bindings/RuleCondition"
 import type { VideoContainer } from "./bindings/VideoContainer"
 import type { VideoFormats } from "./bindings/VideoFormats"
 import type { VideoInfo } from "./bindings/VideoInfo"
+import type { VideoOption } from "./bindings/VideoOption"
+import { formatBytes, joinDetails } from "./format"
 import { strings } from "./strings"
 
 /** Built-in ID of the Ask Every Time preset (`presets::ASK_PRESET_ID`). */
@@ -18,6 +20,7 @@ const DEFAULT_FILE_NAME = "%(title).150B [%(id)s].%(ext)s"
 export interface QualityDraft {
   tab: "video" | "audio"
   videoOptionId: string | null
+  preferredCodec: string | null
   audioOptionId: string | null
   audioConvert: AudioFormat
   embedSubtitles: boolean
@@ -26,6 +29,16 @@ export interface QualityDraft {
   rawVideoId: string
   rawAudioId: string
   advancedContainer: VideoContainer
+}
+
+/** One resolution + fps bucket aggregating codec/container variants in the compact picker (`TSUN-153`). */
+export interface VideoResolutionGroup {
+  key: string
+  label: string
+  height: number | null
+  fps: number | null
+  best: boolean
+  options: VideoOption[]
 }
 
 export function isAskPreset(preset: Pick<Preset, "output"> | null | undefined): boolean {
@@ -90,6 +103,7 @@ export function defaultModalState(formats: VideoFormats, basePreset: Preset | nu
   return {
     tab: defaultTab,
     videoOptionId: pickedVideo?.id ?? null,
+    preferredCodec: pickedVideo?.videoCodec ?? null,
     audioOptionId: pickedAudio?.id ?? null,
     audioConvert,
     embedSubtitles: basePreset ? basePreset.embedSubtitles : false,
@@ -99,6 +113,96 @@ export function defaultModalState(formats: VideoFormats, basePreset: Preset | nu
     rawAudioId,
     advancedContainer,
   }
+}
+
+/** Groups flat `VideoOption[]` rows by `(height, high-fps)` while preserving order (`TSUN-153`). */
+export function groupVideoOptions(options: readonly VideoOption[]): VideoResolutionGroup[] {
+  const groups: VideoResolutionGroup[] = []
+  const byKey = new Map<string, VideoResolutionGroup>()
+  for (const option of options) {
+    const fpsBucket = option.fps !== null && option.fps >= 48 ? option.fps : null
+    const key = `${option.height ?? "unknown"}-${fpsBucket ?? "std"}`
+    let group = byKey.get(key)
+    if (!group) {
+      const label = option.height
+        ? strings.qualityPicker.resolutionFps(option.height, fpsBucket)
+        : strings.qualityPicker.unknownQuality
+      group = {
+        key,
+        label,
+        height: option.height,
+        fps: fpsBucket,
+        best: false,
+        options: [],
+      }
+      byKey.set(key, group)
+      groups.push(group)
+    }
+    if (option.recommended) group.best = true
+    group.options.push(option)
+  }
+  return groups
+}
+
+/** Returns the resolution group containing `videoOptionId`, or the first group when unset. */
+export function findActiveResolutionGroup(
+  groups: readonly VideoResolutionGroup[],
+  videoOptionId: string | null,
+): VideoResolutionGroup | null {
+  if (groups.length === 0) return null
+  if (videoOptionId !== null) {
+    const found = groups.find((group) => group.options.some((opt) => opt.id === videoOptionId))
+    if (found) return found
+  }
+  return groups[0]
+}
+
+/** Picks the option matching `preferredCodec` (case-insensitive) inside `group`, else its first option. */
+export function pickOptionForResolution(group: VideoResolutionGroup, preferredCodec: string | null): VideoOption {
+  if (preferredCodec) {
+    const wanted = preferredCodec.trim().toLowerCase()
+    const match = group.options.find((opt) => opt.videoCodec?.trim().toLowerCase() === wanted)
+    if (match) return match
+  }
+  return group.options[0]
+}
+
+/** Compact live summary pill displayed in the `QualityPickerModal` footer beside Download (`TSUN-153`). */
+export function formatQualityFooterSummary(
+  formats: VideoFormats,
+  draft: QualityDraft,
+  selection: QualitySelection | null,
+): string | null {
+  if (!selection) return null
+  if (draft.useRawStreams) {
+    return `${selection.summary} · -f ${selection.formatSelector}`
+  }
+  if (draft.tab === "audio") {
+    const option =
+      formats.audioOptions.find((candidate) => candidate.id === draft.audioOptionId) ?? formats.audioOptions[0]
+    if (!option) return selection.summary
+    const base = [option.codec ?? option.ext.toUpperCase(), option.abrKbps ? `${option.abrKbps} kbps` : null]
+      .filter(Boolean)
+      .join(" ")
+    const converted =
+      draft.audioConvert === "original" ? base : `${base} → ${strings.presets.fields.audioFormats[draft.audioConvert]}`
+    return joinDetails([
+      converted,
+      option.estimatedBytes !== null ? strings.qualityPicker.sizeEstimate(formatBytes(option.estimatedBytes)) : null,
+    ])
+  }
+  const option =
+    formats.videoOptions.find((candidate) => candidate.id === draft.videoOptionId) ?? formats.videoOptions[0]
+  if (!option) return selection.summary
+  const res = option.height
+    ? strings.qualityPicker.resolutionFps(option.height, option.fps)
+    : strings.qualityPicker.unknownQuality
+  return joinDetails([
+    res,
+    option.videoCodec,
+    option.container.toUpperCase(),
+    option.estimatedBytes !== null ? strings.qualityPicker.sizeEstimate(formatBytes(option.estimatedBytes)) : null,
+  ])
 }
 
 /** Converts current modal state into a backend `QualitySelection`, or `null` if no stream is selectable. */

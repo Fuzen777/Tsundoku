@@ -1,9 +1,10 @@
 import { useState } from "react"
 import { FolderSearch, KeyRound, Loader2, SlidersHorizontal, X } from "lucide-react"
-import { addPostToQueue, addToQueue, confirmWithUser, inspectRemoteZip } from "../api"
+import { addPostToQueue, addToQueue, confirmWithUser, fetchVideoFormats, inspectRemoteZip } from "../api"
 import type { CookieSource } from "../bindings/CookieSource"
 import type { QualitySelection } from "../bindings/QualitySelection"
 import type { RemoteZipFallback } from "../bindings/RemoteZipFallback"
+import type { VideoFormats } from "../bindings/VideoFormats"
 import type { VideoInfo } from "../bindings/VideoInfo"
 import type { VideoPreview } from "../bindings/VideoPreview"
 import {
@@ -111,7 +112,7 @@ export function PreviewCard({
   return (
     // A picker's items scroll in their own column, so the card stays within 60% of the window; with notices above it
     // too (an update's What's New), it gives up room before the view does, its items first, then scrolling whole.
-    <Card className={classes("relative flex flex-col gap-3 p-4", picking && "max-h-[60vh] min-h-0 overflow-y-auto")}>
+    <Card className={classes("relative flex flex-col gap-3 p-4", picking ? "max-h-[60vh] min-h-0 overflow-y-auto" : "max-h-[65vh] min-h-0 overflow-y-auto")}>
       {state.stage === "loading" && <LoadingPreview state={state} onClose={onClose} />}
       {state.stage === "failed" &&
         (needsPassword(state.error) ? (
@@ -353,6 +354,25 @@ function DownloadControls({
     trimDuration !== null && clipState.url === preview.video.url
       ? clampClipDraft(clipState.draft, trimDuration)
       : defaultClipDraft(trimDuration ?? 2)
+  const [clipFormatsState, setClipFormatsState] = useState<{ url: string; formats: VideoFormats } | null>(null)
+  const [loadingClipFormats, setLoadingClipFormats] = useState(false)
+  const clipFormats = clipFormatsState?.url === preview.video.url ? clipFormatsState.formats : null
+
+  function loadPreviewClipFormats() {
+    if (trimDuration === null || clipFormatsState?.url === preview.video.url || loadingClipFormats) return
+    const targetUrl = preview.video.url
+    setLoadingClipFormats(true)
+    void fetchVideoFormats({
+      video: preview.video,
+      password,
+      cookieSource,
+      ruleId: chosenRuleId,
+      refresh: false,
+    })
+      .then((formats) => setClipFormatsState({ url: targetUrl, formats }))
+      .catch(() => null)
+      .finally(() => setLoadingClipFormats(false))
+  }
 
   async function queueWith(chosenPresetId: string, chosenName: string, quality: QualitySelection | null) {
     const activeClip = quality
@@ -481,7 +501,13 @@ function DownloadControls({
         <ClipTrimmer
           duration={trimDuration}
           value={clipDraft}
+          clipPreview={clipFormats?.clipPreview ?? null}
+          thumbnailUrl={preview.video.thumbnailUrl}
+          loadingPreview={loadingClipFormats}
           disabled={adding}
+          onExpandedChange={(open) => {
+            if (open) loadPreviewClipFormats()
+          }}
           onChange={(draft) => setClipState({ url: preview.video.url, draft })}
           className="self-stretch"
         />

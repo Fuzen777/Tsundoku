@@ -257,6 +257,52 @@ fn not_found() -> tauri::http::Result<Response<Vec<u8>>> {
         .body(Vec::new())
 }
 
+/// Proxies registered clip-trimmer preview streams (`s-*`) and storyboard sprite sheets (`sb-*`) over
+/// `clippreview://localhost/<token>` (`http://clippreview.localhost/<token>` on WebView2) with bounded HTTP `Range`
+/// forwarding and stored yt-dlp headers/cookies.
+pub fn serve_clip_preview<R: Runtime>(
+    _context: UriSchemeContext<'_, R>,
+    request: Request<Vec<u8>>,
+    responder: UriSchemeResponder,
+) {
+    let method = request.method().clone();
+    let token = request.uri().path().trim_start_matches('/').to_owned();
+    let range_header = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let built = if method != Method::GET && method != Method::HEAD {
+            Response::builder()
+                .status(StatusCode::METHOD_NOT_ALLOWED)
+                .header(header::CACHE_CONTROL, "no-store")
+                .body(Vec::new())
+        } else {
+            let proxy = tsundoku_core::clip_preview::fetch_asset(
+                &token,
+                method == Method::HEAD,
+                range_header.as_deref(),
+            );
+            let mut builder = Response::builder()
+                .status(StatusCode::from_u16(proxy.status).unwrap_or(StatusCode::BAD_GATEWAY))
+                .header(header::CONTENT_TYPE, proxy.content_type)
+                .header(header::CACHE_CONTROL, proxy.cache_control);
+            if let Some(content_range) = proxy.content_range {
+                builder = builder.header(header::CONTENT_RANGE, content_range);
+            }
+            if proxy.accept_ranges {
+                builder = builder.header(header::ACCEPT_RANGES, "bytes");
+            }
+            builder.body(proxy.body)
+        };
+        if let Ok(response) = built {
+            responder.respond(response);
+        }
+    });
+}
+
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, FilePreviewError> + Send + 'static,
 ) -> Result<T, FilePreviewError> {

@@ -12,10 +12,14 @@ import {
   canChoosePendingQuality,
   canDeletePreset,
   defaultModalState,
+  findActiveResolutionGroup,
   findMatchingPreset,
+  formatQualityFooterSummary,
+  groupVideoOptions,
   isAskPreset,
   isVideoEligibleForQuality,
   partitionAskPendingLinks,
+  pickOptionForResolution,
   suggestedPresetName,
   toggleSubtitleLanguage,
 } from "./qualityPicker"
@@ -350,5 +354,99 @@ describe("qualityPicker helpers", () => {
     )
     expect(split.ask.map((l) => l.id)).toEqual([1])
     expect(split.direct.map((l) => l.id)).toEqual([2, 3])
+  })
+
+  it("groups options by resolution+fps, preserves preferred codec across switches, and formats footer summary", () => {
+    const richFormats: VideoFormats = {
+      ...sampleFormats,
+      videoOptions: [
+        {
+          id: "401+140",
+          videoFormatId: "401",
+          audioFormatId: "140",
+          formatSelector: "401+140",
+          height: 2160,
+          width: 3840,
+          fps: 60,
+          videoCodec: "AV1",
+          audioCodec: "AAC",
+          container: "mp4",
+          estimatedBytes: 500_000_000,
+          recommended: true,
+        },
+        {
+          id: "313+251",
+          videoFormatId: "313",
+          audioFormatId: "251",
+          formatSelector: "313+251",
+          height: 2160,
+          width: 3840,
+          fps: 60,
+          videoCodec: "VP9",
+          audioCodec: "Opus",
+          container: "mkv",
+          estimatedBytes: 1_000_000_000,
+          recommended: false,
+        },
+        {
+          id: "248+251",
+          videoFormatId: "248",
+          audioFormatId: "251",
+          formatSelector: "248+251",
+          height: 1080,
+          width: 1920,
+          fps: 30,
+          videoCodec: "VP9",
+          audioCodec: "Opus",
+          container: "mkv",
+          estimatedBytes: 200_000_000,
+          recommended: false,
+        },
+        {
+          id: "137+140",
+          videoFormatId: "137",
+          audioFormatId: "140",
+          formatSelector: "137+140",
+          height: 1080,
+          width: 1920,
+          fps: 30,
+          videoCodec: "H.264",
+          audioCodec: "AAC",
+          container: "mp4",
+          estimatedBytes: 250_000_000,
+          recommended: false,
+        },
+        {
+          id: "18",
+          videoFormatId: "18",
+          audioFormatId: null,
+          formatSelector: "18",
+          height: 360,
+          width: 640,
+          fps: 30,
+          videoCodec: "H.264",
+          audioCodec: "AAC",
+          container: "mp4",
+          estimatedBytes: 40_000_000,
+          recommended: false,
+        },
+      ],
+    }
+
+    const groups = groupVideoOptions(richFormats.videoOptions)
+    expect(groups.map((g) => g.label)).toEqual(["2160p 60fps", "1080p", "360p"])
+    expect(groups[0].best).toBe(true)
+    expect(findActiveResolutionGroup(groups, "248+251")?.label).toBe("1080p")
+
+    expect(pickOptionForResolution(groups[1], "VP9").id).toBe("248+251")
+    expect(pickOptionForResolution(groups[2], "VP9").id).toBe("18")
+
+    const draft = { ...defaultModalState(richFormats, null), videoOptionId: "313+251", preferredCodec: "VP9" }
+    const videoSelection = buildQualitySelection(richFormats, draft)
+    expect(formatQualityFooterSummary(richFormats, draft, videoSelection)).toContain("2160p 60fps · VP9 · MKV")
+
+    const audioDraft = { ...draft, tab: "audio" as const, audioConvert: "mp3" as const }
+    const audioSelection = buildQualitySelection(richFormats, audioDraft)
+    expect(formatQualityFooterSummary(richFormats, audioDraft, audioSelection)).toContain("Opus 160 kbps → MP3")
   })
 })

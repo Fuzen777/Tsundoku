@@ -2314,6 +2314,17 @@ export const strings = {
     exactSuffix: "Exact",
     queueBadge: (start: string, end: string, exact: boolean) =>
       exact ? `Clip ${start}–${end} · Exact` : `Clip ${start}–${end}`,
+    play: "Play",
+    pause: "Pause",
+    mute: "Mute",
+    unmute: "Unmute",
+    setStartHere: "Set Start Here",
+    setEndHere: "Set End Here",
+    playheadAria: "Preview Playhead",
+    loadingPreview: "Loading preview…",
+    videoOnlyBadge: "Video Only",
+    storyboardBadge: "Storyboard Preview",
+    staticThumbnailBadge: "Thumbnail Preview",
   },
   qualityPicker: {
     chooseQuality: "Choose Quality…",
@@ -2383,6 +2394,18 @@ export const strings = {
       ].filter(Boolean)
       return parts.join(" · ")
     },
+    resolutionLabel: "Resolution",
+    codecFormatFor: (resolution: string) => `Codec & Format for ${resolution}`,
+    resolutionsSummary: (resolutions: number, formats: number) =>
+      `${resolutions} ${resolutions === 1 ? "resolution" : "resolutions"} · ${formats} ${formats === 1 ? "format" : "formats"}`,
+    audioOptionsCount: (count: number) => `${count} audio ${count === 1 ? "option" : "options"}`,
+    convertTo: "Convert To",
+    advancedTitle: "Advanced Format Selector",
+    advancedShow: "Show",
+    advancedHide: "Hide",
+    advancedRawActive: "Using custom raw streams from Advanced Format Selector.",
+    formatExpressionHint: "Live yt-dlp expression for your current selection:",
+    bestStar: "★",
   },
   /** Settings → File Types (FileTypesSection.tsx): the kinds of file told apart by their extensions. */
   fileTypes: {

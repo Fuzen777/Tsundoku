@@ -15,6 +15,7 @@ mod change_notices;
 pub mod changelog;
 pub mod click_n_load;
 pub mod clip;
+pub mod clip_preview;
 #[cfg(windows)]
 pub mod clipboard;
 pub mod creator_pictures;
