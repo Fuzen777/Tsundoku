@@ -2,6 +2,12 @@
 
 All notable changes to Tsundoku. Versions follow [Semantic Versioning](https://semver.org/): every change bumps the patch number, and a release bumps the minor or major number, folding in the patch entries since the previous release.
 
+## 0.2.223 · 2026-12-20
+
+### Fixed
+
+- **Distinct Rename Icon in Feeds (TSUN-149)**: changed the **Rename** action icon in **Feeds** card context and `⋯` menus from `Pencil` to `TextCursorInput` so it is visually distinct from **Edit** (`Pencil`).
+
 ## 0.2.222 · 2026-12-19
 
 ### Added

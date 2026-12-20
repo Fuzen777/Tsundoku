@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Rss,
   SlidersHorizontal,
+  TextCursorInput,
   Trash2,
 } from "lucide-react"
 import {
@@ -589,7 +590,7 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
   }
   const moreItems: MenuItem[] = [
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(source.url)) },
-    { label: text.rename, icon: Pencil, onSelect: () => setEditing("rename") },
+    { label: text.rename, icon: TextCursorInput, onSelect: () => setEditing("rename") },
     togglePinnedItem,
     toggleDisabledItem,
     { label: text.remove, icon: Trash2, danger: true, onSelect: () => act(remove) },
@@ -602,7 +603,7 @@ function SourceCard({ source, disabledSites, expanded, onToggle }: SourceCardPro
     { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(source.url)) },
     { label: strings.copyLink.label, icon: Link, onSelect: () => copyLink(source.url) },
     { label: text.edit, icon: Pencil, onSelect: () => setEditing("edit") },
-    { label: text.rename, icon: Pencil, onSelect: () => setEditing("rename") },
+    { label: text.rename, icon: TextCursorInput, onSelect: () => setEditing("rename") },
     togglePinnedItem,
     toggleDisabledItem,
     { label: text.remove, icon: Trash2, danger: true, onSelect: () => act(remove) },
