@@ -1,13 +1,15 @@
 # Builds Tsundoku on GitHub's Windows machines and publishes it.
-# - Pushing a version tag (v0.1.0, matching "version" in tsundoku/package.json and tsundoku/Cargo.toml) checks, builds and publishes a GitHub release with the installer and the updater's latest.json, signed with the key in the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD secrets, and .github/release-notes.md as its text.
-# - Push the tag on its own, after the commit: pushed together with the branch that first added this file, it started no run.
-# - Running it by hand (Actions > Release > Run workflow) checks and builds without publishing or signing: the installer is kept with the run, to try a build.
+# - Trigger via the shared /release skill (`gh workflow run release.yml --ref main -f tag=vX.Y.Z`) to check, build, and publish a GitHub release from that tag with the installer, portable ZIP, and signed manifests.
+# - Running it by hand without a tag (Actions > Release > Run workflow) checks and builds without publishing or signing: the installer and portable ZIP are kept with the run.
 name: Release
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to publish (e.g. v0.4.0). Leave empty for a dry-run build from main without publishing."
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -17,6 +19,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-node@v5
         with:
@@ -37,14 +41,16 @@ jobs:
       - name: Read the version
         id: version
         shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           $version = (Get-Content tsundoku/package.json -Raw | ConvertFrom-Json).version
           $cargoVersion = (Select-String -Path tsundoku/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           if ($cargoVersion -ne $version) {
             throw "tsundoku/Cargo.toml has version $cargoVersion but package.json has ${version}: bump both together."
           }
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
-            throw "The tag $env:GITHUB_REF_NAME doesn't match the version $version in tsundoku/package.json."
+          if ($env:INPUT_TAG -and $env:INPUT_TAG -ne "v$version") {
+            throw "The tag $env:INPUT_TAG doesn't match the version $version in tsundoku/package.json."
           }
           "version=$version" >> $env:GITHUB_OUTPUT
 
@@ -91,7 +97,7 @@ jobs:
       # the app's update banner shows under What's New. Without one, the notes are empty and the banner links to the
       # release's page instead. The release page's own text is .github/release-notes.md, set after the build.
       - name: Read this version's changes
-        if: github.event_name == 'push'
+        if: ${{ inputs.tag != '' }}
         id: changes
         shell: pwsh
         run: |
@@ -113,7 +119,7 @@ jobs:
 
       # Not pre-releases, even for 0.x: the updater reads releases/latest, which skips pre-releases.
       - name: Build and publish the release
-        if: github.event_name == 'push'
+        if: ${{ inputs.tag != '' }}
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -121,7 +127,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: tsundoku
-          tagName: ${{ github.ref_name }}
+          tagName: ${{ inputs.tag }}
           releaseName: Tsundoku ${{ steps.version.outputs.version }}
           releaseBody: ${{ steps.changes.outputs.notes }}
           releaseDraft: false
@@ -129,23 +135,32 @@ jobs:
           includeUpdaterJson: true
           args: --config src-tauri/tauri.release.conf.json
 
-      # tauri-action takes the release's text only as a string, so it's set from the file once the release exists. This
-      # replaces the release page's text only: latest.json keeps the CHANGELOG section it was written with.
+      # tauri-action takes the release's text only as a string, so it's set from the file once the release exists.
+      # Combines this version's CHANGELOG.md section above .github/release-notes.md; latest.json keeps the raw CHANGELOG section.
       - name: Add the release notes
-        if: github.event_name == 'push'
+        if: ${{ inputs.tag != '' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --notes-file .github/release-notes.md
+          INPUT_TAG: ${{ inputs.tag }}
+          RELEASE_NOTES: ${{ steps.changes.outputs.notes }}
+        run: |
+          $downloadNotes = (Get-Content .github/release-notes.md -Raw).Trim()
+          $changelogPromoted = if ($env:RELEASE_NOTES) { ($env:RELEASE_NOTES.Trim()) -replace '(?m)^###\s', '## ' } else { '' }
+          $combined = if ($changelogPromoted) { "$changelogPromoted`n`n$downloadNotes`n" } else { "$downloadNotes`n" }
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-page-notes.md"
+          [System.IO.File]::WriteAllText($notesFile, $combined, [System.Text.UTF8Encoding]::new($false))
+          gh release edit $env:INPUT_TAG --repo $env:GITHUB_REPOSITORY --notes-file $notesFile
 
       - name: Package, sign, and upload portable release
-        if: github.event_name == 'push'
+        if: ${{ inputs.tag != '' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           RELEASE_NOTES: ${{ steps.changes.outputs.notes }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           $version = '${{ steps.version.outputs.version }}'
           $exePath = "tsundoku/target/release/Tsundoku.exe"
@@ -182,7 +197,7 @@ jobs:
             platforms = [ordered]@{
               "windows-x86_64" = [ordered]@{
                 signature = $signature
-                url       = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$($env:GITHUB_REF_NAME)/Tsundoku-$version-portable.zip"
+                url       = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$($env:INPUT_TAG)/Tsundoku-$version-portable.zip"
               }
             }
           }
@@ -193,16 +208,16 @@ jobs:
             [System.Text.UTF8Encoding]::new($false)
           )
 
-          gh release upload $env:GITHUB_REF_NAME $zipPath $manifestPath --repo $env:GITHUB_REPOSITORY --clobber
+          gh release upload $env:INPUT_TAG $zipPath $manifestPath --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { throw "Failed to upload portable release assets" }
 
       - name: Build without publishing
-        if: github.event_name == 'workflow_dispatch'
+        if: ${{ inputs.tag == '' }}
         working-directory: tsundoku
         run: npm run tauri build
 
       - name: Package portable build artifact
-        if: github.event_name == 'workflow_dispatch'
+        if: ${{ inputs.tag == '' }}
         shell: pwsh
         run: |
           $version = '${{ steps.version.outputs.version }}'
@@ -221,7 +236,7 @@ jobs:
           [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath)
 
       - name: Keep the installer with the run
-        if: github.event_name == 'workflow_dispatch'
+        if: ${{ inputs.tag == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: Tsundoku-${{ steps.version.outputs.version }}-setup
@@ -229,7 +244,7 @@ jobs:
           if-no-files-found: error
 
       - name: Keep the portable ZIP with the run
-        if: github.event_name == 'workflow_dispatch'
+        if: ${{ inputs.tag == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: Tsundoku-${{ steps.version.outputs.version }}-portable

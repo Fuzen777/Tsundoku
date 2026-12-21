@@ -1,0 +1,11 @@
+{
+  "name": "Tsundoku",
+  "versionFiles": [
+    { "path": "tsundoku/package.json", "kind": "package-json" },
+    { "path": "tsundoku/package-lock.json", "kind": "package-lock" },
+    { "path": "tsundoku/Cargo.toml", "kind": "cargo-toml", "workspace": true }
+  ],
+  "cargoLock": "tsundoku/Cargo.toml",
+  "build": { "command": "Scripts\\Tsundoku - Build-Portable.cmd", "shell": "cmd" },
+  "publish": { "kind": "github-workflow", "workflow": "release.yml" }
+}
