@@ -41,7 +41,7 @@ title: AGENTS
 
 | `DOCUMENTATION/Docs` | How parts of the app work: `Download Pipeline.md` |
 | `Scripts` | Dev, check and build scripts |
-| `.github` | `workflows/release.yml` (the release build) and `release-notes.md` (the text of every release) |
+| `.github` | `workflows/release.yml` (the release build), `workflows/ci-cache.yml` (warms the `main`-scoped Windows CI caches) and `release-notes.md` (the text of every release) |
 
 
 ## Building and Testing

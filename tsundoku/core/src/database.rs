@@ -554,6 +554,7 @@ impl Database {
         // Write-ahead logging: a crash mid-write can't damage the database, and reads don't wait on writes.
         connection
             .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
+        connection.set_prepared_statement_cache_capacity(64);
         migrate(&mut connection)?;
         Ok(Self {
             connection: Mutex::new(connection),

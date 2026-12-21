@@ -552,9 +552,13 @@ const VIDEO_COLUMNS: &str =
     "v.id, v.site, v.site_name, v.video_id, v.url, v.title, v.uploader, v.duration_seconds,
     v.upload_date, v.thumbnail_url, v.best_height, v.first_downloaded_at, v.post_images, v.post_videos,
     v.file_count, v.file_bytes";
-const DOWNLOAD_COLUMNS: &str =
-    "d.id, d.preset, d.file_path, d.file_size, d.format, d.downloaded_at,
-    (SELECT COUNT(*) FROM download_files f WHERE f.download = d.id)";
+macro_rules! download_columns {
+    () => {
+        "d.id, d.preset, d.file_path, d.file_size, d.format, d.downloaded_at, \
+        (SELECT COUNT(*) FROM download_files f WHERE f.download = d.id)"
+    };
+}
+const DOWNLOAD_COLUMNS: &str = download_columns!();
 const DOWNLOAD_OFFSET: usize = 16;
 /// How many columns `DOWNLOAD_COLUMNS` has.
 const DOWNLOAD_WIDTH: usize = 7;
@@ -562,6 +566,13 @@ const DOWNLOAD_WIDTH: usize = 7;
 const VIDEOS_WITH_LATEST_DOWNLOAD: &str = "FROM videos v
     JOIN downloads d ON d.id =
         (SELECT l.id FROM downloads l WHERE l.video = v.id ORDER BY l.downloaded_at DESC, l.id DESC LIMIT 1)";
+
+pub(crate) struct PendingDuplicateCheck<'a> {
+    pub video: &'a VideoInfo,
+    pub mirrors: &'a [crate::mirrors::MirrorEntry],
+    pub direct_file_name: Option<&'a str>,
+    pub direct_expected_size: Option<u64>,
+}
 
 pub struct History {
     database: Arc<Database>,
@@ -759,18 +770,10 @@ impl History {
         site: &str,
         video_id: &str,
     ) -> Result<Option<PastDownload>, HistoryError> {
-        let download = self
-            .database
-            .lock()
-            .query_row(
-                &format!(
-                    "SELECT {DOWNLOAD_COLUMNS} FROM downloads d JOIN videos v ON v.id = d.video
-                    WHERE v.site = ?1 AND v.video_id = ?2 ORDER BY d.downloaded_at DESC, d.id DESC LIMIT 1"
-                ),
-                params![site, video_id],
-                |row| download_from_row(row, 0),
-            )
-            .optional()?;
+        let download = {
+            let connection = self.database.lock();
+            last_download_in_videos(&connection, site, video_id)?
+        };
         Ok(download.map(PastDownload::with_file_checked))
     }
 
@@ -785,296 +788,63 @@ impl History {
         video: &VideoInfo,
         mirrors: &[crate::mirrors::MirrorEntry],
     ) -> Result<Option<PastDownload>, HistoryError> {
-        if let Some(hit) = self.last_download(&video.site, &video.video_id)? {
-            return Ok(Some(hit));
-        }
-
-        let is_browser_direct = video.direct.as_ref().is_some_and(|d| d.from_browser);
-        let mut site_ids: Vec<(&str, &str)> = vec![(&video.site, &video.video_id)];
-        let mut canon_urls: Vec<String> = if is_browser_direct {
-            Vec::new()
-        } else {
-            vec![crate::mirrors::canonical_mirror_url(&video.url)]
+        let download = {
+            let connection = self.database.lock();
+            if !has_any_downloads(&connection)? {
+                return Ok(None);
+            }
+            let has_aliases = has_any_aliases(&connection)?;
+            last_download_for_video_with(&connection, has_aliases, video, mirrors)?
         };
-        let mut checksums: Vec<String> = Vec::new();
-        if let Some(hash) = video
-            .checksum
-            .as_deref()
-            .map(|h| h.trim().to_ascii_lowercase())
-            .filter(|h| !h.is_empty())
-        {
-            checksums.push(hash);
-        }
-        for mirror in mirrors {
-            if let (Some(site), Some(video_id)) =
-                (mirror.site.as_deref(), mirror.video_id.as_deref())
-            {
-                let pair = (site, video_id);
-                if !site_ids.contains(&pair) {
-                    site_ids.push(pair);
-                }
-            }
-            let canon = crate::mirrors::canonical_mirror_url(&mirror.url);
-            if !canon.is_empty() && !canon_urls.contains(&canon) {
-                canon_urls.push(canon);
-            }
-            if let Some(hash) = mirror
-                .checksum
-                .as_deref()
-                .map(|h| h.trim().to_ascii_lowercase())
-                .filter(|h| !h.is_empty())
-                && !checksums.contains(&hash)
-            {
-                checksums.push(hash);
-            }
-        }
+        Ok(download.map(PastDownload::with_file_checked))
+    }
 
-        let incoming_size = crate::mirrors::known_total_bytes(video);
-        let connection = self.database.lock();
-
-        // 2. Match saved (site, video_id) across videos and download_aliases.
-        for (site, video_id) in &site_ids {
-            let hit: Option<PastDownload> = connection
-                .query_row(
-                    &format!(
-                        "SELECT {DOWNLOAD_COLUMNS} FROM downloads d
-                        JOIN videos v ON v.id = d.video
-                        LEFT JOIN download_aliases a ON a.video = v.id
-                        WHERE (v.site = ?1 AND v.video_id = ?2)
-                           OR (a.site = ?1 AND a.video_id = ?2)
-                        ORDER BY d.downloaded_at DESC, d.id DESC LIMIT 1"
-                    ),
-                    params![site, video_id],
-                    |row| download_from_row(row, 0),
-                )
-                .optional()?;
-            if let Some(download) = hit {
-                return Ok(Some(download.with_file_checked()));
-            }
+    /// Batched duplicate lookup for `PendingLinks::list`, sharing one database lock and short-circuiting on empty
+    /// history/aliases, then checking file existence on disk only after releasing the lock.
+    pub(crate) fn last_downloads_for_pending(
+        &self,
+        checks: &[Option<PendingDuplicateCheck<'_>>],
+    ) -> Result<Vec<Option<PastDownload>>, HistoryError> {
+        if checks.iter().all(Option::is_none) {
+            return Ok(vec![None; checks.len()]);
         }
-
-        // 3. Match canonical URL across download_aliases and videos.
-        for canon in &canon_urls {
-            let hit: Option<PastDownload> = connection
-                .query_row(
-                    &format!(
-                        "SELECT {DOWNLOAD_COLUMNS} FROM downloads d
-                        JOIN videos v ON v.id = d.video
-                        JOIN download_aliases a ON a.video = v.id
-                        WHERE a.canonical_url = ?1
-                        ORDER BY d.downloaded_at DESC, d.id DESC LIMIT 1"
-                    ),
-                    [canon],
-                    |row| download_from_row(row, 0),
-                )
-                .optional()?;
-            if let Some(download) = hit {
-                return Ok(Some(download.with_file_checked()));
+        let raw_results = {
+            let connection = self.database.lock();
+            if !has_any_downloads(&connection)? {
+                return Ok(vec![None; checks.len()]);
             }
-        }
-        let raw_urls: Vec<String> = (!is_browser_direct)
-            .then(|| video.url.clone())
+            let has_aliases = has_any_aliases(&connection)?;
+            let mut results = Vec::with_capacity(checks.len());
+            for check in checks {
+                let Some(check) = check else {
+                    results.push(None);
+                    continue;
+                };
+                let hit = last_download_for_video_with(
+                    &connection,
+                    has_aliases,
+                    check.video,
+                    check.mirrors,
+                )?;
+                let hit = match (hit, check.direct_file_name) {
+                    (Some(download), _) => Some(download),
+                    (None, Some(file_name)) => find_browser_duplicate_with(
+                        &connection,
+                        has_aliases,
+                        &check.video.url,
+                        file_name,
+                        check.direct_expected_size,
+                    )?,
+                    (None, None) => None,
+                };
+                results.push(hit);
+            }
+            results
+        };
+        Ok(raw_results
             .into_iter()
-            .chain(mirrors.iter().map(|m| m.url.clone()))
-            .collect();
-        for url in &raw_urls {
-            let hit: Option<PastDownload> = connection
-                .query_row(
-                    &format!(
-                        "SELECT {DOWNLOAD_COLUMNS} FROM downloads d
-                        JOIN videos v ON v.id = d.video
-                        WHERE v.url = ?1
-                        ORDER BY d.downloaded_at DESC, d.id DESC LIMIT 1"
-                    ),
-                    [url],
-                    |row| download_from_row(row, 0),
-                )
-                .optional()?;
-            if let Some(download) = hit {
-                return Ok(Some(download.with_file_checked()));
-            }
-        }
-
-        // 4. Match checksum in download_aliases (hard veto when known non-zero sizes disagree).
-        for hash in &checksums {
-            let hit: Option<PastDownload> = connection
-                .query_row(
-                    &format!(
-                        "SELECT {DOWNLOAD_COLUMNS}, v.file_bytes FROM downloads d
-                        JOIN videos v ON v.id = d.video
-                        JOIN download_aliases a ON a.video = v.id
-                        WHERE a.checksum = ?1
-                        ORDER BY d.downloaded_at DESC, d.id DESC LIMIT 1"
-                    ),
-                    [hash],
-                    |row| {
-                        let download = download_from_row(row, 0)?;
-                        let known_bytes: Option<i64> = row.get(DOWNLOAD_WIDTH)?;
-                        Ok((download, known_bytes))
-                    },
-                )
-                .optional()?
-                .and_then(|(download, known_bytes)| {
-                    let stored_size = known_bytes
-                        .or(download.file_size)
-                        .and_then(|bytes| (bytes > 0).then_some(bytes as u64));
-                    if let (Some(expected), Some(actual)) = (incoming_size, stored_size)
-                        && expected != actual
-                    {
-                        return None;
-                    }
-                    Some(download)
-                });
-            if let Some(download) = hit {
-                return Ok(Some(download.with_file_checked()));
-            }
-        }
-
-        // 5. Cross-host exact non-generic filename + exact non-zero byte size (single file or shared folder).
-        match crate::mirrors::file_identity(video) {
-            Some(crate::mirrors::FileIdentity::Single {
-                normalized_name: Some(safe),
-                size,
-                ..
-            }) if size > 0 => {
-                let incoming_host = crate::mirrors::normalized_host(&video.url);
-                let escaped_safe = escape_like(&safe);
-                let slash_suffix = format!("%/{escaped_safe}");
-                let backslash_suffix = format!(r"%\{escaped_safe}");
-                let mut statement = connection.prepare(&format!(
-                    "SELECT {DOWNLOAD_COLUMNS}, v.url, v.site, v.title, v.file_bytes
-                    FROM downloads d JOIN videos v ON v.id = d.video
-                    WHERE (LOWER(v.title) = ?1
-                        OR d.file_path LIKE ?2 ESCAPE '\\'
-                        OR d.file_path LIKE ?3 ESCAPE '\\')
-                      AND (v.file_bytes = ?4 OR d.file_size = ?4)
-                    ORDER BY d.downloaded_at DESC, d.id DESC"
-                ))?;
-                let mut rows =
-                    statement.query(params![safe, slash_suffix, backslash_suffix, size as i64])?;
-                while let Some(row) = rows.next()? {
-                    let download = download_from_row(row, 0)?;
-                    let row_url: String = row.get(DOWNLOAD_WIDTH)?;
-                    let row_site: String = row.get(DOWNLOAD_WIDTH + 1)?;
-                    let row_title: String = row.get(DOWNLOAD_WIDTH + 2)?;
-                    let row_bytes: Option<i64> = row.get(DOWNLOAD_WIDTH + 3)?;
-                    if row_site == video.site
-                        || crate::mirrors::normalized_host(&row_url) == incoming_host
-                    {
-                        continue;
-                    }
-                    let same_size = row_bytes
-                        .or(download.file_size)
-                        .is_some_and(|actual| actual > 0 && actual as u64 == size);
-                    if !same_size {
-                        continue;
-                    }
-                    let same_name = crate::mirrors::normalized_filename(&row_title)
-                        .is_some_and(|name| name == safe)
-                        || Path::new(&download.file_path)
-                            .file_name()
-                            .and_then(|name| {
-                                crate::mirrors::normalized_filename(&name.to_string_lossy())
-                            })
-                            .is_some_and(|name| name == safe);
-                    if same_name {
-                        return Ok(Some(download.with_file_checked()));
-                    }
-                }
-            }
-            Some(crate::mirrors::FileIdentity::Folder { total_bytes, files })
-                if total_bytes > 0 && !files.is_empty() =>
-            {
-                let incoming_host = crate::mirrors::normalized_host(&video.url);
-                let count = files.len() as i64;
-                let mut statement = connection.prepare(&format!(
-                    "SELECT {DOWNLOAD_COLUMNS}, v.url, v.site, v.title, d.share_paths
-                    FROM downloads d JOIN videos v ON v.id = d.video
-                    WHERE v.file_count = ?1 AND v.file_bytes = ?2
-                    ORDER BY d.downloaded_at DESC, d.id DESC"
-                ))?;
-                let mut rows = statement.query(params![count, total_bytes as i64])?;
-                while let Some(row) = rows.next()? {
-                    let download = download_from_row(row, 0)?;
-                    let row_url: String = row.get(DOWNLOAD_WIDTH)?;
-                    let row_site: String = row.get(DOWNLOAD_WIDTH + 1)?;
-                    let row_title: String = row.get(DOWNLOAD_WIDTH + 2)?;
-                    let share_paths_json: Option<String> = row.get(DOWNLOAD_WIDTH + 3)?;
-                    if row_site == video.site
-                        || crate::mirrors::normalized_host(&row_url) == incoming_host
-                    {
-                        continue;
-                    }
-                    let mut stored_files: Vec<(String, u64)> = {
-                        let mut file_stmt = connection.prepare(
-                            "SELECT file_path, file_size FROM download_files WHERE download = ?1 ORDER BY position",
-                        )?;
-                        let file_rows = file_stmt
-                            .query_map([download.id], |file_row| {
-                                Ok((
-                                    file_row.get::<_, String>(0)?,
-                                    file_row.get::<_, Option<i64>>(1)?,
-                                ))
-                            })?
-                            .collect::<Result<Vec<_>, _>>()?;
-                        let share_paths: Vec<String> = share_paths_json
-                            .and_then(|json| serde_json::from_str(&json).ok())
-                            .unwrap_or_default();
-                        let root_prefix = format!(
-                            "{}/",
-                            crate::hosts::safe_name(&row_title).to_ascii_lowercase()
-                        );
-                        if share_paths.len() == file_rows.len() && !share_paths.is_empty() {
-                            share_paths
-                                .into_iter()
-                                .zip(file_rows)
-                                .map(|(path, (_, size))| {
-                                    let norm = path.replace('\\', "/").to_ascii_lowercase();
-                                    let stripped = norm
-                                        .strip_prefix(&root_prefix)
-                                        .unwrap_or(&norm)
-                                        .trim_start_matches('/')
-                                        .to_owned();
-                                    (stripped, size.unwrap_or(0).max(0) as u64)
-                                })
-                                .collect()
-                        } else {
-                            file_rows
-                                .into_iter()
-                                .map(|(path, size)| {
-                                    let name = Path::new(&path)
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy().to_ascii_lowercase())
-                                        .unwrap_or_default();
-                                    (name, size.unwrap_or(0).max(0) as u64)
-                                })
-                                .collect()
-                        }
-                    };
-                    stored_files.sort();
-                    if stored_files == files {
-                        return Ok(Some(download.with_file_checked()));
-                    }
-                    let mut incoming_basenames: Vec<(String, u64)> = files
-                        .iter()
-                        .map(|(path, size)| {
-                            let name = Path::new(path)
-                                .file_name()
-                                .map(|n| n.to_string_lossy().to_ascii_lowercase())
-                                .unwrap_or_else(|| path.clone());
-                            (name, *size)
-                        })
-                        .collect();
-                    incoming_basenames.sort();
-                    if stored_files == incoming_basenames {
-                        return Ok(Some(download.with_file_checked()));
-                    }
-                }
-            }
-            _ => {}
-        }
-
-        Ok(None)
+            .map(|hit| hit.map(PastDownload::with_file_checked))
+            .collect())
     }
 
     /// The downloads from `site` (as the history names it, "instagram") that finished since `since`, in seconds since
@@ -1157,100 +927,15 @@ impl History {
         file_name: &str,
         size: Option<u64>,
     ) -> Result<Option<PastDownload>, HistoryError> {
-        let safe = crate::hosts::safe_name(file_name);
-        if safe.is_empty() || page_or_url.trim().is_empty() {
-            return Ok(None);
-        }
-        let canon = canonical_url(page_or_url);
-        let mirror_canon = crate::mirrors::canonical_mirror_url(page_or_url);
-        let incoming_host = crate::mirrors::normalized_host(page_or_url);
-        let non_generic = !crate::mirrors::is_generic_filename(&safe);
-        let escaped_safe = escape_like(&safe);
-        let slash_suffix = format!("%/{escaped_safe}");
-        let backslash_suffix = format!(r"%\{escaped_safe}");
-        let connection = self.database.lock();
-        if !mirror_canon.is_empty() {
-            let alias_hit: Option<(PastDownload, Option<i64>)> = connection
-                .query_row(
-                    &format!(
-                        "SELECT {DOWNLOAD_COLUMNS}, v.file_bytes FROM downloads d
-                         JOIN videos v ON v.id = d.video
-                         JOIN download_aliases a ON a.video = v.id
-                         WHERE a.canonical_url = ?1 AND a.kind = 'mirror'
-                         ORDER BY d.downloaded_at DESC, d.id DESC LIMIT 1"
-                    ),
-                    [&mirror_canon],
-                    |row| {
-                        let download = download_from_row(row, 0)?;
-                        let known_bytes: Option<i64> = row.get(DOWNLOAD_WIDTH)?;
-                        Ok((download, known_bytes))
-                    },
-                )
-                .optional()?;
-            if let Some((download, known_bytes)) = alias_hit {
-                let stored_size = known_bytes
-                    .or(download.file_size)
-                    .and_then(|bytes| (bytes > 0).then_some(bytes as u64));
-                let size_ok = match (size, stored_size) {
-                    (Some(expected), Some(actual)) if expected > 0 => expected == actual,
-                    _ => true,
-                };
-                if size_ok {
-                    return Ok(Some(download.with_file_checked()));
-                }
+        let download = {
+            let connection = self.database.lock();
+            if !has_any_downloads(&connection)? {
+                return Ok(None);
             }
-        }
-        let mut statement = connection.prepare(&format!(
-            "SELECT {DOWNLOAD_COLUMNS}, v.url, v.title, v.id FROM downloads d JOIN videos v ON v.id = d.video
-             WHERE LOWER(v.title) = LOWER(?1)
-                OR d.file_path LIKE ?2 ESCAPE '\\'
-                OR d.file_path LIKE ?3 ESCAPE '\\'
-             ORDER BY d.downloaded_at DESC, d.id DESC"
-        ))?;
-        let mut rows = statement.query(params![safe, slash_suffix, backslash_suffix])?;
-        let mut cross_host_match: Option<PastDownload> = None;
-        while let Some(row) = rows.next()? {
-            let download = download_from_row(row, 0)?;
-            let url: String = row.get(DOWNLOAD_WIDTH)?;
-            let title: String = row.get(DOWNLOAD_WIDTH + 1)?;
-            let video_row_id: i64 = row.get(DOWNLOAD_WIDTH + 2)?;
-            let same_name = title.eq_ignore_ascii_case(&safe)
-                || Path::new(&download.file_path)
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(&safe));
-            if !same_name {
-                continue;
-            }
-            let same_page = canonical_url(&url) == canon
-                || connection
-                    .query_row(
-                        "SELECT EXISTS (SELECT 1 FROM download_aliases WHERE video = ?1 AND canonical_url = ?2)",
-                        params![video_row_id, mirror_canon],
-                        |alias_row| alias_row.get::<_, bool>(0),
-                    )
-                    .unwrap_or(false);
-            if same_page {
-                let same_size = match (size, download.file_size) {
-                    (Some(expected), Some(actual)) if actual >= 0 => actual as u64 == expected,
-                    _ => true,
-                };
-                if same_size {
-                    return Ok(Some(download.with_file_checked()));
-                }
-                continue;
-            }
-            if cross_host_match.is_none()
-                && non_generic
-                && let (Some(expected), Some(actual)) = (size, download.file_size)
-                && expected > 0
-                && actual > 0
-                && actual as u64 == expected
-                && crate::mirrors::normalized_host(&url) != incoming_host
-            {
-                cross_host_match = Some(download);
-            }
-        }
-        Ok(cross_host_match.map(PastDownload::with_file_checked))
+            let has_aliases = has_any_aliases(&connection)?;
+            find_browser_duplicate_with(&connection, has_aliases, page_or_url, file_name, size)?
+        };
+        Ok(download.map(PastDownload::with_file_checked))
     }
 
     /// The files of a post that its downloads so far left out, by their number (`PostFile::number`), in the post's
@@ -3448,6 +3133,471 @@ fn escape_like(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")
+}
+
+fn has_any_downloads(connection: &Connection) -> Result<bool, HistoryError> {
+    Ok(connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM downloads)")?
+        .query_row([], |row| row.get::<_, bool>(0))?)
+}
+
+fn has_any_aliases(connection: &Connection) -> Result<bool, HistoryError> {
+    Ok(connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM download_aliases)")?
+        .query_row([], |row| row.get::<_, bool>(0))?)
+}
+
+fn last_download_in_videos(
+    connection: &Connection,
+    site: &str,
+    video_id: &str,
+) -> Result<Option<PastDownload>, HistoryError> {
+    Ok(connection
+        .prepare_cached(concat!(
+            "SELECT ",
+            download_columns!(),
+            " FROM downloads d JOIN videos v ON v.id = d.video \
+            WHERE v.site = ?1 AND v.video_id = ?2 \
+            ORDER BY d.downloaded_at DESC, d.id DESC LIMIT 1"
+        ))?
+        .query_row(params![site, video_id], |row| download_from_row(row, 0))
+        .optional()?)
+}
+
+fn last_download_in_aliases_by_site_id(
+    connection: &Connection,
+    site: &str,
+    video_id: &str,
+) -> Result<Option<PastDownload>, HistoryError> {
+    Ok(connection
+        .prepare_cached(concat!(
+            "SELECT ",
+            download_columns!(),
+            " FROM downloads d JOIN download_aliases a ON a.video = d.video \
+            WHERE a.site = ?1 AND a.video_id = ?2 \
+            ORDER BY d.downloaded_at DESC, d.id DESC LIMIT 1"
+        ))?
+        .query_row(params![site, video_id], |row| download_from_row(row, 0))
+        .optional()?)
+}
+
+fn last_download_for_video_with(
+    connection: &Connection,
+    has_aliases: bool,
+    video: &VideoInfo,
+    mirrors: &[crate::mirrors::MirrorEntry],
+) -> Result<Option<PastDownload>, HistoryError> {
+    if let Some(hit) = last_download_in_videos(connection, &video.site, &video.video_id)? {
+        return Ok(Some(hit));
+    }
+
+    let is_browser_direct = video.direct.as_ref().is_some_and(|d| d.from_browser);
+    let mut site_ids: Vec<(&str, &str)> = vec![(&video.site, &video.video_id)];
+    let mut canon_urls: Vec<String> = if is_browser_direct {
+        Vec::new()
+    } else {
+        let canon = crate::mirrors::canonical_mirror_url(&video.url);
+        if canon.is_empty() {
+            Vec::new()
+        } else {
+            vec![canon]
+        }
+    };
+    let mut checksums: Vec<String> = Vec::new();
+    if let Some(hash) = video
+        .checksum
+        .as_deref()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+    {
+        checksums.push(hash);
+    }
+    for mirror in mirrors {
+        if let (Some(site), Some(video_id)) = (mirror.site.as_deref(), mirror.video_id.as_deref()) {
+            let pair = (site, video_id);
+            if !site_ids.contains(&pair) {
+                site_ids.push(pair);
+            }
+        }
+        let canon = crate::mirrors::canonical_mirror_url(&mirror.url);
+        if !canon.is_empty() && !canon_urls.contains(&canon) {
+            canon_urls.push(canon);
+        }
+        if let Some(hash) = mirror
+            .checksum
+            .as_deref()
+            .map(|h| h.trim().to_ascii_lowercase())
+            .filter(|h| !h.is_empty())
+            && !checksums.contains(&hash)
+        {
+            checksums.push(hash);
+        }
+    }
+
+    let incoming_size = crate::mirrors::known_total_bytes(video);
+
+    // 2. Match saved (site, video_id) via separate indexed queries instead of LEFT JOIN ... OR.
+    for (idx, &(site, video_id)) in site_ids.iter().enumerate() {
+        let from_videos = if idx == 0 {
+            None
+        } else {
+            last_download_in_videos(connection, site, video_id)?
+        };
+        let from_aliases = if has_aliases {
+            last_download_in_aliases_by_site_id(connection, site, video_id)?
+        } else {
+            None
+        };
+        match (from_videos, from_aliases) {
+            (Some(video_hit), Some(alias_hit)) => {
+                let winner = if (video_hit.downloaded_at, video_hit.id)
+                    >= (alias_hit.downloaded_at, alias_hit.id)
+                {
+                    video_hit
+                } else {
+                    alias_hit
+                };
+                return Ok(Some(winner));
+            }
+            (Some(video_hit), None) => return Ok(Some(video_hit)),
+            (None, Some(alias_hit)) => return Ok(Some(alias_hit)),
+            (None, None) => {}
+        }
+    }
+
+    // 3. Match canonical URL across download_aliases and raw URL across videos.
+    if has_aliases {
+        for canon in &canon_urls {
+            let hit: Option<PastDownload> = connection
+                .prepare_cached(concat!(
+                    "SELECT ",
+                    download_columns!(),
+                    " FROM downloads d \
+                    JOIN videos v ON v.id = d.video \
+                    JOIN download_aliases a ON a.video = v.id \
+                    WHERE a.canonical_url = ?1 \
+                    ORDER BY d.downloaded_at DESC, d.id DESC LIMIT 1"
+                ))?
+                .query_row([canon], |row| download_from_row(row, 0))
+                .optional()?;
+            if let Some(download) = hit {
+                return Ok(Some(download));
+            }
+        }
+    }
+    let raw_urls: Vec<String> = (!is_browser_direct)
+        .then(|| video.url.clone())
+        .into_iter()
+        .chain(mirrors.iter().map(|m| m.url.clone()))
+        .collect();
+    for url in &raw_urls {
+        let hit: Option<PastDownload> = connection
+            .prepare_cached(concat!(
+                "SELECT ",
+                download_columns!(),
+                " FROM downloads d \
+                JOIN videos v ON v.id = d.video \
+                WHERE v.url = ?1 \
+                ORDER BY d.downloaded_at DESC, d.id DESC LIMIT 1"
+            ))?
+            .query_row([url], |row| download_from_row(row, 0))
+            .optional()?;
+        if let Some(download) = hit {
+            return Ok(Some(download));
+        }
+    }
+
+    // 4. Match checksum in download_aliases (hard veto when known non-zero sizes disagree).
+    if has_aliases {
+        for hash in &checksums {
+            let hit: Option<PastDownload> = connection
+                .prepare_cached(concat!(
+                    "SELECT ",
+                    download_columns!(),
+                    ", v.file_bytes FROM downloads d \
+                    JOIN videos v ON v.id = d.video \
+                    JOIN download_aliases a ON a.video = v.id \
+                    WHERE a.checksum = ?1 \
+                    ORDER BY d.downloaded_at DESC, d.id DESC LIMIT 1"
+                ))?
+                .query_row([hash], |row| {
+                    let download = download_from_row(row, 0)?;
+                    let known_bytes: Option<i64> = row.get(DOWNLOAD_WIDTH)?;
+                    Ok((download, known_bytes))
+                })
+                .optional()?
+                .and_then(|(download, known_bytes)| {
+                    let stored_size = known_bytes
+                        .or(download.file_size)
+                        .and_then(|bytes| (bytes > 0).then_some(bytes as u64));
+                    if let (Some(expected), Some(actual)) = (incoming_size, stored_size)
+                        && expected != actual
+                    {
+                        return None;
+                    }
+                    Some(download)
+                });
+            if let Some(download) = hit {
+                return Ok(Some(download));
+            }
+        }
+    }
+
+    // 5. Cross-host exact non-generic filename + exact non-zero byte size (single file or shared folder).
+    match crate::mirrors::file_identity(video) {
+        Some(crate::mirrors::FileIdentity::Single {
+            normalized_name: Some(safe),
+            size,
+            ..
+        }) if size > 0 => {
+            let incoming_host = crate::mirrors::normalized_host(&video.url);
+            let escaped_safe = escape_like(&safe);
+            let slash_suffix = format!("%/{escaped_safe}");
+            let backslash_suffix = format!(r"%\{escaped_safe}");
+            let mut statement = connection.prepare_cached(concat!(
+                "SELECT ",
+                download_columns!(),
+                ", v.url, v.site, v.title, v.file_bytes \
+                FROM downloads d JOIN videos v ON v.id = d.video \
+                WHERE (LOWER(v.title) = ?1 \
+                    OR d.file_path LIKE ?2 ESCAPE '\\' \
+                    OR d.file_path LIKE ?3 ESCAPE '\\') \
+                  AND (v.file_bytes = ?4 OR d.file_size = ?4) \
+                ORDER BY d.downloaded_at DESC, d.id DESC"
+            ))?;
+            let mut rows =
+                statement.query(params![safe, slash_suffix, backslash_suffix, size as i64])?;
+            while let Some(row) = rows.next()? {
+                let download = download_from_row(row, 0)?;
+                let row_url: String = row.get(DOWNLOAD_WIDTH)?;
+                let row_site: String = row.get(DOWNLOAD_WIDTH + 1)?;
+                let row_title: String = row.get(DOWNLOAD_WIDTH + 2)?;
+                let row_bytes: Option<i64> = row.get(DOWNLOAD_WIDTH + 3)?;
+                if row_site == video.site
+                    || crate::mirrors::normalized_host(&row_url) == incoming_host
+                {
+                    continue;
+                }
+                let same_size = row_bytes
+                    .or(download.file_size)
+                    .is_some_and(|actual| actual > 0 && actual as u64 == size);
+                if !same_size {
+                    continue;
+                }
+                let same_name = crate::mirrors::normalized_filename(&row_title)
+                    .is_some_and(|name| name == safe)
+                    || Path::new(&download.file_path)
+                        .file_name()
+                        .and_then(|name| {
+                            crate::mirrors::normalized_filename(&name.to_string_lossy())
+                        })
+                        .is_some_and(|name| name == safe);
+                if same_name {
+                    return Ok(Some(download));
+                }
+            }
+        }
+        Some(crate::mirrors::FileIdentity::Folder { total_bytes, files })
+            if total_bytes > 0 && !files.is_empty() =>
+        {
+            let incoming_host = crate::mirrors::normalized_host(&video.url);
+            let count = files.len() as i64;
+            let mut statement = connection.prepare_cached(concat!(
+                "SELECT ",
+                download_columns!(),
+                ", v.url, v.site, v.title, d.share_paths \
+                FROM downloads d JOIN videos v ON v.id = d.video \
+                WHERE v.file_count = ?1 AND v.file_bytes = ?2 \
+                ORDER BY d.downloaded_at DESC, d.id DESC"
+            ))?;
+            let mut rows = statement.query(params![count, total_bytes as i64])?;
+            while let Some(row) = rows.next()? {
+                let download = download_from_row(row, 0)?;
+                let row_url: String = row.get(DOWNLOAD_WIDTH)?;
+                let row_site: String = row.get(DOWNLOAD_WIDTH + 1)?;
+                let row_title: String = row.get(DOWNLOAD_WIDTH + 2)?;
+                let share_paths_json: Option<String> = row.get(DOWNLOAD_WIDTH + 3)?;
+                if row_site == video.site
+                    || crate::mirrors::normalized_host(&row_url) == incoming_host
+                {
+                    continue;
+                }
+                let mut stored_files: Vec<(String, u64)> = {
+                    let mut file_stmt = connection.prepare_cached(
+                        "SELECT file_path, file_size FROM download_files WHERE download = ?1 ORDER BY position",
+                    )?;
+                    let file_rows = file_stmt
+                        .query_map([download.id], |file_row| {
+                            Ok((
+                                file_row.get::<_, String>(0)?,
+                                file_row.get::<_, Option<i64>>(1)?,
+                            ))
+                        })?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let share_paths: Vec<String> = share_paths_json
+                        .and_then(|json| serde_json::from_str(&json).ok())
+                        .unwrap_or_default();
+                    let root_prefix = format!(
+                        "{}/",
+                        crate::hosts::safe_name(&row_title).to_ascii_lowercase()
+                    );
+                    if share_paths.len() == file_rows.len() && !share_paths.is_empty() {
+                        share_paths
+                            .into_iter()
+                            .zip(file_rows)
+                            .map(|(path, (_, size))| {
+                                let norm = path.replace('\\', "/").to_ascii_lowercase();
+                                let stripped = norm
+                                    .strip_prefix(&root_prefix)
+                                    .unwrap_or(&norm)
+                                    .trim_start_matches('/')
+                                    .to_owned();
+                                (stripped, size.unwrap_or(0).max(0) as u64)
+                            })
+                            .collect()
+                    } else {
+                        file_rows
+                            .into_iter()
+                            .map(|(path, size)| {
+                                let name = Path::new(&path)
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                                    .unwrap_or_default();
+                                (name, size.unwrap_or(0).max(0) as u64)
+                            })
+                            .collect()
+                    }
+                };
+                stored_files.sort();
+                if stored_files == files {
+                    return Ok(Some(download));
+                }
+                let mut incoming_basenames: Vec<(String, u64)> = files
+                    .iter()
+                    .map(|(path, size)| {
+                        let name = Path::new(path)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                            .unwrap_or_else(|| path.clone());
+                        (name, *size)
+                    })
+                    .collect();
+                incoming_basenames.sort();
+                if stored_files == incoming_basenames {
+                    return Ok(Some(download));
+                }
+            }
+        }
+        _ => {}
+    }
+
+    Ok(None)
+}
+
+fn find_browser_duplicate_with(
+    connection: &Connection,
+    has_aliases: bool,
+    page_or_url: &str,
+    file_name: &str,
+    size: Option<u64>,
+) -> Result<Option<PastDownload>, HistoryError> {
+    let safe = crate::hosts::safe_name(file_name);
+    if safe.is_empty() || page_or_url.trim().is_empty() {
+        return Ok(None);
+    }
+    let canon = canonical_url(page_or_url);
+    let mirror_canon = crate::mirrors::canonical_mirror_url(page_or_url);
+    let incoming_host = crate::mirrors::normalized_host(page_or_url);
+    let non_generic = !crate::mirrors::is_generic_filename(&safe);
+    let escaped_safe = escape_like(&safe);
+    let slash_suffix = format!("%/{escaped_safe}");
+    let backslash_suffix = format!(r"%\{escaped_safe}");
+    if has_aliases && !mirror_canon.is_empty() {
+        let alias_hit: Option<(PastDownload, Option<i64>)> = connection
+            .prepare_cached(concat!(
+                "SELECT ",
+                download_columns!(),
+                ", v.file_bytes FROM downloads d \
+                 JOIN videos v ON v.id = d.video \
+                 JOIN download_aliases a ON a.video = v.id \
+                 WHERE a.canonical_url = ?1 AND a.kind = 'mirror' \
+                 ORDER BY d.downloaded_at DESC, d.id DESC LIMIT 1"
+            ))?
+            .query_row([&mirror_canon], |row| {
+                let download = download_from_row(row, 0)?;
+                let known_bytes: Option<i64> = row.get(DOWNLOAD_WIDTH)?;
+                Ok((download, known_bytes))
+            })
+            .optional()?;
+        if let Some((download, known_bytes)) = alias_hit {
+            let stored_size = known_bytes
+                .or(download.file_size)
+                .and_then(|bytes| (bytes > 0).then_some(bytes as u64));
+            let size_ok = match (size, stored_size) {
+                (Some(expected), Some(actual)) if expected > 0 => expected == actual,
+                _ => true,
+            };
+            if size_ok {
+                return Ok(Some(download));
+            }
+        }
+    }
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        download_columns!(),
+        ", v.url, v.title, v.id FROM downloads d JOIN videos v ON v.id = d.video \
+         WHERE LOWER(v.title) = LOWER(?1) \
+            OR d.file_path LIKE ?2 ESCAPE '\\' \
+            OR d.file_path LIKE ?3 ESCAPE '\\' \
+         ORDER BY d.downloaded_at DESC, d.id DESC"
+    ))?;
+    let mut rows = statement.query(params![safe, slash_suffix, backslash_suffix])?;
+    let mut cross_host_match: Option<PastDownload> = None;
+    while let Some(row) = rows.next()? {
+        let download = download_from_row(row, 0)?;
+        let url: String = row.get(DOWNLOAD_WIDTH)?;
+        let title: String = row.get(DOWNLOAD_WIDTH + 1)?;
+        let video_row_id: i64 = row.get(DOWNLOAD_WIDTH + 2)?;
+        let same_name = title.eq_ignore_ascii_case(&safe)
+            || Path::new(&download.file_path)
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(&safe));
+        if !same_name {
+            continue;
+        }
+        let same_page = canonical_url(&url) == canon
+            || (has_aliases
+                && !mirror_canon.is_empty()
+                && connection
+                    .prepare_cached(
+                        "SELECT EXISTS (SELECT 1 FROM download_aliases WHERE video = ?1 AND canonical_url = ?2)",
+                    )?
+                    .query_row(params![video_row_id, mirror_canon], |alias_row| {
+                        alias_row.get::<_, bool>(0)
+                    })
+                    .unwrap_or(false));
+        if same_page {
+            let same_size = match (size, download.file_size) {
+                (Some(expected), Some(actual)) if actual >= 0 => actual as u64 == expected,
+                _ => true,
+            };
+            if same_size {
+                return Ok(Some(download));
+            }
+            continue;
+        }
+        if cross_host_match.is_none()
+            && non_generic
+            && let (Some(expected), Some(actual)) = (size, download.file_size)
+            && expected > 0
+            && actual > 0
+            && actual as u64 == expected
+            && crate::mirrors::normalized_host(&url) != incoming_host
+        {
+            cross_host_match = Some(download);
+        }
+    }
+    Ok(cross_host_match)
 }
 
 #[cfg(test)]
@@ -6520,5 +6670,183 @@ mod tests {
             })
             .unwrap();
         assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn batched_pending_duplicate_lookup_matches_single_lookups_and_picks_newest() {
+        let test = TestHistory::new();
+
+        let empty_video = video("youtube", "empty1", "Nothing", "Uploader", 10.0);
+        let empty_batch = test
+            .history
+            .last_downloads_for_pending(&[
+                None,
+                Some(PendingDuplicateCheck {
+                    video: &empty_video,
+                    mirrors: &[],
+                    direct_file_name: None,
+                    direct_expected_size: None,
+                }),
+            ])
+            .unwrap();
+        assert_eq!(empty_batch, vec![None, None]);
+
+        // Record an older video that carries (mega, SHARED1) as an alias, and a newer video whose primary row is
+        // (mega, SHARED1). Looking up a wrapper video with mirror (mega, SHARED1) must pick the newer download.
+        let mut older = video("mediafire", "mf-old", "OlderPack.7z", "Uploader", 0.0);
+        older.url = "https://www.mediafire.com/file/mf-old/OlderPack.7z/file".to_owned();
+        older.files = Some(crate::metadata::FileContents {
+            count: 1,
+            bytes: 4096,
+        });
+        let older_aliases = vec![crate::mirrors::MirrorEntry {
+            url: "https://mega.nz/file/SHARED1#key".to_owned(),
+            host_name: "mega.nz".to_owned(),
+            status: crate::mirrors::MirrorStatus::Untried,
+            kind: crate::mirrors::MirrorKind::Mirror,
+            error_kind: None,
+            site: Some("mega".to_owned()),
+            video_id: Some("SHARED1".to_owned()),
+            checksum: Some("deadbeef00001111".to_owned()),
+        }];
+        let mut old_dl = download("", 100, 4096);
+        old_dl.kind = DownloadKind::File;
+        let old_id = test
+            .history
+            .record_opened_with_aliases(&older, &old_dl, None, &older_aliases)
+            .unwrap();
+
+        let mut newer = video("mega", "SHARED1", "NewerPack.7z", "Uploader", 0.0);
+        newer.url = "https://mega.nz/file/SHARED1#key".to_owned();
+        newer.files = Some(crate::metadata::FileContents {
+            count: 1,
+            bytes: 4096,
+        });
+        let mut new_dl = download("", 200, 4096);
+        new_dl.kind = DownloadKind::File;
+        let new_id = test
+            .history
+            .record_opened_with_aliases(&newer, &new_dl, None, &[])
+            .unwrap();
+
+        // Record a direct file for browser-duplicate fallback check.
+        let mut direct_source = video("gofile", "gf-direct", "DirectAsset.zip", "Uploader", 0.0);
+        direct_source.url = "https://gofile.io/d/gf-direct".to_owned();
+        let mut direct_dl = download("", 150, 2048);
+        direct_dl.kind = DownloadKind::File;
+        let direct_id = test
+            .history
+            .record_opened_with_aliases(&direct_source, &direct_dl, None, &[])
+            .unwrap();
+
+        // 1. Primary (site, video_id)
+        let primary_query = newer.clone();
+        // 2. Mirror (site, video_id) matching both older alias and newer primary video row -> newer wins
+        let mut mirror_both = video("pixeldrain", "pd-wrap", "Wrap.7z", "Uploader", 0.0);
+        mirror_both.url = "https://pixeldrain.com/u/pd-wrap".to_owned();
+        let mirror_both_entries = vec![crate::mirrors::MirrorEntry {
+            url: "https://example.invalid/unknown".to_owned(),
+            host_name: "mega.nz".to_owned(),
+            status: crate::mirrors::MirrorStatus::Untried,
+            kind: crate::mirrors::MirrorKind::Mirror,
+            error_kind: None,
+            site: Some("mega".to_owned()),
+            video_id: Some("SHARED1".to_owned()),
+            checksum: None,
+        }];
+        // 3. Canonical URL alias match
+        let mut canon_query = video("pixeldrain", "pd-canon", "Other.7z", "Uploader", 0.0);
+        canon_query.url = "https://www.mega.nz/file/SHARED1?utm_source=x#key".to_owned();
+        // 4. Raw URL match
+        let mut raw_url_query = video("other", "other-id", "Unrelated.7z", "Uploader", 0.0);
+        raw_url_query.url = older.url.clone();
+        // 5. Checksum match (size ok) and checksum veto (size mismatch)
+        let mut checksum_ok = video("onedrive", "od-ok", "Diff.7z", "Uploader", 0.0);
+        checksum_ok.url = "https://1drv.ms/u/s!ok".to_owned();
+        checksum_ok.checksum = Some("DEADBEEF00001111".to_owned());
+        checksum_ok.files = Some(crate::metadata::FileContents {
+            count: 1,
+            bytes: 4096,
+        });
+        let mut checksum_veto = checksum_ok.clone();
+        checksum_veto.video_id = "od-veto".to_owned();
+        checksum_veto.files = Some(crate::metadata::FileContents {
+            count: 1,
+            bytes: 9999,
+        });
+        // 6. Direct browser duplicate fallback
+        let mut direct_fallback = video("direct", "dir-miss", "OtherName", "Uploader", 0.0);
+        direct_fallback.url = "https://gofile.io/d/gf-direct".to_owned();
+
+        let checks = vec![
+            None,
+            Some(PendingDuplicateCheck {
+                video: &primary_query,
+                mirrors: &[],
+                direct_file_name: None,
+                direct_expected_size: None,
+            }),
+            Some(PendingDuplicateCheck {
+                video: &mirror_both,
+                mirrors: &mirror_both_entries,
+                direct_file_name: None,
+                direct_expected_size: None,
+            }),
+            Some(PendingDuplicateCheck {
+                video: &canon_query,
+                mirrors: &[],
+                direct_file_name: None,
+                direct_expected_size: None,
+            }),
+            Some(PendingDuplicateCheck {
+                video: &raw_url_query,
+                mirrors: &[],
+                direct_file_name: None,
+                direct_expected_size: None,
+            }),
+            Some(PendingDuplicateCheck {
+                video: &checksum_ok,
+                mirrors: &[],
+                direct_file_name: None,
+                direct_expected_size: None,
+            }),
+            Some(PendingDuplicateCheck {
+                video: &checksum_veto,
+                mirrors: &[],
+                direct_file_name: None,
+                direct_expected_size: None,
+            }),
+            Some(PendingDuplicateCheck {
+                video: &direct_fallback,
+                mirrors: &[],
+                direct_file_name: Some("DirectAsset.zip"),
+                direct_expected_size: Some(2048),
+            }),
+        ];
+        let results = test.history.last_downloads_for_pending(&checks).unwrap();
+        let ids: Vec<Option<i64>> = results
+            .iter()
+            .map(|entry| entry.as_ref().map(|dl| dl.id))
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                None,
+                Some(new_id),
+                Some(new_id),
+                Some(old_id),
+                Some(old_id),
+                Some(old_id),
+                None,
+                Some(direct_id),
+            ]
+        );
+        assert_eq!(
+            test.history
+                .last_download_for_video(&mirror_both, &mirror_both_entries)
+                .unwrap()
+                .map(|dl| dl.id),
+            Some(new_id)
+        );
     }
 }

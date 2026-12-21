@@ -5306,3 +5306,143 @@ fn clip_range_and_exact_cut_persist_across_reopen_and_normalize_full_video() {
     assert_eq!(full_item.clip_range, None);
     assert!(!full_item.exact_cut);
 }
+
+#[test]
+fn in_queue_flags_matches_contains_video_or_mirror_across_states_and_identities() {
+    let test = Test::new();
+
+    // Active file download with a mirror URL.
+    let mut active = video("active-file");
+    active.site = "mediafire".to_owned();
+    active.video_id = "mf1".to_owned();
+    active.url = "https://www.mediafire.com/file/mf1/Bundle_v1.7z/file".to_owned();
+    active.title = "Bundle_v1.7z".to_owned();
+    active.files = Some(crate::metadata::FileContents {
+        count: 1,
+        bytes: 8192,
+    });
+    let mirror = crate::mirrors::MirrorEntry {
+        url: "https://mega.nz/file/MIRROR1#abc".to_owned(),
+        host_name: "mega.nz".to_owned(),
+        status: crate::mirrors::MirrorStatus::Untried,
+        kind: crate::mirrors::MirrorKind::Mirror,
+        error_kind: None,
+        site: Some("mega".to_owned()),
+        video_id: Some("MIRROR1".to_owned()),
+        checksum: None,
+    };
+    let active_item = test
+        .queue
+        .add_video_with(
+            active.clone(),
+            "best-video",
+            false,
+            QueueAddOptions {
+                mirrors: vec![mirror],
+                ..QueueAddOptions::default()
+            },
+        )
+        .unwrap();
+    test.runner
+        .complete(active_item.id, test.finished_file("Bundle_v1.7z"));
+    wait_until("active item finishes", || {
+        test.state(active_item.id) == Some(QueueState::Done)
+    });
+
+    // Add a second active item that stays running/stopped so it's non-Done.
+    let mut running = video("running-file");
+    running.site = "gofile".to_owned();
+    running.video_id = "gf1".to_owned();
+    running.url = "https://gofile.io/d/gf1".to_owned();
+    running.title = "Pack_v2.7z".to_owned();
+    running.files = Some(crate::metadata::FileContents {
+        count: 1,
+        bytes: 4096,
+    });
+    let running_mirror = crate::mirrors::MirrorEntry {
+        url: "https://mega.nz/file/MIRROR2#xyz".to_owned(),
+        host_name: "mega.nz".to_owned(),
+        status: crate::mirrors::MirrorStatus::Untried,
+        kind: crate::mirrors::MirrorKind::Mirror,
+        error_kind: None,
+        site: Some("mega".to_owned()),
+        video_id: Some("MIRROR2".to_owned()),
+        checksum: None,
+    };
+    let running_item = test
+        .queue
+        .add_video_with(
+            running.clone(),
+            "best-video",
+            false,
+            QueueAddOptions {
+                mirrors: vec![running_mirror],
+                ..QueueAddOptions::default()
+            },
+        )
+        .unwrap();
+    test.queue.stop(running_item.id).unwrap();
+    wait_until("running item stops", || {
+        test.state(running_item.id) == Some(QueueState::Stopped)
+    });
+
+    // Mirror URL match against the stopped item's attached mirror.
+    let mut by_mirror_url = video("other");
+    by_mirror_url.site = "other".to_owned();
+    by_mirror_url.video_id = "o1".to_owned();
+    by_mirror_url.url = "https://www.mega.nz/file/MIRROR2?utm_source=test#xyz".to_owned();
+
+    // Cross-host file identity match (same safe name and byte size on another host).
+    let mut by_file_id = video("pd");
+    by_file_id.site = "pixeldrain".to_owned();
+    by_file_id.video_id = "pd1".to_owned();
+    by_file_id.url = "https://pixeldrain.com/u/pd1".to_owned();
+    by_file_id.title = "pack_v2.7z".to_owned();
+    by_file_id.files = Some(crate::metadata::FileContents {
+        count: 1,
+        bytes: 4096,
+    });
+
+    // Incoming mirror matching the stopped item's primary URL.
+    let mut via_incoming_mirror = video("miss");
+    via_incoming_mirror.site = "miss".to_owned();
+    via_incoming_mirror.video_id = "m1".to_owned();
+    via_incoming_mirror.url = "https://example.invalid/miss".to_owned();
+    let incoming_mirrors = vec![crate::mirrors::MirrorEntry {
+        url: "https://gofile.io/d/gf1?utm_medium=social".to_owned(),
+        host_name: "gofile.io".to_owned(),
+        status: crate::mirrors::MirrorStatus::Untried,
+        kind: crate::mirrors::MirrorKind::Mirror,
+        error_kind: None,
+        site: None,
+        video_id: None,
+        checksum: None,
+    }];
+
+    // Unrelated video.
+    let mut absent = video("absent");
+    absent.site = "youtube".to_owned();
+    absent.video_id = "yt-none".to_owned();
+    absent.url = "https://www.youtube.com/watch?v=yt-none".to_owned();
+
+    let empty: &[crate::mirrors::MirrorEntry] = &[];
+    let queries: Vec<Option<(&VideoInfo, &[crate::mirrors::MirrorEntry])>> = vec![
+        None,
+        Some((&active, empty)),
+        Some((&running, empty)),
+        Some((&by_mirror_url, empty)),
+        Some((&by_file_id, empty)),
+        Some((&via_incoming_mirror, &incoming_mirrors)),
+        Some((&absent, empty)),
+    ];
+    let batched = test.queue.in_queue_flags(&queries);
+    let expected: Vec<bool> = queries
+        .iter()
+        .map(|query| {
+            query
+                .is_some_and(|(video, mirrors)| test.queue.contains_video_or_mirror(video, mirrors))
+        })
+        .collect();
+    assert_eq!(batched, expected);
+    assert_eq!(batched, vec![false, false, true, true, true, true, false]);
+}

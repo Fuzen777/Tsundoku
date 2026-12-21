@@ -405,31 +405,34 @@ impl PendingStore {
     }
 
     pub fn is_removed(&self, url: &str, video: Option<&VideoInfo>) -> Result<bool, DownloadError> {
-        let primary = normalize_removed_url(url);
         let connection = self.database.lock();
-        let found: i64 = match video {
-            Some(video) => {
-                let canonical = normalize_removed_url(&video.url);
-                connection
-                    .query_row(
-                        "SELECT EXISTS(
-                            SELECT 1 FROM removed_links
-                            WHERE url = ?1 OR url = ?2 OR (site = ?3 AND video_id = ?4)
-                        )",
-                        params![primary, canonical, video.site, video.video_id],
-                        |row| row.get(0),
-                    )
-                    .map_err(storage_error)?
-            }
-            None => connection
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM removed_links WHERE url = ?1)",
-                    [&primary],
-                    |row| row.get(0),
+        is_removed_with(&connection, url, video)
+    }
+
+    /// Evaluates `removed_links` membership for every entry under one database lock, short-circuiting when empty.
+    pub fn removed_flags(&self, entries: &[Entry]) -> Result<Vec<bool>, DownloadError> {
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let connection = self.database.lock();
+        let any_removed: i64 = connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM removed_links)")
+            .map_err(storage_error)?
+            .query_row([], |row| row.get(0))
+            .map_err(storage_error)?;
+        if any_removed == 0 {
+            return Ok(vec![false; entries.len()]);
+        }
+        entries
+            .iter()
+            .map(|entry| {
+                is_removed_with(
+                    &connection,
+                    &entry.link,
+                    entry.fetched.as_ref().map(|fetched| &fetched.video),
                 )
-                .map_err(storage_error)?,
-        };
-        Ok(found != 0)
+            })
+            .collect()
     }
 
     pub fn removed_links_count(&self) -> Result<u32, DownloadError> {
@@ -455,6 +458,38 @@ fn mirrors_json(mirrors: &[crate::mirrors::MirrorEntry]) -> Option<String> {
 
 fn normalize_removed_url(url: &str) -> String {
     crate::metadata::normalize_link(url).unwrap_or_else(|| url.trim().to_owned())
+}
+
+fn is_removed_with(
+    connection: &Connection,
+    url: &str,
+    video: Option<&VideoInfo>,
+) -> Result<bool, DownloadError> {
+    let primary = normalize_removed_url(url);
+    let found: i64 = match video {
+        Some(video) => {
+            let canonical = normalize_removed_url(&video.url);
+            connection
+                .prepare_cached(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM removed_links
+                        WHERE url = ?1 OR url = ?2 OR (site = ?3 AND video_id = ?4)
+                    )",
+                )
+                .map_err(storage_error)?
+                .query_row(
+                    params![primary, canonical, video.site, video.video_id],
+                    |row| row.get(0),
+                )
+                .map_err(storage_error)?
+        }
+        None => connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM removed_links WHERE url = ?1)")
+            .map_err(storage_error)?
+            .query_row([&primary], |row| row.get(0))
+            .map_err(storage_error)?,
+    };
+    Ok(found != 0)
 }
 
 fn insert_into(connection: &Connection, entry: &Entry) -> Result<i64, DownloadError> {

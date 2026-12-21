@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
+use std::net::{Ipv4Addr, TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -71,6 +72,7 @@ const RECHECK_MS: i64 = 30_000;
 /// (49152 and up), and away from BitTorrent's old 6881 to 6889, which some providers slow down.
 const FIRST_PORT: u16 = 20_000;
 const LAST_PORT: u16 = 49_151;
+const PORT_PICK_ATTEMPTS: usize = 32;
 
 /// How a torrent's download is coming along.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -421,6 +423,37 @@ fn random_port() -> u16 {
     let random = RandomState::new().build_hasher().finish();
     let span = u64::from(LAST_PORT - FIRST_PORT) + 1;
     FIRST_PORT + u16::try_from(random % span).unwrap_or(0)
+}
+
+fn can_bind_tcp_and_udp(port: u16) -> bool {
+    let tcp = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port));
+    let Ok(_tcp) = tcp else {
+        return false;
+    };
+    let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port));
+    udp.is_ok()
+}
+
+fn pick_port_with(
+    mut next_candidate: impl FnMut() -> u16,
+    mut available: impl FnMut(u16) -> bool,
+) -> u16 {
+    let mut last = next_candidate();
+    if available(last) {
+        return last;
+    }
+    for _ in 1..PORT_PICK_ATTEMPTS {
+        last = next_candidate();
+        if available(last) {
+            return last;
+        }
+    }
+    last
+}
+
+/// Picks a random port in `FIRST_PORT..=LAST_PORT` that can bind on both TCP and UDP (avoiding Windows excluded ranges).
+fn pick_free_port() -> u16 {
+    pick_port_with(random_port, can_bind_tcp_and_udp)
 }
 
 impl Torrents {
@@ -2227,7 +2260,7 @@ impl Torrents {
         if let Some(port) = self.settings.get().torrents.port {
             return port;
         }
-        let picked = random_port();
+        let picked = pick_free_port();
         let _ = self.settings.update(|settings| {
             settings.torrents.port.get_or_insert(picked);
         });
@@ -2359,5 +2392,43 @@ impl std::fmt::Display for SettingsLine<'_> {
                 TorrentRoot::Folder { path } => path.clone(),
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pick_port_with_skips_unavailable_and_falls_back_to_last() {
+        let mut candidates = [25_001u16, 25_002, 25_003].into_iter();
+        let chosen = pick_port_with(|| candidates.next().unwrap(), |port| port == 25_003);
+        assert_eq!(chosen, 25_003);
+
+        let mut next = 30_000u16;
+        let fallback = pick_port_with(
+            || {
+                next += 1;
+                next
+            },
+            |_| false,
+        );
+        assert_eq!(
+            fallback,
+            30_000 + u16::try_from(PORT_PICK_ATTEMPTS).unwrap()
+        );
+    }
+
+    #[test]
+    fn can_bind_tcp_and_udp_rejects_port_bound_on_either_protocol() {
+        let tcp = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let tcp_port = tcp.local_addr().unwrap().port();
+        assert!(!can_bind_tcp_and_udp(tcp_port));
+        drop(tcp);
+
+        let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let udp_port = udp.local_addr().unwrap().port();
+        assert!(!can_bind_tcp_and_udp(udp_port));
+        drop(udp);
     }
 }

@@ -3988,6 +3988,7 @@ fn browser_torrent_and_magnet_go_straight_to_torrents_and_wait_if_in_history() {
     test.wait_for_state(third.id, TorrentState::Downloading);
 
     // Browser magnet link uses Origin::Browser and is read immediately.
+    let announced_before_mag = lock(&test.listener.announced).len();
     let mag = test
         .torrents
         .add_browser_magnet(&magnet(&hash(2)), false)
@@ -4002,7 +4003,7 @@ fn browser_torrent_and_magnet_go_straight_to_torrents_and_wait_if_in_history() {
         .id;
     test.wait_for_state(mag_id, TorrentState::Downloading);
     wait_until("browser magnet announced", || {
-        !lock(&test.listener.announced).is_empty()
+        lock(&test.listener.announced).len() > announced_before_mag
     });
 
     // Browser-sent magnet batch uses Origin::Browser and announces once metadata is read.

@@ -2553,7 +2553,7 @@ mod tests {
         assert_eq!(greeting["version"], "0.2.106");
         assert_eq!(greeting["extension"], "0.2.0");
         assert_eq!(greeting["take"], false);
-        assert_eq!(sink.connected.load(Ordering::SeqCst), 1);
+        wait_for(|| sink.connected.load(Ordering::SeqCst) == 1);
         let last = bridge.last_connection().unwrap();
         assert_eq!(last.browser.as_deref(), Some("Zen"));
         assert_eq!(last.engine.as_deref(), Some("Firefox 161.0.1"));

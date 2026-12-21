@@ -46,25 +46,61 @@ if (($Folder + '\').StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCas
     throw "Put vcpkg outside the repository: $Folder is inside $root."
 }
 
+# Runs a script block with retries and backoff for transient network failures.
+function Invoke-WithRetry {
+    param(
+        [Parameter(Mandatory)] [string] $Description,
+        [Parameter(Mandatory)] [scriptblock] $Action,
+        [scriptblock] $OnRetry,
+        [int] $MaxAttempts = 3
+    )
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        try {
+            & $Action
+            return
+        } catch {
+            if ($attempt -ge $MaxAttempts) {
+                throw
+            }
+            $delay = 10 * $attempt
+            Write-Warning "$Description failed (attempt $attempt/$MaxAttempts): $($_.Exception.Message). Retrying in $delay seconds…"
+            if ($OnRetry) { & $OnRetry }
+            Start-Sleep -Seconds $delay
+        }
+    }
+}
+
 # vcpkg at the pinned commit.
 if (-not (Test-Path (Join-Path $Folder '.git'))) {
     if ((Test-Path $Folder) -and (Get-ChildItem $Folder -Force | Select-Object -First 1)) {
         throw "$Folder isn't empty and isn't a vcpkg clone."
     }
-    Write-Host "Cloning vcpkg into $Folder…"
-    git clone --filter=blob:none https://github.com/microsoft/vcpkg.git $Folder
-    if ($LASTEXITCODE -ne 0) { throw "Couldn't clone vcpkg." }
-    git -C $Folder checkout --quiet --detach $pins.vcpkgCommit
-    if ($LASTEXITCODE -ne 0) { throw "Couldn't check out vcpkg's commit $($pins.vcpkgCommit)." }
+    Write-Host "Fetching vcpkg commit $($pins.vcpkgCommit) into $Folder…"
+    Invoke-WithRetry -Description "Fetching vcpkg" -Action {
+        New-Item -ItemType Directory -Force -Path $Folder | Out-Null
+        git -C $Folder init --quiet
+        if ($LASTEXITCODE -ne 0) { throw "Couldn't initialize vcpkg folder." }
+        git -C $Folder remote add origin https://github.com/microsoft/vcpkg.git
+        if ($LASTEXITCODE -ne 0) { throw "Couldn't add vcpkg origin remote." }
+        git -C $Folder fetch --depth 1 --quiet origin $pins.vcpkgCommit
+        if ($LASTEXITCODE -ne 0) { throw "Couldn't fetch vcpkg's commit $($pins.vcpkgCommit)." }
+        git -C $Folder checkout --quiet --detach FETCH_HEAD
+        if ($LASTEXITCODE -ne 0) { throw "Couldn't check out vcpkg's commit $($pins.vcpkgCommit)." }
+    } -OnRetry {
+        if (Test-Path $Folder) { Remove-Item -Recurse -Force $Folder }
+    }
 } else {
     $head = (git -C $Folder rev-parse HEAD).Trim()
     if ($head -ne $pins.vcpkgCommit) {
         if (-not $Update) {
             throw "$Folder holds vcpkg at $head, not at the pinned $($pins.vcpkgCommit). Run again with -Update to move it there."
         }
-        git -C $Folder fetch --quiet origin $pins.vcpkgCommit
-        git -C $Folder checkout --quiet --detach $pins.vcpkgCommit
-        if ($LASTEXITCODE -ne 0) { throw "Couldn't move vcpkg to $($pins.vcpkgCommit)." }
+        Invoke-WithRetry -Description "Updating vcpkg" -Action {
+            git -C $Folder fetch --depth 1 --quiet origin $pins.vcpkgCommit
+            if ($LASTEXITCODE -ne 0) { throw "Couldn't fetch vcpkg's commit $($pins.vcpkgCommit)." }
+            git -C $Folder checkout --quiet --detach FETCH_HEAD
+            if ($LASTEXITCODE -ne 0) { throw "Couldn't move vcpkg to $($pins.vcpkgCommit)." }
+        }
     }
 }
 $vcpkg = Join-Path $Folder 'vcpkg.exe'

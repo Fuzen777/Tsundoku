@@ -831,6 +831,70 @@ impl DownloadQueue {
         })
     }
 
+    /// Evaluates active queue membership for a batch of `(video, mirrors)` queries under one queue lock.
+    pub(crate) fn in_queue_flags(
+        &self,
+        queries: &[Option<(&VideoInfo, &[crate::mirrors::MirrorEntry])>],
+    ) -> Vec<bool> {
+        if queries.iter().all(Option::is_none) {
+            return vec![false; queries.len()];
+        }
+        let state = lock(&self.state);
+        let active: Vec<&QueueItem> = state
+            .items
+            .iter()
+            .filter(|item| item.state != QueueState::Done)
+            .collect();
+        if active.is_empty() {
+            return vec![false; queries.len()];
+        }
+        let active_site_ids: HashSet<(&str, &str)> = active
+            .iter()
+            .map(|item| (item.video.site.as_str(), item.video.video_id.as_str()))
+            .collect();
+        let mut active_canon_urls: HashSet<String> = HashSet::new();
+        let mut active_with_file_id: Vec<&VideoInfo> = Vec::new();
+        for item in &active {
+            let item_key = crate::mirrors::canonical_mirror_url(&item.video.url);
+            if !item_key.is_empty() {
+                active_canon_urls.insert(item_key);
+            }
+            for mirror in &item.mirrors {
+                let mirror_key = crate::mirrors::canonical_mirror_url(&mirror.url);
+                if !mirror_key.is_empty() {
+                    active_canon_urls.insert(mirror_key);
+                }
+            }
+            if crate::mirrors::file_identity(&item.video).is_some() {
+                active_with_file_id.push(&item.video);
+            }
+        }
+        queries
+            .iter()
+            .map(|query| {
+                let Some((video, mirrors)) = query else {
+                    return false;
+                };
+                if active_site_ids.contains(&(video.site.as_str(), video.video_id.as_str())) {
+                    return true;
+                }
+                let video_key = crate::mirrors::canonical_mirror_url(&video.url);
+                if !video_key.is_empty() && active_canon_urls.contains(&video_key) {
+                    return true;
+                }
+                if mirrors.iter().any(|mirror| {
+                    let mirror_key = crate::mirrors::canonical_mirror_url(&mirror.url);
+                    !mirror_key.is_empty() && active_canon_urls.contains(&mirror_key)
+                }) {
+                    return true;
+                }
+                active_with_file_id
+                    .iter()
+                    .any(|item_video| crate::mirrors::same_file_identity(item_video, video))
+            })
+            .collect()
+    }
+
     /// Whether a download not done yet has this address or any attached mirror sharing its canonical URL.
     pub fn has_link(&self, url: &str) -> bool {
         let canon = crate::mirrors::canonical_mirror_url(url);

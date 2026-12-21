@@ -2,11 +2,14 @@
 //! the DHT, local discovery or port forwarding, one seeding files made here and one downloading them, connected
 //! directly. Torrents of each kind (v1, hybrid, v2-only) are made from the files by libtorrent itself.
 
+use std::collections::HashSet;
+use std::collections::hash_map::RandomState;
 use std::fs;
+use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,6 +19,78 @@ use tsundoku_libtorrent::{
 };
 
 const PIECE: u32 = 16 * 1024;
+const TEST_FIRST_PORT: u16 = 20_000;
+const TEST_LAST_PORT: u16 = 49_151;
+
+struct PortPool {
+    next: u16,
+    used: HashSet<u16>,
+}
+
+fn port_pool() -> &'static Mutex<PortPool> {
+    static PORT_POOL: OnceLock<Mutex<PortPool>> = OnceLock::new();
+    PORT_POOL.get_or_init(|| {
+        let span = u64::from(TEST_LAST_PORT - TEST_FIRST_PORT) + 1;
+        let offset = u16::try_from(RandomState::new().build_hasher().finish() % span).unwrap_or(0);
+        Mutex::new(PortPool {
+            next: TEST_FIRST_PORT + offset,
+            used: HashSet::new(),
+        })
+    })
+}
+
+fn can_bind_tcp_and_udp(address: Ipv4Addr, port: u16) -> bool {
+    TcpListener::bind((address, port)).is_ok() && UdpSocket::bind((address, port)).is_ok()
+}
+
+fn advance_port(port: u16) -> u16 {
+    if port >= TEST_LAST_PORT {
+        TEST_FIRST_PORT
+    } else {
+        port + 1
+    }
+}
+
+/// Picks an unused port in `TEST_FIRST_PORT..=TEST_LAST_PORT` that binds on both TCP and UDP for `address`.
+fn free_port_on(address: Ipv4Addr) -> u16 {
+    let mut pool = port_pool().lock().unwrap();
+    let total = usize::from(TEST_LAST_PORT - TEST_FIRST_PORT) + 1;
+    for _ in 0..total {
+        let port = pool.next;
+        pool.next = advance_port(port);
+        if pool.used.contains(&port) {
+            continue;
+        }
+        if can_bind_tcp_and_udp(address, port) {
+            pool.used.insert(port);
+            return port;
+        }
+    }
+    panic!("no free TCP+UDP port found on {address} in {TEST_FIRST_PORT}..={TEST_LAST_PORT}");
+}
+
+/// Reserves an adjacent pair `(port, port + 1)` that both bind cleanly on TCP and UDP for `address`.
+fn free_port_pair_on(address: Ipv4Addr) -> u16 {
+    let mut pool = port_pool().lock().unwrap();
+    let total = usize::from(TEST_LAST_PORT - TEST_FIRST_PORT) + 1;
+    for _ in 0..total {
+        let port = pool.next;
+        pool.next = advance_port(port);
+        if port >= TEST_LAST_PORT {
+            continue;
+        }
+        let next = port + 1;
+        if pool.used.contains(&port) || pool.used.contains(&next) {
+            continue;
+        }
+        if can_bind_tcp_and_udp(address, port) && can_bind_tcp_and_udp(address, next) {
+            pool.used.insert(port);
+            pool.used.insert(next);
+            return port;
+        }
+    }
+    panic!("no free TCP+UDP port pair found on {address} in {TEST_FIRST_PORT}..={TEST_LAST_PORT}");
+}
 
 /// A session on this PC only: the loopback address, no DHT, no local discovery, no port forwarding, its speed limits
 /// holding on the loopback address too.
@@ -23,13 +98,21 @@ fn local_session(upload_limit: Option<u64>) -> Session {
     Session::new(&local_settings(upload_limit)).expect("a session")
 }
 
-fn local_settings(upload_limit: Option<u64>) -> Settings {
+fn local_settings_on(address: Ipv4Addr, port: u16, upload_limit: Option<u64>) -> Settings {
     Settings {
-        listen_interfaces: "127.0.0.1:0".to_owned(),
+        listen_interfaces: format!("{address}:{port}"),
         upload_limit,
         limit_local_peers: true,
         ..Settings::default()
     }
+}
+
+fn local_settings(upload_limit: Option<u64>) -> Settings {
+    local_settings_on(
+        Ipv4Addr::LOCALHOST,
+        free_port_on(Ipv4Addr::LOCALHOST),
+        upload_limit,
+    )
 }
 
 /// Bytes that differ from one file to the next, so a file put in another's place shows.
@@ -60,6 +143,37 @@ fn wait_for(what: &str, limit: Duration, mut done: impl FnMut() -> bool) {
         assert!(started.elapsed() < limit, "timed out waiting until {what}");
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn wait_for_with(
+    what: &str,
+    limit: Duration,
+    mut done: impl FnMut() -> bool,
+    on_timeout: impl FnOnce() -> String,
+) {
+    let started = Instant::now();
+    while !done() {
+        assert!(
+            started.elapsed() < limit,
+            "timed out waiting until {what}: {}",
+            on_timeout()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn wait_for_port(session: &Session, what: &str, limit: Duration) -> u16 {
+    let mut port = None;
+    wait_for_with(
+        what,
+        limit,
+        || {
+            port = session.listen_port();
+            port.is_some()
+        },
+        || format!("{:?}", session.network()),
+    );
+    port.unwrap()
 }
 
 fn status(session: &Session, key: i64) -> Status {
@@ -119,25 +233,19 @@ fn seeder_with(settings: &Settings, torrent: &[u8], parent: &Path) -> (Session, 
         Duration::from_secs(30),
         || status(&session, 1).phase == Phase::Complete,
     );
-    let mut port = None;
-    wait_for("the seeder listens", Duration::from_secs(10), || {
-        port = session.listen_port();
-        port.is_some()
-    });
+    let port = wait_for_port(&session, "the seeder listens", Duration::from_secs(10));
     let address = settings
         .listen_interfaces
         .rsplit_once(':')
         .and_then(|(address, _)| address.parse::<Ipv4Addr>().ok())
         .unwrap_or(Ipv4Addr::LOCALHOST);
-    (session, SocketAddr::from((address, port.unwrap())))
+    (session, SocketAddr::from((address, port)))
 }
 
 /// `local_settings` on another of the loopback addresses, 127.0.0.`last`.
 fn loopback_settings(last: u8, upload_limit: Option<u64>) -> Settings {
-    Settings {
-        listen_interfaces: format!("127.0.0.{last}:0"),
-        ..local_settings(upload_limit)
-    }
+    let address = Ipv4Addr::new(127, 0, 0, last);
+    local_settings_on(address, free_port_on(address), upload_limit)
 }
 
 /// Starts downloading `torrent` into `folder`, from the seeder at `peer`, as `key`.
@@ -681,12 +789,8 @@ fn start_seeding(
 
 /// The address a session listens on, on the loopback address.
 fn address_of(session: &Session) -> SocketAddr {
-    let mut port = None;
-    wait_for("it listens", Duration::from_secs(10), || {
-        port = session.listen_port();
-        port.is_some()
-    });
-    SocketAddr::from((Ipv4Addr::LOCALHOST, port.unwrap()))
+    let port = wait_for_port(session, "it listens", Duration::from_secs(10));
+    SocketAddr::from((Ipv4Addr::LOCALHOST, port))
 }
 
 #[test]
@@ -763,9 +867,13 @@ fn the_upload_limit_changes_while_it_seeds() {
     let source = tempfile::tempdir().unwrap();
     let folder = folder_of(source.path(), "Limited", &[("big.bin", size)]);
     let torrent = make_torrent(&folder, Kind::V1, 256 * 1024, false).unwrap();
-    let (seeding, peer) = seeder(&torrent, source.path(), None);
+    let base = local_settings(None);
+    let (seeding, peer) = seeder_with(&base, &torrent, source.path());
     // 256 KB a second from now on, for every download together.
-    seeding.apply(&local_settings(Some(256 * 1024)));
+    seeding.apply(&Settings {
+        upload_limit: Some(256 * 1024),
+        ..base.clone()
+    });
 
     let target = tempfile::tempdir().unwrap();
     let downloading = local_session(None);
@@ -778,7 +886,7 @@ fn the_upload_limit_changes_while_it_seeds() {
         "held to the limit: {limited:?}"
     );
 
-    seeding.apply(&local_settings(None));
+    seeding.apply(&base);
     wait_for("the rest comes at once", Duration::from_secs(10), || {
         status(&downloading, 2).phase == Phase::Complete
     });
@@ -786,10 +894,7 @@ fn the_upload_limit_changes_while_it_seeds() {
 
 /// A port of the loopback address that nothing listens on now.
 fn free_port() -> u16 {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .and_then(|listener| listener.local_addr())
-        .unwrap()
-        .port()
+    free_port_on(Ipv4Addr::LOCALHOST)
 }
 
 #[test]
@@ -817,15 +922,13 @@ fn a_new_port_moves_its_listener_while_two_sessions_talk() {
     );
 
     let port = free_port();
-    let moved = Settings {
-        listen_interfaces: format!("127.0.0.1:{port}"),
-        ..local_settings(slow)
-    };
+    let moved = local_settings_on(Ipv4Addr::LOCALHOST, port, slow);
     seeding.apply(&moved);
-    wait_for(
+    wait_for_with(
         "it listens on the new port",
         Duration::from_secs(10),
         || seeding.network().listening == [port],
+        || format!("{:?}", seeding.network()),
     );
     assert_eq!(seeding.listen_port(), Some(port));
     assert!(
@@ -866,16 +969,21 @@ fn a_new_port_moves_its_listener_while_two_sessions_talk() {
 #[test]
 fn listens_on_another_port_when_its_own_is_held() {
     // libtorrent holds its ports for itself alone (on Windows, a program that doesn't may have its port shared).
-    let holder = local_session(None);
-    let port = address_of(&holder).port();
+    let port = free_port_pair_on(Ipv4Addr::LOCALHOST);
+    let holder =
+        Session::new(&local_settings_on(Ipv4Addr::LOCALHOST, port, None)).expect("a session");
+    assert_eq!(address_of(&holder).port(), port);
     let session = Session::new(&Settings {
         listen_interfaces: format!("127.0.0.1:{port}"),
         ..Settings::default()
     })
     .expect("a session");
-    wait_for("it listens", Duration::from_secs(10), || {
-        !session.network().listening.is_empty()
-    });
+    wait_for_with(
+        "it listens",
+        Duration::from_secs(10),
+        || !session.network().listening.is_empty(),
+        || format!("{:?}", session.network()),
+    );
     let network = session.network();
     println!("{network:?}");
     assert!(!network.listening.contains(&port), "{network:?}");
@@ -889,11 +997,7 @@ fn a_download_that_requires_encryption_takes_nothing_from_a_plain_peer() {
     let torrent = make_torrent(&album, Kind::V1, PIECE, false).unwrap();
     let plain = Settings {
         encryption: Encryption::Refused,
-        ..local_settings(None)
-    };
-    let plain = Settings {
-        listen_interfaces: "127.0.0.2:0".to_owned(),
-        ..plain
+        ..loopback_settings(2, None)
     };
     let (_plain, plain_peer) = seeder_with(&plain, &torrent, source.path());
 
@@ -938,9 +1042,10 @@ fn the_download_limit_holds_and_lifts() {
     let (_seeding, peer) = seeder(&torrent, source.path(), None);
 
     // 256 KB a second, for every download together.
+    let base = local_settings(None);
     let limited = Settings {
         download_limit: Some(256 * 1024),
-        ..local_settings(None)
+        ..base.clone()
     };
     let target = tempfile::tempdir().unwrap();
     let downloading = Session::new(&limited).expect("a session");
@@ -951,7 +1056,7 @@ fn the_download_limit_holds_and_lifts() {
     assert!(held.done > 0, "it downloads: {held:?}");
     assert!(held.done < size as u64 / 2, "held to the limit: {held:?}");
 
-    downloading.apply(&local_settings(None));
+    downloading.apply(&base);
     wait_for("the rest comes at once", Duration::from_secs(10), || {
         status(&downloading, 2).phase == Phase::Complete
     });
@@ -973,9 +1078,10 @@ fn the_most_peers_per_torrent_holds_for_running_downloads_too() {
         })
         .collect();
 
+    let base = local_settings(None);
     let two = Settings {
         peers_per_torrent: Some(2),
-        ..local_settings(None)
+        ..base.clone()
     };
     let target = tempfile::tempdir().unwrap();
     let downloading = Session::new(&two).expect("a session");
@@ -993,7 +1099,7 @@ fn the_most_peers_per_torrent_holds_for_running_downloads_too() {
     }
 
     // Without a limit of its own, the running download takes all three.
-    downloading.apply(&local_settings(None));
+    downloading.apply(&base);
     for (_, peer) in &seeders {
         downloading.connect_peer(1, *peer);
     }
@@ -1287,7 +1393,8 @@ fn a_proxy_set_while_it_downloads_ends_its_direct_connections() {
         source.path(),
     );
     let target = tempfile::tempdir().unwrap();
-    let downloading = local_session(None);
+    let base = local_settings(None);
+    let downloading = Session::new(&base).expect("a session");
     start_downloading(&downloading, 1, &torrent, target.path(), &[true], peer);
     wait_for("some of it is downloaded", Duration::from_secs(30), || {
         status(&downloading, 1).done > 0
@@ -1331,10 +1438,8 @@ fn a_proxy_set_while_it_downloads_ends_its_direct_connections() {
     );
 
     // Cleared, it goes on directly.
-    downloading.apply(&local_settings(None));
-    wait_for("it listens again", Duration::from_secs(10), || {
-        downloading.listen_port().is_some()
-    });
+    downloading.apply(&base);
+    wait_for_port(&downloading, "it listens again", Duration::from_secs(10));
     downloading.connect_peer(1, peer);
     wait_for("it goes on", Duration::from_secs(20), || {
         status(&downloading, 1).done > held

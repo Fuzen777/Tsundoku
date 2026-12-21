@@ -1,0 +1,58 @@
+# Warms main-scoped Windows CI caches (libtorrent binary cache, npm, and Cargo) so tag releases restore them
+# directly instead of rebuilding Boost, OpenSSL, and libtorrent on every tag.
+name: Warm CI Caches
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tsundoku/libtorrent/vcpkg/**'
+      - 'Scripts/Setup-Libtorrent.ps1'
+      - '.github/workflows/ci-cache.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: tsundoku/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tsundoku
+          shared-key: tsundoku-windows
+
+      - name: Install the UI's packages
+        working-directory: tsundoku
+        run: npm ci
+
+      - name: Restore and save libtorrent's binary cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}\vcpkg-cache
+          key: libtorrent-${{ hashFiles('tsundoku/libtorrent/vcpkg/**') }}
+
+      - name: Set up libtorrent
+        shell: pwsh
+        run: Scripts\Setup-Libtorrent.ps1 -Folder "${{ runner.temp }}\vcpkg"
+
+      - name: Compile workspace tests to warm Cargo cache
+        working-directory: tsundoku
+        run: cargo test --workspace --no-run

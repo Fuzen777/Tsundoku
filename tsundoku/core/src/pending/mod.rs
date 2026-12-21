@@ -510,6 +510,9 @@ impl PendingLinks {
             let errors = state.prefetch_errors.clone();
             (state.entries.clone(), queued, fetching, errors)
         };
+        if entries.is_empty() {
+            return Vec::new();
+        }
         let has_picking = entries
             .iter()
             .any(|entry| entry.state == PendingState::NeedsPicking);
@@ -518,9 +521,54 @@ impl PendingLinks {
         } else {
             HashMap::new()
         };
+        let duplicate_checks: Vec<Option<crate::history::PendingDuplicateCheck<'_>>> = entries
+            .iter()
+            .map(|entry| {
+                entry
+                    .fetched
+                    .as_ref()
+                    .map(|fetched| crate::history::PendingDuplicateCheck {
+                        video: &fetched.video,
+                        mirrors: &entry.mirrors,
+                        direct_file_name: entry
+                            .direct
+                            .as_ref()
+                            .map(|direct| direct.file_name.as_str()),
+                        direct_expected_size: entry
+                            .direct
+                            .as_ref()
+                            .and_then(|direct| direct.expected_size),
+                    })
+            })
+            .collect();
+        let queue_checks: Vec<Option<(&VideoInfo, &[crate::mirrors::MirrorEntry])>> = entries
+            .iter()
+            .map(|entry| {
+                entry
+                    .fetched
+                    .as_ref()
+                    .map(|fetched| (&fetched.video, entry.mirrors.as_slice()))
+            })
+            .collect();
+        let last_downloads = self
+            .history
+            .last_downloads_for_pending(&duplicate_checks)
+            .unwrap_or_else(|_| vec![None; entries.len()]);
+        let in_queue_flags = self.queue.in_queue_flags(&queue_checks);
+        let removed_flags = self
+            .store
+            .removed_flags(&entries)
+            .unwrap_or_else(|_| vec![false; entries.len()]);
+        let download_right_away = entries
+            .iter()
+            .any(|entry| entry.start_when_read == StartWhenRead::IfRightAway)
+            && self.options().download_right_away;
         entries
             .into_iter()
-            .map(|entry| {
+            .zip(last_downloads)
+            .zip(in_queue_flags)
+            .zip(removed_flags)
+            .map(|(((entry, last_download), in_queue), removed_before)| {
                 let id = entry.id;
                 let summary = summaries.remove(&id);
                 let prefetch_state = if fetching.contains(&id) {
@@ -531,7 +579,16 @@ impl PendingLinks {
                     None
                 };
                 let prefetch_error = errors.get(&id).cloned();
-                self.present(entry, summary, prefetch_state, prefetch_error)
+                self.present(
+                    entry,
+                    summary,
+                    prefetch_state,
+                    prefetch_error,
+                    last_download,
+                    in_queue,
+                    removed_before,
+                    download_right_away,
+                )
             })
             .collect()
     }
@@ -2670,16 +2727,6 @@ impl PendingLinks {
             .unwrap_or(settings.adding.download_right_away)
     }
 
-    /// Whether the UI shows a link as starting once it's read. A sent link does while Settings' Download Right Away
-    /// is on, as no rule can tell until it's read.
-    fn shows_starting_once_read(&self, start_when_read: StartWhenRead) -> bool {
-        match start_when_read {
-            StartWhenRead::No => false,
-            StartWhenRead::Yes => true,
-            StartWhenRead::IfRightAway => self.options().download_right_away,
-        }
-    }
-
     fn max_concurrent_reads(&self) -> usize {
         self.settings
             .get()
@@ -3599,55 +3646,36 @@ impl PendingLinks {
             .is_ok()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn present(
         &self,
         entry: Entry,
         saved_listing: Option<PendingListingSummary>,
         prefetch_state: Option<PrefetchState>,
         prefetch_error: Option<PreviewError>,
+        last_download: Option<crate::history::PastDownload>,
+        in_queue: bool,
+        removed_before: bool,
+        download_right_away: bool,
     ) -> PendingLink {
         let hold = (entry.state == PendingState::Waiting
             || prefetch_state == Some(PrefetchState::Queued))
         .then(|| self.queue.site_wait(&entry.link))
         .flatten();
         let custom_name = entry.custom_name;
-        let direct = entry.direct;
         let mirrors = entry.mirrors;
         let preview = entry.fetched.map(|mut fetched| {
-            let last_download = self
-                .history
-                .last_download_for_video(&fetched.video, &mirrors)
-                .ok()
-                .flatten()
-                .or_else(|| {
-                    direct.as_ref().and_then(|direct| {
-                        self.history
-                            .find_browser_duplicate(
-                                &fetched.video.url,
-                                &direct.file_name,
-                                direct.expected_size,
-                            )
-                            .ok()
-                            .flatten()
-                    })
-                });
             if let Some(custom) = &custom_name {
                 fetched.video.title = custom.clone();
             }
             VideoPreview {
                 last_download,
-                in_queue: self
-                    .queue
-                    .contains_video_or_mirror(&fetched.video, &mirrors),
+                in_queue,
                 missing_js_runtime: fetched.missing_js_runtime,
                 video: fetched.video,
                 mirrors: mirrors.clone(),
             }
         });
-        let removed_before = self
-            .store
-            .is_removed(&entry.link, preview.as_ref().map(|p| &p.video))
-            .unwrap_or(false);
         let listing = (entry.state == PendingState::NeedsPicking)
             .then(|| listing_kind_of(&entry.link))
             .flatten();
@@ -3655,6 +3683,11 @@ impl PendingLinks {
             crate::creator_pictures::pictures()?.file_of(&creator.site, &creator.id)
         });
         let cookie_source = entry.cookie_source;
+        let start_when_read = match entry.start_when_read {
+            StartWhenRead::No => false,
+            StartWhenRead::Yes => true,
+            StartWhenRead::IfRightAway => download_right_away,
+        };
         PendingLink {
             id: entry.id,
             link: entry.link,
@@ -3664,7 +3697,7 @@ impl PendingLinks {
             preset_id: entry.preset_id,
             folder: entry.folder,
             rule_id: entry.rule_id,
-            start_when_read: self.shows_starting_once_read(entry.start_when_read),
+            start_when_read,
             added_at: entry.added_at,
             caught: entry.origin == LinkOrigin::Copied,
             from_file: entry.origin == LinkOrigin::File,
