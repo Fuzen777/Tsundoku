@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import {
   ArrowDownWideNarrow,
@@ -157,6 +157,7 @@ import {
   activeDisplayPreset,
   allLockedItems,
   allNewItems,
+  fallsBackToSources,
   allNewUnfollowMenuItem,
   arrangeSources,
   hiddenDisplayCount,
@@ -193,6 +194,7 @@ const LAYOUT_OPTIONS = WATCHED_LAYOUTS.map((layout) => ({
 }))
 
 const EMPTY_SEEN: ReadonlySet<string> = new Set()
+const NO_SOURCES: WatchedSource[] = []
 
 /**
  * The watched channels, playlists and accounts: a card each, as many side by side as the width fits, grouped by site and
@@ -201,7 +203,8 @@ const EMPTY_SEEN: ReadonlySet<string> = new Set()
  * the whole width.
  */
 export function WatchedView() {
-  const { data: sources = [] } = useWatchedSources()
+  const { data: loadedSources } = useWatchedSources()
+  const sources = loadedSources ?? NO_SOURCES
   const { arrangement, ready, change, error: arrangeError } = useWatchedArrangement()
   const { layout: watchedLayout, change: changeWatchedLayout } = usePickerLayout("watched")
   const [expansion, setExpansion] = useState(watchedMemory.expansion)
@@ -235,6 +238,16 @@ export function WatchedView() {
     setViewingWatchedSources(!showingAll)
     return () => setViewingWatchedSources(false)
   }, [showingAll])
+
+  // Back to Sources when All New Items is empty on opening, or once its last item leaves; judged only once the sources,
+  // the disabled sites and the arrangement have loaded, and before painting, so the empty list never flashes.
+  const previousWaiting = useRef<number | null>(null)
+  const loaded = loadedSources !== undefined && watchedOptions !== undefined && ready
+  useLayoutEffect(() => {
+    if (!loaded) return
+    if (fallsBackToSources(arrangement.show, waiting, previousWaiting.current)) void change({ show: "sources" })
+    previousWaiting.current = waiting
+  }, [loaded, arrangement.show, waiting, change])
 
   const choose = (update: (current: ReadonlyMap<number, boolean>) => ReadonlyMap<number, boolean>) =>
     setExpansion((current) => {

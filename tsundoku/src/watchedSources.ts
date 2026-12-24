@@ -6,6 +6,7 @@ import type { NewItemsStart } from "./bindings/NewItemsStart"
 import type { WatchedArrangement } from "./bindings/WatchedArrangement"
 import type { WatchedItem } from "./bindings/WatchedItem"
 import type { WatchedLayout } from "./bindings/WatchedLayout"
+import type { WatchedShow } from "./bindings/WatchedShow"
 import type { WatchedSort } from "./bindings/WatchedSort"
 import type { WatchedSource } from "./bindings/WatchedSource"
 import type { VideoInfo } from "./bindings/VideoInfo"
@@ -324,6 +325,21 @@ export function allNewItems(
     sources.filter((source) => !isSourceEffectivelyDisabled(source, disabledSites)),
     (source) => source.newItems,
   )
+}
+
+/**
+ * Whether Feeds goes back to Sources from All New Items: when it opens on an empty All New Items (`previousWaiting`
+ * `null`: the first look once everything has loaded), or when the last new item leaves it (downloaded, skipped, its
+ * source unfollowed or disabled). Opening All New Items by hand while it's empty stays there. Only unlocked new items
+ * count, as the tab's badge does: items that require a subscription never hold Feeds on All New Items.
+ */
+export function fallsBackToSources(
+  show: WatchedShow,
+  waiting: number,
+  previousWaiting: number | null,
+): boolean {
+  if (show !== "allNew" || waiting > 0) return false
+  return previousWaiting === null || previousWaiting > 0
 }
 
 /**
