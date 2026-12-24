@@ -153,18 +153,28 @@ pub struct FolderRule {
     pub inspect_remote_zip: Option<bool>,
 }
 
-/// How an automatic rule handles matching browser downloads (`FolderRule.take_browser`). Deserializes both
-/// `true`/`false` from pre-0.2.149 settings and `"take"` / `"adopt"` / `"leave"`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+/// How browser downloads are handled, by an automatic rule (`FolderRule.take_browser`) or else by Settings
+/// (`BrowserSettings.take`). Deserializes both the `true`/`false` of older settings and `"take"` / `"adopt"` / `"leave"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum TakeBrowserAction {
+    #[default]
     Take,
     Adopt,
     Leave,
 }
 
 impl TakeBrowserAction {
+    /// Its name, as the UI labels the choice.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Take => "Take",
+            Self::Adopt => "Adopt",
+            Self::Leave => "Leave",
+        }
+    }
+
     /// Whether Tsundoku actively cancels and takes the stream during offer probing.
     pub fn takes_actively(self) -> bool {
         matches!(self, Self::Take)

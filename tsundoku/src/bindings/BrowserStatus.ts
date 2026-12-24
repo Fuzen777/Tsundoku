@@ -2,6 +2,7 @@
 import type { BrowserConnection } from "./BrowserConnection";
 import type { HelperRegistration } from "./HelperRegistration";
 import type { ShippedExtension } from "./ShippedExtension";
+import type { TakeBrowserAction } from "./TakeBrowserAction";
 
 /**
  * Where the hand-over stands, for Settings → Browser.
@@ -16,9 +17,9 @@ helper: HelperRegistration,
  */
 pipeError: string | null, 
 /**
- * Whether Tsundoku takes downloads from the browser (Settings → Browser → Take Browser Downloads).
+ * What happens to the browser's downloads when no rule decides (Settings → Browser & Capture).
  */
-take: boolean, 
+take: TakeBrowserAction, 
 /**
  * The last browser that said hello.
  */

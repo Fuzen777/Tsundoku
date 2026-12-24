@@ -715,13 +715,13 @@ async function main() {
     started.helper.kind === 'registered' && started.extension.version === expectedExtensionVersion,
     JSON.stringify({ helper: started.helper, version: started.extension?.version }),
   )
-  check('Take starts ON by default', started.take === true, String(started.take))
+  check('Take is the default', started.take === 'take', String(started.take))
 
   const initialRules = await invoke('folder_rules')
   const starterRule = initialRules.find((r) => r.id === 'browser-small-files')
   check(
     '20a. Starter rule Small Browser Downloads ships disabled on fresh/upgrade',
-    Boolean(starterRule) && starterRule.enabled === false && starterRule.takeBrowser === false,
+    Boolean(starterRule) && starterRule.enabled === false && starterRule.takeBrowser === 'adopt',
     JSON.stringify(starterRule),
   )
 
@@ -810,22 +810,49 @@ async function main() {
     await go(`${testServer.base}/page/plain.html`)
     await pause(800)
 
-    await cdpEvaluate(`(() => { const tab = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Settings'); tab?.click(); return Boolean(tab) })()`)
-    await pause(500)
-    await cdpEvaluate(`document.getElementById('settings-browser')?.scrollIntoView()`)
+    // Opens Settings → Browser & Capture, closing What's New (which opens over the first start) before it.
+    const openBrowserSettings = async () => {
+      for (const label of ['Close', 'Settings', 'Browser & Capture']) {
+        await cdpEvaluate(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})?.click()`)
+        await pause(400)
+      }
+      await cdpEvaluate(`document.getElementById('settings-browser')?.scrollIntoView()`)
+    }
 
-    // 1. Live Toggle OFF -> Look mode
-    const toggleTakeCheckbox = () =>
-      cdpEvaluate(`(() => {
-        const box = [...document.querySelectorAll('#settings-browser input[type="checkbox"]')][0];
-        if (!box) return false;
-        box.click();
+    // The names in the browser's own downloads list.
+    const browserList = async () => {
+      await remote.send('Marionette:SetContext', { value: 'chrome' })
+      const listed = await remote.send('WebDriver:ExecuteAsyncScript', {
+        script: `
+          const done = arguments[arguments.length - 1];
+          const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
+          Downloads.getList(Downloads.ALL)
+            .then((list) => list.getAll())
+            .then((all) => done(all.map((dl) => dl.target.path.split("\\\\").pop())), (e) => done([String(e)]));
+        `,
+        args: [],
+      })
+      await remote.send('Marionette:SetContext', { value: 'content' })
+      return listed.value
+    }
+
+    // 1. Settings' choice: Leave -> Look mode
+    const chooseTake = async (label) => {
+      await openBrowserSettings()
+      return cdpEvaluate(`(() => {
+        const row = [...document.querySelectorAll('#settings-browser label')].find((l) => l.querySelector('.font-medium')?.textContent === ${JSON.stringify(label)});
+        const radio = row?.querySelector('input[type="radio"]');
+        if (!radio) return false;
+        radio.click();
         return true;
       })()`)
-    const toggledOff = await toggleTakeCheckbox()
+    }
+    await openBrowserSettings()
+    await snap('settings-take')
+    const toggledOff = await chooseTake('Leave')
     await pause(500)
     const afterOff = await status()
-    check('1a. Live toggle: Settings -> Browser flipped Take OFF', toggledOff && afterOff.take === false)
+    check('1a. Settings: Leave is saved', toggledOff && afterOff.take === 'leave')
 
     await click(`${testServer.base}/file/plain.bin`)
     const plainLook = await waitForSeen('plain.bin', (e) => e.answeredIn !== null && e.browser !== null)
@@ -834,11 +861,31 @@ async function main() {
       plainLook?.verdict.kind === 'wouldTake' && plainLook?.browser?.kind === 'finished' && fs.existsSync(path.join(browserDownloads, 'plain.bin')),
     )
 
-    // 2. Live Toggle back ON
-    const toggledOn = await toggleTakeCheckbox()
+    // 1c. Adopt as the default, with no rule: the browser downloads it, Tsundoku moves it, its entry stays.
+    fs.rmSync(path.join(browserDownloads, 'plain.bin'), { force: true })
+    const choseAdopt = await chooseTake('Adopt')
+    await pause(500)
+    const adoptStatus = await status()
+    await click(`${testServer.base}/file/plain.bin`)
+    const defaultAdoptSeen = await waitForSeen('plain.bin', (e) => e.verdict.kind === 'adopted')
+    const defaultAdoptItem = await waitForQueue('plain.bin', (i) => i.state === 'done')
+    await pause(500)
+    check(
+      '1c. Settings: Adopt moves the finished file without a rule and keeps the browser entry',
+      choseAdopt &&
+        adoptStatus.take === 'adopt' &&
+        defaultAdoptSeen?.verdict.kind === 'adopted' &&
+        defaultAdoptItem?.state === 'done' &&
+        fs.existsSync(path.join(routedDownloads, 'plain.bin')) &&
+        (await browserList()).filter((name) => name === 'plain.bin').length === 2,
+      JSON.stringify(await browserList()),
+    )
+
+    // 2. Back to Take
+    const toggledOn = await chooseTake('Take')
     await pause(500)
     const afterToggle = await status()
-    check('2. Live toggle: Settings -> Browser flipped Take ON', toggledOn && afterToggle.take === true)
+    check('2. Settings: Take is saved', toggledOn && afterToggle.take === 'take')
 
     // 3. Plain Take
     await click(`${testServer.base}/file/take-plain.bin`)
@@ -914,6 +961,17 @@ async function main() {
         !fs.existsSync(path.join(browserDownloads, 'once.bin')) &&
         fs.existsSync(onceDest) &&
         sha256(fs.readFileSync(onceDest)) === sha256(testServer.files['once.bin']),
+    )
+
+    await pause(500)
+    const listedAfterAdopt = await browserList()
+    check(
+      '7b. Adopted downloads stay in the browser list, taken ones are erased',
+      listedAfterAdopt.includes('tiny-race.txt') &&
+        listedAfterAdopt.includes('once.bin') &&
+        !listedAfterAdopt.includes('take-plain.bin') &&
+        !listedAfterAdopt.includes('slow-direct.bin'),
+      JSON.stringify(listedAfterAdopt),
     )
 
     // 8. HTML bot-check refusal Adopt
@@ -996,6 +1054,8 @@ async function main() {
       adoptedTorrentSeen?.verdict.kind === 'adopted' && Boolean(adoptedTorrent) && !fs.existsSync(path.join(browserDownloads, 'once.torrent')),
     )
 
+    check('16b. An adopted .torrent is erased from the browser list', !(await browserList()).includes('once.torrent'))
+
     // 18. magnet: click (page.js) + 302 Location: magnet redirect
     await go(`${testServer.base}/page/magnet.html`)
     await pause(600)
@@ -1007,18 +1067,16 @@ async function main() {
     const redirectMagnet = await waitForTorrent((t) => t.name === 'Redirect Magnet')
     check('18b. 302 Location: magnet redirect intercepted into Torrents', Boolean(redirectMagnet))
 
-    // 20b. Enable Small Browser Downloads starter rule: leaves < 5 MB file, still takes .torrent!
+    // 20b. Enable Small Browser Downloads starter rule: adopts < 5 MB file, still takes .torrent!
     const withStarterOn = initialRules.map((r) => (r.id === 'browser-small-files' ? { ...r, enabled: true } : r))
     await invoke('save_folder_rules', { rules: withStarterOn })
     await go(`${testServer.base}/page/plain.html`)
     await pause(400)
     await click(`${testServer.base}/file/small-rule.bin`)
-    const smallRuleSeen = await waitForSeen('small-rule.bin', (e) => e.verdict.kind === 'left', 20_000)
+    const smallRuleSeen = await waitForSeen('small-rule.bin', (e) => e.verdict.kind === 'adopted', 20_000)
     check(
-      '20b. Enabled Small Browser Downloads rule leaves < 5 MB file to browser',
-      smallRuleSeen?.verdict.kind === 'left' &&
-        smallRuleSeen?.verdict.reason?.kind === 'rule' &&
-        fs.existsSync(path.join(browserDownloads, 'small-rule.bin')),
+      '20b. Enabled Small Browser Downloads rule adopts < 5 MB file',
+      smallRuleSeen?.verdict.kind === 'adopted' && !fs.existsSync(path.join(browserDownloads, 'small-rule.bin')),
       JSON.stringify(smallRuleSeen),
     )
 
@@ -1058,7 +1116,7 @@ async function main() {
     )
 
     // 22. Take rule overrides global Take=false (hold=true)
-    await toggleTakeCheckbox()
+    await chooseTake('Leave')
     await pause(400)
     const takeRule = {
       ...leaveRule,
@@ -1086,7 +1144,7 @@ async function main() {
 
     // Restore default rules & flip Take back ON
     await invoke('save_folder_rules', { rules: initialRules })
-    await toggleTakeCheckbox()
+    await chooseTake('Take')
     await pause(400)
 
     // 23. Downloaded Before duplicate detection + Resume All skip + Download Again + Shift+Alt+click + Alt+click

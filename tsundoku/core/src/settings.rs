@@ -19,8 +19,8 @@ use crate::pause::Paused;
 use crate::post_names;
 use crate::presets::PresetsSettings;
 use crate::rules::{
-    FolderRule, RulesSettings, SMALL_BROWSER_RULE_ID, catch_all_rule, posts_folder_rule,
-    small_browser_downloads_rule, with_catch_all_first,
+    FolderRule, RulesSettings, SMALL_BROWSER_RULE_ID, TakeBrowserAction, catch_all_rule,
+    posts_folder_rule, small_browser_downloads_rule, with_catch_all_first,
 };
 use crate::sites::{self, PacedSite};
 use crate::sync::lock;
@@ -96,19 +96,13 @@ impl Default for WhatsNewSettings {
     }
 }
 
-/// Settings → Browser: whether Tsundoku takes downloads from the browser, or only looks at them. On to start with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// Settings → Browser & Capture → Browser Extension: what happens to the browser's downloads when no rule decides.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
 pub struct BrowserSettings {
-    /// Take downloads from the browser into Tsundoku; false means Look only.
-    pub take: bool,
-}
-
-impl Default for BrowserSettings {
-    fn default() -> Self {
-        Self { take: true }
-    }
+    /// `Take` to start with; `Leave` only looks at them. A `true`/`false` from before 0.3.15 reads as `Take`/`Leave`.
+    pub take: TakeBrowserAction,
 }
 
 /// The torrents' own settings (Settings → Torrents): when seeding stops, the speed limits, and the engine's network.
@@ -3545,19 +3539,38 @@ mod tests {
     fn browser_settings_default_to_take_and_round_trip() {
         let folder = tempfile::tempdir().unwrap();
         let store = store_in(&folder);
-        assert!(store.get().browser.take);
+        assert_eq!(store.get().browser.take, TakeBrowserAction::Take);
 
         store
-            .update(|settings| settings.browser.take = false)
+            .update(|settings| settings.browser.take = TakeBrowserAction::Adopt)
             .unwrap();
-        assert!(!store_in(&folder).get().browser.take);
+        assert_eq!(
+            store_in(&folder).get().browser.take,
+            TakeBrowserAction::Adopt
+        );
+
+        // The checkbox of before 0.3.15.
+        for (saved, read) in [
+            ("true", TakeBrowserAction::Take),
+            ("false", TakeBrowserAction::Leave),
+        ] {
+            fs::write(
+                folder.path().join("settings.json"),
+                format!(r#"{{ "browser": {{ "take": {saved} }} }}"#),
+            )
+            .unwrap();
+            assert_eq!(store_in(&folder).get().browser.take, read);
+        }
 
         fs::write(
             folder.path().join("settings.json"),
             r#"{ "browser": { "take": "not-a-bool" } }"#,
         )
         .unwrap();
-        assert!(store_in(&folder).get().browser.take);
+        assert_eq!(
+            store_in(&folder).get().browser.take,
+            TakeBrowserAction::Take
+        );
     }
 
     #[test]

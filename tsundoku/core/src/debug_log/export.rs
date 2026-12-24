@@ -18,6 +18,7 @@ use crate::atomic_file::write_atomically;
 use crate::bug_report::UserNames;
 use crate::debug_log::{DebugLog, DebugLogMode, SENSITIVE_QUERY_KEYS};
 use crate::local_time::LocalMoment;
+use crate::rules::TakeBrowserAction;
 use crate::settings::NO_LIMIT;
 
 /// Maximum number of lines included in the in-modal live preview.
@@ -139,7 +140,7 @@ pub struct DebugLogSummaryContext {
     pub rate_limit: Option<String>,
     pub watch_clipboard: bool,
     pub download_right_away: bool,
-    pub browser_take: bool,
+    pub browser_take: TakeBrowserAction,
     pub torrents_at_once: u32,
     pub torrent_dht: bool,
     pub torrent_require_encryption: bool,
@@ -278,7 +279,7 @@ pub fn format_summary_header(summary: &DebugLogSummaryContext) -> String {
         "  Watch Clipboard: {}, Download Right Away: {}, Browser Hand-Over: {}",
         format_on_off(summary.watch_clipboard),
         format_on_off(summary.download_right_away),
-        format_on_off(summary.browser_take)
+        summary.browser_take.label()
     ));
     lines.push(format!(
         "  Torrents at Once: {}, DHT: {}, Require Encryption: {}, Proxy: {}",
@@ -1095,7 +1096,7 @@ mod tests {
             rate_limit: Some("10M".to_owned()),
             watch_clipboard: true,
             download_right_away: false,
-            browser_take: true,
+            browser_take: TakeBrowserAction::Take,
             torrents_at_once: 2,
             torrent_dht: true,
             torrent_require_encryption: false,

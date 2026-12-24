@@ -18,9 +18,9 @@ use crate::settings::{Settings, UnpackPlace};
 use super::trial::{self, TrialValues};
 use super::{
     ConditionJoin, DestinationSource, FolderRule, RuleCondition, RuleField, RuleOperator,
-    RuleSubject, RuleUnpacking, TakeBrowserAction, cookies_from_rule, destination,
-    inspect_remote_zip_rule, leaves_to_browser, picked_rule, right_away_rule, rule_number,
-    seeding_rule, should_skip_clipboard, size_limit, start_preset, take_browser_rule_with_links,
+    RuleSubject, RuleUnpacking, cookies_from_rule, destination, inspect_remote_zip_rule,
+    leaves_to_browser, picked_rule, right_away_rule, rule_number, seeding_rule,
+    should_skip_clipboard, size_limit, start_preset, take_browser_rule_with_links,
     torrent_folder_rule, unpacking_rule,
 };
 
@@ -417,25 +417,15 @@ pub fn explain(settings: &Settings, input: &ExplainInput<'_>) -> RuleExplanation
         });
     } else if let Some(decided) = take_rule {
         aspect_winners.push((decided.rule, ExplainAspect::TakeBrowser));
-        let value = match decided.take_browser {
-            TakeBrowserAction::Take => "Take",
-            TakeBrowserAction::Adopt => "Adopt",
-            TakeBrowserAction::Leave => "Leave",
-        };
         outcomes.push(DecisionOutcome {
             aspect: ExplainAspect::TakeBrowser,
-            value: value.to_owned(),
+            value: decided.take_browser.label().to_owned(),
             source: rule_source(decided.rule, None),
         });
     } else if input.is_browser_item {
         outcomes.push(DecisionOutcome {
             aspect: ExplainAspect::TakeBrowser,
-            value: if settings.browser.take {
-                "Take"
-            } else {
-                "Look"
-            }
-            .to_owned(),
+            value: settings.browser.take.label().to_owned(),
             source: DecisionSource::Setting,
         });
     }
@@ -969,7 +959,7 @@ fn trace_condition(
 mod tests {
     use super::*;
     use crate::metadata::DirectDetails;
-    use crate::rules::{FolderOverride, SkipRule, catch_all_rule};
+    use crate::rules::{FolderOverride, SkipRule, TakeBrowserAction, catch_all_rule};
 
     fn direct_video(url: &str, page: Option<&str>, size: Option<u64>) -> VideoInfo {
         let mut video = crate::rules::stand_in(url, None, None);

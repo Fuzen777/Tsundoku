@@ -38,7 +38,7 @@ use crate::debug_log::{self, Area};
 use crate::downloads::{AdoptedDirect, BrowserCookies, TakenDirect};
 use crate::history::PastDownload;
 use crate::pending::files::MAX_FILE_BYTES;
-use crate::rules::TakeBrowserRule;
+use crate::rules::{TakeBrowserAction, TakeBrowserRule};
 use crate::settings::{Accent, AppearanceSettings, DEFAULT_CUSTOM_ACCENT, Theme};
 use crate::site_limits::now_ms;
 use crate::toast_stack::{NotificationKind, NotificationTarget, NotificationTone};
@@ -160,8 +160,8 @@ pub struct BrowserStatus {
     pub helper: HelperRegistration,
     /// Why the app can't hear the helper, when its pipe couldn't be made.
     pub pipe_error: Option<String>,
-    /// Whether Tsundoku takes downloads from the browser (Settings → Browser → Take Browser Downloads).
-    pub take: bool,
+    /// What happens to the browser's downloads when no rule decides (Settings → Browser & Capture).
+    pub take: TakeBrowserAction,
     /// The last browser that said hello.
     pub last: Option<BrowserConnection>,
     /// Whether a browser is connected now.
@@ -176,7 +176,7 @@ impl BrowserStatus {
     pub fn new(
         helper: HelperRegistration,
         pipe_error: Option<String>,
-        take: bool,
+        take: TakeBrowserAction,
         last: Option<BrowserConnection>,
         connected: bool,
         extension: ShippedExtension,
@@ -433,7 +433,7 @@ pub struct Bridge {
     shipped_extension: Option<String>,
     last_file: PathBuf,
     last: Mutex<Option<BrowserConnection>>,
-    take: AtomicBool,
+    take: Mutex<TakeBrowserAction>,
     hold_rules: AtomicBool,
     custom_notifications: AtomicBool,
     appearance: Mutex<ExtensionAppearance>,
@@ -460,7 +460,7 @@ impl Bridge {
         folder: PathBuf,
         app_version: String,
         shipped_extension: Option<String>,
-        take: bool,
+        take: TakeBrowserAction,
         listener: Arc<dyn BridgeListener>,
         sink: Arc<dyn TakeSink>,
     ) -> reqwest::Result<Arc<Self>> {
@@ -477,7 +477,7 @@ impl Bridge {
             shipped_extension,
             last_file,
             last: Mutex::new(last),
-            take: AtomicBool::new(take),
+            take: Mutex::new(take),
             hold_rules: AtomicBool::new(false),
             custom_notifications: AtomicBool::new(false),
             appearance: Mutex::new(ExtensionAppearance::default()),
@@ -504,7 +504,7 @@ impl Bridge {
         folder: PathBuf,
         app_version: String,
         shipped_extension: Option<String>,
-        take: bool,
+        take: TakeBrowserAction,
         listener: Arc<dyn BridgeListener>,
         sink: Arc<dyn TakeSink>,
         picked_check: fn(&str, Option<&str>) -> bool,
@@ -545,9 +545,14 @@ impl Bridge {
         self.open.load(Ordering::SeqCst) > 0
     }
 
-    /// Whether Take Browser Downloads is enabled.
+    /// What happens to a browser download no rule decides.
+    pub fn default_action(&self) -> TakeBrowserAction {
+        *self.take.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether browser downloads no rule decides reach Tsundoku, taken or adopted.
     pub fn take_enabled(&self) -> bool {
-        self.take.load(Ordering::SeqCst)
+        self.default_action().allows_adopt()
     }
 
     /// Whether connected extensions should hold downloads (because global Take or a Take rule is active).
@@ -556,8 +561,8 @@ impl Bridge {
     }
 
     /// Updates Take Browser Downloads and pushes `{ "type": "config", "take": ..., "hold": ... }`.
-    pub fn set_take(&self, take: bool) {
-        self.take.store(take, Ordering::SeqCst);
+    pub fn set_take(&self, take: TakeBrowserAction) {
+        *self.take.lock().unwrap_or_else(PoisonError::into_inner) = take;
         self.broadcast_config();
         self.listener.connections_changed();
     }
@@ -723,7 +728,7 @@ impl Bridge {
         folder: PathBuf,
         app_version: String,
         shipped_extension: Option<String>,
-        take: bool,
+        take: TakeBrowserAction,
         listener: Arc<dyn BridgeListener>,
         sink: Arc<dyn TakeSink>,
         debounce: Duration,
@@ -962,15 +967,15 @@ impl Bridge {
                     );
                     return;
                 }
-                let global_take = self.take_enabled();
+                let default_action = self.default_action();
                 let depends_on_size = self.sink.take_browser_depends_on_size();
                 let pre_rule = self
                     .sink
                     .take_browser_rule(&offer, offer.size, offer.is_torrent());
-                if let Some(rule) = &pre_rule
-                    && (!depends_on_size || offer.size.is_some())
-                {
-                    if rule.take_browser.leaves() {
+                if !depends_on_size || offer.size.is_some() {
+                    if let Some(rule) = &pre_rule
+                        && rule.take_browser.leaves()
+                    {
                         let reason = LeftReason::Rule {
                             rule: rule.rule,
                             name: rule.name.clone(),
@@ -997,7 +1002,11 @@ impl Bridge {
                         );
                         return;
                     }
-                    if rule.take_browser.adopts() {
+                    if pre_rule
+                        .as_ref()
+                        .map_or(default_action, |rule| rule.take_browser)
+                        .adopts()
+                    {
                         let site = offer.file_site();
                         self.changed(Some(self.seen.offered(&offer, now_ms())));
                         self.remember_adoptable(
@@ -1060,7 +1069,7 @@ impl Bridge {
                         return;
                     }
                 }
-                let can_take = global_take
+                let can_take = default_action.allows_adopt()
                     || self.hold_enabled()
                     || pre_rule
                         .as_ref()
@@ -1086,7 +1095,8 @@ impl Bridge {
                 let connection = Arc::clone(connection);
                 // A look may take seconds: the next messages don't wait for it.
                 thread::spawn(move || {
-                    let answer = bridge.looked(offer, global_take, can_take, browser_name, conn_id);
+                    let answer =
+                        bridge.looked(offer, default_action, can_take, browser_name, conn_id);
                     reply(&connection, id, answer);
                 });
             }
@@ -1331,7 +1341,7 @@ impl Bridge {
     fn looked(
         self: &Arc<Self>,
         offer: Offer,
-        global_take: bool,
+        default_action: TakeBrowserAction,
         can_take: bool,
         browser: Option<String>,
         conn_id: u64,
@@ -1344,9 +1354,10 @@ impl Bridge {
         if let LookAnswer::File { size } = look.answer {
             let is_torrent = matches!(body, Some(ProbeBody::Torrent(_))) || offer.is_torrent();
             let rule = self.sink.take_browser_rule(&offer, Some(size), is_torrent);
-            if let Some(rule) = &rule
-                && rule.take_browser.adopts()
-            {
+            let action = rule
+                .as_ref()
+                .map_or(default_action, |rule| rule.take_browser);
+            if action.adopts() {
                 drop(body.take());
                 let previous = if !is_torrent && !offer.skip_duplicate {
                     self.sink.find_browser_duplicate(&offer, Some(size))
@@ -1401,11 +1412,7 @@ impl Bridge {
                     "ms": ms,
                 });
             }
-            let should_take = rule
-                .as_ref()
-                .map(|r| r.take_browser.takes_actively())
-                .unwrap_or(global_take);
-            if !should_take {
+            if !action.takes_actively() {
                 drop(body.take());
                 self.forget_adoptable(&offer.id);
                 if let Some(rule) = rule {
@@ -1469,7 +1476,7 @@ impl Bridge {
             LookAnswer::File { .. } => "the file".to_owned(),
         };
         json!({
-            "take": global_take,
+            "take": default_action.takes_actively(),
             "match": false,
             "reason": reason,
             "status": look.status,
@@ -1964,10 +1971,9 @@ impl Bridge {
             };
             match bridge.sink.adopt_browser_download(adopted) {
                 Ok(true) => {
+                    // The browser did download it, so its entry stays in the browser's list, though the file may have
+                    // moved since.
                     bridge.changed(bridge.seen.adopted(&offer_id));
-                    if let Some(download_id) = download_id {
-                        bridge.send_erase_download(meta.conn_id, download_id);
-                    }
                     bridge.send_adopted(meta.conn_id, &offer_id, &meta.offer, false, false);
                     debug_log::write(
                         Area::Browser,
@@ -2346,7 +2352,6 @@ mod tests {
     use super::*;
     use crate::browser::SeenVerdict;
     use crate::hosts::test_server::{Reply, TestServer};
-    use crate::rules::TakeBrowserAction;
 
     #[derive(Default)]
     struct Heard {
@@ -2563,7 +2568,7 @@ mod tests {
 
     fn connected_with(
         folder: &std::path::Path,
-        take: bool,
+        take: TakeBrowserAction,
         picked_check: fn(&str, Option<&str>) -> bool,
     ) -> (Arc<Bridge>, Arc<Heard>, Arc<TestSink>, TcpStream) {
         let heard = Arc::new(Heard::default());
@@ -2595,7 +2600,7 @@ mod tests {
     /// A bridge serving one connection over the loopback address, as the pipe would, and the helper's end of it.
     fn connected(
         folder: &std::path::Path,
-        take: bool,
+        take: TakeBrowserAction,
     ) -> (Arc<Bridge>, Arc<Heard>, Arc<TestSink>, TcpStream) {
         connected_with(folder, take, |_, _| false)
     }
@@ -2632,7 +2637,7 @@ mod tests {
             "/file.zip" => Reply::new(200, vec![1u8; 300]).with("Content-Type", "application/zip"),
             _ => Reply::new(410, "Gone"),
         });
-        let (bridge, heard, sink, helper) = connected(folder.path(), false);
+        let (bridge, heard, sink, helper) = connected(folder.path(), TakeBrowserAction::Leave);
         wait_for(|| bridge.is_connected());
 
         send(&helper, json!({ "type": "helper", "browser": "Zen" }));
@@ -2719,7 +2724,7 @@ mod tests {
             folder.path().to_path_buf(),
             "0.2.106".to_owned(),
             None,
-            false,
+            TakeBrowserAction::Leave,
             Arc::new(Heard::default()),
             Arc::new(TestSink::default()),
         )
@@ -2741,7 +2746,7 @@ mod tests {
             "/once.zip" => Reply::new(410, "Gone"),
             _ => Reply::new(404, "Missing"),
         });
-        let (bridge, _, sink, helper) = connected(folder.path(), true);
+        let (bridge, _, sink, helper) = connected(folder.path(), TakeBrowserAction::Take);
         wait_for(|| bridge.is_connected());
 
         // 1. Taken download hands live response to sink and marks SeenVerdict::Taken.
@@ -2765,7 +2770,7 @@ mod tests {
                 .any(|entry| entry.id == "o-take" && entry.verdict == SeenVerdict::Taken)
         });
 
-        // 2. Refusal finished by browser is adopted and extension is told to erase it.
+        // 2. Refusal finished by browser is adopted, and its entry stays in the browser's list.
         send(
             &helper,
             json!({ "id": "e2", "type": "offer", "offer": offer("o-refuse", &server.url("/once.zip"), 128) }),
@@ -2780,9 +2785,6 @@ mod tests {
             &helper,
             json!({ "type": "browserFinished", "offerId": "o-refuse", "downloadId": 77, "path": r"C:\Downloads\once.zip", "bytes": 128 }),
         );
-        let erase = answer(&helper);
-        assert_eq!(erase["type"], "eraseDownload");
-        assert_eq!(erase["downloadId"], 77);
         let adopted = answer(&helper);
         assert_eq!(adopted["type"], "adopted");
         assert_eq!(adopted["offerId"], "o-refuse");
@@ -2796,7 +2798,7 @@ mod tests {
         });
 
         // 3. set_take broadcasts live config update.
-        bridge.set_take(false);
+        bridge.set_take(TakeBrowserAction::Leave);
         let config = answer(&helper);
         assert_eq!(config["type"], "config");
         assert_eq!(config["take"], false);
@@ -2821,7 +2823,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let server = TestServer::start(|_| Reply::new(410, "Gone"));
         let (bridge, _, sink, helper) =
-            connected_with(folder.path(), true, |path, _| path.contains("Picked"));
+            connected_with(folder.path(), TakeBrowserAction::Take, |path, _| {
+                path.contains("Picked")
+            });
         wait_for(|| bridge.is_connected());
 
         send(
@@ -2856,7 +2860,7 @@ mod tests {
             "/once.torrent" => Reply::new(410, "Gone"),
             _ => Reply::new(404, "Missing"),
         });
-        let (bridge, _, sink, helper) = connected(folder.path(), true);
+        let (bridge, _, sink, helper) = connected(folder.path(), TakeBrowserAction::Take);
         wait_for(|| bridge.is_connected());
 
         // 1. Taken .torrent routes to take_browser_torrent (never take_browser_download).
@@ -2936,7 +2940,7 @@ mod tests {
         let server = TestServer::start(|_| {
             Reply::new(200, b"zip-body".to_vec()).with("Content-Type", "application/zip")
         });
-        let (bridge, heard, sink, helper) = connected(folder.path(), false);
+        let (bridge, heard, sink, helper) = connected(folder.path(), TakeBrowserAction::Leave);
         wait_for(|| bridge.is_connected());
 
         // 1. set_rules_hold broadcasts hold = true while global take = false.
@@ -2966,7 +2970,7 @@ mod tests {
         wait_for(|| sink.taken.lock().unwrap().len() == 1);
 
         // 3. Explicit Leave rule leaves download even when global take is true.
-        bridge.set_take(true);
+        bridge.set_take(TakeBrowserAction::Take);
         assert_eq!(answer(&helper)["type"], "config");
         *sink.rule_decision.lock().unwrap() = Some(TakeBrowserRule {
             take_browser: TakeBrowserAction::Leave,
@@ -3122,7 +3126,7 @@ mod tests {
             BrowserStatus::new(
                 HelperRegistration::Registered,
                 None,
-                false,
+                TakeBrowserAction::Leave,
                 Some(last(installed)),
                 false,
                 shipped(ships),
@@ -3144,7 +3148,7 @@ mod tests {
             hits.fetch_add(1, Ordering::SeqCst);
             Reply::new(200, vec![7u8; 300]).with("Content-Type", "application/zip")
         });
-        let (bridge, heard, sink, helper) = connected(folder.path(), false);
+        let (bridge, heard, sink, helper) = connected(folder.path(), TakeBrowserAction::Leave);
         wait_for(|| bridge.is_connected());
 
         let file = folder.path().join("adopted.zip");
@@ -3178,14 +3182,8 @@ mod tests {
             }),
         );
         wait_for(|| sink.adopted.lock().unwrap().len() == 1);
-        let first_msg = answer(&helper);
-        let second_msg = answer(&helper);
-        let types = [
-            first_msg["type"].as_str().unwrap().to_owned(),
-            second_msg["type"].as_str().unwrap().to_owned(),
-        ];
-        assert!(types.contains(&"eraseDownload".to_owned()));
-        assert!(types.contains(&"adopted".to_owned()));
+        // Its entry stays in the browser's list: no `eraseDownload` comes first.
+        assert_eq!(answer(&helper)["type"], "adopted");
         assert_eq!(
             bridge
                 .seen()
@@ -3276,15 +3274,86 @@ mod tests {
             }),
         );
         wait_for(|| sink.adopted.lock().unwrap().len() == 2);
-        // Drain eraseDownload & adopted responses cleanly.
-        let _ = answer(&helper);
-        let _ = answer(&helper);
+        assert_eq!(answer(&helper)["type"], "adopted");
+    }
+
+    #[test]
+    fn adopt_as_the_default_adopts_without_a_probe_and_rules_still_override_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let probe_hits = Arc::new(AtomicUsize::new(0));
+        let hits = Arc::clone(&probe_hits);
+        let server = TestServer::start(move |request| {
+            hits.fetch_add(1, Ordering::SeqCst);
+            match request.path.as_str() {
+                "/gone.zip" => Reply::new(410, "Gone"),
+                _ => Reply::new(200, vec![7u8; 300]).with("Content-Type", "application/zip"),
+            }
+        });
+        let (bridge, _, sink, helper) = connected(folder.path(), TakeBrowserAction::Adopt);
+        wait_for(|| bridge.is_connected());
+        assert!(bridge.hold_enabled());
+
+        // 1. No rule: the browser goes on without a probe, and the finished file is adopted.
+        send(
+            &helper,
+            json!({ "id": "d1", "type": "offer", "offer": offer("o-default", &server.url("/a.zip"), 300) }),
+        );
+        let verdict = answer(&helper);
+        assert_eq!(verdict["take"], false);
+        assert_eq!(verdict["adopt"], true);
+        assert_eq!(probe_hits.load(Ordering::SeqCst), 0);
+        let file = folder.path().join("a.zip");
+        fs::write(&file, b"zipdata").unwrap();
+        send(
+            &helper,
+            json!({ "type": "browserFinished", "offerId": "o-default", "downloadId": 5,
+                    "path": file.display().to_string(), "bytes": 300 }),
+        );
+        assert_eq!(answer(&helper)["type"], "adopted");
+        assert_eq!(sink.adopted.lock().unwrap().len(), 1);
+
+        // 2. A rule that depends on an unknown size is probed for first; matching none, the default still adopts, and
+        // a refused probe doesn't claim it would have taken the file.
+        sink.depends_on_size.store(true, Ordering::SeqCst);
+        for (id, path, adopts) in [("o-sized", "/b.zip", true), ("o-gone", "/gone.zip", false)] {
+            let mut unknown = offer(id, &server.url(path), 0);
+            unknown["size"] = Value::Null;
+            send(
+                &helper,
+                json!({ "id": id, "type": "offer", "offer": unknown }),
+            );
+            let verdict = answer(&helper);
+            assert_eq!(verdict["take"], false);
+            assert_eq!(verdict["adopt"] == json!(true), adopts);
+        }
+        sink.depends_on_size.store(false, Ordering::SeqCst);
+
+        // 3. A rule's Take and Leave override it.
+        for (action, takes) in [
+            (TakeBrowserAction::Take, true),
+            (TakeBrowserAction::Leave, false),
+        ] {
+            *sink.rule_decision.lock().unwrap() = Some(TakeBrowserRule {
+                take_browser: action,
+                rule: 2,
+                name: None,
+            });
+            send(
+                &helper,
+                json!({ "id": "r", "type": "offer",
+                        "offer": offer(&format!("o-{takes}"), &server.url("/c.zip"), 300) }),
+            );
+            let verdict = answer(&helper);
+            assert_eq!(verdict["take"], takes);
+            assert_ne!(verdict["adopt"], true);
+        }
     }
 
     #[test]
     fn send_stream_routes_to_sink_and_records_seen_entry() {
         let folder = tempfile::tempdir().unwrap();
-        let (_bridge, heard, sink, helper) = connected_with(folder.path(), false, |_, _| false);
+        let (_bridge, heard, sink, helper) =
+            connected_with(folder.path(), TakeBrowserAction::Leave, |_, _| false);
         *sink.send_outcome.lock().unwrap() = Some(SentLinkOutcome::Pending);
         send(&helper, json!({ "type": "helper", "browser": "Zen" }));
 
@@ -3325,7 +3394,8 @@ mod tests {
     #[test]
     fn send_images_routes_to_sink_and_records_seen_entry() {
         let folder = tempfile::tempdir().unwrap();
-        let (_bridge, heard, sink, helper) = connected_with(folder.path(), false, |_, _| false);
+        let (_bridge, heard, sink, helper) =
+            connected_with(folder.path(), TakeBrowserAction::Leave, |_, _| false);
         send(&helper, json!({ "type": "helper", "browser": "Zen" }));
 
         send(
@@ -3368,7 +3438,9 @@ mod tests {
     fn drops_late_pending_take_when_decided_or_disconnected_and_handles_phase2_flags() {
         let folder = tempfile::tempdir().unwrap();
         let (bridge, heard, _sink, helper) =
-            connected_with(folder.path(), true, |path, _| path.contains("Picked"));
+            connected_with(folder.path(), TakeBrowserAction::Take, |path, _| {
+                path.contains("Picked")
+            });
         let server = TestServer::start(|_| {
             Reply::new(200, vec![9u8; 64])
                 .with("Content-Type", "application/zip")
@@ -3558,7 +3630,8 @@ mod tests {
     #[test]
     fn hello_and_config_sync_appearance_settings() {
         let folder = tempfile::tempdir().unwrap();
-        let (bridge, _heard, _sink, helper) = connected_with(folder.path(), false, |_, _| false);
+        let (bridge, _heard, _sink, helper) =
+            connected_with(folder.path(), TakeBrowserAction::Leave, |_, _| false);
         bridge.set_appearance(ExtensionAppearance {
             theme: Theme::Dark,
             resolved_theme: Some(ResolvedTheme::Dark),
@@ -3635,7 +3708,8 @@ mod tests {
     #[test]
     fn handles_downloads_snapshot_subscribe_control_and_progress_broadcasts() {
         let folder = tempfile::tempdir().unwrap();
-        let (bridge, _heard, sink, helper) = connected_with(folder.path(), false, |_, _| false);
+        let (bridge, _heard, sink, helper) =
+            connected_with(folder.path(), TakeBrowserAction::Leave, |_, _| false);
 
         *sink.downloads_snapshot_state.lock().unwrap() = ExtensionDownloadsSnapshot {
             items: vec![ExtensionDownloadItem {
@@ -3715,7 +3789,8 @@ mod tests {
     #[test]
     fn syncs_custom_notifications_and_routes_extension_toasts() {
         let folder = tempfile::tempdir().unwrap();
-        let (bridge, _heard, sink, helper) = connected_with(folder.path(), false, |_, _| false);
+        let (bridge, _heard, sink, helper) =
+            connected_with(folder.path(), TakeBrowserAction::Leave, |_, _| false);
 
         send(
             &helper,
@@ -3794,7 +3869,7 @@ mod tests {
             folder.path().to_path_buf(),
             "0.2.232".to_owned(),
             Some("0.5.14".to_owned()),
-            false,
+            TakeBrowserAction::Leave,
             Arc::clone(&heard) as Arc<dyn BridgeListener>,
             Arc::clone(&sink) as Arc<dyn TakeSink>,
             Duration::from_millis(30),
@@ -3878,7 +3953,7 @@ mod tests {
             folder.path().to_path_buf(),
             "0.3.5".to_owned(),
             Some("0.5.15".to_owned()),
-            true,
+            TakeBrowserAction::Take,
             Arc::clone(&heard) as Arc<dyn BridgeListener>,
             Arc::clone(&sink) as Arc<dyn TakeSink>,
             |_, _| false,

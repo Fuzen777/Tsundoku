@@ -2,13 +2,14 @@ import { useState } from "react"
 import { Check, Globe, History, Loader2, Send } from "lucide-react"
 import type { BrowserStatus } from "../../bindings/BrowserStatus"
 import type { SeenDownload } from "../../bindings/SeenDownload"
+import type { TakeBrowserAction } from "../../bindings/TakeBrowserAction"
 import { showBrowserExtension } from "../../api"
 import { seenDetails, seenReason } from "../../browserSeen"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
+import { ChoiceOption } from "../../components/ChoiceOption"
 import { ContextMenu } from "../../components/ContextMenu"
 import { EmptyState } from "../../components/EmptyState"
-import { Checkbox } from "../../components/Field"
 import { Menu } from "../../components/Menu"
 import { Section } from "../../components/Section"
 import { StatusMessage } from "../../components/StatusMessage"
@@ -27,8 +28,11 @@ import { strings } from "../../strings"
 
 const text = strings.settings.browser
 
+const TAKE_ACTIONS: readonly TakeBrowserAction[] = ["take", "adopt", "leave"]
+
 /**
- * Settings → Browser: which browser connected last through Tsundoku's extension, how to install and repair the
+ * Settings → Browser & Capture → Browser Extension: what happens to browser downloads no rule decides, which browser
+ * connected last through Tsundoku's extension, how to install and repair the
  * connection, and what the browser showed Tsundoku since it started.
  */
 export function BrowserSection() {
@@ -58,23 +62,32 @@ export function BrowserSection() {
 
   return (
     <Section title={text.title}>
+      <Card className="flex flex-col gap-2 p-4">
+        <fieldset className="flex flex-col gap-1" disabled={!status || saving}>
+          <legend className="font-medium">{text.take}</legend>
+          <p className="mb-1 text-fg-secondary">{text.takeHint}</p>
+          {TAKE_ACTIONS.map((action) => (
+            <ChoiceOption
+              key={action}
+              name="settings-take-browser"
+              checked={status?.take === action}
+              onSelect={() => {
+                if (status?.take !== action) void save({ take: action })
+              }}
+              label={text.takeChoices[action].label}
+              detail={text.takeChoices[action].detail}
+            />
+          ))}
+        </fieldset>
+        <p className="text-xs text-fg-muted">{text.shortcutsHint}</p>
+        {saveError && <StatusMessage tone="danger" message={saveError.message} detail={saveError.detail} />}
+      </Card>
       <Card className="flex flex-col gap-3 px-4 py-3">
         <div className="min-w-0">
           <p className="font-medium">{text.extension}</p>
           <p className="text-fg-secondary">{text.extensionHint}</p>
           {status && <p className="text-xs text-fg-muted">{connectionLine(status)}</p>}
         </div>
-        <div className="flex flex-col gap-1 border-t border-line pt-3">
-          <Checkbox
-            label={text.take}
-            checked={status?.take ?? false}
-            disabled={!status || saving}
-            onChange={(checked) => void save({ take: checked })}
-          />
-          <p className="pl-6 text-xs text-fg-muted">{text.takeHint}</p>
-          <p className="pl-6 text-xs text-fg-muted">{text.shortcutsHint}</p>
-        </div>
-        {saveError && <StatusMessage tone="danger" message={saveError.message} detail={saveError.detail} />}
         {status?.helper.kind === "missing" && (
           <StatusMessage tone="warning" message={text.helperMissing}>
             <Button size="sm" loading={repairing} onClick={() => void repair()}>

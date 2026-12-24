@@ -2512,7 +2512,7 @@ export const strings = {
       downloadRightAway:
         "Whether matching links you copy, or that the clipboard shortcut or your browser send, start downloading once they're read. Leave as Is follows Settings.",
       takeBrowserDownloads:
-        "Whether matching downloads started in the browser are taken immediately into Tsundoku, downloaded in the browser and adopted once finished (with no probe delay), or left to the browser. Overrides Settings → Browser. Leave as Is follows Settings.",
+        "Whether matching downloads started in the browser are taken immediately into Tsundoku, downloaded in the browser and adopted once finished (with no probe delay), or left to the browser. Leave as Is follows Settings → Browser & Capture → Take Browser Downloads.",
       manual: [
         "Manual rules never take a download by themselves. Apply one to a link with Apply a Rule…, the rules button beside where it will be saved, on its card, in Pending or in Test a Link: it then decides the folder, file name, preset and unpacking it sets for that link, before every other rule and whatever its conditions.",
         "Their conditions are there for their patterns: what a Matches pattern captures in parentheses fills {1}, {2} and so on in the folder and the file name. On a link the pattern doesn't match, those have no value, as When a Placeholder Has No Value says.",
@@ -2526,7 +2526,7 @@ export const strings = {
       skipClipboard:
         "Links matching Skip from Clipboard are ignored when Watch Clipboard reads copied text automatically. Manual Paste, the clipboard shortcut and browser Send still add them. Without conditions, it matches nothing.",
       leaveBrowser:
-        "Browser downloads matching Leave to Browser always stay in the browser, even when Settings → Browser or another rule would take or adopt them. Never affects .torrent files, magnet links or browser Send. Without conditions, it matches nothing.",
+        "Browser downloads matching Leave to Browser always stay in the browser, even when Settings or another rule would take or adopt them. Never affects .torrent files, magnet links or browser Send. Without conditions, it matches nothing.",
     },
     addRule: "Add Rule",
     searchPlaceholder: "Search Rules",
@@ -2646,7 +2646,7 @@ export const strings = {
       adoptInBrowser: "Adopt once finished",
       leaveInBrowser: "Leave to browser",
       leaveBrowserRule: "Leave to Browser",
-      asBrowserSettingsSay: "As Settings → Browser says",
+      asBrowserSettingsSay: "As Settings → Browser & Capture says",
       archives: "Archives",
       leftPacked: "Left as they are",
       unpackedTo: (place: string) => `Unpacked: ${place}`,
@@ -2884,8 +2884,13 @@ export const strings = {
       "For a folder another app takes files from, such as Hydrus's import folder: the torrent ends once its files are there, rather than seed files about to go. Seed follows Settings → Torrents.",
     takeBrowserDownloads: "Take Browser Downloads",
     takeBrowserChoices: { take: "Take", adopt: "Adopt", leave: "Leave" },
-    takeBrowserHint:
-      "Overrides Settings → Browser: Adopt lets the browser download with zero probe, then moves and records the finished file.",
+    takeBrowserHints: {
+      unset: (choice: string) => `Follows the rules above, then Settings, now on ${choice}.`,
+      take: "Tsundoku downloads the file itself, whatever Settings says.",
+      adopt: "The browser downloads the file, then Tsundoku moves and records it, whatever Settings says.",
+      leave: "The browser keeps the download, whatever Settings says.",
+    },
+    openBrowserSettings: "Change in Settings",
     cookiesFrom: "Cookies From",
     cookiesFromHint:
       "Overrides Settings → Cookies per-site defaults and Automatic when reading or downloading matching links.",
@@ -3803,7 +3808,21 @@ export const strings = {
       extension: "Browser Extension",
       extensionHint: "Shows Tsundoku each download you start in the browser, so it can look at or take them.",
       take: "Take Browser Downloads",
-      takeHint: "Takes downloads and torrents Tsundoku can handle into Downloads and Torrents. Turn off to only look and leave everything in the browser.",
+      takeHint: "What happens to a download you start in the browser when no rule decides otherwise.",
+      takeChoices: {
+        take: {
+          label: "Take",
+          detail: "Tsundoku downloads the file itself, and the browser's own download is cancelled.",
+        },
+        adopt: {
+          label: "Adopt",
+          detail: "The browser downloads the file, then Tsundoku moves it to its folder and adds it to History.",
+        },
+        leave: {
+          label: "Leave",
+          detail: "The browser keeps its downloads. Tsundoku only notes below which ones it could have taken.",
+        },
+      },
       neverConnected: "No browser has connected yet.",
       aBrowser: "A browser",
       connectedNow: (browser: string, extension: string) => `${browser}, extension ${extension}, connected now.`,

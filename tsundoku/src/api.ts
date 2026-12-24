@@ -130,6 +130,7 @@ import type { SiteSignIn } from "./bindings/SiteSignIn"
 import type { SiteSignInSessionState } from "./bindings/SiteSignInSessionState"
 import type { SourceScheduleOverride } from "./bindings/SourceScheduleOverride"
 import type { SupportedSites } from "./bindings/SupportedSites"
+import type { TakeBrowserAction } from "./bindings/TakeBrowserAction"
 import type { TakeBrowserRule } from "./bindings/TakeBrowserRule"
 import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
 import type { TorrentOptions } from "./bindings/TorrentOptions"
@@ -1882,7 +1883,7 @@ export function onClickNLoadChanged(handler: (status: ClickNLoadStatus) => void)
   return listen<ClickNLoadStatus>(CLICK_N_LOAD_CHANGED_EVENT, (event) => handler(event.payload))
 }
 
-let standInBrowserTake: boolean | null = null
+let standInBrowserTake: TakeBrowserAction | null = null
 
 /** Where the browser's hand-over stands: the helper's registration, the last browser connected, the extension shipped.
  * In a browser, `?noBrowser` shows none connected yet. */
@@ -1905,7 +1906,7 @@ export function getBrowserStatus(): Promise<BrowserStatus> {
   return invoke<BrowserStatus>("browser_status")
 }
 
-/** Saves Settings → Browser and pushes Look/Take mode to any connected extension. */
+/** Saves Settings → Browser & Capture → Take Browser Downloads and tells any connected extension. */
 export function setBrowserOptions(options: BrowserSettings): Promise<BrowserSettings> {
   if (!isTauri()) {
     standInBrowserTake = options.take

@@ -187,7 +187,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
 
   // Browser & Capture
   entry("browser-extension", "settings-browser", text.browser.title, ["extension", "zen", "firefox", "handover", "intercept", "repair", "seen"]),
-  entry("take-browser-downloads", "settings-browser", text.browser.take, ["take", "intercept", "browser downloads", "alt", "direct"]),
+  entry("take-browser-downloads", "settings-browser", text.browser.take, ["take", "adopt", "leave", "intercept", "browser downloads", "alt", "direct"]),
   entry("watch-clipboard", "settings-adding", text.watchClipboard, ["clipboard", "copy", "watch", "capture", "links"]),
   entry(
     "clipboard-shortcut",

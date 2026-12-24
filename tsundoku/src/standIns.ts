@@ -923,7 +923,7 @@ export const standIns = {
   browserStatus: {
     helper: { kind: "registered" },
     pipeError: null,
-    take: true,
+    take: "take",
     last: {
       browser: "Zen",
       engine: "Firefox 161.0.1",
