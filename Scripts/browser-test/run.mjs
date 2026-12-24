@@ -1318,8 +1318,8 @@ async function main() {
       'fetch_preview',
       {
         link: `${testServer.base}/file/pasted-direct.zip`,
-        password: null,
-        pendingId: null,
+        // A channel nothing listens to: the test doesn't follow the progress.
+        onProgress: '__CHANNEL__:0',
       },
       60_000,
     )
@@ -1328,9 +1328,7 @@ async function main() {
     if (directPreview?.kind === 'video' && directPreview.video?.direct?.fromBrowser === false) {
       const queuedDirect = await invoke('add_post_to_queue', {
         video: directPreview.video,
-        folder: null,
-        ruleId: null,
-        password: null,
+        options: { folder: null, ruleId: null, password: null },
       })
       const directItem = await waitForQueue(
         'pasted-direct.zip',
