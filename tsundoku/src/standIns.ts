@@ -70,6 +70,7 @@ import type { PendingLink } from "./bindings/PendingLink"
 import type { Preset } from "./bindings/Preset"
 import type { PresetsOverview } from "./bindings/PresetsOverview"
 import type { QualitySelection } from "./bindings/QualitySelection"
+import type { RenameMove } from "./bindings/RenameMove"
 import type { QueueItem } from "./bindings/QueueItem"
 import type { QueueSource } from "./bindings/QueueSource"
 import type { RightAwayRule } from "./bindings/RightAwayRule"
@@ -1876,6 +1877,9 @@ export const standIns = {
     })
     if (changed) notifyStandInPending()
   },
+  /** A name with "lecture" in it moves to the Lectures rule's folder, to try the rename dialog's offer in a browser. */
+  renameMove: (name: string): RenameMove | null =>
+    /lecture/i.test(name) ? { folder: String.raw`C:\Users\You\Downloads\Tsundoku\Lectures`, ruleName: "Lectures" } : null,
   renameQueueItem: (id: number, name: string): QueueItem => {
     const index = standIns.queueItems.findIndex((item) => item.id === id)
     if (index < 0) throw { kind: "notFound" }

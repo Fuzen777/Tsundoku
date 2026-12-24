@@ -3,6 +3,20 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Where renaming a download or a torrent that followed the defaults (the catch-all rule, or the download folder)
+/// would move it, now that its new name matches a rule of its own: the rename dialog offers it, ticked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RenameMove {
+    pub folder: String,
+    /// The rule the new name matches.
+    pub rule_name: String,
+}
+
 /// Characters Windows refuses in a file or folder name, plus ASCII control characters.
 const FORBIDDEN_CHARACTERS: &str = r#"<>:"/\|?*"#;
 

@@ -59,6 +59,8 @@ export const strings = {
     fieldLabel: "New Name",
     save: "Rename",
     willApplyOnFinish: "File will be renamed automatically once this download finishes.",
+    /** The rename dialog's offer to move an item that followed the defaults to the folder its new name's rule gives. */
+    followRule: (rule: string) => `Follow Rule \u201c${rule}\u201d`,
     validation: {
       empty: "Enter a name.",
       dots: "Name can't be '.' or '..'.",

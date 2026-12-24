@@ -75,6 +75,7 @@ import type { ListArrangements } from "./bindings/ListArrangements"
 import type { PickerLayouts } from "./bindings/PickerLayouts"
 import type { FoldedHeaders } from "./bindings/FoldedHeaders"
 import type { NavigationSettings } from "./bindings/NavigationSettings"
+import type { RenameMove } from "./bindings/RenameMove"
 import type { StartView } from "./bindings/StartView"
 import type { ListingKind } from "./bindings/ListingKind"
 import type { ListingMore } from "./bindings/ListingMore"
@@ -928,9 +929,17 @@ export function setQueueFolder(id: number, folder: string | null): Promise<Queue
 }
 
 /** Renames a download's single file stem or multi-file folder across all states. Rejects with a DownloadError. */
-export function renameQueueItem(id: number, name: string): Promise<QueueItem> {
+/** Renames a download; with `followRules`, one that followed the defaults also moves to its new name's rule's folder
+ * (`queueRenameMove`). */
+export function renameQueueItem(id: number, name: string, followRules = false): Promise<QueueItem> {
   if (!isTauri()) return Promise.resolve(standIns.renameQueueItem(id, name))
-  return invoke<QueueItem>("rename_queue_item", { id, name })
+  return invoke<QueueItem>("rename_queue_item", { id, name, followRules })
+}
+
+/** Where renaming a download to `name` would move it, or `null` when it stays where it is. */
+export function queueRenameMove(id: number, name: string): Promise<RenameMove | null> {
+  if (!isTauri()) return Promise.resolve(standIns.renameMove(name))
+  return invoke<RenameMove | null>("queue_rename_move", { id, name })
 }
 
 /** The files of a post its downloads left out, by number, or null when they left none out (or there were none). */
@@ -1821,12 +1830,18 @@ export async function locateTorrentFiles(id: number, folder: string): Promise<vo
 }
 
 /** Renames a torrent's single file stem or multi-file folder. Rejects with a DownloadError. */
-export async function renameTorrent(id: number, name: string): Promise<void> {
+export async function renameTorrent(id: number, name: string, followRules = false): Promise<void> {
   if (!isTauri()) {
     standIns.renameTorrent(id, name)
     return
   }
-  await invoke("rename_torrent", { id, name })
+  await invoke("rename_torrent", { id, name, followRules })
+}
+
+/** Where renaming a torrent to `name` would move it, or `null` when it stays where it is. */
+export function torrentRenameMove(id: number, name: string): Promise<RenameMove | null> {
+  if (!isTauri()) return Promise.resolve(standIns.renameMove(name))
+  return invoke<RenameMove | null>("torrent_rename_move", { id, name })
 }
 
 /** How links get added besides pasting them: the clipboard watcher and Download Right Away. */

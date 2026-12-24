@@ -56,6 +56,7 @@ use crate::passwords::{KnownPasswords, Password};
 use crate::pixiv_account;
 use crate::post_names::{self, PostNameError};
 use crate::presets::{Preset, PresetError, PresetManager};
+use crate::rename::RenameMove;
 use crate::room::{DiskSpace, SystemDisks};
 use crate::rules::{self, Destination, DestinationSource, RuleSubject, RuleUnpacking};
 use crate::settings::{DownloadSettings, NO_LIMIT, Settings, SettingsStore, UnpackSettings};
@@ -2785,11 +2786,96 @@ impl DownloadQueue {
         Ok(detached)
     }
 
-    /// Renames a download: updates its custom name immediately for Waiting/Stopped/Failed/Running items (applied on
-    /// completion when Running), or renames files on disk and in History when Done.
+    /// Renames a download, leaving it in its folder (`rename_following`).
     pub fn rename(&self, id: i64, new_name: &str) -> Result<QueueItem, DownloadError> {
+        self.rename_following(id, new_name, false)
+    }
+
+    /// Where renaming a download to `new_name` would move it (`RenameMove`), or `None` when it stays: only a download
+    /// that followed the defaults (the catch-all rule or the download folder, with no folder, package or rule picked
+    /// for it) and isn't running, once its new name matches a rule of its own that gives another folder.
+    pub fn rename_move(
+        &self,
+        id: i64,
+        new_name: &str,
+    ) -> Result<Option<RenameMove>, DownloadError> {
+        let Ok(valid) = crate::rename::validate_name(new_name) else {
+            return Ok(None);
+        };
+        let item = {
+            let mut state = lock(&self.state);
+            find(&mut state.items, id)?.clone()
+        };
+        Ok(self
+            .rename_move_for(&item, &valid)
+            .map(|(_, _, shown)| shown))
+    }
+
+    /// `rename_move`'s answer for `item`, with the folder and what gave it, to keep with the download.
+    fn rename_move_for(
+        &self,
+        item: &QueueItem,
+        new_name: &str,
+    ) -> Option<(String, Option<FolderFrom>, RenameMove)> {
+        let follows_defaults = match &item.folder_from {
+            Some(FolderFrom::Rule { id }) => id == rules::CATCH_ALL_RULE_ID,
+            Some(FolderFrom::DownloadFolder) => true,
+            _ => false,
+        };
+        if item.state == QueueState::Running
+            || item.folder_chosen
+            || item.package_id.is_some()
+            || item.rule_id.is_some()
+            || !follows_defaults
+        {
+            return None;
+        }
+        let mut renamed = item.video.clone();
+        renamed.title = new_name.to_owned();
+        let (folder, from) = self.folder_by_rules(&renamed, item.preset.as_ref(), None);
+        let Some(FolderFrom::Rule { id: rule_id }) = &from else {
+            return None;
+        };
+        if rule_id == rules::CATCH_ALL_RULE_ID || folder.eq_ignore_ascii_case(&item.folder) {
+            return None;
+        }
+        let rule_name = self
+            .settings
+            .get()
+            .rules
+            .list
+            .iter()
+            .find(|rule| &rule.id == rule_id)?
+            .name
+            .clone();
+        let shown = RenameMove {
+            folder: folder.clone(),
+            rule_name,
+        };
+        Some((folder, from, shown))
+    }
+
+    /// Renames a download: updates its custom name immediately for Waiting/Stopped/Failed/Running items (applied on
+    /// completion when Running), or renames files on disk and in History when Done. With `follow_rules`, a download
+    /// `rename_move` would move goes to its new rule's folder too: one not started yet starts over there, a done
+    /// one's files move.
+    pub fn rename_following(
+        &self,
+        id: i64,
+        new_name: &str,
+        follow_rules: bool,
+    ) -> Result<QueueItem, DownloadError> {
         let valid = crate::rename::validate_name(new_name)
             .map_err(|detail| DownloadError::InvalidName { detail })?;
+        let snapshot = {
+            let mut state = lock(&self.state);
+            find(&mut state.items, id)?.clone()
+        };
+        let moving = if follow_rules {
+            self.rename_move_for(&snapshot, &valid)
+        } else {
+            None
+        };
         let (done_id, known_folder) = {
             let mut state = lock(&self.state);
             let item = find(&mut state.items, id)?;
@@ -2803,10 +2889,28 @@ impl DownloadQueue {
                     }
                     item.custom_name = Some(valid.clone());
                     item.video.title = valid;
+                    let moved = match &moving {
+                        Some((folder, from, _)) if item.state != QueueState::Running => {
+                            // It starts over there, archives and all, as when its folder is changed.
+                            remove_folder(&temp_folder(item));
+                            item.unpack_files = None;
+                            item.progress = None;
+                            item.folder = folder.clone();
+                            item.folder_from = from.clone();
+                            true
+                        }
+                        _ => false,
+                    };
                     self.store.update(item)?;
+                    if moved {
+                        self.store.set_folder(item)?;
+                    }
                     let updated = item.clone();
                     drop(state);
                     self.notify();
+                    if moved {
+                        self.schedule();
+                    }
                     return Ok(updated);
                 }
                 QueueState::Done => {
@@ -2853,8 +2957,45 @@ impl DownloadQueue {
             self.store.update(item)?;
             item.clone()
         };
+        let updated = match moving {
+            Some((folder, from, _)) => {
+                self.move_done_files(updated, done_id, &known_folder, folder, from)?
+            }
+            None => updated,
+        };
         self.notify();
         Ok(updated)
+    }
+
+    /// Moves a done download's files, renamed just before, into the folder its new name's rule gives, and keeps the new
+    /// place with it and in the history.
+    fn move_done_files(
+        &self,
+        item: QueueItem,
+        download_id: i64,
+        from_folder: &Path,
+        folder: String,
+        folder_from: Option<FolderFrom>,
+    ) -> Result<QueueItem, DownloadError> {
+        let bases = HashMap::from([(download_id, from_folder.to_path_buf())]);
+        let (_, primaries) = self
+            .history
+            .move_download_files(&[download_id], Path::new(&folder), &bases)
+            .map_err(|error| DownloadError::Folder {
+                path: folder.clone(),
+                detail: error.to_string(),
+            })?;
+        let mut state = lock(&self.state);
+        let entry = find(&mut state.items, item.id)?;
+        entry.folder = folder;
+        entry.folder_from = folder_from;
+        if let (Some(result), Some(primary)) = (entry.result.as_mut(), primaries.get(&download_id))
+        {
+            result.file_path = primary.clone();
+        }
+        self.store.update(entry)?;
+        self.store.set_folder(entry)?;
+        Ok(entry.clone())
     }
 
     /// Synchronizes a finished queue item after its record was renamed from History.

@@ -34,6 +34,7 @@ import {
   queryKeys,
   removeTorrents,
   renameTorrent,
+  torrentRenameMove,
   restoreRemovedTorrents,
   resumeSeeding,
   resumeSeedingTorrents,
@@ -713,8 +714,9 @@ export function TorrentsView() {
           <RenameDialog
             key={renaming.id}
             target={torrentRenameTarget(renaming)!}
-            onRename={async (newName) => {
-              await renameTorrent(renaming.id, newName)
+            previewMove={(newName) => torrentRenameMove(renaming.id, newName)}
+            onRename={async (newName, followRules) => {
+              await renameTorrent(renaming.id, newName, followRules)
               await Promise.all([
                 queryClient.invalidateQueries({ queryKey: queryKeys.torrents }),
                 queryClient.invalidateQueries({ queryKey: queryKeys.torrentDetails }),

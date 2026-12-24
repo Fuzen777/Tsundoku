@@ -907,6 +907,29 @@ fn a_rule_picks_the_preset_unless_the_link_has_its_own() {
 }
 
 #[test]
+fn a_rule_picks_the_preset_by_the_name_a_link_was_renamed_to() {
+    let test = Test::new();
+    add_rule(
+        &test,
+        "Podcast",
+        rules::FolderRule {
+            preset_id: Some("audio-mp3".to_owned()),
+            ..no_actions()
+        },
+    );
+    test.add(&[FIRST]);
+    test.wait_until_read(FIRST);
+    let first = test.link(FIRST).unwrap().id;
+    test.links
+        .rename(first, Some("Weekly Podcast".to_owned()))
+        .unwrap();
+    test.links.start(&[first], "1080p-mp4").unwrap();
+    let queued = test.queued("first").unwrap();
+    assert_eq!(queued.preset.unwrap().id, "audio-mp3");
+    assert_eq!(queued.video.title, "Weekly Podcast");
+}
+
+#[test]
 fn a_rule_picked_for_a_link_decides_what_it_sets_through_a_restart_and_into_the_queue() {
     let test = Test::new();
     add_rule(

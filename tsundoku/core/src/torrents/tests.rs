@@ -6121,6 +6121,74 @@ fn pure_archive_bound_for_root_download_folder_unpacks_beside_and_cleans_up_afte
 }
 
 #[test]
+fn renaming_a_torrent_that_followed_the_defaults_offers_its_new_rules_folder() {
+    let test = Test::new();
+    let _ = test.download_here();
+    let rule = FolderRule {
+        id: "trips".to_owned(),
+        name: "Trips".to_owned(),
+        enabled: true,
+        manual: false,
+        conditions: vec![RuleCondition {
+            field: RuleField::Title,
+            operator: RuleOperator::Contains,
+            value: "trip".to_owned(),
+            case_sensitive: false,
+            join: ConditionJoin::All,
+        }],
+        join: ConditionJoin::All,
+        folder: "D:\\Trips".to_owned(),
+        folder_overrides: Vec::new(),
+        file_name: String::new(),
+        missing_values: MissingValues::StandIn,
+        preset_id: None,
+        download_right_away: None,
+        unpack: None,
+        seed: None,
+        torrent_folder: None,
+        take_browser: None,
+        cookies_from: None,
+        inspect_remote_zip: None,
+    };
+    test.settings
+        .update(|settings| settings.rules.list.push(rule))
+        .unwrap();
+
+    let id = test.ready_with(holiday(Some(&hash(71)), None));
+    let before = test.only().destination.unwrap().folder;
+    assert_eq!(test.torrents.rename_move(id, "Holiday Pictures"), None);
+    let offered = test.torrents.rename_move(id, "Road Trip").unwrap();
+    assert_eq!(offered.folder, "D:\\Trips");
+    assert_eq!(offered.rule_name, "Trips");
+
+    // Declined before Start: it stays where it was going, pinned there.
+    test.torrents
+        .rename_following(id, "Road Trip", false)
+        .unwrap();
+    let kept = test.only();
+    assert_eq!(kept.name.as_deref(), Some("Road Trip"));
+    assert_eq!(
+        kept.folder.as_deref(),
+        Some(before.as_str()),
+        "pinned where the rules had it"
+    );
+    assert_eq!(
+        test.torrents.rename_move(id, "Another Trip"),
+        None,
+        "its folder is its own now"
+    );
+
+    // Accepted before Start: placed by its new name.
+    let other = test.ready_with(holiday(Some(&hash(72)), None));
+    test.torrents
+        .rename_following(other, "Ski Trip", true)
+        .unwrap();
+    let accepted = test.torrent(other);
+    assert_eq!(accepted.folder, None);
+    assert_eq!(accepted.destination.unwrap().folder, "D:\\Trips");
+}
+
+#[test]
 fn renames_torrents_before_start_in_engine_stopped_and_finished_with_history_sync() {
     let test = Test::new();
     let _ = test.download_here();

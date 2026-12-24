@@ -4158,6 +4158,122 @@ fn pasted_direct_file_adds_as_direct_download() {
 }
 
 #[test]
+fn renaming_a_download_that_followed_the_defaults_offers_its_new_rules_folder() {
+    use crate::rules::{FolderRule, RuleCondition, RuleField, RuleOperator};
+
+    let test = Test::new();
+    let lectures = test.folder.path().join("lectures");
+    test.settings
+        .update(|settings| {
+            settings.downloads.at_once = 1;
+            // No preset folder, so the catch-all places them.
+            for preset in &mut settings.presets.list {
+                preset.folder = None;
+            }
+            settings.rules.list.insert(
+                0,
+                FolderRule {
+                    id: "lectures".to_owned(),
+                    name: "Lectures".to_owned(),
+                    enabled: true,
+                    manual: false,
+                    conditions: vec![RuleCondition {
+                        field: RuleField::Title,
+                        operator: RuleOperator::Contains,
+                        value: "lecture".to_owned(),
+                        case_sensitive: false,
+                        join: crate::rules::ConditionJoin::All,
+                    }],
+                    folder: lectures.display().to_string(),
+                    folder_overrides: Vec::new(),
+                    file_name: String::new(),
+                    missing_values: crate::rules::MissingValues::StandIn,
+                    preset_id: None,
+                    download_right_away: None,
+                    unpack: None,
+                    seed: None,
+                    torrent_folder: None,
+                    take_browser: None,
+                    cookies_from: None,
+                    inspect_remote_zip: None,
+                    join: crate::rules::ConditionJoin::All,
+                },
+            );
+        })
+        .unwrap();
+    let first = test.add("first");
+    let second = test.add("second");
+    wait_until("first runs", || {
+        test.state(first) == Some(QueueState::Running)
+    });
+    let by_site = test.item(second).folder;
+
+    // A running download is left where it is; a waiting one is offered the rule its new name matches.
+    assert_eq!(test.queue.rename_move(first, "Lecture One").unwrap(), None);
+    assert_eq!(test.queue.rename_move(second, "Holiday").unwrap(), None);
+    let offered = test
+        .queue
+        .rename_move(second, "Lecture Two")
+        .unwrap()
+        .unwrap();
+    assert_eq!(offered.folder, lectures.display().to_string());
+    assert_eq!(offered.rule_name, "Lectures");
+
+    // Declined: renamed in place.
+    let kept = test
+        .queue
+        .rename_following(second, "Lecture Two", false)
+        .unwrap();
+    assert_eq!(kept.folder, by_site);
+    // Accepted: it starts over in the rule's folder, which then counts as its own.
+    let moved = test
+        .queue
+        .rename_following(second, "Lecture Two", true)
+        .unwrap();
+    assert_eq!(moved.folder, lectures.display().to_string());
+    assert_eq!(
+        moved.folder_from,
+        Some(FolderFrom::Rule {
+            id: "lectures".to_owned()
+        })
+    );
+    assert_eq!(
+        test.queue.rename_move(second, "Lecture Three").unwrap(),
+        None
+    );
+
+    // A done one's file moves into the rule's folder with its new name.
+    let first_folder = PathBuf::from(test.item(first).folder);
+    std::fs::create_dir_all(&first_folder).unwrap();
+    let out_file = first_folder.join("first.mkv");
+    std::fs::write(&out_file, b"video-bytes").unwrap();
+    test.runner.complete(
+        first,
+        JobOutcome::Finished {
+            files: vec![out_file.clone()],
+            format: Some("mp4".to_owned()),
+            shared: Vec::new(),
+        },
+    );
+    wait_until("first finishes", || {
+        test.state(first) == Some(QueueState::Done)
+    });
+    let done = test
+        .queue
+        .rename_following(first, "Lecture One", true)
+        .unwrap();
+    let expected = lectures.join("Lecture One.mkv");
+    assert!(expected.exists(), "moved with its new name");
+    assert!(!out_file.exists());
+    assert_eq!(done.folder, lectures.display().to_string());
+    assert_eq!(
+        done.result.as_ref().unwrap().file_path,
+        expected.display().to_string()
+    );
+    test.queue.cancel(second).ok();
+}
+
+#[test]
 fn queue_rename_handles_waiting_stopped_running_and_done_states() {
     let test = Test::new();
     test.settings

@@ -6,6 +6,7 @@ import {
   confirmWithUser,
   dissolvePackage,
   queryKeys,
+  queueRenameMove,
   renameQueueItem,
   restoreClearedDownloads,
   resumeAllDownloads,
@@ -429,8 +430,9 @@ export function QueueView() {
           <RenameDialog
             key={renaming.id}
             target={queueRenameTarget(renaming)}
-            onRename={async (newName) => {
-              await renameQueueItem(renaming.id, newName)
+            previewMove={(newName) => queueRenameMove(renaming.id, newName)}
+            onRename={async (newName, followRules) => {
+              await renameQueueItem(renaming.id, newName, followRules)
               await Promise.all([
                 queryClient.invalidateQueries({ queryKey: queryKeys.queue }),
                 queryClient.invalidateQueries({ queryKey: queryKeys.history }),

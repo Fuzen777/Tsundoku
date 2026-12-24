@@ -646,13 +646,26 @@ pub async fn rename_queue_item(
     queue: Queue<'_>,
     id: i64,
     name: String,
+    follow_rules: Option<bool>,
 ) -> Result<QueueItem, DownloadError> {
     let queue = Arc::clone(&queue);
-    tauri::async_runtime::spawn_blocking(move || queue.rename(id, &name))
-        .await
-        .map_err(|error| DownloadError::Unexpected {
-            detail: error.to_string(),
-        })?
+    tauri::async_runtime::spawn_blocking(move || {
+        queue.rename_following(id, &name, follow_rules.unwrap_or(false))
+    })
+    .await
+    .map_err(|error| DownloadError::Unexpected {
+        detail: error.to_string(),
+    })?
+}
+
+/// Where renaming a download to `name` would move it, for the rename dialog's offer.
+#[tauri::command]
+pub fn queue_rename_move(
+    queue: Queue<'_>,
+    id: i64,
+    name: String,
+) -> Result<Option<tsundoku_core::rename::RenameMove>, DownloadError> {
+    queue.rename_move(id, &name)
 }
 
 /// How downloads run: how many at once, the speed limit, the cookies browser, and where posts go and how fast.

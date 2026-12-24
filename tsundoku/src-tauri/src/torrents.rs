@@ -381,9 +381,21 @@ pub async fn rename_torrent(
     torrents: TorrentList<'_>,
     id: i64,
     name: String,
+    follow_rules: Option<bool>,
 ) -> Result<(), DownloadError> {
     let torrents = Arc::clone(&torrents);
-    off_the_window(move || torrents.rename(id, &name)).await
+    off_the_window(move || torrents.rename_following(id, &name, follow_rules.unwrap_or(false)))
+        .await
+}
+
+/// Where renaming a torrent to `name` would move it, for the rename dialog's offer.
+#[tauri::command]
+pub fn torrent_rename_move(
+    torrents: TorrentList<'_>,
+    id: i64,
+    name: String,
+) -> Option<tsundoku_core::rename::RenameMove> {
+    torrents.rename_move(id, &name)
 }
 
 /// A finished torrent's file to open or show, or `None` when looking for it found its files gone, so the torrent just

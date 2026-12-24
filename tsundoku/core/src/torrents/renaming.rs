@@ -4,10 +4,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::moving::inside;
-use super::{TorrentError, TorrentState, Torrents, find, shown_name};
+use super::{TorrentError, TorrentState, Torrents, find, shown_name, video_of};
 use crate::debug_log::{self, Area};
 use crate::downloads::DownloadError;
 use crate::metadata::SharedFile;
+use crate::rename::RenameMove;
+use crate::rules;
 use crate::sync::lock;
 
 /// Rewrites every file path in a torrent according to `new_name`:
@@ -73,6 +75,84 @@ struct RenameSnapshot {
 }
 
 impl Torrents {
+    /// Where renaming a torrent to `new_name` would move it (`RenameMove`), or `None` when it stays: only a torrent
+    /// that followed the defaults (the catch-all rule or the torrent folder, with no folder or rule picked for it), once
+    /// its new name matches a rule of its own that gives another folder.
+    pub fn rename_move(&self, id: i64, new_name: &str) -> Option<RenameMove> {
+        let valid = crate::rename::validate_name(new_name).ok()?;
+        let entry = {
+            let mut state = lock(&self.state);
+            find(&mut state.entries, id).ok()?.clone()
+        };
+        self.rename_move_for(&entry, &valid).map(|(_, shown)| shown)
+    }
+
+    /// `rename_move`'s answer for `entry`, with the folder it's in now.
+    fn rename_move_for(
+        &self,
+        entry: &super::Entry,
+        new_name: &str,
+    ) -> Option<(String, RenameMove)> {
+        if entry.folder.is_some() || entry.rule_id.is_some() {
+            return None;
+        }
+        let video = video_of(entry)?;
+        let settings = self.settings.get();
+        let now = self.destination(&video, None);
+        if rules::particular_rule(&settings.rules.list, &now.source).is_some() {
+            return None;
+        }
+        let current = entry.download_folder.clone().unwrap_or(now.folder);
+        let mut renamed = video;
+        renamed.title = new_name.to_owned();
+        let next = self.destination(&renamed, None);
+        let rule = rules::particular_rule(&settings.rules.list, &next.source)?;
+        (!next.folder.eq_ignore_ascii_case(&current)).then(|| {
+            (
+                current,
+                RenameMove {
+                    folder: next.folder,
+                    rule_name: rule.name.clone(),
+                },
+            )
+        })
+    }
+
+    /// Renames a torrent, its files following its new name's rule when `rename_move` says they would and
+    /// `follow_rules` is on: before Start it's placed by its name anyway, so declining keeps it where it was; once
+    /// started its files move as when its rule changes (`change_placement`).
+    pub fn rename_following(
+        &self,
+        id: i64,
+        new_name: &str,
+        follow_rules: bool,
+    ) -> Result<(), DownloadError> {
+        let valid = crate::rename::validate_name(new_name)
+            .map_err(|detail| DownloadError::InvalidName { detail })?;
+        let (moving, started) = {
+            let mut state = lock(&self.state);
+            let entry = find(&mut state.entries, id)?.clone();
+            (
+                self.rename_move_for(&entry, &valid),
+                entry.download_folder.is_some(),
+            )
+        };
+        self.rename(id, &valid)?;
+        match moving {
+            Some((current, _)) if !started && !follow_rules => {
+                let mut state = lock(&self.state);
+                let entry = find(&mut state.entries, id)?;
+                entry.folder = Some(current);
+                self.store.update(entry)?;
+                drop(state);
+                self.notify();
+                Ok(())
+            }
+            Some(_) if started && follow_rules => self.change_placement(id, |_| {}),
+            _ => Ok(()),
+        }
+    }
+
     /// Renames a torrent: updates its custom name/file layout in place before start, via libtorrent's live
     /// `rename_file` when active in the engine, or directly on disk when paused/waiting/finished, keeping History in sync.
     pub fn rename(&self, id: i64, new_name: &str) -> Result<(), DownloadError> {

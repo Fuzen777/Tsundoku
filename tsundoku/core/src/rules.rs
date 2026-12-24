@@ -1706,6 +1706,25 @@ fn pattern_problem(error: &regex::Error) -> String {
         .map_or_else(|| message.clone(), str::to_owned)
 }
 
+/// The rule a destination came from (`DestinationSource::Rule`), if any.
+pub fn rule_of<'a>(rules: &'a [FolderRule], source: &DestinationSource) -> Option<&'a FolderRule> {
+    match source {
+        DestinationSource::Rule { number } => (*number as usize)
+            .checked_sub(1)
+            .and_then(|index| rules.get(index)),
+        _ => None,
+    }
+}
+
+/// A rule other than the catch-all that a destination came from: what renaming an item that followed the defaults
+/// would move it into (`rename::RenameMove`).
+pub fn particular_rule<'a>(
+    rules: &'a [FolderRule],
+    source: &DestinationSource,
+) -> Option<&'a FolderRule> {
+    rule_of(rules, source).filter(|rule| !rule.is_catch_all())
+}
+
 /// Where a download goes: the folder of the rule picked for it (`picked`, by ID) when that one picks a folder, else of
 /// the last rule that's on, picks one and matches, else the preset's own folder, else the catch-all's when it's on,
 /// else the download folder.

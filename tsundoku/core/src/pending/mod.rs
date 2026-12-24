@@ -379,6 +379,16 @@ impl LinkOrigin {
 /// How long the pending-changed notices wait after one before sending the next, so a burst of changes (thousands of
 /// links added or read) sends a few, each with the list as it is then. Longer for a long list, which takes longer to
 /// put together and to show.
+/// A link's video with the name it was renamed to in Pending, so the rules that choose its preset by title see it as it
+/// will be downloaded.
+fn renamed(video: &VideoInfo, custom_name: Option<&str>) -> VideoInfo {
+    let mut video = video.clone();
+    if let Some(name) = custom_name {
+        video.title = name.to_owned();
+    }
+    video
+}
+
 fn change_gap(links: usize) -> Duration {
     if links > 500 {
         Duration::from_secs(1)
@@ -2537,7 +2547,7 @@ impl PendingLinks {
                 return Err(DownloadError::WrongState);
             }
             let base = self.start_preset(
-                &video,
+                &renamed(&video, entry.custom_name.as_deref()),
                 entry.preset_id.as_deref(),
                 entry.rule_id.as_deref(),
                 Some(preset_id),
@@ -2631,7 +2641,12 @@ impl PendingLinks {
             self.queue.add_post_with(video, options)
         } else {
             let preset = self
-                .start_preset(&video, chosen, options.rule_id.as_deref(), otherwise)
+                .start_preset(
+                    &renamed(&video, entry.custom_name.as_deref()),
+                    chosen,
+                    options.rule_id.as_deref(),
+                    otherwise,
+                )
                 .ok_or(DownloadError::Preset {
                     error: PresetError::NotFound,
                 })?;
