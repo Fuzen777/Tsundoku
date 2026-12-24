@@ -1133,6 +1133,9 @@ pub struct AppearanceSettings {
     /// Above this many items, animated grouped views (Pending, Downloads, Torrents) switch from animated sections to
     /// virtual scrolling. `0` always virtualizes.
     pub virtualize_above: u32,
+    /// Show the size of the items together after the counts of Downloads, Pending, Torrents and All New Items, and of
+    /// their headings (Settings → Interface & Behavior).
+    pub show_size_totals: bool,
 }
 
 /// Ai-iro's fill, what the custom accent starts as.
@@ -1154,6 +1157,7 @@ impl Default for AppearanceSettings {
             progress_bar_height: ProgressBarHeight::default(),
             sidebar_collapsed: false,
             virtualize_above: DEFAULT_VIRTUALIZE_ABOVE,
+            show_size_totals: true,
         }
     }
 }

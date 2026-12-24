@@ -77,6 +77,8 @@ import { useShownRow } from "../tileRows"
 import { useOfferUndo, type UndoOffer } from "../undo"
 import { DEFAULT_VIRTUALIZE_ABOVE, useVirtualGroupedList, type VirtualGroupSection } from "../virtualGroups"
 import { useToggledIds } from "../virtualRows"
+import { SizeTotalLabel } from "../components/SizeTotalLabel"
+import { SizeOfContext, queueItemBytes } from "../sizeTotals"
 
 /** The buttons for the whole queue, each shown while a download is in a state it acts on, as the row's own button. An
  * action that removes something offers to undo it. */
@@ -137,6 +139,7 @@ export function QueueView() {
   const { data: presets } = usePresets()
   const packagesById = useMemo(() => packageMap(packagesOverview), [packagesOverview])
   const { data: appearance } = useAppearanceOptions()
+  const showSizeTotals = appearance?.showSizeTotals ?? true
   const virtualizeAbove = appearance?.virtualizeAbove ?? DEFAULT_VIRTUALIZE_ABOVE
   const virtualized = items.length > virtualizeAbove
   const [openLogs, toggleLog] = useToggledIds()
@@ -280,187 +283,192 @@ export function QueueView() {
   }
 
   return (
-    <Page
-      title={strings.nav.queue}
-      scrollRef={scrollRef}
-      onScroll={markShown}
-      actions={
-        actions.length > 0 &&
-        actions.map(({ label, action }) => (
-          <Button key={label} size="sm" onClick={() => actOnAll(action)}>
-            {label}
-          </Button>
-        ))
-      }
-      viewControls={items.length > 0 && <PickerViewControls layout={layout} onChange={changeLayout} />}
-    >
-      {items.length === 0 ? (
-        <>
-          {queueError && <StatusMessage tone="danger" {...queueError} />}
-          <EmptyState icon={ListVideo} title={strings.queue.emptyTitle} body={strings.queue.emptyBody}>
-            <WaysToAdd ways={QUEUE_WAYS} />
-          </EmptyState>
-        </>
-      ) : (
-        <div className="flex flex-col gap-3">
-          <div ref={bindHead} className="flex flex-col gap-3">
+    <SizeOfContext value={showSizeTotals ? queueItemBytes : null}>
+      <Page
+        title={strings.nav.queue}
+        scrollRef={scrollRef}
+        onScroll={markShown}
+        actions={
+          actions.length > 0 &&
+          actions.map(({ label, action }) => (
+            <Button key={label} size="sm" onClick={() => actOnAll(action)}>
+              {label}
+            </Button>
+          ))
+        }
+        viewControls={items.length > 0 && <PickerViewControls layout={layout} onChange={changeLayout} />}
+      >
+        {items.length === 0 ? (
+          <>
             {queueError && <StatusMessage tone="danger" {...queueError} />}
-            {editNotice && <StatusMessage tone={editNotice.tone} message={editNotice.message} />}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <p className="text-fg-secondary">{strings.queue.count(items.length)}</p>
-              <ArrangeControls
-                arrangement={arrangement}
-                groups={LIST_GROUPS}
-                sorts={LIST_SORTS}
-                disabled={!ready}
-                onChange={(changes) => void changeArrangement(changes)}
-              />
+            <EmptyState icon={ListVideo} title={strings.queue.emptyTitle} body={strings.queue.emptyBody}>
+              <WaysToAdd ways={QUEUE_WAYS} />
+            </EmptyState>
+          </>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <div ref={bindHead} className="flex flex-col gap-3">
+              {queueError && <StatusMessage tone="danger" {...queueError} />}
+              {editNotice && <StatusMessage tone={editNotice.tone} message={editNotice.message} />}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <p className="text-fg-secondary">
+                {strings.queue.count(items.length)}
+                <SizeTotalLabel items={items} separated />
+              </p>
+                <ArrangeControls
+                  arrangement={arrangement}
+                  groups={LIST_GROUPS}
+                  sorts={LIST_SORTS}
+                  disabled={!ready}
+                  onChange={(changes) => void changeArrangement(changes)}
+                />
+              </div>
+              {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
             </div>
-            {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
-          </div>
-          <QueueLookContext value={look}>
-            <div ref={bindList}>
-              {virtualized ? (
-                <VirtualGroupedListBody
-                  entries={virtualEntries}
-                  rows={virtualRows}
-                  folds={folds}
-                  renderBundleHeader={({ items: bundleItems, folded, onFold }) => {
-                    const packageId = bundleItems[0]?.packageId
-                    const pkg = packageId !== null && packageId !== undefined ? packagesById.get(packageId) : undefined
-                    if (pkg) {
+            <QueueLookContext value={look}>
+              <div ref={bindList}>
+                {virtualized ? (
+                  <VirtualGroupedListBody
+                    entries={virtualEntries}
+                    rows={virtualRows}
+                    folds={folds}
+                    renderBundleHeader={({ items: bundleItems, folded, onFold }) => {
+                      const packageId = bundleItems[0]?.packageId
+                      const pkg = packageId !== null && packageId !== undefined ? packagesById.get(packageId) : undefined
+                      if (pkg) {
+                        return (
+                          <QueuePackageHeader
+                            pkg={pkg}
+                            items={bundleItems}
+                            folded={folded}
+                            onFold={onFold}
+                            onEdit={(target) => openPackageEditor(target)}
+                            onDissolve={(target) => void handleDissolvePackage(target)}
+                          />
+                        )
+                      }
                       return (
-                        <QueuePackageHeader
-                          pkg={pkg}
-                          items={bundleItems}
-                          folded={folded}
-                          onFold={onFold}
-                          onEdit={(target) => openPackageEditor(target)}
-                          onDissolve={(target) => void handleDissolvePackage(target)}
-                        />
+                        bundleItems[0]?.source && (
+                          <QueueSourceHeader
+                            source={bundleItems[0].source}
+                            items={bundleItems}
+                            folded={folded}
+                            onFold={onFold}
+                          />
+                        )
                       )
+                    }}
+                    renderItem={(item) => (
+                      <QueueRow
+                        item={item}
+                        logOpen={openLogs.has(item.id)}
+                        onToggleLog={() => toggleLog(item.id)}
+                        enteringPassword={enteringPasswords.has(item.id)}
+                        onEnteringPasswordChange={(on) => setEnteringPassword(item.id, on)}
+                      />
+                    )}
+                    renderTiles={
+                      tiles ? (run) => <QueueTiles items={run} view={tiles} size={layout.size} rows={tileRows} /> : undefined
                     }
-                    return (
-                      bundleItems[0]?.source && (
-                        <QueueSourceHeader
-                          source={bundleItems[0].source}
-                          items={bundleItems}
-                          folded={folded}
-                          onFold={onFold}
-                        />
-                      )
-                    )
-                  }}
-                  renderItem={(item) => (
-                    <QueueRow
-                      item={item}
-                      logOpen={openLogs.has(item.id)}
-                      onToggleLog={() => toggleLog(item.id)}
-                      enteringPassword={enteringPasswords.has(item.id)}
-                      onEnteringPasswordChange={(on) => setEnteringPassword(item.id, on)}
-                    />
-                  )}
-                  renderTiles={
-                    tiles ? (run) => <QueueTiles items={run} view={tiles} size={layout.size} rows={tileRows} /> : undefined
-                  }
-                  groupActions={(groupItems) =>
-                    queueBatchActions(groupItems.items, {
-                      act,
-                      offerUndo,
-                      copy,
-                      cancelTitle: strings.queue.batches.cancelTitle,
-                    })
-                  }
-                />
-              ) : (
-                <GroupedList
-                  view="queue"
-                  groups={groups}
-                  grouped={grouped}
-                  keyOf={(item) => item.id}
-                  renderItem={(item) => (
-                    <QueueRow
-                      item={item}
-                      logOpen={openLogs.has(item.id)}
-                      onToggleLog={() => toggleLog(item.id)}
-                      enteringPassword={enteringPasswords.has(item.id)}
-                      onEnteringPasswordChange={(on) => setEnteringPassword(item.id, on)}
-                    />
-                  )}
-                  renderItems={
-                    tiles ? (run) => <QueueTiles items={run} view={tiles} size={layout.size} rows={tileRows} /> : undefined
-                  }
-                  bundles={bundles}
-                  groupActions={(groupItems) =>
-                    queueBatchActions(groupItems.items, {
-                      act,
-                      offerUndo,
-                      copy,
-                      cancelTitle: strings.queue.batches.cancelTitle,
-                    })
-                  }
-                  folds={folds}
-                />
-              )}
-            </div>
-          </QueueLookContext>
-        </div>
-      )}
-      <DetailsDock>
-        {shownItem && tileRows.shown && (
-          <QueueLookContext value={look}>
-            <QueueRow
-              key={`${shownItem.id}-${tileRows.shown.opened}`}
-              item={shownItem}
-              opens={tileRows.shown.opens}
-              onHide={tileRows.hide}
-            />
-          </QueueLookContext>
+                    groupActions={(groupItems) =>
+                      queueBatchActions(groupItems.items, {
+                        act,
+                        offerUndo,
+                        copy,
+                        cancelTitle: strings.queue.batches.cancelTitle,
+                      })
+                    }
+                  />
+                ) : (
+                  <GroupedList
+                    view="queue"
+                    groups={groups}
+                    grouped={grouped}
+                    keyOf={(item) => item.id}
+                    renderItem={(item) => (
+                      <QueueRow
+                        item={item}
+                        logOpen={openLogs.has(item.id)}
+                        onToggleLog={() => toggleLog(item.id)}
+                        enteringPassword={enteringPasswords.has(item.id)}
+                        onEnteringPasswordChange={(on) => setEnteringPassword(item.id, on)}
+                      />
+                    )}
+                    renderItems={
+                      tiles ? (run) => <QueueTiles items={run} view={tiles} size={layout.size} rows={tileRows} /> : undefined
+                    }
+                    bundles={bundles}
+                    groupActions={(groupItems) =>
+                      queueBatchActions(groupItems.items, {
+                        act,
+                        offerUndo,
+                        copy,
+                        cancelTitle: strings.queue.batches.cancelTitle,
+                      })
+                    }
+                    folds={folds}
+                  />
+                )}
+              </div>
+            </QueueLookContext>
+          </div>
         )}
-      </DetailsDock>
-      {renaming && (
-        <RenameDialog
-          key={renaming.id}
-          target={queueRenameTarget(renaming)}
-          onRename={async (newName) => {
-            await renameQueueItem(renaming.id, newName)
-            await Promise.all([
-              queryClient.invalidateQueries({ queryKey: queryKeys.queue }),
-              queryClient.invalidateQueries({ queryKey: queryKeys.history }),
-            ])
-          }}
-          onClose={() => setRenaming(null)}
-        />
-      )}
-      {creatingPackageFor && (
-        <PackageDialog
-          mode="create"
-          initialBaseFolder={sharedBaseFolder(
-            [creatingPackageFor.packageId === null ? creatingPackageFor.folder : null],
-            presets?.defaultFolder ?? "",
+        <DetailsDock>
+          {shownItem && tileRows.shown && (
+            <QueueLookContext value={look}>
+              <QueueRow
+                key={`${shownItem.id}-${tileRows.shown.opened}`}
+                item={shownItem}
+                opens={tileRows.shown.opens}
+                onHide={tileRows.hide}
+              />
+            </QueueLookContext>
           )}
-          onCreated={async (created) => {
-            if (creatingPackageFor.state === "stopped") {
-              await moveQueueItemToPackage(creatingPackageFor, created.id)
-            } else {
-              await setQueuePackages([creatingPackageFor.id], created.id)
-            }
-          }}
-          onClose={() => setCreatingPackageFor(null)}
-        />
-      )}
-      {editingPackage && (
-        <PackageDialog
-          mode="edit"
-          pkg={editingPackage.pkg}
-          doneCount={editingPackage.doneCount}
-          runningCount={editingPackage.runningCount}
-          onSaved={(summary) => setEditNotice(packageEditNotice(summary))}
-          onClose={() => setEditingPackage(null)}
-        />
-      )}
-      {relinking && <RelinkDialog item={relinking} onClose={() => setRelinking(null)} />}
-    </Page>
+        </DetailsDock>
+        {renaming && (
+          <RenameDialog
+            key={renaming.id}
+            target={queueRenameTarget(renaming)}
+            onRename={async (newName) => {
+              await renameQueueItem(renaming.id, newName)
+              await Promise.all([
+                queryClient.invalidateQueries({ queryKey: queryKeys.queue }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.history }),
+              ])
+            }}
+            onClose={() => setRenaming(null)}
+          />
+        )}
+        {creatingPackageFor && (
+          <PackageDialog
+            mode="create"
+            initialBaseFolder={sharedBaseFolder(
+              [creatingPackageFor.packageId === null ? creatingPackageFor.folder : null],
+              presets?.defaultFolder ?? "",
+            )}
+            onCreated={async (created) => {
+              if (creatingPackageFor.state === "stopped") {
+                await moveQueueItemToPackage(creatingPackageFor, created.id)
+              } else {
+                await setQueuePackages([creatingPackageFor.id], created.id)
+              }
+            }}
+            onClose={() => setCreatingPackageFor(null)}
+          />
+        )}
+        {editingPackage && (
+          <PackageDialog
+            mode="edit"
+            pkg={editingPackage.pkg}
+            doneCount={editingPackage.doneCount}
+            runningCount={editingPackage.runningCount}
+            onSaved={(summary) => setEditNotice(packageEditNotice(summary))}
+            onClose={() => setEditingPackage(null)}
+          />
+        )}
+        {relinking && <RelinkDialog item={relinking} onClose={() => setRelinking(null)} />}
+      </Page>
+    </SizeOfContext>
   )
 }
 

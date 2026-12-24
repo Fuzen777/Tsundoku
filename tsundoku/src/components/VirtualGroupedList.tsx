@@ -53,6 +53,7 @@ export function VirtualGroupedListBody<Item>({
     <GroupHeading
       group={entry.group}
       count={entry.group.items.length}
+      items={entry.group.items}
       folded={folds.collapsed.has(entry.path)}
       onFold={() => folds.toggle(entry.path)}
       nested={entry.nested}

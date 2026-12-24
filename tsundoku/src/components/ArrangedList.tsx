@@ -24,6 +24,7 @@ import { PresentItem } from "./PresentItem"
 import { classes, DANGER_ARMED_CLASSES } from "./styles"
 import { Tooltip } from "./Tooltip"
 import { STICKY_HEADING_HEIGHT } from "../virtualGroups"
+import { SizeTotalLabel } from "./SizeTotalLabel"
 
 const text = strings.lists
 
@@ -298,6 +299,7 @@ export function GroupedList<Item>({
         <GroupHeading
           group={group}
           count={group.items.length}
+          items={group.items}
           folded={isCollapsed}
           onFold={() => toggle(key)}
           nested={nested}
@@ -330,6 +332,8 @@ interface GroupHeadingProps {
   group: GroupPlace
   /** How many items it holds. */
   count: number
+  /** Its items, whose size together follows the count while the list weighs them (`SizeOfContext`). */
+  items?: readonly unknown[]
   folded: boolean
   onFold: () => void
   /** A heading inside a status's group: smaller, and indented. */
@@ -355,6 +359,7 @@ interface GroupHeadingProps {
 export function GroupHeading({
   group,
   count,
+  items,
   folded,
   onFold,
   nested = false,
@@ -414,6 +419,7 @@ export function GroupHeading({
           {group.label}
         </span>
         <span className="shrink-0 font-normal text-fg-muted tabular-nums">{count}</span>
+        {items && <SizeTotalLabel items={items} separated className="font-normal text-fg-muted" />}
       </button>
       {after}
       {inline.length > 0 && (

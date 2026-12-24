@@ -22,6 +22,7 @@ import { IconButton } from "./IconButton"
 import { QueueSourcePicture } from "./SourcePicture"
 import { ProgressBar } from "./ProgressBar"
 import { StatusMessage } from "./StatusMessage"
+import { SizeTotalLabel } from "./SizeTotalLabel"
 
 const text = strings.queue.source
 
@@ -100,7 +101,10 @@ export function QueueSourceHeader({ source, items, folded, onFold }: QueueSource
               <p className="truncate text-xs text-fg-secondary">
                 {joinDetails([strings.picker.kinds[source.kind], source.siteName])}
               </p>
-              <p className="truncate text-xs text-fg-secondary tabular-nums">{sourceSummary(items, look.byStatus)}</p>
+              <p className="truncate text-xs text-fg-secondary tabular-nums">
+                {sourceSummary(items, look.byStatus)}
+                <SizeTotalLabel items={items} separated />
+              </p>
             </div>
           </div>
         </div>

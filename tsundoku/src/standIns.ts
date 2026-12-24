@@ -2356,6 +2356,7 @@ export const standIns = {
     progressBarHeight: "normal",
     sidebarCollapsed: false,
     virtualizeAbove: 300,
+    showSizeTotals: true,
   } as AppearanceSettings,
   defaultDownloadFolder: String.raw`C:\Users\You\Downloads\Tsundoku`,
   folderRules: [

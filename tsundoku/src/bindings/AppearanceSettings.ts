@@ -39,4 +39,9 @@ sidebarCollapsed: boolean,
  * Above this many items, animated grouped views (Pending, Downloads, Torrents) switch from animated sections to
  * virtual scrolling. `0` always virtualizes.
  */
-virtualizeAbove: number, };
+virtualizeAbove: number, 
+/**
+ * Show the size of the items together after the counts of Downloads, Pending, Torrents and All New Items, and of
+ * their headings (Settings → Interface & Behavior).
+ */
+showSizeTotals: boolean, };

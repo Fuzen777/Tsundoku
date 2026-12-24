@@ -35,6 +35,14 @@ export const strings = {
   },
   /** Between the parts of a line of details: "jawed · youtube.com". */
   separator: " · ",
+  /** The size of a list's items together, after a heading's count (Settings → Interface & Behavior). */
+  sizeTotals: {
+    partial: (size: string) => `${size}+`,
+    /** Before All New Items' total, which no count precedes. */
+    totalSize: (size: string) => `Total Size: ${size}`,
+    breakdown: (size: string, known: number, total: number) =>
+      `${size} across ${known} of ${total} items · ${total - known} unknown`,
+  },
   errors: {
     cancelled: "Cancelled.",
     unexpected: "Something went wrong.",
@@ -3252,6 +3260,9 @@ export const strings = {
         "While Tsundoku's window isn't focused: a new download opens Downloads, a new link Pending, a new torrent Torrents.",
       switchToFeedsWhenFound: "Switch to Feeds When a Check Finds New Items",
     },
+    showSizeTotals: "Show Size Totals",
+    showSizeTotalsHint:
+      "After the counts of Downloads, Pending, Torrents and All New Items, and of their groups and bundles. A + means some sizes aren't known yet.",
     pickInFullPage: "Pick in Full Page",
     pickInFullPageHint:
       "A channel, playlist or account you add, or pick from in Pending, opens its list over the whole window. Esc brings it back into Pending.",

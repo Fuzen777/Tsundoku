@@ -164,6 +164,8 @@ import { useOfferUndo } from "../undo"
 import { useContextMenu } from "../useContextMenu"
 import { useDebouncedValue } from "../useDebouncedValue"
 import { DEFAULT_VIRTUALIZE_ABOVE, useVirtualGroupedList, type VirtualGroupSection } from "../virtualGroups"
+import { SizeTotalLabel } from "../components/SizeTotalLabel"
+import { SizeOfContext, torrentBytes } from "../sizeTotals"
 
 /** The ways to add a torrent the empty view offers: a magnet link pasted, or copied while the watcher is on. */
 const TORRENT_WAYS: readonly WayToAdd[] = ["paste", "watch"]
@@ -198,6 +200,7 @@ export function TorrentsView() {
   const { showRules } = useAppActions()
   const { data: torrents = [] } = useTorrents()
   const { data: appearance } = useAppearanceOptions()
+  const showSizeTotals = appearance?.showSizeTotals ?? true
   const virtualizeAbove = appearance?.virtualizeAbove ?? DEFAULT_VIRTUALIZE_ABOVE
   const [renaming, setRenaming] = useState<Torrent | null>(null)
   const { data: rules } = useFolderRules()
@@ -520,206 +523,209 @@ export function TorrentsView() {
   )
 
   return (
-    <Page
-      title={strings.nav.torrents}
-      scrollRef={scrollRef}
-      onScroll={markShown}
-      actions={
-        <>
-          {selected.length > 0 && (
-            <Button
-              ref={removeSelectedRef}
-              size="sm"
-              variant={removeSelectedConfirm.armed ? "dangerTint" : "ghost"}
-              disabled={batchBusy}
-              data-tooltip={
-                removeSelectedConfirm.armed ? confirmRemoveSelectedLabel : strings.torrents.removeSelected
-              }
-              data-tooltip-keys={strings.shortcuts.delete}
-              onClick={triggerRemoveSelected}
-            >
-              {removeSelectedConfirm.armed ? confirmRemoveSelectedLabel : strings.torrents.removeSelected}
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" onClick={() => showRules("torrents")}>
-            <FolderTree size={14} aria-hidden />
-            {strings.torrents.torrentRules}
-          </Button>
-        </>
-      }
-      top={
-        (rootNotChosen || filesShown) && (
-          <div className="flex min-h-0 flex-col gap-3">
-            {rootNotChosen && <TorrentRootBanner />}
-            {filesShown && (
-              <TorrentFilesPicker
-                // A picker of its own for each torrent, starting as Settings says.
-                key={filesShown.id}
-                torrent={filesShown}
-                startFullPage={addingOptions?.pickInFullPage ?? true}
-                startBlocked={rootNotChosen}
-                onClose={() => setFilesOf(null)}
-              />
+    <SizeOfContext value={showSizeTotals ? torrentBytes : null}>
+      <Page
+        title={strings.nav.torrents}
+        scrollRef={scrollRef}
+        onScroll={markShown}
+        actions={
+          <>
+            {selected.length > 0 && (
+              <Button
+                ref={removeSelectedRef}
+                size="sm"
+                variant={removeSelectedConfirm.armed ? "dangerTint" : "ghost"}
+                disabled={batchBusy}
+                data-tooltip={
+                  removeSelectedConfirm.armed ? confirmRemoveSelectedLabel : strings.torrents.removeSelected
+                }
+                data-tooltip-keys={strings.shortcuts.delete}
+                onClick={triggerRemoveSelected}
+              >
+                {removeSelectedConfirm.armed ? confirmRemoveSelectedLabel : strings.torrents.removeSelected}
+              </Button>
             )}
-          </div>
-        )
-      }
-      viewControls={
-        torrents.length > 0 && (
-          <SegmentedControl
-            label={strings.torrents.layouts.label}
-            options={LAYOUTS}
-            value={layout}
-            disabled={!ready}
-            onChange={(chosen) => void changeArrangement({ layout: chosen })}
-          />
-        )
-      }
-    >
-      {torrents.length === 0 ? (
-        <EmptyState icon={Magnet} title={strings.torrents.emptyTitle} body={strings.torrents.emptyBody}>
-          <WaysToAdd ways={TORRENT_WAYS} />
-        </EmptyState>
-      ) : (
-        <div className="flex min-h-full flex-col gap-3" onClick={handleEmptyAreaClick}>
-          <div ref={bindHead} className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <div className="flex items-center gap-2 text-fg-secondary">
-                <span className="tabular-nums">
-                  {strings.torrents.count(shown.length)}
-                  {selected.length > 0 && strings.separator + strings.torrents.selectedCount(selected.length)}
-                </span>
-                {selected.length > 0 && (
-                  <div className="flex items-center gap-1">
-                    {!allSelected && (
+            <Button size="sm" variant="ghost" onClick={() => showRules("torrents")}>
+              <FolderTree size={14} aria-hidden />
+              {strings.torrents.torrentRules}
+            </Button>
+          </>
+        }
+        top={
+          (rootNotChosen || filesShown) && (
+            <div className="flex min-h-0 flex-col gap-3">
+              {rootNotChosen && <TorrentRootBanner />}
+              {filesShown && (
+                <TorrentFilesPicker
+                  // A picker of its own for each torrent, starting as Settings says.
+                  key={filesShown.id}
+                  torrent={filesShown}
+                  startFullPage={addingOptions?.pickInFullPage ?? true}
+                  startBlocked={rootNotChosen}
+                  onClose={() => setFilesOf(null)}
+                />
+              )}
+            </div>
+          )
+        }
+        viewControls={
+          torrents.length > 0 && (
+            <SegmentedControl
+              label={strings.torrents.layouts.label}
+              options={LAYOUTS}
+              value={layout}
+              disabled={!ready}
+              onChange={(chosen) => void changeArrangement({ layout: chosen })}
+            />
+          )
+        }
+      >
+        {torrents.length === 0 ? (
+          <EmptyState icon={Magnet} title={strings.torrents.emptyTitle} body={strings.torrents.emptyBody}>
+            <WaysToAdd ways={TORRENT_WAYS} />
+          </EmptyState>
+        ) : (
+          <div className="flex min-h-full flex-col gap-3" onClick={handleEmptyAreaClick}>
+            <div ref={bindHead} className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <div className="flex items-center gap-2 text-fg-secondary">
+                  <span className="tabular-nums">
+                    {strings.torrents.count(shown.length)}
+                    <SizeTotalLabel items={shown} separated />
+                    {selected.length > 0 && strings.separator + strings.torrents.selectedCount(selected.length)}
+                  </span>
+                  {selected.length > 0 && (
+                    <div className="flex items-center gap-1">
+                      {!allSelected && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => updateSelectionState(() => selectAllTorrents(visibleIds))}
+                        >
+                          {strings.torrents.selectAll}
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => updateSelectionState(() => selectAllTorrents(visibleIds))}
+                        onClick={() => updateSelectionState(() => clearTorrentSelection())}
                       >
-                        {strings.torrents.selectAll}
+                        {strings.torrents.clearSelection}
                       </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => updateSelectionState(() => clearTorrentSelection())}
-                    >
-                      {strings.torrents.clearSelection}
-                    </Button>
-                  </div>
-                )}
-              </div>
-              <div className="relative min-w-48 flex-1 sm:max-w-xs">
-                <Search
-                  size={14}
-                  aria-hidden
-                  className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-muted"
-                />
-                <TextInput
-                  type="search"
-                  aria-label={strings.torrents.searchPlaceholder}
-                  placeholder={strings.torrents.searchPlaceholder}
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  {...middleClickClearProps(() => setSearch(""), { active: search.length > 0 })}
-                  className="w-full pl-8"
-                />
-              </div>
-              <ArrangeControls
-                arrangement={arrangement}
-                groups={TORRENT_GROUPS}
-                sorts={TORRENT_SORTS}
-                disabled={!ready}
-                onChange={(changes) => void changeArrangement(changes)}
-              />
-            </div>
-            {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
-            {batchError && <StatusMessage tone="danger" {...batchError} />}
-          </div>
-          {shown.length === 0 ? (
-            <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
-              <p>{hasSearchQuery ? strings.torrents.noneInSearch : strings.torrents.noneInFilter}</p>
-              {hasSearchQuery && (
-                <Button size="sm" variant="ghost" onClick={() => setSearch("")}>
-                  {strings.torrents.clearSearch}
-                </Button>
-              )}
-            </div>
-          ) : (
-            // Padded so the ring of the row whose details show isn't cut off at the top. Compact's columns leave some out
-            // where the list is narrow (a container query on it), and its header names them.
-            <>
-              <div ref={bindContainer} className="flex flex-1 flex-col gap-1.5 pt-0.5 @container">
-                {layout === "compact" && <TorrentColumnsHeader sticky />}
-                <div ref={bindList} className="flex-1">
-                  {virtualized ? (
-                    <VirtualGroupedListBody
-                      entries={virtualEntries}
-                      rows={virtualRows}
-                      folds={folds}
-                      groupActions={(groupItems) => groupActionsFor(groupItems.items)}
-                      renderItem={renderTorrentRow}
-                      stickyHeaders
-                      stickyTop={stickyTop}
-                      listTop={listBox.top}
-                    />
-                  ) : (
-                    <GroupedList
-                      view="torrents"
-                      groups={groups}
-                      grouped={grouped}
-                      keyOf={(torrent) => torrent.id}
-                      folds={folds}
-                      groupActions={(groupItems) => groupActionsFor(groupItems.items)}
-                      renderItem={renderTorrentRow}
-                      stickyHeaders
-                      stickyTop={stickyTop}
-                    />
+                    </div>
                   )}
                 </div>
+                <div className="relative min-w-48 flex-1 sm:max-w-xs">
+                  <Search
+                    size={14}
+                    aria-hidden
+                    className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-muted"
+                  />
+                  <TextInput
+                    type="search"
+                    aria-label={strings.torrents.searchPlaceholder}
+                    placeholder={strings.torrents.searchPlaceholder}
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    {...middleClickClearProps(() => setSearch(""), { active: search.length > 0 })}
+                    className="w-full pl-8"
+                  />
+                </div>
+                <ArrangeControls
+                  arrangement={arrangement}
+                  groups={TORRENT_GROUPS}
+                  sorts={TORRENT_SORTS}
+                  disabled={!ready}
+                  onChange={(changes) => void changeArrangement(changes)}
+                />
               </div>
-              <MarqueeOverlay boxRef={bindOverlay} />
-            </>
-          )}
-        </div>
-      )}
-      <DetailsDock>
-        {selected.length >= 2 ? (
-          <TorrentBatchPanel
-            selected={selected}
-            busy={batchBusy}
-            startBlocked={rootNotChosen}
-            onRemoveKeepingFiles={(ids) => runBatch(() => removeKeepingFiles(ids))}
-            onRemoveWithFiles={(targets) => runBatch(() => removeWithFiles(targets))}
-            onClearSelection={() => updateSelectionState(() => clearTorrentSelection())}
-          />
-        ) : (
-          detailed && (
-            <TorrentDetailsPanel
-              torrent={detailed}
-              onShowFiles={() => setFilesOf(detailed.id)}
-              onHide={() => updateSelectionState((current) => ({ ...current, detailsId: null }))}
-            />
-          )
+              {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
+              {batchError && <StatusMessage tone="danger" {...batchError} />}
+            </div>
+            {shown.length === 0 ? (
+              <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
+                <p>{hasSearchQuery ? strings.torrents.noneInSearch : strings.torrents.noneInFilter}</p>
+                {hasSearchQuery && (
+                  <Button size="sm" variant="ghost" onClick={() => setSearch("")}>
+                    {strings.torrents.clearSearch}
+                  </Button>
+                )}
+              </div>
+            ) : (
+              // Padded so the ring of the row whose details show isn't cut off at the top. Compact's columns leave some out
+              // where the list is narrow (a container query on it), and its header names them.
+              <>
+                <div ref={bindContainer} className="flex flex-1 flex-col gap-1.5 pt-0.5 @container">
+                  {layout === "compact" && <TorrentColumnsHeader sticky />}
+                  <div ref={bindList} className="flex-1">
+                    {virtualized ? (
+                      <VirtualGroupedListBody
+                        entries={virtualEntries}
+                        rows={virtualRows}
+                        folds={folds}
+                        groupActions={(groupItems) => groupActionsFor(groupItems.items)}
+                        renderItem={renderTorrentRow}
+                        stickyHeaders
+                        stickyTop={stickyTop}
+                        listTop={listBox.top}
+                      />
+                    ) : (
+                      <GroupedList
+                        view="torrents"
+                        groups={groups}
+                        grouped={grouped}
+                        keyOf={(torrent) => torrent.id}
+                        folds={folds}
+                        groupActions={(groupItems) => groupActionsFor(groupItems.items)}
+                        renderItem={renderTorrentRow}
+                        stickyHeaders
+                        stickyTop={stickyTop}
+                      />
+                    )}
+                  </div>
+                </div>
+                <MarqueeOverlay boxRef={bindOverlay} />
+              </>
+            )}
+          </div>
         )}
-      </DetailsDock>
-      {renaming && (
-        <RenameDialog
-          key={renaming.id}
-          target={torrentRenameTarget(renaming)!}
-          onRename={async (newName) => {
-            await renameTorrent(renaming.id, newName)
-            await Promise.all([
-              queryClient.invalidateQueries({ queryKey: queryKeys.torrents }),
-              queryClient.invalidateQueries({ queryKey: queryKeys.torrentDetails }),
-              queryClient.invalidateQueries({ queryKey: queryKeys.history }),
-            ])
-          }}
-          onClose={() => setRenaming(null)}
-        />
-      )}
-    </Page>
+        <DetailsDock>
+          {selected.length >= 2 ? (
+            <TorrentBatchPanel
+              selected={selected}
+              busy={batchBusy}
+              startBlocked={rootNotChosen}
+              onRemoveKeepingFiles={(ids) => runBatch(() => removeKeepingFiles(ids))}
+              onRemoveWithFiles={(targets) => runBatch(() => removeWithFiles(targets))}
+              onClearSelection={() => updateSelectionState(() => clearTorrentSelection())}
+            />
+          ) : (
+            detailed && (
+              <TorrentDetailsPanel
+                torrent={detailed}
+                onShowFiles={() => setFilesOf(detailed.id)}
+                onHide={() => updateSelectionState((current) => ({ ...current, detailsId: null }))}
+              />
+            )
+          )}
+        </DetailsDock>
+        {renaming && (
+          <RenameDialog
+            key={renaming.id}
+            target={torrentRenameTarget(renaming)!}
+            onRename={async (newName) => {
+              await renameTorrent(renaming.id, newName)
+              await Promise.all([
+                queryClient.invalidateQueries({ queryKey: queryKeys.torrents }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.torrentDetails }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.history }),
+              ])
+            }}
+            onClose={() => setRenaming(null)}
+          />
+        )}
+      </Page>
+    </SizeOfContext>
   )
 }
 

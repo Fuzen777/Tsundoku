@@ -164,6 +164,13 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     { elementId: "settings-double-click-preview" },
   ),
   entry(
+    "size-totals",
+    "settings-interface",
+    text.showSizeTotals,
+    ["size", "total", "bytes", "headers", "groups", "downloads", "pending", "torrents", "feeds", "interface"],
+    { elementId: "settings-size-totals" },
+  ),
+  entry(
     "pick-full-page",
     "settings-interface",
     text.pickInFullPage,

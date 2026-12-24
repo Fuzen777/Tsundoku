@@ -38,6 +38,7 @@ import { MenuButton } from "./MenuButton"
 import { ProgressBar } from "./ProgressBar"
 import { StatusMessage } from "./StatusMessage"
 import { classes, DANGER_ARMED_CLASSES } from "./styles"
+import { SizeTotalLabel } from "./SizeTotalLabel"
 
 const packageText = strings.packages.header
 
@@ -114,7 +115,10 @@ export function QueuePackageHeader({ pkg, items, folded, onFold, onEdit, onDisso
               <p className="truncate text-xs text-fg-secondary" data-tooltip={strings.preview.savesIn(pkg.folder)}>
                 {pkg.folder}
               </p>
-              <p className="truncate text-xs text-fg-secondary tabular-nums">{sourceSummary(items, look.byStatus)}</p>
+              <p className="truncate text-xs text-fg-secondary tabular-nums">
+                {sourceSummary(items, look.byStatus)}
+                <SizeTotalLabel items={items} separated />
+              </p>
             </div>
           </div>
         </div>
@@ -329,7 +333,10 @@ export function PendingPackageHeader({
               <p className="truncate text-xs text-fg-secondary" data-tooltip={strings.preview.savesIn(pkg.folder)}>
                 {pkg.folder}
               </p>
-              <p className="truncate text-xs text-fg-secondary tabular-nums">{packageText.linkCount(items.length)}</p>
+              <p className="truncate text-xs text-fg-secondary tabular-nums">
+                {packageText.linkCount(items.length)}
+                <SizeTotalLabel items={items} separated />
+              </p>
             </div>
           </div>
         </div>

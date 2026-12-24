@@ -15,7 +15,12 @@ import {
   hasDoubleClickOverrides,
   type DoubleClickFamily,
 } from "../../doubleClickAction"
-import { useSaveAddingOptions, useSaveDownloadOptions, useSaveNavigationOptions } from "../../queries"
+import {
+  useSaveAddingOptions,
+  useSaveAppearanceOptions,
+  useSaveDownloadOptions,
+  useSaveNavigationOptions,
+} from "../../queries"
 import { START_VIEWS } from "../../startPage"
 import { strings } from "../../strings"
 
@@ -56,6 +61,7 @@ export function InterfaceSection() {
   const downloads = useSaveDownloadOptions()
   const adding = useSaveAddingOptions()
   const navigation = useSaveNavigationOptions()
+  const appearance = useSaveAppearanceOptions()
   const startPage = navigation.options?.startPage ?? "lastVisited"
   const switchWhenItemsArrive = navigation.options?.switchWhenItemsArrive ?? true
   const doubleClick = downloads.options?.doubleClick ?? DEFAULT_DOUBLE_CLICK_SETTINGS
@@ -205,6 +211,16 @@ export function InterfaceSection() {
               <p className="pl-6 text-xs text-fg-muted">{dcText.confirmLaunchExecutablesHint}</p>
             </div>
           </div>
+        </div>
+        <div id="settings-size-totals" className="flex scroll-mt-4 flex-col gap-1">
+          <Checkbox
+            label={text.showSizeTotals}
+            checked={appearance.options?.showSizeTotals ?? true}
+            disabled={!appearance.options}
+            onChange={(showSizeTotals) => void appearance.save({ showSizeTotals })}
+          />
+          <p className="pl-6 text-xs text-fg-muted">{text.showSizeTotalsHint}</p>
+          {appearance.error && <StatusMessage tone="danger" {...appearance.error} />}
         </div>
         <div id="settings-pick-in-full-page" className="flex scroll-mt-4 flex-col gap-1">
           <Checkbox

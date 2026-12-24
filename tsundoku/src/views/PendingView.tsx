@@ -193,6 +193,8 @@ import { SiteIcon } from "../components/SiteIcon"
 import { SiteThumbnail } from "../components/SiteThumbnail"
 import { DEFAULT_VIRTUALIZE_ABOVE, useVirtualGroupedList, type VirtualGroupSection } from "../virtualGroups"
 import { useToggledIds } from "../virtualRows"
+import { SizeTotalLabel } from "../components/SizeTotalLabel"
+import { SizeOfContext, pendingLinkBytes } from "../sizeTotals"
 
 /** The ways to add links an empty Pending offers: the ones that work on their own first. */
 const PENDING_WAYS: readonly WayToAdd[] = ["watch", "shortcut", "bookmark", "sendButtons", "drop", "paste"]
@@ -217,6 +219,7 @@ export function PendingView() {
   const links = shownPendingLinks(allLinks)
   const checking = checkingCounts(allLinks)
   const { data: appearance } = useAppearanceOptions()
+  const showSizeTotals = appearance?.showSizeTotals ?? true
   const virtualizeAbove = appearance?.virtualizeAbove ?? DEFAULT_VIRTUALIZE_ABOVE
   const virtualized = links.length > virtualizeAbove
   const [openFiles, toggleFiles] = useToggledIds()
@@ -689,41 +692,21 @@ export function PendingView() {
   }
 
   return (
-    <Page
-      title={strings.nav.pending}
-      actions={
-        <>
-          {watchSwitch}
-          {buttons}
-        </>
-      }
-      viewControls={links.length > 0 && <PickerViewControls layout={layout} onChange={changeLayout} />}
-      scrollRef={scrollRef}
-      onScroll={markShown}
-    >
-      {links.length === 0 ? (
-        <>
-          {adding.error && <StatusMessage tone="danger" {...adding.error} />}
-          {[
-            checking.copied > 0 && strings.pending.checkingCopied(checking.copied),
-            checking.fromFiles > 0 && strings.pending.checkingFiles(checking.fromFiles),
-            checking.fromPages > 0 && strings.pending.checkingPages(checking.fromPages),
-          ].map(
-            (line) =>
-              line && (
-                <p key={line} className="mb-3 flex items-center gap-1.5 text-fg-secondary">
-                  <Loader2 size={14} className="shrink-0 animate-spin" />
-                  {line}
-                </p>
-              ),
-          )}
-          <EmptyState icon={Inbox} title={strings.pending.emptyTitle} body={strings.pending.emptyBody}>
-            <WaysToAdd ways={PENDING_WAYS} />
-          </EmptyState>
-        </>
-      ) : (
-        <div className="flex flex-col gap-3">
-          <div ref={bindHead} className="flex flex-col gap-3">
+    <SizeOfContext value={showSizeTotals ? pendingLinkBytes : null}>
+      <Page
+        title={strings.nav.pending}
+        actions={
+          <>
+            {watchSwitch}
+            {buttons}
+          </>
+        }
+        viewControls={links.length > 0 && <PickerViewControls layout={layout} onChange={changeLayout} />}
+        scrollRef={scrollRef}
+        onScroll={markShown}
+      >
+        {links.length === 0 ? (
+          <>
             {adding.error && <StatusMessage tone="danger" {...adding.error} />}
             {[
               checking.copied > 0 && strings.pending.checkingCopied(checking.copied),
@@ -732,226 +715,249 @@ export function PendingView() {
             ].map(
               (line) =>
                 line && (
-                  <p key={line} className="flex items-center gap-1.5 text-fg-secondary">
+                  <p key={line} className="mb-3 flex items-center gap-1.5 text-fg-secondary">
                     <Loader2 size={14} className="shrink-0 animate-spin" />
                     {line}
                   </p>
                 ),
             )}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <label className="flex items-center gap-2 text-fg-secondary">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-accent"
-                  aria-label={strings.pending.selectAll}
-                  data-tooltip={strings.pending.selectAll}
-                  checked={allSelected}
-                  onChange={(event) => setSelection(new Set(event.target.checked ? links.map((link) => link.id) : []))}
-                />
-                {strings.pending.count(links.length)}
-              </label>
-              <ArrangeControls
-                arrangement={arrangement}
-                groups={LIST_GROUPS}
-                sorts={LIST_SORTS}
-                disabled={!ready}
-                onChange={(changes) => void changeArrangement(changes)}
-              />
-              <label
-                className="ml-auto flex items-center gap-2 text-fg-secondary"
-                data-tooltip={strings.pending.videosStartAsHint}
-              >
-                {strings.pending.videosStartAs}
-                <SelectInput
-                  value={presetId ?? ""}
-                  disabled={!presets}
-                  onChange={(event) => setChosenPresetId(event.target.value)}
-                >
-                  {presets?.presets.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.name}
-                    </option>
-                  ))}
-                </SelectInput>
-              </label>
-            </div>
-            {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
-            {error && <StatusMessage tone="danger" {...error} />}
-          </div>
-          <div ref={setListRef} className="flex flex-col gap-3">
-            {virtualized ? (
-              <VirtualGroupedListBody
-                entries={virtualEntries}
-                rows={virtualRows}
-                folds={folds}
-                selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
-                dropTargetId={(_group, path) => (dropTargetsByPath.has(path) ? path : undefined)}
-                groupActions={groupActions}
-                renderBundleHeader={({ items: bundleItems, folded, onFold }) => {
-                  const pkgId = bundleItems[0]?.packageId
-                  const pkg = pkgId !== null && pkgId !== undefined ? packagesById.get(pkgId) : undefined
-                  if (!pkg) return null
-                  return (
-                    <PendingPackageHeader
-                      pkg={pkg}
-                      items={bundleItems}
-                      folded={folded}
-                      onFold={onFold}
-                      selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
-                      busy={busy}
-                      canStart={Boolean(presetId)}
-                      onStartItems={(these) => void start(these)}
-                      onTryAgainItems={(ids) =>
-                        void run(() => Promise.all(ids.map(readPendingLinkAgain)).then(() => undefined))
-                      }
-                      onRemoveItems={(ids) => void run(() => removeLinks(ids))}
-                      onEdit={(target) => setEditingPackage(target)}
-                      onDissolve={(target) => void handleDissolvePackage(target)}
-                      dropId={packageDropTargetId(pkg.id)}
-                    />
-                  )
-                }}
-                renderItem={(link) => pendingRow(link)}
-                renderTiles={tiles ? renderTilesRun : undefined}
-              />
-            ) : (
-              sections.map(
-                (section, index) =>
-                  section.groups.length > 0 && (
-                    <GroupedList
-                      key={index}
-                      view="pending"
-                      listKey={index === 0 && attentionGroups.length > 0 ? "pending:attention" : "pending"}
-                      groups={section.groups}
-                      grouped={section.grouped}
-                      keyOf={(link) => link.id}
-                      selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
-                      dropTargetId={(_group, path) => (dropTargetsByPath.has(path) ? path : undefined)}
-                      groupActions={groupActions}
-                      bundles={pendingBundle}
-                      renderItem={(link) => pendingRow(link)}
-                      renderItems={tiles ? renderTilesRun : undefined}
-                      folds={folds}
-                    />
+            <EmptyState icon={Inbox} title={strings.pending.emptyTitle} body={strings.pending.emptyBody}>
+              <WaysToAdd ways={PENDING_WAYS} />
+            </EmptyState>
+          </>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <div ref={bindHead} className="flex flex-col gap-3">
+              {adding.error && <StatusMessage tone="danger" {...adding.error} />}
+              {[
+                checking.copied > 0 && strings.pending.checkingCopied(checking.copied),
+                checking.fromFiles > 0 && strings.pending.checkingFiles(checking.fromFiles),
+                checking.fromPages > 0 && strings.pending.checkingPages(checking.fromPages),
+              ].map(
+                (line) =>
+                  line && (
+                    <p key={line} className="flex items-center gap-1.5 text-fg-secondary">
+                      <Loader2 size={14} className="shrink-0 animate-spin" />
+                      {line}
+                    </p>
                   ),
-              )
-            )}
+              )}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <label className="flex items-center gap-2 text-fg-secondary">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-accent"
+                    aria-label={strings.pending.selectAll}
+                    data-tooltip={strings.pending.selectAll}
+                    checked={allSelected}
+                    onChange={(event) => setSelection(new Set(event.target.checked ? links.map((link) => link.id) : []))}
+                  />
+                  {strings.pending.count(links.length)}
+                  <SizeTotalLabel items={links} separated />
+                </label>
+                <ArrangeControls
+                  arrangement={arrangement}
+                  groups={LIST_GROUPS}
+                  sorts={LIST_SORTS}
+                  disabled={!ready}
+                  onChange={(changes) => void changeArrangement(changes)}
+                />
+                <label
+                  className="ml-auto flex items-center gap-2 text-fg-secondary"
+                  data-tooltip={strings.pending.videosStartAsHint}
+                >
+                  {strings.pending.videosStartAs}
+                  <SelectInput
+                    value={presetId ?? ""}
+                    disabled={!presets}
+                    onChange={(event) => setChosenPresetId(event.target.value)}
+                  >
+                    {presets?.presets.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.name}
+                      </option>
+                    ))}
+                  </SelectInput>
+                </label>
+              </div>
+              {arrangeError && <StatusMessage tone="danger" {...arrangeError} />}
+              {error && <StatusMessage tone="danger" {...error} />}
+            </div>
+            <div ref={setListRef} className="flex flex-col gap-3">
+              {virtualized ? (
+                <VirtualGroupedListBody
+                  entries={virtualEntries}
+                  rows={virtualRows}
+                  folds={folds}
+                  selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
+                  dropTargetId={(_group, path) => (dropTargetsByPath.has(path) ? path : undefined)}
+                  groupActions={groupActions}
+                  renderBundleHeader={({ items: bundleItems, folded, onFold }) => {
+                    const pkgId = bundleItems[0]?.packageId
+                    const pkg = pkgId !== null && pkgId !== undefined ? packagesById.get(pkgId) : undefined
+                    if (!pkg) return null
+                    return (
+                      <PendingPackageHeader
+                        pkg={pkg}
+                        items={bundleItems}
+                        folded={folded}
+                        onFold={onFold}
+                        selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
+                        busy={busy}
+                        canStart={Boolean(presetId)}
+                        onStartItems={(these) => void start(these)}
+                        onTryAgainItems={(ids) =>
+                          void run(() => Promise.all(ids.map(readPendingLinkAgain)).then(() => undefined))
+                        }
+                        onRemoveItems={(ids) => void run(() => removeLinks(ids))}
+                        onEdit={(target) => setEditingPackage(target)}
+                        onDissolve={(target) => void handleDissolvePackage(target)}
+                        dropId={packageDropTargetId(pkg.id)}
+                      />
+                    )
+                  }}
+                  renderItem={(link) => pendingRow(link)}
+                  renderTiles={tiles ? renderTilesRun : undefined}
+                />
+              ) : (
+                sections.map(
+                  (section, index) =>
+                    section.groups.length > 0 && (
+                      <GroupedList
+                        key={index}
+                        view="pending"
+                        listKey={index === 0 && attentionGroups.length > 0 ? "pending:attention" : "pending"}
+                        groups={section.groups}
+                        grouped={section.grouped}
+                        keyOf={(link) => link.id}
+                        selection={{ isSelected: (link) => selection.has(link.id), onSelect: selectAllOf }}
+                        dropTargetId={(_group, path) => (dropTargetsByPath.has(path) ? path : undefined)}
+                        groupActions={groupActions}
+                        bundles={pendingBundle}
+                        renderItem={(link) => pendingRow(link)}
+                        renderItems={tiles ? renderTilesRun : undefined}
+                        folds={folds}
+                      />
+                    ),
+                )
+              )}
+            </div>
+            <MarqueeOverlay boxRef={bindOverlay} />
+            <PendingDragOverlay overlayRef={dragOverlayRef} active={activeDrag} />
           </div>
-          <MarqueeOverlay boxRef={bindOverlay} />
-          <PendingDragOverlay overlayRef={dragOverlayRef} active={activeDrag} />
-        </div>
-      )}
-      <DetailsDock>
-        {shownLink && tileRows.shown ? (
-          pendingRow(shownLink, { shown: tileRows.shown, hide: tileRows.hide })
-        ) : showsBatch ? (
-          <PendingBatchPanel
-            selected={selected}
-            presets={presets}
-            busy={busy}
-            onClearSelection={() => setSelection(new Set())}
-            onNewPackage={(targetLinks) => openNewPackageDialog(targetLinks)}
+        )}
+        <DetailsDock>
+          {shownLink && tileRows.shown ? (
+            pendingRow(shownLink, { shown: tileRows.shown, hide: tileRows.hide })
+          ) : showsBatch ? (
+            <PendingBatchPanel
+              selected={selected}
+              presets={presets}
+              busy={busy}
+              onClearSelection={() => setSelection(new Set())}
+              onNewPackage={(targetLinks) => openNewPackageDialog(targetLinks)}
+            />
+          ) : null}
+        </DetailsDock>
+        {renaming && (
+          <RenameDialog
+            key={renaming.id}
+            target={pendingRenameTarget(renaming)!}
+            onRename={async (newName) => {
+              await renamePendingLink(renaming.id, newName)
+              await queryClient.invalidateQueries({ queryKey: queryKeys.pending })
+            }}
+            onClose={() => setRenaming(null)}
           />
-        ) : null}
-      </DetailsDock>
-      {renaming && (
-        <RenameDialog
-          key={renaming.id}
-          target={pendingRenameTarget(renaming)!}
-          onRename={async (newName) => {
-            await renamePendingLink(renaming.id, newName)
-            await queryClient.invalidateQueries({ queryKey: queryKeys.pending })
-          }}
-          onClose={() => setRenaming(null)}
-        />
-      )}
-      {creatingPackage && (
-        <PackageDialog
-          mode="create"
-          initialBaseFolder={creatingPackage.initialBaseFolder}
-          onCreated={async (created) => {
-            await setPendingPackages(creatingPackage.ids, created.id)
-          }}
-          onClose={() => setCreatingPackage(null)}
-        />
-      )}
-      {editingPackage && (
-        <PackageDialog
-          mode="edit"
-          pkg={editingPackage}
-          doneCount={
-            queueItems.filter((item) => item.packageId === editingPackage.id && item.state === "done").length
-          }
-          runningCount={
-            queueItems.filter((item) => item.packageId === editingPackage.id && item.state === "running").length
-          }
-          onSaved={() => {}}
-          onClose={() => setEditingPackage(null)}
-        />
-      )}
-      {skipRuleLink && (
-        <AddToSkipRuleDialog
-          key={skipRuleLink.id}
-          link={skipRuleLink}
-          allPendingLinks={links}
-          onRemoveLinks={removeLinks}
-          onClose={() => setSkipRuleLink(null)}
-        />
-      )}
-      {qualityQueue && qualityQueue.links[qualityQueue.index]?.preview?.video && (
-        <QualityPickerModal
-          video={qualityQueue.links[qualityQueue.index].preview!.video}
-          basePreset={resolvedPresetObj(qualityQueue.links[qualityQueue.index])}
-          cookieSource={qualityQueue.links[qualityQueue.index].cookieSource}
-          ruleId={qualityQueue.links[qualityQueue.index].ruleId}
-          isOverwrite={Boolean(qualityQueue.links[qualityQueue.index].preview?.lastDownload)}
-          batchProgress={{ current: qualityQueue.index + 1, total: qualityQueue.links.length }}
-          onSkip={
-            qualityQueue.links.length > 1
-              ? () =>
-                  setQualityQueue((current) =>
-                    current && current.index + 1 < current.links.length
-                      ? { ...current, index: current.index + 1 }
-                      : null,
-                  )
-              : undefined
-          }
-          onConfirm={async (selection: QualitySelection) => {
-            const currentLink = qualityQueue.links[qualityQueue.index]
-            const last = currentLink.preview?.lastDownload
-            if (
-              last &&
-              last.preset === selection.summary &&
-              !(await confirmWithUser({
-                title: strings.pending.overwriteTitle,
-                message: strings.pending.overwriteMessage(1),
-                confirmLabel: strings.pending.overwriteConfirm,
-                cancelLabel: strings.dialogs.cancel,
-              }))
-            ) {
-              return
+        )}
+        {creatingPackage && (
+          <PackageDialog
+            mode="create"
+            initialBaseFolder={creatingPackage.initialBaseFolder}
+            onCreated={async (created) => {
+              await setPendingPackages(creatingPackage.ids, created.id)
+            }}
+            onClose={() => setCreatingPackage(null)}
+          />
+        )}
+        {editingPackage && (
+          <PackageDialog
+            mode="edit"
+            pkg={editingPackage}
+            doneCount={
+              queueItems.filter((item) => item.packageId === editingPackage.id && item.state === "done").length
             }
-            const baseId = currentLink.presetId ?? followedPreset(currentLink) ?? qualityQueue.fallbackPresetId
-            await startPendingLinkWithQuality(currentLink.id, baseId, selection)
-            setQualityQueue((current) =>
-              current && current.index + 1 < current.links.length
-                ? { ...current, index: current.index + 1 }
-                : null,
-            )
-          }}
-          onConfirmFallback={async () => {
-            const currentLink = qualityQueue.links[qualityQueue.index]
-            await startPendingLinks([currentLink.id], "best-video")
-            setQualityQueue((current) =>
-              current && current.index + 1 < current.links.length
-                ? { ...current, index: current.index + 1 }
-                : null,
-            )
-          }}
-          onClose={() => setQualityQueue(null)}
-        />
-      )}
-    </Page>
+            runningCount={
+              queueItems.filter((item) => item.packageId === editingPackage.id && item.state === "running").length
+            }
+            onSaved={() => {}}
+            onClose={() => setEditingPackage(null)}
+          />
+        )}
+        {skipRuleLink && (
+          <AddToSkipRuleDialog
+            key={skipRuleLink.id}
+            link={skipRuleLink}
+            allPendingLinks={links}
+            onRemoveLinks={removeLinks}
+            onClose={() => setSkipRuleLink(null)}
+          />
+        )}
+        {qualityQueue && qualityQueue.links[qualityQueue.index]?.preview?.video && (
+          <QualityPickerModal
+            video={qualityQueue.links[qualityQueue.index].preview!.video}
+            basePreset={resolvedPresetObj(qualityQueue.links[qualityQueue.index])}
+            cookieSource={qualityQueue.links[qualityQueue.index].cookieSource}
+            ruleId={qualityQueue.links[qualityQueue.index].ruleId}
+            isOverwrite={Boolean(qualityQueue.links[qualityQueue.index].preview?.lastDownload)}
+            batchProgress={{ current: qualityQueue.index + 1, total: qualityQueue.links.length }}
+            onSkip={
+              qualityQueue.links.length > 1
+                ? () =>
+                    setQualityQueue((current) =>
+                      current && current.index + 1 < current.links.length
+                        ? { ...current, index: current.index + 1 }
+                        : null,
+                    )
+                : undefined
+            }
+            onConfirm={async (selection: QualitySelection) => {
+              const currentLink = qualityQueue.links[qualityQueue.index]
+              const last = currentLink.preview?.lastDownload
+              if (
+                last &&
+                last.preset === selection.summary &&
+                !(await confirmWithUser({
+                  title: strings.pending.overwriteTitle,
+                  message: strings.pending.overwriteMessage(1),
+                  confirmLabel: strings.pending.overwriteConfirm,
+                  cancelLabel: strings.dialogs.cancel,
+                }))
+              ) {
+                return
+              }
+              const baseId = currentLink.presetId ?? followedPreset(currentLink) ?? qualityQueue.fallbackPresetId
+              await startPendingLinkWithQuality(currentLink.id, baseId, selection)
+              setQualityQueue((current) =>
+                current && current.index + 1 < current.links.length
+                  ? { ...current, index: current.index + 1 }
+                  : null,
+              )
+            }}
+            onConfirmFallback={async () => {
+              const currentLink = qualityQueue.links[qualityQueue.index]
+              await startPendingLinks([currentLink.id], "best-video")
+              setQualityQueue((current) =>
+                current && current.index + 1 < current.links.length
+                  ? { ...current, index: current.index + 1 }
+                  : null,
+              )
+            }}
+            onClose={() => setQualityQueue(null)}
+          />
+        )}
+      </Page>
+    </SizeOfContext>
   )
 }
 

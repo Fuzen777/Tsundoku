@@ -127,6 +127,7 @@ import {
   useSetWatchedSiteDisabled,
   useSetWatchedSourceDisabled,
   useSetWatchedSourcePinned,
+  useAppearanceOptions,
   useWatchedArrangement,
   useWatchedOptions,
   useWatchedSources,
@@ -152,6 +153,7 @@ import {
   useScheduleNow,
   useWatchedScheduleStatus,
 } from "../watchedSchedule"
+import { formatSizeTotal, sizeTotalTooltip, sumSizes, videoBytes } from "../sizeTotals"
 import { useWatchedCheckWave } from "../watchedCheckWave"
 import {
   activeDisplayPreset,
@@ -1824,6 +1826,8 @@ function AllNewItems({
   const allCombined = [...newItems, ...lockedItems]
   const rulePresets = useRulePresets(allCombined.map((item) => item.video))
   const qualityFlow = useWatchedQualityFlow()
+  const { data: appearance } = useAppearanceOptions()
+  const showSizeTotals = appearance?.showSizeTotals ?? true
   if (newItems.length === 0 && lockedItems.length === 0) {
     return <p className="text-fg-secondary">{text.allNewNone}</p>
   }
@@ -1854,9 +1858,16 @@ function AllNewItems({
       setActionError(describeWatchedError(caught))
     }
   }
+  const newSize = sumSizes(newItems, (item) => videoBytes(item.video))
+  const sizeTotal = showSizeTotals ? formatSizeTotal(newSize) : null
   return (
     <Card className="flex min-h-0 flex-col gap-2 p-4">
       {actionError && <StatusMessage tone="danger" {...actionError} />}
+      {sizeTotal && (
+        <p className="w-fit text-xs text-fg-secondary tabular-nums" data-tooltip={sizeTotalTooltip(newSize) ?? undefined}>
+          {strings.sizeTotals.totalSize(sizeTotal)}
+        </p>
+      )}
       <TabbedWatchedPicker
         scopeKey="allNew"
         fill
