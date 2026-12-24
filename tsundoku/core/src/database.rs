@@ -531,6 +531,8 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE queue_items ADD COLUMN exact_cut INTEGER NOT NULL DEFAULT 0;",
     // 58: per-source check schedule override JSON (`SourceScheduleOverride`, NULL = Follow Global; TSUN-144).
     "ALTER TABLE watched_sources ADD COLUMN schedule TEXT;",
+    // 59: where a download renamed while it ran goes once done (`PlannedMove` JSON; TSUN-167).
+    "ALTER TABLE queue_items ADD COLUMN move_when_done TEXT;",
 ];
 
 pub struct Database {

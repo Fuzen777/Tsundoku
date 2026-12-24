@@ -127,6 +127,11 @@ pub struct QueueItem {
     #[serde(skip)]
     #[ts(skip)]
     pub original_title: Option<String>,
+    /// Where its files go once it's done, when it was renamed while it ran and its new name's rule was followed
+    /// (`rename_following`). Kept through a pause and a restart; picking a folder or a package for it drops it.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub move_when_done: Option<PlannedMove>,
     pub state: QueueState,
     /// Download Again with the same preset: replace the file made before.
     pub overwrite: bool,
@@ -194,6 +199,14 @@ pub struct QueueItem {
     /// Re-encode at clip boundaries (`yt-dlp --force-keyframes-at-cuts`; `TSUN-131`).
     #[serde(default)]
     pub exact_cut: bool,
+}
+
+/// A folder a running download's files move to once it's done (`QueueItem::move_when_done`), and what gave it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedMove {
+    pub folder: String,
+    pub folder_from: Option<FolderFrom>,
 }
 
 /// What gave a download its folder (`QueueItem::folder_from`), as the rules decided when it was added.
@@ -1510,6 +1523,7 @@ impl DownloadQueue {
             file_name,
             custom_name,
             original_title,
+            move_when_done: None,
             password,
             video,
             preset: Some(preset),
@@ -1689,6 +1703,7 @@ impl DownloadQueue {
             file_name,
             custom_name,
             original_title,
+            move_when_done: None,
             password: None,
             video,
             preset: None,
@@ -1936,6 +1951,7 @@ impl DownloadQueue {
             file_name,
             custom_name,
             original_title,
+            move_when_done: None,
             password,
             video,
             preset: None,
@@ -2025,6 +2041,7 @@ impl DownloadQueue {
             file_name,
             custom_name: None,
             original_title: None,
+            move_when_done: None,
             password: None,
             video,
             preset: None,
@@ -2104,6 +2121,7 @@ impl DownloadQueue {
             file_name,
             custom_name: None,
             original_title: None,
+            move_when_done: None,
             password: None,
             video,
             preset: None,
@@ -2182,6 +2200,7 @@ impl DownloadQueue {
             file_name,
             custom_name: None,
             original_title: None,
+            move_when_done: None,
             password: None,
             video,
             preset: None,
@@ -2500,6 +2519,7 @@ impl DownloadQueue {
                 item.progress = None;
             }
             item.folder = folder;
+            item.move_when_done = None;
             item.folder_chosen = folder_chosen;
             item.folder_from = folder_from;
             self.store.set_folder(item)?;
@@ -2567,6 +2587,7 @@ impl DownloadQueue {
                             name: pkg.name.clone(),
                         });
                         item.package_id = Some(pkg.id);
+                        item.move_when_done = None;
                         self.store.set_folder(item)?;
                         count += 1;
                     }
@@ -2585,6 +2606,7 @@ impl DownloadQueue {
                         item.folder_chosen = false;
                         item.folder_from = folder_from;
                         item.package_id = None;
+                        item.move_when_done = None;
                         self.store.set_folder(item)?;
                         count += 1;
                     }
@@ -2793,7 +2815,7 @@ impl DownloadQueue {
 
     /// Where renaming a download to `new_name` would move it (`RenameMove`), or `None` when it stays: only a download
     /// that followed the defaults (the catch-all rule or the download folder, with no folder, package or rule picked
-    /// for it) and isn't running, once its new name matches a rule of its own that gives another folder.
+    /// for it), once its new name matches a rule of its own that gives another folder.
     pub fn rename_move(
         &self,
         id: i64,
@@ -2822,8 +2844,7 @@ impl DownloadQueue {
             Some(FolderFrom::DownloadFolder) => true,
             _ => false,
         };
-        if item.state == QueueState::Running
-            || item.folder_chosen
+        if item.folder_chosen
             || item.package_id.is_some()
             || item.rule_id.is_some()
             || !follows_defaults
@@ -2857,8 +2878,8 @@ impl DownloadQueue {
 
     /// Renames a download: updates its custom name immediately for Waiting/Stopped/Failed/Running items (applied on
     /// completion when Running), or renames files on disk and in History when Done. With `follow_rules`, a download
-    /// `rename_move` would move goes to its new rule's folder too: one not started yet starts over there, a done
-    /// one's files move.
+    /// `rename_move` would move goes to its new rule's folder too: one not running starts over there, a done one's
+    /// files move, and a running one's move once it's done (`QueueItem::move_when_done`).
     pub fn rename_following(
         &self,
         id: i64,
@@ -2887,6 +2908,10 @@ impl DownloadQueue {
                     if item.original_title.is_none() {
                         item.original_title = Some(item.video.title.clone());
                     }
+                    // The same name again changes nothing: a move already planned for it stays.
+                    if item.custom_name.as_ref() != Some(&valid) {
+                        item.move_when_done = None;
+                    }
                     item.custom_name = Some(valid.clone());
                     item.video.title = valid;
                     let moved = match &moving {
@@ -2897,9 +2922,17 @@ impl DownloadQueue {
                             item.progress = None;
                             item.folder = folder.clone();
                             item.folder_from = from.clone();
+                            item.move_when_done = None;
                             true
                         }
-                        _ => false,
+                        Some((folder, from, _)) => {
+                            item.move_when_done = Some(PlannedMove {
+                                folder: folder.clone(),
+                                folder_from: from.clone(),
+                            });
+                            false
+                        }
+                        None => false,
                     };
                     self.store.update(item)?;
                     if moved {
@@ -2959,7 +2992,7 @@ impl DownloadQueue {
         };
         let updated = match moving {
             Some((folder, from, _)) => {
-                self.move_done_files(updated, done_id, &known_folder, folder, from)?
+                self.move_done_files(updated.id, done_id, &known_folder, folder, from)?
             }
             None => updated,
         };
@@ -2968,17 +3001,18 @@ impl DownloadQueue {
     }
 
     /// Moves a done download's files, renamed just before, into the folder its new name's rule gives, and keeps the new
-    /// place with it and in the history.
+    /// place with it and in the history. When some can't be moved (one is open elsewhere), it stays in its folder,
+    /// with the paths of those that did move, and the error says why.
     fn move_done_files(
         &self,
-        item: QueueItem,
+        id: i64,
         download_id: i64,
         from_folder: &Path,
         folder: String,
         folder_from: Option<FolderFrom>,
     ) -> Result<QueueItem, DownloadError> {
         let bases = HashMap::from([(download_id, from_folder.to_path_buf())]);
-        let (_, primaries) = self
+        let (outcome, primaries) = self
             .history
             .move_download_files(&[download_id], Path::new(&folder), &bases)
             .map_err(|error| DownloadError::Folder {
@@ -2986,16 +3020,24 @@ impl DownloadQueue {
                 detail: error.to_string(),
             })?;
         let mut state = lock(&self.state);
-        let entry = find(&mut state.items, item.id)?;
-        entry.folder = folder;
-        entry.folder_from = folder_from;
+        let entry = find(&mut state.items, id)?;
+        if outcome.failed.is_empty() {
+            entry.folder = folder;
+            entry.folder_from = folder_from;
+        }
         if let (Some(result), Some(primary)) = (entry.result.as_mut(), primaries.get(&download_id))
         {
             result.file_path = primary.clone();
         }
         self.store.update(entry)?;
         self.store.set_folder(entry)?;
-        Ok(entry.clone())
+        match outcome.failed.into_iter().next() {
+            Some(failed) => Err(DownloadError::Folder {
+                path: failed.path,
+                detail: failed.reason,
+            }),
+            None => Ok(entry.clone()),
+        }
     }
 
     /// Synchronizes a finished queue item after its record was renamed from History.
@@ -3965,6 +4007,8 @@ impl DownloadQueue {
         // The links inside a post it downloaded, for Pending once the queue's lock is let go.
         let mut post_links = Vec::new();
         let mut long_path_notice = None;
+        // Where a download renamed while it ran goes now that it's done, moved once the queue's lock is let go.
+        let mut planned_move = None;
         let mut state = lock(&self.state);
         let running = state.running.remove(&job.id);
         let elapsed = running
@@ -4135,6 +4179,10 @@ impl DownloadQueue {
                     }
                     match self.record(item, &files, &shared, format) {
                         Ok(result) => {
+                            planned_move = item
+                                .move_when_done
+                                .take()
+                                .map(|planned| (result.download_id, item.folder.clone(), planned));
                             item.state = QueueState::Done;
                             item.result = Some(result);
                             remove_folder(&job.temp_folder);
@@ -4189,6 +4237,23 @@ impl DownloadQueue {
         // download was stopped or removed.
         if let Some(offer) = &job.window_offer {
             offer.settle(stopped);
+        }
+        if let Some((download_id, from, planned)) = planned_move
+            && let Err(error) = self.move_done_files(
+                job.id,
+                download_id,
+                Path::new(&from),
+                planned.folder.clone(),
+                planned.folder_from,
+            )
+        {
+            debug_log::write(
+                Area::Downloads,
+                format_args!(
+                    "#{} couldn't move to {} once done: {error:?}",
+                    job.id, planned.folder
+                ),
+            );
         }
         crate::post_links::send(&post_links);
         if let Some(notice) = long_path_notice {

@@ -1001,6 +1001,7 @@ pub(super) fn item_in(state: QueueState) -> QueueItem {
         file_name: None,
         custom_name: None,
         original_title: None,
+        move_when_done: None,
         state,
         overwrite: false,
         added_at: 0,
@@ -4157,10 +4158,183 @@ fn pasted_direct_file_adds_as_direct_download() {
     wait_until("finishes", || test.state(item.id) == Some(QueueState::Done));
 }
 
-#[test]
-fn renaming_a_download_that_followed_the_defaults_offers_its_new_rules_folder() {
+/// A rule sending what has "lecture" in its title to `folder`.
+fn lecture_rule(folder: &Path) -> crate::rules::FolderRule {
     use crate::rules::{FolderRule, RuleCondition, RuleField, RuleOperator};
 
+    FolderRule {
+        id: "lectures".to_owned(),
+        name: "Lectures".to_owned(),
+        enabled: true,
+        manual: false,
+        conditions: vec![RuleCondition {
+            field: RuleField::Title,
+            operator: RuleOperator::Contains,
+            value: "lecture".to_owned(),
+            case_sensitive: false,
+            join: crate::rules::ConditionJoin::All,
+        }],
+        folder: folder.display().to_string(),
+        folder_overrides: Vec::new(),
+        file_name: String::new(),
+        missing_values: crate::rules::MissingValues::StandIn,
+        preset_id: None,
+        download_right_away: None,
+        unpack: None,
+        seed: None,
+        torrent_folder: None,
+        take_browser: None,
+        cookies_from: None,
+        inspect_remote_zip: None,
+        join: crate::rules::ConditionJoin::All,
+    }
+}
+
+#[test]
+fn a_download_renamed_while_it_runs_moves_to_its_new_rules_folder_once_done() {
+    let test = Test::new();
+    let lectures = test.folder.path().join("lectures");
+    test.settings
+        .update(|settings| {
+            for preset in &mut settings.presets.list {
+                preset.folder = None;
+            }
+            settings.rules.list.insert(0, lecture_rule(&lectures));
+        })
+        .unwrap();
+    let finish = |id: i64, name: &str| {
+        let folder = PathBuf::from(test.item(id).folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join(name);
+        std::fs::write(&file, b"video-bytes").unwrap();
+        test.runner.complete(
+            id,
+            JobOutcome::Finished {
+                files: vec![file],
+                format: Some("mp4".to_owned()),
+                shared: Vec::new(),
+            },
+        );
+        folder
+    };
+    let run = |name: &str| {
+        let id = test.add(name);
+        wait_until("it runs", || test.state(id) == Some(QueueState::Running));
+        id
+    };
+    let planned = |id: i64| test.item(id).move_when_done.map(|planned| planned.folder);
+    let lectures_folder = Some(lectures.display().to_string());
+
+    let moved = run("moved");
+    let by_site = test.item(moved).folder;
+    assert!(
+        test.queue
+            .rename_move(moved, "Lecture One")
+            .unwrap()
+            .is_some()
+    );
+    test.queue
+        .rename_following(moved, "Lecture One", true)
+        .unwrap();
+    assert_eq!(
+        test.item(moved).folder,
+        by_site,
+        "it goes on where it downloads"
+    );
+    assert_eq!(planned(moved), lectures_folder);
+    // The plan is saved, and survives the same name given again.
+    let saved = QueueStore::new(Arc::clone(&test.database)).load().unwrap();
+    let saved = saved.iter().find(|item| item.id == moved).unwrap();
+    assert_eq!(saved.move_when_done, test.item(moved).move_when_done);
+    test.queue
+        .rename_following(moved, "Lecture One", false)
+        .unwrap();
+    assert_eq!(planned(moved), lectures_folder);
+    finish(moved, "moved.mkv");
+    let expected = lectures.join("Lecture One.mkv");
+    wait_until("its file moved", || {
+        test.item(moved).folder == lectures.display().to_string()
+    });
+    assert!(expected.exists());
+    let done = test.item(moved);
+    assert_eq!(done.move_when_done, None);
+    let result = done.result.unwrap();
+    assert_eq!(result.file_path, expected.display().to_string());
+    assert_eq!(
+        test.history.files_of(result.download_id).unwrap()[0].path,
+        expected.display().to_string(),
+        "the history follows"
+    );
+
+    // Another name that no rule takes drops the plan, and it stays in its folder.
+    let kept = run("kept");
+    test.queue
+        .rename_following(kept, "Lecture Two", true)
+        .unwrap();
+    test.queue.rename_following(kept, "Holiday", false).unwrap();
+    assert_eq!(planned(kept), None);
+    let folder = finish(kept, "kept.mkv");
+    wait_until("it finishes", || test.state(kept) == Some(QueueState::Done));
+    assert!(folder.join("Holiday.mkv").exists());
+
+    // Paused, it keeps the plan; a folder picked for it then drops it.
+    let paused = run("paused");
+    test.queue
+        .rename_following(paused, "Lecture Three", true)
+        .unwrap();
+    test.queue.stop(paused).unwrap();
+    wait_until("it pauses", || {
+        test.state(paused) == Some(QueueState::Stopped)
+    });
+    assert_eq!(planned(paused), lectures_folder);
+    let picked = test.folder.path().join("picked").display().to_string();
+    test.queue.set_folder(paused, Some(picked)).unwrap();
+    assert_eq!(planned(paused), None);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_done_download_whose_file_cant_move_stays_in_its_folder() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let test = Test::new();
+    let id = test.add("held");
+    wait_until("it runs", || test.state(id) == Some(QueueState::Running));
+    let folder = PathBuf::from(test.item(id).folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("held.mkv");
+    std::fs::write(&file, b"video-bytes").unwrap();
+    test.runner.complete(
+        id,
+        JobOutcome::Finished {
+            files: vec![file.clone()],
+            format: Some("mp4".to_owned()),
+            shared: Vec::new(),
+        },
+    );
+    wait_until("it finishes", || test.state(id) == Some(QueueState::Done));
+    let before = test.item(id);
+    let download_id = before.result.as_ref().unwrap().download_id;
+    // Open in a program that shares it for reading only.
+    let _held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&file)
+        .unwrap();
+    let target = test.folder.path().join("elsewhere").display().to_string();
+    assert!(
+        test.queue
+            .move_done_files(id, download_id, &folder, target, None)
+            .is_err()
+    );
+    let after = test.item(id);
+    assert_eq!(after.folder, before.folder);
+    assert_eq!(after.result, before.result);
+    assert!(file.exists());
+}
+
+#[test]
+fn renaming_a_download_that_followed_the_defaults_offers_its_new_rules_folder() {
     let test = Test::new();
     let lectures = test.folder.path().join("lectures");
     test.settings
@@ -4170,35 +4344,7 @@ fn renaming_a_download_that_followed_the_defaults_offers_its_new_rules_folder() 
             for preset in &mut settings.presets.list {
                 preset.folder = None;
             }
-            settings.rules.list.insert(
-                0,
-                FolderRule {
-                    id: "lectures".to_owned(),
-                    name: "Lectures".to_owned(),
-                    enabled: true,
-                    manual: false,
-                    conditions: vec![RuleCondition {
-                        field: RuleField::Title,
-                        operator: RuleOperator::Contains,
-                        value: "lecture".to_owned(),
-                        case_sensitive: false,
-                        join: crate::rules::ConditionJoin::All,
-                    }],
-                    folder: lectures.display().to_string(),
-                    folder_overrides: Vec::new(),
-                    file_name: String::new(),
-                    missing_values: crate::rules::MissingValues::StandIn,
-                    preset_id: None,
-                    download_right_away: None,
-                    unpack: None,
-                    seed: None,
-                    torrent_folder: None,
-                    take_browser: None,
-                    cookies_from: None,
-                    inspect_remote_zip: None,
-                    join: crate::rules::ConditionJoin::All,
-                },
-            );
+            settings.rules.list.insert(0, lecture_rule(&lectures));
         })
         .unwrap();
     let first = test.add("first");
@@ -4208,8 +4354,7 @@ fn renaming_a_download_that_followed_the_defaults_offers_its_new_rules_folder() 
     });
     let by_site = test.item(second).folder;
 
-    // A running download is left where it is; a waiting one is offered the rule its new name matches.
-    assert_eq!(test.queue.rename_move(first, "Lecture One").unwrap(), None);
+    // Each is offered the rule its new name matches.
     assert_eq!(test.queue.rename_move(second, "Holiday").unwrap(), None);
     let offered = test
         .queue
