@@ -22,11 +22,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use std::time::Instant;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::links::MagnetLink;
-use super::{AddedTorrents, Origin, Torrents};
+use super::{AddedTorrents, Origin, RecentRecording, Torrents};
 use crate::debug_log::{self, Area};
 use crate::pending::files::MAX_FILE_BYTES;
 use crate::settings::TorrentHandlers;
@@ -342,16 +344,24 @@ fn exe_in(command: &str) -> Option<PathBuf> {
     (!exe.is_empty()).then(|| PathBuf::from(exe))
 }
 
+/// Normalizes a path for case-insensitive Windows comparison without touching the filesystem.
+fn plain_normalized_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    text.strip_prefix(r"\\?\")
+        .unwrap_or(&text)
+        .replace('/', r"\")
+        .to_lowercase()
+}
+
+/// Canonicalizes (when present on disk) and normalizes a path for case-insensitive race deduplication.
+pub(super) fn normalized_path(path: &Path) -> String {
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    plain_normalized_path(&resolved)
+}
+
 /// Whether two paths name the same file, ignoring case and a verbatim prefix, as Windows does.
 fn same_path(first: &Path, second: &Path) -> bool {
-    let plain = |path: &Path| {
-        let text = path.display().to_string();
-        text.strip_prefix(r"\\?\")
-            .unwrap_or(&text)
-            .replace('/', r"\")
-            .to_lowercase()
-    };
-    plain(first) == plain(second)
+    plain_normalized_path(first) == plain_normalized_path(second)
 }
 
 impl Torrents {
@@ -414,9 +424,13 @@ impl Torrents {
     }
 
     /// Adds what Windows opened with Tsundoku, as a pasted magnet link or a dropped .torrent file is, started once
-    /// read when Download Right Away says so, as the clipboard shortcut's are. A file that isn't a torrent is left
-    /// alone: `None`, as for nothing added.
+    /// read when Download Right Away says so, as the clipboard shortcut's are. A file that isn't a torrent, or one
+    /// just adopted from the browser, is left alone: `None`, as for nothing added.
     pub fn add_opened(&self, opened: &Opened) -> Option<AddedTorrents> {
+        self.add_opened_at(opened, Instant::now())
+    }
+
+    pub(super) fn add_opened_at(&self, opened: &Opened, now: Instant) -> Option<AddedTorrents> {
         match opened {
             Opened::Magnet(link) => self
                 .insert_magnets(std::slice::from_ref(link), Origin::Opened, false)
@@ -426,14 +440,49 @@ impl Torrents {
                     || path.display().to_string(),
                     |name| name.to_string_lossy().into_owned(),
                 );
+                let norm = normalized_path(path);
+                if self.is_recently_adopted_path(&norm, now) {
+                    debug_log::write(
+                        Area::Torrents,
+                        format_args!(
+                            "{name} opened with Tsundoku, silently ignored: recently adopted from browser"
+                        ),
+                    );
+                    return None;
+                }
                 let bytes = fs::metadata(path)
                     .ok()
                     .filter(|metadata| metadata.len() <= MAX_FILE_BYTES)
                     .and_then(|_| fs::read(path).ok());
                 match bytes.map(|bytes| self.engine.read_file(&bytes)) {
-                    Some(Ok(contents)) => self
-                        .add_read(&name, Ok(contents), Origin::Opened, None, false)
-                        .ok(),
+                    Some(Ok(contents)) => {
+                        if self.is_recently_adopted_hashes(
+                            contents.v1.as_deref(),
+                            contents.v2.as_deref(),
+                            now,
+                        ) {
+                            debug_log::write(
+                                Area::Torrents,
+                                format_args!(
+                                    "{name} opened with Tsundoku, silently ignored: recently adopted from browser"
+                                ),
+                            );
+                            return None;
+                        }
+                        self.add_read_inner(
+                            &name,
+                            Ok(contents),
+                            Origin::Opened,
+                            None,
+                            false,
+                            Some(RecentRecording::OpenedFile {
+                                path: norm,
+                                at: now,
+                            }),
+                        )
+                        .ok()
+                        .map(|(added, _)| added)
+                    }
                     _ => {
                         debug_log::write(
                             Area::Torrents,

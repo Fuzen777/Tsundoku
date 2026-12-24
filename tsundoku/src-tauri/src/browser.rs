@@ -3,7 +3,7 @@
 //! passes messages on (`helper_mode`), before anything of Tauri runs.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -248,19 +248,31 @@ impl TakeSink for QueueTakeSink {
         &self,
         name: &str,
         bytes: &[u8],
+        source_path: Option<&Path>,
         skip_duplicate: bool,
     ) -> Result<bool, String> {
         let torrents = self
             .torrents
             .upgrade()
             .ok_or_else(|| "the torrent list is closed".to_owned())?;
-        torrents
-            .add_browser_file(name, bytes, skip_duplicate)
-            .map(|added| {
-                if added.added == 0 && added.already_here > 0 {
+        let outcome = match source_path {
+            Some(path) => torrents.add_adopted_browser_file(name, bytes, path, skip_duplicate),
+            None => torrents
+                .add_browser_file(name, bytes, skip_duplicate)
+                .map(|added| tsundoku_core::torrents::AdoptedBrowserTorrent {
+                    added,
+                    suppress_already_here: false,
+                }),
+        };
+        outcome
+            .map(|result| {
+                if result.added.added == 0
+                    && result.added.already_here > 0
+                    && !result.suppress_already_here
+                {
                     crate::background::browser_torrent_already_here(&self.app, name);
                 }
-                added.added > 0 || added.already_here > 0
+                result.added.added > 0 || result.added.already_here > 0
             })
             .map_err(|error| error.to_string())
     }

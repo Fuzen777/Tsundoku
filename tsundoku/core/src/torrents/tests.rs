@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
-use super::folder::SETTLE;
+use super::folder::{RECYCLE_SETTLE, SETTLE};
 use super::handlers::fake::FakeAssociations;
 use super::handlers::{Opened, Opener};
 use super::*;
@@ -3705,19 +3705,68 @@ fn one_here_already_or_downloaded_before_is_left_alone_where_it_is() {
 fn the_recycle_bin_switch_sends_each_file_there_once_added() {
     let test = Test::new();
     let folder = test.take_from_folder(true, true);
-    test.torrents.look_in_folder(Instant::now());
+    let now = Instant::now();
+    test.torrents.look_in_folder(now);
     test.save_in(&folder, "Holiday.torrent", &hash(1));
-    test.torrents.look_in_folder(Instant::now());
+    test.torrents.look_in_folder(now);
     assert_eq!(test.hashes(), [hash(1)]);
+    assert!(
+        lock(&test.recycle_bin.recycled).is_empty(),
+        "newly added file stays on disk during the settle period"
+    );
+    assert!(folder.join("Holiday.torrent").exists());
+
+    test.torrents
+        .look_in_folder(now + RECYCLE_SETTLE - Duration::from_millis(1));
+    assert!(
+        lock(&test.recycle_bin.recycled).is_empty(),
+        "still waiting before RECYCLE_SETTLE elapses"
+    );
+
+    test.torrents.look_in_folder(now + RECYCLE_SETTLE);
     assert_eq!(
         lock(&test.recycle_bin.recycled).as_slice(),
         [folder.join("Holiday.torrent")]
     );
-    test.torrents.look_in_folder(Instant::now());
     assert_eq!(
         test.remembered(),
         Vec::<String>::new(),
-        "a file gone is forgotten"
+        "a recycled file is forgotten"
+    );
+}
+
+#[test]
+fn pending_recycle_is_cancelled_when_file_changes_or_recycle_is_turned_off() {
+    let test = Test::new();
+    let folder = test.take_from_folder(true, true);
+    let now = Instant::now();
+    test.torrents.look_in_folder(now);
+
+    // Turning Recycle Bin off before RECYCLE_SETTLE cancels the pending recycle.
+    test.save_in(&folder, "Keep.torrent", &hash(1));
+    test.torrents.look_in_folder(now);
+    assert_eq!(test.hashes(), [hash(1)]);
+    test.take_from_folder(true, false);
+    test.torrents.look_in_folder(now + RECYCLE_SETTLE);
+    assert!(lock(&test.recycle_bin.recycled).is_empty());
+    assert!(folder.join("Keep.torrent").exists());
+
+    // Rewriting a file under the same name before RECYCLE_SETTLE cancels recycling the original entry.
+    test.take_from_folder(true, true);
+    test.save_in(&folder, "Swap.torrent", &hash(2));
+    test.torrents.look_in_folder(now + RECYCLE_SETTLE * 2);
+    assert_eq!(test.hashes(), [hash(1), hash(2)]);
+    let replacement = test.engine.torrent_file(holiday(Some(&hash(3)), None));
+    std::fs::write(folder.join("Swap.torrent"), &replacement).unwrap();
+    // Advance past the first settle, which cancels recycling the old file and adds the new one.
+    test.torrents.look_in_folder(now + RECYCLE_SETTLE * 3);
+    assert!(lock(&test.recycle_bin.recycled).is_empty());
+    assert_eq!(test.hashes(), [hash(1), hash(2), hash(3)]);
+    // After the new file's own settle elapses, it moves to the Recycle Bin.
+    test.torrents.look_in_folder(now + RECYCLE_SETTLE * 4);
+    assert_eq!(
+        lock(&test.recycle_bin.recycled).as_slice(),
+        [folder.join("Swap.torrent")]
     );
 }
 
@@ -3880,9 +3929,10 @@ fn what_windows_opens_with_tsundoku_is_added_as_pasted_and_junk_is_left_alone() 
     assert_eq!(added.added, 1);
     let read = test.wait_for_state(test.only().id, TorrentState::Ready);
     assert!(!read.copied);
-    assert!(
-        lock(&test.listener.announced).is_empty(),
-        "the window comes forward instead"
+    assert_eq!(
+        lock(&test.listener.announced).as_slice(),
+        ["Holiday"],
+        "genuine opened magnets announce via normal background notification"
     );
     assert_eq!(
         test.torrents
@@ -3907,6 +3957,11 @@ fn what_windows_opens_with_tsundoku_is_added_as_pasted_and_junk_is_left_alone() 
             .added,
         1
     );
+    assert_eq!(
+        lock(&test.listener.announced).as_slice(),
+        ["Holiday", "Holiday"],
+        "genuine opened .torrent files announce too"
+    );
     assert!(file.exists(), "the file opened stays where it is");
 
     let page = folder.join("page.torrent");
@@ -3917,6 +3972,140 @@ fn what_windows_opens_with_tsundoku_is_added_as_pasted_and_junk_is_left_alone() 
         2,
         "nothing for a file that isn't one"
     );
+}
+
+#[test]
+fn recently_adopted_browser_torrent_silently_deduplicates_os_open_until_window_expires() {
+    let test = Test::new();
+    let folder = test.folder.path().join("AdoptRace");
+    std::fs::create_dir_all(&folder).unwrap();
+    let adopted_file = folder.join("Race.torrent");
+    let copy_file = folder.join("RaceCopy.torrent");
+    let bytes = test.engine.torrent_file(holiday(Some(&hash(1)), None));
+    std::fs::write(&adopted_file, &bytes).unwrap();
+    std::fs::write(&copy_file, &bytes).unwrap();
+
+    let now = Instant::now();
+    let adopted = test
+        .torrents
+        .add_adopted_browser_file_at("Race.torrent", &bytes, &adopted_file, false, now)
+        .unwrap();
+    assert_eq!(adopted.added.added, 1);
+    assert!(!adopted.suppress_already_here);
+
+    // Same path inside RECENT_ADOPT_WINDOW -> silently ignored.
+    assert_eq!(
+        test.torrents.add_opened_at(
+            &Opened::File(adopted_file.clone()),
+            now + Duration::from_secs(1)
+        ),
+        None
+    );
+    // Different path with the same info hash inside RECENT_ADOPT_WINDOW -> silently ignored.
+    assert_eq!(
+        test.torrents.add_opened_at(
+            &Opened::File(copy_file.clone()),
+            now + Duration::from_secs(2)
+        ),
+        None
+    );
+
+    // Adopting an already-present torrent still records it in the recent-adopt window.
+    let re_adopted = test
+        .torrents
+        .add_adopted_browser_file_at(
+            "Race.torrent",
+            &bytes,
+            &adopted_file,
+            false,
+            now + Duration::from_secs(5),
+        )
+        .unwrap();
+    assert_eq!(re_adopted.added.already_here, 1);
+    assert!(!re_adopted.suppress_already_here);
+    assert_eq!(
+        test.torrents.add_opened_at(
+            &Opened::File(adopted_file.clone()),
+            now + Duration::from_secs(12),
+        ),
+        None,
+        "re-adopt refreshed the dedupe window"
+    );
+
+    // Once RECENT_ADOPT_WINDOW expires, a genuine OS open reports already_here == 1.
+    assert_eq!(
+        test.torrents
+            .add_opened_at(
+                &Opened::File(adopted_file),
+                now + Duration::from_secs(5) + RECENT_ADOPT_WINDOW,
+            )
+            .unwrap()
+            .already_here,
+        1
+    );
+}
+
+#[test]
+fn os_open_beating_browser_adopt_suppresses_duplicate_adopt_notice_for_same_file_only() {
+    let test = Test::new();
+    let folder = test.folder.path().join("ReverseRace");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("Fast.torrent");
+    let other_file = folder.join("OtherFast.torrent");
+    let bytes = test.engine.torrent_file(holiday(Some(&hash(4)), None));
+    std::fs::write(&file, &bytes).unwrap();
+    std::fs::write(&other_file, &bytes).unwrap();
+
+    let now = Instant::now();
+    assert_eq!(
+        test.torrents
+            .add_opened_at(&Opened::File(file.clone()), now)
+            .unwrap()
+            .added,
+        1
+    );
+
+    // Same file adopted within RECENT_ADOPT_WINDOW suppresses the duplicate notice.
+    let same_path = test
+        .torrents
+        .add_adopted_browser_file_at(
+            "Fast.torrent",
+            &bytes,
+            &file,
+            false,
+            now + Duration::from_secs(1),
+        )
+        .unwrap();
+    assert_eq!(same_path.added.already_here, 1);
+    assert!(same_path.suppress_already_here);
+
+    // Different file path is NOT suppressed as the same reverse race.
+    let diff_path = test
+        .torrents
+        .add_adopted_browser_file_at(
+            "OtherFast.torrent",
+            &bytes,
+            &other_file,
+            false,
+            now + Duration::from_secs(1),
+        )
+        .unwrap();
+    assert_eq!(diff_path.added.already_here, 1);
+    assert!(!diff_path.suppress_already_here);
+
+    // Same file after RECENT_ADOPT_WINDOW expires is NOT suppressed.
+    let expired = test
+        .torrents
+        .add_adopted_browser_file_at(
+            "Fast.torrent",
+            &bytes,
+            &file,
+            false,
+            now + RECENT_ADOPT_WINDOW,
+        )
+        .unwrap();
+    assert_eq!(expired.added.already_here, 1);
+    assert!(!expired.suppress_already_here);
 }
 
 #[test]

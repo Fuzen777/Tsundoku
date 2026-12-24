@@ -15,7 +15,7 @@
 //! each look while it changes, and left alone as no torrent once it hasn't changed for `SETTLE`. A folder that's gone
 //! (an unplugged drive) is looked for again at each look, and what arrived meanwhile is taken once it's back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,32 @@ pub const LOOK_EVERY: Duration = Duration::from_secs(2);
 
 /// How long a .torrent file that doesn't read as a torrent is given, unchanged, before it's left alone as no torrent.
 pub const SETTLE: Duration = Duration::from_secs(10);
+
+/// How long a newly arrived .torrent file stays on disk after being added before moving to the Recycle Bin, so a
+/// browser launching "Open with Tsundoku" does not hit a missing-file error.
+pub const RECYCLE_SETTLE: Duration = Duration::from_secs(2);
+
+/// Whether a Recycle Bin error looks like a transient sharing violation or access lock that should be retried.
+/// `unpack::files::recycle` formats `SHFileOperationW` codes into `io::Error::other("... (0x...)")`, so check both
+/// structured OS errors and those hex markers.
+pub(crate) fn is_retryable_recycle_error(error: &io::Error, path: &Path) -> bool {
+    if error.kind() == io::ErrorKind::NotFound || !path.exists() {
+        return false;
+    }
+    if error.kind() == io::ErrorKind::PermissionDenied
+        || error.kind() == io::ErrorKind::WouldBlock
+        || matches!(error.raw_os_error(), Some(5 | 32 | 33))
+    {
+        return true;
+    }
+    if error.kind() == io::ErrorKind::Other {
+        let text = error.to_string().to_ascii_lowercase();
+        return ["(0x5)", "(0x20)", "(0x21)", "(0x78)"]
+            .iter()
+            .any(|code| text.contains(code));
+    }
+    false
+}
 
 /// The file in the torrents' metadata folder that remembers the files known.
 const KEPT_FILE: &str = "folder.json";
@@ -104,6 +130,8 @@ pub(super) struct FolderWatch {
     loaded: bool,
     /// Files that didn't read as torrents yet, by name: as they were, and since when they were so.
     unsettled: HashMap<String, (KnownFile, Instant)>,
+    /// Files already added whose move to the Recycle Bin waits `RECYCLE_SETTLE`, by name.
+    pending_recycle: HashMap<String, (KnownFile, Instant)>,
     state: Option<TorrentFolderState>,
 }
 
@@ -152,6 +180,7 @@ impl Torrents {
                 );
             }
             watch.unsettled.clear();
+            watch.pending_recycle.clear();
             watch.state = Some(TorrentFolderState::Off);
             return;
         }
@@ -175,7 +204,10 @@ impl Torrents {
         watch.state = Some(TorrentFolderState::Looking);
         let shown = folder.display().to_string();
         let FolderWatch {
-            kept, unsettled, ..
+            kept,
+            unsettled,
+            pending_recycle,
+            ..
         } = &mut *watch;
         // Just turned on, another folder, or nothing remembered: what's there now is left alone.
         let Some(kept) = kept.as_mut().filter(|kept| kept.folder == shown) else {
@@ -193,14 +225,61 @@ impl Torrents {
             self.keep_folder_files(&remembered);
             *kept = Some(remembered);
             unsettled.clear();
+            pending_recycle.clear();
             return;
         };
+        if !settings.recycle {
+            pending_recycle.clear();
+        }
+        let mut recycled_names = HashSet::new();
+        if settings.recycle {
+            pending_recycle.retain(|_, (known, _)| listed.contains(known));
+            let due: Vec<(String, KnownFile, Instant)> = pending_recycle
+                .iter()
+                .filter(|(_, (_, since))| now.saturating_duration_since(*since) >= RECYCLE_SETTLE)
+                .map(|(name, (known, since))| (name.clone(), known.clone(), *since))
+                .collect();
+            for (name, known, since) in due {
+                pending_recycle.remove(&name);
+                let path = folder.join(&name);
+                match self.recycle_bin.recycle(&path) {
+                    Ok(()) => {
+                        debug_log::write(
+                            Area::Torrents,
+                            format_args!("{name} moved to the Recycle Bin"),
+                        );
+                        recycled_names.insert(name);
+                    }
+                    Err(error) => {
+                        if is_retryable_recycle_error(&error, &path)
+                            && now.saturating_duration_since(since) < RECYCLE_SETTLE + SETTLE
+                        {
+                            pending_recycle.insert(name, (known, since));
+                        } else {
+                            debug_log::write(
+                                Area::Torrents,
+                                format_args!(
+                                    "{name} stays in the folder: the Recycle Bin refused it ({error})"
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
         let mut changed = false;
         for file in &listed {
             if kept.files.contains(file) {
                 continue;
             }
-            match self.take_from_folder(&folder.join(&file.name), file, now, unsettled, &settings) {
+            match self.take_from_folder(
+                &folder.join(&file.name),
+                file,
+                now,
+                unsettled,
+                pending_recycle,
+                &settings,
+            ) {
                 Outcome::Done => {
                     kept.files.push(file.clone());
                     changed = true;
@@ -211,8 +290,11 @@ impl Torrents {
         // Files gone (sent to the Recycle Bin, moved, deleted) are forgotten, so what's remembered stays as small as
         // what's there.
         let before = kept.files.len();
-        kept.files.retain(|file| listed.contains(file));
+        kept.files
+            .retain(|file| listed.contains(file) && !recycled_names.contains(&file.name));
         unsettled.retain(|name, _| listed.iter().any(|file| file.name == *name));
+        pending_recycle
+            .retain(|name, (known, _)| listed.contains(known) && !recycled_names.contains(name));
         if changed || kept.files.len() != before {
             self.keep_folder_files(kept);
         }
@@ -227,6 +309,7 @@ impl Torrents {
         file: &KnownFile,
         now: Instant,
         unsettled: &mut HashMap<String, (KnownFile, Instant)>,
+        pending_recycle: &mut HashMap<String, (KnownFile, Instant)>,
         settings: &TorrentFolderSettings,
     ) -> Outcome {
         let name = &file.name;
@@ -273,18 +356,7 @@ impl Torrents {
         match self.add_read(name, Ok(contents), Origin::Folder, None, false) {
             Ok(added) if added.added > 0 => {
                 if settings.recycle {
-                    match self.recycle_bin.recycle(path) {
-                        Ok(()) => debug_log::write(
-                            Area::Torrents,
-                            format_args!("{name} moved to the Recycle Bin"),
-                        ),
-                        Err(error) => debug_log::write(
-                            Area::Torrents,
-                            format_args!(
-                                "{name} stays in the folder: the Recycle Bin refused it ({error})"
-                            ),
-                        ),
-                    }
+                    pending_recycle.insert(name.clone(), (file.clone(), now));
                 }
                 Outcome::Done
             }

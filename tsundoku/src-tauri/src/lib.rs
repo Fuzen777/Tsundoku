@@ -435,6 +435,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     app.manage(Arc::new(PreviewService::keeping_listings(Arc::clone(
         &database,
     ))));
+    app.manage(Arc::clone(&settings));
     background::start(app.handle(), &settings);
     // Click'n'Load buttons' links, while Settings → Adding Links takes them.
     app.manage(click_n_load::ClickNLoad::default());
@@ -443,7 +444,6 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         Arc::clone(&database),
         Arc::clone(&settings),
     )));
-    app.manage(settings);
     if debug_log::verbose() {
         debug_log::write_verbose(
             Area::App,
@@ -625,10 +625,10 @@ pub fn run() {
                 .get_webview_window("main")
                 .expect("tauri.conf.json defines the main window");
             app.manage(appearance::Backdrop::detect());
+            app.manage(toast_overlay::ToastOverlayState::default());
 
             let tool_manager =
                 open_data(app).unwrap_or_else(|error| start_failure::fail(&error.to_string()));
-            app.manage(toast_overlay::ToastOverlayState::default());
             app.manage(check_window::CheckWindow::default());
             check_window::open_from_environment(app.handle());
             whats_new::note_start(

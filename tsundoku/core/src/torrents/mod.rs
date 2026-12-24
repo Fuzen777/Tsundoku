@@ -36,7 +36,7 @@ mod store;
 pub mod web_links;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -55,6 +55,7 @@ pub use self::engine::{
     TrackerStatus,
 };
 use self::folder::FolderWatch;
+pub(crate) use self::folder::is_retryable_recycle_error;
 pub use self::folder::{
     LOOK_EVERY as FOLDER_LOOK_EVERY, RecycleBin, SystemRecycleBin, TorrentFolderState,
     TorrentFolderStatus,
@@ -95,6 +96,44 @@ pub const SITE: &str = "torrent";
 
 /// The site as people know it.
 pub const SITE_NAME: &str = "Torrent";
+
+/// How long recently browser-adopted and OS-opened `.torrent` files stay remembered to deduplicate races between
+/// the browser extension and Windows' `Open with Tsundoku`.
+pub const RECENT_ADOPT_WINDOW: Duration = Duration::from_secs(10);
+
+/// Result of adding a browser-adopted `.torrent` file, including whether an `Already in Torrents` notification
+/// should be suppressed because Windows already opened the same file moments earlier.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AdoptedBrowserTorrent {
+    pub added: AddedTorrents,
+    pub suppress_already_here: bool,
+}
+
+struct RecentTorrentEvent {
+    v1: Option<String>,
+    v2: Option<String>,
+    path: Option<String>,
+    at: Instant,
+}
+
+impl RecentTorrentEvent {
+    fn matches_path(&self, normalized: &str) -> bool {
+        self.path.as_deref() == Some(normalized)
+    }
+
+    fn matches_hashes(&self, v1: Option<&str>, v2: Option<&str>) -> bool {
+        (v1.is_some() && self.v1.as_deref() == v1) || (v2.is_some() && self.v2.as_deref() == v2)
+    }
+}
+
+enum RecentRecording {
+    BrowserAdopt { path: String, at: Instant },
+    OpenedFile { path: String, at: Instant },
+}
+
+fn prune_recent(list: &mut Vec<RecentTorrentEvent>, now: Instant) {
+    list.retain(|item| now.saturating_duration_since(item.at) < RECENT_ADOPT_WINDOW);
+}
 
 /// How long the torrents-changed notices wait after one before sending the next.
 const CHANGE_GAP: Duration = Duration::from_millis(250);
@@ -549,6 +588,10 @@ struct Contents {
     /// What Pause Everything paused, as settings.json has it (`set_paused`, `set_seeding_paused`): the torrents
     /// downloading and the file lists' reads, or the seeds.
     paused: Paused,
+    /// Browser-adopted `.torrent` files seen within `RECENT_ADOPT_WINDOW`, to silently ignore racing OS opens.
+    recent_browser_adopts: Vec<RecentTorrentEvent>,
+    /// OS-opened `.torrent` files seen within `RECENT_ADOPT_WINDOW`, to suppress duplicate adopt notifications.
+    recent_opened_files: Vec<RecentTorrentEvent>,
 }
 
 /// A magnet link's turn to have its file list read.
@@ -800,6 +843,69 @@ impl Torrents {
         self.add_read(name, Ok(contents), Origin::Browser, None, skip_duplicate)
     }
 
+    /// Adds a valid `.torrent` file adopted from a finished browser download, recording its info hash(es) and
+    /// normalized source path in the recent-adopt window so a racing Windows `Open with Tsundoku` is silently ignored,
+    /// and suppressing a duplicate `Already in Torrents` notice when Windows beat adoption.
+    pub fn add_adopted_browser_file(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        source_path: &Path,
+        skip_duplicate: bool,
+    ) -> Result<AdoptedBrowserTorrent, DownloadError> {
+        self.add_adopted_browser_file_at(name, bytes, source_path, skip_duplicate, Instant::now())
+    }
+
+    pub(super) fn add_adopted_browser_file_at(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        source_path: &Path,
+        skip_duplicate: bool,
+        at: Instant,
+    ) -> Result<AdoptedBrowserTorrent, DownloadError> {
+        let contents = self
+            .engine
+            .read_file(bytes)
+            .map_err(|error| DownloadError::Torrent { error })?;
+        let path = handlers::normalized_path(source_path);
+        let (added, suppress_already_here) = self.add_read_inner(
+            name,
+            Ok(contents),
+            Origin::Browser,
+            None,
+            skip_duplicate,
+            Some(RecentRecording::BrowserAdopt { path, at }),
+        )?;
+        Ok(AdoptedBrowserTorrent {
+            added,
+            suppress_already_here,
+        })
+    }
+
+    pub(super) fn is_recently_adopted_path(&self, norm_path: &str, now: Instant) -> bool {
+        let mut state = lock(&self.state);
+        prune_recent(&mut state.recent_browser_adopts, now);
+        state
+            .recent_browser_adopts
+            .iter()
+            .any(|event| event.matches_path(norm_path))
+    }
+
+    pub(super) fn is_recently_adopted_hashes(
+        &self,
+        v1: Option<&str>,
+        v2: Option<&str>,
+        now: Instant,
+    ) -> bool {
+        let mut state = lock(&self.state);
+        prune_recent(&mut state.recent_browser_adopts, now);
+        state
+            .recent_browser_adopts
+            .iter()
+            .any(|event| event.matches_hashes(v1, v2))
+    }
+
     /// Adds a magnet link handed over by the browser directly into Torrents.
     pub fn add_browser_magnet(
         &self,
@@ -896,6 +1002,19 @@ impl Torrents {
         from: Option<&str>,
         skip_duplicate: bool,
     ) -> Result<AddedTorrents, DownloadError> {
+        self.add_read_inner(name, read, origin, from, skip_duplicate, None)
+            .map(|(added, _)| added)
+    }
+
+    fn add_read_inner(
+        &self,
+        name: &str,
+        read: Result<TorrentContents, TorrentError>,
+        origin: Origin,
+        from: Option<&str>,
+        skip_duplicate: bool,
+        recent: Option<RecentRecording>,
+    ) -> Result<(AddedTorrents, bool), DownloadError> {
         let how = match from {
             Some(link) => format!("fetched from {link}, {}", origin.described()),
             None => origin.described().to_owned(),
@@ -903,15 +1022,33 @@ impl Torrents {
         let id;
         let mut announce = None;
         let mut start_now = false;
+        let mut suppress_already_here = false;
         {
             let mut state = lock(&self.state);
             let mut entry = Entry::new(origin, seconds_since_epoch());
             entry.skip_duplicate = skip_duplicate;
             match read {
                 Ok(contents) => {
+                    if let Some(RecentRecording::BrowserAdopt { path, at }) = &recent {
+                        prune_recent(&mut state.recent_opened_files, *at);
+                        suppress_already_here = state.recent_opened_files.iter().any(|event| {
+                            event.matches_path(path)
+                                && event
+                                    .matches_hashes(contents.v1.as_deref(), contents.v2.as_deref())
+                        });
+                    }
                     if state.entries.iter().any(|entry| {
                         entry.is_torrent(contents.v1.as_deref(), contents.v2.as_deref())
                     }) {
+                        if let Some(RecentRecording::BrowserAdopt { path, at }) = recent {
+                            prune_recent(&mut state.recent_browser_adopts, at);
+                            state.recent_browser_adopts.push(RecentTorrentEvent {
+                                v1: contents.v1.clone(),
+                                v2: contents.v2.clone(),
+                                path: Some(path),
+                                at,
+                            });
+                        }
                         debug_log::write(
                             Area::Torrents,
                             format_args!(
@@ -919,10 +1056,13 @@ impl Torrents {
                                 contents.id()
                             ),
                         );
-                        return Ok(AddedTorrents {
-                            added: 0,
-                            already_here: 1,
-                        });
+                        return Ok((
+                            AddedTorrents {
+                                added: 0,
+                                already_here: 1,
+                            },
+                            suppress_already_here,
+                        ));
                     }
                     self.store
                         .keep_metadata(contents.id(), &contents.torrent)
@@ -944,7 +1084,10 @@ impl Torrents {
                             start_now = true;
                         }
                     }
-                    if matches!(origin, Origin::Copied | Origin::Folder | Origin::Browser) {
+                    if matches!(
+                        origin,
+                        Origin::Copied | Origin::Folder | Origin::Browser | Origin::Opened
+                    ) {
                         announce = Some(entry.clone());
                     }
                 }
@@ -954,10 +1097,13 @@ impl Torrents {
                         .iter()
                         .any(|entry| entry.hash().is_none() && entry.name == name)
                     {
-                        return Ok(AddedTorrents {
-                            added: 0,
-                            already_here: 1,
-                        });
+                        return Ok((
+                            AddedTorrents {
+                                added: 0,
+                                already_here: 1,
+                            },
+                            false,
+                        ));
                     }
                     entry.name = name.to_owned();
                     entry.state = TorrentState::NeedsAttention;
@@ -972,6 +1118,27 @@ impl Torrents {
                     }
                     return Err(error);
                 }
+            }
+            match recent {
+                Some(RecentRecording::BrowserAdopt { path, at }) => {
+                    prune_recent(&mut state.recent_browser_adopts, at);
+                    state.recent_browser_adopts.push(RecentTorrentEvent {
+                        v1: entry.v1.clone(),
+                        v2: entry.v2.clone(),
+                        path: Some(path),
+                        at,
+                    });
+                }
+                Some(RecentRecording::OpenedFile { path, at }) => {
+                    prune_recent(&mut state.recent_opened_files, at);
+                    state.recent_opened_files.push(RecentTorrentEvent {
+                        v1: entry.v1.clone(),
+                        v2: entry.v2.clone(),
+                        path: Some(path),
+                        at,
+                    });
+                }
+                None => {}
             }
             id = entry.id;
             if let Some(announced) = announce.as_mut() {
@@ -999,10 +1166,13 @@ impl Torrents {
         if let Some(entry) = announce {
             self.announce(entry);
         }
-        Ok(AddedTorrents {
-            added: 1,
-            already_here: 0,
-        })
+        Ok((
+            AddedTorrents {
+                added: 1,
+                already_here: 0,
+            },
+            false,
+        ))
     }
 
     /// Removes torrents, stopping the reads of their file lists and their downloads, and deleting their metadata.
@@ -1629,7 +1799,10 @@ impl Torrents {
                         entry.state = TorrentState::Ready;
                         entry.problem = None;
                         self.tick_left_out(entry);
-                        if matches!(entry.origin, Origin::Copied | Origin::Browser) {
+                        if matches!(
+                            entry.origin,
+                            Origin::Copied | Origin::Browser | Origin::Opened
+                        ) {
                             announce = Some(entry.clone());
                         }
                         if self.starts_once_read(entry) {

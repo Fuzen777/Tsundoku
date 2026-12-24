@@ -283,8 +283,13 @@ pub fn start(app: &AppHandle, settings: &SettingsStore) {
     let saved = settings.get();
     let in_tray = saved.background.keep_in_tray;
     let sent = app.deep_link().get_current().ok().flatten();
+    let args: Vec<String> = std::env::args().collect();
+    let opened_arg = handlers::opened_in(&args);
     app.manage(StartedInTray(
-        in_tray && (sent.is_some() || std::env::args().any(|arg| arg == IN_TRAY_ARG)),
+        in_tray
+            && (sent.is_some()
+                || opened_arg.is_some()
+                || args.iter().any(|arg| arg == IN_TRAY_ARG)),
     ));
     app.manage(TrayMenu::default());
     app.manage(GatheredEvents::default());
@@ -310,14 +315,18 @@ pub fn start(app: &AppHandle, settings: &SettingsStore) {
         add_sent_from_browser(app, &urls);
     }
 
-    // Started by Windows for a magnet link clicked or a .torrent file opened: added before the UI asks for it.
-    let args: Vec<String> = std::env::args().collect();
-    let opened = handlers::opened_in(&args).and_then(|opened| {
+    // Started by Windows for a magnet link clicked or a .torrent file opened: added before the UI asks for it,
+    // staying in the tray when Keep in Tray is on and announcing genuine duplicates.
+    let opened = opened_arg.and_then(|opened| {
         debug_log::write(
             Area::Adding,
             format_args!("Started for {}", described(&opened)),
         );
-        app.state::<Arc<Torrents>>().add_opened(&opened)
+        let added = app.state::<Arc<Torrents>>().add_opened(&opened)?;
+        if added.added == 0 && added.already_here > 0 {
+            opened_torrent_already_here(app, &opened);
+        }
+        Some(added)
     });
     app.manage(OpenedAtStart(std::sync::Mutex::new(opened)));
     let handle = app.clone();
@@ -325,18 +334,32 @@ pub fn start(app: &AppHandle, settings: &SettingsStore) {
         .on_open_url(move |event| add_sent_from_browser(&handle, &event.urls()));
 }
 
-/// A magnet link clicked or a .torrent file opened while Tsundoku runs, which Windows opened with it: the window comes
-/// forward, and it's added as a pasted link or a dropped file is, the UI showing Torrents and saying what came of it.
+/// A magnet link clicked or a .torrent file opened while Tsundoku runs, which Windows opened with it: Tsundoku stays
+/// in the background, switches silently to Torrents, and announces via notification when not in front. Silently
+/// deduplicates `.torrent` files that were just adopted from the browser.
 pub fn open_with_tsundoku(app: &AppHandle, opened: Opened) {
-    focus_main_window(app);
     let app = app.clone();
     // Off the main thread: a file is read, and saving may wait for the torrents' lock.
     thread::spawn(move || {
         debug_log::write(Area::Adding, format_args!("Handed {}", described(&opened)));
         if let Some(added) = app.state::<Arc<Torrents>>().add_opened(&opened) {
+            if added.added == 0 && added.already_here > 0 {
+                opened_torrent_already_here(&app, &opened);
+            }
             let _ = app.emit(TORRENTS_OPENED_EVENT, added);
         }
     });
+}
+
+fn opened_torrent_already_here(app: &AppHandle, opened: &Opened) {
+    let label = match opened {
+        Opened::Magnet(link) => tsundoku_core::browser::magnet_display_name(link),
+        Opened::File(path) => path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        ),
+    };
+    browser_torrent_already_here(app, &label);
 }
 
 /// What Windows handed Tsundoku, for the debug log.

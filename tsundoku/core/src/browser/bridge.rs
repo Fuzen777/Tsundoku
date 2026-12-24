@@ -127,6 +127,9 @@ const CANCELLED_BY_USER: &str = "USER_CANCELED";
 const PENDING_TAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long `cookies_for` waits for the extension to answer `getCookies`.
 const COOKIES_WAIT: Duration = Duration::from_secs(5);
+/// How long an adopted browser `.torrent` file waits on disk before moving to the Windows Recycle Bin, so a racing
+/// browser `"Open with Tsundoku"` launch does not hit a missing-file error.
+pub const ADOPTED_TORRENT_CLEANUP_DELAY: Duration = Duration::from_secs(2);
 /// Trailing debounce interval coalescing bursts of desktop list changes into a single `urlStatusesChanged` push.
 const URL_STATUS_DEBOUNCE: Duration = Duration::from_millis(250);
 
@@ -327,6 +330,7 @@ pub trait TakeSink: Send + Sync {
         &self,
         name: &str,
         bytes: &[u8],
+        source_path: Option<&Path>,
         skip_duplicate: bool,
     ) -> Result<bool, String>;
     fn take_browser_magnet(&self, link: &str, skip_duplicate: bool) -> Result<bool, String>;
@@ -444,6 +448,8 @@ pub struct Bridge {
     take_state: Mutex<TakeState>,
     adoptable: Mutex<VecDeque<(String, AdoptMeta)>>,
     picked_check: fn(&str, Option<&str>) -> bool,
+    adopted_torrent_cleanup_delay: Duration,
+    recycle_bin: Arc<dyn crate::torrents::RecycleBin>,
     url_status_debounce: Duration,
     url_status_push: Mutex<UrlStatusPushState>,
 }
@@ -486,6 +492,8 @@ impl Bridge {
             take_state: Mutex::new(TakeState::default()),
             adoptable: Mutex::new(VecDeque::new()),
             picked_check: picked_folder::is_picked_folder,
+            adopted_torrent_cleanup_delay: ADOPTED_TORRENT_CLEANUP_DELAY,
+            recycle_bin: Arc::new(crate::torrents::SystemRecycleBin),
             url_status_debounce: URL_STATUS_DEBOUNCE,
             url_status_push: Mutex::new(UrlStatusPushState::default()),
         }))
@@ -1568,7 +1576,7 @@ impl Bridge {
                     let site = pending.offer.file_site();
                     let skip_duplicate = pending.offer.skip_duplicate;
                     thread::spawn(move || {
-                        match sink.take_browser_torrent(&name, &bytes, skip_duplicate) {
+                        match sink.take_browser_torrent(&name, &bytes, None, skip_duplicate) {
                             Ok(true) => debug_log::write(
                                 Area::Browser,
                                 format_args!("Took a .torrent from {site} straight to Torrents"),
@@ -1875,12 +1883,13 @@ impl Bridge {
                     .map(|part| part.to_string_lossy().into_owned())
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| meta.offer.name.clone());
-                match bridge
-                    .sink
-                    .take_browser_torrent(&name, &bytes, meta.offer.skip_duplicate)
-                {
+                match bridge.sink.take_browser_torrent(
+                    &name,
+                    &bytes,
+                    Some(&source_path),
+                    meta.offer.skip_duplicate,
+                ) {
                     Ok(true) => {
-                        remove_adopted_file(&source_path);
                         bridge.changed(bridge.seen.adopted(&offer_id));
                         if let Some(download_id) = download_id {
                             bridge.send_erase_download(meta.conn_id, download_id);
@@ -1889,6 +1898,11 @@ impl Bridge {
                         debug_log::write(
                             Area::Browser,
                             format_args!("Adopted a finished .torrent from {site}"),
+                        );
+                        recycle_adopted_torrent(
+                            &source_path,
+                            bridge.adopted_torrent_cleanup_delay,
+                            bridge.recycle_bin.as_ref(),
                         );
                     }
                     Ok(false) => {}
@@ -2263,6 +2277,48 @@ fn read_adopted_torrent(path: &Path) -> Result<Vec<u8>, String> {
     Err("couldn't read finished .torrent file".to_owned())
 }
 
+fn recycle_adopted_torrent(
+    path: &Path,
+    delay: Duration,
+    recycle_bin: &dyn crate::torrents::RecycleBin,
+) {
+    if !delay.is_zero() {
+        thread::sleep(delay);
+    }
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |part| part.to_string_lossy().into_owned(),
+    );
+    for attempt in 0..20 {
+        if !path.exists() {
+            return;
+        }
+        match recycle_bin.recycle(path) {
+            Ok(()) => {
+                debug_log::write(
+                    Area::Browser,
+                    format_args!("Moved adopted .torrent {name} to the Recycle Bin"),
+                );
+                return;
+            }
+            Err(error)
+                if attempt < 19 && crate::torrents::is_retryable_recycle_error(&error, path) =>
+            {
+                thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => {
+                debug_log::write(
+                    Area::Browser,
+                    format_args!(
+                        "Couldn't move adopted .torrent {name} to the Recycle Bin: {error}"
+                    ),
+                );
+                return;
+            }
+        }
+    }
+}
+
 fn remove_adopted_file(path: &Path) {
     for attempt in 0..20 {
         if !path.exists() {
@@ -2318,13 +2374,15 @@ mod tests {
         }
     }
 
+    type RecordedTorrent = (String, Vec<u8>, Option<PathBuf>, bool);
+
     #[derive(Default)]
     struct TestSink {
         taken: Mutex<Vec<TakenDirect>>,
         taken_duplicates: Mutex<Vec<(TakenDirect, PastDownload)>>,
         duplicate_match: Mutex<Option<PastDownload>>,
         adopted: Mutex<Vec<AdoptedDirect>>,
-        torrents: Mutex<Vec<(String, Vec<u8>, bool)>>,
+        torrents: Mutex<Vec<RecordedTorrent>>,
         magnets: Mutex<Vec<(String, bool)>>,
         rule_decision: Mutex<Option<TakeBrowserRule>>,
         rule_decision_for_size: Mutex<Option<(u64, TakeBrowserRule)>>,
@@ -2375,12 +2433,15 @@ mod tests {
             &self,
             name: &str,
             bytes: &[u8],
+            source_path: Option<&Path>,
             skip_duplicate: bool,
         ) -> Result<bool, String> {
-            self.torrents
-                .lock()
-                .unwrap()
-                .push((name.to_owned(), bytes.to_vec(), skip_duplicate));
+            self.torrents.lock().unwrap().push((
+                name.to_owned(),
+                bytes.to_vec(),
+                source_path.map(Path::to_path_buf),
+                skip_duplicate,
+            ));
             Ok(true)
         }
         fn take_browser_magnet(&self, link: &str, skip_duplicate: bool) -> Result<bool, String> {
@@ -2471,6 +2532,35 @@ mod tests {
         }
     }
 
+    struct FakeRecycleBin {
+        recycled: Mutex<Vec<PathBuf>>,
+        attempts: AtomicUsize,
+        fail_first: AtomicUsize,
+    }
+
+    impl FakeRecycleBin {
+        fn new(fail_first: usize) -> Self {
+            Self {
+                recycled: Mutex::new(Vec::new()),
+                attempts: AtomicUsize::new(0),
+                fail_first: AtomicUsize::new(fail_first),
+            }
+        }
+    }
+
+    impl crate::torrents::RecycleBin for FakeRecycleBin {
+        fn recycle(&self, path: &Path) -> io::Result<()> {
+            let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+            let remaining = self.fail_first.load(Ordering::SeqCst);
+            if attempt < remaining {
+                return Err(io::Error::other("the Recycle Bin refused them (0x20)"));
+            }
+            fs::remove_file(path)?;
+            self.recycled.lock().unwrap().push(path.to_path_buf());
+            Ok(())
+        }
+    }
+
     fn connected_with(
         folder: &std::path::Path,
         take: bool,
@@ -2478,7 +2568,7 @@ mod tests {
     ) -> (Arc<Bridge>, Arc<Heard>, Arc<TestSink>, TcpStream) {
         let heard = Arc::new(Heard::default());
         let sink = Arc::new(TestSink::default());
-        let bridge = Bridge::new_with_picked_check(
+        let mut bridge = Bridge::new_with_picked_check(
             folder.to_path_buf(),
             "0.2.106".to_owned(),
             Some("0.2.0".to_owned()),
@@ -2488,6 +2578,9 @@ mod tests {
             picked_check,
         )
         .unwrap();
+        let inner = Arc::get_mut(&mut bridge).expect("unique bridge");
+        inner.adopted_torrent_cleanup_delay = Duration::ZERO;
+        inner.recycle_bin = Arc::new(FakeRecycleBin::new(0));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let helper = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (app_end, _) = listener.accept().unwrap();
@@ -2783,8 +2876,9 @@ mod tests {
         );
         wait_for(|| sink.torrents.lock().unwrap().len() == 1);
         assert!(sink.taken.lock().unwrap().is_empty());
+        assert_eq!(sink.torrents.lock().unwrap()[0].2, None);
 
-        // 2. Adopted .torrent (410 refusal) reads finished file, adds to Torrents, deletes disk file, erases browser entry.
+        // 2. Adopted .torrent (410 refusal) reads finished file, adds to Torrents, sends erase/adopted, and recycles disk file.
         let saved_torrent = folder.path().join("once.torrent");
         fs::write(&saved_torrent, &torrent_bytes).unwrap();
         let mut r_offer = offer("t-refuse", &server.url("/once.torrent"), 22);
@@ -2812,6 +2906,10 @@ mod tests {
         assert_eq!(adopted["duplicate"], false);
         assert_eq!(adopted["torrent"], true);
         wait_for(|| sink.torrents.lock().unwrap().len() == 2 && !saved_torrent.exists());
+        assert_eq!(
+            sink.torrents.lock().unwrap()[1].2.as_deref(),
+            Some(saved_torrent.as_path())
+        );
         assert!(sink.adopted.lock().unwrap().is_empty());
 
         // 3. Magnet click message adds magnet directly and records SeenVerdict::Taken.
@@ -3766,5 +3864,81 @@ mod tests {
             next2,
             json!({ "type": "urlStatusesChanged", "revision": 6 })
         );
+    }
+
+    #[test]
+    fn adopts_torrent_into_recycle_bin_after_grace_delay_and_retries_locks() {
+        let folder = tempfile::tempdir().unwrap();
+        let torrent_bytes = b"d4:infod4:name4:testee".to_vec();
+        let server = TestServer::start(|_| Reply::new(410, "Gone"));
+        let heard = Arc::new(Heard::default());
+        let sink = Arc::new(TestSink::default());
+        let recycle_bin = Arc::new(FakeRecycleBin::new(2));
+        let mut bridge = Bridge::new_with_picked_check(
+            folder.path().to_path_buf(),
+            "0.3.5".to_owned(),
+            Some("0.5.15".to_owned()),
+            true,
+            Arc::clone(&heard) as Arc<dyn BridgeListener>,
+            Arc::clone(&sink) as Arc<dyn TakeSink>,
+            |_, _| false,
+        )
+        .unwrap();
+        let inner = Arc::get_mut(&mut bridge).expect("unique bridge");
+        inner.adopted_torrent_cleanup_delay = Duration::from_millis(120);
+        inner.recycle_bin = Arc::clone(&recycle_bin) as Arc<dyn crate::torrents::RecycleBin>;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let helper = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (app_end, _) = listener.accept().unwrap();
+        let serving = Arc::clone(&bridge);
+        thread::spawn(move || serving.serve(Arc::new(app_end)));
+        helper
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        wait_for(|| bridge.is_connected());
+
+        let saved_torrent = folder.path().join("grace.torrent");
+        fs::write(&saved_torrent, &torrent_bytes).unwrap();
+        let mut r_offer = offer("t-grace", &server.url("/grace.torrent"), 22);
+        r_offer["name"] = json!("grace.torrent");
+        r_offer["kind"] = json!("application/x-bittorrent");
+        send(
+            &helper,
+            json!({ "id": "tg1", "type": "offer", "offer": r_offer }),
+        );
+        assert_eq!(answer(&helper)["match"], false);
+        send(
+            &helper,
+            json!({ "type": "decision", "offerId": "t-grace", "cancelled": false, "answered": true, "ms": 10, "holdMs": 3000 }),
+        );
+        send(
+            &helper,
+            json!({ "type": "browserFinished", "offerId": "t-grace", "downloadId": 77, "path": saved_torrent.display().to_string(), "bytes": 22 }),
+        );
+
+        let erase = answer(&helper);
+        assert_eq!(erase["type"], "eraseDownload");
+        assert_eq!(erase["downloadId"], 77);
+        let adopted = answer(&helper);
+        assert_eq!(adopted["type"], "adopted");
+        assert_eq!(adopted["torrent"], true);
+
+        // Immediately after adoption completes, the file is still on disk and Recycle Bin hasn't run yet.
+        assert_eq!(sink.torrents.lock().unwrap().len(), 1);
+        assert_eq!(
+            sink.torrents.lock().unwrap()[0].2.as_deref(),
+            Some(saved_torrent.as_path())
+        );
+        assert!(saved_torrent.exists(), "file should wait for grace delay");
+        assert!(recycle_bin.recycled.lock().unwrap().is_empty());
+
+        // After grace delay + 2 retryable 0x20 errors, the Recycle Bin succeeds.
+        wait_for(|| !recycle_bin.recycled.lock().unwrap().is_empty());
+        assert_eq!(recycle_bin.attempts.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            recycle_bin.recycled.lock().unwrap().as_slice(),
+            std::slice::from_ref(&saved_torrent)
+        );
+        assert!(!saved_torrent.exists());
     }
 }
