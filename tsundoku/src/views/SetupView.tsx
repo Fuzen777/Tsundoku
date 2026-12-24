@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { FolderDown, HardDrive, Wrench, type LucideIcon } from "lucide-react"
+import { TitleBar } from "@fuzen/ui/tauri/react"
 import { cancelToolOperation, chooseToolCopy, installTool, pickFolder, queryKeys, saveFirstRunChoices } from "../api"
 import type { DownloadFolderChoice } from "../bindings/DownloadFolderChoice"
 import type { FirstRunOptions } from "../bindings/FirstRunOptions"
@@ -16,7 +17,6 @@ import { LongPathsFirstRunCard } from "../components/LongPathsControl"
 import { StatusMessage } from "../components/StatusMessage"
 import { IconHeading, ToolHeading } from "../components/ToolHeading"
 import { ToolStageProgress } from "../components/ToolStageProgress"
-import { WindowControls } from "../components/WindowControls"
 import { formatBytes } from "../format"
 import { useDetectedTools, useFinishSetup, useFirstRunOptions, useToolDownloads } from "../queries"
 import { strings } from "../strings"
@@ -55,12 +55,7 @@ interface SetupPageProps {
 function SetupPage({ title, body, children, footer }: SetupPageProps) {
   return (
     <div className="flex h-full flex-col">
-      <div data-tauri-drag-region="deep" className="flex h-14 shrink-0 items-center">
-        <div className="min-w-0 flex-1">
-          <AppTitle />
-        </div>
-        <WindowControls />
-      </div>
+      <TitleBar left={<AppTitle />} />
       <main className="min-h-0 flex-1 overflow-auto border-t border-line bg-surface">
         <div className="mx-auto flex max-w-2xl flex-col gap-4 px-6 py-8">
           <header>

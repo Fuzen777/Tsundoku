@@ -241,22 +241,6 @@ export const strings = {
     collapseSidebar: "Collapse Sidebar",
     expandSidebar: "Expand Sidebar",
   },
-  /** The caption buttons at the window's top right, as Windows names its own. */
-  window: {
-    minimize: "Minimize",
-    maximize: "Maximize",
-    restore: "Restore Down",
-    close: "Close",
-  },
-  /** The title bar's theme button, before the caption buttons: a click switches between light and dark, a right-click
-   * goes back to Auto (Settings → Appearance's theme). Its hover text and name: what a click does, then a line on the
-   * right-click, or that it's on Auto. */
-  themeButton: {
-    toLight: "Switch to Light Theme",
-    toDark: "Switch to Dark Theme",
-    rightClickForAuto: "Right-Click to Follow Windows",
-    followingWindows: "Following Windows",
-  },
   /** The title bar's Pause button (`PauseButton`, pause.ts): a click pauses or resumes transfers (downloads, torrent
    * downloads, and seeding) leaving automation monitors untouched; its right-click menu offers quick actions plus
    * grouped Transfers and Automation sections. */

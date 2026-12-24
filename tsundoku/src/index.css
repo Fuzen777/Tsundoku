@@ -9,8 +9,6 @@
 @theme {
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
-  /* Windows' icon font, for the caption buttons' glyphs (WindowControls.tsx): Segoe MDL2 Assets on Windows 10 */
-  --font-caption: "Segoe Fluent Icons", "Segoe MDL2 Assets";
 
   /* Translucent overlay scrim behind floating previews (MultiImageGallery), keeping the underlying view faintly visible */
   --color-scrim: light-dark(rgb(0 0 0 / 0.58), rgb(0 0 0 / 0.68));
@@ -45,10 +43,6 @@
   --color-danger-fill: light-dark(#b3261e, #8f1d1d);
   --color-danger-fill-hover: light-dark(#931f19, #a32424);
   --color-on-danger: light-dark(#ffffff, #ffffff);
-  /* Close in the title bar under the pointer, and pressed: Windows' own red, in both themes */
-  --color-close: light-dark(#c42b1c, #c42b1c);
-  --color-close-pressed: light-dark(rgb(196 43 28 / 0.9), rgb(196 43 28 / 0.9));
-  --color-on-close: light-dark(#ffffff, #ffffff);
   /* Needs attention without blocking, such as the duplicate warning */
   --color-warning: light-dark(#9a5b00, #e8b04a);
   /* Something finished well, such as a tool set up */
@@ -110,7 +104,7 @@
   color-scheme: light dark;
   --progress-bar-height: 4px;
 
-  /* Shared @fuzen/ui What's New tokens (follows Light/Dark/Auto + all 7 Accent Colors; keeps Argus Semantic --fui-cat-*). */
+  /* Shared @fuzen/ui tokens, for What's New and the title bar (follows Light/Dark/Auto + all 7 Accent Colors; keeps Argus Semantic --fui-cat-*). */
   --fui-font-sans: var(--font-sans);
   --fui-font-mono: var(--font-mono);
   --fui-page: var(--color-bg);
@@ -132,6 +126,19 @@
   --fui-warning: var(--color-warning);
   --fui-success: var(--color-success);
   --fui-scrim: var(--color-scrim);
+  --fui-title-bar-height: 56px;
+}
+
+/* The shared theme button, as the title bar's other icon buttons (IconButton). */
+.fui-theme-button {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  color: var(--color-fg-secondary);
+}
+.fui-theme-button:focus-visible {
+  outline-color: var(--color-accent);
+  outline-offset: 2px;
 }
 
 /* Overlapping dual-handle range slider used by ClipTrimmer.tsx (TSUN-131): tracks stay click-through so both thumbs

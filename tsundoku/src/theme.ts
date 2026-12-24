@@ -59,14 +59,6 @@ export function resolveTheme(theme: Theme | string | undefined, windowsDark: boo
   return windowsDark ? "dark" : "light"
 }
 
-/**
- * The theme a click on the title bar's theme button switches to: the other one of light and dark, from the one on
- * screen. Under Auto, that's Windows' own (`windowsDark`).
- */
-export function toggledTheme(theme: Theme, windowsDark: boolean): "light" | "dark" {
-  return resolveTheme(theme, windowsDark) === "dark" ? "light" : "dark"
-}
-
 const WINDOWS_DARK = "(prefers-color-scheme: dark)"
 
 function subscribeResolvedTheme(changed: () => void): () => void {
@@ -88,21 +80,6 @@ function getResolvedThemeSnapshot(): ResolvedTheme {
 /** The currently shown theme (`"light"` or `"dark"`), reacting live to `data-theme` and Windows theme changes. */
 export function useResolvedTheme(): ResolvedTheme {
   return useSyncExternalStore(subscribeResolvedTheme, getResolvedThemeSnapshot)
-}
-
-/**
- * Whether Windows is in dark mode, kept current while it changes: what Auto shows. Only meaningful under Auto: with a
- * theme picked, the window's theme (`appearance::apply_theme`) sets the WebView's preferred color scheme to it.
- */
-export function useWindowsDark(): boolean {
-  return useSyncExternalStore(
-    (changed) => {
-      const query = window.matchMedia(WINDOWS_DARK)
-      query.addEventListener("change", changed)
-      return () => query.removeEventListener("change", changed)
-    },
-    () => window.matchMedia(WINDOWS_DARK).matches,
-  )
 }
 
 /** Resolves the configured border-hugging progress bar height to its CSS pixel value. */

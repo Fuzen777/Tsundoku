@@ -25,7 +25,6 @@ mod queue_status;
 mod report;
 mod shell;
 mod start_failure;
-mod title_bar;
 mod toast_overlay;
 mod tools;
 mod torrent_engine;
@@ -605,6 +604,8 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())
+        // Windows' Snap Layouts over the title bar's Maximize, which `@fuzen/ui` draws.
+        .plugin(tauri_plugin_fuzen_title_bar::init())
         .register_asynchronous_uri_scheme_protocol("thumbnail", history::serve_thumbnail)
         .register_asynchronous_uri_scheme_protocol("picture", watched::serve_picture)
         .register_asynchronous_uri_scheme_protocol("sitepicture", history::serve_site_picture)
@@ -959,7 +960,6 @@ pub fn run() {
             appearance::appearance_options,
             appearance::save_appearance_options,
             appearance::pick_color,
-            title_bar::place_maximize_button,
             downloads::download_options,
             downloads::save_download_options,
             downloads::browser_cookie_sources,

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react"
+import { ThemeButton, TitleBar } from "@fuzen/ui/tauri/react"
 import {
   addLinkToPick,
   addPendingLinks,
@@ -47,12 +48,10 @@ import { classes } from "./components/styles"
 import { ToastRegion } from "./components/UndoToast"
 import { PauseButton } from "./components/PauseButton"
 import { PixivWarningNotice } from "./components/PixivWarningNotice"
-import { ThemeButton } from "./components/ThemeButton"
 import { ExtensionUpdateBanner } from "./components/ExtensionUpdateBanner"
 import { LongPathsBanner } from "./components/LongPathsControl"
 import { UpdateBanner } from "./components/UpdateBanner"
 import { ViewTabs } from "./components/ViewTabs"
-import { WindowControls } from "./components/WindowControls"
 import { WhatsNewDialog } from "./components/WhatsNewDialog"
 import { useAppUpdateOffer } from "./useAppUpdateOffer"
 import { describeDownloadError, describeWatchedError, type ErrorDescription } from "./errors"
@@ -647,22 +646,24 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
             onTransitionEnd={sidebar.onTransitionEnd}
           >
             <div className={classes("flex h-full min-h-0 flex-col", folded ? "w-14" : "w-56")}>
-              <div
-                data-tauri-drag-region="deep"
-                className={classes("flex h-14 shrink-0 items-center", folded ? "justify-center" : "pr-2")}
-              >
-                {!folded && (
-                  <div className="min-w-0 flex-1">
-                    <AppTitle />
+              <TitleBar
+                windowControls={false}
+                left={
+                  <div className={classes("flex min-w-0 flex-1 items-center", folded ? "justify-center" : "pr-2")}>
+                    {!folded && (
+                      <div className="min-w-0 flex-1">
+                        <AppTitle />
+                      </div>
+                    )}
+                    <IconButton
+                      label={sidebar.collapsed ? strings.nav.expandSidebar : strings.nav.collapseSidebar}
+                      icon={sidebar.collapsed ? PanelLeftOpen : PanelLeftClose}
+                      aria-expanded={!sidebar.collapsed}
+                      onClick={toggleSidebar}
+                    />
                   </div>
-                )}
-                <IconButton
-                  label={sidebar.collapsed ? strings.nav.expandSidebar : strings.nav.collapseSidebar}
-                  icon={sidebar.collapsed ? PanelLeftOpen : PanelLeftClose}
-                  aria-expanded={!sidebar.collapsed}
-                  onClick={toggleSidebar}
-                />
-              </div>
+                }
+              />
               <div className="relative z-10 px-2 pb-3">
                 <AddBar
                   ref={addBar}
@@ -690,33 +691,39 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
             </div>
           </div>
           <div className="flex min-h-0 flex-col">
-            {/* The rest of the title bar: the window has no frame of its own (title_bar.rs), so its empty space moves the
+            {/* The rest of the title bar: the window has no frame of its own, so its empty space moves the
                 window and a double-click on it maximizes, while the tabs and buttons stay buttons. */}
-            <div data-tauri-drag-region="deep" className="flex h-14 shrink-0 items-center gap-2">
-              <ViewTabs
-                current={view}
-                counts={{
-                  queue: unfinished,
-                  pending: pendingBadgeCount(pending),
-                  torrents: unfinishedTorrentCount(torrents),
-                  watched: newlyWatched,
-                }}
-                attention={browserStatus?.extensionOutdated ? { settings: strings.extensionUpdate.tabTooltip } : undefined}
-                busy={feedsCheckWave ? { watched: true } : undefined}
-                tooltips={{ watched: feedsCheckWave ? feedsCheckWave.tabTooltip : strings.nav.watchedTooltip }}
-                contextActions={{ watched: checkAllFeeds }}
-                // The open view clicked again goes back to its top.
-                onSelect={(to) => (to === view ? setChapterTarget({ view, id: null }) : setView(to))}
-                beforeSettings={
-                  <>
-                    <BandwidthMeter />
-                    <PauseButton onError={setAddError} />
-                  </>
-                }
-              />
-              <ThemeButton />
-              <WindowControls />
-            </div>
+            <TitleBar
+              className="gap-2"
+              left={
+                <ViewTabs
+                  current={view}
+                  counts={{
+                    queue: unfinished,
+                    pending: pendingBadgeCount(pending),
+                    torrents: unfinishedTorrentCount(torrents),
+                    watched: newlyWatched,
+                  }}
+                  attention={
+                    browserStatus?.extensionOutdated ? { settings: strings.extensionUpdate.tabTooltip } : undefined
+                  }
+                  busy={feedsCheckWave ? { watched: true } : undefined}
+                  tooltips={{ watched: feedsCheckWave ? feedsCheckWave.tabTooltip : strings.nav.watchedTooltip }}
+                  contextActions={{ watched: checkAllFeeds }}
+                  // The open view clicked again goes back to its top.
+                  onSelect={(to) => (to === view ? setChapterTarget({ view, id: null }) : setView(to))}
+                  beforeSettings={
+                    <>
+                      <BandwidthMeter />
+                      <PauseButton onError={setAddError} />
+                    </>
+                  }
+                />
+              }
+              right={
+                <ThemeButton theme={appearance?.theme ?? "auto"} onChange={(theme) => void saveAppearance({ theme })} />
+              }
+            />
             {/* Hidden while it has nothing to show, so it takes no room. */}
             <div className="flex flex-col gap-3 pr-4 pb-3 empty:hidden">
               <PixivWarningNotice />

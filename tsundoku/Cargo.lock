@@ -4661,6 +4661,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-fuzen-title-bar"
+version = "0.3.1"
+source = "git+https://github.com/Fuzen777/Fuzen-UI?tag=v0.3.1#165a143ca0762e82506626168acf5521c019b568"
+dependencies = [
+ "serde",
+ "tauri",
+ "tauri-plugin",
+ "windows",
+]
+
+[[package]]
 name = "tauri-plugin-global-shortcut"
 version = "2.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5300,7 +5311,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku"
-version = "0.3.15"
+version = "0.3.16"
 dependencies = [
  "serde_json",
  "tauri",
@@ -5308,6 +5319,7 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-deep-link",
  "tauri-plugin-dialog",
+ "tauri-plugin-fuzen-title-bar",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
@@ -5325,7 +5337,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku-core"
-version = "0.3.15"
+version = "0.3.16"
 dependencies = [
  "aes",
  "base64 0.23.1",
