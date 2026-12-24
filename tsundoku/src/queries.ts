@@ -895,8 +895,8 @@ export const DEFAULT_DOUBLE_CLICK_SETTINGS: DoubleClickSettings = {
   documents: null,
   textAndCode: null,
   archives: null,
-  executables: null,
-  confirmLaunchExecutables: true,
+  executables: "system",
+  confirmLaunchExecutables: false,
 }
 
 /** Global and per-family double-click routing settings. */

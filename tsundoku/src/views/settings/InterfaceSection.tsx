@@ -9,6 +9,7 @@ import { StatusMessage } from "../../components/StatusMessage"
 import {
   DEFAULT_DOUBLE_CLICK_SETTINGS,
   DOUBLE_CLICK_FAMILIES,
+  executablesAction,
   hasDoubleClickOverrides,
   type DoubleClickFamily,
 } from "../../doubleClickAction"
@@ -19,7 +20,7 @@ const text = strings.settings
 const dcText = text.doubleClick
 
 type FamilyChoice = "global" | DoubleClickAction
-type ExecutableChoice = "global" | "system" | "folder"
+type ExecutableChoice = "system" | "folder"
 
 const GLOBAL_OPTIONS = [
   { value: "inApp" as const, label: dcText.actions.inApp },
@@ -35,7 +36,6 @@ const FAMILY_OPTIONS = [
 ]
 
 const EXECUTABLE_OPTIONS = [
-  { value: "global" as const, label: dcText.actions.global },
   { value: "system" as const, label: dcText.actions.system },
   { value: "folder" as const, label: dcText.actions.folder },
 ]
@@ -66,7 +66,7 @@ export function InterfaceSection() {
       documents: null,
       textAndCode: null,
       archives: null,
-      executables: null,
+      executables: "system",
     })
   }
 
@@ -110,14 +110,14 @@ export function InterfaceSection() {
                     {isExecutable ? (
                       <SegmentedControl<ExecutableChoice>
                         label={dcText.families[family]}
-                        value={override === "system" || override === "folder" ? override : "global"}
+                        value={executablesAction(doubleClick)}
                         disabled={disabled}
                         options={EXECUTABLE_OPTIONS}
                         middleClickClear={{
-                          active: override !== null,
-                          onClear: () => saveFamily("executables", null),
+                          active: executablesAction(doubleClick) === "folder",
+                          onClear: () => saveFamily("executables", "system"),
                         }}
-                        onChange={(next) => saveFamily("executables", next === "global" ? null : next)}
+                        onChange={(next) => saveFamily("executables", next)}
                       />
                     ) : (
                       <SegmentedControl<FamilyChoice>

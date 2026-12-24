@@ -400,8 +400,15 @@ export function familyOverride(settings: DoubleClickSettings, family: DoubleClic
   return settings[family]
 }
 
+/** Executables launch unless set to open their folder: they never inherit the global action, which can't preview them. */
+export function executablesAction(settings: DoubleClickSettings): "system" | "folder" {
+  return settings.executables === "folder" ? "folder" : "system"
+}
+
 export function hasDoubleClickOverrides(settings: DoubleClickSettings): boolean {
-  return DOUBLE_CLICK_FAMILIES.some((family) => settings[family] !== null)
+  return DOUBLE_CLICK_FAMILIES.some((family) =>
+    family === "executables" ? executablesAction(settings) !== "system" : settings[family] !== null,
+  )
 }
 
 /** Resolves effective double-click action, safe Folder fallback, and executable confirmation requirement. */
@@ -410,10 +417,12 @@ export function resolveDoubleClickAction(
   settings: DoubleClickSettings,
 ): DoubleClickResolution {
   const override = classification.family ? familyOverride(settings, classification.family) : null
-  let action: DoubleClickAction = override ?? settings.global
+  let action: DoubleClickAction = classification.isExecutable
+    ? executablesAction(settings)
+    : (override ?? settings.global)
 
-  // Never launch an unpreviewable file or executable out-of-app when In-App is selected/inherited.
-  if (action === "inApp" && (!classification.previewable || classification.isExecutable)) {
+  // An unpreviewable file opens its folder when In-App is selected or inherited.
+  if (action === "inApp" && !classification.previewable) {
     action = "folder"
   }
 

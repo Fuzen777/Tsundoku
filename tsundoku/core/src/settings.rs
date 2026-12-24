@@ -1277,17 +1277,27 @@ impl Default for DoubleClickSettings {
             documents: None,
             text_and_code: None,
             archives: None,
-            executables: None,
-            confirm_launch_executables: true,
+            executables: Some(DoubleClickAction::System),
+            confirm_launch_executables: false,
         }
     }
 }
 
 impl DoubleClickSettings {
-    /// Clamps invalid `InApp` override on executables to `Folder` so executables never attempt in-app preview.
+    /// Executables are either launched (`System`, the default) or shown in their folder (`Folder`); they never inherit
+    /// the global action, which can't preview them. Settings saved before 0.3.6 left them inheriting (`None`), which
+    /// opened their folder under In-App and made Confirm Before Launching Executables unreachable, so that untouched
+    /// default also drops the confirmation; one who had chosen System keeps theirs.
     pub fn normalized(mut self) -> Self {
-        if self.executables == Some(DoubleClickAction::InApp) {
-            self.executables = Some(DoubleClickAction::Folder);
+        match self.executables {
+            None => {
+                if self.global == DoubleClickAction::InApp {
+                    self.confirm_launch_executables = false;
+                }
+                self.executables = Some(DoubleClickAction::System);
+            }
+            Some(DoubleClickAction::InApp) => self.executables = Some(DoubleClickAction::System),
+            Some(_) => {}
         }
         self
     }
@@ -3670,15 +3680,55 @@ mod tests {
         assert_eq!(defaults.documents, None);
         assert_eq!(defaults.text_and_code, None);
         assert_eq!(defaults.archives, None);
-        assert_eq!(defaults.executables, None);
-        assert!(defaults.confirm_launch_executables);
+        assert_eq!(defaults.executables, Some(DoubleClickAction::System));
+        assert!(!defaults.confirm_launch_executables);
+        assert_eq!(defaults.clone().normalized(), defaults);
 
         let clamped = DoubleClickSettings {
             executables: Some(DoubleClickAction::InApp),
+            confirm_launch_executables: true,
             ..defaults.clone()
         }
         .normalized();
-        assert_eq!(clamped.executables, Some(DoubleClickAction::Folder));
+        assert_eq!(clamped.executables, Some(DoubleClickAction::System));
+        assert!(clamped.confirm_launch_executables);
+
+        // The untouched default of an older version: inheriting In-App, whose confirmation could never show.
+        let untouched = DoubleClickSettings {
+            executables: None,
+            confirm_launch_executables: true,
+            ..defaults.clone()
+        }
+        .normalized();
+        assert_eq!(untouched, defaults);
+
+        // Inheriting System or Folder keeps the confirmation; only the In-App default never reached it.
+        let inheriting_system = DoubleClickSettings {
+            global: DoubleClickAction::System,
+            executables: None,
+            confirm_launch_executables: true,
+            ..defaults.clone()
+        }
+        .normalized();
+        assert_eq!(
+            inheriting_system.executables,
+            Some(DoubleClickAction::System)
+        );
+        assert!(inheriting_system.confirm_launch_executables);
+
+        let chosen = DoubleClickSettings {
+            executables: Some(DoubleClickAction::System),
+            confirm_launch_executables: true,
+            ..defaults.clone()
+        }
+        .normalized();
+        assert!(chosen.confirm_launch_executables);
+        let folder = DoubleClickSettings {
+            executables: Some(DoubleClickAction::Folder),
+            ..defaults.clone()
+        }
+        .normalized();
+        assert_eq!(folder.executables, Some(DoubleClickAction::Folder));
 
         for legacy_json in [
             br#"{ "downloads": { "doubleClickPreview": false } }"#.as_slice(),
@@ -3709,7 +3759,7 @@ mod tests {
         );
         assert_eq!(
             parsed.downloads.double_click.executables,
-            Some(DoubleClickAction::Folder)
+            Some(DoubleClickAction::System)
         );
         assert!(!parsed.downloads.double_click.confirm_launch_executables);
 

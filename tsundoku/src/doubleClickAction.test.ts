@@ -113,7 +113,7 @@ describe("doubleClickAction classification", () => {
 })
 
 describe("resolveDoubleClickAction & stepDoubleClickDispatch", () => {
-  it("defaults to in-app for previewable files and safely falls back to folder for unsupported/executables", () => {
+  it("defaults to in-app for previewable files, folder for unsupported ones, and launches executables at once", () => {
     expect(hasDoubleClickOverrides(DEFAULT_DOUBLE_CLICK_SETTINGS)).toBe(false)
 
     expect(resolveDoubleClickAction(classifyFileName("clip.mkv"), DEFAULT_DOUBLE_CLICK_SETTINGS)).toEqual({
@@ -126,11 +126,24 @@ describe("resolveDoubleClickAction & stepDoubleClickDispatch", () => {
       needsExecutableConfirm: false,
       executableName: null,
     })
-    expect(resolveDoubleClickAction(classifyFileName("setup.exe"), DEFAULT_DOUBLE_CLICK_SETTINGS)).toEqual({
-      action: "folder",
-      needsExecutableConfirm: false,
-      executableName: null,
+    const defaultExe = resolveDoubleClickAction(classifyFileName("setup.exe"), DEFAULT_DOUBLE_CLICK_SETTINGS)
+    expect(defaultExe).toEqual({ action: "system", needsExecutableConfirm: false, executableName: null })
+    expect(stepDoubleClickDispatch({ resolution: defaultExe, targetKey: "exe-1", armed: null })).toEqual({
+      kind: "system",
     })
+  })
+
+  it("never lets executables inherit the global action", () => {
+    for (const global of ["inApp", "system", "folder"] as const) {
+      expect(resolveDoubleClickAction(classifyFileName("setup.exe"), settings({ global })).action).toBe("system")
+      expect(
+        resolveDoubleClickAction(classifyFileName("setup.exe"), settings({ global, executables: null })).action,
+      ).toBe("system")
+    }
+    const folder = settings({ executables: "folder" })
+    expect(hasDoubleClickOverrides(folder)).toBe(true)
+    expect(resolveDoubleClickAction(classifyFileName("setup.exe"), folder).action).toBe("folder")
+    expect(hasDoubleClickOverrides(settings({ executables: null }))).toBe(false)
   })
 
   it("applies per-family overrides and requires 2-step confirmation for executable System launches", () => {

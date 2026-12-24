@@ -3408,7 +3408,7 @@ export const strings = {
         documents: "PDF, EPUB, CBZ, CBR",
         textAndCode: "TXT, Markdown, HTML, JSON, subtitles, code",
         archives: "ZIP, 7Z, RAR",
-        executables: "EXE, MSI, MSIX, BAT, CMD, PS1, VBS, REG — inherits In-App as Folder",
+        executables: "EXE, MSI, MSIX, BAT, CMD, PS1, VBS, REG",
       },
       confirmLaunchExecutables: "Confirm Before Launching Executables",
       confirmLaunchExecutablesHint:

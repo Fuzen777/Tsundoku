@@ -2122,8 +2122,8 @@ export const standIns = {
       documents: null,
       textAndCode: null,
       archives: null,
-      executables: null,
-      confirmLaunchExecutables: true,
+      executables: "system",
+      confirmLaunchExecutables: false,
     },
   } as DownloadSettings,
   addingOptions: {
