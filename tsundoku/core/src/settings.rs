@@ -48,6 +48,10 @@ pub struct Settings {
     /// Which group, subgroup, and bundle headings are folded away in each view, kept across launches.
     #[serde(deserialize_with = "default_if_unreadable")]
     pub folded_headers: FoldedHeaders,
+    /// The view the window opens on, and the last one visited. A choice from a newer version, which this one can't
+    /// read, only resets it.
+    #[serde(deserialize_with = "default_if_unreadable")]
+    pub navigation: NavigationSettings,
     pub adding: AddingSettings,
     pub background: BackgroundSettings,
     pub appearance: AppearanceSettings,
@@ -2281,6 +2285,67 @@ impl FoldedHeaders {
     }
 }
 
+/// Which view the window opens on (Settings → General → Interface & Behavior → Start Page).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum StartPage {
+    /// The working view visited last (`NavigationSettings::last_visited`), or Downloads before any.
+    #[default]
+    LastVisited,
+    /// The one picked (`NavigationSettings::fixed_view`).
+    Fixed,
+    /// The first with work waiting: unfinished downloads, then torrents that aren't done, links waiting in Pending,
+    /// new items in Feeds, else Downloads.
+    Smart,
+}
+
+/// A view the window can open on: any but Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum StartView {
+    #[default]
+    Queue,
+    Pending,
+    Torrents,
+    Watched,
+    History,
+    Presets,
+    Rules,
+}
+
+impl StartView {
+    /// The views Last Visited remembers: opening Presets or Rules (or Settings) doesn't replace the one before.
+    pub fn is_working(self) -> bool {
+        matches!(
+            self,
+            Self::Queue | Self::Pending | Self::Torrents | Self::Watched | Self::History
+        )
+    }
+}
+
+/// The view the window opens on, and what it needs to know for that.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct NavigationSettings {
+    pub start_page: StartPage,
+    /// What Fixed opens on.
+    pub fixed_view: StartView,
+    /// The working view visited last (`StartView::is_working`), kept across launches for Last Visited.
+    pub last_visited: Option<StartView>,
+}
+
+impl NavigationSettings {
+    /// Remembers `view` as the last visited when it's a working view; any other leaves the one before.
+    pub fn visited(&mut self, view: StartView) {
+        if view.is_working() {
+            self.last_visited = Some(view);
+        }
+    }
+}
+
 /// One picker's view, and how big its pictures are in Masonry and Gallery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
@@ -3668,6 +3733,30 @@ mod tests {
                 .iter()
                 .any(|preset| preset.id == crate::presets::ASK_PRESET_ID)
         );
+    }
+
+    #[test]
+    fn navigation_remembers_working_views_only_and_survives_a_newer_choice() {
+        let mut navigation = NavigationSettings::default();
+        assert_eq!(navigation.start_page, StartPage::LastVisited);
+        assert_eq!(navigation.last_visited, None);
+        navigation.visited(StartView::Torrents);
+        navigation.visited(StartView::Rules);
+        navigation.visited(StartView::Presets);
+        assert_eq!(navigation.last_visited, Some(StartView::Torrents));
+        navigation.visited(StartView::History);
+        assert_eq!(navigation.last_visited, Some(StartView::History));
+
+        let parsed = Settings::from_json(
+            br#"{ "navigation": { "startPage": "fixed", "fixedView": "watched", "lastVisited": "pending" } }"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.navigation.start_page, StartPage::Fixed);
+        assert_eq!(parsed.navigation.fixed_view, StartView::Watched);
+        assert_eq!(parsed.navigation.last_visited, Some(StartView::Pending));
+        let newer =
+            Settings::from_json(br#"{ "navigation": { "startPage": "dashboard" } }"#).unwrap();
+        assert_eq!(newer.navigation, NavigationSettings::default());
     }
 
     #[test]

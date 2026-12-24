@@ -124,6 +124,13 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     { elementId: "settings-notifications-watched" },
   ),
   entry(
+    "start-page",
+    "settings-interface",
+    text.startPage.title,
+    ["start", "open", "launch", "tab", "last visited", "smart", "home", "landing", "interface"],
+    { elementId: "settings-start-page" },
+  ),
+  entry(
     "double-click-preview",
     "settings-interface",
     text.doubleClick.title,

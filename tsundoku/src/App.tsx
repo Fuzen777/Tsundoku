@@ -17,6 +17,7 @@ import {
   onNavigateView,
   onTorrentsOpened,
   pendingLinkPicked,
+  saveVisitedView,
   showMainWindow,
   takeOpenedTorrents,
 } from "./api"
@@ -68,6 +69,7 @@ import {
   type ViewId,
 } from "./navigation"
 import { pendingBadgeCount } from "./pendingLinks"
+import { asStartView } from "./startPage"
 import {
   useAddingOptions,
   useAppearanceOptions,
@@ -108,8 +110,9 @@ import type { RuleFilter } from "./views/rules/ruleFilters"
 /** How long Paste Link's note stays beside it. */
 const PASTE_NOTE_MS = 6000
 
-export function App() {
-  const [view, setShownView] = useState<ViewId>("queue")
+/** The window's views under the title bar's tabs, opening on `initialView` (Start Page, read before the first render). */
+export function App({ initialView = "queue" }: { initialView?: ViewId }) {
+  const [view, setShownView] = useState<ViewId>(initialView)
   // What the history shows when a watched source's Show Downloads in History opens it, until another view is opened.
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null)
   // What Rules filters to or opens as a draft when another view opens it, until another view is opened.
@@ -127,6 +130,11 @@ export function App() {
     () => ({ publish: setChapters, withdraw: withdrawChapters, target: chapterTarget }),
     [withdrawChapters, chapterTarget],
   )
+  // Last Visited reopens the working view seen last; the core leaves out Presets, Rules and Settings.
+  useEffect(() => {
+    const visited = asStartView(view)
+    if (visited) saveVisitedView(visited).catch(() => {})
+  }, [view])
   const setView = useCallback((to: ViewId) => {
     setHistoryTarget(null)
     setRulesTarget(null)

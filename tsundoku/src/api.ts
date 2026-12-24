@@ -74,6 +74,8 @@ import type { LinkPreview } from "./bindings/LinkPreview"
 import type { ListArrangements } from "./bindings/ListArrangements"
 import type { PickerLayouts } from "./bindings/PickerLayouts"
 import type { FoldedHeaders } from "./bindings/FoldedHeaders"
+import type { NavigationSettings } from "./bindings/NavigationSettings"
+import type { StartView } from "./bindings/StartView"
 import type { ListingKind } from "./bindings/ListingKind"
 import type { ListingMore } from "./bindings/ListingMore"
 import type { ListingProgress } from "./bindings/ListingProgress"
@@ -231,6 +233,7 @@ export const queryKeys = {
   backgroundOptions: ["background-options"],
   watchedOptions: ["watched-options"],
   appearanceOptions: ["appearance-options"],
+  navigationOptions: ["navigation-options"],
   debugLog: ["debug-log"],
   defaultDownloadFolder: ["default-download-folder"],
   supportedSites: ["supported-sites"],
@@ -2911,6 +2914,37 @@ export function saveFoldedHeaders(headers: FoldedHeaders): Promise<FoldedHeaders
     return Promise.resolve(standInFoldedHeaders)
   }
   return invoke<FoldedHeaders>("save_folded_headers", { headers })
+}
+
+let standInNavigation: NavigationSettings = { startPage: "lastVisited", fixedView: "queue", lastVisited: null }
+
+/** Settings → Interface & Behavior → Start Page, and the working view visited last. In a browser, `?start=smart` (or
+ * `fixed`) picks one. */
+export function getNavigationOptions(): Promise<NavigationSettings> {
+  if (!isTauri()) {
+    const start = new URLSearchParams(window.location.search).get("start")
+    if (start === "smart" || start === "fixed") standInNavigation = { ...standInNavigation, startPage: start }
+    return Promise.resolve(standInNavigation)
+  }
+  return invoke<NavigationSettings>("navigation_options")
+}
+
+/** Saves the Start Page choice; the core keeps the last visited view as it is. */
+export function saveNavigationOptions(options: NavigationSettings): Promise<NavigationSettings> {
+  if (!isTauri()) {
+    standInNavigation = { ...options, lastVisited: standInNavigation.lastVisited }
+    return Promise.resolve(standInNavigation)
+  }
+  return invoke<NavigationSettings>("save_navigation_options", { options })
+}
+
+/** Remembers a view just opened, for Last Visited; the core keeps only the working views. */
+export function saveVisitedView(view: StartView): Promise<void> {
+  if (!isTauri()) {
+    standInNavigation = { ...standInNavigation, lastVisited: view }
+    return Promise.resolve()
+  }
+  return invoke<void>("save_visited_view", { view })
 }
 
 /** A newer release of Tsundoku, found on GitHub. */

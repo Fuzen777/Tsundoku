@@ -14,6 +14,7 @@ mod file_preview;
 mod file_types;
 mod history;
 mod libtorrent_release;
+mod navigation;
 mod notifications;
 mod packages;
 mod pause;
@@ -844,6 +845,9 @@ pub fn run() {
             downloads::save_picker_layouts,
             downloads::folded_headers,
             downloads::save_folded_headers,
+            navigation::navigation_options,
+            navigation::save_navigation_options,
+            navigation::save_visited_view,
             pending::pending_links,
             watched::watched_sources,
             watched::add_watched_source,

@@ -46,6 +46,7 @@ import {
   resetFileTypes,
   saveFileTypes,
   getListArrangements,
+  getNavigationOptions,
   getPickerLayouts,
   getSupportedSites,
   getRuleSuggestions,
@@ -93,6 +94,7 @@ import {
   saveAddingOptions,
   saveAppearanceOptions,
   saveBackgroundOptions,
+  saveNavigationOptions,
   saveDebugLogMode,
   saveDebugLogVerbose,
   saveDownloadOptions,
@@ -129,6 +131,7 @@ import type { DoubleClickSettings } from "./bindings/DoubleClickSettings"
 import type { HistoryQuery } from "./bindings/HistoryQuery"
 import type { ListArrangement } from "./bindings/ListArrangement"
 import type { ListArrangements } from "./bindings/ListArrangements"
+import type { NavigationSettings } from "./bindings/NavigationSettings"
 import type { Paused } from "./bindings/Paused"
 import type { PickerLayout } from "./bindings/PickerLayout"
 import type { PickerLayouts } from "./bindings/PickerLayouts"
@@ -1118,6 +1121,27 @@ export function useSaveAddingOptions() {
     setError(null)
     try {
       queryClient.setQueryData(queryKeys.addingOptions, await saveAddingOptions({ ...options, ...changes }))
+    } catch (caught) {
+      setError(describeDownloadError(caught))
+    }
+  }
+  return { options, save, error }
+}
+
+export function useNavigationOptions() {
+  return useQuery({ queryKey: queryKeys.navigationOptions, queryFn: getNavigationOptions, staleTime: Infinity })
+}
+
+/** Saves the Start Page choice (Settings → Interface & Behavior), with the error if it failed. */
+export function useSaveNavigationOptions() {
+  const queryClient = useQueryClient()
+  const { data: options } = useNavigationOptions()
+  const [error, setError] = useState<ErrorDescription | null>(null)
+  const save = async (changes: Partial<NavigationSettings>) => {
+    if (!options) return
+    setError(null)
+    try {
+      queryClient.setQueryData(queryKeys.navigationOptions, await saveNavigationOptions({ ...options, ...changes }))
     } catch (caught) {
       setError(describeDownloadError(caught))
     }

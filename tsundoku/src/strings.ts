@@ -3238,6 +3238,16 @@ export const strings = {
     clickNLoadPortTaken: (port: number) =>
       `Another app is already listening on port ${port}, where Click'n'Load buttons send their links. Close it (JDownloader, say), then try again.`,
     clickNLoadFailed: "Tsundoku couldn't start listening for Click'n'Load buttons.",
+    startPage: {
+      title: "Start Page",
+      choices: { lastVisited: "Last Visited", fixed: "Fixed Tab", smart: "Smart" },
+      hints: {
+        lastVisited: "Opens the tab you left it on: Downloads, Pending, Torrents, Feeds or History.",
+        fixed: "Always opens the tab picked.",
+        smart: "Opens the first tab with something waiting: Downloads, then Torrents, Pending and Feeds.",
+      },
+      fixedView: "Tab",
+    },
     pickInFullPage: "Pick in Full Page",
     pickInFullPageHint:
       "A channel, playlist or account you add, or pick from in Pending, opens its list over the whole window. Esc brings it back into Pending.",

@@ -1,8 +1,10 @@
 import type { DoubleClickAction } from "../../bindings/DoubleClickAction"
 import type { DoubleClickSettings } from "../../bindings/DoubleClickSettings"
+import type { StartPage } from "../../bindings/StartPage"
+import type { StartView } from "../../bindings/StartView"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
-import { Checkbox } from "../../components/Field"
+import { Checkbox, SelectInput } from "../../components/Field"
 import { Section } from "../../components/Section"
 import { SegmentedControl } from "../../components/SegmentedControl"
 import { StatusMessage } from "../../components/StatusMessage"
@@ -13,7 +15,8 @@ import {
   hasDoubleClickOverrides,
   type DoubleClickFamily,
 } from "../../doubleClickAction"
-import { useSaveAddingOptions, useSaveDownloadOptions } from "../../queries"
+import { useSaveAddingOptions, useSaveDownloadOptions, useSaveNavigationOptions } from "../../queries"
+import { START_VIEWS } from "../../startPage"
 import { strings } from "../../strings"
 
 const text = strings.settings
@@ -21,6 +24,11 @@ const dcText = text.doubleClick
 
 type FamilyChoice = "global" | DoubleClickAction
 type ExecutableChoice = "system" | "folder"
+
+const START_PAGE_OPTIONS = (["lastVisited", "fixed", "smart"] as const).map((value) => ({
+  value,
+  label: text.startPage.choices[value],
+}))
 
 const GLOBAL_OPTIONS = [
   { value: "inApp" as const, label: dcText.actions.inApp },
@@ -47,6 +55,8 @@ const EXECUTABLE_OPTIONS = [
 export function InterfaceSection() {
   const downloads = useSaveDownloadOptions()
   const adding = useSaveAddingOptions()
+  const navigation = useSaveNavigationOptions()
+  const startPage = navigation.options?.startPage ?? "lastVisited"
   const doubleClick = downloads.options?.doubleClick ?? DEFAULT_DOUBLE_CLICK_SETTINGS
   const disabled = !downloads.options
 
@@ -73,6 +83,37 @@ export function InterfaceSection() {
   return (
     <Section title={text.interfaceBehavior}>
       <Card className="flex flex-col gap-4 p-4">
+        <div id="settings-start-page" className="flex scroll-mt-4 flex-col gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-fg">{text.startPage.title}</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              {startPage === "fixed" && (
+                <SelectInput
+                  aria-label={text.startPage.fixedView}
+                  className="w-40"
+                  value={navigation.options?.fixedView ?? "queue"}
+                  disabled={!navigation.options}
+                  onChange={(event) => void navigation.save({ fixedView: event.target.value as StartView })}
+                >
+                  {START_VIEWS.map((view) => (
+                    <option key={view} value={view}>
+                      {strings.nav[view]}
+                    </option>
+                  ))}
+                </SelectInput>
+              )}
+              <SegmentedControl<StartPage>
+                label={text.startPage.title}
+                value={startPage}
+                disabled={!navigation.options}
+                options={START_PAGE_OPTIONS}
+                onChange={(next) => void navigation.save({ startPage: next })}
+              />
+            </div>
+          </div>
+          <p className="text-xs text-fg-muted">{text.startPage.hints[startPage]}</p>
+          {navigation.error && <StatusMessage tone="danger" {...navigation.error} />}
+        </div>
         <div id="settings-double-click-preview" className="flex scroll-mt-4 flex-col gap-3">
           <div className="flex flex-col gap-1">
             <h3 className="text-sm font-semibold text-fg">{dcText.title}</h3>

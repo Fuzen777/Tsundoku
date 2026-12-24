@@ -10,7 +10,13 @@ import {
   getDebugLogStatus,
   getFirstRunOptions,
   getFoldedHeaders,
+  getNavigationOptions,
+  getPendingLinks,
+  getQueueItems,
   getToolsNeedSetup,
+  getTorrents,
+  getWatchedOptions,
+  getWatchedSources,
   onAddingOptionsChanged,
   onBrowserSeen,
   onBrowserSeenCleared,
@@ -31,6 +37,7 @@ import { withSeen } from "./browserSeen"
 import { formatUiError } from "./debugLog"
 import { trackQueue } from "./queueEvents"
 import { limitPageMenu } from "./shortcuts"
+import { startView } from "./startPage"
 import { applyAccent, applyAppearance, applyTheme } from "./theme"
 import { hydrateFoldedGroups } from "./foldedGroups"
 import { trackToolProgress } from "./toolProgress"
@@ -54,14 +61,33 @@ if (windowKind === "toasts") {
   const queryClient = new QueryClient()
 
   // Read before the first render: the page's background and colors depend on the backdrop and theme picked in
-  // Settings → Appearance, the first screen on whether the tools still need setting up, and grouped views' folded
-  // headers so collapsed groups paint folded right away.
-  const [appInfo, appearance, needsSetup, foldedHeaders] = await Promise.all([
+  // Settings → Appearance, the first screen on whether the tools still need setting up, grouped views' folded
+  // headers so collapsed groups paint folded right away, and the view to open on (Start Page) so it paints first.
+  const [appInfo, appearance, needsSetup, foldedHeaders, navigation] = await Promise.all([
     getAppInfo(),
     getAppearanceOptions(),
     getToolsNeedSetup(),
     getFoldedHeaders(),
+    getNavigationOptions(),
   ])
+  queryClient.setQueryData(queryKeys.navigationOptions, navigation)
+  // Smart needs what waits in each view, which the views would read anyway.
+  const work =
+    navigation.startPage === "smart"
+      ? await Promise.all([getQueueItems(), getTorrents(), getPendingLinks(), getWatchedSources(), getWatchedOptions()])
+      : null
+  if (work) {
+    const [queue, torrents, pending, watched, watchedOptions] = work
+    queryClient.setQueryData(queryKeys.queue, queue)
+    queryClient.setQueryData(queryKeys.torrents, torrents)
+    queryClient.setQueryData(queryKeys.pending, pending)
+    queryClient.setQueryData(queryKeys.watched, watched)
+    queryClient.setQueryData(queryKeys.watchedOptions, watchedOptions)
+  }
+  const initialView = startView(navigation, () => {
+    const [queue, torrents, pending, watched, watchedOptions] = work ?? [[], [], [], [], null]
+    return { queue, torrents, pending, watched, disabledSites: watchedOptions?.disabledSites ?? [] }
+  })
   void getDebugLogStatus()
   window.addEventListener("error", (event) => {
     writeUiDebugLog(formatUiError("Uncaught UI error", event.error ?? event.message), false)
@@ -106,7 +132,7 @@ if (windowKind === "toasts") {
     <StrictMode>
       <ErrorBoundary>
         <QueryClientProvider client={queryClient}>
-          <App />
+          <App initialView={initialView} />
         </QueryClientProvider>
       </ErrorBoundary>
     </StrictMode>,
