@@ -27,6 +27,7 @@ use crate::hosts::check::{BrowserCheck, CheckPage};
 use crate::hosts::windowed::Caught;
 use crate::hosts::{self, Address, FileCheck, FileSource, Host, Page, RemoteFile, mega};
 use crate::metadata::PreviewError;
+use crate::rolling_rate::RollingRate;
 
 /// How much is read from the network or the disk at a time.
 pub(super) const BUFFER_SIZE: usize = 256 * 1024;
@@ -922,6 +923,9 @@ pub(super) struct Meter {
     paced_bytes: u64,
     last_report: Instant,
     bytes_since_report: u64,
+    /// Every byte downloaded in this run, which `speed_window` measures the speed from.
+    moved: u64,
+    speed_window: RollingRate,
     speed: Option<f64>,
     files_done: u32,
     files_total: Option<u32>,
@@ -937,6 +941,8 @@ impl Meter {
             paced_bytes: 0,
             last_report: Instant::now(),
             bytes_since_report: 0,
+            moved: 0,
+            speed_window: RollingRate::new(),
             speed: None,
             files_done: 0,
             files_total: None,
@@ -979,6 +985,7 @@ impl Meter {
         on_progress: &mut dyn FnMut(DownloadProgress),
     ) -> Result<(), Cancelled> {
         self.done += count;
+        self.moved += count;
         self.paced_bytes += count;
         self.bytes_since_report += count;
         if let Some(rate) = self.rate {
@@ -992,13 +999,16 @@ impl Meter {
         }
         let elapsed = self.last_report.elapsed();
         if elapsed >= PROGRESS_INTERVAL {
-            let speed = self.bytes_since_report as f64 / elapsed.as_secs_f64();
-            // Smoothed, so the time left doesn't jump about.
-            self.speed = Some(
-                self.speed
-                    .map_or(speed, |previous| previous * 0.7 + speed * 0.3),
-            );
-            self.last_report = Instant::now();
+            let now = Instant::now();
+            // Over the last moment and a half, as network monitors measure it, so the time left doesn't jump about;
+            // just the bytes since the last report until the window has enough samples.
+            self.speed_window.sample(now, self.moved);
+            let speed = self
+                .speed_window
+                .speed()
+                .unwrap_or(self.bytes_since_report as f64 / elapsed.as_secs_f64());
+            self.speed = Some(speed);
+            self.last_report = now;
             self.bytes_since_report = 0;
             on_progress(self.progress());
         }

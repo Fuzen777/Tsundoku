@@ -296,6 +296,8 @@ fn status(status: Status) -> EngineStatus {
         wanted: status.wanted,
         download_speed: status.download_rate,
         upload_speed: status.upload_rate,
+        wire_download_speed: status.wire_download_rate,
+        wire_upload_speed: status.wire_upload_rate,
         downloaded: status.downloaded,
         uploaded: status.uploaded,
         peers: status.peers,

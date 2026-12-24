@@ -3,6 +3,7 @@
 mod accounts;
 mod appearance;
 mod background;
+mod background_traffic;
 mod backup;
 mod browser;
 mod check_window;
@@ -292,6 +293,8 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
     preview_thumbnails::start(Arc::clone(&preview_thumbnails));
     preview_thumbnails.start();
     app.manage(preview_thumbnails);
+    // The title bar's background traffic, from the tools run for something other than a download.
+    background_traffic::start(app.handle().clone());
     // The taskbar's progress and the tray's tooltip, from the queue's changes.
     let queue_status = Arc::new(queue_status::QueueStatus::default());
     app.manage(Arc::clone(&queue_status));

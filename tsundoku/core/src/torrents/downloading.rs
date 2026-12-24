@@ -89,11 +89,17 @@ pub struct TorrentProgress {
     pub wanted: u64,
     /// While the engine checks the files already in its folder: how far, from 0 to 1.
     pub checked: Option<f32>,
-    /// In bytes a second.
+    /// In bytes a second, the files' data only: what its row shows and its time left comes from.
     #[ts(type = "number")]
     pub download_speed: u64,
     #[ts(type = "number")]
     pub upload_speed: u64,
+    /// In bytes a second, everything sent and received for it, the peer protocol and trackers included: what the
+    /// title bar's speeds add up, as a network monitor counts it.
+    #[ts(type = "number")]
+    pub wire_download_speed: u64,
+    #[ts(type = "number")]
+    pub wire_upload_speed: u64,
     /// The peers connected, and how many of them have the whole torrent.
     pub peers: u32,
     pub seeds: u32,
@@ -197,6 +203,8 @@ impl Live {
                 checked: None,
                 download_speed: 0,
                 upload_speed: 0,
+                wire_download_speed: 0,
+                wire_upload_speed: 0,
                 peers: 0,
                 seeds: 0,
                 downloaded: entry.downloaded,
@@ -270,6 +278,8 @@ impl Live {
         };
         progress.download_speed = status.download_speed;
         progress.upload_speed = status.upload_speed;
+        progress.wire_download_speed = status.wire_download_speed;
+        progress.wire_upload_speed = status.wire_upload_speed;
         progress.peers = status.peers;
         progress.seeds = status.seeds;
         progress.downloaded = self.base_downloaded + status.downloaded;
@@ -337,6 +347,8 @@ pub(super) fn progress_kept(entry: &Entry) -> Option<TorrentProgress> {
         checked: None,
         download_speed: 0,
         upload_speed: 0,
+        wire_download_speed: 0,
+        wire_upload_speed: 0,
         peers: 0,
         seeds: 0,
         downloaded: entry.downloaded,

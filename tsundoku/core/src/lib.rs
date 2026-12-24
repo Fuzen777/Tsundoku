@@ -61,6 +61,7 @@ mod protected;
 pub mod relocate;
 pub mod remote_zip;
 pub mod rename;
+pub mod rolling_rate;
 pub mod room;
 pub mod rules;
 pub mod settings;

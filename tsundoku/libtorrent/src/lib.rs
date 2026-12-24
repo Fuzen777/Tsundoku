@@ -124,6 +124,9 @@ mod ffi {
         wanted: u64,
         download_rate: u64,
         upload_rate: u64,
+        /// Everything sent and received for it, the peer protocol and trackers included, in bytes a second.
+        wire_download_rate: u64,
+        wire_upload_rate: u64,
         downloaded: u64,
         uploaded: u64,
         peers: u32,
@@ -407,6 +410,10 @@ pub struct Status {
     /// In bytes a second, the files' data only.
     pub download_rate: u64,
     pub upload_rate: u64,
+    /// In bytes a second, everything sent and received for it: the files' data, the peer protocol and trackers, as a
+    /// network monitor counts it.
+    pub wire_download_rate: u64,
+    pub wire_upload_rate: u64,
     /// The files' data downloaded and uploaded since it was started.
     pub downloaded: u64,
     pub uploaded: u64,
@@ -827,6 +834,8 @@ fn status_of(status: ffi::DownloadStatus) -> Status {
         wanted: status.wanted,
         download_rate: status.download_rate,
         upload_rate: status.upload_rate,
+        wire_download_rate: status.wire_download_rate,
+        wire_upload_rate: status.wire_upload_rate,
         downloaded: status.downloaded,
         uploaded: status.uploaded,
         peers: status.peers,

@@ -23,7 +23,7 @@ use crate::hosts::check::BrowserCheck;
 use crate::metadata::{FileContents, PreviewError, classify_failure};
 use crate::passwords::{self, Password};
 use crate::presets::{Preset, PresetError};
-use crate::process::{self, OutputLine, ProgramCommand, RunError};
+use crate::process::{self, OutputLine, ProgramCommand, RunError, RunEvent};
 use crate::room::SystemDisks;
 use crate::settings::PauseRange;
 use crate::tools::{ToolCacheFolder, ToolError, start_error};
@@ -347,7 +347,7 @@ fn run_yt_dlp(
         Ok(args) => args,
         Err(error) => return JobOutcome::Failed(DownloadError::Preset { error }),
     };
-    let mut command = ProgramCommand::new(yt_dlp).args(&args);
+    let mut command = ProgramCommand::new(yt_dlp).args(&args).download();
     if let Some(caches) = &job.caches {
         let (name, folder) = caches.deno_variable();
         command = command.variable(name, folder);
@@ -366,9 +366,19 @@ fn run_yt_dlp(
     on_progress(DownloadProgress::at(DownloadStage::Starting));
 
     let mut errors = Vec::new();
-    let result = process::run(&command, cancel, None, |line| {
+    let mut meter = progress::YtDlpMeter::new();
+    let result = process::run_events(&command, cancel, None, |event| {
+        let line = match event {
+            RunEvent::Line(line) => line,
+            RunEvent::Tick(io) => {
+                if let Some(progress) = meter.tick(std::time::Instant::now(), io) {
+                    on_progress(progress);
+                }
+                return;
+            }
+        };
         if let Some(progress) = progress::parse_line(line.text()) {
-            on_progress(progress);
+            on_progress(meter.line(progress, std::time::Instant::now()));
             return;
         }
         write_log(&mut log, line.text());

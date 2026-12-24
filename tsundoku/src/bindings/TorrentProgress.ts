@@ -16,9 +16,14 @@ done: number, wanted: number,
  */
 checked: number | null, 
 /**
- * In bytes a second.
+ * In bytes a second, the files' data only: what its row shows and its time left comes from.
  */
 downloadSpeed: number, uploadSpeed: number, 
+/**
+ * In bytes a second, everything sent and received for it, the peer protocol and trackers included: what the
+ * title bar's speeds add up, as a network monitor counts it.
+ */
+wireDownloadSpeed: number, wireUploadSpeed: number, 
 /**
  * The peers connected, and how many of them have the whole torrent.
  */

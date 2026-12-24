@@ -10,6 +10,7 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -26,6 +27,27 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// Windows lets a folder be renamed while a program in it runs, so this, not the rename failing, is what keeps an update
 /// from swapping a tool's folder under a running copy.
 static RUNNING_PROGRAMS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Bytes the runs that aren't downloads (reading a link, checking a feed) sent and received over the network, added
+/// up as they run: what the title bar counts as background traffic (`background_traffic`).
+static BACKGROUND_TRAFFIC: AtomicU64 = AtomicU64::new(0);
+
+/// Everything the runs that aren't downloads sent and received so far, in bytes, from the start of the app: a counter
+/// that only grows, which `RollingRate` turns into a speed. A download's run shows its own speed instead.
+pub fn background_traffic() -> u64 {
+    BACKGROUND_TRAFFIC.load(Ordering::Relaxed)
+}
+
+/// What a run and everything it started moved so far, as Windows counts it for its job object. Windows counts
+/// reading and writing files apart from everything else, where sockets fall: `other` is, in practice, what the
+/// programs sent and received over the network (with the odd device request), and unlike `written` it never counts
+/// a PyInstaller tool unpacking itself at start, so it's what a speed comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct JobIo {
+    pub read: u64,
+    pub written: u64,
+    pub other: u64,
+}
 
 /// Runs `work` unless a program inside `folder` is running, and returns what it returned, or `None` without running it.
 /// No program starts while `work` runs, so one started right after runs whatever `work` left in the folder.
@@ -74,6 +96,8 @@ pub struct ProgramCommand {
     program: PathBuf,
     args: Vec<OsString>,
     variables: Vec<(OsString, OsString)>,
+    /// A download's run, whose runner shows its speed: left out of the background traffic.
+    download: bool,
 }
 
 impl ProgramCommand {
@@ -82,7 +106,14 @@ impl ProgramCommand {
             program: program.into(),
             args: Vec::new(),
             variables: Vec::new(),
+            download: false,
         }
+    }
+
+    /// Marks a download's run: its runner shows its speed, so it's left out of the background traffic.
+    pub fn download(mut self) -> Self {
+        self.download = true;
+        self
     }
 
     /// Sets an environment variable for the program and what it starts, such as `DENO_DIR` for the Deno yt-dlp runs.
@@ -166,10 +197,11 @@ impl CollectedOutput {
     }
 }
 
-/// One event emitted while a program runs (`run_events`): a line it wrote, or a periodic poll tick.
+/// One event emitted while a program runs (`run_events`): a line it wrote, or a periodic poll tick, with what the
+/// run moved so far where Windows tells it (`None` elsewhere, or if it can't be read).
 pub enum RunEvent {
     Line(OutputLine),
-    Tick,
+    Tick(Option<JobIo>),
 }
 
 /// Runs a program to its end, handing each line it writes to `on_line`. Ends it, and everything it started, when
@@ -185,6 +217,22 @@ pub fn run(
             on_line(line);
         }
     })
+}
+
+/// Adds what a run that isn't a download moved since its last poll to the background traffic.
+struct BackgroundCount {
+    counted: u64,
+}
+
+impl BackgroundCount {
+    fn add(&mut self, io: Option<JobIo>) {
+        let Some(io) = io else { return };
+        let grown = io.other.saturating_sub(self.counted);
+        if grown > 0 {
+            self.counted = io.other;
+            BACKGROUND_TRAFFIC.fetch_add(grown, Ordering::Relaxed);
+        }
+    }
 }
 
 /// Runs a program to its end, handing each output line and periodic poll tick to `on_event`. Ends it, and
@@ -226,6 +274,14 @@ fn run_to_end(
         forward_lines(stderr, OutputLine::Stderr, sender);
     }
 
+    let mut background = (!command.download).then_some(BackgroundCount { counted: 0 });
+    let mut poll = |process: &SpawnedProcess| {
+        let io = process.tree.io();
+        if let Some(background) = &mut background {
+            background.add(io);
+        }
+        io
+    };
     let mut stopped_because = None;
     loop {
         // The channel closes once both outputs are closed, which is when the program and everything it started ended.
@@ -233,16 +289,17 @@ fn run_to_end(
             Ok(line) => {
                 on_event(RunEvent::Line(line));
                 if stopped_because.is_none() {
-                    on_event(RunEvent::Tick);
+                    on_event(RunEvent::Tick(poll(&process)));
                 }
             }
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
                 // Something it started may outlive it and hold its output open; end that too, so reading stops.
                 if process.has_exited() {
+                    poll(&process);
                     process.end_tree();
                 } else if stopped_because.is_none() {
-                    on_event(RunEvent::Tick);
+                    on_event(RunEvent::Tick(poll(&process)));
                 }
             }
         }
@@ -461,9 +518,12 @@ mod process_tree {
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, TerminateJobObject,
+        JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectBasicAndIoAccountingInformation, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
     };
+
+    use super::JobIo;
     use windows_sys::Win32::System::Threading::{
         CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
     };
@@ -478,6 +538,26 @@ mod process_tree {
         pub fn end(&self, _child: &mut Child) {
             // SAFETY: `job` is a job object handle this struct owns, open until it's dropped.
             unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
+        }
+
+        /// What every process the job has held so far moved, ended ones included.
+        pub fn io(&self) -> Option<JobIo> {
+            let mut info = JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION::default();
+            // SAFETY: `job` is open; the pointer and size describe `info`, which outlives the call.
+            let read = unsafe {
+                QueryInformationJobObject(
+                    self.job.as_raw_handle(),
+                    JobObjectBasicAndIoAccountingInformation,
+                    (&raw mut info).cast(),
+                    mem::size_of::<JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION>() as u32,
+                    ptr::null_mut(),
+                )
+            };
+            (read != 0).then_some(JobIo {
+                read: info.IoInfo.ReadTransferCount,
+                written: info.IoInfo.WriteTransferCount,
+                other: info.IoInfo.OtherTransferCount,
+            })
         }
     }
 
@@ -583,6 +663,10 @@ mod process_tree {
     impl ProcessTree {
         pub fn end(&self, child: &mut Child) {
             let _ = child.kill();
+        }
+
+        pub fn io(&self) -> Option<super::JobIo> {
+            None
         }
     }
 
@@ -719,18 +803,23 @@ mod tests {
     fn emits_periodic_ticks_while_a_program_runs() {
         let cancel = CancelToken::new();
         let mut ticks = 0u32;
+        let mut last_io = None;
         let status = run_events(
             &cmd("ping -n 2 127.0.0.1"),
             &cancel,
             Some(Duration::from_secs(10)),
             |event| {
-                if matches!(event, RunEvent::Tick) {
+                if let RunEvent::Tick(io) = event {
                     ticks += 1;
+                    last_io = io.or(last_io);
                 }
             },
         )
         .unwrap();
         assert!(status.success());
         assert!(ticks >= 1, "expected at least one tick during child run");
+        // Windows tells what the job moved: cmd.exe at least read its own files.
+        let io = last_io.expect("the job's counters");
+        assert!(io.read + io.other > 0, "{io:?}");
     }
 }

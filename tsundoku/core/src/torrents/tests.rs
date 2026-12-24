@@ -251,6 +251,8 @@ fn fresh_status(id: i64) -> EngineStatus {
         wanted: 0,
         download_speed: 0,
         upload_speed: 0,
+        wire_download_speed: 0,
+        wire_upload_speed: 0,
         downloaded: 0,
         uploaded: 0,
         peers: 0,

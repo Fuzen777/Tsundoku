@@ -281,6 +281,8 @@ export const strings = {
     up: "Up",
     downloads: (speed: string) => `Downloads: ${speed}`,
     torrents: (down: string, up: string) => `Torrents: ${down} Down, ${up} Up`,
+    /** Reading links and checking feeds, which no download's row shows. */
+    background: (speed: string) => `Background: ${speed}`,
     activeLimits: (parts: string[]) => `Limits: ${parts.join(", ")}`,
     downloadsLimit: (speed: string) => `Downloads ${speed}`,
     torrentsDownLimit: (speed: string) => `Torrents Down ${speed}`,

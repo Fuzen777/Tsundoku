@@ -1014,6 +1014,8 @@ rust::Vec<DownloadStatus> Session::download_statuses() const {
             }
             shown.download_rate = static_cast<std::uint64_t>(std::max(status.download_payload_rate, 0));
             shown.upload_rate = static_cast<std::uint64_t>(std::max(status.upload_payload_rate, 0));
+            shown.wire_download_rate = static_cast<std::uint64_t>(std::max(status.download_rate, 0));
+            shown.wire_upload_rate = static_cast<std::uint64_t>(std::max(status.upload_rate, 0));
             shown.downloaded = static_cast<std::uint64_t>(std::max<std::int64_t>(status.total_payload_download, 0));
             shown.uploaded = static_cast<std::uint64_t>(std::max<std::int64_t>(status.total_payload_upload, 0));
             shown.peers = static_cast<std::uint32_t>(std::max(status.num_peers, 0));

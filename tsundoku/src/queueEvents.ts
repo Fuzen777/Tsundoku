@@ -1,7 +1,9 @@
 import { hashKey, type QueryClient } from "@tanstack/react-query"
+import { useEffect, useState } from "react"
 import {
   confirmWithUser,
   getBackgroundOptions,
+  onBackgroundTraffic,
   onCloseRequested,
   onDownloadProgress,
   onPackagesChanged,
@@ -254,7 +256,18 @@ export function useTorrentsComputed<Result>(
 
 /** What Tsundoku moves now (`Bandwidth`), following the downloads' and the torrents' progress: re-renders only when a
  * speed changes. */
+/** What the tools run for something other than a download send and receive now, in bytes a second. */
+function useBackgroundTraffic(): number {
+  const [speed, setSpeed] = useState(0)
+  useEffect(() => {
+    const unlisten = onBackgroundTraffic(setSpeed)
+    return () => void unlisten.then((stop) => stop())
+  }, [])
+  return speed
+}
+
 export function useBandwidth(items: readonly QueueItem[], torrents: readonly Torrent[]): Bandwidth {
+  const background = useBackgroundTraffic()
   const downloads = progress.useComputed((latest) =>
     downloadsSpeed(items, (item) => latest.get(item.id) ?? item.progress),
   )
@@ -264,5 +277,5 @@ export function useBandwidth(items: readonly QueueItem[], torrents: readonly Tor
     return speeds && `${speeds.down} ${speeds.up}`
   })
   const [down = 0, up = 0] = torrentSpeeds?.split(" ").map(Number) ?? []
-  return { downloads, torrents: torrentSpeeds === null ? null : { down, up } }
+  return { downloads, torrents: torrentSpeeds === null ? null : { down, up }, background: background > 0 ? background : null }
 }

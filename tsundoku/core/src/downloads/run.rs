@@ -600,6 +600,8 @@ mod tests {
                 checked: None,
                 download_speed: 0,
                 upload_speed: 0,
+                wire_download_speed: 0,
+                wire_upload_speed: 0,
                 peers: 0,
                 seeds: 0,
                 downloaded: done,

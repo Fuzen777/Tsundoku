@@ -764,6 +764,8 @@ function torrentProgressStandIn(
     checked: null,
     downloadSpeed: 0,
     uploadSpeed: 0,
+    wireDownloadSpeed: 0,
+    wireUploadSpeed: 0,
     peers: 0,
     seeds: 0,
     downloaded: done,
@@ -3561,6 +3563,8 @@ export const standIns = {
       progress: torrentProgressStandIn(9, 1_820_000_000, 4_312_000_000, {
         downloadSpeed: 11_200_000,
         uploadSpeed: 640_000,
+        wireDownloadSpeed: 11_350_000,
+        wireUploadSpeed: 700_000,
         peers: 38,
         seeds: 31,
         downloaded: 1_830_000_000,
@@ -3640,6 +3644,8 @@ export const standIns = {
       progress: torrentProgressStandIn(16, 2_030_000_000, 4_872_586_100, {
         downloadSpeed: 5_400_000,
         uploadSpeed: 220_000,
+        wireDownloadSpeed: 5_480_000,
+        wireUploadSpeed: 240_000,
         peers: 24,
         seeds: 19,
         secondsLeft: 526,
@@ -5690,6 +5696,8 @@ export function manyTorrentStandIns(count: number): Torrent[] {
           {
             downloadSpeed: state === "downloading" ? 4_200_000 : 0,
             uploadSpeed: state === "seeding" ? 900_000 : 0,
+            wireDownloadSpeed: state === "downloading" ? 4_260_000 : 0,
+            wireUploadSpeed: state === "seeding" ? 950_000 : 0,
             peers: state === "downloading" ? 14 : 0,
             seeds: state === "downloading" ? 8 : 0,
             secondsLeft: state === "downloading" ? 180 : null,

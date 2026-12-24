@@ -253,6 +253,8 @@ const TOOLS_CHANGED_EVENT = "tools-changed"
 const MIRROR_FOLDED_EVENT = "mirror-folded"
 /** Sent by the core with every queue item when the queue changes. */
 const QUEUE_CHANGED_EVENT = "queue-changed"
+/** What the tools run for something other than a download send and receive, in bytes a second, when it changes. */
+const BACKGROUND_TRAFFIC_EVENT = "background-traffic"
 /** Sent by the core while a download runs. */
 const DOWNLOAD_PROGRESS_EVENT = "download-progress"
 /** Sent when Windows Long Paths disabled caused tag truncation or a path-too-long failure (`TSUN-107`). */
@@ -1990,6 +1992,12 @@ export function toggleTransfersPaused(): Promise<Paused> {
     })
   }
   return invoke<Paused>("toggle_transfers_paused")
+}
+
+/** The background traffic's speed, in bytes a second, whenever it changes (the title bar's Background line). */
+export function onBackgroundTraffic(handler: (speed: number) => void): Promise<UnlistenFn> {
+  if (!isTauri()) return Promise.resolve(() => {})
+  return listen<number>(BACKGROUND_TRAFFIC_EVENT, (event) => handler(event.payload))
 }
 
 export function onPausedChanged(handler: (paused: Paused) => void): Promise<UnlistenFn> {

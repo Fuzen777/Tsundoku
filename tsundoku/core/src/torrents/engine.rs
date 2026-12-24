@@ -173,6 +173,10 @@ pub struct EngineStatus {
     /// In bytes a second, the files' data only.
     pub download_speed: u64,
     pub upload_speed: u64,
+    /// In bytes a second, everything sent and received for it (the peer protocol and trackers too), as a network
+    /// monitor counts it: what the title bar's speeds add up.
+    pub wire_download_speed: u64,
+    pub wire_upload_speed: u64,
     /// The files' data downloaded and uploaded since it was started, in bytes.
     pub downloaded: u64,
     pub uploaded: u64,
