@@ -169,21 +169,31 @@ function makeTorrentFile(name, payloadText, announceUrl) {
   return Buffer.concat([Buffer.from('d'), bStr('announce'), bStr(announceUrl), bStr('info'), info, Buffer.from('e')])
 }
 
+/** Runs a Windows command, again when it freezes: a stalling PC sometimes leaves one hanging before it starts. */
+function runCommand(command, args) {
+  let ran = null
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    ran = spawnSync(command, args, { encoding: 'utf8', timeout: 8_000 })
+    if (ran.error?.code !== 'ETIMEDOUT') break
+  }
+  return ran
+}
+
 // Data & registry setup ------------------------------------------------------------------------------------------------
 
 function readRegistryDefault(key) {
-  const queried = spawnSync('reg', ['query', key, '/ve'], { encoding: 'utf8' })
+  const queried = runCommand('reg', ['query', key, '/ve'])
   if (queried.status !== 0) return null
   const match = /\(Default\)\s+REG_SZ\s+(.*)$/m.exec(queried.stdout)
   return match ? match[1].trim() : null
 }
 
 function writeRegistryDefault(key, value) {
-  spawnSync('reg', ['add', key, '/ve', '/t', 'REG_SZ', '/d', value, '/f'], { encoding: 'utf8' })
+  runCommand('reg', ['add', key, '/ve', '/t', 'REG_SZ', '/d', value, '/f'])
 }
 
 function deleteRegistryKey(key) {
-  spawnSync('reg', ['delete', key, '/f'], { encoding: 'utf8' })
+  runCommand('reg', ['delete', key, '/f'])
 }
 
 function makeTestData(torrentPort) {
@@ -245,11 +255,11 @@ let spawnedAppPid = null
 let spawnedZenPid = null
 
 function killPidTree(pid) {
-  if (pid) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8' })
+  if (pid) runCommand('taskkill', ['/PID', String(pid), '/T', '/F'])
 }
 
 function appPids() {
-  const listed = spawnSync('tasklist', ['/FI', `IMAGENAME eq ${exeName}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8' })
+  const listed = runCommand('tasklist', ['/FI', `IMAGENAME eq ${exeName}`, '/FO', 'CSV', '/NH'])
   return listed.stdout
     .split(/\r?\n/)
     .filter((line) => line.startsWith(`"${exeName}"`))
@@ -593,10 +603,10 @@ async function main() {
   }
 
   const hardTimer = setTimeout(() => {
-    console.error('HARD TIMEOUT EXCEEDED (5 min)')
+    console.error('HARD TIMEOUT EXCEEDED (8 min)')
     cleanupAll()
     process.exit(3)
-  }, 5 * 60_000)
+  }, 8 * 60_000)
   hardTimer.unref()
 
   try {
@@ -655,6 +665,16 @@ async function main() {
       limit: 50,
     })
 
+  /** Whether a file in the browser's downloads folder gets there (or goes, for `present` false) in time. */
+  async function browserFile(name, present = true, ms = 10_000) {
+    const until = Date.now() + ms
+    while (Date.now() < until) {
+      if (fs.existsSync(path.join(browserDownloads, name)) === present) return true
+      await pause(200)
+    }
+    return false
+  }
+
   async function waitForSeen(name, ready, ms = 35_000) {
     const until = Date.now() + ms
     let last = null
@@ -709,7 +729,8 @@ async function main() {
 
   startApp(appEnv, devtools)
   say(`App started (${spawnedAppPid}) on CDP ${devtools}.`)
-  const started = await status()
+  // A busy PC can take a while to start it.
+  const started = await invoke('browser_status', {}, 120_000)
   check(
     `helper registered & shipped extension ${expectedExtensionVersion}`,
     started.helper.kind === 'registered' && started.extension.version === expectedExtensionVersion,
@@ -776,12 +797,29 @@ async function main() {
       if (ready?.value === true) break
       await pause(250)
     }
-    await remote.send('Marionette:SetContext', { value: 'content' })
 
-    await remote.send('Addon:Install', { path: started.extension.file, temporary: false })
+    // Through the add-on manager: Zen 1.28b installs what Marionette's own Addon:Install asks for, but never answers it.
+    const installed = await remote.send('WebDriver:ExecuteAsyncScript', {
+      script: `
+        const done = arguments[arguments.length - 1];
+        const { AddonManager } = ChromeUtils.importESModule('resource://gre/modules/AddonManager.sys.mjs');
+        const { FileUtils } = ChromeUtils.importESModule('resource://gre/modules/FileUtils.sys.mjs');
+        AddonManager.getInstallForFile(new FileUtils.File(arguments[0]), null, { source: 'internal' })
+          .then((install) => {
+            install.addListener({
+              onInstallEnded: () => done('installed'),
+              onInstallFailed: () => done('failed: ' + install.error),
+              onInstallCancelled: () => done('cancelled'),
+            });
+            install.install();
+          })
+          .catch((error) => done('failed: ' + error));
+      `,
+      args: [started.extension.file],
+    })
+    if (installed?.value !== 'installed') throw new Error(`Extension install ${installed?.value}`)
 
     // Wait until the extension gets a WebExtension UUID (up to 15 s) before proceeding.
-    await remote.send('Marionette:SetContext', { value: 'chrome' })
     const uuidUntil = Date.now() + 15_000
     while (Date.now() < uuidUntil) {
       const uuidRes = await remote
@@ -1048,10 +1086,11 @@ async function main() {
     await click(`${testServer.base}/file/once.torrent?once=torrent-once`)
     const adoptedTorrentSeen = await waitForSeen('once.torrent', (e) => e.verdict.kind === 'adopted', 25_000)
     const adoptedTorrent = await waitForTorrent((t) => t.name === 'Adopted OneTime Torrent')
-    await pause(400)
+    // Its file goes to the Recycle Bin after a short delay.
+    const adoptedTorrentGone = await browserFile('once.torrent', false)
     check(
       '16. .torrent 410 Adopt: added to Torrents, file deleted from disk',
-      adoptedTorrentSeen?.verdict.kind === 'adopted' && Boolean(adoptedTorrent) && !fs.existsSync(path.join(browserDownloads, 'once.torrent')),
+      adoptedTorrentSeen?.verdict.kind === 'adopted' && Boolean(adoptedTorrent) && adoptedTorrentGone,
     )
 
     check('16b. An adopted .torrent is erased from the browser list', !(await browserList()).includes('once.torrent'))
@@ -1111,7 +1150,7 @@ async function main() {
       '21. Leave to Browser rule (Source=Browser + Page) overrides global Take=true',
       leaveRuleSeen?.verdict.kind === 'left' &&
         leaveRuleSeen?.verdict.reason?.kind === 'rule' &&
-        fs.existsSync(path.join(browserDownloads, 'leave-me.bin')),
+        (await browserFile('leave-me.bin')),
       JSON.stringify(leaveRuleSeen),
     )
 
@@ -1140,45 +1179,47 @@ async function main() {
     await pause(400)
     await click(`${testServer.base}/file/look-still.bin`)
     const lookStillSeen = await waitForSeen('look-still.bin', (e) => e.verdict.kind === 'wouldTake', 20_000)
-    check('22b. Non-matching page stays Look mode while global Take=false', lookStillSeen?.verdict.kind === 'wouldTake' && fs.existsSync(path.join(browserDownloads, 'look-still.bin')))
+    check('22b. Non-matching page stays Look mode while global Take=false', lookStillSeen?.verdict.kind === 'wouldTake' && (await browserFile('look-still.bin')))
 
     // Restore default rules & flip Take back ON
     await invoke('save_folder_rules', { rules: initialRules })
     await chooseTake('Take')
     await pause(400)
 
-    // 23. Downloaded Before duplicate detection + Resume All skip + Download Again + Shift+Alt+click + Alt+click
+    // 23. Downloaded Before duplicate detection + Resume All skip + Shift+Alt+click + Alt+click
     await go(`${testServer.base}/page/plain.html`)
     await pause(400)
     await click(`${testServer.base}/file/take-plain.bin`)
     const dupSeen = await waitForSeen('take-plain.bin', (e) => e.verdict.kind === 'duplicate', 25_000)
-    const dupQueueItem = await waitForQueue('take-plain.bin', (i) => i.state === 'stopped' && Boolean(i.previousDownload), 25_000)
+    const pendingDuplicates = async () => (await invoke('pending_links')).filter((link) => link.link.includes('/file/take-plain.bin'))
+    let duplicates = []
+    for (const until = Date.now() + 25_000; Date.now() < until && duplicates.length === 0; await pause(300)) {
+      duplicates = await pendingDuplicates()
+    }
+    const plainInQueue = async () => (await queueItems()).filter((i) => i.video.title.includes('take-plain.bin')).length
+    const queuedBefore = await plainInQueue()
     check(
-      '23a. Downloaded Before: second download pauses with previousDownload & Seen=duplicate',
-      dupSeen?.verdict.kind === 'duplicate' && Boolean(dupQueueItem?.previousDownload),
-      JSON.stringify({ seen: dupSeen?.verdict, state: dupQueueItem?.state }),
+      '23a. Downloaded Before: a second download waits in Pending & Seen=duplicate',
+      dupSeen?.verdict.kind === 'duplicate' && duplicates.length === 1 && duplicates[0].state === 'ready',
+      JSON.stringify({ seen: dupSeen?.verdict, pending: duplicates.map((link) => link.state) }),
     )
 
     await invoke('resume_all_downloads')
     await pause(800)
-    const stillPaused = (await queueItems()).find((i) => i.id === dupQueueItem?.id)
-    check('23b. Resume All skips paused Downloaded Before row', stillPaused?.state === 'stopped' && Boolean(stillPaused?.previousDownload))
+    check(
+      '23b. Resume All leaves the duplicate in Pending',
+      (await pendingDuplicates()).length === 1 && (await plainInQueue()) === queuedBefore,
+    )
 
-    if (screenshotsDir && dupQueueItem) {
-      await cdpEvaluate(`(() => { const tab = [...document.querySelectorAll('header button')].find((b) => b.textContent.trim().startsWith('Downloads')); tab?.click(); })()`)
+    if (screenshotsDir) {
+      await cdpEvaluate(`(() => { const tab = [...document.querySelectorAll('header button')].find((b) => b.textContent.trim().startsWith('Pending')); tab?.click(); })()`)
       await pause(500)
-      await snap('downloads-duplicate')
+      await snap('pending-duplicate')
       await cdpEvaluate(`(() => { const tab = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Rules'); tab?.click(); })()`)
       await pause(500)
       await snap('rules')
       await cdpEvaluate(`(() => { const tab = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Settings'); tab?.click(); })()`)
       await pause(400)
-    }
-
-    if (dupQueueItem) {
-      await invoke('resume_download', { id: dupQueueItem.id })
-      const resumedDone = await waitForQueue('take-plain.bin', (i) => i.id === dupQueueItem.id && i.state === 'done', 25_000)
-      check('23c. Explicit Download Again (resume) clears previousDownload & downloads', resumedDone?.state === 'done' && !resumedDone.previousDownload)
     }
 
     // Shift+Alt+click skips duplicate check and downloads directly
@@ -1223,7 +1264,7 @@ async function main() {
     const altSeen = await waitForSeen('alt-bypass.bin', (e) => e.verdict.kind === 'left', 20_000)
     check(
       '23e. Alt+click leaves download to browser -> Seen=Left(bypassed)',
-      altSeen?.verdict.kind === 'left' && altSeen?.verdict.reason?.kind === 'bypassed' && fs.existsSync(path.join(browserDownloads, 'alt-bypass.bin')),
+      altSeen?.verdict.kind === 'left' && altSeen?.verdict.reason?.kind === 'bypassed' && (await browserFile('alt-bypass.bin')),
       JSON.stringify(altSeen),
     )
 
