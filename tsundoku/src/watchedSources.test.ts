@@ -9,6 +9,8 @@ import {
   allNewItems,
   allNewUnfollowMenuItem,
   arrangeSources,
+  checkAllIdle,
+  checkAllSources,
   checkFoundItems,
   fallsBackToSources,
   DEFAULT_WATCHED_ARRANGEMENT,
@@ -602,5 +604,23 @@ describe("Feeds going back to Sources", () => {
 
   it("stays on All New Items opened by hand while it's empty", () => {
     expect(fallsBackToSources("allNew", 0, 0)).toBe(false)
+  })
+})
+
+describe("Check All", () => {
+  const youtubeA = source(1, { name: "Artist A", siteName: "youtube.com", disabled: true })
+  const youtubeB = source(2, { name: "Artist B", siteName: "youtube.com" })
+  const xC = source(3, { name: "Creator C", siteName: "x.com" })
+
+  it("checks every enabled source in the order shown, whatever Only With New hides", () => {
+    const arrangement = { ...DEFAULT_WATCHED_ARRANGEMENT, group: "site" as const, onlyWithNew: true }
+    expect(ids(checkAllSources([youtubeA, youtubeB, xC], arrangement))).toEqual([3, 2])
+    expect(ids(checkAllSources([youtubeA, youtubeB, xC], arrangement, ["x.com"]))).toEqual([2])
+  })
+
+  it("has nothing to start while every source checks, or none is left", () => {
+    expect(checkAllIdle([])).toBe(true)
+    expect(checkAllIdle([{ ...xC, checking: true }])).toBe(true)
+    expect(checkAllIdle([{ ...xC, checking: true }, youtubeB])).toBe(false)
   })
 })

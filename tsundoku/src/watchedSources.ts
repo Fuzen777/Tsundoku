@@ -328,6 +328,25 @@ export function allNewItems(
 }
 
 /**
+ * What Check All checks: every source that isn't disabled (nor its site), in the order Sources shows them whatever
+ * Only With New hides, since sources on one site are checked one after the other in that order.
+ */
+export function checkAllSources(
+  sources: readonly WatchedSource[],
+  arrangement: WatchedArrangement,
+  disabledSites: readonly string[] = [],
+): WatchedSource[] {
+  return arrangeSources(sources, { ...arrangement, onlyWithNew: false }, disabledSites)
+    .groups.flatMap((group) => group.items)
+    .filter((source) => !isSourceEffectivelyDisabled(source, disabledSites))
+}
+
+/** Whether Check All has nothing to start: no source to check, or every one already checking. */
+export function checkAllIdle(toCheck: readonly WatchedSource[]): boolean {
+  return toCheck.length === 0 || toCheck.every((source) => source.checking)
+}
+
+/**
  * Whether Feeds goes back to Sources from All New Items: when it opens on an empty All New Items (`previousWaiting`
  * `null`: the first look once everything has loaded), or when the last new item leaves it (downloaded, skipped, its
  * source unfollowed or disabled). Opening All New Items by hand while it's empty stays there. Only unlocked new items

@@ -17,6 +17,8 @@ interface ViewTabsProps {
   busy?: Partial<Record<ViewId, boolean>>
   /** Live override for a tab's tooltip text (e.g. active Feeds check progress). */
   tooltips?: Partial<Record<ViewId, string>>
+  /** What right-clicking a view's tab does in its stead of a menu, such as Feeds' Check All. */
+  contextActions?: Partial<Record<ViewId, () => void>>
   /** What stands just before Settings: the speeds and the Pause button. */
   beforeSettings?: ReactNode
 }
@@ -40,6 +42,7 @@ export function ViewTabs({
   attention = {},
   busy = {},
   tooltips = {},
+  contextActions = {},
   beforeSettings,
 }: ViewTabsProps) {
   const nav = useRef<HTMLElement>(null)
@@ -80,6 +83,7 @@ export function ViewTabs({
       attention={attention[item.id]}
       busy={busy[item.id]}
       tooltip={tooltips[item.id]}
+      onContextAction={contextActions[item.id]}
       onSelect={onSelect}
     />
   )
@@ -106,12 +110,13 @@ interface ViewTabProps {
   attention?: string
   busy?: boolean
   tooltip?: string
+  onContextAction?: () => void
   onSelect: (view: ViewId) => void
 }
 
 /** A tab, its icon then its name: a plain button rather than a `<Button>`, like the sidebar's chapters (DESIGN.md →
  * Buttons). */
-function ViewTab({ item, selected, count, attention, busy, tooltip, onSelect }: ViewTabProps) {
+function ViewTab({ item, selected, count, attention, busy, tooltip, onContextAction, onSelect }: ViewTabProps) {
   const Icon = item.icon
   const baseTooltip = tooltip ?? item.label
   return (
@@ -121,6 +126,13 @@ function ViewTab({ item, selected, count, attention, busy, tooltip, onSelect }: 
       data-tooltip={attention ? `${baseTooltip}\n${attention}` : baseTooltip}
       data-tooltip-keys={viewKeys(item.id)}
       onClick={() => onSelect(item.id)}
+      onContextMenu={
+        onContextAction &&
+        ((event) => {
+          event.preventDefault()
+          onContextAction()
+        })
+      }
       className={classes(
         "flex h-9 shrink-0 items-center gap-2 rounded-md px-3 transition-colors focus-visible:outline-2 focus-visible:outline-accent",
         selected ? "text-fg" : "text-fg-secondary hover:bg-input hover:text-fg",

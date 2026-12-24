@@ -217,6 +217,8 @@ export const strings = {
     /** Magnet links and .torrent files, from the moment they're added until they're removed (`TorrentsView`). */
     torrents: "Torrents",
     watched: "Feeds",
+    /** The Feeds tab's hover text while no check runs: right-clicking it checks every source. */
+    watchedTooltip: "Feeds\nRight-Click to Check All",
     history: "History",
     presets: "Presets",
     rules: "Rules",

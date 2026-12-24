@@ -7,6 +7,7 @@ import {
   addTorrentLinks,
   addTorrentWebLinks,
   attachPendingListing,
+  checkWatchedSources,
   clipboardText,
   confirmWithUser,
   linksInCopy,
@@ -53,7 +54,7 @@ import { ViewTabs } from "./components/ViewTabs"
 import { WindowControls } from "./components/WindowControls"
 import { WhatsNewDialog } from "./components/WhatsNewDialog"
 import { useAppUpdateOffer } from "./useAppUpdateOffer"
-import { describeDownloadError, type ErrorDescription } from "./errors"
+import { describeDownloadError, describeWatchedError, type ErrorDescription } from "./errors"
 import { ASK_BEFORE_ADDING_OVER, checkingTime, type LinkFilesRead, readLinkFiles } from "./linkFiles"
 import {
   AppActionsContext,
@@ -77,6 +78,7 @@ import {
   useTorrents,
   useSaveAppearanceOptions,
   useToolsNeedSetup,
+  useWatchedArrangement,
   useWatchedOptions,
   useWatchedSources,
 } from "./queries"
@@ -87,7 +89,7 @@ import { keptPicker } from "./keptPickers"
 import { useLibtorrentAnnouncement } from "./libtorrentRelease"
 import type { MultiImageRequest } from "./multiImagePreview"
 import { addedMessage, addedTogether, NOTHING_ADDED, unfinishedTorrentCount } from "./torrents"
-import { newCount } from "./watchedSources"
+import { checkAllIdle, checkAllSources, newCount } from "./watchedSources"
 import { useWatchedCheckWave } from "./watchedCheckWave"
 import { DetailsDockContext } from "./tileRows"
 import { OfferToastContext, useToasts } from "./undo"
@@ -175,6 +177,16 @@ export function App() {
   const { data: watchedOptions } = useWatchedOptions()
   const newlyWatched = newCount(watched, watchedOptions?.disabledSites ?? [])
   const feedsCheckWave = useWatchedCheckWave(watched)
+  const { arrangement: watchedArrangement } = useWatchedArrangement()
+  // Right-clicking the Feeds tab: Check All, as the Feeds view's button does, without leaving the view open.
+  const checkAllFeeds = () => {
+    const toCheck = checkAllSources(watched, watchedArrangement, watchedOptions?.disabledSites ?? [])
+    if (checkAllIdle(toCheck)) return
+    setAddError(null)
+    checkWatchedSources(toCheck.map((source) => source.id)).catch((caught: unknown) =>
+      setAddError(describeWatchedError(caught)),
+    )
+  }
   const unfinished = queue.filter((item) => item.state !== "done").length
 
   const { data: appInfo } = useAppInfo()
@@ -681,7 +693,8 @@ export function App() {
                 }}
                 attention={browserStatus?.extensionOutdated ? { settings: strings.extensionUpdate.tabTooltip } : undefined}
                 busy={feedsCheckWave ? { watched: true } : undefined}
-                tooltips={feedsCheckWave ? { watched: feedsCheckWave.tabTooltip } : undefined}
+                tooltips={{ watched: feedsCheckWave ? feedsCheckWave.tabTooltip : strings.nav.watchedTooltip }}
+                contextActions={{ watched: checkAllFeeds }}
                 // The open view clicked again goes back to its top.
                 onSelect={(to) => (to === view ? setChapterTarget({ view, id: null }) : setView(to))}
                 beforeSettings={

@@ -157,6 +157,8 @@ import {
   activeDisplayPreset,
   allLockedItems,
   allNewItems,
+  checkAllIdle,
+  checkAllSources,
   fallsBackToSources,
   allNewUnfollowMenuItem,
   arrangeSources,
@@ -216,12 +218,7 @@ export function WatchedView() {
   const setSiteDisabled = useSetWatchedSiteDisabled()
   const { groups, headings } = arrangeSources(sources, arrangement, disabledSites)
   const shown = groups.flatMap((group) => group.items)
-  const allArranged = arrangement.onlyWithNew
-    ? arrangeSources(sources, { ...arrangement, onlyWithNew: false }, disabledSites).groups.flatMap(
-        (group) => group.items,
-      )
-    : shown
-  const enabledShown = allArranged.filter((source) => !isSourceEffectivelyDisabled(source, disabledSites))
+  const enabledShown = checkAllSources(sources, arrangement, disabledSites)
   const sites = watchedSites(sources)
   const { data: paused = NOTHING_PAUSED } = usePaused()
   const waiting = allNewItems(sources, disabledSites).length
@@ -277,7 +274,7 @@ export function WatchedView() {
     }
     setSiteDisabled(siteName, disabled).catch((caught: unknown) => setError(describeWatchedError(caught)))
   }
-  const allChecking = enabledShown.length === 0 || enabledShown.every((source) => source.checking)
+  const allChecking = checkAllIdle(enabledShown)
   const card = (source: WatchedSource) => (
     <SourceCard
       source={source}
