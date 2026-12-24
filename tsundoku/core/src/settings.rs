@@ -2325,8 +2325,8 @@ impl StartView {
     }
 }
 
-/// The view the window opens on, and what it needs to know for that.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+/// The view the window opens on, and the views it turns to by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
 pub struct NavigationSettings {
@@ -2335,6 +2335,22 @@ pub struct NavigationSettings {
     pub fixed_view: StartView,
     /// The working view visited last (`StartView::is_working`), kept across launches for Last Visited.
     pub last_visited: Option<StartView>,
+    /// While the window isn't focused, turn to Downloads, Pending or Torrents when something new arrives there.
+    pub switch_when_items_arrive: bool,
+    /// With it, also turn to Feeds once a check finishes having found new items.
+    pub switch_to_feeds_when_found: bool,
+}
+
+impl Default for NavigationSettings {
+    fn default() -> Self {
+        Self {
+            start_page: StartPage::default(),
+            fixed_view: StartView::default(),
+            last_visited: None,
+            switch_when_items_arrive: true,
+            switch_to_feeds_when_found: true,
+        }
+    }
 }
 
 impl NavigationSettings {
@@ -3740,6 +3756,8 @@ mod tests {
         let mut navigation = NavigationSettings::default();
         assert_eq!(navigation.start_page, StartPage::LastVisited);
         assert_eq!(navigation.last_visited, None);
+        assert!(navigation.switch_when_items_arrive);
+        assert!(navigation.switch_to_feeds_when_found);
         navigation.visited(StartView::Torrents);
         navigation.visited(StartView::Rules);
         navigation.visited(StartView::Presets);
@@ -3754,6 +3772,10 @@ mod tests {
         assert_eq!(parsed.navigation.start_page, StartPage::Fixed);
         assert_eq!(parsed.navigation.fixed_view, StartView::Watched);
         assert_eq!(parsed.navigation.last_visited, Some(StartView::Pending));
+        assert!(
+            parsed.navigation.switch_when_items_arrive,
+            "on unless turned off"
+        );
         let newer =
             Settings::from_json(br#"{ "navigation": { "startPage": "dashboard" } }"#).unwrap();
         assert_eq!(newer.navigation, NavigationSettings::default());

@@ -3247,6 +3247,10 @@ export const strings = {
         smart: "Opens the first tab with something waiting: Downloads, then Torrents, Pending and Feeds.",
       },
       fixedView: "Tab",
+      switchWhenItemsArrive: "Switch to Relevant Tab When Items Arrive",
+      switchWhenItemsArriveHint:
+        "While Tsundoku's window isn't focused: a new download opens Downloads, a new link Pending, a new torrent Torrents.",
+      switchToFeedsWhenFound: "Switch to Feeds When a Check Finds New Items",
     },
     pickInFullPage: "Pick in Full Page",
     pickInFullPageHint:

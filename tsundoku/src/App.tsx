@@ -70,6 +70,7 @@ import {
 } from "./navigation"
 import { pendingBadgeCount } from "./pendingLinks"
 import { asStartView } from "./startPage"
+import { useArrivalSwitch } from "./arrivalSwitch"
 import {
   useAddingOptions,
   useAppearanceOptions,
@@ -142,6 +143,7 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
     setChapterTarget(null)
     setShownView(to)
   }, [])
+  useArrivalSwitch(setView)
   // The text of the add bar's field, shown once Type a Link opens it: the link shown last, or what was typed.
   const [link, setLink] = useState("")
   const [batchPatternOpen, setBatchPatternOpen] = useState(false)

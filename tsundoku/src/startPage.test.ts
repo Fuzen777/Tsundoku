@@ -7,7 +7,14 @@ import { asStartView, smartStartView, startView, type StartWork } from "./startP
 const NOTHING: StartWork = { queue: [], torrents: [], pending: [], watched: [], disabledSites: [] }
 
 function options(changes: Partial<NavigationSettings>): NavigationSettings {
-  return { startPage: "lastVisited", fixedView: "queue", lastVisited: null, ...changes }
+  return {
+    startPage: "lastVisited",
+    fixedView: "queue",
+    lastVisited: null,
+    switchWhenItemsArrive: true,
+    switchToFeedsWhenFound: true,
+    ...changes,
+  }
 }
 
 const waitingLink = { id: 1, state: "waiting", removedBefore: false } as unknown as PendingLink

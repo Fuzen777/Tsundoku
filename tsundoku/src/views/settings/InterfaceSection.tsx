@@ -57,6 +57,7 @@ export function InterfaceSection() {
   const adding = useSaveAddingOptions()
   const navigation = useSaveNavigationOptions()
   const startPage = navigation.options?.startPage ?? "lastVisited"
+  const switchWhenItemsArrive = navigation.options?.switchWhenItemsArrive ?? true
   const doubleClick = downloads.options?.doubleClick ?? DEFAULT_DOUBLE_CLICK_SETTINGS
   const disabled = !downloads.options
 
@@ -113,6 +114,23 @@ export function InterfaceSection() {
           </div>
           <p className="text-xs text-fg-muted">{text.startPage.hints[startPage]}</p>
           {navigation.error && <StatusMessage tone="danger" {...navigation.error} />}
+        </div>
+        <div id="settings-switch-tabs" className="flex scroll-mt-4 flex-col gap-1">
+          <Checkbox
+            label={text.startPage.switchWhenItemsArrive}
+            checked={switchWhenItemsArrive}
+            disabled={!navigation.options}
+            onChange={(checked) => void navigation.save({ switchWhenItemsArrive: checked })}
+          />
+          <p className="pl-6 text-xs text-fg-muted">{text.startPage.switchWhenItemsArriveHint}</p>
+          <div className="pl-6">
+            <Checkbox
+              label={text.startPage.switchToFeedsWhenFound}
+              checked={navigation.options?.switchToFeedsWhenFound ?? true}
+              disabled={!navigation.options || !switchWhenItemsArrive}
+              onChange={(checked) => void navigation.save({ switchToFeedsWhenFound: checked })}
+            />
+          </div>
         </div>
         <div id="settings-double-click-preview" className="flex scroll-mt-4 flex-col gap-3">
           <div className="flex flex-col gap-1">

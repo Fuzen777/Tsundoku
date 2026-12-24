@@ -3,7 +3,7 @@ import type { StartPage } from "./StartPage";
 import type { StartView } from "./StartView";
 
 /**
- * The view the window opens on, and what it needs to know for that.
+ * The view the window opens on, and the views it turns to by itself.
  */
 export type NavigationSettings = { startPage: StartPage, 
 /**
@@ -13,4 +13,12 @@ fixedView: StartView,
 /**
  * The working view visited last (`StartView::is_working`), kept across launches for Last Visited.
  */
-lastVisited: StartView | null, };
+lastVisited: StartView | null, 
+/**
+ * While the window isn't focused, turn to Downloads, Pending or Torrents when something new arrives there.
+ */
+switchWhenItemsArrive: boolean, 
+/**
+ * With it, also turn to Feeds once a check finishes having found new items.
+ */
+switchToFeedsWhenFound: boolean, };

@@ -131,6 +131,13 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     { elementId: "settings-start-page" },
   ),
   entry(
+    "switch-tabs",
+    "settings-interface",
+    text.startPage.switchWhenItemsArrive,
+    ["switch", "tab", "arrive", "new", "background", "focus", "feeds", "downloads", "pending", "torrents"],
+    { elementId: "settings-switch-tabs" },
+  ),
+  entry(
     "double-click-preview",
     "settings-interface",
     text.doubleClick.title,

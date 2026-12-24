@@ -2916,7 +2916,13 @@ export function saveFoldedHeaders(headers: FoldedHeaders): Promise<FoldedHeaders
   return invoke<FoldedHeaders>("save_folded_headers", { headers })
 }
 
-let standInNavigation: NavigationSettings = { startPage: "lastVisited", fixedView: "queue", lastVisited: null }
+let standInNavigation: NavigationSettings = {
+  startPage: "lastVisited",
+  fixedView: "queue",
+  lastVisited: null,
+  switchWhenItemsArrive: true,
+  switchToFeedsWhenFound: true,
+}
 
 /** Settings → Interface & Behavior → Start Page, and the working view visited last. In a browser, `?start=smart` (or
  * `fixed`) picks one. */
