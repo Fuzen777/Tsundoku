@@ -15,6 +15,7 @@ import {
   canResumeSeeding,
   canStop,
   canTryAgain,
+  compactTorrentSize,
   fileProgress,
   fileProgressText,
   filesChangedNotice,
@@ -50,6 +51,7 @@ import {
   shownTorrentFolder,
   torrentFolderMissing,
   torrentContents,
+  torrentDestinationInfo,
   torrentNameContents,
   torrentNameShowsKind,
   torrentFilePath,
@@ -1200,5 +1202,115 @@ describe("torrentRowButtonVariant", () => {
     expect(torrentRowButtonVariant("slots", "secondary")).toBe("secondary")
     expect(torrentRowButtonVariant("rings", "secondary")).toBe("secondary")
     expect(torrentRowButtonVariant("slots", undefined)).toBeUndefined()
+  })
+})
+
+describe("compactTorrentSize", () => {
+  it("formats compact downloading sizes without duplicating shared units", () => {
+    expect(compactTorrentSize(started("downloading"), null)).toBeNull()
+    expect(
+      compactTorrentSize(started("downloading"), progress({ done: 3100 * MB, wanted: 5000 * MB })),
+    ).toBe("3.0 / 4.9 GB")
+    expect(
+      compactTorrentSize(started("downloading"), progress({ done: 512 * MB, wanted: 5120 * MB })),
+    ).toBe("512.0 MB / 5.0 GB")
+    expect(
+      compactTorrentSize(started("seeding"), progress({ done: 2048 * MB, wanted: 5120 * MB })),
+    ).toBe("5.0 GB")
+    expect(
+      compactTorrentSize(started("finished"), progress({ done: 5120 * MB, wanted: 5120 * MB })),
+    ).toBe("5.0 GB")
+  })
+})
+
+describe("torrentDestinationInfo", () => {
+  const rules = [
+    {
+      id: "r1",
+      name: "Movies",
+      enabled: true,
+      manual: false,
+      conditions: [],
+      folder: String.raw`D:\Movies`,
+      fileName: "",
+      missingValues: "standIn" as const,
+      presetId: null,
+      downloadRightAway: null,
+      unpack: null,
+    },
+  ]
+  const label = (number: number) => rules[number - 1]?.name || `Rule ${number}`
+
+  it("formats two-line destination tooltips across unstarted, overridden, started, and moving torrents", () => {
+    expect(torrentDestinationInfo(torrent(), rules, label)).toBeNull()
+
+    expect(
+      torrentDestinationInfo(
+        torrent({ destination: { folder: String.raw`D:\Movies`, source: { kind: "rule", number: 1 } } }),
+        rules,
+        label,
+      ),
+    ).toEqual({
+      folder: String.raw`D:\Movies`,
+      source: "Movies",
+      tooltip: "Saves in D:\\Movies\nMovies",
+    })
+
+    expect(
+      torrentDestinationInfo(
+        torrent({
+          ruleId: "r1",
+          destination: { folder: String.raw`D:\Movies`, source: { kind: "rule", number: 1 } },
+        }),
+        rules,
+        label,
+      ),
+    ).toEqual({
+      folder: String.raw`D:\Movies`,
+      source: "Picked: Movies",
+      tooltip: "Saves in D:\\Movies\nPicked: Movies",
+    })
+
+    expect(
+      torrentDestinationInfo(
+        torrent({
+          folder: String.raw`D:\Custom`,
+          destination: { folder: String.raw`D:\Movies`, source: { kind: "rule", number: 1 } },
+        }),
+        rules,
+        label,
+      ),
+    ).toEqual({
+      folder: String.raw`D:\Custom`,
+      source: "Picked for This One",
+      tooltip: "Saves in D:\\Custom\nPicked for This One",
+    })
+
+    expect(
+      torrentDestinationInfo(
+        torrent({ destination: { folder: String.raw`D:\Downloads`, source: { kind: "downloadFolder" } } }),
+        rules,
+        label,
+      ),
+    ).toEqual({
+      folder: String.raw`D:\Downloads`,
+      source: "Download Folder",
+      tooltip: "Saves in D:\\Downloads\nDownload Folder",
+    })
+
+    expect(
+      torrentDestinationInfo(
+        started("downloading", {
+          downloadFolder: String.raw`D:\Temp`,
+          moveTo: String.raw`D:\Movies`,
+        }),
+        rules,
+        label,
+      ),
+    ).toEqual({
+      folder: String.raw`D:\Temp`,
+      source: String.raw`Moves to D:\Movies`,
+      tooltip: "Saves in D:\\Temp\nMoves to D:\\Movies",
+    })
   })
 })

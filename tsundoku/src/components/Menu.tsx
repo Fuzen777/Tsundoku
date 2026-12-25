@@ -26,14 +26,37 @@ export interface MenuItem {
 interface MenuProps {
   /** What the button opens, for screen readers and its tooltip. */
   label: string
+  /** Optional tooltip text when richer than `label`, keeping `aria-label` concise. */
+  tooltip?: string
   items: readonly MenuItem[]
   /** The button's icon; three dots by default. */
   icon?: LucideIcon
+  /** Optional color override for the trigger icon. */
+  iconClassName?: string
+  size?: "icon" | "iconSm"
   disabled?: boolean
 }
 
 /** A ghost icon button that opens a short list of actions under it (or over it when near the bottom of the window),
  * under the headings of their groups, if any. Escape or a click elsewhere closes it. */
-export function Menu({ label, items, icon = MoreHorizontal, disabled = false }: MenuProps) {
-  return <MenuButton label={label} icon={icon} items={items} disabled={disabled} />
+export function Menu({
+  label,
+  tooltip,
+  items,
+  icon = MoreHorizontal,
+  iconClassName,
+  size = "icon",
+  disabled = false,
+}: MenuProps) {
+  return (
+    <MenuButton
+      label={label}
+      tooltip={tooltip}
+      icon={icon}
+      iconClassName={iconClassName}
+      size={size}
+      items={items}
+      disabled={disabled}
+    />
+  )
 }

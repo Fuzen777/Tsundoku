@@ -725,8 +725,12 @@ export const strings = {
     timeLeftChip: (time: string) => `${time} left`,
     /** While its files move into its folder: where. */
     movingTo: (folder: string) => `to ${folder}`,
+    /** Hover destination line 2 while downloading apart before moving into the final folder. */
+    movesTo: (folder: string) => `Moves to ${folder}`,
     /** How far a torrent's files picked are downloaded: "1.2 GB of 2.9 GB". */
     progress: (done: string, wanted: string) => `${done} of ${wanted}`,
+    /** Compact row downloading progress: "3.1 / 5.0 GB" or "512.0 MB / 5.0 GB". */
+    compactProgress: (done: string, wanted: string) => `${done} / ${wanted}`,
     downloadSpeed: (speed: string) => `↓ ${speed}`,
     uploadSpeed: (speed: string) => `↑ ${speed}`,
     /** While it seeds until it's stopped, after its stats. */

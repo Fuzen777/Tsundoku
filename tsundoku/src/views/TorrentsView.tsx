@@ -9,6 +9,7 @@ import {
   Eye,
   Files,
   FolderOpen,
+  FolderPen,
   FolderSearch,
   FolderTree,
   ListChecks,
@@ -23,6 +24,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  Undo2,
   X,
   type LucideIcon,
 } from "lucide-react"
@@ -59,7 +61,7 @@ import type { Torrent } from "../bindings/Torrent"
 import type { TorrentLayout } from "../bindings/TorrentLayout"
 import type { ButtonVariant } from "../components/Button"
 import { Card } from "../components/Card"
-import { ContextMenu } from "../components/ContextMenu"
+import { ContextMenu, type ContextMenuItem } from "../components/ContextMenu"
 import { Button } from "../components/Button"
 import { chaptersOf, groupPath, groupSortedNested, sortedBy, type ItemGroup } from "../arrange"
 import { useFilterChapters } from "../chapters"
@@ -107,6 +109,7 @@ import { useNowEverySecond } from "../holds"
 import { useMarqueeSelection } from "../marqueeSelection"
 import { useAppActions } from "../navigation"
 import { explainRuleMenuItem, moreExplainSubmenu } from "../explainRule"
+import { ruleChoices } from "../ruleChoices"
 import { classifyTorrent, useDoubleClickAction } from "../doubleClickAction"
 import {
   useAddingOptions,
@@ -150,6 +153,7 @@ import {
   torrentHasEdgeBar,
   showsFiles,
   torrentContents,
+  torrentDestinationInfo,
   torrentFolder,
   torrentHold,
   torrentNameShowsKind,
@@ -182,7 +186,7 @@ const LAYOUTS: readonly { value: TorrentLayout; label: string; hint: string }[] 
 const TORRENT_ROW_ESTIMATES: Record<TorrentLayout, number> = {
   slots: 100,
   rings: 96,
-  compact: 46,
+  compact: 36,
 }
 
 /** The filter picked last, kept while the app runs, as other views keep their folded groups. */
@@ -826,6 +830,9 @@ function TorrentRow({
     )
     if (folder) await locateTorrentFiles(torrent.id, folder)
   }
+  const { data: rules } = useFolderRules()
+  const ruleLabel = useRuleLabel()
+  const destinationInfo = torrentDestinationInfo(torrent, rules, ruleLabel)
   const moves = useTorrentMoves(torrent, act)
 
   const actions: RowAction[] = [
@@ -1016,7 +1023,61 @@ function TorrentRow({
       launchWarning ||
       actionError,
   )
-  const hasMessages = Boolean(placing || hasBanners)
+  const chooseReadyFolder = () => {
+    void pickFolder(strings.preview.chooseFolderTitle, torrent.folder ?? destination?.folder ?? undefined).then(
+      (folder) => {
+        if (folder) act(() => setTorrentFolder(torrent.id, folder))
+      },
+    )
+  }
+  const readyRuleItems: MenuItem[] | null = rules
+    ? [
+        ...ruleChoices(rules, ruleLabel, (ruleId) => act(() => setTorrentRule(torrent.id, ruleId)), {
+          prioritizeTorrents: true,
+        }),
+        ...(torrent.ruleId
+          ? [
+              {
+                label: strings.preview.matchingRules,
+                icon: Undo2,
+                separatorBefore: true,
+                onSelect: () => act(() => setTorrentRule(torrent.id, null)),
+              },
+            ]
+          : []),
+      ]
+    : null
+  const readyResetItems: MenuItem[] = placing
+    ? [
+        ...(torrent.folder
+          ? [
+              {
+                label: strings.preview.usualFolder,
+                icon: Undo2,
+                onSelect: () => act(() => setTorrentFolder(torrent.id, null)),
+              },
+            ]
+          : []),
+        ...(torrent.ruleId
+          ? [
+              {
+                label: strings.preview.matchingRules,
+                icon: Undo2,
+                onSelect: () => act(() => setTorrentRule(torrent.id, null)),
+              },
+            ]
+          : []),
+      ]
+    : []
+  const readyContextMoveItems: ContextMenuItem[] = placing
+    ? [
+        { label: strings.preview.chooseFolder, icon: FolderPen, onSelect: chooseReadyFolder },
+        ...(readyRuleItems && readyRuleItems.length > 0
+          ? [{ label: strings.preview.applyRule, icon: FolderTree, items: readyRuleItems }]
+          : []),
+        ...readyResetItems,
+      ]
+    : []
   const destinationLine = placing ? (
     <DestinationLine
       destination={destination}
@@ -1048,18 +1109,51 @@ function TorrentRow({
       {actionError && <StatusMessage tone="danger" {...actionError} />}
     </>
   )
+  const buttonSize = layout === "compact" ? "iconSm" : "icon"
   const moreActions: MenuItem[] = [
     ...actions.filter((action) => action.on === "more"),
     ...removals.filter((action) => action.on === "more" && !action.danger),
+    ...readyResetItems,
     ...copies.map((item) => ({ ...item, group: strings.torrents.copy.label })),
     explainRuleMenuItem(explainRule, { kind: "torrent", id: torrent.id }),
     ...removals.filter((action) => action.on === "more" && action.danger),
   ]
   const buttons = (
-    <div className="flex shrink-0 flex-nowrap items-center justify-end gap-1">
+    <div className={classes("flex shrink-0 flex-nowrap items-center justify-end", layout === "compact" ? "gap-0.5" : "gap-1")}>
       <RowButtons actions={actions} layout={layout} />
+      {layout === "compact" && placing && (
+        <>
+          <IconButton
+            label={strings.preview.chooseFolder}
+            tooltip={
+              destinationInfo
+                ? `${strings.preview.chooseFolder}\n${destinationInfo.folder}`
+                : strings.preview.chooseFolder
+            }
+            icon={FolderPen}
+            iconClassName={torrent.folder ? "text-accent" : undefined}
+            size="iconSm"
+            variant="ghost"
+            onClick={chooseReadyFolder}
+          />
+          {readyRuleItems && readyRuleItems.length > 0 && (
+            <Menu
+              label={strings.preview.applyRule}
+              tooltip={
+                destinationInfo?.source
+                  ? `${strings.preview.applyRule}\n${destinationInfo.source}`
+                  : strings.preview.applyRule
+              }
+              icon={FolderTree}
+              iconClassName={torrent.ruleId ? "text-accent" : undefined}
+              size="iconSm"
+              items={readyRuleItems}
+            />
+          )}
+        </>
+      )}
       <RowButtons actions={removals} layout={layout} />
-      {moreActions.length > 0 && <Menu label={strings.torrents.moreActions} items={moreActions} />}
+      {moreActions.length > 0 && <Menu label={strings.torrents.moreActions} size={buttonSize} items={moreActions} />}
     </div>
   )
   const contextMenu = menu.at && (
@@ -1069,6 +1163,7 @@ function TorrentRow({
         batchMenuItems ?? [
           ...actions,
           ...moves.menuItems,
+          ...readyContextMoveItems,
           ...(copies.length > 0 ? [{ label: strings.torrents.copy.label, icon: ClipboardCopy, items: copies }] : []),
           moreExplainSubmenu(explainRule, { kind: "torrent", id: torrent.id }),
           ...removals,
@@ -1125,29 +1220,35 @@ function TorrentRow({
         data-selected={selected ? "true" : undefined}
         data-select-key={String(torrent.id)}
         className={classes(
-          TORRENT_COLUMNS,
-          "relative pr-3 pl-4 transition-colors",
-          hasEdgeBar ? "pt-1 pb-[calc(0.25rem+var(--progress-bar-height,4px))]" : "py-1",
+          "relative flex flex-col transition-colors",
+          hasEdgeBar && "pb-[var(--progress-bar-height,4px)]",
           focusable,
         )}
         {...cardEvents}
       >
-        <TorrentHealthDot torrent={torrent} progress={progress} />
-        <TorrentKindIcon torrent={torrent} />
-        {started ? <TorrentProgressPill torrent={torrent} progress={progress} /> : <span />}
-        <TorrentCompactName torrent={torrent} title={title} />
-        {started ? (
-          <TorrentColumnCells torrent={torrent} progress={progress} />
-        ) : (
-          <div className="col-[5/-2] min-w-0">{compactLead}</div>
-        )}
-        {buttons}
-        {hasMessages && (
-          <div className="col-[4/-1] flex flex-col gap-1.5 pb-2">
-            {destinationLine}
-            {hasBanners && banners}
-          </div>
-        )}
+        <div
+          data-tooltip={destinationInfo?.tooltip}
+          className={classes(TORRENT_COLUMNS, "py-0.5 pr-3 pl-4")}
+        >
+          <TorrentHealthDot torrent={torrent} progress={progress} />
+          <TorrentKindIcon torrent={torrent} />
+          {started ? <TorrentProgressPill torrent={torrent} progress={progress} /> : <span />}
+          {started ? (
+            <>
+              <TorrentCompactName torrent={torrent} title={title} />
+              <TorrentColumnCells torrent={torrent} progress={progress} />
+            </>
+          ) : (
+            <div className="col-[4/-2] flex min-w-0 items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <TorrentCompactName torrent={torrent} title={title} />
+              </div>
+              {compactLead && <div className="shrink-0">{compactLead}</div>}
+            </div>
+          )}
+          {buttons}
+        </div>
+        {hasBanners && <div className="flex flex-col gap-1.5 pr-3 pb-2 pl-[100px]">{banners}</div>}
         <TorrentEdgeBar torrent={torrent} progress={progress} />
         {contextMenu}
       </Card>
@@ -1203,6 +1304,7 @@ function TorrentRow({
 
 /** A row's actions shown as icon buttons. */
 function RowButtons({ actions, layout }: { actions: readonly RowAction[]; layout: TorrentLayout }) {
+  const size = layout === "compact" ? "iconSm" : "icon"
   return actions
     .filter((action) => action.on === "button")
     .map((action) => (
@@ -1210,6 +1312,7 @@ function RowButtons({ actions, layout }: { actions: readonly RowAction[]; layout
         key={action.label}
         label={action.tooltip ?? action.label}
         icon={action.icon}
+        size={size}
         variant={torrentRowButtonVariant(layout, action.variant)}
         disabled={action.disabled}
         onClick={action.onSelect}

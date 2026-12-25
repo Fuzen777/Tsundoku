@@ -131,11 +131,14 @@ describe("torrentSelection state machine", () => {
       isTorrentEscapeKey({ key: "Escape", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false }),
     ).toBe(true)
 
-    // Compact grid must omit the leading 16px checkbox column in both base and @6xl definitions.
+    // Compact grid omits the leading 16px checkbox column and uses progressive @4xl / @6xl tiers.
     expect(TORRENT_COLUMNS).not.toContain("16px_8px")
-    expect(TORRENT_COLUMNS).toContain("grid-cols-[8px_16px_40px_minmax(0,1fr)_88px_144px_80px_96px_72px_212px]")
+    expect(TORRENT_COLUMNS).toContain("grid-cols-[8px_16px_36px_minmax(0,1fr)_80px_112px_72px_178px]")
     expect(TORRENT_COLUMNS).toContain(
-      "@6xl:grid-cols-[8px_16px_40px_minmax(0,1fr)_88px_144px_80px_80px_96px_88px_72px_212px]",
+      "@4xl:grid-cols-[8px_16px_36px_minmax(0,1fr)_80px_112px_72px_68px_56px_178px]",
+    )
+    expect(TORRENT_COLUMNS).toContain(
+      "@6xl:grid-cols-[8px_16px_36px_minmax(0,1fr)_80px_112px_72px_72px_68px_76px_56px_178px]",
     )
   })
 })

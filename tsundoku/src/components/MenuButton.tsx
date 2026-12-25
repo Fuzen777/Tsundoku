@@ -7,7 +7,11 @@ import { IconButton } from "./IconButton"
 interface MenuButtonProps {
   /** What the button opens, for screen readers and its tooltip. */
   label: string
+  /** Optional tooltip text when richer than `label`, keeping `aria-label` concise. */
+  tooltip?: string
   icon: LucideIcon
+  /** Optional color override for the trigger icon. */
+  iconClassName?: string
   items: readonly ContextMenuItem[]
   disabled?: boolean
   /** Shows the label beside the icon as a full button instead of an icon-only button. */
@@ -23,7 +27,9 @@ interface MenuButtonProps {
  */
 export function MenuButton({
   label,
+  tooltip,
   icon: Icon,
+  iconClassName,
   items,
   disabled = false,
   showLabel = false,
@@ -53,7 +59,15 @@ export function MenuButton({
           <ChevronDown size={14} className="text-fg-muted" aria-hidden />
         </Button>
       ) : (
-        <IconButton label={label} icon={Icon} variant={variant} {...triggerProps} />
+        <IconButton
+          label={label}
+          tooltip={tooltip}
+          icon={Icon}
+          iconClassName={iconClassName}
+          size={size === "iconSm" ? "iconSm" : "icon"}
+          variant={variant}
+          {...triggerProps}
+        />
       )}
       {under && (
         <ContextMenu

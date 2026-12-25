@@ -1,4 +1,5 @@
 import type { AddedTorrents } from "./bindings/AddedTorrents"
+import type { FolderRule } from "./bindings/FolderRule"
 import type { NetworkStatus } from "./bindings/NetworkStatus"
 import type { HandlersStatus } from "./bindings/HandlersStatus"
 import type { OpenedBy } from "./bindings/OpenedBy"
@@ -865,6 +866,83 @@ export function peersBySpeed(peers: readonly PeerStatus[]): PeerStatus[] {
       second.downloadSpeed + second.uploadSpeed - (first.downloadSpeed + first.uploadSpeed) ||
       first.address.localeCompare(second.address),
   )
+}
+
+/** Compact row Size formatting: `"3.1 / 5.0 GB"` (omitting duplicate units) while incomplete, else `"5.0 GB"`. */
+export function compactTorrentSize(torrent: Torrent, progress: TorrentProgress | null): string | null {
+  if (!progress) return null
+  const whole = formatBytes(progress.wanted)
+  if (
+    progress.done < progress.wanted &&
+    torrent.state !== "seeding" &&
+    torrent.state !== "finished" &&
+    torrent.state !== "filesMissing" &&
+    torrent.state !== "moving"
+  ) {
+    const doneText = formatBytes(progress.done)
+    const splitUnit = (value: string): [string, string] => {
+      const space = value.lastIndexOf(" ")
+      return space === -1 ? [value, ""] : [value.slice(0, space), value.slice(space + 1)]
+    }
+    const [doneNum, doneUnit] = splitUnit(doneText)
+    const [, wholeUnit] = splitUnit(whole)
+    return strings.torrents.compactProgress(
+      doneUnit !== "" && doneUnit === wholeUnit ? doneNum : doneText,
+      whole,
+    )
+  }
+  return whole
+}
+
+/** Destination folder and source shown in Compact row hover tooltips and inline folder/rule button tooltips. */
+export interface TorrentDestinationInfo {
+  folder: string
+  source: string | null
+  tooltip: string
+}
+
+/** Resolves a torrent's effective destination folder, source label, and two-line hover tooltip. */
+export function torrentDestinationInfo(
+  torrent: Torrent,
+  rules: readonly FolderRule[] | undefined,
+  ruleLabel: (number: number) => string,
+): TorrentDestinationInfo | null {
+  if (torrent.moveTo !== null && torrent.downloadFolder !== null) {
+    const source = strings.torrents.movesTo(torrent.moveTo)
+    const line1 = strings.preview.savesIn(torrent.downloadFolder)
+    return { folder: torrent.downloadFolder, source, tooltip: `${line1}\n${source}` }
+  }
+  const folder = torrentFolder(torrent)
+  if (!folder) return null
+  const sources = strings.preview.destinationSources
+  let source: string | null = null
+  if (torrent.folder) {
+    source = sources.chosen
+  } else if (torrent.ruleId) {
+    const index = rules?.findIndex((rule) => rule.id === torrent.ruleId) ?? -1
+    if (index >= 0) source = sources.pickedRule(ruleLabel(index + 1))
+  } else if (torrent.destination) {
+    const destSource = torrent.destination.source
+    switch (destSource.kind) {
+      case "rule":
+        source = sources.rule(ruleLabel(destSource.number))
+        break
+      case "preset":
+        source = sources.preset
+        break
+      case "downloadFolder":
+        source = sources.downloadFolder
+        break
+      case "chosen":
+        source = sources.chosen
+        break
+      case "package":
+        source = sources.package(destSource.name)
+        break
+    }
+  }
+  const line1 = strings.preview.savesIn(folder)
+  return { folder, source, tooltip: source ? `${line1}\n${source}` : line1 }
 }
 
 /** In Compact mode, primary row action icons omit their `secondary` bordered box to fit cleanly in 40px rows. */

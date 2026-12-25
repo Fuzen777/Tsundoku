@@ -18,6 +18,7 @@ import { typeName } from "../fileTypes"
 import { useFileTypes } from "../queries"
 import { strings } from "../strings"
 import {
+  compactTorrentSize,
   pieceRuns,
   torrentFraction,
   torrentHasEdgeBar,
@@ -355,17 +356,14 @@ function TrackerIcon({ tracker, named = false }: { tracker: string; named?: bool
   )
 }
 
-/** A torrent's name in Compact's column, its first tracker's icon after it in muted text (0.2.94, as Rings and Slots
- * have it), the name truncating first. */
+/** A torrent's name in Compact's column, wrapping cleanly across lines with its first tracker's icon inline. */
 export function TorrentCompactName({ torrent, title }: { torrent: Torrent; title: string }) {
   const tracker = torrent.trackers[0]?.name ?? null
   return (
-    <div className="flex min-w-0 items-center gap-2">
-      <p className="truncate font-medium" data-tooltip={title}>
-        {title}
-      </p>
+    <div className="min-w-0 leading-snug wrap-break-word">
+      <span className="font-medium">{title}</span>
       {tracker && (
-        <span className="text-fg-muted">
+        <span className="ml-1.5 inline-flex align-middle text-fg-muted">
           <TrackerIcon tracker={tracker} named />
         </span>
       )}
@@ -450,14 +448,15 @@ function Chip({ tone, name, children }: { tone: TorrentTone | null; name: string
 // ---- Compact ----------------------------------------------------------------------------------------------------
 
 /**
- * Compact's columns, shared by the header and every row: the dot, what it holds, how far it is (a pill), the name, the
- * stage, the size, the download speed, the upload speed, the seeds and peers, the ratio, the time left and the
- * buttons (212 px for up to 6 single-row icon buttons). Where the list is under 72 rem wide (a container query on it),
- * Up and Ratio are left out. Its bar runs along the card's bottom edge (`TorrentEdgeBar`).
+ * Compact's columns, shared by the header and every row: dot, kind icon, progress pill, name, stage, size, down,
+ * (at `@4xl`: peers, time left), (at `@6xl`: up, ratio), and compact 28 px actions (`178px` for up to 6 buttons).
+ * Lower-priority stat columns hide progressively so Name keeps generous width before wrapping.
  */
 export const TORRENT_COLUMNS =
-  "grid items-center gap-x-3 grid-cols-[8px_16px_40px_minmax(0,1fr)_88px_144px_80px_96px_72px_212px] @6xl:grid-cols-[8px_16px_40px_minmax(0,1fr)_88px_144px_80px_80px_96px_88px_72px_212px]"
+  "grid items-center gap-x-2 grid-cols-[8px_16px_36px_minmax(0,1fr)_80px_112px_72px_178px] @4xl:grid-cols-[8px_16px_36px_minmax(0,1fr)_80px_112px_72px_68px_56px_178px] @6xl:grid-cols-[8px_16px_36px_minmax(0,1fr)_80px_112px_72px_72px_68px_76px_56px_178px]"
 
+/** Columns shown from medium list widths (`@4xl`) upward. */
+const MEDIUM_UP = "hidden @4xl:block"
 /** A column only shown where the list is wide enough. */
 const WIDE_ONLY = "hidden @6xl:block"
 
@@ -485,9 +484,9 @@ export function TorrentColumnsHeader({ sticky = false }: { sticky?: boolean }) {
       <span className="text-right">{text.size}</span>
       <span className="text-right">{text.down}</span>
       <span className={classes(WIDE_ONLY, "text-right")}>{text.up}</span>
-      <span className="text-right">{text.peers}</span>
+      <span className={classes(MEDIUM_UP, "text-right")}>{text.peers}</span>
       <span className={classes(WIDE_ONLY, "text-right")}>{text.ratio}</span>
-      <span className="text-right">{text.timeLeft}</span>
+      <span className={classes(MEDIUM_UP, "text-right")}>{text.timeLeft}</span>
       <span />
     </div>
   )
@@ -514,8 +513,8 @@ export function TorrentProgressPill({ torrent, progress }: TorrentPartProps) {
   )
 }
 
-/** A started torrent's cells in Compact's columns: its stage, then its size ("3.1 GB of 5.0 GB" while some is
- * missing) and each stat right-aligned, the ones its tone is about in its color, named by its hover text. */
+/** A started torrent's cells in Compact's columns: its stage, compact size (`"3.1 / 5.0 GB"` while incomplete), and
+ * each stat right-aligned, the ones its tone is about in its color, named by its hover text. */
 export function TorrentColumnCells({ torrent, progress }: TorrentPartProps) {
   const slots = torrentSlots(torrent, progress)
   const tone = torrentTone(torrent, progress)
@@ -525,16 +524,17 @@ export function TorrentColumnCells({ torrent, progress }: TorrentPartProps) {
       <span className="truncate text-xs">
         <Stage slots={slots} tone={tone} />
       </span>
-      <Cell name={text.size} value={slots.size} />
+      <Cell name={text.size} value={compactTorrentSize(torrent, progress)} />
       <Cell name={text.downloadSpeed} value={slots.downloadSpeed} tone={toneOf(slots, tone, "downloadSpeed")} />
       <Cell name={text.uploadSpeed} value={slots.uploadSpeed} className={WIDE_ONLY} />
       <Cell
         name={torrent.state === "seeding" ? text.peersName : text.seedsOfPeersName}
         value={slots.peers}
         tone={toneOf(slots, tone, "peers")}
+        className={MEDIUM_UP}
       />
       <Cell name={text.ratio} value={slots.ratio} className={WIDE_ONLY} />
-      <Cell name={text.timeLeft} value={slots.timeLeft} />
+      <Cell name={text.timeLeft} value={slots.timeLeft} className={MEDIUM_UP} />
     </>
   )
 }

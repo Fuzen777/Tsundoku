@@ -3,7 +3,7 @@ import { Loader2 } from "lucide-react"
 import { DANGER_ARMED_CLASSES } from "./styles"
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "dangerTint"
-export type ButtonSize = "sm" | "md" | "icon"
+export type ButtonSize = "sm" | "md" | "icon" | "iconSm"
 
 /** A hover text is a `data-tooltip` (tooltips.ts), never a native `title`. */
 interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "title"> {
@@ -33,6 +33,7 @@ const SIZE_CLASSES: Record<ButtonSize, string> = {
   sm: "h-7 gap-1.5 px-2.5 text-xs",
   md: "h-8 gap-2 px-4 text-sm",
   icon: "size-8",
+  iconSm: "size-7",
 }
 
 /** The app's one button. See DESIGN.md → Buttons for which variant fits which action. */
