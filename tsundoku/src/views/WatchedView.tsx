@@ -127,7 +127,6 @@ import {
   useSetWatchedSiteDisabled,
   useSetWatchedSourceDisabled,
   useSetWatchedSourcePinned,
-  useAppearanceOptions,
   useWatchedArrangement,
   useWatchedOptions,
   useWatchedSources,
@@ -153,7 +152,6 @@ import {
   useScheduleNow,
   useWatchedScheduleStatus,
 } from "../watchedSchedule"
-import { formatSizeTotal, sizeTotalTooltip, sumSizes, videoBytes } from "../sizeTotals"
 import { useWatchedCheckWave } from "../watchedCheckWave"
 import {
   activeDisplayPreset,
@@ -1863,7 +1861,6 @@ function AllNewItems({
         scopeKey="allNew"
         fill
         showLayoutControls
-        showTabSize
         items={newItems}
         startsUnreviewed={(item) =>
           itemStartsUnreviewed(item, byId.get(item.sourceId) ?? { newItemsStart: null }, options?.newItemsStart)
@@ -1954,8 +1951,6 @@ interface TabbedWatchedPickerProps<Item extends WatchedItem> {
   /** Whether to show layout/size controls in the toolbar (true in All New Items; omitted in SourceCard where the
    * top-level Watched header owns them). */
   showLayoutControls?: boolean
-  /** Whether the open tab's items say their size together above the toolbar (All New Items). */
-  showTabSize?: boolean
   lockedTab?: {
     items: readonly Item[]
     onDownload: (picked: Item[]) => Promise<unknown>
@@ -1963,19 +1958,6 @@ interface TabbedWatchedPickerProps<Item extends WatchedItem> {
   }
   onDownload: (picked: Item[], skipped: Item[]) => Promise<unknown>
   onSkipAll: (skipped: readonly Item[]) => Promise<unknown>
-}
-
-/** The size of the items a picker's tab shows together (Show Size Totals): nothing while none is known. */
-function TabSizeTotal({ items }: { items: readonly WatchedItem[] }) {
-  const { data: appearance } = useAppearanceOptions()
-  const total = sumSizes(items, (item) => videoBytes(item.video))
-  const shown = (appearance?.showSizeTotals ?? true) ? formatSizeTotal(total) : null
-  if (shown === null) return null
-  return (
-    <p className="w-fit text-xs text-fg-secondary tabular-nums" data-tooltip={sizeTotalTooltip(total) ?? undefined}>
-      {strings.sizeTotals.totalSize(shown)}
-    </p>
-  )
 }
 
 /**
@@ -1993,7 +1975,6 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
   extraMenuItems,
   fill = false,
   showLayoutControls = false,
-  showTabSize = false,
   lockedTab,
   onDownload,
   onSkipAll,
@@ -2145,7 +2126,6 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
     const lockedSelectAll = tabSelectAllState(lockedShown, (item) => lockedTicks.pickedSet.has(itemKey(item)), true)
     return (
       <div className={classes("flex flex-col gap-2", fill && "min-h-0")}>
-        {showTabSize && <TabSizeTotal items={lockedShown} />}
         <PickerToolbar
           selectAll={{
             label: text.selectAll,
@@ -2221,7 +2201,6 @@ function TabbedWatchedPicker<Item extends WatchedItem>({
 
   return (
     <div className={classes("flex flex-col gap-2", fill && "min-h-0")}>
-      {showTabSize && <TabSizeTotal items={tabItems} />}
       <PickerToolbar
         selectAll={{
           label: strings.picker.selectAllTab[newTab],

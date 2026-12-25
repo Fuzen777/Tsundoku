@@ -38,8 +38,6 @@ export const strings = {
   /** The size of a list's items together, after a heading's count (Settings → Interface & Behavior). */
   sizeTotals: {
     partial: (size: string) => `${size}+`,
-    /** Before All New Items' total, which no count precedes. */
-    totalSize: (size: string) => `Total Size: ${size}`,
     breakdown: (size: string, known: number, total: number) =>
       `${size} across ${known} of ${total} items · ${total - known} unknown`,
   },
@@ -3253,7 +3251,7 @@ export const strings = {
     },
     showSizeTotals: "Show Size Totals",
     showSizeTotalsHint:
-      "After the counts of Downloads, Pending, Torrents and All New Items, and of their groups and bundles. A + means some sizes aren't known yet.",
+      "After the counts of Downloads, Pending and Torrents, and of their groups and bundles. A + means some sizes aren't known yet.",
     pickInFullPage: "Pick in Full Page",
     pickInFullPageHint:
       "A channel, playlist or account you add, or pick from in Pending, opens its list over the whole window. Esc brings it back into Pending.",
