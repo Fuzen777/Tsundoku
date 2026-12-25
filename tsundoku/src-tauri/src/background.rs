@@ -112,6 +112,17 @@ mod text {
     pub const PIXIV_WARNED: &str = "Pixiv Warned Your Account";
     pub const PIXIV_WARNED_BODY: &str = "Pixiv sent your account a warning about downloading too much. Tsundoku paused its Pixiv \
         downloads until you go on.";
+    pub const CHECK_NEXT_FILE_TITLE: &str = "A Download Needs You";
+
+    pub fn check_next_file_body(site: &str, remaining: usize) -> String {
+        if remaining == 1 {
+            format!("File saved. {site} has 1 more file waiting for its check in Downloads.")
+        } else {
+            format!(
+                "File saved. {site} has {remaining} more files waiting for their checks in Downloads."
+            )
+        }
+    }
     pub const WATCHED: &str = "Feeds";
 
     pub fn watched_new_items(items: usize, sources: usize) -> String {
@@ -1112,6 +1123,29 @@ pub fn pixiv_warned(app: &AppHandle) {
     }
 }
 
+/// A hidden multi-file check window finished saving a file while Tsundoku wasn't in front: tells the user instead of
+/// reopening the check window over their active app.
+pub fn check_next_file(app: &AppHandle, site: &str, remaining: usize) {
+    if remaining == 0 {
+        return;
+    }
+    if app
+        .try_state::<Arc<PendingLinks>>()
+        .is_some_and(|pending| pending.options().notify_failures)
+    {
+        tell(
+            app,
+            NotificationInput::info(
+                NotificationKind::DownloadCheck,
+                NotificationTarget::Queue,
+                text::CHECK_NEXT_FILE_TITLE,
+                text::check_next_file_body(site, remaining),
+            )
+            .with_tone(NotificationTone::Warning),
+        );
+    }
+}
+
 /// One summary notification for a scheduled Watched run when Settings → Watched's notice is on and the window isn't
 /// in front.
 pub fn watched_found(app: &AppHandle, new_items: usize, sources: usize) {
@@ -1219,7 +1253,7 @@ pub fn queue_events(app: &AppHandle, events: Vec<RunEvent>) {
     });
 }
 
-fn window_in_front(app: &AppHandle) -> bool {
+pub fn window_in_front(app: &AppHandle) -> bool {
     app.get_webview_window("main").is_some_and(|window| {
         window.is_visible().unwrap_or(false)
             && !window.is_minimized().unwrap_or(true)
@@ -1261,5 +1295,17 @@ mod tests {
         };
         assert_eq!(pause_transfers_text(both), text::RESUME_TRANSFERS);
         assert_eq!(pause_everything_text(both), text::RESUME_EVERYTHING);
+    }
+
+    #[test]
+    fn check_next_file_body_handles_singular_and_plural() {
+        assert_eq!(
+            text::check_next_file_body("MediaFire", 1),
+            "File saved. MediaFire has 1 more file waiting for its check in Downloads."
+        );
+        assert_eq!(
+            text::check_next_file_body("MediaFire", 3),
+            "File saved. MediaFire has 3 more files waiting for their checks in Downloads."
+        );
     }
 }

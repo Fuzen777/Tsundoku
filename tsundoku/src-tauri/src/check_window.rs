@@ -513,6 +513,21 @@ fn watch_window_download(app: &AppHandle, id: i64) {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum HandoffAction {
+    Close,
+    ShowNext,
+    NotifyInBackground { remaining: usize },
+}
+
+fn handoff_after_window_download(remaining: usize, main_in_front: bool) -> HandoffAction {
+    match (remaining, main_in_front) {
+        (0, _) => HandoffAction::Close,
+        (_, true) => HandoffAction::ShowNext,
+        (remaining, false) => HandoffAction::NotifyInBackground { remaining },
+    }
+}
+
 /// The window's own download ended: the download gets the file at once, or fails and loses what was left.
 fn window_download_finished(app: &AppHandle, success: bool) {
     let state = app.state::<CheckWindow>();
@@ -528,12 +543,42 @@ fn window_download_finished(app: &AppHandle, success: bool) {
         development::log(&format!("saved {}", saved.display()));
         let link = page.saved_link(&saved);
         visit.left.retain(|left| !left.takes(&link));
-        move_on(app, current);
-        if let Some(id) = item {
-            // A download removed meanwhile has nothing to give it to.
-            let _ = app
-                .state::<Arc<DownloadQueue>>()
-                .passed_check(id, vec![link]);
+        match handoff_after_window_download(
+            visit.left.len(),
+            crate::background::window_in_front(app),
+        ) {
+            HandoffAction::Close | HandoffAction::ShowNext => {
+                move_on(app, current);
+                if let Some(id) = item {
+                    // A download removed meanwhile has nothing to give it to.
+                    let _ = app
+                        .state::<Arc<DownloadQueue>>()
+                        .passed_check(id, vec![link]);
+                }
+            }
+            HandoffAction::NotifyInBackground { remaining } => {
+                let site = visit.site.clone();
+                // Clear visit state before destroying the window so `closed()` is a no-op.
+                current.take();
+                drop(current);
+                let should_notify = match item {
+                    Some(id) => app
+                        .state::<Arc<DownloadQueue>>()
+                        .passed_check(id, vec![link])
+                        .is_ok(),
+                    None => true,
+                };
+                let app_close = app.clone();
+                thread::spawn(move || {
+                    let should_destroy = app_close.state::<CheckWindow>().lock().is_none();
+                    if should_destroy && let Some(window) = app_close.get_webview_window(LABEL) {
+                        let _ = window.destroy();
+                    }
+                });
+                if should_notify {
+                    crate::background::check_next_file(app, &site, remaining);
+                }
+            }
         }
         return;
     }
@@ -787,6 +832,27 @@ mod tests {
         assert_eq!(
             text::title("MediaFire", 2, 3),
             "MediaFire Check, File 2 of 3 · If Nothing Happens, Click Download Again"
+        );
+    }
+
+    #[test]
+    fn handoff_notifies_when_backgrounded_with_remaining_files() {
+        assert_eq!(handoff_after_window_download(0, true), HandoffAction::Close);
+        assert_eq!(
+            handoff_after_window_download(0, false),
+            HandoffAction::Close
+        );
+        assert_eq!(
+            handoff_after_window_download(2, true),
+            HandoffAction::ShowNext
+        );
+        assert_eq!(
+            handoff_after_window_download(1, false),
+            HandoffAction::NotifyInBackground { remaining: 1 }
+        );
+        assert_eq!(
+            handoff_after_window_download(3, false),
+            HandoffAction::NotifyInBackground { remaining: 3 }
         );
     }
 }
