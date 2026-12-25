@@ -51,6 +51,7 @@ import {
   torrentFolderMissing,
   torrentContents,
   torrentNameContents,
+  torrentNameShowsKind,
   torrentFilePath,
   torrentFolder,
   torrentFraction,
@@ -235,6 +236,17 @@ describe("torrentNameContents", () => {
       files: strings.torrents.pickedFileCount(2, 3),
       size: "400.0 MB",
     })
+  })
+})
+
+describe("torrentNameShowsKind", () => {
+  it("shows inline file type in Rings only once the progress ring replaces the tile", () => {
+    expect(torrentNameShowsKind(torrent({ state: "ready" }), null, "all")).toBe(false)
+    expect(torrentNameShowsKind(started("downloading"), null, "all")).toBe(false)
+    expect(torrentNameShowsKind(started("downloading"), progress(), "all")).toBe(true)
+    expect(torrentNameShowsKind(started("seeding"), progress({ done: 1200 * MB, uploaded: 600 * MB }), "all")).toBe(true)
+    expect(torrentNameShowsKind(started("finished"), progress({ done: 1200 * MB }), "all")).toBe(true)
+    expect(torrentNameShowsKind(started("downloading"), progress(), "tracker")).toBe(false)
   })
 })
 

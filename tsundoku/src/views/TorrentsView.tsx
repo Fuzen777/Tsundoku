@@ -152,6 +152,7 @@ import {
   torrentContents,
   torrentFolder,
   torrentHold,
+  torrentNameShowsKind,
   torrentRowButtonVariant,
   torrentTitle,
   type TorrentFilter,
@@ -1152,6 +1153,7 @@ function TorrentRow({
       </Card>
     )
   }
+  const nameDetails = layout === "rings" ? "all" : "tracker"
   return (
     <Card
       selected={selected}
@@ -1175,7 +1177,8 @@ function TorrentRow({
           <TorrentNameLine
             torrent={torrent}
             title={title}
-            details={layout === "rings" ? "all" : "tracker"}
+            details={nameDetails}
+            showKind={torrentNameShowsKind(torrent, progress, nameDetails)}
             unstarted={!started && !reading}
           />
           {started ? (

@@ -286,17 +286,20 @@ export function TorrentNameLine({
   torrent,
   title,
   details = "all",
+  showKind = details === "all",
   unstarted = false,
 }: {
   torrent: Torrent
   title: string
   /** After the name: what it holds, its file count and its tracker (Rings), or only its tracker (Slots, 0.2.94). */
   details?: "all" | "tracker"
+  /** Whether to show the inline file-type icon and label (suppressed in Rings while `TorrentTile` is shown). */
+  showKind?: boolean
   /** Read-but-unstarted Slots/Rings rows fold file count + size into this line to keep the card at two rows. */
   unstarted?: boolean
 }) {
   const held = useTorrentKind(torrent)
-  const kind = details === "all" ? held : null
+  const kind = showKind ? held : null
   const nameContents = torrentNameContents(torrent, details, unstarted)
   const tracker = torrent.trackers[0]?.name ?? null
   const Icon = kind?.Icon ?? null

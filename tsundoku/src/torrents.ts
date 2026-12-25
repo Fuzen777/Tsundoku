@@ -84,6 +84,16 @@ export function torrentNameContents(
   return { files, size }
 }
 
+/** Whether `TorrentNameLine` shows the inline file-type icon and label: only in Rings once the progress ring
+ * replaces `TorrentTile`, since the tile already shows the file type while `torrentRing` is null. */
+export function torrentNameShowsKind(
+  torrent: Torrent,
+  progress: TorrentProgress | null,
+  details: "all" | "tracker",
+): boolean {
+  return details === "all" && torrentRing(torrent, progress) !== null
+}
+
 /** Whether a torrent has several files to pick from, before it starts: its ticks stay once it has. */
 export function picksFiles(torrent: Torrent): boolean {
   return (torrent.video?.sharedFiles?.length ?? 0) > 1 && !hasStarted(torrent)
