@@ -199,7 +199,7 @@ export function QueueView() {
     place: virtualized ? (id) => place(id) : undefined,
   })
   const sections: VirtualGroupSection<QueueItem>[] = groups.length > 0 ? [{ groups, grouped }] : []
-  const { entries: virtualEntries, rows: virtualRows, bindHead, bindList, place } = useVirtualGroupedList({
+  const { entries: virtualEntries, rows: virtualRows, listBox, bindHead, bindList, place } = useVirtualGroupedList({
     enabled: virtualized && items.length > 0,
     scroller: scrollRef,
     sections,
@@ -211,6 +211,7 @@ export function QueueView() {
     tileSize: layout.size,
     galleryRatio: items.every((item) => item.video.post !== null) ? 1 : 16 / 9,
     rowEstimate: 102,
+    stickyHeaders: true,
   })
   // In Masonry and Gallery, the download whose row shows in the details panel, one for the whole view.
   const tileRows = useShownRow<RowOpening>(scrollRef)
@@ -379,6 +380,8 @@ export function QueueView() {
                         copy,
                       })
                     }
+                    stickyHeaders
+                    listTop={listBox.top}
                   />
                 ) : (
                   <GroupedList
@@ -407,6 +410,7 @@ export function QueueView() {
                       })
                     }
                     folds={folds}
+                    stickyHeaders
                   />
                 )}
               </div>

@@ -342,7 +342,7 @@ export function PendingView() {
     ...(attentionGroups.length > 0 ? [{ groups: attentionGroups, grouped: true }] : []),
     ...(groups.length > 0 ? [{ groups, grouped: headed }] : []),
   ]
-  const { entries: virtualEntries, rows: virtualRows, bindHead, bindList, place } = useVirtualGroupedList({
+  const { entries: virtualEntries, rows: virtualRows, listBox, bindHead, bindList, place } = useVirtualGroupedList({
     enabled: virtualized && links.length > 0,
     scroller: scrollRef,
     sections,
@@ -361,6 +361,7 @@ export function PendingView() {
     tileSize: layout.size,
     galleryRatio: links.every((link) => link.preview?.video.post) ? 1 : 16 / 9,
     rowEstimate: 108,
+    stickyHeaders: true,
   })
   // In Masonry and Gallery, the link whose row shows in the details panel, one for the whole view.
   const tileRows = useShownRow<PendingOpening>(scrollRef)
@@ -825,6 +826,8 @@ export function PendingView() {
                   }}
                   renderItem={(link) => pendingRow(link)}
                   renderTiles={tiles ? renderTilesRun : undefined}
+                  stickyHeaders
+                  listTop={listBox.top}
                 />
               ) : (
                 sections.map(
@@ -844,6 +847,7 @@ export function PendingView() {
                         renderItem={(link) => pendingRow(link)}
                         renderItems={tiles ? renderTilesRun : undefined}
                         folds={folds}
+                        stickyHeaders
                       />
                     ),
                 )

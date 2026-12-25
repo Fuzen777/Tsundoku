@@ -471,7 +471,7 @@ export function TorrentColumnsHeader({ sticky = false }: { sticky?: boolean }) {
       className={classes(
         TORRENT_COLUMNS,
         sticky
-          ? "h-8 border-x border-transparent pr-3 pl-4 text-xs font-medium whitespace-nowrap text-fg-muted"
+          ? "h-full border-x border-transparent pr-3 pl-4 text-xs font-medium whitespace-nowrap text-fg-muted"
           : "border border-transparent pr-3 pl-4 text-xs font-medium whitespace-nowrap text-fg-muted",
       )}
       aria-hidden={!sticky}
@@ -492,7 +492,11 @@ export function TorrentColumnsHeader({ sticky = false }: { sticky?: boolean }) {
   )
   if (!sticky) return grid
   return (
-    <div data-sticky-columns className="sticky top-0 z-30 -mx-1 border-b border-line bg-bg px-1" aria-hidden>
+    <div
+      data-sticky-columns
+      className="sticky top-0 z-30 -mx-1 h-8 border-b border-line bg-surface-solid px-1"
+      aria-hidden
+    >
       {grid}
     </div>
   )

@@ -17,6 +17,8 @@
   /* The content area and panels: sunk below the window in both themes, a light gray well in light mode
      (DESIGN.md → Light Mode, Dark Mode) */
   --color-surface: light-dark(rgb(0 0 0 / 0.035), rgb(0 0 0 / 0.45));
+  /* Opaque surface-matched backing for sticky list headers and Compact columns so scrolled cards never bleed through */
+  --color-surface-solid: light-dark(#eaeaea, #111111);
   /* Cards, one step above the content area: nearly white in light mode */
   --color-card: light-dark(rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.04));
   /* Inputs, secondary buttons, hovered and selected rows: a gray step on a card in light mode */
@@ -293,10 +295,16 @@ body {
   background: transparent;
 }
 
+/* Under Mica and Translucent Acrylic, keep opaque-safe surface-matched backing for sticky headers and columns. */
+:root[data-backdrop="mica"] {
+  --color-surface-solid: light-dark(#ececec, #151515);
+}
+
 /* Under Translucent Acrylic, keep the title bar and sidebar frosted while making content & cards slightly firmer so text
    stays readable over bright or busy windows behind Tsundoku in both Light and Dark themes. */
 :root[data-backdrop="translucent"] {
   --color-surface: light-dark(rgb(245 245 245 / 0.72), rgb(20 20 20 / 0.72));
+  --color-surface-solid: light-dark(#f0f0f0, #161616);
   --color-card: light-dark(rgb(255 255 255 / 0.88), rgb(38 38 38 / 0.78));
 }
 

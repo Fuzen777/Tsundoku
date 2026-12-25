@@ -13,8 +13,7 @@ export const DEFAULT_VIRTUALIZE_ABOVE = 300
 export const LINES_PER_BLOCK = 4
 export const TILES_PADDING = 8
 export const DEFAULT_OVERSCAN = 600
-export const STICKY_HEADING_HEIGHT = 32
-export const STICKY_NESTED_HEADING_HEIGHT = 28
+export const STICKY_BREADCRUMB_HEIGHT = 28
 
 export interface VirtualGroupSection<Item> {
   groups: readonly ItemGroup<Item>[]
@@ -239,13 +238,39 @@ export function virtualDropZonePosition(
 /** A flattened heading entry in `entries`. */
 export type HeadingEntry<Item> = Extract<VirtualGroupEntry<Item>, { kind: "heading" }>
 
-/** Pinned top-level and optional nested heading above a virtualized grouped list, with push offsets as the next
+/** Pinned single-line breadcrumb state above a virtualized grouped list, with push-off offset as the next top-level
  * heading slides underneath. */
 export interface ActiveStickyHeadings<Item> {
   top: HeadingEntry<Item> | null
-  topPush: number
   nested: HeadingEntry<Item> | null
-  nestedPush: number
+  pushY: number
+}
+
+/** Measured DOM geometry for a group section in a non-virtualized `GroupedList`. */
+export interface DomGroupMeasure {
+  path: string
+  top: number
+  bottom: number
+  collapsed: boolean
+  nested?: readonly {
+    path: string
+    top: number
+    bottom: number
+    collapsed: boolean
+  }[]
+}
+
+/** Active pinned breadcrumb path pair and push-off offset for a non-virtualized `GroupedList`. */
+export interface StickyBreadcrumbState {
+  topPath: string
+  nestedPath: string | null
+  pushY: number
+}
+
+/** Single-level sticky heading result for flat virtualized grouped lists (such as History). */
+export interface ActiveLinearStickyHeading<T> {
+  heading: T
+  pushY: number
 }
 
 /** Top padding in px applied above a virtualized heading entry (`pt-2` top-level, `pt-1` nested, `0` at index 0). */
@@ -254,7 +279,8 @@ export function virtualHeadingTopPadding(nested: boolean, index: number): number
   return nested ? 4 : 8
 }
 
-/** Determines which top-level and optional nested group headings are pinned at `scrollTop`, plus push-up offsets. */
+/** Determines which top-level and optional nested group headings fill the single-line breadcrumb at `scrollTop`, plus
+ * push-off offset as the next top-level heading approaches. */
 export function activeStickyHeadings<Item>(
   entries: readonly VirtualGroupEntry<Item>[],
   starts: readonly number[],
@@ -262,10 +288,9 @@ export function activeStickyHeadings<Item>(
   listTop: number,
   scrollTop: number,
   stickyTop: number,
-  topHeight = STICKY_HEADING_HEIGHT,
-  nestedHeight = STICKY_NESTED_HEADING_HEIGHT,
+  breadcrumbHeight = STICKY_BREADCRUMB_HEIGHT,
 ): ActiveStickyHeadings<Item> {
-  const none: ActiveStickyHeadings<Item> = { top: null, topPush: 0, nested: null, nestedPush: 0 }
+  const none: ActiveStickyHeadings<Item> = { top: null, nested: null, pushY: 0 }
   const probeTop = scrollTop - listTop + stickyTop
   if (entries.length === 0 || starts.length !== entries.length || probeTop <= 0) return none
 
@@ -288,16 +313,15 @@ export function activeStickyHeadings<Item>(
   const nextTopVisual = nextTopIndex === -1 ? total : starts[nextTopIndex] + virtualHeadingTopPadding(false, nextTopIndex)
   const nextTopDist = nextTopVisual - probeTop
   if (nextTopDist <= 0) return none
-  const topPush = nextTopDist < topHeight ? nextTopDist - topHeight : 0
+  const pushY = nextTopDist < breadcrumbHeight ? Math.round(nextTopDist - breadcrumbHeight) : 0
 
-  const probeNested = probeTop + topHeight
   let nestedIndex = -1
   let nextNestedIndex = -1
   for (let j = topIndex + 1; j < endIndex; j += 1) {
     const entry = entries[j]
     if (entry.kind !== "heading" || !entry.nested) continue
     const visualTop = starts[j] + virtualHeadingTopPadding(true, j)
-    if (visualTop < probeNested) {
+    if (visualTop < probeTop) {
       nestedIndex = j
     } else {
       nextNestedIndex = j
@@ -305,23 +329,94 @@ export function activeStickyHeadings<Item>(
     }
   }
   const nestedLimit = nextNestedIndex === -1 ? endIndex : nextNestedIndex
-  let nested: HeadingEntry<Item> | null = null
-  let nestedPush = 0
-  if (nestedIndex !== -1 && nestedIndex + 1 < nestedLimit) {
-    const nestedEndVisual =
-      nextNestedIndex === -1 ? nextTopVisual : starts[nextNestedIndex] + virtualHeadingTopPadding(true, nextNestedIndex)
-    const nestedEndDist = nestedEndVisual - probeNested
-    if (nestedEndDist > 0) {
-      nested = entries[nestedIndex] as HeadingEntry<Item>
-      nestedPush = nestedEndDist < nestedHeight ? nestedEndDist - nestedHeight : 0
-    }
-  }
+  const nested =
+    nestedIndex !== -1 && nestedIndex + 1 < nestedLimit
+      ? (entries[nestedIndex] as HeadingEntry<Item>)
+      : null
 
   return {
     top: entries[topIndex] as HeadingEntry<Item>,
-    topPush,
     nested,
-    nestedPush,
+    pushY,
+  }
+}
+
+/** Resolves the pinned single-line breadcrumb for measured non-virtualized `GroupedList` DOM sections. */
+export function resolveDomStickyBreadcrumb(
+  groups: readonly DomGroupMeasure[],
+  containerBottom: number,
+  scrollerTop: number,
+  breadcrumbHeight = STICKY_BREADCRUMB_HEIGHT,
+): StickyBreadcrumbState | null {
+  let topIndex = -1
+  for (let i = 0; i < groups.length; i += 1) {
+    if (groups[i].top < scrollerTop) {
+      topIndex = i
+    } else {
+      break
+    }
+  }
+  if (topIndex === -1) return null
+  const topGroup = groups[topIndex]
+  if (topGroup.collapsed || topGroup.bottom <= scrollerTop) return null
+
+  const nextBoundary = groups[topIndex + 1]?.top ?? containerBottom
+  const nextDist = nextBoundary - scrollerTop
+  if (nextDist <= 0) return null
+  const pushY = nextDist < breadcrumbHeight ? Math.round(nextDist - breadcrumbHeight) : 0
+
+  let nestedPath: string | null = null
+  const nested = topGroup.nested ?? []
+  for (const sub of nested) {
+    if (sub.top < scrollerTop) {
+      if (!sub.collapsed && sub.bottom > scrollerTop) nestedPath = sub.path
+      else nestedPath = null
+    } else {
+      break
+    }
+  }
+
+  return { topPath: topGroup.path, nestedPath, pushY }
+}
+
+/** Resolves the active pinned heading and push-off offset for a 1-level virtualized list (History). */
+export function activeLinearStickyHeading<T extends { kind: string }>(
+  entries: readonly T[],
+  starts: readonly number[],
+  total: number,
+  listTop: number,
+  scrollTop: number,
+  topPadding: (index: number) => number,
+  stickyTop = 0,
+  breadcrumbHeight = STICKY_BREADCRUMB_HEIGHT,
+): ActiveLinearStickyHeading<Extract<T, { kind: "heading" }>> | null {
+  const probeTop = scrollTop - listTop + stickyTop
+  if (entries.length === 0 || starts.length !== entries.length || probeTop <= 0) return null
+
+  let headingIndex = -1
+  let nextHeadingIndex = -1
+  for (let i = 0; i < entries.length; i += 1) {
+    if (entries[i].kind !== "heading") continue
+    const visualTop = starts[i] + topPadding(i)
+    if (visualTop < probeTop) {
+      headingIndex = i
+    } else {
+      nextHeadingIndex = i
+      break
+    }
+  }
+  const endIndex = nextHeadingIndex === -1 ? entries.length : nextHeadingIndex
+  if (headingIndex === -1 || headingIndex + 1 >= endIndex) return null
+
+  const nextVisual =
+    nextHeadingIndex === -1 ? total : starts[nextHeadingIndex] + topPadding(nextHeadingIndex)
+  const nextDist = nextVisual - probeTop
+  if (nextDist <= 0) return null
+  const pushY = nextDist < breadcrumbHeight ? Math.round(nextDist - breadcrumbHeight) : 0
+
+  return {
+    heading: entries[headingIndex] as Extract<T, { kind: "heading" }>,
+    pushY,
   }
 }
 
@@ -340,7 +435,8 @@ export function chapterPlaceOf<Item>(
   if (stickyOffset === 0 && !stickyHeaders) return start + listTop
   const entry = entries[index] as HeadingEntry<Item>
   const topPad = stickyHeaders ? virtualHeadingTopPadding(entry.nested, index) : 0
-  return Math.max(0, start + listTop + topPad - stickyOffset)
+  const offset = stickyOffset + (stickyHeaders && entry.nested ? STICKY_BREADCRUMB_HEIGHT : 0)
+  return Math.max(0, start + listTop + topPad - offset)
 }
 
 /** Outer padding class for a virtualized entry, matching GroupedList's section/group spacing. */
@@ -398,7 +494,7 @@ export function useVirtualGroupedList<Item>({
   stickyTop = 0,
   measureKey,
 }: UseVirtualGroupedListOptions<Item>) {
-  const resolvedHeadingEstimate = headingEstimate ?? (stickyHeaders ? 48 : 38)
+  const resolvedHeadingEstimate = headingEstimate ?? 38
   const { bindHead, bindList, listBox } = useListBox(scroller, enabled, measureKey)
   const innerWidth = listBox.width - TILES_PADDING
   const tileColumns = columnsFor(Math.max(0, innerWidth), tileSize)

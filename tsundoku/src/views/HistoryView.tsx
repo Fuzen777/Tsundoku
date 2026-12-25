@@ -82,6 +82,7 @@ import { Page } from "../components/Page"
 import { PickerViewControls } from "../components/PickerViewControls"
 import { RenameDialog } from "../components/RenameDialog"
 import { SegmentedControl } from "../components/SegmentedControl"
+import { StickyGroupBreadcrumb } from "../components/StickyGroupBreadcrumb"
 import { StatusMessage, type StatusTone } from "../components/StatusMessage"
 import { StorageInsightsDialog } from "../components/StorageInsightsDialog"
 import { classes } from "../components/styles"
@@ -144,6 +145,7 @@ import { MarqueeOverlay } from "../components/MarqueeOverlay"
 import { useContextMenu } from "../useContextMenu"
 import { useDebouncedValue } from "../useDebouncedValue"
 import { useOfferToast } from "../undo"
+import { activeLinearStickyHeading } from "../virtualGroups"
 import { useToggledIds, useVirtualRows } from "../virtualRows"
 import { sourceLabels } from "../watchedSources"
 import { DOWNLOAD_KINDS } from "./rules/ruleLabels"
@@ -372,7 +374,9 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
     place: (id) => {
       const index = entries.findIndex((entry) => entry.kind === "heading" && entry.chapter === id)
       const start = index === -1 ? undefined : rows.layout.starts[index]
-      return start === undefined ? null : start + listBox.top
+      if (start === undefined) return null
+      const topPad = index > 0 ? 8 : 0
+      return start + listBox.top + topPad
     },
   })
 
@@ -396,6 +400,17 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
     estimate,
     overscan: OVERSCAN,
   })
+  const pinnedHeading =
+    group !== "none"
+      ? activeLinearStickyHeading(
+          entries,
+          rows.layout.starts,
+          rows.layout.total,
+          listBox.top,
+          rows.scrollTop,
+          (index) => (index > 0 ? 8 : 0),
+        )
+      : null
   const distanceToBottom = Math.max(
     0,
     rows.layout.total - (rows.scrollTop - listBox.top + rows.viewportHeight),
@@ -998,6 +1013,17 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
         </div>
 
         <div ref={setListRef}>
+          {pinnedHeading && (
+            <StickyGroupBreadcrumb
+              top={{
+                group: pinnedHeading.heading.group,
+                path: pinnedHeading.heading.chapter,
+                count: pinnedHeading.heading.group.count,
+              }}
+              pushY={pinnedHeading.pushY}
+              onFold={() => folds.toggle(pinnedHeading.heading.chapter)}
+            />
+          )}
           {rows.before > 0 && <div style={{ height: rows.before }} />}
           {entries.slice(rows.first, rows.last + 1).map((entry, index) => (
             <div

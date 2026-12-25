@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, type CSSProperties, type ReactNode } from "react"
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -10,10 +10,18 @@ import {
 import { bundled, groupPath, sharedBundles, type GroupPlace, type ItemGroup, type ListEntry } from "../arrange"
 import { useFoldedGroups, type FoldedGroups, type GroupedView } from "../foldedGroups"
 import { ListKeysContext, useListKeys } from "../presence"
+import { scrollWithin } from "../scrollWithin"
 import { strings } from "../strings"
 import { showTooltipNow } from "../tooltips"
 import { useTwoStepConfirm } from "../twoStepConfirm"
 import { useContextMenu } from "../useContextMenu"
+import {
+  resolveDomStickyBreadcrumb,
+  STICKY_BREADCRUMB_HEIGHT,
+  type DomGroupMeasure,
+  type StickyBreadcrumbState,
+} from "../virtualGroups"
+import { usePageScrollElement } from "../virtualRows"
 import type { ContextMenuItem } from "./ContextMenu"
 import { ContextMenu } from "./ContextMenu"
 import { SelectInput } from "./Field"
@@ -21,10 +29,10 @@ import { IconButton } from "./IconButton"
 import { SegmentedControl, ToggleButton } from "./SegmentedControl"
 import { Collapsible } from "./Collapsible"
 import { PresentItem } from "./PresentItem"
+import { SizeTotalLabel } from "./SizeTotalLabel"
+import { StickyGroupBreadcrumb } from "./StickyGroupBreadcrumb"
 import { classes, DANGER_ARMED_CLASSES } from "./styles"
 import { Tooltip } from "./Tooltip"
-import { STICKY_HEADING_HEIGHT } from "../virtualGroups"
-import { SizeTotalLabel } from "./SizeTotalLabel"
 
 const text = strings.lists
 
@@ -223,13 +231,92 @@ export function GroupedList<Item>({
   groupActions,
   folds,
   bundles,
-  stickyHeaders = false,
+  stickyHeaders = true,
   stickyTop = 0,
 }: GroupedListProps<Item>) {
   const ownFolds = useFoldedGroups(view)
   const { collapsed, toggle } = folds ?? ownFolds
+  const scrollEl = usePageScrollElement()
+  const containerRef = useRef<HTMLDivElement>(null)
+  const sectionsRef = useRef<HTMLDivElement>(null)
+  const [pinned, setPinned] = useState<StickyBreadcrumbState | null>(null)
   // A new item fades in, one that left collapses away (presence.ts).
   const listKeys = useListKeys(listKey ?? view, groups.flatMap((group) => group.items).map(keyOf))
+
+  const groupByPath = useMemo(() => {
+    const map = new Map<string, ItemGroup<Item>>()
+    const walk = (group: ItemGroup<Item>, prefix: string, nested: boolean) => {
+      const key = groupPath(prefix, group.key)
+      if (nested && group.key === "") return
+      map.set(key, group)
+      if (group.subgroups) {
+        for (const sub of group.subgroups) walk(sub, key, true)
+      }
+    }
+    for (const group of groups) walk(group, "", false)
+    return map
+  }, [groups])
+
+  useEffect(() => {
+    if (!grouped || !stickyHeaders || !scrollEl || !containerRef.current || !sectionsRef.current) {
+      return
+    }
+    const container = containerRef.current
+    const sectionsEl = sectionsRef.current
+    const measure = () => {
+      const scrollerTop = scrollEl.getBoundingClientRect().top + stickyTop
+      const containerRect = container.getBoundingClientRect()
+      const topSections = [...sectionsEl.children].filter(
+        (node): node is HTMLElement => node instanceof HTMLElement && node.dataset.chapter !== undefined,
+      )
+      const measures: DomGroupMeasure[] = topSections.map((sectionEl) => {
+        const rect = sectionEl.getBoundingClientRect()
+        const path = sectionEl.dataset.chapter ?? ""
+        const nestedSections = [...sectionEl.querySelectorAll<HTMLElement>("section[data-chapter]")].filter(
+          (node) => node !== sectionEl,
+        )
+        return {
+          path,
+          top: rect.top,
+          bottom: rect.bottom,
+          collapsed: collapsed.has(path),
+          nested: nestedSections.map((nestedEl) => {
+            const nestedRect = nestedEl.getBoundingClientRect()
+            const nestedPath = nestedEl.dataset.chapter ?? ""
+            return {
+              path: nestedPath,
+              top: nestedRect.top,
+              bottom: nestedRect.bottom,
+              collapsed: collapsed.has(nestedPath),
+            }
+          }),
+        }
+      })
+      const next = resolveDomStickyBreadcrumb(measures, containerRect.bottom, scrollerTop)
+      setPinned((current) => {
+        if (current === null && next === null) return current
+        if (
+          current !== null &&
+          next !== null &&
+          current.topPath === next.topPath &&
+          current.nestedPath === next.nestedPath &&
+          current.pushY === next.pushY
+        ) {
+          return current
+        }
+        return next
+      })
+    }
+    measure()
+    scrollEl.addEventListener("scroll", measure, { passive: true })
+    const observer = new ResizeObserver(measure)
+    observer.observe(scrollEl)
+    observer.observe(container)
+    return () => {
+      scrollEl.removeEventListener("scroll", measure)
+      observer.disconnect()
+    }
+  }, [grouped, stickyHeaders, scrollEl, stickyTop, groups, collapsed])
   const row = (item: Item) => (
     <PresentItem key={keyOf(item)} itemKey={keyOf(item)}>
       {renderItem(item)}
@@ -288,7 +375,7 @@ export function GroupedList<Item>({
     // Items in no group of the second grouping sit under their status's heading without one of their own.
     if (nested && group.key === "") return <Fragment key={key}>{rows(group.items, key)}</Fragment>
     const isCollapsed = collapsed.has(key)
-    const headingTop = nested ? stickyTop + STICKY_HEADING_HEIGHT : stickyTop
+    const headingTop = nested ? stickyTop + STICKY_BREADCRUMB_HEIGHT : stickyTop
     const dropId = dropTargetId?.(group, key)
     return (
       <section
@@ -310,8 +397,6 @@ export function GroupedList<Item>({
           folded={isCollapsed}
           onFold={() => toggle(key)}
           nested={nested}
-          surface={stickyHeaders ? "sticky" : "plain"}
-          style={stickyHeaders ? { top: headingTop } : undefined}
           before={selection && <GroupCheckbox items={group.items} selection={selection} label={group.label} />}
           after={headingExtra?.(group)}
           actions={groupActions?.(group, key)}
@@ -327,9 +412,56 @@ export function GroupedList<Item>({
       </section>
     )
   }
+  const activeTopGroup = stickyHeaders && pinned ? groupByPath.get(pinned.topPath) : undefined
+  const activeNestedGroup =
+    stickyHeaders && pinned?.nestedPath ? groupByPath.get(pinned.nestedPath) : undefined
+  const deepestPath = activeNestedGroup && pinned?.nestedPath ? pinned.nestedPath : pinned?.topPath
+  const deepestGroup = activeNestedGroup ?? activeTopGroup
+
   return (
     <ListKeysContext value={listKeys}>
-      <div className="flex flex-col gap-4">{groups.map((group) => section(group, "", false))}</div>
+      <div ref={containerRef}>
+        {activeTopGroup && pinned && deepestGroup && deepestPath && (
+          <StickyGroupBreadcrumb
+            top={{
+              group: activeTopGroup,
+              path: pinned.topPath,
+              count: activeTopGroup.items.length,
+              items: activeTopGroup.items,
+            }}
+            nested={
+              activeNestedGroup && pinned.nestedPath
+                ? {
+                    group: activeNestedGroup,
+                    path: pinned.nestedPath,
+                    count: activeNestedGroup.items.length,
+                    items: activeNestedGroup.items,
+                  }
+                : null
+            }
+            pushY={pinned.pushY}
+            stickyTop={stickyTop}
+            onFold={() => toggle(deepestPath)}
+            onJumpTo={(path) => {
+              const target = sectionsRef.current?.querySelector<HTMLElement>(
+                `[data-chapter="${CSS.escape(path)}"]`,
+              )
+              if (target) scrollWithin(target, "start", "smooth")
+            }}
+            before={
+              selection && (
+                <GroupCheckbox items={deepestGroup.items} selection={selection} label={deepestGroup.label} />
+              )
+            }
+            after={headingExtra?.(deepestGroup)}
+            actions={groupActions?.(deepestGroup, deepestPath)}
+            dropId={dropTargetId?.(deepestGroup, deepestPath)}
+          />
+        )}
+        <div ref={sectionsRef} className="flex flex-col gap-4">
+          {groups.map((group) => section(group, "", false))}
+        </div>
+      </div>
     </ListKeysContext>
   )
 }
@@ -351,17 +483,14 @@ interface GroupHeadingProps {
   /** What can be done to the group's items: its right-click menu (or the menu key's on the heading), the `inline`
    * ones also as small icons after it, after `after`. */
   actions?: readonly HeadingAction[]
-  /** `"plain"` keeps transparent heading flow; `"sticky"` pins in `GroupedList`; `"bar"` draws an opaque bar for
-   * virtualized lists and overlays. */
-  surface?: "plain" | "sticky" | "bar"
   dropId?: string
   style?: CSSProperties
   className?: string
 }
 
 /** A group's heading, which folds it away or back: its name (a folder's path with its icon) and how many it holds.
- * Every view's grouped list draws this one, so they look alike. With `actions`, a right-click anywhere on its line
- * opens them as a right-click menu, and its obvious ones follow it as small icons. */
+ * Every view's grouped list draws this one, so they look alike. In-flow headings always stay plain and borderless;
+ * pinned scrolling state renders in `StickyGroupBreadcrumb`. */
 export function GroupHeading({
   group,
   count,
@@ -372,7 +501,6 @@ export function GroupHeading({
   before,
   after,
   actions = [],
-  surface = "plain",
   dropId,
   style,
   className,
@@ -382,23 +510,14 @@ export function GroupHeading({
   const menu = useContextMenu(foldButton)
   const menuItems = actions.filter((action) => !action.disabled || ("tooltip" in action && action.tooltip !== undefined))
   const inline = actions.filter(isInlineAction)
-  const surfaceClass =
-    surface === "sticky"
-      ? classes("sticky -mx-1 border-b border-line bg-bg", nested ? "z-10 h-7 pr-1 pl-5" : "z-20 h-8 px-1")
-      : surface === "bar"
-        ? classes("-mx-1 border-b border-line bg-bg", nested ? "h-7 pr-1 pl-5" : "h-8 px-1")
-        : nested
-          ? "pl-4"
-          : undefined
   return (
     <div
       style={style}
       data-pending-drop-id={dropId}
-      data-sticky-heading={surface !== "plain" ? (nested ? "nested" : "top") : undefined}
       className={classes(
         "flex min-w-0 items-center gap-2",
-        surface === "plain" && dropId && "-mx-1.5 rounded-md px-1.5 py-0.5",
-        surfaceClass,
+        nested && "pl-4",
+        dropId && "-mx-1.5 rounded-md px-1.5 py-0.5",
         className,
       )}
       onContextMenu={menuItems.length > 0 ? menu.onContextMenu : undefined}
@@ -445,7 +564,7 @@ export function GroupHeading({
 /** One of a heading's obvious actions: its icon alone, as small as the heading's chevron and without a button's box,
  * in muted text until the pointer is on it, its label as its tooltip. With `confirmLabel`, the first click arms it in
  * danger red and shows `confirmLabel` until clicked again or reset. */
-function HeadingActionButton({ action }: { action: HeadingDirectAction }) {
+export function HeadingActionButton({ action }: { action: HeadingDirectAction }) {
   const { label, tooltip, icon: Icon, onSelect, disabled, confirmLabel, confirmTarget } = action
   const buttonRef = useRef<HTMLButtonElement>(null)
   const confirm = useTwoStepConfirm({

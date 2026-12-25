@@ -434,6 +434,7 @@ export function WatchedView() {
               groups={groups}
               grouped={headings}
               folds={folds}
+              stickyHeaders
               keyOf={(source) => source.id}
               headingExtra={(group) => {
                 if (group.key === "disabled") return null

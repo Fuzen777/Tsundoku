@@ -3,16 +3,16 @@ import type { ItemGroup } from "../arrange"
 import type { FoldedGroups } from "../foldedGroups"
 import { classes } from "./styles"
 import { GroupCheckbox, GroupHeading, type GroupSelection, type HeadingAction } from "./ArrangedList"
+import { StickyGroupBreadcrumb } from "./StickyGroupBreadcrumb"
 import {
-  STICKY_HEADING_HEIGHT,
-  STICKY_NESTED_HEADING_HEIGHT,
   activeStickyHeadings,
+  chapterPlaceOf,
   virtualDropZonePosition,
   virtualEntrySpacing,
   type HeadingEntry,
   type VirtualGroupEntry,
 } from "../virtualGroups"
-import type { VirtualRows } from "../virtualRows"
+import { usePageScrollElement, type VirtualRows } from "../virtualRows"
 
 interface VirtualGroupedListBodyProps<Item> {
   entries: readonly VirtualGroupEntry<Item>[]
@@ -50,12 +50,8 @@ export function VirtualGroupedListBody<Item>({
   stickyTop = 0,
   listTop = 0,
 }: VirtualGroupedListBodyProps<Item>) {
-  const renderHeading = (
-    entry: HeadingEntry<Item>,
-    surface: "plain" | "bar",
-    extraClassName?: string,
-    includeDropId = false,
-  ) => (
+  const scrollEl = usePageScrollElement()
+  const renderHeading = (entry: HeadingEntry<Item>) => (
     <GroupHeading
       group={entry.group}
       count={entry.group.items.length}
@@ -63,9 +59,6 @@ export function VirtualGroupedListBody<Item>({
       folded={folds.collapsed.has(entry.path)}
       onFold={() => folds.toggle(entry.path)}
       nested={entry.nested}
-      surface={surface}
-      dropId={includeDropId ? dropTargetId?.(entry.group, entry.path) : undefined}
-      className={extraClassName}
       before={selection && <GroupCheckbox items={entry.group.items} selection={selection} label={entry.group.label} />}
       after={headingExtra?.(entry.group)}
       actions={groupActions?.(entry.group, entry.path)}
@@ -75,44 +68,53 @@ export function VirtualGroupedListBody<Item>({
   const pinned = stickyHeaders
     ? activeStickyHeadings(entries, rows.layout.starts, rows.layout.total, listTop, rows.scrollTop, stickyTop)
     : null
+  const deepest = pinned ? (pinned.nested ?? pinned.top) : null
 
   return (
     <div>
-      {pinned && (pinned.top || pinned.nested) && (
-        <div className="sticky z-20 h-0 overflow-visible" style={{ top: stickyTop }} data-sticky-overlay>
-          {pinned.nested && (
-            <div
-              className="pointer-events-none absolute -inset-x-1 z-10 overflow-hidden"
-              style={{ top: STICKY_HEADING_HEIGHT, height: STICKY_NESTED_HEADING_HEIGHT }}
-            >
-              <div className="pointer-events-auto px-1" style={{ transform: `translateY(${pinned.nestedPush}px)` }}>
-                {renderHeading(pinned.nested, "bar", undefined, true)}
-              </div>
-            </div>
-          )}
-          {pinned.top && (
-            <div
-              className="pointer-events-none absolute -inset-x-1 top-0 z-20 overflow-hidden"
-              style={{ height: STICKY_HEADING_HEIGHT }}
-            >
-              <div className="pointer-events-auto px-1" style={{ transform: `translateY(${pinned.topPush}px)` }}>
-                {renderHeading(pinned.top, "bar", undefined, true)}
-              </div>
-            </div>
-          )}
-        </div>
+      {pinned?.top && deepest && (
+        <StickyGroupBreadcrumb
+          top={{
+            group: pinned.top.group,
+            path: pinned.top.path,
+            count: pinned.top.group.items.length,
+            items: pinned.top.group.items,
+          }}
+          nested={
+            pinned.nested
+              ? {
+                  group: pinned.nested.group,
+                  path: pinned.nested.path,
+                  count: pinned.nested.group.items.length,
+                  items: pinned.nested.group.items,
+                }
+              : null
+          }
+          pushY={pinned.pushY}
+          stickyTop={stickyTop}
+          onFold={() => folds.toggle(deepest.path)}
+          onJumpTo={(path) => {
+            const top = chapterPlaceOf(entries, rows.layout.starts, listTop, path, stickyTop, true)
+            if (top !== null) scrollEl?.scrollTo({ top, behavior: "smooth" })
+          }}
+          before={
+            selection && (
+              <GroupCheckbox items={deepest.group.items} selection={selection} label={deepest.group.label} />
+            )
+          }
+          after={headingExtra?.(deepest.group)}
+          actions={groupActions?.(deepest.group, deepest.path)}
+          dropId={dropTargetId?.(deepest.group, deepest.path)}
+        />
       )}
       {rows.before > 0 && <div style={{ height: rows.before }} />}
       {entries.slice(rows.first, rows.last + 1).map((entry, offset) => {
         const index = rows.first + offset
         let content: ReactNode
         switch (entry.kind) {
-          case "heading": {
-            const hiddenBehindSticky =
-              pinned !== null && (entry.key === pinned.top?.key || entry.key === pinned.nested?.key)
-            content = renderHeading(entry, stickyHeaders ? "bar" : "plain", hiddenBehindSticky ? "invisible" : undefined)
+          case "heading":
+            content = renderHeading(entry)
             break
-          }
           case "bundleHeader":
             content = renderBundleHeader?.({
               items: entry.items,
