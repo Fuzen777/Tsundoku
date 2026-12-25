@@ -4262,4 +4262,10 @@ export const strings = {
       network: "Couldn't reach the server to inspect this archive. Try again, or download the whole archive.",
     },
   },
+  quickSettings: {
+    buttonLabel: (view: string) => `${view} Settings`,
+    allSettings: (view: string) => `All ${view} Settings…`,
+    switchToFeedsNeedsAutoSwitch:
+      "Turn on Switch to Relevant Tab When Items Arrive in Settings to enable this.",
+  },
 } as const

@@ -709,6 +709,7 @@ export function PendingView() {
           </>
         }
         viewControls={links.length > 0 && <PickerViewControls layout={layout} onChange={changeLayout} />}
+        quickSettings="pending"
         scrollRef={scrollRef}
         onScroll={markShown}
       >

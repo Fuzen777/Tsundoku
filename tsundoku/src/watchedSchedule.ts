@@ -118,6 +118,22 @@ function formatTimeLabel(hour: number, minute: number, locale?: string): string 
   return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(date)
 }
 
+/** Switches global check schedule mode while keeping existing Auto/Manual settings when already in that mode. */
+export function switchWatchedScheduleMode(
+  current: WatchedSchedule,
+  nextMode: WatchedSchedule["kind"],
+): WatchedSchedule {
+  if (nextMode === "off") return { kind: "off" }
+  if (nextMode === "auto") {
+    return current.kind === "auto"
+      ? current
+      : { kind: "auto", minHours: DEFAULT_AUTO_MIN_HOURS, maxHours: DEFAULT_AUTO_MAX_HOURS }
+  }
+  return current.kind === "manual"
+    ? current
+    : { kind: "manual", schedule: { kind: "every", hours: 6 } }
+}
+
 /** True when automatic checks are enabled globally OR on any non-disabled source via an override. */
 export function hasActiveWatchedSchedule(
   globalSchedule: WatchedSchedule | undefined,

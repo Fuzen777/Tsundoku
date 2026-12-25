@@ -585,6 +585,7 @@ export function TorrentsView() {
             />
           )
         }
+        quickSettings="torrents"
       >
         {torrents.length === 0 ? (
           <EmptyState icon={Magnet} title={strings.torrents.emptyTitle} body={strings.torrents.emptyBody}>

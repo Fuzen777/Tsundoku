@@ -1,6 +1,8 @@
 import { useCallback, useState, type ReactNode, type Ref, type UIEventHandler } from "react"
+import type { QuickSettingsViewId } from "../settingsCatalog"
 import { assignRef, PageScrollContext } from "../virtualRows"
 import { classes } from "./styles"
+import { ViewSettingsButton } from "./ViewSettingsPopover"
 
 interface PageProps {
   title: string
@@ -9,6 +11,8 @@ interface PageProps {
   /** How the view shows its list (`PickerViewControls`), at the header's right end, after the actions, so it stays
    * where it is whatever the actions are, and in sight however far the list is scrolled. */
   viewControls?: ReactNode
+  /** Context-aware quick-settings gear popover anchored at the far right of the header. */
+  quickSettings?: QuickSettingsViewId
   /** Between the header and the content, not scrolling with it: a card the view lays over its list, such as the
    * Torrents view's files picker, which takes at most 60% of the window and leaves the rest to the list. */
   top?: ReactNode
@@ -20,7 +24,7 @@ interface PageProps {
 }
 
 /** A view's frame: its title, then content that scrolls on its own. */
-export function Page({ title, actions, viewControls, top, scrollRef, onScroll, children }: PageProps) {
+export function Page({ title, actions, viewControls, quickSettings, top, scrollRef, onScroll, children }: PageProps) {
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null)
   const bindScroll = useCallback(
     (node: HTMLDivElement | null) => {
@@ -34,11 +38,12 @@ export function Page({ title, actions, viewControls, top, scrollRef, onScroll, c
     <section className="flex h-full flex-col">
       <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-6 pt-5 pb-3">
         <h1 className="text-xl font-semibold">{title}</h1>
-        {(actions || viewControls) && (
+        {(actions || viewControls || quickSettings) && (
           <div className="flex flex-wrap items-center justify-end gap-2">
             {actions}
             {/* Set apart from the actions, and wrapping under them as one when the window is narrow. */}
             {viewControls && <div className={actions ? "ml-2" : undefined}>{viewControls}</div>}
+            {quickSettings && <ViewSettingsButton view={quickSettings} />}
           </div>
         )}
       </header>

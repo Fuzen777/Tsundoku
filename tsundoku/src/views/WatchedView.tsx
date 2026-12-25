@@ -326,6 +326,7 @@ export function WatchedView() {
       viewControls={
         sources.length > 0 && !showingAll && <PickerViewControls layout={watchedLayout} onChange={changeWatchedLayout} />
       }
+      quickSettings="watched"
     >
       {sources.length === 0 ? (
         <EmptyState icon={Rss} title={text.emptyTitle} body={text.emptyBody} />

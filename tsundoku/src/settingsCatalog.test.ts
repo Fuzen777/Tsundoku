@@ -3,6 +3,8 @@ import { SETTINGS_PLACES, SETTINGS_SECTIONS } from "./navigation"
 import {
   SETTINGS_SEARCH_INDEX,
   SETTINGS_TABS,
+  VIEW_QUICK_SETTINGS,
+  quickSettingsForView,
   searchSettings,
   sectionForSettingsPlace,
   sectionsForSettingsTab,
@@ -84,5 +86,29 @@ describe("settingsCatalog", () => {
 
     expect(searchSettings("   ")).toEqual([])
     expect(searchSettings("nonexistent-xyz-option")).toEqual([])
+  })
+
+  it("defines quick-settings popovers for the 5 main views and omits size totals from Feeds", () => {
+    const validSections = new Set(SETTINGS_SECTIONS.map((section) => section.id))
+    const eligibleViews = ["queue", "pending", "torrents", "watched", "history"] as const
+
+    for (const view of eligibleViews) {
+      const config = quickSettingsForView(view)
+      expect(config).toBe(VIEW_QUICK_SETTINGS[view])
+      expect(config?.view).toBe(view)
+      expect(validSections.has(config!.settingsSection)).toBe(true)
+      expect(config!.controls.length).toBeGreaterThan(0)
+      expect(new Set(config!.controls).size).toBe(config!.controls.length)
+    }
+
+    expect(quickSettingsForView("presets")).toBeNull()
+    expect(quickSettingsForView("rules")).toBeNull()
+    expect(quickSettingsForView("settings")).toBeNull()
+
+    expect(VIEW_QUICK_SETTINGS.queue.controls).toContain("showSizeTotals")
+    expect(VIEW_QUICK_SETTINGS.pending.controls).toContain("showSizeTotals")
+    expect(VIEW_QUICK_SETTINGS.torrents.controls).toContain("showSizeTotals")
+    expect(VIEW_QUICK_SETTINGS.watched.controls).not.toContain("showSizeTotals")
+    expect(VIEW_QUICK_SETTINGS.history.controls).not.toContain("showSizeTotals")
   })
 })

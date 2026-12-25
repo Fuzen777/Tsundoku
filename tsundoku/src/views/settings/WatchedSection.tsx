@@ -12,14 +12,13 @@ import { strings } from "../../strings"
 import {
   AUTO_CAP_HOURS,
   AUTO_MIN_HOURS,
-  DEFAULT_AUTO_MAX_HOURS,
-  DEFAULT_AUTO_MIN_HOURS,
   DEFAULT_DAILY_TIME,
   formatTimeInputValue,
   MANUAL_INTERVAL_HOURS,
   manualFromOptionValue,
   manualOptionValue,
   parseTimeInputValue,
+  switchWatchedScheduleMode,
   useWatchedScheduleStatus,
 } from "../../watchedSchedule"
 import { NEW_ITEMS_STARTS } from "../../watchedSources"
@@ -46,21 +45,7 @@ export function WatchedSection() {
   const scheduleStatus = useWatchedScheduleStatus(schedule, sources, paused.watched, disabledSites)
 
   const switchMode = (nextMode: GlobalScheduleMode) => {
-    if (nextMode === "off") {
-      void save({ schedule: { kind: "off" } })
-    } else if (nextMode === "auto") {
-      const next =
-        schedule.kind === "auto"
-          ? schedule
-          : { kind: "auto" as const, minHours: DEFAULT_AUTO_MIN_HOURS, maxHours: DEFAULT_AUTO_MAX_HOURS }
-      void save({ schedule: next })
-    } else {
-      const next =
-        schedule.kind === "manual"
-          ? schedule
-          : { kind: "manual" as const, schedule: { kind: "every" as const, hours: 6 } }
-      void save({ schedule: next })
-    }
+    void save({ schedule: switchWatchedScheduleMode(schedule, nextMode) })
   }
 
   return (

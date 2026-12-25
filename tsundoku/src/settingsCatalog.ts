@@ -5,6 +5,7 @@ import {
   type SettingsPlace,
   type SettingsSectionId,
   type SettingsTabId,
+  type ViewId,
 } from "./navigation"
 import { strings } from "./strings"
 
@@ -355,4 +356,101 @@ export function searchSettings(query: string): SettingsSearchEntry[] {
   }
   ranked.sort((first, second) => second.score - first.score)
   return ranked.map((item) => item.entry)
+}
+
+/** Views whose `<Page>` header exposes a context-aware quick-settings gear popover. */
+export type QuickSettingsViewId = "queue" | "pending" | "torrents" | "watched" | "history"
+
+/** Settings surfaced inside per-view quick-settings popovers (`ViewSettingsPopover`). */
+export type QuickSettingControlId =
+  | "showSizeTotals"
+  | "unpackArchives"
+  | "inspectRemoteZip"
+  | "doubleClickGlobal"
+  | "confirmLaunchExecutables"
+  | "switchWhenItemsArrive"
+  | "switchToFeedsWhenFound"
+  | "notifyFailures"
+  | "notifyFinished"
+  | "downloadRightAway"
+  | "pickInFullPage"
+  | "prefetchProfiles"
+  | "seedingMode"
+  | "unfinishedOn"
+  | "fromFolderOn"
+  | "openMagnets"
+  | "openTorrentFiles"
+  | "newItemsStart"
+  | "watchedScheduleMode"
+  | "notifyNew"
+
+export interface ViewQuickSettingsConfig {
+  view: QuickSettingsViewId
+  settingsSection: SettingsSectionId
+  controls: readonly QuickSettingControlId[]
+}
+
+/** Centralized mapping of each working view's quick-settings controls and full Settings destination. */
+export const VIEW_QUICK_SETTINGS: Record<QuickSettingsViewId, ViewQuickSettingsConfig> = {
+  queue: {
+    view: "queue",
+    settingsSection: "settings-downloads",
+    controls: [
+      "showSizeTotals",
+      "unpackArchives",
+      "inspectRemoteZip",
+      "doubleClickGlobal",
+      "switchWhenItemsArrive",
+      "notifyFailures",
+      "notifyFinished",
+    ],
+  },
+  pending: {
+    view: "pending",
+    settingsSection: "settings-adding",
+    controls: [
+      "showSizeTotals",
+      "downloadRightAway",
+      "pickInFullPage",
+      "prefetchProfiles",
+      "inspectRemoteZip",
+      "switchWhenItemsArrive",
+    ],
+  },
+  torrents: {
+    view: "torrents",
+    settingsSection: "settings-torrents",
+    controls: [
+      "showSizeTotals",
+      "seedingMode",
+      "unfinishedOn",
+      "fromFolderOn",
+      "openMagnets",
+      "openTorrentFiles",
+      "switchWhenItemsArrive",
+    ],
+  },
+  watched: {
+    view: "watched",
+    settingsSection: "settings-watched",
+    controls: [
+      "newItemsStart",
+      "watchedScheduleMode",
+      "notifyNew",
+      "switchToFeedsWhenFound",
+    ],
+  },
+  history: {
+    view: "history",
+    settingsSection: "settings-interface",
+    controls: ["doubleClickGlobal", "confirmLaunchExecutables"],
+  },
+}
+
+/** Returns the quick-settings configuration for `view`, or `null` for views without a quick-settings popover. */
+export function quickSettingsForView(view: ViewId): ViewQuickSettingsConfig | null {
+  if (view === "queue" || view === "pending" || view === "torrents" || view === "watched" || view === "history") {
+    return VIEW_QUICK_SETTINGS[view]
+  }
+  return null
 }

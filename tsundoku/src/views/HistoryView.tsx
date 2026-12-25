@@ -703,6 +703,7 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
       title={strings.nav.history}
       actions={headerActions}
       viewControls={<PickerViewControls layout={layout} onChange={changeLayout} />}
+      quickSettings="history"
       scrollRef={scroller}
       onScroll={markShown}
     >

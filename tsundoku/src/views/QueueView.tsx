@@ -298,6 +298,7 @@ export function QueueView() {
           ))
         }
         viewControls={items.length > 0 && <PickerViewControls layout={layout} onChange={changeLayout} />}
+        quickSettings="queue"
       >
         {items.length === 0 ? (
           <>
