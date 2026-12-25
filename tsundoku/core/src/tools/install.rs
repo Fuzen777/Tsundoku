@@ -19,6 +19,8 @@ use crate::process;
 const IN_USE_LIMIT: Duration = Duration::from_secs(5 * 60);
 /// How often it looks again meanwhile.
 const IN_USE_RECHECK: Duration = Duration::from_millis(500);
+/// Brief pause before retrying a transient Windows `PermissionDenied` (`os error 5`) after a tool exits.
+const PERMISSION_RETRY_DELAY: Duration = Duration::from_millis(50);
 
 /// Downloads the tool from `release`, checks it against `expected` (the release's checksum, from `release_checksum`)
 /// and puts it in its folder under `tools_folder`, in place of any older copy once nothing runs it.
@@ -158,10 +160,20 @@ fn replace_once_unused(
     let started = Instant::now();
     let mut waiting = false;
     loop {
-        if let Some(replaced) =
-            process::unless_running_from(target, || replace_folder(new_folder, target))
-        {
-            return Ok(replaced?);
+        match process::unless_running_from(target, || replace_folder(new_folder, target)) {
+            Some(Ok(())) => return Ok(()),
+            Some(Err(error)) if error.kind() == io::ErrorKind::PermissionDenied => {
+                if cancel.is_cancelled() {
+                    return Err(ToolError::Cancelled);
+                }
+                if started.elapsed() >= limit {
+                    return Err(error.into());
+                }
+                thread::sleep(PERMISSION_RETRY_DELAY);
+                continue;
+            }
+            Some(Err(error)) => return Err(error.into()),
+            None => {}
         }
         if cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
@@ -355,7 +367,7 @@ mod tests {
             &target,
             &CancelToken::new(),
             &report,
-            Duration::ZERO,
+            Duration::from_secs(2),
         )
         .unwrap();
         assert_eq!(names_in(&target), ["new.txt"]);

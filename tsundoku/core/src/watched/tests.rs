@@ -2299,6 +2299,7 @@ fn scheduled_check_skips_recent_and_held_sources_and_emits_one_summary() {
         .unwrap()
         .iter()
         .any(|source| source.checking)
+        || lock(&test.listener.scheduled_summaries).is_empty()
     {
         assert!(
             Instant::now() < deadline,
@@ -2425,7 +2426,9 @@ fn scheduler_thread_runs_after_settle_and_stops_on_drop() {
     test.sources.start_scheduler(Duration::from_millis(20));
 
     let deadline = Instant::now() + Duration::from_secs(5);
-    while test.source(id).new_items.is_empty() {
+    while test.source(id).new_items.is_empty()
+        || lock(&test.listener.scheduled_summaries).is_empty()
+    {
         assert!(
             Instant::now() < deadline,
             "scheduler thread did not run overdue check after settle"

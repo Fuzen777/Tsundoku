@@ -71,8 +71,7 @@ impl Torrents {
             .spawn(move || {
                 if let Some(torrents) = me.upgrade() {
                     torrents.finish(id, &cancel);
-                    lock(&torrents.state).finishing.remove(&id);
-                    torrents.maybe_spawn_cleanup(id);
+                    torrents.maybe_spawn_cleanup_inner(id, true);
                     torrents.notify();
                 }
             });
@@ -288,10 +287,19 @@ impl Torrents {
     /// Disposes of a finished pure-archive torrent's raw seeding archive(s) on a background thread once both
     /// `archives_unpacked` and `cleanup_pending` are set and the torrent is out of the engine.
     pub(super) fn maybe_spawn_cleanup(&self, id: i64) {
+        self.maybe_spawn_cleanup_inner(id, false);
+    }
+
+    /// Runs the cleanup-spawn checks under one lock; when `finishing_done` is true, removes `id` from `finishing`
+    /// atomically before inserting it into `cleaning` so observers never see a gap with neither flag set.
+    fn maybe_spawn_cleanup_inner(&self, id: i64, finishing_done: bool) {
         let after = self.settings.get().torrents.after_seeding_archives;
         let cancel = CancelToken::new();
         {
             let mut state = lock(&self.state);
+            if finishing_done {
+                state.finishing.remove(&id);
+            }
             if state.closed
                 || state.cleaning.contains_key(&id)
                 || state.finishing.contains_key(&id)

@@ -5464,7 +5464,12 @@ fn wait_for_cleanup(test: &Test, id: i64) {
     test.recorded(id);
     wait_until("cleanup finishes", || {
         let state = lock(&test.torrents.state);
-        !state.cleaning.contains_key(&id) && !state.finishing.contains_key(&id)
+        let pending = state
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .is_some_and(|entry| entry.cleanup_pending);
+        !pending && !state.cleaning.contains_key(&id) && !state.finishing.contains_key(&id)
     });
 }
 
