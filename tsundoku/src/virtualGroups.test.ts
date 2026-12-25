@@ -4,6 +4,7 @@ import {
   activeStickyHeadings,
   chapterPlaceOf,
   flattenGroupedSections,
+  virtualDropZonePosition,
   virtualEntrySpacing,
 } from "./virtualGroups"
 
@@ -231,5 +232,67 @@ describe("activeStickyHeadings", () => {
     const insideFinished = activeStickyHeadings(entries, starts, total, listTop, 400, 0)
     expect(insideFinished.top?.path).toBe("/finished")
     expect(insideFinished.nested).toBeNull()
+  })
+
+  it("propagates dropId onto headings, rows, tiles, and bundles with inner-over-outer precedence", () => {
+    const groups: ItemGroup<SampleItem>[] = [
+      {
+        key: "rule:2",
+        label: "Nat Geo",
+        rank: 0,
+        items: [item(1, null), item(2, "pkg:5")],
+      },
+      {
+        key: "site:youtube",
+        label: "youtube.com",
+        rank: 1,
+        items: [item(3, null)],
+      },
+    ]
+
+    const rowEntries = flattenGroupedSections({
+      sections: [{ groups, grouped: true }],
+      collapsed: new Set(),
+      keyOf: (entry) => entry.id,
+      bundleKeyOf: (entry) => entry.source,
+      keepSingle: (key) => key.startsWith("pkg:"),
+      dropTargetId: (group, path) => (group.key.startsWith("rule:") ? path : undefined),
+      bundleDropTargetId: (bundleKey) => (bundleKey === "pkg:5" ? "package-card:5" : undefined),
+      perBlock: null,
+    })
+
+    expect(rowEntries.map((entry) => [entry.key, entry.dropId])).toEqual([
+      ["heading:0:/rule:2", "/rule:2"],
+      ["row:1", "/rule:2"],
+      ["bundle:/rule:2/bundle:pkg:5", "package-card:5"],
+      ["row:2", "package-card:5"],
+      ["heading:0:/site:youtube", undefined],
+      ["row:3", undefined],
+    ])
+    expect(rowEntries.map((_, index) => virtualDropZonePosition(rowEntries, index))).toEqual([
+      "start",
+      "end",
+      "start",
+      "end",
+      undefined,
+      undefined,
+    ])
+
+    const tileEntries = flattenGroupedSections({
+      sections: [{ groups: [{ key: "", label: "", rank: 0, items: [item(10, "pkg:5"), item(11, null)] }], grouped: false }],
+      collapsed: new Set(),
+      keyOf: (entry) => entry.id,
+      bundleKeyOf: (entry) => entry.source,
+      keepSingle: (key) => key.startsWith("pkg:"),
+      bundleDropTargetId: (bundleKey) => (bundleKey === "pkg:5" ? "package-card:5" : undefined),
+      perBlock: 4,
+    })
+    expect(tileEntries.map((entry) => [entry.kind, entry.dropId])).toEqual([
+      ["bundleHeader", "package-card:5"],
+      ["tiles", "package-card:5"],
+      ["tiles", undefined],
+    ])
+    expect(virtualDropZonePosition([{ dropId: "/only" }], 0)).toBe("single")
+    expect(virtualDropZonePosition([{ dropId: "/a" }, { dropId: "/a" }, { dropId: "/a" }], 1)).toBe("middle")
   })
 })

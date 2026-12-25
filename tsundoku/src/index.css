@@ -391,7 +391,7 @@ optgroup {
   opacity: 0.65;
 }
 
-/* Pending drag-and-drop visual states (`pendingDrag.ts`). */
+/* Pending drag-and-drop visual states (`pendingDrag.ts`). Hover-only highlights avoid noisy always-on outlines. */
 :root[data-pending-dragging="true"],
 :root[data-pending-dragging="true"] * {
   cursor: grabbing !important;
@@ -399,16 +399,34 @@ optgroup {
 [data-pending-dragging-item="true"] {
   opacity: 0.45;
 }
-:root[data-pending-dragging="true"] [data-pending-drop-valid="true"]:not([data-pending-drop-over="true"]) {
-  outline: 1px dashed color-mix(in oklab, var(--color-accent) 45%, transparent);
-  outline-offset: -1px;
-  border-radius: 6px;
-}
 [data-pending-drop-over="true"] {
   outline: 2px solid var(--color-accent);
   outline-offset: -2px;
   background-color: color-mix(in oklab, var(--color-accent) 14%, transparent);
-  border-radius: 6px;
+  border-radius: 8px;
+}
+[data-pending-drop-over="true"][data-pending-drop-zone="start"] {
+  outline: none;
+  box-shadow:
+    inset 2px 0 0 var(--color-accent),
+    inset -2px 0 0 var(--color-accent),
+    inset 0 2px 0 var(--color-accent);
+  border-radius: 8px 8px 0 0;
+}
+[data-pending-drop-over="true"][data-pending-drop-zone="middle"] {
+  outline: none;
+  box-shadow:
+    inset 2px 0 0 var(--color-accent),
+    inset -2px 0 0 var(--color-accent);
+  border-radius: 0;
+}
+[data-pending-drop-over="true"][data-pending-drop-zone="end"] {
+  outline: none;
+  box-shadow:
+    inset 2px 0 0 var(--color-accent),
+    inset -2px 0 0 var(--color-accent),
+    inset 0 -2px 0 var(--color-accent);
+  border-radius: 0 0 8px 8px;
 }
 
 /* Small (<= 14 px) low-contrast colored site icons keep full glyph size with a tight contrasting halo and subtle

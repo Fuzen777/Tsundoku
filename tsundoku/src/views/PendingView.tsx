@@ -350,6 +350,13 @@ export function PendingView() {
     keyOf: (link) => link.id,
     bundleKeyOf: pendingBundleKey,
     keepSingle: isPackageBundleKey,
+    dropTargetId: (_group, path) => (dropTargetsByPath.has(path) ? path : undefined),
+    bundleDropTargetId: (_bundleKey, bundleItems) => {
+      const pkgId = bundleItems[0]?.packageId
+      return pkgId !== null && pkgId !== undefined && packagesById.has(pkgId)
+        ? packageDropTargetId(pkgId)
+        : undefined
+    },
     tileView: tiles,
     tileSize: layout.size,
     galleryRatio: links.every((link) => link.preview?.video.post) ? 1 : 16 / 9,
@@ -812,7 +819,6 @@ export function PendingView() {
                         onRemoveItems={(ids) => void run(() => removeLinks(ids))}
                         onEdit={(target) => setEditingPackage(target)}
                         onDissolve={(target) => void handleDissolvePackage(target)}
-                        dropId={packageDropTargetId(pkg.id)}
                       />
                     )
                   }}

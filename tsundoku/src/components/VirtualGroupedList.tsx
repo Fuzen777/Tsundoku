@@ -7,6 +7,7 @@ import {
   STICKY_HEADING_HEIGHT,
   STICKY_NESTED_HEADING_HEIGHT,
   activeStickyHeadings,
+  virtualDropZonePosition,
   virtualEntrySpacing,
   type HeadingEntry,
   type VirtualGroupEntry,
@@ -49,7 +50,12 @@ export function VirtualGroupedListBody<Item>({
   stickyTop = 0,
   listTop = 0,
 }: VirtualGroupedListBodyProps<Item>) {
-  const renderHeading = (entry: HeadingEntry<Item>, surface: "plain" | "bar", extraClassName?: string) => (
+  const renderHeading = (
+    entry: HeadingEntry<Item>,
+    surface: "plain" | "bar",
+    extraClassName?: string,
+    includeDropId = false,
+  ) => (
     <GroupHeading
       group={entry.group}
       count={entry.group.items.length}
@@ -58,7 +64,7 @@ export function VirtualGroupedListBody<Item>({
       onFold={() => folds.toggle(entry.path)}
       nested={entry.nested}
       surface={surface}
-      dropId={dropTargetId?.(entry.group, entry.path)}
+      dropId={includeDropId ? dropTargetId?.(entry.group, entry.path) : undefined}
       className={extraClassName}
       before={selection && <GroupCheckbox items={entry.group.items} selection={selection} label={entry.group.label} />}
       after={headingExtra?.(entry.group)}
@@ -80,7 +86,7 @@ export function VirtualGroupedListBody<Item>({
               style={{ top: STICKY_HEADING_HEIGHT, height: STICKY_NESTED_HEADING_HEIGHT }}
             >
               <div className="pointer-events-auto px-1" style={{ transform: `translateY(${pinned.nestedPush}px)` }}>
-                {renderHeading(pinned.nested, "bar")}
+                {renderHeading(pinned.nested, "bar", undefined, true)}
               </div>
             </div>
           )}
@@ -90,7 +96,7 @@ export function VirtualGroupedListBody<Item>({
               style={{ height: STICKY_HEADING_HEIGHT }}
             >
               <div className="pointer-events-auto px-1" style={{ transform: `translateY(${pinned.topPush}px)` }}>
-                {renderHeading(pinned.top, "bar")}
+                {renderHeading(pinned.top, "bar", undefined, true)}
               </div>
             </div>
           )}
@@ -133,13 +139,19 @@ export function VirtualGroupedListBody<Item>({
             break
           }
         }
+        const dropZone = virtualDropZonePosition(entries, index)
         return (
           <div
             key={entry.key}
             data-row-key={entry.key}
             data-chapter={entry.kind === "heading" ? entry.path : undefined}
+            data-pending-drop-id={entry.dropId}
+            data-pending-drop-zone={dropZone}
             ref={rows.measure}
-            className={virtualEntrySpacing(entry, index)}
+            className={classes(
+              virtualEntrySpacing(entry, index),
+              entry.dropId && "-mx-1.5 px-1.5 transition-colors",
+            )}
           >
             {content}
           </div>

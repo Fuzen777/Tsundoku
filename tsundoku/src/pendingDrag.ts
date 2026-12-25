@@ -292,7 +292,7 @@ function findDropElementAtPoint(clientX: number, clientY: number): { element: HT
     const picked = pickDropElement(document.elementsFromPoint(clientX, clientY))
     if (picked) return picked
   }
-  for (const el of document.querySelectorAll<HTMLElement>("[data-pending-drop-id]")) {
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>("[data-pending-drop-id]")).reverse()) {
     const rect = el.getBoundingClientRect()
     if (rect.width === 0 && rect.height === 0) continue
     if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) {
@@ -375,6 +375,7 @@ export function usePendingDrag(options: UsePendingDragOptions): PendingDragContr
     let scrollEl: HTMLElement = container
     let hoveredDropId: string | null = null
     let hoveredTarget: PendingDropTarget | null = null
+    let resyncAfterScroll = false
     let rafId = 0
 
     const isActionableTarget = (target: PendingDropTarget): boolean => {
@@ -384,7 +385,7 @@ export function usePendingDrag(options: UsePendingDragOptions): PendingDragContr
 
     const syncDropMarks = () => {
       const { dropTargets } = optionsRef.current
-      for (const el of document.querySelectorAll<HTMLElement>("[data-pending-drop-id]")) {
+      for (const el of Array.from(document.querySelectorAll<HTMLElement>("[data-pending-drop-id]")).reverse()) {
         const dropId = el.dataset.pendingDropId
         const target = dropId ? dropTargets.get(dropId) : undefined
         if (target && isActionableTarget(target)) {
@@ -457,7 +458,8 @@ export function usePendingDrag(options: UsePendingDragOptions): PendingDragContr
           }
         }
       }
-      if (scrolled) updateHitTest()
+      if (scrolled || resyncAfterScroll) updateHitTest()
+      resyncAfterScroll = scrolled
       rafId = window.requestAnimationFrame(tickAutoScroll)
     }
 
@@ -531,8 +533,7 @@ export function usePendingDrag(options: UsePendingDragOptions): PendingDragContr
       }
       const { dropTargets, destinationOf, rules, onDrop } = optionsRef.current
       const releaseHit = wasActive ? findDropElementAtPoint(event.clientX, event.clientY) : null
-      const releaseCandidate = releaseHit ? (dropTargets.get(releaseHit.dropId) ?? hoveredTarget) : hoveredTarget
-      const dropTarget = releaseCandidate ?? hoveredTarget
+      const dropTarget = releaseHit ? (dropTargets.get(releaseHit.dropId) ?? null) : null
       const plan =
         wasActive && dropTarget
           ? planPendingDrop(dropTarget, carriedLinks, destinationOf, rules)

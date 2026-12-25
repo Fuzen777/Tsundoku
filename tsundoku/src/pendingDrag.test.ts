@@ -338,4 +338,31 @@ describe("pendingDrag marquee vs card-body disambiguation & hit-testing", () => 
     expect(clampOverlayPosition(1270, 790, 1280, 800, 200, 50)).toEqual({ x: 1072, y: 742 })
     expect(clampOverlayPosition(-20, -10, 1280, 800, 200, 50)).toEqual({ x: 8, y: 8 })
   })
+
+  it("prefers inner package drop zone over outer rule/folder and treats own-package drops as no-ops", () => {
+    const packageRow = makeFakeEl({ dropId: packageDropTargetId(5) })
+    const outerRuleSection = makeFakeEl({ dropId: "/rule:2" })
+    expect(pickDropElement([packageRow, outerRuleSection])).toEqual({
+      element: expect.objectContaining({ dataset: { pendingDropId: "package-card:5" } }),
+      dropId: "package-card:5",
+    })
+
+    const linkInPkg = makePending(9, { packageId: 5, folder: null })
+    const ownPkgPlan = planPendingDrop(
+      { kind: "package", packageId: 5, label: "Summer Anime" },
+      [linkInPkg],
+      new Map(),
+      [],
+    )
+    expect(ownPkgPlan.actionableIds).toEqual([])
+    expect(ownPkgPlan.setPackage).toBeNull()
+  })
+
+  it("resolves drops on group content rows/tiles to their enclosing group target", () => {
+    const contentRow = makeFakeEl({ dropId: "/folder:D:\\Media" })
+    expect(pickDropElement([contentRow])).toEqual({
+      element: expect.objectContaining({ dataset: { pendingDropId: "/folder:D:\\Media" } }),
+      dropId: "/folder:D:\\Media",
+    })
+  })
 })

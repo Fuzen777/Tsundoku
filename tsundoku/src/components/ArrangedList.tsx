@@ -289,12 +289,19 @@ export function GroupedList<Item>({
     if (nested && group.key === "") return <Fragment key={key}>{rows(group.items, key)}</Fragment>
     const isCollapsed = collapsed.has(key)
     const headingTop = nested ? stickyTop + STICKY_HEADING_HEIGHT : stickyTop
+    const dropId = dropTargetId?.(group, key)
     return (
       <section
         key={key}
         data-chapter={key}
+        data-pending-drop-id={dropId}
         style={stickyHeaders ? { scrollMarginTop: headingTop } : undefined}
-        className={classes("flex flex-col", !stickyHeaders && "scroll-mt-2", nested ? "gap-2" : "gap-3")}
+        className={classes(
+          "flex flex-col",
+          !stickyHeaders && "scroll-mt-2",
+          nested ? "gap-2" : "gap-3",
+          dropId && "-mx-1.5 rounded-lg p-1.5 transition-colors",
+        )}
       >
         <GroupHeading
           group={group}
@@ -304,7 +311,6 @@ export function GroupedList<Item>({
           onFold={() => toggle(key)}
           nested={nested}
           surface={stickyHeaders ? "sticky" : "plain"}
-          dropId={dropTargetId?.(group, key)}
           style={stickyHeaders ? { top: headingTop } : undefined}
           before={selection && <GroupCheckbox items={group.items} selection={selection} label={group.label} />}
           after={headingExtra?.(group)}

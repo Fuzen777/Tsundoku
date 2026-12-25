@@ -423,7 +423,10 @@ export function PendingPackageGroup({
   rows,
 }: PendingPackageGroupProps) {
   return (
-    <section className="flex flex-col gap-2">
+    <section
+      data-pending-drop-id={dropId}
+      className={classes("flex flex-col gap-2", dropId && "-mx-1.5 rounded-lg p-1.5 transition-colors")}
+    >
       <PendingPackageHeader
         pkg={pkg}
         items={items}
@@ -437,7 +440,6 @@ export function PendingPackageGroup({
         onRemoveItems={onRemoveItems}
         onEdit={onEdit}
         onDissolve={onDissolve}
-        dropId={dropId}
       />
       <Collapsible open={!folded} gap={2} className="ml-6 flex flex-col gap-2 border-l-2 border-line pl-2">
         {rows}

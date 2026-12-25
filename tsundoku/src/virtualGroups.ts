@@ -29,6 +29,7 @@ export type VirtualGroupEntry<Item> =
       path: string
       nested: boolean
       sectionIndex: number
+      dropId?: string
     }
   | {
       kind: "bundleHeader"
@@ -37,6 +38,7 @@ export type VirtualGroupEntry<Item> =
       foldKey: string
       items: readonly Item[]
       folded: boolean
+      dropId?: string
     }
   | {
       kind: "row"
@@ -44,6 +46,7 @@ export type VirtualGroupEntry<Item> =
       item: Item
       inBundle: boolean
       bundleLast: boolean
+      dropId?: string
     }
   | {
       kind: "tiles"
@@ -51,6 +54,7 @@ export type VirtualGroupEntry<Item> =
       items: readonly Item[]
       inBundle: boolean
       bundleLast: boolean
+      dropId?: string
     }
 
 interface FlattenGroupedSectionsOptions<Item> {
@@ -59,6 +63,8 @@ interface FlattenGroupedSectionsOptions<Item> {
   keyOf: (item: Item) => RowKey
   bundleKeyOf?: (item: Item) => string | null
   keepSingle?: (key: string) => boolean
+  dropTargetId?: (group: ItemGroup<Item>, path: string) => string | undefined
+  bundleDropTargetId?: (bundleKey: string, items: readonly Item[]) => string | undefined
   perBlock: number | null
 }
 
@@ -69,6 +75,8 @@ export function flattenGroupedSections<Item>({
   keyOf,
   bundleKeyOf,
   keepSingle,
+  dropTargetId,
+  bundleDropTargetId,
   perBlock,
 }: FlattenGroupedSectionsOptions<Item>): VirtualGroupEntry<Item>[] {
   const entries: VirtualGroupEntry<Item>[] = []
@@ -82,6 +90,7 @@ export function flattenGroupedSections<Item>({
     scopeKey: string,
     inBundle: boolean,
     finalBundle: boolean,
+    dropId: string | undefined,
   ) => {
     if (perBlock === null) {
       items.forEach((item, index) => {
@@ -91,6 +100,7 @@ export function flattenGroupedSections<Item>({
           item,
           inBundle,
           bundleLast: finalBundle && index === items.length - 1,
+          dropId,
         })
       })
       return
@@ -103,6 +113,7 @@ export function flattenGroupedSections<Item>({
           items: [...items],
           inBundle,
           bundleLast: finalBundle,
+          dropId,
         })
       }
       return
@@ -114,11 +125,12 @@ export function flattenGroupedSections<Item>({
         items: items.slice(at, at + perBlock),
         inBundle,
         bundleLast: finalBundle && at + perBlock >= items.length,
+        dropId,
       })
     }
   }
 
-  const appendItems = (items: readonly Item[], scopeKey: string) => {
+  const appendItems = (items: readonly Item[], scopeKey: string, groupDropId: string | undefined) => {
     const sharedKeyOf = (item: Item) => {
       const key = bundleKeyOf?.(item) ?? null
       return key !== null && (shared?.has(key) || keepSingle?.(key)) ? key : null
@@ -130,7 +142,7 @@ export function flattenGroupedSections<Item>({
     let runIndex = 0
     const flushRun = () => {
       if (run.length === 0) return
-      pushSlice(run, `${scopeKey}:r${runIndex}`, false, false)
+      pushSlice(run, `${scopeKey}:r${runIndex}`, false, false, groupDropId)
       run = []
       runIndex += 1
     }
@@ -143,6 +155,7 @@ export function flattenGroupedSections<Item>({
       flushRun()
       const foldKey = `${scopeKey}/bundle:${entry.bundle.key}`
       const folded = collapsed.has(foldKey)
+      const bundleDropId = bundleDropTargetId?.(entry.bundle.key, entry.bundle.items) ?? groupDropId
       entries.push({
         kind: "bundleHeader",
         key: `bundle:${foldKey}`,
@@ -150,20 +163,28 @@ export function flattenGroupedSections<Item>({
         foldKey,
         items: entry.bundle.items,
         folded,
+        dropId: bundleDropId,
       })
       if (!folded) {
-        pushSlice(entry.bundle.items, foldKey, true, true)
+        pushSlice(entry.bundle.items, foldKey, true, true, bundleDropId)
       }
     }
     flushRun()
   }
 
-  const appendGroup = (group: ItemGroup<Item>, prefix: string, nested: boolean, sectionIndex: number) => {
+  const appendGroup = (
+    group: ItemGroup<Item>,
+    prefix: string,
+    nested: boolean,
+    sectionIndex: number,
+    parentDropId: string | undefined,
+  ) => {
     const path = groupPath(prefix, group.key)
     if (nested && group.key === "") {
-      appendItems(group.items, path)
+      appendItems(group.items, path, parentDropId)
       return
     }
+    const groupDropId = dropTargetId?.(group, path)
     entries.push({
       kind: "heading",
       key: `heading:${sectionIndex}:${path}`,
@@ -171,14 +192,15 @@ export function flattenGroupedSections<Item>({
       path,
       nested,
       sectionIndex,
+      dropId: groupDropId,
     })
     if (collapsed.has(path)) return
     if (group.subgroups) {
       for (const subgroup of group.subgroups) {
-        appendGroup(subgroup, path, true, sectionIndex)
+        appendGroup(subgroup, path, true, sectionIndex, groupDropId)
       }
     } else {
-      appendItems(group.items, path)
+      appendItems(group.items, path, groupDropId)
     }
   }
 
@@ -187,15 +209,31 @@ export function flattenGroupedSections<Item>({
       appendItems(
         section.groups.flatMap((group) => group.items),
         `s${sectionIndex}`,
+        undefined,
       )
       return
     }
     for (const group of section.groups) {
-      appendGroup(group, "", false, sectionIndex)
+      appendGroup(group, "", false, sectionIndex, undefined)
     }
   })
 
   return entries
+}
+
+/** Identifies an entry's edge position inside a contiguous virtual drop zone so borders render seamlessly. */
+export function virtualDropZonePosition(
+  entries: readonly { dropId?: string }[],
+  index: number,
+): "single" | "start" | "middle" | "end" | undefined {
+  const id = entries[index]?.dropId
+  if (!id) return undefined
+  const samePrev = index > 0 && entries[index - 1]?.dropId === id
+  const sameNext = index + 1 < entries.length && entries[index + 1]?.dropId === id
+  if (!samePrev && !sameNext) return "single"
+  if (!samePrev) return "start"
+  if (!sameNext) return "end"
+  return "middle"
 }
 
 /** A flattened heading entry in `entries`. */
@@ -324,6 +362,8 @@ interface UseVirtualGroupedListOptions<Item> {
   keyOf: (item: Item) => RowKey
   bundleKeyOf?: (item: Item) => string | null
   keepSingle?: (key: string) => boolean
+  dropTargetId?: (group: ItemGroup<Item>, path: string) => string | undefined
+  bundleDropTargetId?: (bundleKey: string, items: readonly Item[]) => string | undefined
   tileView?: "masonry" | "gallery" | null
   tileSize: number
   galleryRatio: number
@@ -345,6 +385,8 @@ export function useVirtualGroupedList<Item>({
   keyOf,
   bundleKeyOf,
   keepSingle,
+  dropTargetId,
+  bundleDropTargetId,
   tileView = null,
   tileSize,
   galleryRatio,
@@ -368,8 +410,20 @@ export function useVirtualGroupedList<Item>({
         : null
 
   const entries = useMemo(
-    () => (enabled ? flattenGroupedSections({ sections, collapsed, keyOf, bundleKeyOf, keepSingle, perBlock }) : []),
-    [enabled, sections, collapsed, keyOf, bundleKeyOf, keepSingle, perBlock],
+    () =>
+      enabled
+        ? flattenGroupedSections({
+            sections,
+            collapsed,
+            keyOf,
+            bundleKeyOf,
+            keepSingle,
+            dropTargetId,
+            bundleDropTargetId,
+            perBlock,
+          })
+        : [],
+    [enabled, sections, collapsed, keyOf, bundleKeyOf, keepSingle, dropTargetId, bundleDropTargetId, perBlock],
   )
   const keys = useMemo(() => entries.map((entry) => entry.key), [entries])
   const tileWidth = innerWidth > 0 ? tileWidthIn(innerWidth, tileColumns) : TILE_WIDTHS[sizeStep(tileSize)]
