@@ -25,7 +25,6 @@ mod queue_status;
 mod report;
 mod shell;
 mod start_failure;
-mod toast_overlay;
 mod tools;
 mod torrent_engine;
 mod torrents;
@@ -42,6 +41,7 @@ use std::time::{Duration, Instant};
 
 use tauri::utils::config::AppDirectoriesOverride;
 use tauri::{App, AppHandle, Manager, RunEvent, State, WebviewWindow};
+use tauri_plugin_fuzen_notifications::FuzenNotificationsExt;
 use tauri_plugin_window_state::StateFlags;
 use tsundoku_core::app_info::AppInfo;
 use tsundoku_core::creator_pictures::{self, CreatorPictures, FfmpegPictureMaker};
@@ -555,7 +555,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
-                .with_denylist(&[toast_overlay::OVERLAY_LABEL])
+                .with_denylist(&[tauri_plugin_fuzen_notifications::OVERLAY_LABEL])
                 .build(),
         )
         .on_window_event(|window, event| {
@@ -564,7 +564,7 @@ pub fn run() {
             }
             match event {
                 tauri::WindowEvent::Destroyed => {
-                    toast_overlay::clear_and_destroy(window.app_handle());
+                    window.app_handle().fuzen_clear_notifications();
                 }
                 tauri::WindowEvent::ThemeChanged(new_theme) => {
                     let handle = window.app_handle();
@@ -606,6 +606,12 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         // Windows' Snap Layouts over the title bar's Maximize, which `@fuzen/ui` draws.
         .plugin(tauri_plugin_fuzen_title_bar::init())
+        // Shared desktop notification overlay, coordinated across Fuzen apps.
+        .plugin(
+            tauri_plugin_fuzen_notifications::Builder::new()
+                .app_identity(background::app_identity())
+                .build(),
+        )
         .register_asynchronous_uri_scheme_protocol("thumbnail", history::serve_thumbnail)
         .register_asynchronous_uri_scheme_protocol("picture", watched::serve_picture)
         .register_asynchronous_uri_scheme_protocol("sitepicture", history::serve_site_picture)
@@ -630,10 +636,13 @@ pub fn run() {
                 .get_webview_window("main")
                 .expect("tauri.conf.json defines the main window");
             app.manage(appearance::Backdrop::detect());
-            app.manage(toast_overlay::ToastOverlayState::default());
 
             let tool_manager =
                 open_data(app).unwrap_or_else(|error| start_failure::fail(&error.to_string()));
+            background::sync_notification_config(
+                app.handle(),
+                &app.state::<Arc<SettingsStore>>().get().adding,
+            );
             app.manage(check_window::CheckWindow::default());
             check_window::open_from_environment(app.handle());
             whats_new::note_start(
@@ -959,16 +968,11 @@ pub fn run() {
             pause::toggle_transfers_paused,
             appearance::appearance_options,
             appearance::save_appearance_options,
-            appearance::pick_color,
             downloads::download_options,
             downloads::save_download_options,
             downloads::browser_cookie_sources,
             downloads::rule_cookies_from,
-            toast_overlay::get_toast_notifications,
-            toast_overlay::dismiss_toast_notification,
-            toast_overlay::open_toast_notification,
-            toast_overlay::resize_toast_overlay,
-            toast_overlay::hide_toast_overlay,
+            background::send_test_notification,
             history::export_history_links,
             history::export_history_file,
             long_paths_status,
@@ -982,6 +986,7 @@ pub fn run() {
         .run(|app, event| {
             // Stop active downloads cleanly and end the torrent session cleanly so paused progress and partial files persist.
             if let RunEvent::Exit = event {
+                app.fuzen_clear_notifications();
                 if let Some(queue) = app.try_state::<Arc<DownloadQueue>>() {
                     queue.shut_down();
                 }

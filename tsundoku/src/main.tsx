@@ -1,10 +1,12 @@
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { ToastOverlay } from "@fuzen/ui/tauri/react"
 import { App } from "./App"
 import { ErrorBoundary } from "./components/ErrorBoundary"
-import { ToastOverlay } from "./components/ToastOverlay"
+import { NotificationProvider } from "./components/NotificationProvider"
 import {
+  getAddingOptions,
   getAppInfo,
   getAppearanceOptions,
   getDebugLogStatus,
@@ -18,6 +20,7 @@ import {
   getWatchedOptions,
   getWatchedSources,
   onAddingOptionsChanged,
+  onAppearanceChanged,
   onBrowserSeen,
   onBrowserSeenCleared,
   onBrowserStatusChanged,
@@ -35,6 +38,7 @@ import {
 import type { SeenDownload } from "./bindings/SeenDownload"
 import { withSeen } from "./browserSeen"
 import { formatUiError } from "./debugLog"
+import { prefersReducedMotion } from "./motion"
 import { trackQueue } from "./queueEvents"
 import { limitPageMenu } from "./shortcuts"
 import { startView } from "./startPage"
@@ -46,15 +50,20 @@ import "./index.css"
 
 const windowKind = new URLSearchParams(window.location.search).get("window")
 
-if (windowKind === "toasts") {
-  document.documentElement.dataset.window = "toasts"
+if (windowKind === "fuzen-toasts") {
+  document.documentElement.dataset.window = "fuzen-toasts"
   const appearance = await getAppearanceOptions()
   applyTheme(appearance.theme)
   applyAccent(appearance.accent, appearance.customAccent)
+  void onAppearanceChanged((next) => {
+    applyTheme(next.theme)
+    applyAccent(next.accent, next.customAccent)
+  })
   limitPageMenu()
+  trackTooltips()
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <ToastOverlay />
+      <ToastOverlay reducedMotion={prefersReducedMotion()} manageTooltips={false} />
     </StrictMode>,
   )
 } else {
@@ -63,14 +72,16 @@ if (windowKind === "toasts") {
   // Read before the first render: the page's background and colors depend on the backdrop and theme picked in
   // Settings → Appearance, the first screen on whether the tools still need setting up, grouped views' folded
   // headers so collapsed groups paint folded right away, and the view to open on (Start Page) so it paints first.
-  const [appInfo, appearance, needsSetup, foldedHeaders, navigation] = await Promise.all([
+  const [appInfo, appearance, addingOptions, needsSetup, foldedHeaders, navigation] = await Promise.all([
     getAppInfo(),
     getAppearanceOptions(),
+    getAddingOptions(),
     getToolsNeedSetup(),
     getFoldedHeaders(),
     getNavigationOptions(),
   ])
   queryClient.setQueryData(queryKeys.navigationOptions, navigation)
+  queryClient.setQueryData(queryKeys.addingOptions, addingOptions)
   // Smart needs what waits in each view, which the views would read anyway.
   const work =
     navigation.startPage === "smart"
@@ -132,7 +143,9 @@ if (windowKind === "toasts") {
     <StrictMode>
       <ErrorBoundary>
         <QueryClientProvider client={queryClient}>
-          <App initialView={initialView} />
+          <NotificationProvider>
+            <App initialView={initialView} />
+          </NotificationProvider>
         </QueryClientProvider>
       </ErrorBoundary>
     </StrictMode>,

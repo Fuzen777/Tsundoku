@@ -92,9 +92,16 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   entry(
     "notifications-custom",
     "settings-notifications",
-    text.customNotifications,
-    ["notifications", "toast", "stacking", "cards", "overlay"],
+    text.desktopNotificationMode,
+    ["notifications", "toast", "stacking", "cards", "overlay", "native", "off", "mode"],
     { elementId: "settings-notifications-custom" },
+  ),
+  entry(
+    "notifications-corner",
+    "settings-notifications",
+    text.notificationCorner,
+    ["notifications", "corner", "position", "bottom", "top", "left", "right"],
+    { elementId: "settings-notifications-corner" },
   ),
   entry(
     "notifications-notify",

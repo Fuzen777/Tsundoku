@@ -1,20 +1,21 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Check, Pipette } from "lucide-react"
+import { ColorPickerPopover } from "@fuzen/ui/react"
 import type { Accent } from "../../bindings/Accent"
 import type { AppearanceSettings } from "../../bindings/AppearanceSettings"
 import type { ProgressBarHeight } from "../../bindings/ProgressBarHeight"
 import type { Theme } from "../../bindings/Theme"
 import type { WindowBackdrop } from "../../bindings/WindowBackdrop"
-import { pickColor } from "../../api"
 import { Card } from "../../components/Card"
 import { Field } from "../../components/Field"
 import { Section } from "../../components/Section"
 import { SegmentedControl } from "../../components/SegmentedControl"
 import { StatusMessage } from "../../components/StatusMessage"
 import { Tooltip } from "../../components/Tooltip"
+import { prefersReducedMotion } from "../../motion"
 import { useAppInfo, useSaveAppearanceOptions } from "../../queries"
 import { strings } from "../../strings"
-import { effectiveWindowBackdrop } from "../../theme"
+import { applyAccent, effectiveWindowBackdrop } from "../../theme"
 
 const text = strings.settings
 
@@ -35,6 +36,7 @@ const PROGRESS_BAR_HEIGHT_OPTIONS = [
 const SWATCH_CLASSES =
   "flex size-7 items-center justify-center rounded-full bg-accent-fill text-on-accent transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40"
 const SELECTED_SWATCH_CLASSES = "outline-2 outline-offset-2 outline-fg-secondary"
+const DEFAULT_CUSTOM_ACCENT = "#165e83"
 
 /** Settings → General → Appearance: theme, window backdrop, and accent color, each applied live. */
 export function AppearanceSection() {
@@ -133,10 +135,7 @@ export function AppearanceSection() {
   )
 }
 
-/**
- * The last swatch: any color, from Windows' color picker. It shows the color picked last; picking one, or clicking it
- * once it's the accent, opens the picker on that color, and the color is saved once the picker closes on it.
- */
+/** The custom swatch opening the shared `@fuzen/ui` color picker popover with live preview. */
 function CustomAccentSwatch({
   options,
   onPick,
@@ -145,33 +144,48 @@ function CustomAccentSwatch({
   onPick: (color: string) => void
 }) {
   const selected = options?.accent === "custom"
-  const [picking, setPicking] = useState(false)
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
 
-  const openPicker = async () => {
-    if (!options) return
-    setPicking(true)
-    try {
-      const color = await pickColor(options.customAccent)
-      if (color) onPick(color)
-    } finally {
-      setPicking(false)
+  const handleClose = () => {
+    setAnchor(null)
+    if (options) {
+      applyAccent(options.accent, options.customAccent)
     }
   }
 
   return (
-    <Tooltip label={text.accents.custom}>
-      <button
-        type="button"
-        role="radio"
-        aria-checked={selected}
-        aria-label={text.accents.custom}
-        data-accent="custom"
-        disabled={!options || picking}
-        onClick={() => void openPicker()}
-        className={`${SWATCH_CLASSES} ${selected ? SELECTED_SWATCH_CLASSES : ""}`}
-      >
-        {selected ? <Check size={14} aria-hidden /> : <Pipette size={14} aria-hidden />}
-      </button>
-    </Tooltip>
+    <>
+      <Tooltip label={text.accents.custom}>
+        <button
+          ref={triggerRef}
+          type="button"
+          role="radio"
+          aria-checked={selected}
+          aria-expanded={anchor !== null}
+          aria-label={text.accents.custom}
+          data-accent="custom"
+          disabled={!options}
+          onClick={() => setAnchor((current) => (current ? null : triggerRef.current))}
+          className={`${SWATCH_CLASSES} ${selected ? SELECTED_SWATCH_CLASSES : ""}`}
+        >
+          {selected ? <Check size={14} aria-hidden /> : <Pipette size={14} aria-hidden />}
+        </button>
+      </Tooltip>
+      {anchor && options && (
+        <ColorPickerPopover
+          anchor={anchor}
+          value={options.customAccent}
+          onPreview={(hex) => applyAccent("custom", hex)}
+          onCommit={onPick}
+          onClose={handleClose}
+          previewSwatchProps={{ "data-accent": "custom", className: "bg-accent-fill" }}
+          resetValue={DEFAULT_CUSTOM_ACCENT}
+          reducedMotion={prefersReducedMotion()}
+          manageTooltips={false}
+          labels={text.customPicker}
+        />
+      )}
+    </>
   )
 }

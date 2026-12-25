@@ -82,7 +82,6 @@ import type { ListingProgress } from "./bindings/ListingProgress"
 import type { LongPathsNotice } from "./bindings/LongPathsNotice"
 import type { LongPathsStatus } from "./bindings/LongPathsStatus"
 import type { NotificationTarget } from "./bindings/NotificationTarget"
-import type { NotificationToast } from "./bindings/NotificationToast"
 import type { MoreEvent } from "./bindings/MoreEvent"
 import type { MoreItems } from "./bindings/MoreItems"
 import type { MoreRead } from "./bindings/MoreRead"
@@ -2204,25 +2203,6 @@ export function saveAppearanceOptions(options: AppearanceSettings): Promise<Appe
   return invoke<AppearanceSettings>("save_appearance_options", { options })
 }
 
-/** Opens Windows' color picker on `initial` (`#rrggbb`) and resolves to the color chosen, or null when it was cancelled.
- * WebView2 doesn't open a picker for a color input; in a browser, one does. */
-export function pickColor(initial: string): Promise<string | null> {
-  if (!isTauri()) return pickColorInBrowser(initial)
-  return invoke<string | null>("pick_color", { initial })
-}
-
-function pickColorInBrowser(initial: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const input = document.createElement("input")
-    input.type = "color"
-    input.value = initial
-    // The native change event fires once a color is chosen; React-style input events fire while the picker is open.
-    input.addEventListener("change", () => resolve(input.value), { once: true })
-    input.addEventListener("cancel", () => resolve(null), { once: true })
-    input.click()
-  })
-}
-
 /** The watched channels, playlists and accounts, with their new and skipped items. `?empty` shows none; `?checkingFeeds=N`
  * marks the first `N` sources as actively checking. */
 export function getWatchedSources(): Promise<WatchedSource[]> {
@@ -3061,39 +3041,10 @@ export function getLibtorrentRelease(): Promise<LibtorrentNotice | null> {
   return invoke<LibtorrentNotice | null>("libtorrent_release")
 }
 
-/** Current custom stacking notifications for the `"toast-overlay"` window (`?window=toasts`). */
-export function getToastNotifications(): Promise<NotificationToast[]> {
-  if (!isTauri()) return Promise.resolve(standIns.toastNotifications)
-  return invoke<NotificationToast[]>("get_toast_notifications")
-}
-
-/** Dismisses a custom stacking toast card without focusing Tsundoku. */
-export function dismissToastNotification(id: number): Promise<void> {
+/** Sends a sample desktop notification using the active mode (Settings → Notifications). */
+export function sendTestNotification(): Promise<void> {
   if (!isTauri()) return Promise.resolve()
-  return invoke<void>("dismiss_toast_notification", { id })
-}
-
-/** Dismisses a custom toast card, brings Tsundoku's main window forward, and opens its target view. */
-export function openToastNotification(id: number, target: NotificationTarget): Promise<void> {
-  if (!isTauri()) return Promise.resolve()
-  return invoke<void>("open_toast_notification", { id, target })
-}
-
-/** Updates the `"toast-overlay"` window height to fit its rendered cards. */
-export function resizeToastOverlay(height: number): Promise<void> {
-  if (!isTauri()) return Promise.resolve()
-  return invoke<void>("resize_toast_overlay", { height })
-}
-
-/** Hides the `"toast-overlay"` window once all exit animations complete and no active cards remain. */
-export function hideToastOverlay(): Promise<void> {
-  if (!isTauri()) return Promise.resolve()
-  return invoke<void>("hide_toast_overlay")
-}
-
-export function onToastNotificationsChanged(handler: (toasts: NotificationToast[]) => void): Promise<UnlistenFn> {
-  if (!isTauri()) return Promise.resolve(() => {})
-  return listen<NotificationToast[]>("toast-notifications-changed", (event) => handler(event.payload))
+  return invoke<void>("send_test_notification")
 }
 
 export function onAppearanceChanged(handler: (options: AppearanceSettings) => void): Promise<UnlistenFn> {

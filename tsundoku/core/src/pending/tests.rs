@@ -14,7 +14,10 @@ use crate::listing::ListedItem;
 use crate::metadata::{FileContents, PostContents, SignInCookies};
 use crate::passwords::Password;
 use crate::rules::DownloadKind;
-use crate::settings::{ClipboardShortcut, PauseRange, SitePace, SitePacing};
+use crate::settings::{
+    ClipboardShortcut, DesktopNotificationMode, NotificationCorner, PauseRange, SitePace,
+    SitePacing,
+};
 use crate::tools::ToolManager;
 
 /// Answers what each link is: a YouTube video, an Instagram post or a MEGA folder named after the link's end, unless
@@ -1588,7 +1591,12 @@ fn saved_options_are_announced_and_kept() {
             notify_finished: true,
             click_n_load: false,
             pick_in_full_page: true,
-            custom_notifications: false,
+            custom_notifications: true,
+            desktop_notification_mode: DesktopNotificationMode::Custom,
+            notification_corner: NotificationCorner::Br,
+            notification_show_countdown: true,
+            notification_sound: false,
+            notification_keep_history: true,
             prefetch_profiles: false,
         },
         "everything starts off but notifications and full-page pickers"

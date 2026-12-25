@@ -1,8 +1,9 @@
-import { createContext, useCallback, useContext, useRef, useState } from "react"
+import { useCallback } from "react"
+import { useToast } from "@fuzen/ui/react"
 import type { ErrorDescription } from "./errors"
 import { strings } from "./strings"
 
-/** What the toast (components/UndoToast.tsx) shows: what was done, and one action about it. */
+/** What the toast shows: what was done, and optionally one action about it. */
 export interface ToastOffer {
   /** What was done, as the toast says it: "Removed 12 links". */
   message: string
@@ -14,30 +15,30 @@ export interface ToastOffer {
   describeError?: (error: unknown) => ErrorDescription
 }
 
-/** Shows the toast, replacing the one before. App keeps it, so it stays when another view opens. */
-export const OfferToastContext = createContext<(offer: ToastOffer) => void>(() => {})
-
+/** Thin adapter over `@fuzen/ui`'s single `ToastProvider` stack so existing callers stay unchanged. */
 export function useOfferToast(): (offer: ToastOffer) => void {
-  return useContext(OfferToastContext)
-}
-
-/** A toast shown, with a key telling offers apart, so a new one starts a toast of its own. */
-export interface ShownToast extends ToastOffer {
-  key: number
-}
-
-/** The toast's state, which App keeps (`OfferToastContext` hands out `show`, `ToastRegion` shows it): a new offer
- * replaces the one before. */
-export function useToasts() {
-  const [offer, setOffer] = useState<ShownToast | null>(null)
-  const lastKey = useRef(0)
-  const show = useCallback((shown: ToastOffer) => {
-    lastKey.current += 1
-    setOffer({ ...shown, key: lastKey.current })
-  }, [])
-  // An older toast's action may finish after a newer toast replaced it; that one stays.
-  const close = useCallback((key: number) => setOffer((current) => (current?.key === key ? null : current)), [])
-  return { offer, show, close }
+  const toast = useToast()
+  return useCallback(
+    (offer: ToastOffer) => {
+      toast.show({
+        tone: "info",
+        title: offer.message,
+        action: offer.action
+          ? {
+              label: offer.action.label,
+              onClick: offer.action.run,
+              describeError: offer.describeError
+                ? (error) => {
+                    const described = offer.describeError!(error)
+                    return { title: described.message, detail: described.detail }
+                  }
+                : undefined,
+            }
+          : undefined,
+      })
+    },
+    [toast],
+  )
 }
 
 /** What a view hands the toast once it has removed something. */
@@ -50,7 +51,7 @@ export interface UndoOffer {
   describeError: (error: unknown) => ErrorDescription
 }
 
-/** Shows the toast for a removal, with Undo, replacing the one before: only the latest removal can be undone. */
+/** Shows the toast for a removal, with Undo. */
 export function useOfferUndo(): (offer: UndoOffer) => void {
   const offerToast = useOfferToast()
   return useCallback(

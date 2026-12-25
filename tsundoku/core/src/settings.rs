@@ -757,6 +757,33 @@ struct SitePausesBeforePacing {
 }
 
 /// How links get added besides pasting them. Settings → Adding Links edits it; the watcher and the shortcut start
+/// Desktop notification delivery style (`Settings → Notifications`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum DesktopNotificationMode {
+    #[default]
+    Custom,
+    Native,
+    Off,
+}
+
+/// Screen corner anchoring the custom stacking notification overlay.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum NotificationCorner {
+    #[default]
+    Br,
+    Tr,
+    Bl,
+    Tl,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
@@ -783,9 +810,20 @@ pub struct AddingSettings {
     /// A channel's, playlist's or account's picker opens over the whole window (View in Full Page) when it's opened in
     /// Pending, since picking is what comes next. On unless turned off, and in settings saved before it existed.
     pub pick_in_full_page: bool,
-    /// Show Tsundoku's own stacking toast overlay window above the taskbar instead of Windows notifications (`TSUN-040`).
-    /// Off by default.
+    /// Legacy alias synced to `desktop_notification_mode == DesktopNotificationMode::Custom` for browser extensions.
     pub custom_notifications: bool,
+    /// Desktop notification delivery style (`custom`, `native`, or `off`).
+    pub desktop_notification_mode: DesktopNotificationMode,
+    /// Corner where the custom stacking desktop overlay anchors.
+    pub notification_corner: NotificationCorner,
+    /// Show the 2 px countdown rail on timed toast cards.
+    #[serde(default = "default_true")]
+    pub notification_show_countdown: bool,
+    /// Play a subtle Web Audio chime when a toast appears.
+    pub notification_sound: bool,
+    /// Show the title-bar Notifications bell and keep missed/in-app alert history.
+    #[serde(default = "default_true")]
+    pub notification_keep_history: bool,
     /// Automatically pre-fetch the initial page of newly added Needs Attention profiles (`TSUN-011`). Off by default.
     pub prefetch_profiles: bool,
 }
@@ -801,7 +839,12 @@ impl Default for AddingSettings {
             notify_finished: true,
             click_n_load: false,
             pick_in_full_page: true,
-            custom_notifications: false,
+            custom_notifications: true,
+            desktop_notification_mode: DesktopNotificationMode::Custom,
+            notification_corner: NotificationCorner::Br,
+            notification_show_countdown: true,
+            notification_sound: false,
+            notification_keep_history: true,
             prefetch_profiles: false,
         }
     }
@@ -1172,31 +1215,6 @@ impl AppearanceSettings {
         self.virtualize_above = self.virtualize_above.min(MAX_VIRTUALIZE_ABOVE);
         self
     }
-}
-
-/// A `#rrggbb` color as Windows' `COLORREF` (`0x00bbggrr`), for its color picker; `None` when it isn't one.
-pub fn color_ref_of(color: &str) -> Option<u32> {
-    let digits = color.trim().strip_prefix('#')?;
-    if digits.len() != 6 || !digits.chars().all(|digit| digit.is_ascii_hexdigit()) {
-        return None;
-    }
-    let red_green_blue = u32::from_str_radix(digits, 16).ok()?;
-    let (red, green, blue) = (
-        red_green_blue >> 16,
-        (red_green_blue >> 8) & 0xff,
-        red_green_blue & 0xff,
-    );
-    Some(blue << 16 | green << 8 | red)
-}
-
-/// Windows' `COLORREF` (`0x00bbggrr`) as a `#rrggbb` color, in lowercase.
-pub fn color_of_color_ref(color_ref: u32) -> String {
-    let (red, green, blue) = (
-        color_ref & 0xff,
-        (color_ref >> 8) & 0xff,
-        (color_ref >> 16) & 0xff,
-    );
-    format!("#{red:02x}{green:02x}{blue:02x}")
 }
 
 /// Settings → Appearance's accent colors, each with a shade for light and one for dark (`index.css`, `data-accent`).
@@ -2591,18 +2609,6 @@ mod tests {
     }
 
     #[test]
-    fn turns_colors_into_windows_color_refs_and_back() {
-        assert_eq!(color_ref_of("#165E83"), Some(0x00835e16));
-        assert_eq!(color_of_color_ref(0x00835e16), "#165e83");
-        assert_eq!(
-            color_of_color_ref(color_ref_of("#000000").unwrap()),
-            "#000000"
-        );
-        assert_eq!(color_ref_of("#12345"), None);
-        assert_eq!(color_ref_of("165e83"), None);
-    }
-
-    #[test]
     fn appearance_backdrop_defaults_to_off_and_round_trips() {
         assert_eq!(AppearanceSettings::default().backdrop, WindowBackdrop::Off);
 
@@ -3196,7 +3202,12 @@ mod tests {
                 notify_finished: true,
                 click_n_load: false,
                 pick_in_full_page: true,
-                custom_notifications: false,
+                custom_notifications: true,
+                desktop_notification_mode: DesktopNotificationMode::Custom,
+                notification_corner: NotificationCorner::Br,
+                notification_show_countdown: true,
+                notification_sound: false,
+                notification_keep_history: true,
                 prefetch_profiles: false,
             },
             "Click'n'Load stays off in settings saved before it, and pickers open in full page"

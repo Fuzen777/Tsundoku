@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react"
-import { ThemeButton, TitleBar } from "@fuzen/ui/tauri/react"
+import { NotificationBell, NotificationHistoryDrawer, useToast } from "@fuzen/ui/react"
+import { ThemeButton, TitleBar, watchMissedNotifications, watchOpenedNotifications } from "@fuzen/ui/tauri/react"
 import {
   addLinkToPick,
   addPendingLinks,
@@ -45,7 +46,6 @@ import { MultiImageGallery } from "./components/preview/MultiImageGallery"
 import { Sidebar } from "./components/Sidebar"
 import { StatusMessage } from "./components/StatusMessage"
 import { classes } from "./components/styles"
-import { ToastRegion } from "./components/UndoToast"
 import { PauseButton } from "./components/PauseButton"
 import { PixivWarningNotice } from "./components/PixivWarningNotice"
 import { ExtensionUpdateBanner } from "./components/ExtensionUpdateBanner"
@@ -93,8 +93,9 @@ import type { MultiImageRequest } from "./multiImagePreview"
 import { addedMessage, addedTogether, NOTHING_ADDED, unfinishedTorrentCount } from "./torrents"
 import { checkAllIdle, checkAllSources, newCount } from "./watchedSources"
 import { useWatchedCheckWave } from "./watchedCheckWave"
+import { prefersReducedMotion } from "./motion"
 import { DetailsDockContext } from "./tileRows"
-import { OfferToastContext, useToasts } from "./undo"
+import { useOfferToast } from "./undo"
 import { type Drop, useLinkDrop, usePreview } from "./usePreview"
 import { HistoryView } from "./views/HistoryView"
 import { PendingView } from "./views/PendingView"
@@ -159,9 +160,10 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
   /** Why dropped files gave no links: a type Tsundoku doesn't read, or none in it. */
   const [fileProblems, setFileProblems] = useState<ErrorDescription[]>([])
   const { data: needsSetup } = useToolsNeedSetup()
-  // The toast at the bottom of the view (Undo, Open in Pending), kept here so it stays when another view opens.
-  const toasts = useToasts()
-  const offerToast = toasts.show
+  // The toast at the bottom of the view (Undo, Open in Pending), kept in `@fuzen/ui`'s single stack.
+  const toast = useToast()
+  const offerToast = useOfferToast()
+  const [notifDrawerOpen, setNotifDrawerOpen] = useState(false)
   useLibtorrentAnnouncement(offerToast)
   // The pending link whose items the preview card shows, opened from its row in Pending's Needs Attention: it leaves
   // Pending once items picked from it join the queue or it's watched. Any other link shown forgets it.
@@ -568,7 +570,7 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
   }, [])
   // The What's New dialog opened by hand (Settings → Info → About), to browse every version's changes.
   const [browsingWhatsNew, setBrowsingWhatsNew] = useState(false)
-  const [fullPagePicker, setFullPagePicker] = useState(false)
+  const [, setFullPagePicker] = useState(false)
   const showWhatsNew = useCallback(() => setBrowsingWhatsNew(true), [])
   const updateOffer = useAppUpdateOffer()
   const showUpdateOffer = updateOffer.openOffer
@@ -627,11 +629,36 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
     ],
   )
 
+  useEffect(() => {
+    const recordMissed = toast.recordMissed
+    const routeTarget = (targetId: string | undefined) => {
+      if (targetId === "pending" || targetId === "queue" || targetId === "torrents" || targetId === "watched") {
+        setView(targetId)
+      }
+    }
+    const stopOpened = watchOpenedNotifications((target) => routeTarget(target?.id))
+    const stopMissed = watchMissedNotifications((notification) => {
+      recordMissed({
+        tone: notification.tone ?? "info",
+        title: notification.title,
+        message: notification.message,
+        detail: notification.detail,
+        app: notification.app,
+        target: notification.target,
+      })
+    })
+    return () => {
+      stopOpened()
+      stopMissed()
+    }
+  }, [setView, toast.recordMissed])
+
   if (needsSetup) return <SetupView />
+
+  const keepHistory = addingOptions?.notificationKeepHistory ?? true
 
   return (
     <AppActionsContext value={actions}>
-      <OfferToastContext value={offerToast}>
         <div className="grid h-full grid-cols-[auto_minmax(0,1fr)]">
           {/* The app's name with Collapse Sidebar, Paste Link and Type a Link, then the open view's chapters; collapsed,
               Expand Sidebar and the two buttons as icons. The view's column takes the whole height. Its width eases
@@ -721,7 +748,17 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
                 />
               }
               right={
-                <ThemeButton theme={appearance?.theme ?? "auto"} onChange={(theme) => void saveAppearance({ theme })} />
+                <>
+                  {keepHistory && (
+                    <NotificationBell
+                      unreadCount={toast.unreadCount}
+                      open={notifDrawerOpen}
+                      onClick={() => setNotifDrawerOpen((open) => !open)}
+                      label={strings.notifications.region}
+                    />
+                  )}
+                  <ThemeButton theme={appearance?.theme ?? "auto"} onChange={(theme) => void saveAppearance({ theme })} />
+                </>
               }
             />
             {/* Hidden while it has nothing to show, so it takes no room. */}
@@ -809,20 +846,38 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
                     </div>
                   </DetailsDockContext>
                 </ChaptersContext>
-                {/* Outside the views, so an offer stays when another view is opened; above the details panel and full-page picker. */}
-                <ToastRegion offer={toasts.offer} aboveFullPage={fullPagePicker && !previewHidden} onClose={toasts.close} />
               </div>
               <div ref={setDetailsDock} className="shrink-0" />
             </main>
           </div>
         </div>
+        {keepHistory && (
+          <NotificationHistoryDrawer
+            open={notifDrawerOpen}
+            entries={toast.history}
+            titleBarHeight="56px"
+            reducedMotion={prefersReducedMotion()}
+            title={strings.notifications.region}
+            onClose={() => setNotifDrawerOpen(false)}
+            onSelect={(entry) => {
+              toast.markRead(entry.id)
+              const id = entry.target?.id
+              if (id === "pending" || id === "queue" || id === "torrents" || id === "watched") {
+                setView(id)
+              }
+              setNotifDrawerOpen(false)
+            }}
+            onRemove={toast.removeHistory}
+            onMarkAllRead={toast.markAllRead}
+            onClearAll={toast.clearHistory}
+          />
+        )}
         <WhatsNewDialog
           browsingHistory={browsingWhatsNew}
           onCloseHistory={() => setBrowsingWhatsNew(false)}
           onOpenHistory={showWhatsNew}
           updateOffer={updateOffer}
         />
-      </OfferToastContext>
       {previewSource && (
         <FilePreviewLightbox
           source={previewSource}

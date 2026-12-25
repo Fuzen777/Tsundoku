@@ -392,12 +392,13 @@ pub fn save_adding_options(
     pending: Pending<'_>,
     options: AddingSettings,
 ) -> Result<AddingSettings, DownloadError> {
+    let mut options = options;
+    options.custom_notifications = options.desktop_notification_mode
+        == tsundoku_core::settings::DesktopNotificationMode::Custom;
     let previous = pending.options().clipboard_shortcut;
     background::change_clipboard_shortcut(&app, previous, options.clipboard_shortcut)?;
     let saved = pending.set_options(options)?;
-    if !saved.custom_notifications {
-        crate::toast_overlay::clear_and_destroy(&app);
-    }
+    background::sync_notification_config(&app, &saved);
     if let Some(browser) = app.try_state::<crate::browser::Browser>() {
         browser.custom_notifications_changed(saved.custom_notifications);
     }

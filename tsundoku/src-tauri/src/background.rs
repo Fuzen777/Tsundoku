@@ -14,6 +14,11 @@ use tauri::{AppHandle, Emitter, Manager, State, Url, Wry};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_fuzen_notifications::{
+    AppIdentity, CoalesceScope, Corner, FuzenNotificationsExt,
+    NotificationInput as PluginNotificationInput, NotificationTarget as PluginNotificationTarget,
+    NotificationTone as PluginNotificationTone, OverlayConfig,
+};
 use tauri_plugin_global_shortcut::{
     Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutEvent, ShortcutState,
 };
@@ -28,9 +33,13 @@ use tsundoku_core::listing::ListingKind;
 use tsundoku_core::pause::Paused;
 use tsundoku_core::pending::{self, PendingLink, PendingLinks};
 use tsundoku_core::presets::PresetManager;
-use tsundoku_core::settings::{BackgroundSettings, ClipboardShortcut, SettingsStore};
+use tsundoku_core::settings::{
+    AddingSettings, BackgroundSettings, ClipboardShortcut, DesktopNotificationMode,
+    NotificationCorner, SettingsStore,
+};
 use tsundoku_core::toast_stack::{
-    NotificationInput, NotificationKind, NotificationTarget, NotificationTone,
+    NotificationInput, NotificationKind, NotificationTarget, NotificationTone, coalesce_key,
+    coalesced_copy_template, uses_title_scope,
 };
 use tsundoku_core::torrents::handlers::{self, Opened};
 use tsundoku_core::torrents::{AddedTorrents, Torrents};
@@ -42,6 +51,111 @@ use crate::torrents::OpenedAtStart;
 /// Sent with what adding a magnet link or a .torrent file Windows opened with Tsundoku did, for the UI to show
 /// Torrents and say so.
 const TORRENTS_OPENED_EVENT: &str = "torrents-opened";
+
+const OVERLAY_URL: &str = "index.html?window=fuzen-toasts";
+const APP_ICON_SVG: &str = include_str!("../icons/source.svg");
+
+/// Shared app identity shown inside the `@fuzen/ui` desktop notification overlay.
+pub fn app_identity() -> AppIdentity {
+    AppIdentity {
+        id: "tsundoku".to_owned(),
+        name: "Tsundoku".to_owned(),
+        short_name: None,
+        icon_svg: Some(APP_ICON_SVG.to_owned()),
+    }
+}
+
+fn to_plugin_corner(corner: NotificationCorner) -> Corner {
+    match corner {
+        NotificationCorner::Br => Corner::Br,
+        NotificationCorner::Tr => Corner::Tr,
+        NotificationCorner::Bl => Corner::Bl,
+        NotificationCorner::Tl => Corner::Tl,
+    }
+}
+
+pub fn overlay_config(options: &AddingSettings) -> OverlayConfig {
+    OverlayConfig {
+        corner: to_plugin_corner(options.notification_corner),
+        show_countdown: options.notification_show_countdown,
+        sound: options.notification_sound,
+        overlay_url: OVERLAY_URL.to_owned(),
+        app: Some(app_identity()),
+    }
+}
+
+/// Keeps the shared desktop notification overlay plugin in sync with Settings → Notifications.
+pub fn sync_notification_config(app: &AppHandle, options: &AddingSettings) {
+    app.fuzen_set_notification_config(overlay_config(options));
+    if options.desktop_notification_mode != DesktopNotificationMode::Custom {
+        app.fuzen_clear_notifications();
+    }
+}
+
+fn to_plugin_input(input: NotificationInput) -> PluginNotificationInput {
+    let tone = match input.tone {
+        NotificationTone::Info => PluginNotificationTone::Info,
+        NotificationTone::Success => PluginNotificationTone::Success,
+        NotificationTone::Warning => PluginNotificationTone::Warning,
+        NotificationTone::Error => PluginNotificationTone::Error,
+    };
+    let (coalesced_title, coalesced_message) = coalesced_copy_template(input.kind);
+    let coalesce_scope = if uses_title_scope(input.kind) {
+        CoalesceScope::KindAndTitle
+    } else {
+        CoalesceScope::Kind
+    };
+    PluginNotificationInput {
+        tone,
+        title: input.title,
+        message: Some(input.body),
+        detail: None,
+        coalesce_key: Some(coalesce_key(input.kind).to_owned()),
+        coalesce_scope,
+        coalesced_title: coalesced_title.map(str::to_owned),
+        coalesced_message: coalesced_message.map(str::to_owned),
+        count: input.count.max(1),
+        ttl_ms: None,
+        sticky: false,
+        app: Some(app_identity()),
+        target: Some(PluginNotificationTarget {
+            id: input.target.id().to_owned(),
+            label: input.target.label().to_owned(),
+        }),
+    }
+}
+
+/// Sends a sample desktop notification using the active delivery mode (Settings → Notifications).
+#[tauri::command]
+pub fn send_test_notification(app: AppHandle, pending: State<'_, Arc<PendingLinks>>) {
+    let options = pending.options();
+    let mode = if options.desktop_notification_mode == DesktopNotificationMode::Off {
+        DesktopNotificationMode::Custom
+    } else {
+        options.desktop_notification_mode
+    };
+    let input = NotificationInput::info(
+        NotificationKind::AddedToPending,
+        NotificationTarget::Pending,
+        "Test Notification",
+        "Notifications are working.",
+    )
+    .with_tone(NotificationTone::Success);
+    match mode {
+        DesktopNotificationMode::Off => {}
+        DesktopNotificationMode::Custom => {
+            let _ = app.fuzen_notify(to_plugin_input(input));
+        }
+        DesktopNotificationMode::Native => {
+            let _ = app
+                .notification()
+                .builder()
+                .title(&input.title)
+                .body(&input.body)
+                .show();
+        }
+    }
+}
 
 /// The argument Windows starts Tsundoku with at sign-in (Start with Windows), so it starts in the tray.
 pub const IN_TRAY_ARG: &str = "--in-tray";
@@ -512,13 +626,16 @@ pub(crate) fn show_extension_toast(
     let Some(pending) = app.try_state::<Arc<PendingLinks>>() else {
         return false;
     };
-    if !pending.options().custom_notifications {
+    let options = pending.options();
+    if options.desktop_notification_mode != DesktopNotificationMode::Custom
+        || !options.custom_notifications
+    {
         return false;
     }
     let kind = toast.kind.unwrap_or(NotificationKind::ExtensionNotice);
     let input =
         NotificationInput::info(kind, toast.target, toast.title, toast.body).with_tone(toast.tone);
-    crate::toast_overlay::push(app, input)
+    app.fuzen_notify(to_plugin_input(input))
 }
 
 fn add_sent_from_browser(app: &AppHandle, urls: &[Url]) {
@@ -1173,24 +1290,28 @@ fn announce(app: &AppHandle, input: NotificationInput) {
     }
 }
 
-/// A notification (custom stacking overlay if enabled, else Windows toast), unless the main window is in front.
+/// A notification (custom stacking overlay, Windows native toast, or off), unless the main window is in front.
 fn tell(app: &AppHandle, input: NotificationInput) {
     if window_in_front(app) {
         return;
     }
-    if app
+    let mode = app
         .state::<Arc<PendingLinks>>()
         .options()
-        .custom_notifications
-    {
-        let _ = crate::toast_overlay::push(app, input);
-    } else {
-        let _ = app
-            .notification()
-            .builder()
-            .title(&input.title)
-            .body(&input.body)
-            .show();
+        .desktop_notification_mode;
+    match mode {
+        DesktopNotificationMode::Off => {}
+        DesktopNotificationMode::Custom => {
+            let _ = app.fuzen_notify(to_plugin_input(input));
+        }
+        DesktopNotificationMode::Native => {
+            let _ = app
+                .notification()
+                .builder()
+                .title(&input.title)
+                .body(&input.body)
+                .show();
+        }
     }
 }
 

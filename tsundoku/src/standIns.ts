@@ -62,7 +62,6 @@ import type { ListedItem } from "./bindings/ListedItem"
 import type { Listing } from "./bindings/Listing"
 import type { ListingKind } from "./bindings/ListingKind"
 import type { ListingMore } from "./bindings/ListingMore"
-import type { NotificationToast } from "./bindings/NotificationToast"
 import type { MoreItems } from "./bindings/MoreItems"
 import type { MoreRead } from "./bindings/MoreRead"
 import type { PastDownload } from "./bindings/PastDownload"
@@ -2141,41 +2140,14 @@ export const standIns = {
     notifyFinished: true,
     clickNLoad: false,
     pickInFullPage: true,
-    customNotifications: false,
+    customNotifications: true,
+    desktopNotificationMode: "custom",
+    notificationCorner: "br",
+    notificationShowCountdown: true,
+    notificationSound: false,
+    notificationKeepHistory: true,
     prefetchProfiles: false,
   } as AddingSettings,
-  toastNotifications: [
-    {
-      id: 1,
-      kind: "addedToPending",
-      tone: "info",
-      target: "pending",
-      title: "Added to Pending",
-      body: "3 links added to Pending.",
-      count: 3,
-      revision: 2,
-    },
-    {
-      id: 2,
-      kind: "alreadyDownloaded",
-      tone: "warning",
-      target: "pending",
-      title: "Already Downloaded",
-      body: "Clip_4K.mp4 was downloaded before — sent to Pending.",
-      count: 1,
-      revision: 0,
-    },
-    {
-      id: 3,
-      kind: "runFinished",
-      tone: "success",
-      target: "queue",
-      title: "Downloads Finished",
-      body: "All 4 downloads finished",
-      count: 1,
-      revision: 0,
-    },
-  ] satisfies NotificationToast[],
   clickNLoadStatus: { state: { kind: "off" }, port: 9666, senders: ["FileCrypt"] } satisfies ClickNLoadStatus,
   pixivAccount: { name: "Some One", account: "someone" } satisfies PixivAccount,
   fanboxSignIn: { signedInAt: Date.now() - 86_400_000 } satisfies FanboxSignIn,

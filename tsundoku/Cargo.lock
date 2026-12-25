@@ -4661,9 +4661,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-fuzen-notifications"
+version = "0.5.0"
+source = "git+https://github.com/Fuzen777/Fuzen-UI?tag=v0.5.0#c09ac0aac97c367e301a3a8fed3bde8b9007b2b5"
+dependencies = [
+ "serde",
+ "tauri",
+ "tauri-plugin",
+ "windows",
+]
+
+[[package]]
 name = "tauri-plugin-fuzen-title-bar"
-version = "0.4.0"
-source = "git+https://github.com/Fuzen777/Fuzen-UI?tag=v0.4.0#00686db63612e0f7a8c5da3ca714a81bc4204151"
+version = "0.5.0"
+source = "git+https://github.com/Fuzen777/Fuzen-UI?tag=v0.5.0#c09ac0aac97c367e301a3a8fed3bde8b9007b2b5"
 dependencies = [
  "serde",
  "tauri",
@@ -5311,7 +5322,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku"
-version = "0.3.28"
+version = "0.3.29"
 dependencies = [
  "serde_json",
  "tauri",
@@ -5319,6 +5330,7 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-deep-link",
  "tauri-plugin-dialog",
+ "tauri-plugin-fuzen-notifications",
  "tauri-plugin-fuzen-title-bar",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-notification",
@@ -5332,12 +5344,11 @@ dependencies = [
  "webview2-com",
  "window-vibrancy",
  "windows",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "tsundoku-core"
-version = "0.3.28"
+version = "0.3.29"
 dependencies = [
  "aes",
  "base64 0.23.1",
