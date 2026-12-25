@@ -12,6 +12,7 @@ import type { Chapter } from "./chapters"
 import type { MenuItem } from "./components/Menu"
 import { formatBytes, formatFileDate, formatMonth } from "./format"
 import { strings } from "./strings"
+import { confirmTargetForIds } from "./twoStepConfirm"
 
 /*
   The History view's list: the videos the core reads a page at a time, in the order it gives them, grouped by it (each
@@ -181,6 +182,8 @@ export function historyBatchMenuItems({
       label: strings.history.batch.forget(count),
       icon: Trash2,
       danger: true,
+      confirmLabel: strings.history.confirmForgetMany(count),
+      confirmTarget: confirmTargetForIds([...ids].sort((a, b) => a - b)),
       onSelect: () => onForget(ids),
     },
   ]

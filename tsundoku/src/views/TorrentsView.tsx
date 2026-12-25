@@ -815,15 +815,7 @@ function TorrentRow({
     setActionError(null)
     action().catch((error: unknown) => setActionError(describeDownloadError(error)))
   }
-  const restart = async () => {
-    const confirmed = await confirmWithUser({
-      title: strings.torrents.restartTitle,
-      message: strings.torrents.restartMessage(title, torrent.downloadFolder ?? ""),
-      confirmLabel: strings.torrents.restartConfirm,
-      cancelLabel: strings.dialogs.cancel,
-    })
-    if (confirmed) await restartTorrent(torrent.id)
-  }
+  const restart = () => restartTorrent(torrent.id)
   const locateFiles = async () => {
     const folder = await pickFolder(
       strings.torrents.locateFilesTitle,
@@ -972,7 +964,16 @@ function TorrentRow({
         ]
       : []),
     ...(canRestart(torrent)
-      ? [{ label: strings.torrents.restart, icon: RotateCcw, on: "more" as const, onSelect: () => act(restart) }]
+      ? [
+          {
+            label: strings.torrents.restart,
+            icon: RotateCcw,
+            on: "more" as const,
+            confirmLabel: strings.torrents.confirmRestart,
+            confirmTarget: `restart-torrent:${torrent.id}`,
+            onSelect: () => act(restart),
+          },
+        ]
       : []),
     {
       label: started ? strings.torrents.removeKeepingFiles : strings.torrents.remove,

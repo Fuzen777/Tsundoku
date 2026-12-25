@@ -451,12 +451,9 @@ export const strings = {
     stopSeeding: "Stop Seeding",
     resumeSeeding: "Resume Seeding",
     moreActions: "More Actions",
-    /** Restart: what it downloaded is deleted, and it downloads again from the start, after a confirmation. */
+    /** Restart: what it downloaded is deleted, and it downloads again from the start, after a two-step confirm. */
     restart: "Restart",
-    restartTitle: "Restart This Torrent?",
-    restartMessage: (name: string, folder: string) =>
-      `What ${name} downloaded into ${folder} is deleted, and it downloads again from the start. This can't be undone.`,
-    restartConfirm: "Delete and Restart",
+    confirmRestart: "Click again to restart",
     /** Locate Files…: the folder its missing files are in now, picked in Windows' dialog. */
     locateFiles: "Locate Files…",
     locateFilesTitle: "Where Are This Torrent's Files Now?",
@@ -856,14 +853,6 @@ export const strings = {
       retryFailed: (name: string) => `Retry Failed from ${name}`,
       cancelAll: (name: string) => `Cancel All from ${name}`,
       clearFinished: (name: string) => `Clear Finished from ${name}`,
-      cancelTitle: (count: number, name: string) =>
-        `Cancel ${count} ${count === 1 ? "Download" : "Downloads"} from ${name}?`,
-      cancelMessage: (count: number, finished: number) =>
-        `${count === 1 ? "What it has" : "What they have"} downloaded so far is deleted.${
-          finished === 0 ? "" : ` The ${finished} finished ${finished === 1 ? "one stays" : "ones stay"} in Downloads.`
-        }`,
-      cancelConfirm: (count: number) => (count === 1 ? "Cancel Download" : "Cancel Downloads"),
-      keep: (count: number) => (count === 1 ? "Keep It" : "Keep Them"),
     },
     /** A group heading's actions, and a source heading's right-click menu, on the downloads each fits
      * (queueBatches.ts): the menu's items, and the tooltips of the obvious ones' icons after a group's heading. */
@@ -874,8 +863,8 @@ export const strings = {
       copyLinks: (count: number) => `Copy ${counted(count, "Link", "Links")}`,
       clear: (count: number) => `Clear ${counted(count, "Finished Download", "Finished Downloads")}`,
       cancel: (count: number) => `Cancel ${counted(count, "Download", "Downloads")}`,
-      /** Cancel's question for a group (a source's names it: `source.cancelTitle`). */
-      cancelTitle: (count: number) => `Cancel ${counted(count, "Download", "Downloads")}?`,
+      confirmCancel: (count: number) =>
+        `Click again to cancel ${count.toLocaleString()} ${count === 1 ? "download" : "downloads"}`,
     },
     /** Why a waiting download, or a link waiting in Pending, doesn't start yet. */
     holds: {
@@ -1119,9 +1108,7 @@ export const strings = {
     moreActions: "More Actions",
     downloadAgain: "Download Again",
     forget: "Forget",
-    forgetTitle: "Forget This Item?",
-    forgetMessage: (title: string) =>
-      `${title} will leave the history, so Tsundoku won't warn before it's downloaded again. Its files stay where they are.`,
+    confirmForgetOne: "Click again to forget",
     allKinds: "All Kinds",
     kinds: {
       video: "Videos",
@@ -1217,9 +1204,8 @@ export const strings = {
       moveFiles: (count: number) => `Move Files for ${counted(count, "Item", "Items")}…`,
       forget: (count: number) => `Forget ${counted(count, "Item", "Items")}`,
     },
-    forgetManyTitle: (count: number) => (count === 1 ? "Forget 1 Item?" : `Forget ${count} Items?`),
-    forgetManyMessage:
-      "They'll leave the history, so Tsundoku won't warn before they're downloaded again. Their files stay where they are.",
+    confirmForgetMany: (count: number) =>
+      `Click again to forget ${count.toLocaleString()} ${count === 1 ? "item" : "items"}`,
     openFoldersTitle: (count: number) => `Open ${count} Folders?`,
     openFoldersMessage: (count: number) =>
       `The selected downloads are in ${count} folders, and each opens in a File Explorer window of its own.`,
@@ -1904,12 +1890,9 @@ export const strings = {
     name: "Name",
     nameHint: "Shown instead of the site's name. Leave it empty to use the site's.",
     remove: "Unfollow",
+    confirmUnfollow: "Click again to unfollow",
     unfollowSource: (name: string) => `Unfollow ${name}`,
     confirmUnfollowSource: (name: string) => `Click again to unfollow ${name}`,
-    removeTitle: "Unfollow?",
-    removeMessage: (name: string) =>
-      `${name} leaves Feeds, with what it found. Its downloads stay in Downloads and the history.`,
-    removeConfirm: "Unfollow",
     moreActions: "More Actions",
     checked: (ago: string) => `Checked ${ago}`,
     neverChecked: "Not checked yet",
@@ -2297,8 +2280,7 @@ export const strings = {
       extraArguments: "Added after Tsundoku's own, so they can change them.",
       arguments: "What Tsundoku passes to yt-dlp for this preset, besides its own progress and folder options.",
     },
-    deleteTitle: "Delete Preset?",
-    deleteMessage: (name: string) => `Delete ${name}? Downloads made with it stay in the history.`,
+    confirmDelete: "Click again to delete",
     discardTitle: "Discard Changes?",
     discardMessage: (name: string) => `${name} has changes that couldn't be saved. Discard them?`,
     discardConfirm: "Discard",
@@ -2449,15 +2431,11 @@ export const strings = {
     moveUp: (name: string) => `Move ${name} Up`,
     moveDown: (name: string) => `Move ${name} Down`,
     resetToDefaults: "Reset to Defaults",
-    resetTitle: "Reset File Types?",
-    resetMessage:
-      "Put the file types every install starts with back? Types you added, and your changes to names and extensions, are lost. Rules checking a removed type stop matching.",
-    resetConfirm: "Reset File Types",
+    confirmReset: "Click again to reset",
     saved: "Saved.",
     savedHint: "Changes save as you make them.",
     removed: (name: string) => `${name} was removed.`,
     undo: "Undo",
-    cancel: "Cancel",
     errors: {
       emptyName: (number: number) => `File type ${number} needs a name.`,
       storage: "Couldn't save the file types.",
@@ -3012,8 +2990,7 @@ export const strings = {
       anyOf: (values: readonly string[]) =>
         values.length < 2 ? (values[0] ?? "") : `${values.slice(0, -1).join(", ")} or ${values[values.length - 1]}`,
     },
-    deleteTitle: "Delete Rule?",
-    deleteMessage: (rule: string) => `Delete ${rule}? Downloads added already keep their folder.`,
+    confirmDelete: "Click again to delete",
     errors: {
       emptyFolder: (rule: number) => `Rule ${rule} needs a folder.`,
       emptyOverrideFolder: (rule: number) =>
@@ -3741,10 +3718,8 @@ export const strings = {
       "A password you enter that opens a link or an archive is kept, apart from yours above, and tried after them the next time one is needed.",
     pastPasswordsKept: (count: number) => (count === 1 ? "1 past password is kept." : `${count} past passwords are kept.`),
     forgetPastPasswords: "Forget Past Passwords",
-    forgetPastPasswordsQuestion: (count: number) =>
-      count === 1
-        ? "Forget the past password? Your own passwords above stay, and so does the one each download was opened with."
-        : `Forget the ${count} past passwords? Your own passwords above stay, and so does the one each download was opened with.`,
+    confirmForgetPastPasswords: (count: number) =>
+      `Click again to forget ${count.toLocaleString()} ${count === 1 ? "password" : "passwords"}`,
     forgetPastPasswordsFailed: "Couldn't forget the past passwords.",
     /** The (?) beside Passwords: what's tried on a link or an archive that needs a password, and what's kept. */
     passwordsHelp: {
@@ -4165,8 +4140,6 @@ export const strings = {
       clearFinished: (name: string) => `Clear Finished in ${name}`,
       progress: (name: string) => `Downloading ${name}`,
       actions: (name: string) => `Actions for ${name}`,
-      cancelTitle: (count: number, name: string) =>
-        `Cancel ${count} ${count === 1 ? "Download" : "Downloads"} in ${name}?`,
     },
     dialog: {
       newTitle: "New Package",

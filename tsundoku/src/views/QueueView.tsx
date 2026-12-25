@@ -377,7 +377,6 @@ export function QueueView() {
                         act,
                         offerUndo,
                         copy,
-                        cancelTitle: strings.queue.batches.cancelTitle,
                       })
                     }
                   />
@@ -405,7 +404,6 @@ export function QueueView() {
                         act,
                         offerUndo,
                         copy,
-                        cancelTitle: strings.queue.batches.cancelTitle,
                       })
                     }
                     folds={folds}

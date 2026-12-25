@@ -138,6 +138,7 @@ import {
 } from "../queries"
 import { strings } from "../strings"
 import { useShownRow } from "../tileRows"
+import { confirmTargetForIds, useTwoStepConfirm } from "../twoStepConfirm"
 import { useMarqueeSelection } from "../marqueeSelection"
 import { MarqueeOverlay } from "../components/MarqueeOverlay"
 import { useContextMenu } from "../useContextMenu"
@@ -515,16 +516,17 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
       setTicked({ queryKey, ids: new Set(ids) })
     })
 
+  const forgetButtonRef = useRef<HTMLButtonElement>(null)
+  const selectedIdsKey = confirmTargetForIds([...selected].sort((a, b) => a - b))
+  const forgetConfirm = useTwoStepConfirm({
+    targetKey: selectedIdsKey,
+    enabled: !busy && selected.size > 0,
+    containerRef: forgetButtonRef,
+  })
+
   const forgetSelected = () =>
     act(async () => {
       const ids = [...selected]
-      const confirmed = await confirmWithUser({
-        title: text.forgetManyTitle(ids.length),
-        message: text.forgetManyMessage,
-        confirmLabel: text.forget,
-        cancelLabel: strings.dialogs.cancel,
-      })
-      if (!confirmed) return
       await forgetVideos(ids)
       setTicked({ queryKey, ids: new Set() })
       await queryClient.invalidateQueries({ queryKey: queryKeys.history })
@@ -586,8 +588,14 @@ export function HistoryView({ target = null }: { target?: HistoryTarget | null }
     <>
       {selected.size > 0 && (
         <>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void forgetSelected()}>
-            {text.forgetSelected}
+          <Button
+            ref={forgetButtonRef}
+            size="sm"
+            variant={forgetConfirm.armed ? "dangerTint" : "ghost"}
+            disabled={busy}
+            onClick={() => forgetConfirm.trigger(() => void forgetSelected())}
+          >
+            {forgetConfirm.armed ? text.confirmForgetMany(selected.size) : text.forgetSelected}
           </Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void moveFiles([...selected])}>
             {text.moveSelected}
@@ -1056,15 +1064,8 @@ function entrySpacing(entry: HistoryEntry, index: number): string | undefined {
   return entry.kind === "heading" && index > 0 ? "pt-2 pb-3" : "pb-3"
 }
 
-/** Forgets a video once the user agrees: the history and yt-dlp's archive lose it, its files stay. */
+/** Forgets a video: the history and yt-dlp's archive lose it, its files stay. */
 async function forgetOne(queryClient: QueryClient, video: HistoryVideo): Promise<void> {
-  const confirmed = await confirmWithUser({
-    title: text.forgetTitle,
-    message: text.forgetMessage(video.title),
-    confirmLabel: text.forget,
-    cancelLabel: strings.dialogs.cancel,
-  })
-  if (!confirmed) return
   await forgetVideo(video.id)
   await queryClient.invalidateQueries({ queryKey: queryKeys.history })
   await queryClient.invalidateQueries({ queryKey: queryKeys.historyFilters })
@@ -1199,7 +1200,14 @@ function HistoryTile({
       ...(exists ? [] : [{ label: text.locateFiles, icon: FolderSearch, onSelect: () => void onLocateFiles(video.id) }]),
       { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
       moreExplainSubmenu(explainRule, { kind: "history", videoId: video.id }),
-      { label: text.forget, icon: Trash2, danger: true, onSelect: () => run(() => forgetOne(queryClient, video)) },
+      {
+        label: text.forget,
+        icon: Trash2,
+        danger: true,
+        confirmLabel: text.confirmForgetOne,
+        confirmTarget: `forget:${video.id}`,
+        onSelect: () => run(() => forgetOne(queryClient, video)),
+      },
     ]
   }
   return (
@@ -1399,7 +1407,14 @@ const HistoryRow = memo(function HistoryRow({
       ...(exists ? [] : [{ label: text.locateFiles, icon: FolderSearch, onSelect: () => void onLocateFiles(video.id) }]),
       { label: text.moveFiles, icon: FolderInput, onSelect: () => void onMoveFiles([video.id]) },
       moreExplainSubmenu(explainRule, { kind: "history", videoId: video.id }),
-      { label: text.forget, icon: Trash2, danger: true, onSelect: forget },
+      {
+        label: text.forget,
+        icon: Trash2,
+        danger: true,
+        confirmLabel: text.confirmForgetOne,
+        confirmTarget: `forget:${video.id}`,
+        onSelect: forget,
+      },
     ]
   }
 
@@ -1534,7 +1549,13 @@ const HistoryRow = memo(function HistoryRow({
             ...(exists ? [] : [{ label: text.locateFiles, onSelect: () => void onLocateFiles(video.id) }]),
             { label: text.moveFiles, onSelect: () => void onMoveFiles([video.id]) },
             explainRuleMenuItem(explainRule, { kind: "history", videoId: video.id }),
-            { label: text.forget, onSelect: forget, danger: true },
+            {
+              label: text.forget,
+              onSelect: forget,
+              danger: true,
+              confirmLabel: text.confirmForgetOne,
+              confirmTarget: `forget:${video.id}`,
+            },
           ]}
         />
         {onHide && <IconButton label={strings.tiles.hideDetails} icon={PanelBottomClose} onClick={onHide} />}

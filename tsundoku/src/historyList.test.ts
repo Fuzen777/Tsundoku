@@ -139,6 +139,11 @@ describe("historyBatchMenuItems", () => {
       "Move Files for 2 Items…",
       "Forget 2 Items",
     ])
+    expect(allLoadedItems[3]).toMatchObject({
+      danger: true,
+      confirmLabel: "Click again to forget 2 items",
+      confirmTarget: "1,2",
+    })
     allLoadedItems[1].onSelect()
     expect(onCopyLinks).toHaveBeenCalledWith(["https://example.com/1", "https://example.com/2"])
     allLoadedItems[3].onSelect()
@@ -157,6 +162,11 @@ describe("historyBatchMenuItems", () => {
       "Move Files for 3 Items…",
       "Forget 3 Items",
     ])
+    expect(partialLoadedItems[2]).toMatchObject({
+      danger: true,
+      confirmLabel: "Click again to forget 3 items",
+      confirmTarget: "1,2,99",
+    })
 
     expect(
       historyBatchMenuItems({

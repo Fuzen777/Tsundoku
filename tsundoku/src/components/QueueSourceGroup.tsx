@@ -1,17 +1,25 @@
-import { useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronDown, ChevronRight, ExternalLink, Pause, Play, RefreshCw, Trash2, X } from "lucide-react"
-import { openWebPage, resumeTheseDownloads, retryTheseDownloads, stopTheseDownloads } from "../api"
+import {
+  cancelTheseDownloads,
+  openWebPage,
+  resumeTheseDownloads,
+  retryTheseDownloads,
+  stopTheseDownloads,
+} from "../api"
 import type { QueueItem } from "../bindings/QueueItem"
 import type { QueueSource } from "../bindings/QueueSource"
 import { useCopy } from "../copyLink"
 import { describeDownloadError, type ErrorDescription } from "../errors"
 import { joinDetails } from "../format"
 import { useWatchedSources } from "../queries"
-import { cancelDownloads, clearDownloads, queueBatchActions } from "../queueBatches"
+import { clearDownloads, queueBatchActions } from "../queueBatches"
 import { useCombinedProgress } from "../queueEvents"
 import { useQueueLook } from "../queueItems"
 import { sourceSummary, stateCounts } from "../queueSources"
 import { strings } from "../strings"
+import { showTooltipNow } from "../tooltips"
+import { confirmTargetForIds, useTwoStepConfirm } from "../twoStepConfirm"
 import { useContextMenu } from "../useContextMenu"
 import { useOfferUndo } from "../undo"
 import { sourceName } from "../watchedSources"
@@ -23,6 +31,7 @@ import { QueueSourcePicture } from "./SourcePicture"
 import { ProgressBar } from "./ProgressBar"
 import { StatusMessage } from "./StatusMessage"
 import { SizeTotalLabel } from "./SizeTotalLabel"
+import { classes, DANGER_ARMED_CLASSES } from "./styles"
 
 const text = strings.queue.source
 
@@ -64,8 +73,15 @@ export function QueueSourceHeader({ source, items, folded, onFold }: QueueSource
     action().catch((caught: unknown) => setError(describeDownloadError(caught)))
   }
   const unfinishedIds = items.filter((item) => item.state !== "done").map((item) => item.id)
-  /** Cancel for each one not done, once confirmed, since what they downloaded is deleted. */
-  const cancelAll = () => cancelDownloads(unfinishedIds, text.cancelTitle(unfinished, name), counts.done)
+  const cancelButtonRef = useRef<HTMLButtonElement>(null)
+  const cancelConfirm = useTwoStepConfirm({
+    targetKey: confirmTargetForIds(unfinishedIds),
+    enabled: unfinished > 0,
+    containerRef: cancelButtonRef,
+  })
+  useEffect(() => {
+    if (cancelConfirm.armed) showTooltipNow(cancelButtonRef.current)
+  }, [cancelConfirm.armed])
   /** Clear Finished for them, then an offer for a few seconds to put them back. */
   const clearFinished = () => clearDownloads(ids, offerUndo)
   const menuItems = (() => {
@@ -73,7 +89,6 @@ export function QueueSourceHeader({ source, items, folded, onFold }: QueueSource
       act,
       offerUndo,
       copy,
-      cancelTitle: (count) => text.cancelTitle(count, name),
     })
     const openItem = { label: strings.openLink, icon: ExternalLink, onSelect: () => act(() => openWebPage(source.url)) }
     const copyIndex = batch.findIndex((action) => !action.inline)
@@ -134,7 +149,13 @@ export function QueueSourceHeader({ source, items, folded, onFold }: QueueSource
             />
           )}
           {unfinished > 0 ? (
-            <IconButton label={text.cancelAll(name)} icon={Trash2} onClick={() => act(cancelAll)} />
+            <IconButton
+              ref={cancelButtonRef}
+              label={cancelConfirm.armed ? strings.queue.batches.confirmCancel(unfinished) : text.cancelAll(name)}
+              icon={Trash2}
+              className={classes(cancelConfirm.armed && DANGER_ARMED_CLASSES)}
+              onClick={() => cancelConfirm.trigger(() => act(() => cancelTheseDownloads(unfinishedIds)))}
+            />
           ) : (
             <IconButton label={text.clearFinished(name)} icon={X} onClick={() => act(clearFinished)} />
           )}

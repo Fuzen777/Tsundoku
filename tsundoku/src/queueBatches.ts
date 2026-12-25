@@ -2,7 +2,6 @@ import { Link, Pause, Play, RefreshCw, Trash2, X, type LucideIcon } from "lucide
 import {
   cancelTheseDownloads,
   clearTheseDownloads,
-  confirmWithUser,
   restoreClearedDownloads,
   resumeTheseDownloads,
   retryTheseDownloads,
@@ -13,6 +12,7 @@ import type { HeadingAction } from "./components/ArrangedList"
 import type { CopiedMessages } from "./copyLink"
 import { describeDownloadError } from "./errors"
 import { strings } from "./strings"
+import { confirmTargetForIds } from "./twoStepConfirm"
 import type { UndoOffer } from "./undo"
 
 /*
@@ -21,8 +21,8 @@ import type { UndoOffer } from "./undo"
 */
 
 /** Pause (those downloading or waiting), Resume (those paused), Retry (those that failed), Copy Links (all), Clear
- * (those finished, which Undo puts back) and Cancel (those not finished, asking first, since what they downloaded is
- * deleted). */
+ * (those finished, which Undo puts back) and Cancel (those not finished, with a two-step confirm, since what they
+ * downloaded is deleted). */
 export type QueueBatchKind = "pause" | "resume" | "retry" | "copyLinks" | "clear" | "cancel"
 
 /** One of a heading's actions, with the downloads it acts on, and whether it shows as an icon after a group's heading
@@ -67,14 +67,11 @@ export interface QueueBatchContext {
   act: (action: () => Promise<unknown>) => void
   offerUndo: (offer: UndoOffer) => void
   copy: (text: string, messages: CopiedMessages) => void
-  /** Cancel's question, for how many: a source's names the source. */
-  cancelTitle: (count: number) => string
 }
 
 /** A heading's actions on its downloads (`queueBatches`), labeled with how many each acts on. */
 export function queueBatchActions(items: readonly QueueItem[], context: QueueBatchContext): HeadingAction[] {
   const text = strings.queue.batches
-  const finished = items.filter((item) => item.state === "done").length
   return queueBatches(items).map(({ kind, items: these, inline }) => {
     const ids = these.map((item) => item.id)
     const run: () => Promise<unknown> = {
@@ -84,28 +81,22 @@ export function queueBatchActions(items: readonly QueueItem[], context: QueueBat
       copyLinks: async () =>
         context.copy(these.map((item) => item.video.url).join("\n"), strings.copyLinks(these.length)),
       clear: () => clearDownloads(ids, context.offerUndo),
-      cancel: () => cancelDownloads(ids, context.cancelTitle(ids.length), finished),
+      cancel: () => cancelTheseDownloads(ids),
     }[kind]
     return {
       label: text[kind](these.length),
       icon: ICONS[kind],
       inline,
       danger: kind === "cancel",
+      ...(kind === "cancel"
+        ? {
+            confirmLabel: text.confirmCancel(ids.length),
+            confirmTarget: confirmTargetForIds(ids),
+          }
+        : {}),
       onSelect: () => context.act(run),
     }
   })
-}
-
-/** Cancel for downloads that aren't finished, once confirmed, since what they downloaded is deleted. `finished` says
- * how many of those under the same heading stay. */
-export async function cancelDownloads(ids: number[], title: string, finished: number): Promise<void> {
-  const confirmed = await confirmWithUser({
-    title,
-    message: strings.queue.source.cancelMessage(ids.length, finished),
-    confirmLabel: strings.queue.source.cancelConfirm(ids.length),
-    cancelLabel: strings.queue.source.keep(ids.length),
-  })
-  if (confirmed) await cancelTheseDownloads(ids)
 }
 
 /** Clear Finished for some downloads, then an offer for a few seconds to put them back. */

@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import {
   ChevronDown,
   ChevronRight,
@@ -15,18 +15,25 @@ import {
   Unlink,
   X,
 } from "lucide-react"
-import { openPackageFolder, resumeTheseDownloads, retryTheseDownloads, stopTheseDownloads } from "../api"
+import {
+  cancelTheseDownloads,
+  openPackageFolder,
+  resumeTheseDownloads,
+  retryTheseDownloads,
+  stopTheseDownloads,
+} from "../api"
 import type { Package } from "../bindings/Package"
 import type { PendingLink } from "../bindings/PendingLink"
 import type { QueueItem } from "../bindings/QueueItem"
 import { useCopy } from "../copyLink"
 import { describeDownloadError, type ErrorDescription } from "../errors"
 import { pendingBatches, type PendingBatchKind } from "../pendingLinks"
-import { cancelDownloads, clearDownloads, queueBatchActions } from "../queueBatches"
+import { clearDownloads, queueBatchActions } from "../queueBatches"
 import { useCombinedProgress } from "../queueEvents"
 import { useQueueLook } from "../queueItems"
 import { sourceSummary, stateCounts } from "../queueSources"
 import { strings } from "../strings"
+import { showTooltipNow } from "../tooltips"
 import { useContextMenu } from "../useContextMenu"
 import { useOfferUndo } from "../undo"
 import { confirmTargetForIds, useTwoStepConfirm } from "../twoStepConfirm"
@@ -73,7 +80,15 @@ export function QueuePackageHeader({ pkg, items, folded, onFold, onEdit, onDisso
     action().catch((caught: unknown) => setError(describeDownloadError(caught)))
   }
   const unfinishedIds = items.filter((item) => item.state !== "done").map((item) => item.id)
-  const cancelAll = () => cancelDownloads(unfinishedIds, packageText.cancelTitle(unfinished, pkg.name), counts.done)
+  const cancelButtonRef = useRef<HTMLButtonElement>(null)
+  const cancelConfirm = useTwoStepConfirm({
+    targetKey: confirmTargetForIds(unfinishedIds),
+    enabled: unfinished > 0,
+    containerRef: cancelButtonRef,
+  })
+  useEffect(() => {
+    if (cancelConfirm.armed) showTooltipNow(cancelButtonRef.current)
+  }, [cancelConfirm.armed])
   const clearFinished = () => clearDownloads(ids, offerUndo)
 
   const menuItems: ContextMenuItem[] = (() => {
@@ -81,7 +96,6 @@ export function QueuePackageHeader({ pkg, items, folded, onFold, onEdit, onDisso
       act,
       offerUndo,
       copy,
-      cancelTitle: (count) => packageText.cancelTitle(count, pkg.name),
     })
     const packageActions: ContextMenuItem[] = [
       { label: packageText.openFolderLabel, icon: FolderOpen, onSelect: () => act(() => openPackageFolder(pkg.id)) },
@@ -158,7 +172,13 @@ export function QueuePackageHeader({ pkg, items, folded, onFold, onEdit, onDisso
             onClick={() => onEdit(pkg, items)}
           />
           {unfinished > 0 ? (
-            <IconButton label={packageText.cancelAll(pkg.name)} icon={Trash2} onClick={() => act(cancelAll)} />
+            <IconButton
+              ref={cancelButtonRef}
+              label={cancelConfirm.armed ? strings.queue.batches.confirmCancel(unfinished) : packageText.cancelAll(pkg.name)}
+              icon={Trash2}
+              className={classes(cancelConfirm.armed && DANGER_ARMED_CLASSES)}
+              onClick={() => cancelConfirm.trigger(() => act(() => cancelTheseDownloads(unfinishedIds)))}
+            />
           ) : (
             <IconButton label={packageText.clearFinished(pkg.name)} icon={X} onClick={() => act(clearFinished)} />
           )}

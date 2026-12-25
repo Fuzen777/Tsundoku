@@ -829,15 +829,7 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
     action().catch((caught: unknown) => setError(describeWatchedError(caught)))
   }
 
-  async function remove() {
-    const confirmed = await confirmWithUser({
-      title: text.removeTitle,
-      message: text.removeMessage(name),
-      confirmLabel: text.removeConfirm,
-      cancelLabel: strings.dialogs.cancel,
-    })
-    if (confirmed) await removeWatchedSource(source.id)
-  }
+  const remove = () => removeWatchedSource(source.id)
 
   const check = () => act(() => checkWatchedSource(source.id))
   const togglePinnedItem: ContextMenuItem = {
@@ -910,7 +902,14 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
     { label: text.rename, icon: TextCursorInput, onSelect: () => setEditing("rename") },
     togglePinnedItem,
     toggleDisabledItem,
-    { label: text.remove, icon: Trash2, danger: true, onSelect: () => act(remove) },
+    {
+      label: text.remove,
+      icon: Trash2,
+      danger: true,
+      confirmLabel: text.confirmUnfollow,
+      confirmTarget: `unfollow-source:${source.id}`,
+      onSelect: () => act(remove),
+    },
   ]
   const cardMenuItems = (): ContextMenuItem[] => [
     ...(!source.checking ? [{ label: text.checkNow, icon: RefreshCw, onSelect: check }] : []),
@@ -924,7 +923,14 @@ function SourceCard({ source, disabledSites, expanded, layout, display, group, o
     { label: text.rename, icon: TextCursorInput, onSelect: () => setEditing("rename") },
     togglePinnedItem,
     toggleDisabledItem,
-    { label: text.remove, icon: Trash2, danger: true, onSelect: () => act(remove) },
+    {
+      label: text.remove,
+      icon: Trash2,
+      danger: true,
+      confirmLabel: text.confirmUnfollow,
+      confirmTarget: `unfollow-source:${source.id}`,
+      onSelect: () => act(remove),
+    },
   ]
   const checkProgress = useWatchedProgress(source)
   const checkingDisplay = useListingProgressDisplay(checkProgress, source.kind, text.checking)
@@ -1840,15 +1846,6 @@ function AllNewItems({
   const cookieFor = (item: SourcedItem): CookieSource | null => byId.get(item.sourceId)?.cookieSource ?? null
   const unfollowSource = async (item: SourcedItem) => {
     setActionError(null)
-    const source = byId.get(item.sourceId)
-    const displayName = source ? sourceName(source) : item.sourceName
-    const confirmed = await confirmWithUser({
-      title: text.removeTitle,
-      message: text.removeMessage(displayName),
-      confirmLabel: text.removeConfirm,
-      cancelLabel: strings.dialogs.cancel,
-    })
-    if (!confirmed) return
     try {
       await removeWatchedSource(item.sourceId)
     } catch (caught: unknown) {

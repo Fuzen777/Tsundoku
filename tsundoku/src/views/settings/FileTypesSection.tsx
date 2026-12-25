@@ -1,7 +1,6 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react"
 import type { FileType } from "../../bindings/FileType"
-import { confirmWithUser } from "../../api"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
 import { Checkbox, TextInput } from "../../components/Field"
@@ -13,6 +12,7 @@ import { FileTypeIcon } from "../../components/FileTypeIcon"
 import { ARCHIVES, isFixedType, MIXED, withExtensions, withNewType, withTypeMoved, withTypeRemoved } from "../../fileTypes"
 import { useFileTypes, useSaveFileTypes } from "../../queries"
 import { strings } from "../../strings"
+import { useTwoStepConfirm } from "../../twoStepConfirm"
 
 const text = strings.fileTypes
 
@@ -51,14 +51,14 @@ export function FileTypesSection() {
       before: [...types],
     })
 
-  const resetAll = async () => {
-    const confirmed = await confirmWithUser({
-      title: text.resetTitle,
-      message: text.resetMessage,
-      confirmLabel: text.resetConfirm,
-      cancelLabel: text.cancel,
-    })
-    if (!confirmed) return
+  const resetButtonRef = useRef<HTMLButtonElement>(null)
+  const resetConfirm = useTwoStepConfirm({
+    targetKey: "reset-file-types",
+    enabled: true,
+    containerRef: resetButtonRef,
+  })
+
+  const resetAll = () => {
     setNotice(null)
     void reset()
   }
@@ -73,8 +73,13 @@ export function FileTypesSection() {
               {text.saved}
             </span>
           )}
-          <Button size="sm" onClick={() => void resetAll()}>
-            {text.resetToDefaults}
+          <Button
+            ref={resetButtonRef}
+            size="sm"
+            variant={resetConfirm.armed ? "dangerTint" : "secondary"}
+            onClick={() => resetConfirm.trigger(resetAll)}
+          >
+            {resetConfirm.armed ? text.confirmReset : text.resetToDefaults}
           </Button>
         </>
       }

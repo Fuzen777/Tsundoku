@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { confirmWithUser, forgetPastPasswords } from "../../api"
+import { forgetPastPasswords } from "../../api"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
 import { Checkbox, Field } from "../../components/Field"
@@ -10,6 +10,7 @@ import { TagInput } from "../../components/TagInput"
 import { describeDownloadError, type ErrorDescription } from "../../errors"
 import { usePastPasswordCount, useSaveDownloadOptions } from "../../queries"
 import { strings } from "../../strings"
+import { useTwoStepConfirm } from "../../twoStepConfirm"
 
 const text = strings.settings
 
@@ -38,15 +39,15 @@ export function PasswordsSection() {
     setSaved(worked)
   }
 
+  const forgetButtonRef = useRef<HTMLButtonElement>(null)
+  const forgetConfirm = useTwoStepConfirm({
+    targetKey: `forget-past-passwords:${pastCount}`,
+    enabled: pastCount > 0,
+    containerRef: forgetButtonRef,
+  })
+
   async function forget() {
     setForgetError(null)
-    const confirmed = await confirmWithUser({
-      title: text.forgetPastPasswords,
-      message: text.forgetPastPasswordsQuestion(pastCount),
-      confirmLabel: text.forgetPastPasswords,
-      cancelLabel: strings.dialogs.cancel,
-    })
-    if (!confirmed) return
     try {
       await forgetPastPasswords()
       forgotten()
@@ -91,8 +92,13 @@ export function PasswordsSection() {
           {pastCount > 0 && (
             <div className="mt-1 flex flex-wrap items-center gap-3 pl-6">
               <span className="text-fg-secondary">{text.pastPasswordsKept(pastCount)}</span>
-              <Button size="sm" variant="secondary" onClick={() => void forget()}>
-                {text.forgetPastPasswords}
+              <Button
+                ref={forgetButtonRef}
+                size="sm"
+                variant={forgetConfirm.armed ? "dangerTint" : "secondary"}
+                onClick={() => forgetConfirm.trigger(() => void forget())}
+              >
+                {forgetConfirm.armed ? text.confirmForgetPastPasswords(pastCount) : text.forgetPastPasswords}
               </Button>
             </div>
           )}

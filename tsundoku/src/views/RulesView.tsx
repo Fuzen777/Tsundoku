@@ -77,7 +77,6 @@ import {
   describeOverrideSummary,
   movedRule,
   newRule,
-  ruleLabel,
   shownFolder,
 } from "./rules/ruleLabels"
 
@@ -594,13 +593,7 @@ export function RulesView({ target = null }: { target?: RulesTarget | null }) {
   }
 
   async function remove(index: number) {
-    const confirmed = await confirmWithUser({
-      title: text.deleteTitle,
-      message: text.deleteMessage(ruleLabel(rules, index + 1)),
-      confirmLabel: text.delete,
-      cancelLabel: strings.dialogs.cancel,
-    })
-    if (confirmed && rules) await store(rules.filter((_, at) => at !== index))
+    if (rules) await store(rules.filter((_, at) => at !== index))
   }
 
   /** Closing (its × or Escape): saves what's left to save, then closes the editor. When the rule can't be saved as it
@@ -1212,7 +1205,13 @@ function RuleRow({
     describeOverrideSummary(override, rule.folder, downloadFolder, presets, fileTypes),
   )
   const toggleItem: MenuItem = { label: rule.enabled ? text.turnOff : text.turnOn, onSelect: onToggle }
-  const deleteItem: MenuItem = { label: text.delete, onSelect: onDelete, danger: true }
+  const deleteItem: MenuItem = {
+    label: text.delete,
+    onSelect: onDelete,
+    danger: true,
+    confirmLabel: text.confirmDelete,
+    confirmTarget: `delete-rule:${rule.id}`,
+  }
   const menuItems: MenuItem[] = isCatchAll
     ? [toggleItem]
     : rule.manual

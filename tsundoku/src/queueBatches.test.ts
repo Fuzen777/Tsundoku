@@ -46,7 +46,6 @@ describe("queueBatches", () => {
       act: vi.fn(),
       offerUndo: vi.fn(),
       copy: vi.fn(),
-      cancelTitle: (count: number) => `Cancel ${count}`,
     }
 
     const doneOnly = queueBatchActions([item(1, "done")], context)
@@ -58,6 +57,20 @@ describe("queueBatches", () => {
     const mixedCancel = mixed.find((action) => action.inline && action.icon === Trash2)
     const mixedClear = mixed.find((action) => !action.inline && action.icon === X)
     expect(mixedCancel && "danger" in mixedCancel ? mixedCancel.danger : undefined).toBe(true)
+    expect(mixedCancel && "confirmLabel" in mixedCancel ? mixedCancel.confirmLabel : undefined).toBe(
+      "Click again to cancel 1 download",
+    )
+    expect(mixedCancel && "confirmTarget" in mixedCancel ? mixedCancel.confirmTarget : undefined).toBe("1")
     expect(mixedClear && "danger" in mixedClear ? mixedClear.danger : undefined).toBe(false)
+
+    const four = queueBatchActions(
+      [item(1, "running"), item(2, "waiting"), item(3, "stopped"), item(4, "failed")],
+      context,
+    )
+    const fourCancel = four.find((action) => action.inline && action.icon === Trash2)
+    expect(fourCancel && "confirmLabel" in fourCancel ? fourCancel.confirmLabel : undefined).toBe(
+      "Click again to cancel 4 downloads",
+    )
+    expect(fourCancel && "confirmTarget" in fourCancel ? fourCancel.confirmTarget : undefined).toBe("1,2,3,4")
   })
 })

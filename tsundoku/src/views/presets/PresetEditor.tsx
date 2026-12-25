@@ -1,7 +1,6 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ArrowDown, ArrowUp, Copy, RotateCcw, Trash2 } from "lucide-react"
 import {
-  confirmWithUser,
   deletePreset,
   duplicatePreset,
   movePreset,
@@ -20,10 +19,13 @@ import { Checkbox, Field, SelectInput, TextInput } from "../../components/Field"
 import { IconButton } from "../../components/IconButton"
 import { SegmentedControl } from "../../components/SegmentedControl"
 import { StatusMessage } from "../../components/StatusMessage"
+import { classes, DANGER_ARMED_CLASSES } from "../../components/styles"
 import { describePresetError, type ErrorDescription } from "../../errors"
 import { usePresetArguments, useStorePresets } from "../../queries"
 import { canDeletePreset } from "../../qualityPicker"
 import { strings } from "../../strings"
+import { showTooltipNow } from "../../tooltips"
+import { useTwoStepConfirm } from "../../twoStepConfirm"
 import type { PresetSaveState } from "./usePresetDraft"
 import { argumentsLine, AUDIO_FORMATS, heightLabel, VIDEO_CONTAINERS, VIDEO_HEIGHTS } from "./presetLabels"
 
@@ -117,15 +119,18 @@ export function PresetEditor({
       onDiscard()
       storePresets(await resetPreset(saved.id))
     })
+  const deleteButtonRef = useRef<HTMLButtonElement>(null)
+  const deleteConfirm = useTwoStepConfirm({
+    targetKey: `delete-preset:${saved.id}`,
+    enabled: canDeletePreset(saved, overview.defaultId),
+    containerRef: deleteButtonRef,
+  })
+  useEffect(() => {
+    if (deleteConfirm.armed) showTooltipNow(deleteButtonRef.current)
+  }, [deleteConfirm.armed])
+
   const remove = () =>
     run(async () => {
-      const confirmed = await confirmWithUser({
-        title: strings.presets.deleteTitle,
-        message: strings.presets.deleteMessage(saved.name),
-        confirmLabel: strings.presets.delete,
-        cancelLabel: strings.dialogs.cancel,
-      })
-      if (!confirmed) return
       onDiscard()
       const updated = await deletePreset(saved.id)
       storePresets(updated)
@@ -165,7 +170,13 @@ export function PresetEditor({
           <IconButton label={strings.presets.reset} icon={RotateCcw} onClick={() => void reset()} />
         )}
         {canDeletePreset(saved, overview.defaultId) && (
-          <IconButton label={strings.presets.delete} icon={Trash2} onClick={() => void remove()} />
+          <IconButton
+            ref={deleteButtonRef}
+            label={deleteConfirm.armed ? strings.presets.confirmDelete : strings.presets.delete}
+            icon={Trash2}
+            className={classes(deleteConfirm.armed && DANGER_ARMED_CLASSES)}
+            onClick={() => deleteConfirm.trigger(() => void remove())}
+          />
         )}
       </div>
 
