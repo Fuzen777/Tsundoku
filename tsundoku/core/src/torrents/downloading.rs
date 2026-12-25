@@ -438,11 +438,11 @@ fn random_port() -> u16 {
 }
 
 fn can_bind_tcp_and_udp(port: u16) -> bool {
-    let tcp = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port));
+    let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, port));
     let Ok(_tcp) = tcp else {
         return false;
     };
-    let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port));
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, port));
     udp.is_ok()
 }
 
@@ -2433,12 +2433,12 @@ mod tests {
 
     #[test]
     fn can_bind_tcp_and_udp_rejects_port_bound_on_either_protocol() {
-        let tcp = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let tcp_port = tcp.local_addr().unwrap().port();
         assert!(!can_bind_tcp_and_udp(tcp_port));
         drop(tcp);
 
-        let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let udp_port = udp.local_addr().unwrap().port();
         assert!(!can_bind_tcp_and_udp(udp_port));
         drop(udp);
