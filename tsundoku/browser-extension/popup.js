@@ -240,10 +240,10 @@ const standalonePreviewState = {
   restylePausedSites: [],
   appearance: appearanceFromSearch(globalThis.location?.search ?? '') ?? normalizeAppearance(null),
   themeOverride: themeOverrideFromSearch(globalThis.location?.search ?? '') ?? normalizeThemeOverride(null),
-  app: { version: '0.3.1', extension: '0.5.15', take: true },
+  app: { version: '0.3.1', extension: '0.5.16', take: true },
   appError: null,
   downloadsSnapshot: PREVIEW_DOWNLOADS_SNAPSHOT,
-  version: '0.5.15',
+  version: '0.5.16',
   records: [
     { at: Date.now() - 120000, kind: 'taken', name: 'Sample_Archive.zip' },
     { at: Date.now() - 60000, kind: 'sent', name: 'Mountain Timelapse (1080p)', outcome: 'pending' },
@@ -750,14 +750,22 @@ async function scanImages() {
 
 function showFloatingVideoControls({ enabled, hiddenSites }) {
   currentHiddenVideoSites = Array.isArray(hiddenSites) ? hiddenSites : []
+  const isEnabled = enabled !== false
   const toggle = document.getElementById('floating-video-button')
-  if (toggle) toggle.checked = enabled !== false
+  if (toggle) toggle.checked = isEnabled
   const siteRow = document.getElementById('floating-video-site-row')
+  const hideToggle = document.getElementById('floating-video-hide-site')
   const hostLabel = document.getElementById('floating-video-site-host')
-  if (siteRow && hostLabel) {
-    const hidden = Boolean(currentHost && isFloatingVideoHidden(currentHost, currentHiddenVideoSites))
-    siteRow.hidden = !hidden
-    hostLabel.textContent = hidden ? currentHost : ''
+  if (siteRow && hideToggle && hostLabel) {
+    if (currentHost && isEnabled) {
+      siteRow.hidden = false
+      hostLabel.textContent = currentHost
+      hideToggle.checked = isFloatingVideoHidden(currentHost, currentHiddenVideoSites)
+    } else {
+      siteRow.hidden = true
+      hostLabel.textContent = ''
+      hideToggle.checked = false
+    }
   }
 }
 
@@ -935,6 +943,7 @@ document.getElementById('detect-streams')?.addEventListener('change', (event) =>
 })
 
 document.getElementById('floating-video-button')?.addEventListener('change', (event) => {
+  showFloatingVideoControls({ enabled: event.target.checked, hiddenSites: currentHiddenVideoSites })
   if (extBrowser?.storage?.local) {
     void extBrowser.storage.local.set({ floatingVideoButton: event.target.checked })
   } else {
@@ -943,9 +952,9 @@ document.getElementById('floating-video-button')?.addEventListener('change', (ev
   }
 })
 
-document.getElementById('floating-video-show-site')?.addEventListener('click', () => {
+document.getElementById('floating-video-hide-site')?.addEventListener('change', (event) => {
   if (!currentHost) return
-  const next = toggleHiddenSite(currentHiddenVideoSites, currentHost, false)
+  const next = toggleHiddenSite(currentHiddenVideoSites, currentHost, event.target.checked)
   currentHiddenVideoSites = next
   if (extBrowser?.storage?.local) {
     void extBrowser.storage.local.set({ floatingVideoHiddenSites: next })

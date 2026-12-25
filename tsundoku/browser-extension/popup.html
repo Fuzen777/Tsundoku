@@ -878,7 +878,7 @@
               <label class="ts-switch-row" for="floating-video-button">
                 <span class="ts-switch-text">
                   <span class="ts-switch-title">Show Floating Video Button</span>
-                  <span class="ts-switch-desc">Shows a draggable Download button over videos when hovered.</span>
+                  <span class="ts-switch-desc">Shows a discrete draggable Tsundoku button over videos when hovered.</span>
                 </span>
                 <span class="ts-switch">
                   <input id="floating-video-button" type="checkbox" checked />
@@ -887,15 +887,16 @@
               </label>
 
               <div id="floating-video-site-row" hidden>
-                <div class="ts-switch-row">
+                <label class="ts-switch-row" for="floating-video-hide-site">
                   <span class="ts-switch-text">
-                    <span class="ts-switch-title">Hidden on This Site</span>
+                    <span class="ts-switch-title">Hide on This Site</span>
                     <span id="floating-video-site-host" class="site-chip"></span>
                   </span>
-                  <button id="floating-video-show-site" class="ts-btn ts-btn-secondary ts-btn-sm" type="button">
-                    Show
-                  </button>
-                </div>
+                  <span class="ts-switch">
+                    <input id="floating-video-hide-site" type="checkbox" />
+                    <span class="ts-switch-track" aria-hidden="true"></span>
+                  </span>
+                </label>
               </div>
             </div>
           </section>

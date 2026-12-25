@@ -228,7 +228,6 @@
   let actionBtn = null
   let iconWrap = null
   let labelEl = null
-  let hideBtn = null
 
   let activeVideo = null
   let pillHovered = false
@@ -318,51 +317,32 @@
       iconWrap.append(svg)
       return
     }
-    const svg = createSvg('0 0 24 24', 13)
-    const shaft = document.createElementNS(SVG_NS, 'path')
-    shaft.setAttribute('d', 'M12 3v12')
-    const head = document.createElementNS(SVG_NS, 'path')
-    head.setAttribute('d', 'm7 10 5 5 5-5')
-    const tray = document.createElementNS(SVG_NS, 'path')
-    tray.setAttribute('d', 'M5 20h14')
-    svg.append(shaft, head, tray)
-    iconWrap.append(svg)
-  }
-
-  function buildCloseSvg() {
-    const svg = createSvg('0 0 24 24', 11)
-    svg.setAttribute('stroke-width', '2.25')
-    const line1 = document.createElementNS(SVG_NS, 'path')
-    line1.setAttribute('d', 'M18 6 6 18')
-    const line2 = document.createElementNS(SVG_NS, 'path')
-    line2.setAttribute('d', 'm6 6 12 12')
-    svg.append(line1, line2)
-    return svg
-  }
-
-  function buildGripSvg() {
     const svg = document.createElementNS(SVG_NS, 'svg')
-    svg.setAttribute('viewBox', '0 0 10 14')
-    svg.setAttribute('width', '8')
-    svg.setAttribute('height', '11')
-    svg.setAttribute('fill', 'currentColor')
+    svg.setAttribute('viewBox', '192 195 640 640')
+    svg.setAttribute('width', '16')
+    svg.setAttribute('height', '16')
+    svg.setAttribute('fill', 'none')
+    svg.setAttribute('stroke', 'currentColor')
+    svg.setAttribute('stroke-width', '64')
+    svg.setAttribute('stroke-linecap', 'round')
+    svg.setAttribute('stroke-linejoin', 'round')
     svg.setAttribute('aria-hidden', 'true')
-    const positions = [
-      [2.5, 3],
-      [7.5, 3],
-      [2.5, 7],
-      [7.5, 7],
-      [2.5, 11],
-      [7.5, 11],
-    ]
-    for (const [cx, cy] of positions) {
-      const dot = document.createElementNS(SVG_NS, 'circle')
-      dot.setAttribute('cx', String(cx))
-      dot.setAttribute('cy', String(cy))
-      dot.setAttribute('r', '1.1')
-      svg.append(dot)
-    }
-    return svg
+    const arrow = document.createElementNS(SVG_NS, 'path')
+    arrow.setAttribute('d', 'M512 246 V490 M402 384 L512 494 L622 384')
+    const topTray = document.createElementNS(SVG_NS, 'rect')
+    topTray.setAttribute('x', '272')
+    topTray.setAttribute('y', '556')
+    topTray.setAttribute('width', '480')
+    topTray.setAttribute('height', '96')
+    topTray.setAttribute('rx', '22')
+    const bottomTray = document.createElementNS(SVG_NS, 'rect')
+    bottomTray.setAttribute('x', '252')
+    bottomTray.setAttribute('y', '688')
+    bottomTray.setAttribute('width', '520')
+    bottomTray.setAttribute('height', '96')
+    bottomTray.setAttribute('rx', '22')
+    svg.append(arrow, topTray, bottomTray)
+    iconWrap.append(svg)
   }
 
   function overlayCss() {
@@ -410,9 +390,10 @@
   position: fixed;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
+  width: 28px;
   height: 28px;
-  padding: 2px 3px 2px 5px;
+  padding: 0;
   border-radius: 9999px;
   border: 1px solid var(--pill-line);
   background: var(--pill-bg);
@@ -422,24 +403,33 @@
   -webkit-backdrop-filter: blur(10px);
   pointer-events: auto;
   opacity: 0;
-  transform: scale(0.96);
-  transition: opacity 150ms ease, transform 150ms ease, background-color 120ms ease, border-color 120ms ease;
+  transform: scale(0.92);
+  transition: opacity 150ms ease, transform 150ms ease, background-color 120ms ease, border-color 120ms ease, padding 150ms ease;
   user-select: none;
   touch-action: none;
   box-sizing: border-box;
   visibility: hidden;
 }
 .ts-pill[data-visible="true"] {
-  opacity: 1;
+  opacity: 0.65;
   transform: scale(1);
   visibility: visible;
+}
+.ts-pill[data-visible="true"]:hover,
+.ts-pill[data-visible="true"]:focus-within,
+.ts-pill[data-visible="true"][data-dragging="true"],
+.ts-pill[data-visible="true"][data-expanded="true"] {
+  opacity: 1;
+}
+.ts-pill[data-expanded="true"] {
+  width: auto;
+  padding: 0 8px 0 6px;
 }
 .ts-pill:hover {
   background: var(--pill-bg-hover);
 }
 .ts-pill[data-dragging="true"] {
   cursor: grabbing;
-  opacity: 0.95;
   transition: none;
 }
 .ts-pill[data-tone="success"] {
@@ -458,19 +448,6 @@
   border-color: var(--accent);
   color: var(--accent);
 }
-.ts-grip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 12px;
-  height: 22px;
-  color: var(--pill-muted);
-  cursor: grab;
-  flex-shrink: 0;
-}
-.ts-pill[data-dragging="true"] .ts-grip {
-  cursor: grabbing;
-}
 .ts-action {
   appearance: none;
   border: 0;
@@ -482,20 +459,31 @@
   line-height: 1;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 5px 0 3px;
+  justify-content: center;
+  gap: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
   border-radius: 9999px;
   cursor: pointer;
   white-space: nowrap;
 }
-.ts-action:focus-visible,
-.ts-hide:focus-visible {
+.ts-pill[data-expanded="true"] .ts-action {
+  padding: 0 2px;
+  gap: 5px;
+}
+.ts-action:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 .ts-action:disabled {
   cursor: default;
+}
+.ts-label {
+  display: none;
+}
+.ts-pill[data-expanded="true"] .ts-label {
+  display: inline;
 }
 .ts-icon {
   display: inline-flex;
@@ -506,26 +494,6 @@
 .ts-pill[data-tone="success"] .ts-icon { color: var(--pill-success); }
 .ts-pill[data-tone="warning"] .ts-icon { color: var(--pill-warning); }
 .ts-pill[data-tone="danger"] .ts-icon { color: var(--pill-danger); }
-.ts-hide {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--pill-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border-radius: 9999px;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-.ts-hide:hover {
-  background: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.14));
-  color: var(--pill-fg);
-}
 .ts-spin {
   animation: ts-rotate 750ms linear infinite;
 }
@@ -534,8 +502,7 @@
   to { transform: rotate(360deg); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ts-pill,
-  .ts-hide {
+  .ts-pill {
     transition: none !important;
   }
   .ts-spin {
@@ -569,34 +536,25 @@
     pillEl = document.createElement('div')
     pillEl.className = 'ts-pill'
     pillEl.setAttribute('data-visible', 'false')
+    pillEl.setAttribute('data-expanded', 'false')
     pillEl.setAttribute('data-tone', 'neutral')
-
-    const grip = document.createElement('span')
-    grip.className = 'ts-grip'
-    grip.setAttribute('title', 'Drag to Reposition')
-    grip.append(buildGripSvg())
 
     actionBtn = document.createElement('button')
     actionBtn.type = 'button'
     actionBtn.className = 'ts-action'
-    actionBtn.setAttribute('title', 'Send Video to Tsundoku')
+    actionBtn.setAttribute('title', 'Send Video to Tsundoku · Drag to Reposition')
+    actionBtn.setAttribute('aria-label', 'Send Video to Tsundoku')
 
     iconWrap = document.createElement('span')
     iconWrap.className = 'ts-icon'
-    setIcon('download')
+    setIcon('brand')
 
     labelEl = document.createElement('span')
-    labelEl.textContent = 'Tsundoku'
+    labelEl.className = 'ts-label'
+    labelEl.textContent = ''
     actionBtn.append(iconWrap, labelEl)
 
-    hideBtn = document.createElement('button')
-    hideBtn.type = 'button'
-    hideBtn.className = 'ts-hide'
-    hideBtn.setAttribute('title', 'Hide on This Site')
-    hideBtn.setAttribute('aria-label', 'Hide on This Site')
-    hideBtn.append(buildCloseSvg())
-
-    pillEl.append(grip, actionBtn, hideBtn)
+    pillEl.append(actionBtn)
     shadowRoot.append(style, pillEl)
     parent.append(hostEl)
     applyAppearance(appearance)
@@ -611,7 +569,7 @@
     })
 
     pillEl.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0 || event.target === hideBtn || hideBtn.contains(event.target)) return
+      if (event.button !== 0) return
       if (!activeVideo) return
       const rect = pillEl.getBoundingClientRect()
       dragState = {
@@ -705,18 +663,6 @@
         void handleSendClick(activeVideo)
       }
     })
-
-    hideBtn.addEventListener('click', (event) => {
-      event.preventDefault()
-      event.stopPropagation()
-      siteHidden = true
-      hidePill()
-      if (hostName) {
-        void extBrowser.runtime
-          .sendMessage({ type: 'hideFloatingVideoSite', host: hostName })
-          .catch(() => null)
-      }
-    })
   }
 
   function clearIdleTimer() {
@@ -749,6 +695,7 @@
       clearTimeout(statusResetTimer)
       statusResetTimer = null
     }
+    pillEl.setAttribute('data-expanded', 'true')
     pillEl.setAttribute('data-tone', tone)
     setIcon(icon)
     labelEl.textContent = text
@@ -756,9 +703,10 @@
     if (autoReset) {
       statusResetTimer = setTimeout(() => {
         if (!sending && pillEl && labelEl) {
+          pillEl.setAttribute('data-expanded', 'false')
           pillEl.setAttribute('data-tone', 'neutral')
-          setIcon('download')
-          labelEl.textContent = 'Tsundoku'
+          setIcon('brand')
+          labelEl.textContent = ''
           positionForActiveVideo()
           scheduleIdleHide()
         }
@@ -840,7 +788,7 @@
       hidePill()
       return false
     }
-    const width = pillEl.offsetWidth || 124
+    const width = pillEl.offsetWidth || (pillEl.getAttribute('data-expanded') === 'true' ? 96 : 28)
     const height = pillEl.offsetHeight || 28
     const pos = computeButtonPosition({
       videoRect: rect,

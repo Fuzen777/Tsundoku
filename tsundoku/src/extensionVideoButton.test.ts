@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 import mediaProbeSource from "../browser-extension/mediaProbe.js?raw"
+import popupHtmlSource from "../browser-extension/popup.html?raw"
+import popupJsSource from "../browser-extension/popup.js?raw"
 import videoButtonSource from "../browser-extension/videoButton.js?raw"
 import videoOverlaySource from "../browser-extension/videoOverlay.js?raw"
 import {
@@ -276,5 +278,26 @@ describe("findCanonicalVideoUrl and innerHTML safety", () => {
     for (const content of [videoButtonSource, mediaProbeSource, videoOverlaySource]) {
       expect(content).not.toContain("innerHTML")
     }
+  })
+
+  it("renders a discrete circular icon-only brand button that expands for feedback", () => {
+    expect(videoOverlaySource).not.toContain(".ts-grip")
+    expect(videoOverlaySource).not.toContain(".ts-hide")
+    expect(videoOverlaySource).not.toContain("buildGripSvg")
+    expect(videoOverlaySource).not.toContain("buildCloseSvg")
+    expect(videoOverlaySource).toContain("width: 28px;")
+    expect(videoOverlaySource).toContain("height: 28px;")
+    expect(videoOverlaySource).toContain("opacity: 0.65;")
+    expect(videoOverlaySource).toContain("M512 246 V490")
+    expect(videoOverlaySource).toContain("data-expanded")
+    expect(videoOverlaySource).toContain("positionForActiveVideo()")
+  })
+
+  it("exposes an always-visible Hide on This Site switch in the popup", () => {
+    expect(popupHtmlSource).toContain('id="floating-video-hide-site"')
+    expect(popupHtmlSource).toContain("Hide on This Site")
+    expect(popupHtmlSource).not.toContain("floating-video-show-site")
+    expect(popupJsSource).toContain("floating-video-hide-site")
+    expect(popupJsSource).not.toContain("floating-video-show-site")
   })
 })
