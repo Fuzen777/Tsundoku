@@ -242,6 +242,13 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     ["empty", "folders", "clean", "cleanup", "prune", "remove", "maintenance", "download folder"],
     { elementId: "settings-clean-up-empty-folders" },
   ),
+  entry(
+    "preferred-hosts",
+    "settings-downloads",
+    text.preferredHosts.label,
+    ["mirror", "mirrors", "host", "hosts", "preferred", "priority", "order", "mediafire", "mega", "multiup"],
+    { elementId: "settings-preferred-hosts" },
+  ),
   entry("downloads-concurrency", "settings-downloads", text.atOnce, ["at once", "concurrent", "per site", "parallel", "downloads"]),
   entry("default-preset", "settings-downloads", text.defaultPreset, ["preset", "quality", "format", "video", "audio"]),
   entry("download-rate-limit", "settings-downloads", text.rateLimit, ["speed limit", "bandwidth", "throttle", "rate", "kb", "mb"]),

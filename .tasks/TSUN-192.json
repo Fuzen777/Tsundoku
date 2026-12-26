@@ -30,6 +30,14 @@
       "body": "## Implementation Summary\n\n- `MirrorsPill` has a `tile` variant (icon and count, the look of the images badge), placed at the bottom right of Pending and Downloads pictures (0.3.35). It opens the same popover as List, without opening the item's details.\n- An item without a picture shows its title in its place, so it now leaves room under the title for the badges.\n- Finished downloads show the mirrors without **Use This Mirror**. History is left out.\n\n**Tested:** type check, lint, UI tests. On stand-in data, in both views and both layouts: the count, the popover, Escape, a double-click and switching. Not tried with real mirrors in the desktop app.",
       "created_at": "2026-12-26T14:50:43Z",
       "updated_at": "2026-12-26T14:50:43Z"
+    },
+    {
+      "id": "8cbf9156-0d38-47e7-9bb6-ab55095023bb",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "Now also tried in a test copy of the desktop app with real mirrors: a live Mirrored.to page showed 4 mirrors on its picture in Pending, then in Downloads (paused, nothing downloaded), and two links to the same file folded into one card with a badge. The popover opened in both views, and switching worked in Pending.",
+      "created_at": "2026-12-26T15:11:00Z",
+      "updated_at": "2026-12-26T15:11:00Z"
     }
   ],
   "effort": "s",
@@ -38,6 +46,6 @@
   "done_version": "0.3.35",
   "changelog_entry": "**Mirrors on Pictures** - In Masonry and Gallery, a picture in Pending or Downloads with other mirrors shows their count. Click it to see them and switch.",
   "created_at": "2026-12-26T05:30:25Z",
-  "updated_at": "2026-12-26T14:50:43Z",
+  "updated_at": "2026-12-26T15:11:00Z",
   "closed_at": "2026-12-26T14:50:43Z"
 }

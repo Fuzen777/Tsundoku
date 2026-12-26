@@ -692,9 +692,16 @@ pub async fn save_download_options(
         .map_err(|error| DownloadError::Unexpected {
             detail: error.to_string(),
         })??;
+    tsundoku_core::mirrors::prefer_hosts(&saved.preferred_mirror_hosts);
     pending.wake_reader();
     cleaner.settings_changed();
     Ok(saved)
+}
+
+/// The hosts Settings → Downloads → Preferred Hosts offers.
+#[tauri::command]
+pub fn mirror_hosts() -> Vec<tsundoku_core::mirrors::MirrorHost> {
+    tsundoku_core::mirrors::mirror_hosts()
 }
 
 /// Browser profiles and Firefox/Zen containers discovered across all supported browsers on this machine.

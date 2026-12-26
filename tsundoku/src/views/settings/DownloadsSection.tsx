@@ -35,6 +35,7 @@ import {
 import { AT_ONCE_CHOICES, NO_LIMIT } from "../../speedLimits"
 import { strings } from "../../strings"
 import { useOpenDownloadFolder } from "../../useOpenDownloadFolder"
+import { PreferredHosts } from "./PreferredHosts"
 
 const text = strings.settings
 
@@ -167,6 +168,11 @@ export function DownloadsSection() {
           saved={options?.rateLimit ?? ""}
           disabled={!options}
           onSave={(rateLimit) => save({ rateLimit })}
+        />
+        <PreferredHosts
+          domains={options?.preferredMirrorHosts ?? []}
+          disabled={!options}
+          onChange={(preferredMirrorHosts) => void save({ preferredMirrorHosts })}
         />
         {error && <StatusMessage tone="danger" {...error} />}
         {presetError && <StatusMessage tone="danger" {...presetError} />}

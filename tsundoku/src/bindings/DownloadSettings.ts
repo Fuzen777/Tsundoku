@@ -74,4 +74,9 @@ doubleClick: DoubleClickSettings,
  * Automatically remove strictly empty subfolders inside Tsundoku's chosen download folder (`folder_cleanup`).
  * Opt-in (`false` by default).
  */
-cleanUpEmptyFolders: boolean, };
+cleanUpEmptyFolders: boolean, 
+/**
+ * Preferred Hosts: the domains (`mirrors::MirrorHost`) a file on several hosts is taken from first, in order.
+ * Empty by default, for the usual order (`mirrors::host_rank`).
+ */
+preferredMirrorHosts: Array<string>, };

@@ -81,6 +81,7 @@ import type { SharedFile } from "./bindings/SharedFile"
 import type { SkipRule } from "./bindings/SkipRule"
 import type { SkipRules } from "./bindings/SkipRules"
 import type { SupportedSites } from "./bindings/SupportedSites"
+import type { MirrorHost } from "./bindings/MirrorHost"
 import type { TakeBrowserRule } from "./bindings/TakeBrowserRule"
 import type { TorrentFolderStatus } from "./bindings/TorrentFolderStatus"
 import type { TorrentOptions } from "./bindings/TorrentOptions"
@@ -2131,7 +2132,16 @@ export const standIns = {
       confirmLaunchExecutables: false,
     },
     cleanUpEmptyFolders: false,
+    preferredMirrorHosts: [],
   } as DownloadSettings,
+  mirrorHosts: [
+    { domain: "drive.google.com", name: "Google Drive" },
+    { domain: "mega.nz", name: "MEGA" },
+    { domain: "mediafire.com", name: "MediaFire" },
+    { domain: "1fichier.com", name: "1fichier" },
+    { domain: "gofile.io", name: "Gofile" },
+    { domain: "pixeldrain.com", name: "Pixeldrain" },
+  ] satisfies MirrorHost[],
   addingOptions: {
     watchClipboard: true,
     downloadRightAway: false,

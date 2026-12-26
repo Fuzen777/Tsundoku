@@ -10,6 +10,7 @@ mod mirrored;
 mod multiup;
 
 use std::path::Path;
+use std::sync::{PoisonError, RwLock};
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,20 @@ const PREFERRED: [Host; 16] = [
 
 /// Sites the tools read a file from (gallery-dl), after Tsundoku's own hosts.
 const TOOL_HOSTS: [&str; 2] = ["gofile.io", "pixeldrain.com"];
+
+/// Settings → Downloads → Preferred Hosts as the app last set it (`prefer_hosts`): the hosts' domains, the first one
+/// taken first, before `PREFERRED`.
+static PREFERRED_BY_USER: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+/// A host a mirror can be on, to pick in Settings → Downloads → Preferred Hosts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MirrorHost {
+    /// Its main domain ("mediafire.com"), which `DownloadSettings::preferred_mirror_hosts` keeps.
+    pub domain: String,
+    pub name: String,
+}
 
 /// Query parameters that are ephemeral/sensitive and dropped when computing a mirror's canonical dedup key.
 const VOLATILE_QUERY_KEYS: [&str; 12] = [
@@ -367,22 +382,78 @@ pub fn display_host_name(url: &str, fallback: Option<&str>) -> String {
         .unwrap_or_else(|| "Mirror".to_owned())
 }
 
-/// Priority tuple for ordering mirrors: built-in `PREFERRED`, other built-in hosts, `TOOL_HOSTS`, then everything else.
-pub fn host_rank(url: &str) -> (u8, usize) {
-    if let Some(host) = Host::of(url) {
-        if let Some(index) = PREFERRED.iter().position(|candidate| *candidate == host) {
-            return (0, index);
+/// The hosts a mirror can be read from, in the order they're taken without a preference.
+pub fn mirror_hosts() -> Vec<MirrorHost> {
+    // Sites of posts, not of files several hosts hold.
+    let others = Host::all()
+        .filter(|host| !matches!(host, Host::Fanbox | Host::Patreon) && !PREFERRED.contains(host));
+    PREFERRED
+        .into_iter()
+        .chain(others)
+        .map(|host| host.domains()[0])
+        .chain(TOOL_HOSTS)
+        .map(|domain| MirrorHost {
+            domain: domain.to_owned(),
+            name: display_host_name(&format!("https://{domain}/"), None),
+        })
+        .collect()
+}
+
+/// Preferred hosts as they're saved: only those of `mirror_hosts`, none twice.
+pub fn normalized_preferred_hosts(domains: Vec<String>) -> Vec<String> {
+    let known = mirror_hosts();
+    let mut kept: Vec<String> = Vec::new();
+    for domain in domains {
+        if !kept.contains(&domain) && known.iter().any(|host| host.domain == domain) {
+            kept.push(domain);
         }
-        return (1, 0);
     }
-    if let Some(site_host) = sites::host(url)
-        && let Some(index) = TOOL_HOSTS
-            .iter()
-            .position(|domain| sites::on_domain(&site_host, domain))
-    {
-        return (2, index);
+    kept
+}
+
+/// Has mirrors ranked by the user's hosts first from now on: at startup, and when the setting changes. Items already
+/// read keep the mirror they're on.
+pub fn prefer_hosts(domains: &[String]) {
+    *PREFERRED_BY_USER
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = domains.to_vec();
+}
+
+/// Priority tuple for ordering mirrors: the user's preferred hosts, built-in `PREFERRED`, other built-in hosts,
+/// `TOOL_HOSTS`, then everything else.
+pub fn host_rank(url: &str) -> (u8, usize) {
+    let preferred = PREFERRED_BY_USER
+        .read()
+        .unwrap_or_else(PoisonError::into_inner);
+    host_rank_with(&preferred, url)
+}
+
+fn host_rank_with(preferred: &[String], url: &str) -> (u8, usize) {
+    let host = Host::of(url);
+    let site_host = sites::host(url);
+    let on = |domain: &str| {
+        site_host
+            .as_deref()
+            .is_some_and(|site_host| sites::on_domain(site_host, domain))
+    };
+    // By the host rather than its main domain alone: a host's links may be on another of its domains.
+    let is_on = |domain: &String| match host {
+        Some(host) => host.domains()[0] == domain,
+        None => on(domain),
+    };
+    if let Some(index) = preferred.iter().position(is_on) {
+        return (0, index);
     }
-    (3, 0)
+    if let Some(host) = host {
+        return match PREFERRED.iter().position(|candidate| *candidate == host) {
+            Some(index) => (1, index),
+            None => (2, 0),
+        };
+    }
+    match TOOL_HOSTS.iter().position(|domain| on(domain)) {
+        Some(index) => (3, index),
+        None => (4, 0),
+    }
 }
 
 /// Whether Tsundoku can read/download a mirror directly (built-in file host or `TOOL_HOSTS`).
@@ -1345,6 +1416,56 @@ mod tests {
             "https://www.mediafire.com/file/def456/Cool_Pack_v3.7z/file",
             None,
         ));
+    }
+
+    #[test]
+    fn preferred_hosts_come_before_the_usual_order() {
+        let preferred = ["gofile.io".to_owned(), "mediafire.com".to_owned()];
+        let rank = |url| host_rank_with(&preferred, url);
+        let gofile = rank("https://gofile.io/d/abc");
+        let mediafire = rank("https://www.mediafire.com/file/abc");
+        let drive = rank("https://drive.google.com/file/d/123/view");
+        let mega = rank("https://mega.nz/file/abc#key");
+        let pixeldrain = rank("https://pixeldrain.com/u/abc");
+        let unknown = rank("https://example.com/file.zip");
+        assert!(gofile < mediafire && mediafire < drive && drive < mega);
+        assert!(mega < pixeldrain && pixeldrain < unknown);
+        assert!(
+            host_rank_with(&[], "https://drive.google.com/file/d/123/view")
+                < host_rank_with(&[], "https://www.mediafire.com/file/abc")
+        );
+    }
+
+    #[test]
+    fn a_preferred_host_counts_on_all_its_domains() {
+        for host in Host::all() {
+            let preferred = [host.domains()[0].to_owned()];
+            for domain in host.domains() {
+                let url = format!("https://{domain}/file");
+                // A domain two hosts share belongs to the first.
+                if Host::of(&url) == Some(host) {
+                    assert_eq!(host_rank_with(&preferred, &url), (0, 0), "{url}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preferred_hosts_are_kept_once_and_only_when_known() {
+        let hosts = mirror_hosts();
+        assert_eq!(hosts[0].name, "Google Drive");
+        assert!(hosts.iter().any(|host| host.name == "Gofile"));
+        assert!(!hosts.iter().any(|host| host.name == "Patreon"));
+        let mut domains: Vec<_> = hosts.iter().map(|host| host.domain.clone()).collect();
+        assert_eq!(normalized_preferred_hosts(domains.clone()), domains);
+        domains.sort();
+        domains.dedup();
+        assert_eq!(domains.len(), hosts.len());
+        let saved = ["mega.nz", "nowhere.example", "mediafire.com", "mega.nz"];
+        assert_eq!(
+            normalized_preferred_hosts(saved.map(str::to_owned).to_vec()),
+            ["mega.nz", "mediafire.com"]
+        );
     }
 
     #[test]

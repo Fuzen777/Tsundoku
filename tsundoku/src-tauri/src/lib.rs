@@ -204,6 +204,7 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
 
     let startup_started = Instant::now();
     let settings = Arc::new(SettingsStore::open(paths.settings_file())?);
+    tsundoku_core::mirrors::prefer_hosts(&settings.get().downloads.preferred_mirror_hosts);
     // Settings → About → Debug Log, which every part of the app writes to while it's on.
     let debug_logs = Arc::new(DebugLog::new(
         paths.debug_logs_folder(),
@@ -1034,6 +1035,7 @@ pub fn run() {
             appearance::save_appearance_options,
             downloads::download_options,
             downloads::save_download_options,
+            downloads::mirror_hosts,
             downloads::browser_cookie_sources,
             downloads::rule_cookies_from,
             background::send_test_notification,

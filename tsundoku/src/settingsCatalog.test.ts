@@ -84,6 +84,13 @@ describe("settingsCatalog", () => {
       elementId: "settings-double-click-preview",
     })
 
+    expect(searchSettings("preferred hosts")[0]).toMatchObject({
+      id: "preferred-hosts",
+      tab: "downloads",
+      sectionId: "settings-downloads",
+      elementId: "settings-preferred-hosts",
+    })
+
     const cleanupHits = searchSettings("empty folders")
     expect(cleanupHits[0]).toMatchObject({
       id: "clean-up-empty-folders",

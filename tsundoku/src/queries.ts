@@ -48,6 +48,7 @@ import {
   getListArrangements,
   getNavigationOptions,
   getPickerLayouts,
+  getMirrorHosts,
   getSupportedSites,
   getRuleSuggestions,
   getRuleCookiesFrom,
@@ -872,6 +873,11 @@ export function useRuleExamples(rule: FolderRule) {
     queryFn: () => getRuleExamples(rule),
     placeholderData: keepPreviousData,
   })
+}
+
+/** The hosts Preferred Hosts offers, which don't change while the app runs. */
+export function useMirrorHosts() {
+  return useQuery({ queryKey: queryKeys.mirrorHosts, queryFn: getMirrorHosts, staleTime: Infinity })
 }
 
 export function useSupportedSites() {

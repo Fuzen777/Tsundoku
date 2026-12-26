@@ -3478,6 +3478,9 @@ impl DownloadQueue {
             save_past_passwords: options.save_past_passwords,
             double_click: options.double_click.normalized(),
             clean_up_empty_folders: options.clean_up_empty_folders,
+            preferred_mirror_hosts: crate::mirrors::normalized_preferred_hosts(
+                options.preferred_mirror_hosts,
+            ),
         };
         self.settings
             .update(|settings| settings.downloads = options.clone())

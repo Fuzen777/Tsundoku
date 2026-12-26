@@ -1371,6 +1371,10 @@ pub struct DownloadSettings {
     /// Opt-in (`false` by default).
     #[serde(default)]
     pub clean_up_empty_folders: bool,
+    /// Preferred Hosts: the domains (`mirrors::MirrorHost`) a file on several hosts is taken from first, in order.
+    /// Empty by default, for the usual order (`mirrors::host_rank`).
+    #[serde(default)]
+    pub preferred_mirror_hosts: Vec<String>,
 }
 
 /// Unpacking the zip, 7z and rar archives downloads bring, beside them (`unpack`). Settings → Archives edits it.
@@ -1462,6 +1466,7 @@ impl Default for DownloadSettings {
             save_past_passwords: false,
             double_click: DoubleClickSettings::default(),
             clean_up_empty_folders: false,
+            preferred_mirror_hosts: Vec::new(),
         }
     }
 }

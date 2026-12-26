@@ -3426,6 +3426,14 @@ export const strings = {
     cleanUpEmptyFolders: "Clean Up Empty Folders",
     cleanUpEmptyFoldersHint:
       "Automatically removes completely empty subfolders inside your download folder. Never touches the download folder itself, folders with any file (including desktop.ini), hidden dot-folders, links, or folders in use.",
+    preferredHosts: {
+      label: "Preferred Hosts",
+      hint: "When a file is on several hosts, it's taken from the first of these that has it. Other hosts come after them, in Tsundoku's own order. Links already added stay on their host.",
+      add: "Add Host…",
+      moveUp: (name: string) => `Move ${name} Up`,
+      moveDown: (name: string) => `Move ${name} Down`,
+      remove: (name: string) => `Remove ${name}`,
+    },
     atOnce: "Downloads at Once",
     atOnceHint: "How many downloads run at the same time.",
     perSite: "Downloads per Site",

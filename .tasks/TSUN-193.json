@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-193",
+  "aliases": [],
+  "title": "Preferred Mirror Hosts Setting",
+  "description": "## Current\n\ne.g. Mediafire over MEGA, global setting.\n\n## Proposed\n",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready"
+  ],
+  "order": 38000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "195608e2-cb25-4b48-9c36-bc4dd39c414e",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-26)\n\n1. **Setting**: A short **Preferred Hosts** list in Settings, empty by default, where the user adds and orders only the hosts they care about (e.g. MediaFire, then MEGA). Hosts not listed keep today's order after it. Chosen over a full reorderable list of 18 hosts and over adding a Never Use list.\n\n**Current state**: `core/src/mirrors/mod.rs` orders by the fixed `PREFERRED` and `TOOL_HOSTS` through `host_rank`, used by `rank_mirrors`, the mirror page's choice, the next untried mirror, and which link leads when mirrors fold in Pending.\n\n**Assumed, not discussed** (shown to the user, no objection): A new order applies to links added or read from then on, and never switches a download already in Downloads.\n\n**Effort (`m`)**: A core setting threaded into the ranking, plus a Settings control.",
+      "created_at": "2026-12-26T14:33:25Z",
+      "updated_at": "2026-12-26T14:33:25Z"
+    },
+    {
+      "id": "4fdef042-f5b1-4ab6-82d5-e96782a34438",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implementation Summary\n\n- **Preferred Hosts** in Settings → Downloads (0.3.37): add hosts from a list of the 21 that Tsundoku reads, move them up or down, remove them. Empty by default.\n- `DownloadSettings.preferred_mirror_hosts` goes before the built-in order in `mirrors::host_rank`, so it decides the mirror taken from a mirror page, which link leads a folded card, and where Try Another Mirror goes. Hosts not listed keep their order.\n- It applies to links added or read from then on. Links already in Pending or Downloads stay on their host.\n\n**Tested:** all Rust tests (3 new), clippy, type check, lint, UI tests (2 new). Adding, moving and removing hosts on stand-in data. In a test copy of the app with a live Mirrored.to page: by default Buzzheavier was read and Gofile left untried; with Gofile preferred, Gofile was tried first, and as that copy is gone, it went on to Buzzheavier. The setting survived a restart.",
+      "created_at": "2026-12-26T15:11:00Z",
+      "updated_at": "2026-12-26T15:11:00Z"
+    }
+  ],
+  "effort": "m",
+  "template": "improvement",
+  "created_version": "0.3.32",
+  "done_version": "0.3.37",
+  "changelog_entry": "**Preferred Hosts** - Settings → Downloads lets you list the hosts to take a file from first when it's on several, such as MediaFire before MEGA.",
+  "created_at": "2026-12-26T05:30:58Z",
+  "updated_at": "2026-12-26T15:11:00Z",
+  "closed_at": "2026-12-26T15:11:00Z"
+}

@@ -68,6 +68,7 @@ import type { InspectRemoteZipRule } from "./bindings/InspectRemoteZipRule"
 import type { RemoteZipInspectOutcome } from "./bindings/RemoteZipInspectOutcome"
 import type { FoldedMirror } from "./bindings/FoldedMirror"
 import type { MirrorEntry } from "./bindings/MirrorEntry"
+import type { MirrorHost } from "./bindings/MirrorHost"
 import type { LinkFileKind } from "./bindings/LinkFileKind"
 import type { LinkPreview } from "./bindings/LinkPreview"
 import type { ListArrangements } from "./bindings/ListArrangements"
@@ -236,6 +237,7 @@ export const queryKeys = {
   debugLog: ["debug-log"],
   defaultDownloadFolder: ["default-download-folder"],
   supportedSites: ["supported-sites"],
+  mirrorHosts: ["mirror-hosts"],
   appUpdate: ["app-update"],
   whatsNew: ["whats-new"],
   releaseNotes: ["release-notes"],
@@ -2736,6 +2738,12 @@ export function getSupportedSites(): Promise<SupportedSites> {
     return Promise.resolve(extra ? manySupportedSitesStandIn(extra) : standIns.supportedSites)
   }
   return invoke<SupportedSites>("supported_sites")
+}
+
+/** The hosts Settings → Downloads → Preferred Hosts offers. */
+export function getMirrorHosts(): Promise<MirrorHost[]> {
+  if (!isTauri()) return Promise.resolve(standIns.mirrorHosts)
+  return invoke<MirrorHost[]>("mirror_hosts")
 }
 
 /** Browser profiles and Firefox/Zen containers discovered across all supported browsers on this machine. */
