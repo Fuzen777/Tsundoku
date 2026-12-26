@@ -4244,6 +4244,7 @@ export const strings = {
   mirrors: {
     pill: (count: number) => (count === 1 ? "+1 Mirror" : `+${count} Mirrors`),
     popoverTitle: "Available Mirrors",
+    available: (count: number) => (count === 1 ? "1 Mirror Available" : `${count.toLocaleString()} Mirrors Available`),
     active: "Active",
     useThisMirror: "Use This Mirror",
     tryAnotherMirror: "Try Another Mirror",

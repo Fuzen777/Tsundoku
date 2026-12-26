@@ -48,7 +48,7 @@ import { describeDownloadError, type ErrorDescription } from "../errors"
 import { joinDetails } from "../format"
 import { describeHold } from "../holds"
 import { videoGalleryInfo } from "../multiImagePreview"
-import { switchMirrorMenuItems } from "../mirrors"
+import { alternateMirrors, switchMirrorMenuItems } from "../mirrors"
 import { useAppActions } from "../navigation"
 import { moreExplainSubmenu } from "../explainRule"
 import { cachedPreviewSource } from "../previewThumbnails"
@@ -75,6 +75,7 @@ import type { TileRows } from "../tileRows"
 import { ItemTile, ItemTiles, type TilePlace } from "./ItemTiles"
 import { ImagesBadge } from "./ImagesBadge"
 import { TileLabel } from "./MediaTiles"
+import { MirrorsPill } from "./MirrorsPill"
 import type { MenuItem } from "./Menu"
 import { ProgressBar } from "./ProgressBar"
 import type { RowOpening } from "./QueueRow"
@@ -310,7 +311,20 @@ function QueueTile({ item, place, onShow, onHide, onError }: QueueTileProps) {
         )
       }
       bottomRight={
-        gallery && openGallery ? <ImagesBadge variant="tile" count={gallery.count} onClick={openGallery} /> : undefined
+        (alternateMirrors(item.mirrors, video.url).length > 0 || openGallery) && (
+          <>
+            <MirrorsPill
+              variant="tile"
+              mirrors={item.mirrors}
+              activeUrl={video.url}
+              activeHostName={video.siteName}
+              onSwitch={
+                state !== "done" ? (url) => act((id) => switchQueueMirror(id, url).then(() => undefined)) : undefined
+              }
+            />
+            {gallery && openGallery && <ImagesBadge variant="tile" count={gallery.count} onClick={openGallery} />}
+          </>
+        )
       }
       bottom={
         downloading ? (

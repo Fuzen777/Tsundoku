@@ -10,6 +10,9 @@ export const LIFTS_ON_HOVER = "group transition-[translate] duration-150 ease-ou
 /** The lifted picture's shadow (`LIFTS_ON_HOVER`). */
 export const LIFTED_SHADOW = "transition-shadow duration-150 group-hover:shadow-md"
 
+/** A clickable count over a picture (images, mirrors), dark enough to read on any of them. */
+export const TILE_BADGE_CLASSES = "bg-bg/85 text-fg shadow-xs hover:bg-bg hover:text-accent"
+
 /** The look of a tooltip (tooltips.ts), and of the add bar's note, which looks like one: a dark chip in both themes
  * (`--color-tooltip`), fading in. */
 export const TOOLTIP_CLASSES =

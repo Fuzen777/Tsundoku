@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-192",
+  "aliases": [],
+  "title": "Clickable Mirrors Badge in Gallery and Masonry",
+  "description": "",
+  "type": "improvement",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 37000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "0b28d49b-5a4b-41e0-b083-7e5d8a7d784e",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-26)\n\n**Current state**: List rows show `MirrorsPill` with `MirrorsPopover`; pictures (`ItemTile`) only offer Switch Mirror in their right-click menu. `ImagesBadge` already sits in `ItemTile`'s `bottomRight` slot.\n\n**Assumed, not discussed** (shown to the user, no objection):\n1. Pending and Downloads pictures get a mirror icon with the count of alternates, in the look of the `ImagesBadge` tile variant, beside it at the bottom right.\n2. A click opens the same popover as in List, without opening the item's details.\n3. History is left out.\n\n**Effort (`s`)**: A tile variant of an existing pill, placed in two views.",
+      "created_at": "2026-12-26T14:33:25Z",
+      "updated_at": "2026-12-26T14:33:25Z"
+    },
+    {
+      "id": "d331a215-d70c-4569-a11e-dda282f5cc04",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implementation Summary\n\n- `MirrorsPill` has a `tile` variant (icon and count, the look of the images badge), placed at the bottom right of Pending and Downloads pictures (0.3.35). It opens the same popover as List, without opening the item's details.\n- An item without a picture shows its title in its place, so it now leaves room under the title for the badges.\n- Finished downloads show the mirrors without **Use This Mirror**. History is left out.\n\n**Tested:** type check, lint, UI tests. On stand-in data, in both views and both layouts: the count, the popover, Escape, a double-click and switching. Not tried with real mirrors in the desktop app.",
+      "created_at": "2026-12-26T14:50:43Z",
+      "updated_at": "2026-12-26T14:50:43Z"
+    }
+  ],
+  "effort": "s",
+  "template": "improvement",
+  "created_version": "0.3.32",
+  "done_version": "0.3.35",
+  "changelog_entry": "**Mirrors on Pictures** - In Masonry and Gallery, a picture in Pending or Downloads with other mirrors shows their count. Click it to see them and switch.",
+  "created_at": "2026-12-26T05:30:25Z",
+  "updated_at": "2026-12-26T14:50:43Z",
+  "closed_at": "2026-12-26T14:50:43Z"
+}

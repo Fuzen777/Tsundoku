@@ -8,7 +8,7 @@ import { strings } from "../strings"
 import { Button } from "./Button"
 import { IconButton } from "./IconButton"
 import { SiteIcon } from "./SiteIcon"
-import { classes } from "./styles"
+import { classes, TILE_BADGE_CLASSES } from "./styles"
 
 const EDGE = 8
 const GAP_PX = 4
@@ -18,15 +18,26 @@ interface MirrorsPillProps {
   activeUrl: string
   activeHostName?: string
   onSwitch?: (mirrorUrl: string) => void
+  /** `tile` for an icon and a count over a picture, `row` for the `+N Mirrors` pill. */
+  variant?: "tile" | "row"
   className?: string
 }
 
-/** Compact `+N Mirrors` pill omitted completely when there are no downloadable alternates. */
-export function MirrorsPill({ mirrors, activeUrl, activeHostName, onSwitch, className }: MirrorsPillProps) {
+/** Compact `+N Mirrors` pill, or a picture's badge, omitted completely when there are no downloadable alternates. */
+export function MirrorsPill({
+  mirrors,
+  activeUrl,
+  activeHostName,
+  onSwitch,
+  variant = "row",
+  className,
+}: MirrorsPillProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const alternates = alternateMirrors(mirrors, activeUrl)
   if (alternates.length === 0) return null
+  const onTile = variant === "tile"
+  const hint = onTile ? strings.mirrors.available(alternates.length) : strings.mirrors.popoverTitle
 
   return (
     <>
@@ -35,19 +46,25 @@ export function MirrorsPill({ mirrors, activeUrl, activeHostName, onSwitch, clas
         type="button"
         aria-expanded={open}
         aria-haspopup="dialog"
-        data-tooltip={strings.mirrors.popoverTitle}
+        aria-label={onTile ? hint : undefined}
+        data-tooltip={hint}
+        // A double-click opens the picture's item, which two quick clicks here aren't asking for.
+        onDoubleClick={(event) => event.stopPropagation()}
         onClick={(event) => {
           event.stopPropagation()
           setOpen((current) => !current)
         }}
         className={classes(
-          "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-line bg-input px-1.5 py-0.5 text-[11px] leading-none font-medium text-fg-secondary transition-colors hover:border-line-strong hover:bg-input-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent",
-          open && "border-accent/50 text-fg",
+          "inline-flex shrink-0 cursor-pointer items-center gap-1 px-1.5 py-0.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent",
+          onTile
+            ? classes("rounded text-xs tabular-nums", TILE_BADGE_CLASSES)
+            : "rounded-full border border-line bg-input text-[11px] leading-none text-fg-secondary hover:border-line-strong hover:bg-input-hover hover:text-fg",
+          open && (onTile ? "text-accent" : "border-accent/50 text-fg"),
           className,
         )}
       >
-        <ArrowLeftRight size={10} aria-hidden />
-        <span>{strings.mirrors.pill(alternates.length)}</span>
+        <ArrowLeftRight size={onTile ? 12 : 10} aria-hidden />
+        <span>{onTile ? alternates.length.toLocaleString() : strings.mirrors.pill(alternates.length)}</span>
       </button>
       {open && (
         <MirrorsPopover

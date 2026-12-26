@@ -1,6 +1,6 @@
 import type { MouseEvent } from "react"
 import { Images } from "lucide-react"
-import { classes } from "./styles"
+import { classes, TILE_BADGE_CLASSES } from "./styles"
 import { strings } from "../strings"
 
 interface ImagesBadgeProps {
@@ -40,7 +40,7 @@ export function ImagesBadge({ count, variant, onClick, className }: ImagesBadgeP
       className={classes(
         "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-accent",
         variant === "tile"
-          ? "bg-bg/85 text-fg shadow-xs hover:bg-bg hover:text-accent"
+          ? TILE_BADGE_CLASSES
           : "border border-line bg-input text-fg-secondary hover:border-line-strong hover:text-fg",
         className,
       )}

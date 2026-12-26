@@ -125,7 +125,7 @@ interface ItemTileProps {
   warning?: string | null
   /** A label in its top corner, such as where it stands: at the top right when it has a tick box, else the top left. */
   corner?: ReactNode
-  /** Interactive badge pinned bottom-right outside the tile button (such as multi-image gallery count). */
+  /** Interactive badges pinned bottom-right outside the tile button (mirrors, multi-image gallery count). */
   bottomRight?: ReactNode
   /** Across its bottom, such as a download's progress. */
   bottom?: ReactNode
@@ -264,7 +264,13 @@ export function ItemTile({
           </span>
         ) : (
           // Without a picture, its title stands in for it, under its site's icon.
-          <span className="flex size-full flex-col items-center justify-center gap-1.5 overflow-hidden px-2 pt-6 pb-3">
+          <span
+            className={classes(
+              "flex size-full flex-col items-center justify-center gap-1.5 overflow-hidden px-2 pt-6",
+              // Room for the badges, which would cover the title.
+              bottomRight ? "pb-7" : "pb-3",
+            )}
+          >
             {siteIcon}
             <span
               className={classes(
@@ -304,7 +310,7 @@ export function ItemTile({
       {bottomRight && labels !== "hidden" && (
         <span
           className={classes(
-            "absolute right-1 z-10 origin-bottom-right",
+            "absolute right-1 z-10 flex origin-bottom-right items-center gap-1",
             bottom ? "bottom-[calc(0.25rem+var(--progress-bar-height,4px))]" : "bottom-1",
             labels !== "full" && "scale-75",
           )}

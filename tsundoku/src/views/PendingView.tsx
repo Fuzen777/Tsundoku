@@ -1900,6 +1900,7 @@ function PendingTile({
     { label: strings.pending.remove, icon: Trash2, danger: true, onSelect: () => act(() => removeLinks([link.id])) },
   ]
   const isPost = video?.post != null
+  const hasMirrors = link.state !== "needsPicking" && alternateMirrors(link.mirrors, pageOf(link)).length > 0
   return (
     <ItemTile
       id={link.id}
@@ -1934,7 +1935,20 @@ function PendingTile({
         )
       }
       bottomRight={
-        gallery && openGallery ? <ImagesBadge variant="tile" count={gallery.count} onClick={openGallery} /> : undefined
+        (hasMirrors || openGallery) && (
+          <>
+            {hasMirrors && (
+              <MirrorsPill
+                variant="tile"
+                mirrors={link.mirrors}
+                activeUrl={pageOf(link)}
+                activeHostName={video?.siteName}
+                onSwitch={(url) => act(() => switchPendingMirror(link.id, url))}
+              />
+            )}
+            {gallery && openGallery && <ImagesBadge variant="tile" count={gallery.count} onClick={openGallery} />}
+          </>
+        )
       }
       selection={{
         selected: facts.selected,
@@ -2007,12 +2021,12 @@ function UnreadDestination({
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-xs text-fg-secondary">
       {shownFolder && (
-        <>
-          <Folder size={14} className="shrink-0" aria-hidden />
-          <span className="truncate" data-tooltip={strings.preview.savesIn(shownFolder)}>
-            {shownFolder}
-          </span>
-        </>
+          <>
+            <Folder size={14} className="shrink-0" aria-hidden />
+            <span className="truncate" data-tooltip={strings.preview.savesIn(shownFolder)}>
+              {shownFolder}
+            </span>
+          </>
       )}
       {packageInfo && folder === null && (
         <span className="shrink-0 text-fg-muted" data-tooltip={shownFolder ? undefined : strings.preview.savesIn(packageInfo.folder)}>
