@@ -3222,7 +3222,7 @@ export const strings = {
       hints: {
         lastVisited: "Opens the tab you left it on: Downloads, Pending, Torrents, Feeds or History.",
         fixed: "Always opens the tab picked.",
-        smart: "Opens the first tab with something waiting: Downloads, then Torrents, Pending and Feeds.",
+        smart: "Opens the first tab with items waiting on you: Downloads (paused or failed), Torrents (ready, paused, or needing attention), Pending, then Feeds.",
       },
       fixedView: "Tab",
       switchWhenItemsArrive: "Switch to Relevant Tab When Items Arrive",

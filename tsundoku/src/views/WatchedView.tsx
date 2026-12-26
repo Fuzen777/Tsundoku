@@ -159,7 +159,7 @@ import {
   allNewItems,
   checkAllIdle,
   checkAllSources,
-  fallsBackToSources,
+  emptyAllNewAction,
   allNewUnfollowMenuItem,
   arrangeSources,
   hiddenDisplayCount,
@@ -204,7 +204,7 @@ const NO_SOURCES: WatchedSource[] = []
  * and starts open while it has new items. All New Items shows every source's new items in one picker instead, across
  * the whole width.
  */
-export function WatchedView() {
+export function WatchedView({ onLeaveAllNew }: { onLeaveAllNew: () => void }) {
   const { data: loadedSources } = useWatchedSources()
   const sources = loadedSources ?? NO_SOURCES
   const { arrangement, ready, change, error: arrangeError } = useWatchedArrangement()
@@ -236,15 +236,21 @@ export function WatchedView() {
     return () => setViewingWatchedSources(false)
   }, [showingAll])
 
-  // Back to Sources when All New Items is empty on opening, or once its last item leaves; judged only once the sources,
-  // the disabled sites and the arrangement have loaded, and before painting, so the empty list never flashes.
+  // Back to Sources when All New Items is empty on opening, or leave Feeds for the next actionable tab once its last
+  // item drains; judged only once the sources, the disabled sites and the arrangement have loaded, and before painting,
+  // so the empty list never flashes.
   const previousWaiting = useRef<number | null>(null)
   const loaded = loadedSources !== undefined && watchedOptions !== undefined && ready
   useLayoutEffect(() => {
     if (!loaded) return
-    if (fallsBackToSources(arrangement.show, waiting, previousWaiting.current)) void change({ show: "sources" })
+    const action = emptyAllNewAction(arrangement.show, waiting, previousWaiting.current)
     previousWaiting.current = waiting
-  }, [loaded, arrangement.show, waiting, change])
+    if (action === "sources") {
+      void change({ show: "sources" })
+    } else if (action === "leave") {
+      onLeaveAllNew()
+    }
+  }, [loaded, arrangement.show, waiting, change, onLeaveAllNew])
 
   const choose = (update: (current: ReadonlyMap<number, boolean>) => ReadonlyMap<number, boolean>) =>
     setExpansion((current) => {

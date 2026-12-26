@@ -346,19 +346,24 @@ export function checkAllIdle(toCheck: readonly WatchedSource[]): boolean {
   return toCheck.length === 0 || toCheck.every((source) => source.checking)
 }
 
+export type EmptyAllNewAction = "stay" | "sources" | "leave"
+
 /**
- * Whether Feeds goes back to Sources from All New Items: when it opens on an empty All New Items (`previousWaiting`
- * `null`: the first look once everything has loaded), or when the last new item leaves it (downloaded, skipped, its
- * source unfollowed or disabled). Opening All New Items by hand while it's empty stays there. Only unlocked new items
- * count, as the tab's badge does: items that require a subscription never hold Feeds on All New Items.
+ * What Feeds does when All New Items has no unlocked new items:
+ * - `"sources"`: Feeds opened while All New Items was already empty (`previousWaiting === null`) — land on Sources.
+ * - `"leave"`: All New Items drained from `> 0` to `0` while open (downloaded, skipped, its source unfollowed or
+ *   disabled) — reset Feeds back to Sources and navigate to the next actionable tab (`allNewClearedTarget`).
+ * - `"stay"`: items remain, Sources is open, or the user clicked All New Items by hand while empty.
  */
-export function fallsBackToSources(
+export function emptyAllNewAction(
   show: WatchedShow,
   waiting: number,
   previousWaiting: number | null,
-): boolean {
-  if (show !== "allNew" || waiting > 0) return false
-  return previousWaiting === null || previousWaiting > 0
+): EmptyAllNewAction {
+  if (show !== "allNew" || waiting > 0) return "stay"
+  if (previousWaiting === null) return "sources"
+  if (previousWaiting > 0) return "leave"
+  return "stay"
 }
 
 /**

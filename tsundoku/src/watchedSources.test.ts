@@ -12,7 +12,7 @@ import {
   checkAllIdle,
   checkAllSources,
   checkFoundItems,
-  fallsBackToSources,
+  emptyAllNewAction,
   DEFAULT_WATCHED_ARRANGEMENT,
   findWatchedSource,
   formatSampleItem,
@@ -591,19 +591,19 @@ describe("allNewUnfollowMenuItem", () => {
 
 describe("Feeds going back to Sources", () => {
   it("opens on Sources when All New Items is empty", () => {
-    expect(fallsBackToSources("allNew", 0, null)).toBe(true)
-    expect(fallsBackToSources("allNew", 3, null)).toBe(false)
-    expect(fallsBackToSources("sources", 0, null)).toBe(false)
+    expect(emptyAllNewAction("allNew", 0, null)).toBe("sources")
+    expect(emptyAllNewAction("allNew", 3, null)).toBe("stay")
+    expect(emptyAllNewAction("sources", 0, null)).toBe("stay")
   })
 
-  it("goes back once the last new item leaves, and not while some are left", () => {
-    expect(fallsBackToSources("allNew", 0, 4)).toBe(true)
-    expect(fallsBackToSources("allNew", 1, 4)).toBe(false)
-    expect(fallsBackToSources("sources", 0, 4)).toBe(false)
+  it("leaves Feeds once the last new item drains, and not while some are left", () => {
+    expect(emptyAllNewAction("allNew", 0, 4)).toBe("leave")
+    expect(emptyAllNewAction("allNew", 1, 4)).toBe("stay")
+    expect(emptyAllNewAction("sources", 0, 4)).toBe("stay")
   })
 
   it("stays on All New Items opened by hand while it's empty", () => {
-    expect(fallsBackToSources("allNew", 0, 0)).toBe(false)
+    expect(emptyAllNewAction("allNew", 0, 0)).toBe("stay")
   })
 })
 

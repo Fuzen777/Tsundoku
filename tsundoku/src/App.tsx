@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react"
 import { NotificationBell, NotificationHistoryDrawer, useToast } from "@fuzen/ui/react"
 import { ThemeButton, TitleBar, watchMissedNotifications, watchOpenedNotifications } from "@fuzen/ui/tauri/react"
@@ -19,6 +20,7 @@ import {
   onNavigateView,
   onTorrentsOpened,
   pendingLinkPicked,
+  queryKeys,
   saveVisitedView,
   showMainWindow,
   takeOpenedTorrents,
@@ -30,7 +32,10 @@ import type { FoldedMirror } from "./bindings/FoldedMirror"
 import type { FolderRule } from "./bindings/FolderRule"
 import type { FoundLinks } from "./bindings/FoundLinks"
 import type { ListingKind } from "./bindings/ListingKind"
+import type { PendingLink } from "./bindings/PendingLink"
 import type { PreviewSource } from "./bindings/PreviewSource"
+import type { QueueItem } from "./bindings/QueueItem"
+import type { Torrent } from "./bindings/Torrent"
 import { ChaptersContext, type ChapterTarget, type ShownChapters } from "./chapters"
 import { AddBar, type AddBarHandle } from "./components/AddBar"
 import { BatchPatternDialog } from "./components/BatchPatternDialog"
@@ -68,9 +73,10 @@ import {
   type ViewId,
 } from "./navigation"
 import { pendingBadgeCount } from "./pendingLinks"
-import { asStartView } from "./startPage"
+import { allNewClearedTarget, asStartView, recordVisitedView } from "./startPage"
 import { useArrivalSwitch } from "./arrivalSwitch"
 import {
+  changeListArrangements,
   useAddingOptions,
   useAppearanceOptions,
   useAppInfo,
@@ -136,6 +142,13 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
     const visited = asStartView(view)
     if (visited) saveVisitedView(visited).catch(() => {})
   }, [view])
+  // In-session visit history, most-recent-first, so draining Feeds → All New Items returns to the most recent
+  // actionable tab.
+  const recentViewsRef = useRef<ViewId[]>([initialView])
+  useLayoutEffect(() => {
+    recentViewsRef.current = recordVisitedView(recentViewsRef.current, view)
+  }, [view])
+  const queryClient = useQueryClient()
   const setView = useCallback((to: ViewId) => {
     setHistoryTarget(null)
     setRulesTarget(null)
@@ -184,6 +197,22 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
   const { data: queue = [] } = useQueue()
   const { data: pending = [] } = usePendingLinks()
   const { data: torrents = [] } = useTorrents()
+  const leaveAllNew = useCallback(() => {
+    void changeListArrangements(queryClient, (current) => ({
+      ...current,
+      watched: { ...current.watched, show: "sources" },
+    })).catch(() => {})
+    const latestPending = queryClient.getQueryData<PendingLink[]>(queryKeys.pending) ?? pending
+    const latestQueue = queryClient.getQueryData<QueueItem[]>(queryKeys.queue) ?? queue
+    const latestTorrents = queryClient.getQueryData<Torrent[]>(queryKeys.torrents) ?? torrents
+    setView(
+      allNewClearedTarget(recentViewsRef.current, {
+        pending: latestPending,
+        queue: latestQueue,
+        torrents: latestTorrents,
+      }),
+    )
+  }, [queryClient, pending, queue, torrents, setView])
   const { data: watched = [] } = useWatchedSources()
   const { data: watchedOptions } = useWatchedOptions()
   const newlyWatched = newCount(watched, watchedOptions?.disabledSites ?? [])
@@ -842,6 +871,7 @@ export function App({ initialView = "queue" }: { initialView?: ViewId }) {
                         historyTarget={historyTarget}
                         presetsTarget={presetsTarget}
                         rulesTarget={rulesTarget}
+                        onLeaveAllNew={leaveAllNew}
                       />
                     </div>
                   </DetailsDockContext>
@@ -915,9 +945,10 @@ interface CurrentViewProps {
   historyTarget: HistoryTarget | null
   presetsTarget: PresetsTarget | null
   rulesTarget: RulesTarget | null
+  onLeaveAllNew: () => void
 }
 
-function CurrentView({ view, settingsPlace, historyTarget, presetsTarget, rulesTarget }: CurrentViewProps) {
+function CurrentView({ view, settingsPlace, historyTarget, presetsTarget, rulesTarget, onLeaveAllNew }: CurrentViewProps) {
   switch (view) {
     case "queue":
       return <QueueView />
@@ -926,7 +957,7 @@ function CurrentView({ view, settingsPlace, historyTarget, presetsTarget, rulesT
     case "torrents":
       return <TorrentsView />
     case "watched":
-      return <WatchedView />
+      return <WatchedView onLeaveAllNew={onLeaveAllNew} />
     case "history":
       return <HistoryView target={historyTarget} />
     case "presets":

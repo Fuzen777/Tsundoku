@@ -25,14 +25,66 @@ export interface StartWork {
   disabledSites: readonly string[]
 }
 
-/** Smart's view: unfinished or failed downloads, then torrents not done (seeding counts as done), links waiting in
- * Pending, new items in Feeds, else Downloads. */
+/** Work checked when leaving Feeds → All New Items after draining it. */
+export type ActionableWork = Pick<StartWork, "pending" | "queue" | "torrents">
+
+/** Whether Pending has actionable links (matching its tab badge). */
+export function hasActionablePending(pending: readonly PendingLink[]): boolean {
+  return pendingBadgeCount(pending) > 0
+}
+
+/** Whether Downloads has actionable items (paused or failed; ignores running, waiting, and done). */
+export function hasActionableDownloads(queue: readonly Pick<QueueItem, "state">[]): boolean {
+  return queue.some((item) => item.state === "stopped" || item.state === "failed")
+}
+
+/** Whether Torrents has actionable items (ready, paused, or needing attention; ignores active transfers and seeding). */
+export function hasActionableTorrents(torrents: readonly Pick<Torrent, "state">[]): boolean {
+  return torrents.some(
+    (torrent) =>
+      torrent.state === "ready" ||
+      torrent.state === "stopped" ||
+      torrent.state === "needsAttention" ||
+      torrent.state === "filesMissing",
+  )
+}
+
+/** Smart's view: actionable downloads, then actionable torrents, actionable links in Pending, new items in Feeds,
+ * else Downloads. */
 export function smartStartView(work: StartWork): StartView {
-  if (work.queue.some((item) => item.state !== "done")) return "queue"
-  if (work.torrents.some((torrent) => torrent.state !== "finished" && torrent.state !== "seeding")) return "torrents"
-  if (pendingBadgeCount(work.pending) > 0) return "pending"
+  if (hasActionableDownloads(work.queue)) return "queue"
+  if (hasActionableTorrents(work.torrents)) return "torrents"
+  if (hasActionablePending(work.pending)) return "pending"
   if (newCount(work.watched, work.disabledSites) > 0) return "watched"
   return "queue"
+}
+
+/** Records `view` as the most recently visited tab in the current session, deduplicated most-recent-first. */
+export function recordVisitedView(recent: readonly ViewId[], view: ViewId): ViewId[] {
+  return [view, ...recent.filter((seen) => seen !== view)]
+}
+
+const UNVISITED_RETURN_ORDER: readonly ("queue" | "torrents")[] = ["queue", "torrents"]
+
+/** Where to navigate when Feeds → All New Items drains from `> 0` to `0`: Pending if it has actionable links, else
+ * the most recently visited tab among Downloads and Torrents with actionable items, else the first unvisited one in
+ * Downloads → Torrents order, else Pending. */
+export function allNewClearedTarget(
+  recentViews: readonly ViewId[],
+  work: ActionableWork,
+): "pending" | "queue" | "torrents" {
+  if (hasActionablePending(work.pending)) return "pending"
+  const actionable: Record<"queue" | "torrents", boolean> = {
+    queue: hasActionableDownloads(work.queue),
+    torrents: hasActionableTorrents(work.torrents),
+  }
+  for (const view of recentViews) {
+    if ((view === "queue" || view === "torrents") && actionable[view]) return view
+  }
+  for (const view of UNVISITED_RETURN_ORDER) {
+    if (actionable[view]) return view
+  }
+  return "pending"
 }
 
 /** The view the window opens on, as Start Page says; `work` is read only for Smart. */
