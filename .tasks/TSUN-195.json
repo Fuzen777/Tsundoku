@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "TSUN-195",
+  "aliases": [],
+  "title": "Add This Item Submenu to the Selection's Right-Click Menu",
+  "description": "",
+  "type": "feature",
+  "status": "done",
+  "priority": 5,
+  "labels": [
+    "agent-ready",
+    "quick-win"
+  ],
+  "order": 40000.0,
+  "parent": null,
+  "blocked_by": [],
+  "comments": [
+    {
+      "id": "512234fe-5cfd-4588-959b-c0da45d6610e",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Design Decisions (2026-12-26)\n\n1. **Reaching one item's actions**: With several items ticked, the selection's right-click menu stays as it is and gains a **This Item** submenu holding the right-clicked item's full menu (Rename, Switch Mirror…). Chosen over giving the item's own menu only when its details are open, and over an item menu with the bulk actions in a submenu.\n\n**Current state**: `batchMenu` replaces the item's menu in Pending, History (rows and pictures) and Torrents (`batchMenuItems`). Submenus can hold submenus (`ContextMenu.tsx`).\n\n**Assumed, not discussed**: Applies to every view with a selection menu: Pending, Torrents and History.\n\n**Effort (`s`)**: The same small menu change in each view.",
+      "created_at": "2026-12-26T14:33:25Z",
+      "updated_at": "2026-12-26T14:33:25Z"
+    },
+    {
+      "id": "50eeec1c-a6a4-4000-bad2-bb028c415cfa",
+      "author": "Claude",
+      "author_type": "agent",
+      "body": "## Implementation Summary\n\n- `withThisItem` (`thisItemMenu.ts`) adds a **This Item** submenu at the end of the selection's menu in Pending, Torrents and History, for rows and pictures (0.3.36). It holds exactly the menu the item has when it isn't ticked. The selection's own actions are unchanged.\n\n**Tested:** type check, lint, UI tests (2 new). On stand-in data, the submenu matched the item's own menu in Pending and History (List and Masonry) and Torrents. Its own submenus open, and Rename opens from it in Pending. In a test copy of the app, with two real links ticked in Pending.",
+      "created_at": "2026-12-26T14:57:11Z",
+      "updated_at": "2026-12-26T14:57:11Z"
+    }
+  ],
+  "effort": "s",
+  "template": "feature",
+  "created_version": "0.3.32",
+  "done_version": "0.3.36",
+  "changelog_entry": "**This Item in the Selection's Menu** - With several items ticked in Pending, Torrents or History, right-click one and open This Item for its own actions, such as Rename or Switch Mirror.",
+  "created_at": "2026-12-26T05:33:13Z",
+  "updated_at": "2026-12-26T14:57:11Z",
+  "closed_at": "2026-12-26T14:57:11Z"
+}

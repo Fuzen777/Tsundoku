@@ -143,6 +143,7 @@ import { useHeldTicks } from "../heldTicks"
 import { describeSiteWait, useTimeLeft } from "../holds"
 import { useAppActions } from "../navigation"
 import { moreExplainSubmenu } from "../explainRule"
+import { withThisItem } from "../thisItemMenu"
 import { isPackageBundleKey, packageMap, pendingBundleKey, sharedBaseFolder } from "../packages"
 import { acceptsBatchRuleOrFolder, pendingBatchMenuItems, pendingDestinationMenuItems } from "../pendingBatch"
 import {
@@ -1515,7 +1516,7 @@ function PendingRow({
       {menu.at && (
         <ContextMenu
           label={batchMenu ? batchMenu.label : strings.tiles.menu(title)}
-          items={batchMenu ? batchMenu.items() : rowMenuItems()}
+          items={batchMenu ? withThisItem(batchMenu.items(), rowMenuItems()) : rowMenuItems()}
           at={menu.at}
           onClose={menu.close}
         />
@@ -1957,7 +1958,7 @@ function PendingTile({
         onSelect: facts.onSelect,
       }}
       menuLabel={facts.batchMenu ? facts.batchMenu.label : strings.tiles.menu(title)}
-      menuItems={facts.batchMenu ? facts.batchMenu.items : menuItems}
+      menuItems={() => (facts.batchMenu ? withThisItem(facts.batchMenu.items(), menuItems()) : menuItems())}
       onToggle={place.shown ? onHide : () => onShow(null)}
       onOpen={opensPicker ? () => pickFromPending(link.id, link.link, link.cookieSource) : undefined}
       onPreview={openGallery}

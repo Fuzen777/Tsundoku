@@ -1232,6 +1232,8 @@ export const strings = {
     hint: "Right-click for its actions, or click for its details.",
     openHint: "Double-click to open it.",
     menu: (title: string) => `Actions for ${title}`,
+    /** In the menu of several ticked items, the submenu with the right-clicked one's own actions. */
+    thisItem: "This Item",
     showDetails: "Show Details",
     hideDetails: "Hide Details",
     /** The panel along the bottom of the view that shows a clicked picture's row, as screen readers name it. */

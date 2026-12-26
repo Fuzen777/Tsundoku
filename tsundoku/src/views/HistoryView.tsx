@@ -123,6 +123,7 @@ import {
 } from "../historyList"
 import { type HistoryTarget, useAppActions } from "../navigation"
 import { explainRuleMenuItem, moreExplainSubmenu } from "../explainRule"
+import { withThisItem } from "../thisItemMenu"
 import { columnsFor, TILE_GAP, tileWidthIn } from "../pickerLayout"
 import { classifyFileName, classifyHistoryVideo, useDoubleClickAction } from "../doubleClickAction"
 import {
@@ -1274,7 +1275,7 @@ function HistoryTile({
         onSelect: (on) => onSelect(video.id, on),
       }}
       menuLabel={batchMenu ? batchMenu.label : strings.tiles.menu(video.title)}
-      menuItems={batchMenu ? batchMenu.items : menuItems}
+      menuItems={() => (batchMenu ? withThisItem(batchMenu.items(), menuItems()) : menuItems())}
       onToggle={place.shown ? onHide : onShow}
       onOpen={
         exists
@@ -1602,7 +1603,7 @@ const HistoryRow = memo(function HistoryRow({
       {menu.at && (
         <ContextMenu
           label={batchMenu ? batchMenu.label : strings.tiles.menu(video.title)}
-          items={batchMenu ? batchMenu.items() : rowMenuItems()}
+          items={batchMenu ? withThisItem(batchMenu.items(), rowMenuItems()) : rowMenuItems()}
           at={menu.at}
           onClose={menu.close}
         />

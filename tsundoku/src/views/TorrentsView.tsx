@@ -109,6 +109,7 @@ import { useNowEverySecond } from "../holds"
 import { useMarqueeSelection } from "../marqueeSelection"
 import { useAppActions } from "../navigation"
 import { explainRuleMenuItem, moreExplainSubmenu } from "../explainRule"
+import { withThisItem } from "../thisItemMenu"
 import { ruleChoices } from "../ruleChoices"
 import { classifyTorrent, useDoubleClickAction } from "../doubleClickAction"
 import {
@@ -1163,19 +1164,18 @@ function TorrentRow({
       {moreActions.length > 0 && <Menu label={strings.torrents.moreActions} size={buttonSize} items={moreActions} />}
     </div>
   )
+  const itemMenuItems = (): ContextMenuItem[] => [
+    ...actions,
+    ...moves.menuItems,
+    ...readyContextMoveItems,
+    ...(copies.length > 0 ? [{ label: strings.torrents.copy.label, icon: ClipboardCopy, items: copies }] : []),
+    moreExplainSubmenu(explainRule, { kind: "torrent", id: torrent.id }),
+    ...removals,
+  ]
   const contextMenu = menu.at && (
     <ContextMenu
       label={batchMenuItems ? strings.torrents.batch.menu(selectedCount) : strings.tiles.menu(title)}
-      items={
-        batchMenuItems ?? [
-          ...actions,
-          ...moves.menuItems,
-          ...readyContextMoveItems,
-          ...(copies.length > 0 ? [{ label: strings.torrents.copy.label, icon: ClipboardCopy, items: copies }] : []),
-          moreExplainSubmenu(explainRule, { kind: "torrent", id: torrent.id }),
-          ...removals,
-        ]
-      }
+      items={batchMenuItems ? withThisItem(batchMenuItems, itemMenuItems()) : itemMenuItems()}
       at={menu.at}
       onClose={menu.close}
     />
