@@ -48,9 +48,10 @@ use tsundoku_core::creator_pictures::{self, CreatorPictures, FfmpegPictureMaker}
 use tsundoku_core::data_folder::{self, BuildKind, DataPaths};
 use tsundoku_core::database::Database;
 use tsundoku_core::debug_log::{self, Area, DebugLog};
-use tsundoku_core::downloads::{DownloadQueue, QueueServices, ToolRunner};
+use tsundoku_core::downloads::{DownloadQueue, QueueServices, QueueState, ToolRunner};
 use tsundoku_core::file_preview::FilePreviewService;
 use tsundoku_core::file_types::FileTypeManager;
+use tsundoku_core::folder_cleanup::FolderCleaner;
 use tsundoku_core::history::History;
 use tsundoku_core::packages::PackageStore;
 use tsundoku_core::passwords::KnownPasswords;
@@ -67,7 +68,7 @@ use tsundoku_core::tools::ToolManager;
 use tsundoku_core::torrents::handlers::{self, Handler, WindowsAssociations};
 use tsundoku_core::torrents::{
     FOLDER_LOOK_EVERY, FOLLOW_EVERY, MISSING_LOOK_EVERY, SystemRecycleBin, TorrentServices,
-    Torrents,
+    TorrentState, Torrents, moving::UNFINISHED_FOLDER,
 };
 use tsundoku_core::watched::{WatchedChoices, WatchedServices, WatchedSources};
 
@@ -151,6 +152,13 @@ async fn open_download_folder(queue: State<'_, Arc<DownloadQueue>>) -> Result<()
         |error| error,
     )
     .await
+}
+
+/// Nudges the background empty-folder cleaner (when opted in) after a download, torrent, history, or package change.
+pub(crate) fn nudge_folder_cleanup(app: &AppHandle) {
+    if let Some(cleaner) = app.try_state::<Arc<FolderCleaner>>() {
+        cleaner.nudge();
+    }
 }
 
 /// Brings the main window to the front: for a second launch of the app, the tray icon, or a click on a notification.
@@ -407,6 +415,62 @@ fn open_data(app: &App) -> Result<Arc<ToolManager>, Box<dyn Error>> {
         Arc::downgrade(&torrents),
     );
 
+    // Opt-in empty-folder cleanup inside Tsundoku's chosen download folder (parks when disabled).
+    let cleanup_queue = Arc::downgrade(&queue);
+    let cleanup_torrents = Arc::downgrade(&torrents);
+    let cleanup_settings = Arc::clone(&settings);
+    let folder_cleaner = FolderCleaner::new(
+        Arc::clone(&settings),
+        Arc::new(move || {
+            let mut protected = Vec::new();
+            if let Some(queue) = cleanup_queue.upgrade() {
+                for item in queue.items() {
+                    if item.state != QueueState::Done {
+                        protected.push(PathBuf::from(item.folder));
+                    }
+                }
+            }
+            if let Some(torrents) = cleanup_torrents.upgrade() {
+                for torrent in torrents.list() {
+                    if torrent.state != TorrentState::Finished {
+                        if let Some(folder) = torrent.download_folder {
+                            protected.push(PathBuf::from(folder));
+                        }
+                        if let Some(folder) = torrent.folder {
+                            protected.push(PathBuf::from(folder));
+                        }
+                        if let Some(dest) = torrent.destination {
+                            protected.push(PathBuf::from(dest.folder));
+                        }
+                        if let Some(folder) = torrent.move_to {
+                            protected.push(PathBuf::from(folder));
+                        }
+                        if let Some(folder) = torrent.extracted_to {
+                            protected.push(PathBuf::from(folder));
+                        }
+                    }
+                }
+            }
+            let current = cleanup_settings.get();
+            if current.torrents.unfinished.on {
+                if let Some(folder) = current.torrents.unfinished.folder.as_deref() {
+                    protected.push(PathBuf::from(folder));
+                }
+                let download_root = current.downloads.resolved_folder();
+                protected.push(download_root.join(UNFINISHED_FOLDER));
+                protected.push(
+                    current
+                        .torrents
+                        .root
+                        .resolved(&download_root)
+                        .join(UNFINISHED_FOLDER),
+                );
+            }
+            protected
+        }),
+    );
+    folder_cleaner.start();
+    app.manage(folder_cleaner);
     app.manage(Arc::clone(&tools));
     app.manage(Arc::clone(&history));
     app.manage(presets);
@@ -992,6 +1056,9 @@ pub fn run() {
                 }
                 if let Some(torrents) = app.try_state::<Arc<Torrents>>() {
                     torrents.shut_down();
+                }
+                if let Some(cleaner) = app.try_state::<Arc<FolderCleaner>>() {
+                    cleaner.shut_down();
                 }
             }
         });

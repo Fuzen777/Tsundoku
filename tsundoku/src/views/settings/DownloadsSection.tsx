@@ -9,7 +9,7 @@ import { AtOnceSelect } from "../../components/AtOnceSelect"
 import { Button } from "../../components/Button"
 import { Card } from "../../components/Card"
 import { CookieSourceSelect } from "../../components/CookieSourceSelect"
-import { Field, SelectInput, TextInput } from "../../components/Field"
+import { Checkbox, Field, SelectInput, TextInput } from "../../components/Field"
 import { HelpMenu } from "../../components/HelpMenu"
 import { IconButton } from "../../components/IconButton"
 import { LongPathsSettingsCard } from "../../components/LongPathsControl"
@@ -118,6 +118,15 @@ export function DownloadsSection() {
         {openFolder.error !== null && (
           <StatusMessage tone="danger" message={text.downloadFolderOpenFailed} detail={openFolder.error} />
         )}
+        <div id="settings-clean-up-empty-folders" className="flex scroll-mt-4 flex-col gap-1">
+          <Checkbox
+            label={text.cleanUpEmptyFolders}
+            checked={options?.cleanUpEmptyFolders ?? false}
+            disabled={!options}
+            onChange={(cleanUpEmptyFolders) => void save({ cleanUpEmptyFolders })}
+          />
+          <p className="pl-6 text-xs text-fg-muted">{text.cleanUpEmptyFoldersHint}</p>
+        </div>
         <div className="grid grid-cols-[minmax(0,12rem)_minmax(0,12rem)_minmax(0,1fr)] gap-4">
           <Field label={text.atOnce} hint={text.atOnceHint} htmlFor="settings-at-once">
             <AtOnceSelect

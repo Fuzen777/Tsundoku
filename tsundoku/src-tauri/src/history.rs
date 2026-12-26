@@ -556,10 +556,12 @@ pub fn video_downloads(
 pub fn forget_video(
     app: AppHandle,
     history: State<'_, Arc<History>>,
+    cleaner: State<'_, Arc<tsundoku_core::folder_cleanup::FolderCleaner>>,
     video_id: i64,
 ) -> Result<(), HistoryError> {
     history.forget(video_id)?;
     crate::browser::notify_url_statuses_changed(&app);
+    cleaner.nudge();
     Ok(())
 }
 
@@ -621,11 +623,13 @@ pub async fn history_data_size(
 pub fn forget_videos(
     app: AppHandle,
     history: State<'_, Arc<History>>,
+    cleaner: State<'_, Arc<tsundoku_core::folder_cleanup::FolderCleaner>>,
     video_ids: Vec<i64>,
 ) -> Result<u32, HistoryError> {
     let count = history.forget_all(&video_ids)?;
     if count > 0 {
         crate::browser::notify_url_statuses_changed(&app);
+        cleaner.nudge();
     }
     Ok(count)
 }
@@ -635,11 +639,14 @@ pub fn forget_videos(
 #[tauri::command]
 pub async fn move_history_files(
     history: State<'_, Arc<History>>,
+    cleaner: State<'_, Arc<tsundoku_core::folder_cleanup::FolderCleaner>>,
     video_ids: Vec<i64>,
     folder: PathBuf,
 ) -> Result<MovedFiles, HistoryError> {
     let history = Arc::clone(&history);
-    blocking(move || history.move_files(&video_ids, &folder)).await
+    let moved = blocking(move || history.move_files(&video_ids, &folder)).await?;
+    cleaner.nudge();
+    Ok(moved)
 }
 
 /// History's Locate Files…: finds the video's missing files in `folder`, where they were moved outside Tsundoku, and
@@ -660,19 +667,22 @@ pub async fn rename_history_item(
     history: State<'_, Arc<History>>,
     queue: State<'_, Arc<DownloadQueue>>,
     settings: State<'_, Arc<SettingsStore>>,
+    cleaner: State<'_, Arc<tsundoku_core::folder_cleanup::FolderCleaner>>,
     video_row: i64,
     name: String,
 ) -> Result<String, HistoryError> {
     let history = Arc::clone(&history);
     let queue = Arc::clone(&queue);
     let roots = protected_roots(&settings.get());
-    blocking(move || {
+    let new_primary = blocking(move || {
         let trimmed = name.trim().to_owned();
         let (download_id, new_primary) = history.rename_video(video_row, &trimmed, &roots)?;
         queue.sync_renamed(download_id, &trimmed, &new_primary);
         Ok(new_primary)
     })
-    .await
+    .await?;
+    cleaner.nudge();
+    Ok(new_primary)
 }
 
 fn protected_roots(settings: &Settings) -> Vec<PathBuf> {

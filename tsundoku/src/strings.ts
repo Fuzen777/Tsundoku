@@ -3419,6 +3419,9 @@ export const strings = {
     folder: "Download Folder",
     folderHint: "Where downloads go, unless a rule or their preset picks another folder.",
     folderTitle: "Choose Where Downloads Go",
+    cleanUpEmptyFolders: "Clean Up Empty Folders",
+    cleanUpEmptyFoldersHint:
+      "Automatically removes completely empty subfolders inside your download folder. Never touches the download folder itself, folders with any file (including desktop.ini), hidden dot-folders, links, or folders in use.",
     atOnce: "Downloads at Once",
     atOnceHint: "How many downloads run at the same time.",
     perSite: "Downloads per Site",

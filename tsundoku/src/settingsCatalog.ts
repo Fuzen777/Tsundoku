@@ -235,6 +235,13 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
 
   // Downloads
   entry("download-folder", "settings-downloads", text.folder, ["folder", "directory", "save in", "destination", "default folder"]),
+  entry(
+    "clean-up-empty-folders",
+    "settings-downloads",
+    text.cleanUpEmptyFolders,
+    ["empty", "folders", "clean", "cleanup", "prune", "remove", "maintenance", "download folder"],
+    { elementId: "settings-clean-up-empty-folders" },
+  ),
   entry("downloads-concurrency", "settings-downloads", text.atOnce, ["at once", "concurrent", "per site", "parallel", "downloads"]),
   entry("default-preset", "settings-downloads", text.defaultPreset, ["preset", "quality", "format", "video", "audio"]),
   entry("download-rate-limit", "settings-downloads", text.rateLimit, ["speed limit", "bandwidth", "throttle", "rate", "kb", "mb"]),

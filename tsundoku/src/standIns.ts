@@ -2130,6 +2130,7 @@ export const standIns = {
       executables: "system",
       confirmLaunchExecutables: false,
     },
+    cleanUpEmptyFolders: false,
   } as DownloadSettings,
   addingOptions: {
     watchClipboard: true,

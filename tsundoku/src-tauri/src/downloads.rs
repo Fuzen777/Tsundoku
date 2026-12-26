@@ -58,6 +58,7 @@ impl QueueListener for EventListener {
         crate::background::queue_changed(&self.app, items);
         self.status.changed(&self.app, items);
         crate::browser::notify_url_statuses_changed(&self.app);
+        crate::nudge_folder_cleanup(&self.app);
     }
 
     fn progress(&self, id: i64, progress: &DownloadProgress) {
@@ -643,19 +644,22 @@ pub fn restore_cleared_downloads(queue: Queue<'_>) -> Result<(), DownloadError> 
 /// Renames a download in Downloads (immediate for Done, queued on finish while Running, saved for Waiting/Stopped/Failed).
 #[tauri::command]
 pub async fn rename_queue_item(
+    app: AppHandle,
     queue: Queue<'_>,
     id: i64,
     name: String,
     follow_rules: Option<bool>,
 ) -> Result<QueueItem, DownloadError> {
     let queue = Arc::clone(&queue);
-    tauri::async_runtime::spawn_blocking(move || {
+    let item = tauri::async_runtime::spawn_blocking(move || {
         queue.rename_following(id, &name, follow_rules.unwrap_or(false))
     })
     .await
     .map_err(|error| DownloadError::Unexpected {
         detail: error.to_string(),
-    })?
+    })??;
+    crate::nudge_folder_cleanup(&app);
+    Ok(item)
 }
 
 /// Where renaming a download to `name` would move it, for the rename dialog's offer.
@@ -679,6 +683,7 @@ pub fn download_options(queue: Queue<'_>) -> DownloadSettings {
 pub async fn save_download_options(
     queue: Queue<'_>,
     pending: State<'_, Arc<PendingLinks>>,
+    cleaner: State<'_, Arc<tsundoku_core::folder_cleanup::FolderCleaner>>,
     options: DownloadSettings,
 ) -> Result<DownloadSettings, DownloadError> {
     let queue = Arc::clone(&queue);
@@ -688,6 +693,7 @@ pub async fn save_download_options(
             detail: error.to_string(),
         })??;
     pending.wake_reader();
+    cleaner.settings_changed();
     Ok(saved)
 }
 

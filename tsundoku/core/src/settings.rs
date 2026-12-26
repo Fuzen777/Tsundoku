@@ -1367,6 +1367,10 @@ pub struct DownloadSettings {
     /// overrides and confirmation before launching executables in Windows.
     #[serde(default)]
     pub double_click: DoubleClickSettings,
+    /// Automatically remove strictly empty subfolders inside Tsundoku's chosen download folder (`folder_cleanup`).
+    /// Opt-in (`false` by default).
+    #[serde(default)]
+    pub clean_up_empty_folders: bool,
 }
 
 /// Unpacking the zip, 7z and rar archives downloads bring, beside them (`unpack`). Settings → Archives edits it.
@@ -1457,6 +1461,7 @@ impl Default for DownloadSettings {
             unpack: UnpackSettings::default(),
             save_past_passwords: false,
             double_click: DoubleClickSettings::default(),
+            clean_up_empty_folders: false,
         }
     }
 }
@@ -3391,6 +3396,20 @@ mod tests {
             resolve_download_folder(None, Some(portable)),
             default_download_folder()
         );
+    }
+
+    #[test]
+    fn clean_up_empty_folders_defaults_off_and_round_trips() {
+        assert!(!DownloadSettings::default().clean_up_empty_folders);
+        let omitted: DownloadSettings = serde_json::from_str("{}").unwrap();
+        assert!(!omitted.clean_up_empty_folders);
+        let enabled = DownloadSettings {
+            clean_up_empty_folders: true,
+            ..DownloadSettings::default()
+        };
+        let json = serde_json::to_string(&enabled).unwrap();
+        let parsed: DownloadSettings = serde_json::from_str(&json).unwrap();
+        assert!(parsed.clean_up_empty_folders);
     }
 
     #[test]

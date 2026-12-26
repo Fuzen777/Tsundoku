@@ -3477,6 +3477,7 @@ impl DownloadQueue {
             },
             save_past_passwords: options.save_past_passwords,
             double_click: options.double_click.normalized(),
+            clean_up_empty_folders: options.clean_up_empty_folders,
         };
         self.settings
             .update(|settings| settings.downloads = options.clone())

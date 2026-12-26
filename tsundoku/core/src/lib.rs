@@ -28,6 +28,7 @@ pub mod fanbox_account;
 pub mod file_preview;
 pub mod file_types;
 pub mod first_run;
+pub mod folder_cleanup;
 pub mod formats;
 pub mod found_links;
 pub mod gallery;

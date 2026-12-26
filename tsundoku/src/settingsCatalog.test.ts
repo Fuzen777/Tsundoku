@@ -84,6 +84,14 @@ describe("settingsCatalog", () => {
       elementId: "settings-double-click-preview",
     })
 
+    const cleanupHits = searchSettings("empty folders")
+    expect(cleanupHits[0]).toMatchObject({
+      id: "clean-up-empty-folders",
+      tab: "downloads",
+      sectionId: "settings-downloads",
+      elementId: "settings-clean-up-empty-folders",
+    })
+
     expect(searchSettings("   ")).toEqual([])
     expect(searchSettings("nonexistent-xyz-option")).toEqual([])
   })

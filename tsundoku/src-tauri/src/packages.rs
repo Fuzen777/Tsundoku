@@ -56,6 +56,7 @@ pub async fn edit_package(
     packages: Packages<'_>,
     pending: Pending<'_>,
     queue: Queue<'_>,
+    cleaner: State<'_, Arc<tsundoku_core::folder_cleanup::FolderCleaner>>,
     id: i64,
     name: String,
     base_folder: String,
@@ -65,7 +66,7 @@ pub async fn edit_package(
     let packages = Arc::clone(&packages);
     let pending = Arc::clone(&pending);
     let queue = Arc::clone(&queue);
-    tauri::async_runtime::spawn_blocking(move || {
+    let summary = tauri::async_runtime::spawn_blocking(move || {
         let (updated, folder_changed) =
             packages.update(id, &name, &base_folder, subfolder_by_name)?;
         let updated_pending = pending.package_updated(id);
@@ -76,12 +77,16 @@ pub async fn edit_package(
             updated_pending,
         )?;
         emit_packages(&app, &packages);
-        Ok(summary)
+        Ok::<_, DownloadError>(summary)
     })
     .await
     .map_err(|error| DownloadError::Unexpected {
         detail: error.to_string(),
-    })?
+    })??;
+    if summary.moved_done > 0 {
+        cleaner.nudge();
+    }
+    Ok(summary)
 }
 
 #[tauri::command]

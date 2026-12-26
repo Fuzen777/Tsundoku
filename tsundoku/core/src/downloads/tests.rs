@@ -1244,6 +1244,7 @@ fn checks_and_saves_the_options() {
             },
             save_past_passwords: true,
             double_click: crate::settings::DoubleClickSettings::default(),
+            clean_up_empty_folders: false,
         })
         .unwrap();
     assert_eq!(saved.at_once, MAX_AT_ONCE, "capped");

@@ -42,6 +42,7 @@ impl TorrentListener for EventListener {
         let _ = self.app.emit(TORRENTS_CHANGED_EVENT, torrents);
         self.status.torrents_changed(&self.app, torrents);
         crate::browser::notify_url_statuses_changed(&self.app);
+        crate::nudge_folder_cleanup(&self.app);
     }
 
     fn progress(&self, progress: &[TorrentProgress]) {
@@ -378,6 +379,7 @@ pub async fn locate_torrent_files(
 /// Renames a torrent's single file stem or multi-file folder across all eligible states, off the window's thread.
 #[tauri::command]
 pub async fn rename_torrent(
+    app: AppHandle,
     torrents: TorrentList<'_>,
     id: i64,
     name: String,
@@ -385,7 +387,9 @@ pub async fn rename_torrent(
 ) -> Result<(), DownloadError> {
     let torrents = Arc::clone(&torrents);
     off_the_window(move || torrents.rename_following(id, &name, follow_rules.unwrap_or(false)))
-        .await
+        .await?;
+    crate::nudge_folder_cleanup(&app);
+    Ok(())
 }
 
 /// Where renaming a torrent to `name` would move it, for the rename dialog's offer.

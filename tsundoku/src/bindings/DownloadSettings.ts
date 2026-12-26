@@ -69,4 +69,9 @@ savePastPasswords: boolean,
  * Double-click routing (Settings → General → Interface & Behavior): defaults to `InApp` with per-family
  * overrides and confirmation before launching executables in Windows.
  */
-doubleClick: DoubleClickSettings, };
+doubleClick: DoubleClickSettings, 
+/**
+ * Automatically remove strictly empty subfolders inside Tsundoku's chosen download folder (`folder_cleanup`).
+ * Opt-in (`false` by default).
+ */
+cleanUpEmptyFolders: boolean, };
